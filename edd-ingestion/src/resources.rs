@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row, types::Json};
 use std::path::{Path, PathBuf};
 use std::sync::{
-	Mutex,
+	Mutex, MutexGuard,
 	atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};

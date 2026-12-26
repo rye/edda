@@ -211,7 +211,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 		let mut tx = importer.begin().await?;
 		begin_apply(&mut tx, &pending, &cancelled).await?;
 		send.send(pid)
-			.map_err(|_| anyhow::anyhow!("cancel coordinator dropped"))?;
+			.map_err(|_closed| anyhow::anyhow!("cancel coordinator dropped"))?;
 		let error = sqlx::query("SELECT pg_sleep(10)")
 			.execute(&mut *tx)
 			.await

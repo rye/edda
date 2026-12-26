@@ -528,7 +528,7 @@ mod tests {
 			),
 			(
 				"[reader]\ntoken_file='placeholder-value",
-				"invalid connection profile",
+				"invalid connection profile at line 2",
 			),
 		] {
 			fs::write(directory.path().join("eddington.toml"), source).unwrap();

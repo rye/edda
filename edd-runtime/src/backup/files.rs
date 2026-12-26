@@ -249,7 +249,7 @@ fn paths_inner(
 		let name = entry
 			.file_name()
 			.into_string()
-			.map_err(|_| anyhow::anyhow!("non-UTF8 archive entry refused"))?;
+			.map_err(|_not_utf8| anyhow::anyhow!("non-UTF8 archive entry refused"))?;
 		if name == "store.lock" {
 			regular(&entry.path(), 0)?;
 			continue;
@@ -269,17 +269,16 @@ fn paths_inner(
 				let name = file
 					.file_name()
 					.into_string()
-					.map_err(|_| anyhow::anyhow!("non-UTF8 archive entry refused"))?;
+					.map_err(|_not_utf8| anyhow::anyhow!("non-UTF8 archive entry refused"))?;
 				let relative = format!("{}/{name}", entry.file_name().to_str().unwrap());
 				if relative == "companion/market-history" {
 					directory(&file.path())?;
 					for (index, history) in fs::read_dir(file.path())?.enumerate() {
 						ensure!(index < 4096, "retained market file count exceeds bound");
 						let history = history?;
-						let name = history
-							.file_name()
-							.into_string()
-							.map_err(|_| anyhow::anyhow!("invalid retained market filename"))?;
+						let name = history.file_name().into_string().map_err(|_not_utf8| {
+							anyhow::anyhow!("invalid retained market filename")
+						})?;
 						let relative = format!("companion/market-history/{name}");
 						ensure!(
 							valid_path(&relative),

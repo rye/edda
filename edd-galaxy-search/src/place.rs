@@ -287,7 +287,7 @@ pub async fn read_station(db: &mut PgConnection, request: &StationRead) -> Resul
 		.id
 		.trim()
 		.parse()
-		.map_err(|_| refuse("the ID of a station is a number"))?;
+		.map_err(|_not_a_number| refuse("the ID of a station is a number"))?;
 	let mut statement = format!("SELECT {} - 'distance_ly'", station::answer("t"));
 	if request.market {
 		statement += " || jsonb_build_object('market', (SELECT jsonb_agg(jsonb_build_object(

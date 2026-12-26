@@ -6,6 +6,7 @@ use crate::{
 	failure::{FailureKind, fail},
 	store_reads,
 };
+use anyhow::Context;
 use axum::{
 	Json, Router,
 	extract::{Query, State},
@@ -71,8 +72,7 @@ pub(crate) fn router_with_options(
 	let mut trusted_header = None;
 	if options.trusted_devices {
 		let mut bytes = [0u8; 32];
-		getrandom::fill(&mut bytes)
-			.map_err(|_| anyhow::anyhow!("dashboard session initialization failed"))?;
+		getrandom::fill(&mut bytes).context("dashboard session initialization failed")?;
 		let secret = format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(bytes));
 		dashboard_app.credentials.reader = crate::Credential::new(&secret);
 		trusted_header = Some(format!("Bearer {secret}").parse::<axum::http::HeaderValue>()?);
@@ -587,7 +587,7 @@ fn read_event(path: &Path, budget: &mut u64) -> Result<Option<Value>, &'static s
 			"unreadable"
 		}
 	})?;
-	let length = file.metadata().map_err(|_| "unreadable")?.len();
+	let length = file.metadata().map_err(|_withheld| "unreadable")?.len();
 	if length > 256 * 1024 {
 		return Err("oversized");
 	}
@@ -598,11 +598,11 @@ fn read_event(path: &Path, budget: &mut u64) -> Result<Option<Value>, &'static s
 	let mut bytes = Vec::new();
 	file.take((*budget).min(256 * 1024))
 		.read_to_end(&mut bytes)
-		.map_err(|_| "unreadable")?;
+		.map_err(|_withheld| "unreadable")?;
 	*budget = budget.saturating_sub(bytes.len() as u64);
 	serde_json::from_slice(&bytes)
 		.map(Some)
-		.map_err(|_| "malformed")
+		.map_err(|_withheld| "malformed")
 }
 
 fn read_batch(root: &Path, after: Option<u64>) -> anyhow::Result<Value> {

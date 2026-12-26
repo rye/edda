@@ -207,7 +207,7 @@ type Maintenance = (edd_galaxy_sync::maintenance::Settings, String);
 /// Reject invalid settings before serving instead of retrying them forever.
 fn maintenance_config(settings: edd_galaxy_sync::maintenance::Settings) -> Result<Maintenance> {
 	settings.validate()?;
-	let database_url = std::env::var("DATABASE_URL").map_err(|_| {
+	let database_url = std::env::var("DATABASE_URL").map_err(|_withheld| {
 		anyhow::anyhow!("[edd-ingest-api.maintenance] requires the writer DATABASE_URL")
 	})?;
 	Ok((settings, database_url))

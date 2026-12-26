@@ -277,7 +277,7 @@ pub(crate) async fn bootstrap_locked(
 			let name = entry
 				.file_name()
 				.into_string()
-				.map_err(|_| anyhow::anyhow!("non-UTF8 raw artifact name"))?;
+				.map_err(|_not_utf8| anyhow::anyhow!("non-UTF8 raw artifact name"))?;
 			// Uncommitted atomic-write scratch is never replay input; do not delete it.
 			if name.starts_with('.') && name.strip_suffix(".tmp").is_some() {
 				ensure!(

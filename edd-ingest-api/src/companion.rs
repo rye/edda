@@ -134,8 +134,11 @@ async fn gather_supply(
 	use crate::failure::{FailureKind, fail};
 
 	let view = app.construction(selector).await?;
-	let mut depot = construction_haul::Depot::from_view(view)
-		.map_err(|_| fail(FailureKind::Internal, "construction_report_unavailable"))?;
+	let mut depot = construction_haul::Depot::from_view(view).map_err(|error| {
+		let code = "construction_report_unavailable";
+		crate::failure::log_cause(code, error);
+		fail(FailureKind::Internal, code)
+	})?;
 	let now = std::time::SystemTime::now().into();
 	if let Some(name) = commodity {
 		depot.select_commodity(name);
@@ -153,13 +156,13 @@ async fn gather_supply(
 		.reads
 		.clone()
 		.try_acquire_owned()
-		.map_err(|_| fail(FailureKind::Busy, "market_reads_busy"))?;
+		.map_err(|_busy| fail(FailureKind::Busy, "market_reads_busy"))?;
 	let (depot, mut markets, truncated) = tokio::task::spawn_blocking(move || {
 		let _permit = permit;
 		let (root, markets, truncated) = files
 			.history
 			.lock()
-			.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))?
+			.map_err(|_poisoned| fail(FailureKind::Unavailable, "market_history_unavailable"))?
 			.haul_candidates();
 		let markets: Vec<_> = markets
 			.into_iter()
@@ -175,7 +178,7 @@ async fn gather_supply(
 		Ok::<_, crate::failure::Failure>((depot, markets, truncated))
 	})
 	.await
-	.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))??;
+	.map_err(|error| crate::failure::unavailable("market_history_unavailable", error))??;
 	let public = if let Some(options) = public {
 		let (context, stations) =
 			construction_haul::gather(galaxy, &depot, &mut markets, options, limits).await;
@@ -203,7 +206,7 @@ async fn suggest_haul(
 	private_reader(&state.1, &headers)?;
 	query
 		.validate()
-		.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_haul_query"))?;
+		.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_haul_query"))?;
 	let limits = construction_haul::Limits {
 		cargo_capacity: query.cargo_capacity,
 		max_market_age_seconds: query.max_market_age_seconds.unwrap_or(3600),
@@ -242,7 +245,7 @@ async fn construction_sources(
 	private_reader(&state.1, &headers)?;
 	query
 		.validate()
-		.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_sources_query"))?;
+		.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_sources_query"))?;
 	let limit = query
 		.limit
 		.and_then(|limit| usize::try_from(limit).ok())
@@ -315,7 +318,7 @@ async fn upload(
 	}
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
-		let _lock = files.lock.lock().map_err(|_| unavailable())?;
+		let _lock = files.lock.lock().map_err(|_poisoned| unavailable())?;
 		let path = files.root.join(&snapshot.name);
 		if path.exists() {
 			let old = load(&path).map_err(internal)?;
@@ -346,7 +349,7 @@ async fn upload(
 		files
 			.history
 			.lock()
-			.map_err(|_| unavailable())?
+			.map_err(|_poisoned| unavailable())?
 			.capture(&value)
 			.map_err(internal)?;
 		if snapshot.name == "NavRoute.json" {
@@ -362,7 +365,7 @@ async fn upload(
 		Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
 	})
 	.await
-	.map_err(|_| unavailable())?
+	.map_err(internal)?
 }
 
 pub(crate) fn publish(
@@ -424,10 +427,9 @@ async fn read_routes(
 	let result = app
 		.read_journal_indexes(move |indexes, received, gap| {
 			let history = {
-				let _lock = files
-					.lock
-					.lock()
-					.map_err(|_| fail(FailureKind::Unavailable, "route_history_unavailable"))?;
+				let _lock = files.lock.lock().map_err(|_poisoned| {
+					fail(FailureKind::Unavailable, "route_history_unavailable")
+				})?;
 				plotted_routes::load(&files.root, &files.collector).map_err(|error| {
 					crate::failure::unavailable("route_history_unavailable", error)
 				})?
@@ -463,17 +465,17 @@ async fn market_read<E: From<Error> + Send + 'static>(
 		.reads
 		.clone()
 		.try_acquire_owned()
-		.map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "market reads busy"))?;
+		.map_err(|_busy| (StatusCode::TOO_MANY_REQUESTS, "market reads busy"))?;
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
-		let history = files.history.lock().map_err(|_| unavailable())?;
+		let history = files.history.lock().map_err(|_poisoned| unavailable())?;
 		Ok((
 			[(axum::http::header::CACHE_CONTROL, "no-store")],
 			Json(operation(&history)?),
 		))
 	})
 	.await
-	.map_err(|_| unavailable())?
+	.map_err(internal)?
 }
 
 async fn list_markets(
@@ -490,7 +492,7 @@ async fn list_markets(
 	market_read(files, headers, move |history| {
 		history
 			.list(&query)
-			.map_err(|_| (StatusCode::BAD_REQUEST, "invalid market query"))
+			.map_err(|_invalid| (StatusCode::BAD_REQUEST, "invalid market query"))
 	})
 	.await
 }
@@ -545,7 +547,7 @@ async fn diff_markets(
 	DiffError,
 > {
 	market_read(files, headers, move |history| {
-		let Query(query) = query.map_err(|_| crate::market_diff::Refusal::Invalid)?;
+		let Query(query) = query.map_err(|_invalid| crate::market_diff::Refusal::Invalid)?;
 		Ok(crate::market_diff::diff(history, &query)?)
 	})
 	.await
@@ -614,10 +616,10 @@ async fn read(
 		.reads
 		.clone()
 		.try_acquire_owned()
-		.map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "companion reads busy"))?;
+		.map_err(|_busy| (StatusCode::TOO_MANY_REQUESTS, "companion reads busy"))?;
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
-		let _lock = files.lock.lock().map_err(|_| unavailable())?;
+		let _lock = files.lock.lock().map_err(|_poisoned| unavailable())?;
 		let path = files.root.join(name);
 		if !path.exists() {
 			return Err((StatusCode::NOT_FOUND, "no observed companion snapshot"));
@@ -628,7 +630,7 @@ async fn read(
 		))
 	})
 	.await
-	.map_err(|_| unavailable())?
+	.map_err(internal)?
 }
 
 #[cfg(test)]

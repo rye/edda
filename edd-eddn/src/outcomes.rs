@@ -187,7 +187,7 @@ fn signed(sequence: u64) -> Result<i64> {
 
 fn unsigned(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
 	let value: i64 = row.get(index)?;
-	u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+	u64::try_from(value).map_err(|_negative| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
 
 /// A stored name: control characters removed and cut at a character boundary.

@@ -11,7 +11,7 @@ pub(crate) fn connect_options(
 ) -> anyhow::Result<PgConnectOptions> {
 	// Resolve the password file after applying the database, login, host and port.
 	edd_pg_session::connect_options(Some(&remote_url(pool, database, user, host, port)?))
-		.map_err(|_| anyhow::anyhow!("invalid {pool} database connection options"))
+		.map_err(|_withheld| anyhow::anyhow!("invalid {pool} database connection options"))
 }
 
 pub(crate) fn remote_url(

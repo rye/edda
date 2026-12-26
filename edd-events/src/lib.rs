@@ -157,7 +157,7 @@ impl Hub {
 		types: &[String],
 		limit: usize,
 	) -> Result<RecentPage, &'static str> {
-		let state = self.0.lock().map_err(|_| "event_hub_unavailable")?;
+		let state = self.0.lock().map_err(|_poisoned| "event_hub_unavailable")?;
 		Ok(state.recent.page(after, types, limit))
 	}
 
@@ -209,7 +209,7 @@ impl Hub {
 		if !(1..=32).contains(&capacity) {
 			return Err("invalid_queue_capacity");
 		}
-		let mut state = self.0.lock().map_err(|_| "event_hub_unavailable")?;
+		let mut state = self.0.lock().map_err(|_poisoned| "event_hub_unavailable")?;
 		state.subscribers.retain(|s| !s.events.is_closed());
 		if state.subscribers.len() >= MAX_SUBSCRIBERS {
 			return Err("too_many_subscribers");
@@ -230,7 +230,7 @@ impl Hub {
 		types: Vec<String>,
 	) -> Result<(), &'static str> {
 		validate_types(&types)?;
-		let mut state = self.0.lock().map_err(|_| "event_hub_unavailable")?;
+		let mut state = self.0.lock().map_err(|_poisoned| "event_hub_unavailable")?;
 		let slot = state
 			.subscribers
 			.iter()

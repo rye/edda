@@ -212,7 +212,7 @@ pub fn verify_quarantine(
 	while let Some(line) = reader.read_record()? {
 		check()?;
 		let record: QuarantineRecord = serde_json::from_slice(&line)
-			.map_err(|_| anyhow::anyhow!("invalid redacted quarantine diagnostic"))?;
+			.map_err(|_withheld| anyhow::anyhow!("invalid redacted quarantine diagnostic"))?;
 		record.validate()?;
 		count += 1;
 		ensure!(

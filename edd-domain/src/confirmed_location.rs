@@ -94,7 +94,7 @@ pub fn decode(value: &Value, now: u64) -> Result<ConfirmedLocation<'_>, DecodeEr
 		z: z.as_f64().ok_or(DecodeError::InvalidCoordinate("z"))?,
 	}
 	.validate()
-	.map_err(|_| DecodeError::NonFiniteCoordinates)?;
+	.map_err(|_not_finite| DecodeError::NonFiniteCoordinates)?;
 	let observed_at = fields.get("observed_at").and_then(Value::as_str);
 	let source_at_unix = observed_at
 		.and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())

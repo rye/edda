@@ -1,7 +1,7 @@
 //! Separate latest-file authority; never part of journal replay or SQL reduction.
 use super::{
 	BackupLimits, Context, Deserialize, Path, Read, Result, Serialize, Value, digest, ensure,
-	files, fs,
+	files, fs, malformed,
 };
 use edd_journal_protocol::route_history::{
 	MAX_ROUTE_HISTORY_BYTES, ROUTE_HISTORY_FILE, RouteSnapshotHistory,
@@ -90,7 +90,7 @@ fn stored_bytes(
 ) -> Result<Vec<u8>> {
 	let bytes = read(path, limits.max_file_bytes.min(MAX_BATCH_BYTES as u64))?;
 	let stored: Stored = serde_json::from_slice(&bytes)
-		.map_err(|_| anyhow::anyhow!("invalid stored companion envelope"))?;
+		.map_err(|error| malformed("invalid stored companion envelope", error))?;
 	ensure!(
 		stored.snapshot.valid() && stored.snapshot.collector_id == collector,
 		"invalid or misbound companion snapshot"
@@ -104,7 +104,7 @@ fn stored_bytes(
 			"invalid retained market snapshot identity"
 		);
 		let content: Value = serde_json::from_str(&stored.snapshot.content)
-			.map_err(|_| anyhow::anyhow!("invalid retained market JSON"))?;
+			.map_err(|error| malformed("invalid retained market JSON", error))?;
 		ensure!(
 			content
 				.get("MarketID")
@@ -146,7 +146,7 @@ fn market_history(
 		let name = entry?
 			.file_name()
 			.into_string()
-			.map_err(|_| anyhow::anyhow!("invalid retained market filename"))?;
+			.map_err(|_not_utf8| anyhow::anyhow!("invalid retained market filename"))?;
 		ensure!(
 			valid_market_name(&name),
 			"unexpected retained market entry or unfinished publication"
@@ -219,7 +219,7 @@ fn route_history(
 		limits.max_file_bytes.min(MAX_ROUTE_HISTORY_BYTES as u64),
 	)?;
 	let history: RouteSnapshotHistory = serde_json::from_slice(&bytes)
-		.map_err(|_| anyhow::anyhow!("invalid retained route envelopes"))?;
+		.map_err(|error| malformed("invalid retained route envelopes", error))?;
 	ensure!(history.valid(collector), "invalid retained route history");
 	absorb(hash, ROUTE_HISTORY_FILE, &bytes);
 	Ok(Some(bytes.len() as u64))
@@ -237,7 +237,7 @@ pub(super) fn snapshot(
 	files::directory(&path)?;
 	let enrollment: edd_private_journal::Enrollment =
 		serde_json::from_slice(&read(&root.join("enrollment.json"), 16384)?)
-			.map_err(|_| anyhow::anyhow!("invalid companion archive enrollment"))?;
+			.map_err(|error| malformed("invalid companion archive enrollment", error))?;
 	ensure!(
 		(1..=128).contains(&enrollment.collector_id.len())
 			&& (1..=128).contains(&enrollment.stream_id.len())
@@ -249,7 +249,7 @@ pub(super) fn snapshot(
 		let name = entry?
 			.file_name()
 			.into_string()
-			.map_err(|_| anyhow::anyhow!("invalid companion filename"))?;
+			.map_err(|_not_utf8| anyhow::anyhow!("invalid companion filename"))?;
 		if name == "market-history" || name == ROUTE_HISTORY_FILE {
 			continue;
 		}

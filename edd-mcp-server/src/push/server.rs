@@ -85,8 +85,9 @@ impl Service<RoleServer> for EventServer {
 			// and then forward discovery, which need not repeat the metadata.
 			ClientRequest::DiscoverRequest(_) => {
 				let found = self.bridge.discover(context).await?;
-				let mut found = serde_json::to_value(found)
-					.map_err(|_| ErrorData::internal_error("discovery encoding failed", None))?;
+				let mut found = serde_json::to_value(found).map_err(|_withheld| {
+					ErrorData::internal_error("discovery encoding failed", None)
+				})?;
 				found["capabilities"]["events"] = json!({});
 				Ok(ServerResult::CustomResult(CustomResult::new(found)))
 			}

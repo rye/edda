@@ -77,7 +77,7 @@ async fn unsold_data(
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
 	}
 	let Query(query) =
-		query.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_unsold_data_query"))?;
+		query.map_err(|_invalid| error(StatusCode::BAD_REQUEST, "invalid_unsold_data_query"))?;
 	Ok((
 		[(axum::http::header::CACHE_CONTROL, "no-store")],
 		Json(app.unsold_data(query).await?),
@@ -118,7 +118,7 @@ async fn owned_ships(
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
 	}
 	let Query(query) =
-		query.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_owned_ships_query"))?;
+		query.map_err(|_invalid| error(StatusCode::BAD_REQUEST, "invalid_owned_ships_query"))?;
 	Ok((
 		[(axum::http::header::CACHE_CONTROL, "no-store")],
 		Json(app.owned_ships(query).await?),
@@ -133,7 +133,7 @@ async fn missions(
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
 	}
 	let Query(query) =
-		query.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_missions_query"))?;
+		query.map_err(|_invalid| error(StatusCode::BAD_REQUEST, "invalid_missions_query"))?;
 	Ok((
 		[(axum::http::header::CACHE_CONTROL, "no-store")],
 		Json(app.missions(query).await?),

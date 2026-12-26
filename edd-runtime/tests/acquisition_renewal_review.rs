@@ -104,8 +104,8 @@ async fn blocked_idle_probe_times_out_before_observation_or_reservation_mutation
 	let elapsed = started.elapsed();
 	lock.rollback().await?;
 	f.db.ping().await?;
-	let begin =
-		begin.map_err(|_| anyhow::anyhow!("renewable begin exceeded its idle-probe deadline"))?;
+	let begin = begin
+		.map_err(|_elapsed| anyhow::anyhow!("renewable begin exceeded its idle-probe deadline"))?;
 	ensure!(
 		begin.is_err() && elapsed >= Duration::from_millis(900) && elapsed < Duration::from_secs(2),
 		"renewable begin did not refuse its blocked idle probe near one second: {elapsed:?}"
@@ -125,7 +125,8 @@ async fn blocked_idle_probe_times_out_before_observation_or_reservation_mutation
 	let elapsed = started.elapsed();
 	lock.rollback().await?;
 	f.db.ping().await?;
-	let renew = renew.map_err(|_| anyhow::anyhow!("renewal exceeded its idle-probe deadline"))?;
+	let renew =
+		renew.map_err(|_elapsed| anyhow::anyhow!("renewal exceeded its idle-probe deadline"))?;
 	ensure!(
 		renew.is_err() && elapsed >= Duration::from_millis(900) && elapsed < Duration::from_secs(2),
 		"renewal did not refuse its blocked idle probe near one second"

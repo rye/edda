@@ -17,6 +17,11 @@ mod roles;
 mod service_connect;
 mod tools;
 pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
+/// Says where retained JSON is invalid. The parser's own message can quote it.
+fn malformed(message: &'static str, error: serde_json::Error) -> anyhow::Error {
+	let error = anyhow::Error::new(error).context(message);
+	anyhow::anyhow!(edd_pg_session::safe_cause(&error))
+}
 async fn metadata_scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
 	edd_pg_session::ensure_typed_or_idle_connection(db)
 		.await

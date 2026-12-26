@@ -153,7 +153,7 @@ impl SourceFailure {
 }
 impl fmt::Display for SourceFailure {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let safe = serde_json::to_string(self).map_err(|_| fmt::Error)?;
+		let safe = serde_json::to_string(self).map_err(|_unserializable| fmt::Error)?;
 		f.write_str(&safe)
 	}
 }

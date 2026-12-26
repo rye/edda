@@ -68,7 +68,7 @@ pub async fn quiesce_restored_sources(db: &mut PgConnection) -> Result<Value> {
         let invalidated=sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton").execute(&mut *tx).await?.rows_affected();
         for id in &sources {crate::mark_source_missing(&mut tx,id).await?;}
         Ok::<_,anyhow::Error>(json!({"status":"restored_sources_quiesced","sources_marked_missing":sources.len(),"resource_observations_invalidated":invalidated,"files_deleted":false,"permanent_identity_changed":false,"prepared_sources_require_explicit_reverification":true,"physical_resource_policy_requires_target_host_review":true}))
-    }).await.map_err(|_|anyhow::anyhow!("bounded restored-source recovery timed out")).and_then(|v|v);
+    }).await.map_err(|_elapsed|anyhow::anyhow!("bounded restored-source recovery timed out")).and_then(|v|v);
 	match result {
 		Ok(value) => {
 			tx.commit().await?;

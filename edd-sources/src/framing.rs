@@ -46,7 +46,7 @@ impl<R: Read> Tracked<'_, R> {
 			.record(record, error.scope)
 		});
 		let system = value.and_then(|value| {
-			crate::normalize_system(&value, "spansh", None).map_err(|_| {
+			crate::normalize_system(&value, "spansh", None).map_err(|_invalid| {
 				self.failure(
 					context,
 					Some(ordinal),

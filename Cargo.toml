@@ -18,6 +18,7 @@ unused_qualifications = "warn"
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 allow_attributes = "warn"
+map_err_ignore = "warn"
 allow_attributes_without_reason = "warn"
 derive_partial_eq_without_eq = "warn"
 undocumented_unsafe_blocks = "warn"

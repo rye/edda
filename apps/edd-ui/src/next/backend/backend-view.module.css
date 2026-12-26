@@ -16,7 +16,7 @@
 @media (width < 64rem) {
 	.layout { grid-template-columns: minmax(0, 1fr); }
 	.nav {
-		position: static; grid-auto-flow: column; grid-auto-columns: max-content; gap: .5rem; overflow-x: auto; scrollbar-width: none;
+		position: static; grid-auto-flow: column; grid-auto-columns: max-content; gap: .5rem; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--gutter);
 		margin-inline: calc(-1 * var(--gutter)); padding: 3px var(--gutter);
 	}
 	.nav a { border: 1px solid var(--line); border-radius: 99rem; padding: .5rem 1rem; }

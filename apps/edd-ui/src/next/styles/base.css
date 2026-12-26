@@ -6,6 +6,8 @@
 	background: var(--background);
 	accent-color: var(--accent);
 	scrollbar-color: var(--line-strong) transparent;
+	/* What gets the focus stays clear of the header, the phone's bar, and what a page itself keeps in view. */
+	scroll-padding-block: calc(5rem + var(--sticky, 0px)) calc(var(--bottom-bar) + 1rem);
 }
 *, ::before, ::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100dvh; -webkit-text-size-adjust: 100%; }

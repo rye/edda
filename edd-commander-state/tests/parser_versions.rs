@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_commander_state::{Projection, StoredRecord};
 use serde_json::json;
 

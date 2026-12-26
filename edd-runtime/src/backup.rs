@@ -17,6 +17,11 @@ mod roles;
 mod service_connect;
 mod tools;
 pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
+/// Says where retained JSON is invalid. The parser's own message can quote it.
+fn malformed(message: &'static str, error: serde_json::Error) -> anyhow::Error {
+	let error = anyhow::Error::new(error).context(message);
+	anyhow::anyhow!(edd_pg_session::safe_cause(&error))
+}
 async fn metadata_scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
 	edd_pg_session::ensure_typed_or_idle_connection(db)
 		.await
@@ -100,6 +105,10 @@ pub struct BackupOptions {
 	pub archive_dir: PathBuf,
 	pub output_dir: PathBuf,
 	pub limits: BackupLimits,
+	/// Commander service logins that may keep CONNECT on the source database.
+	/// The backup leaves those grants out, and a restore does not recreate them.
+	/// Without this, such a grant makes the backup fail.
+	pub service_connect: Option<CommanderServiceConnect>,
 }
 #[derive(Debug)]
 pub struct RestoreOptions {
@@ -232,9 +241,7 @@ async fn commander_snapshot(
 async fn commander_role_audit(db: &mut PgConnection, expected: &BackupSnapshot) -> Result<()> {
 	let status = crate::audit_commander_profile(db).await?;
 	ensure!(
-		serde_json::from_value::<edd_commander::CommanderRoles>(status["roles"].clone())?
-			== expected.roles
-			&& status["profile_id"] == expected.profile.profile_id.to_string(),
+		status.roles == expected.roles && status.profile_id == expected.profile.profile_id,
 		"commander role binding differs from backup authority"
 	);
 	Ok(())
@@ -280,46 +287,20 @@ async fn verify_copied_commander(
 	Ok(())
 }
 
-/// # Errors
-/// Returns an error if backup preflight, snapshot reads, tool execution, or artifact
-/// publication fails.
-pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
-	capture(db, options, None).await
-}
-/// Explicit source-only permission to exclude audited service CONNECT grants.
-/// Restored role identities, memberships and database access remain closed.
+/// Writes a bundle of the quiesced database and raw archive to a new directory.
 ///
 /// # Errors
-/// Returns an error if companion metadata is invalid or the backup fails.
-pub async fn backup_with_commander_service_connect(
-	db: &mut PgConnection,
-	options: &BackupOptions,
-	authorization: &CommanderServiceConnect,
-) -> Result<Value> {
-	authorization.validate()?;
-	capture(db, options, Some(authorization)).await
-}
-/// # Errors
-/// Returns an error if the service-connect file is unsafe or invalid, or the backup fails.
-pub async fn backup_with_commander_service_connect_file(
-	db: &mut PgConnection,
-	options: &BackupOptions,
-	path: &Path,
-) -> Result<Value> {
-	edd_pg_session::ensure_idle_connection(db).await?;
-	crate::audit_commander_profile(db).await?;
-	let authorization = service_connect::read(path)?;
-	backup_with_commander_service_connect(db, options, &authorization).await
-}
+/// Returns an error if the service-CONNECT authorization is invalid, or if backup
+/// preflight, snapshot reads, tool execution, or artifact publication fails.
 #[expect(
 	clippy::too_many_lines,
 	reason = "locks, one exported snapshot, artifact checks, and durable publication share a single backup workflow"
 )]
-async fn capture(
-	db: &mut PgConnection,
-	options: &BackupOptions,
-	service_connect: Option<&CommanderServiceConnect>,
-) -> Result<Value> {
+pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
+	let service_connect = options.service_connect.as_ref();
+	if let Some(authorization) = service_connect {
+		authorization.validate()?;
+	}
 	options.limits.validate()?;
 	edd_pg_session::ensure_idle_connection(db)
 		.await
@@ -383,14 +364,16 @@ async fn capture(
 				.map(|snapshot| snapshot.profile.collector_id.as_str()),
 		)?;
 		ensure!(
-			readiness["quiescent"] == true,
+			readiness.is_quiescent(),
 			"backup has active leases/attempts/acquisition commitments"
 		);
 		let services = if let Some(authorization) = service_connect {
 			service_connect::audit(
 				&mut snapshot,
 				authorization,
-				commander.as_ref().unwrap(),
+				commander
+					.as_ref()
+					.context("service-CONNECT authorization needs a commander snapshot")?,
 				&endpoint,
 			)
 			.await?
@@ -406,7 +389,7 @@ async fn capture(
 		.await?;
 		let audit = crate::verify_bound_configuration(&mut snapshot, &roles).await?;
 		ensure!(
-			audit["reader_login"] == reader_login,
+			audit.reader_can_log_in == reader_login,
 			"backup role audit changed"
 		);
 		if let Some(commander) = &commander {
@@ -417,7 +400,13 @@ async fn capture(
 		}
 		let needs_index = commander.is_none()
 			|| edd_private_journal::archive_mirror_present(&mut snapshot).await?;
-		let (raw_records, mirror) = if needs_index {
+		let unmirrored = commander.as_ref().filter(|_| !needs_index);
+		let (raw_records, mirror) = if let Some(commander) = unmirrored {
+			(
+				commander.indexed_records,
+				json!({"present":false,"raw_authority":"filesystem_archive"}),
+			)
+		} else {
 			let (count, mirror) =
 				mirror_snapshot(&mut snapshot, &options.archive_dir, &options.limits).await?;
 			if let Some(commander) = &commander {
@@ -427,11 +416,6 @@ async fn capture(
 				);
 			}
 			(count, mirror)
-		} else {
-			(
-				commander.as_ref().unwrap().indexed_records,
-				json!({"present":false,"raw_authority":"filesystem_archive"}),
-			)
 		};
 		ensure!(
 			serde_json::to_vec(&mirror)?.len() <= 16384,
@@ -705,7 +689,9 @@ fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()>
 	roles::names(&m.roles, m.commander.as_ref().map(|c| &c.roles))?;
 	if let Some(authorization) = &m.source_service_connect {
 		authorization.validate_manifest(
-			m.commander.as_ref().unwrap(),
+			m.commander
+				.as_ref()
+				.context("service-CONNECT authorization needs a commander snapshot")?,
 			&m.roles,
 			&m.source_operator,
 		)?;
@@ -874,7 +860,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		roles::close_connect(&mut postflight, &endpoint, &manifest.roles, commander_roles).await?;
 		let audit = crate::verify_bound_configuration(&mut postflight, &manifest.roles).await?;
 		ensure!(
-			audit["reader_login"] == false,
+			!audit.reader_can_log_in,
 			"restored reader unexpectedly permits direct login"
 		);
 		roles::audit(

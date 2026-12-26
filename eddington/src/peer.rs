@@ -12,7 +12,7 @@ use std::{
 	collections::BTreeMap,
 	ffi::OsString,
 	fmt,
-	io::{Read, Write},
+	io::{self, Read, Write},
 	path::{Path, PathBuf},
 	time::Duration,
 };
@@ -182,14 +182,12 @@ impl Peer {
 			text.len() as u64 <= CONFIG_BYTES,
 			"peer configuration exceeds 64 KiB"
 		);
-		// TOML diagnostics quote the source, which may include private values.
-		let mut document: Document =
-			toml::from_str(&text).map_err(|_| anyhow::anyhow!("invalid peer configuration"))?;
+		let mut document: Document = edd_config::parse_private_toml(&text, "peer configuration")?;
 		let settings = document
 			.peers
 			.remove(name)
 			.with_context(|| format!("no [peers.{name}] table in the selected configuration"))?;
-		let settings: Settings = settings.try_into().map_err(|_| {
+		let settings: Settings = settings.try_into().map_err(|_withheld| {
 			anyhow::anyhow!(
 				"invalid [peers.{name}] table: it needs endpoint and token_file, and may have \
 				 allow_insecure_http and timeout_seconds"
@@ -265,7 +263,7 @@ impl Peer {
 	) -> Result<T, Failure> {
 		tokio::time::timeout(self.timeout, self.exchange(kind, request))
 			.await
-			.map_err(|_| Failure::Timeout)?
+			.map_err(|_elapsed| Failure::Timeout)?
 	}
 
 	async fn exchange<T: DeserializeOwned>(
@@ -273,7 +271,7 @@ impl Peer {
 		kind: &str,
 		request: &impl Serialize,
 	) -> Result<T, Failure> {
-		let body = serde_json::to_vec(request).map_err(|_| Failure::InvalidRequest)?;
+		let body = serde_json::to_vec(request).map_err(|_withheld| Failure::InvalidRequest)?;
 		if body.len() > REQUEST_BYTES {
 			return Err(Failure::RequestTooLarge);
 		}
@@ -283,19 +281,19 @@ impl Peer {
 		let client = edd_reader_client::client_builder()
 			.no_proxy()
 			.build()
-			.map_err(|_| Failure::InvalidRequest)?;
+			.map_err(|_withheld| Failure::InvalidRequest)?;
 		let request = client
 			.post(url)
 			.bearer_auth(self.token.expose_secret())
 			.header(reqwest::header::CONTENT_TYPE, "application/json")
 			.body(body)
 			.build()
-			.map_err(|_| Failure::InvalidRequest)?;
+			.map_err(|_withheld| Failure::InvalidRequest)?;
 		let response = client.execute(request).await.map_err(|error| {
 			if error.is_connect() {
-				Failure::Unreachable
+				Failure::Unreachable(io_kind(&error))
 			} else {
-				Failure::Interrupted
+				Failure::Interrupted(io_kind(&error))
 			}
 		})?;
 		let status = response.status();
@@ -303,7 +301,7 @@ impl Peer {
 			return Err(self.refusal(status, response).await);
 		}
 		serde_json::from_slice(&bounded(response, RESPONSE_BYTES).await?)
-			.map_err(|_| Failure::InvalidResponse("not a typed search result"))
+			.map_err(|_withheld| Failure::InvalidResponse("not a typed search result"))
 	}
 
 	async fn refusal(&self, status: StatusCode, response: Response) -> Failure {
@@ -353,7 +351,11 @@ async fn bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, Failur
 		return Err(TOO_LARGE);
 	}
 	let mut bytes = Vec::new();
-	while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Interrupted)? {
+	while let Some(chunk) = response
+		.chunk()
+		.await
+		.map_err(|error| Failure::Interrupted(io_kind(&error)))?
+	{
 		if bytes.len() + chunk.len() > limit {
 			return Err(TOO_LARGE);
 		}
@@ -362,14 +364,26 @@ async fn bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, Failur
 	Ok(bytes)
 }
 
+/// The system's reason for a network failure. The error itself quotes the endpoint.
+fn io_kind(error: &reqwest::Error) -> Option<io::ErrorKind> {
+	let mut cause = std::error::Error::source(error);
+	while let Some(error) = cause {
+		if let Some(error) = error.downcast_ref::<io::Error>() {
+			return Some(error.kind());
+		}
+		cause = error.source();
+	}
+	None
+}
+
 /// Why a peer gave no result. These never carry the endpoint, the credential or
 /// an unrecognized response body.
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
-	Unreachable,
+	Unreachable(Option<io::ErrorKind>),
 	Timeout,
 	Unauthorized,
-	Interrupted,
+	Interrupted(Option<io::ErrorKind>),
 	InvalidRequest,
 	RequestTooLarge,
 	Unsupported,
@@ -382,10 +396,16 @@ enum Failure {
 impl fmt::Display for Failure {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Unreachable => f.write_str("unreachable: could not connect"),
+			Self::Unreachable(kind) => {
+				f.write_str("unreachable: could not connect")?;
+				kind.map_or(Ok(()), |kind| write!(f, " ({kind})"))
+			}
 			Self::Timeout => f.write_str("timeout: no complete answer before the deadline"),
 			Self::Unauthorized => f.write_str("unauthorized: the peer rejected the credential"),
-			Self::Interrupted => f.write_str("interrupted: the connection failed"),
+			Self::Interrupted(kind) => {
+				f.write_str("interrupted: the connection failed")?;
+				kind.map_or(Ok(()), |kind| write!(f, " ({kind})"))
+			}
 			Self::InvalidRequest => {
 				f.write_str("invalid_request: could not build it; check the token file")
 			}
@@ -433,7 +453,7 @@ pub(crate) async fn run(input: Vec<OsString>) -> Result<()> {
 		result,
 	})?;
 	output.push(b'\n');
-	std::io::stdout()
+	io::stdout()
 		.write_all(&output)
 		.context("cannot write the result")
 }
@@ -537,5 +557,34 @@ mod tests {
 			};
 			assert!(!format!("{error:#} {error:?}").contains(SECRET));
 		}
+	}
+
+	#[tokio::test]
+	async fn an_unreachable_peer_says_why_without_its_address() {
+		let directory = Directory::new();
+		let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let address = closed.local_addr().unwrap();
+		drop(closed);
+		let peer = directory
+			.load(
+				&format!(
+					"[peers.far]\nendpoint = 'http://{address}'\ntoken_file = 'peer.token'\n\
+					 allow_insecure_http = true"
+				),
+				"far",
+			)
+			.unwrap();
+		let error = peer
+			.exchange::<Value>("bodies", &Value::Null)
+			.await
+			.unwrap_err();
+		assert_eq!(
+			error,
+			Failure::Unreachable(Some(io::ErrorKind::ConnectionRefused))
+		);
+		assert_eq!(
+			error.to_string(),
+			"unreachable: could not connect (connection refused)"
+		);
 	}
 }

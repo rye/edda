@@ -1,6 +1,7 @@
 #![cfg(unix)]
 //! Bodies worth a visit: searches by value, biology and footfall find what a
 //! plain reading of the same facts finds.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::Result;
 use edd_galaxy_search::{
 	AnalyzedGenera, BodyCount, BodyOrder, BodySearch, DEFAULT_TIME, Found, Near, SignalFilter,

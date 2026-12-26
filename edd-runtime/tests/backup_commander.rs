@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
@@ -111,6 +112,7 @@ async fn refused(
 				archive_dir: archive.to_owned(),
 				output_dir: output.clone(),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			}
 		)
 		.await
@@ -243,6 +245,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 				archive_dir: archive.path.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			},
 		)
 		.await?;

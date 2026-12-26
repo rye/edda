@@ -1,5 +1,5 @@
 //! Explicit local certificate loading. This never provisions or trusts a CA.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{fs::OpenOptions, io::Read, path::Path, sync::Arc, time::Duration};
 use tokio_rustls::{
 	TlsAcceptor,
@@ -86,7 +86,7 @@ impl TlsConfig {
 		let cert_bytes = read(cert_file, MAX_CERT, false)?;
 		let mut chain = Vec::new();
 		for cert in CertificateDer::pem_slice_iter(&cert_bytes) {
-			let cert = cert.map_err(|_| anyhow::anyhow!("invalid TLS certificate PEM"))?;
+			let cert = cert.context("invalid TLS certificate PEM")?;
 			ensure!(
 				chain.len() < 8 && cert.as_ref().len() <= 64 * 1024,
 				"TLS certificate chain exceeds bound"
@@ -98,16 +98,16 @@ impl TlsConfig {
 		let keys =
 			PrivateKeyDer::pem_slice_iter(&key_bytes).collect::<std::result::Result<Vec<_>, _>>();
 		key_bytes.fill(0);
-		let mut keys = keys.map_err(|_| anyhow::anyhow!("invalid TLS private key PEM"))?;
+		let mut keys = keys.map_err(|_withheld| anyhow::anyhow!("invalid TLS private key PEM"))?;
 		ensure!(keys.len() == 1, "TLS requires exactly one private key");
 		let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
 			rustls::crypto::ring::default_provider(),
 		))
 		.with_safe_default_protocol_versions()
-		.map_err(|_| anyhow::anyhow!("TLS protocol configuration refused"))?
+		.context("TLS protocol configuration refused")?
 		.with_no_client_auth()
 		.with_single_cert(chain, keys.remove(0))
-		.map_err(|_| anyhow::anyhow!("TLS certificate/private key configuration refused"))?;
+		.context("TLS certificate/private key configuration refused")?;
 		config.alpn_protocols = vec![b"http/1.1".to_vec()];
 		Ok(Self {
 			acceptor: TlsAcceptor::from(Arc::new(config)),

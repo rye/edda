@@ -127,7 +127,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 	)?;
 	edd_catalog::load_extract(&mut admin, &public.0).await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "cache").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Cache).await?;
 	edd_cache::update_interest(
 		&mut admin,
 		&CoarseInterest {

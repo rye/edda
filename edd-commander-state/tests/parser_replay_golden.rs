@@ -3,6 +3,7 @@
 //! Pins the checkpoint hash that each released parser produces for one fixed
 //! journal stream. A changed hash means an existing generation would replay to
 //! different state; add a new parser version instead of changing these values.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_commander_state::{CheckpointBounds, Projection, StoredRecord, encode_checkpoint};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

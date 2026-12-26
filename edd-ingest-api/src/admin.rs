@@ -180,7 +180,8 @@ async fn read_private(
 	let mut response = request
 		.send()
 		.await
-		.map_err(|_| anyhow::anyhow!("private reader endpoint unavailable"))?;
+		.map_err(reqwest::Error::without_url)
+		.context("private reader endpoint unavailable")?;
 	ensure!(
 		response.status().is_success(),
 		"private read returned HTTP {}; response body withheld",
@@ -194,7 +195,8 @@ async fn read_private(
 	while let Some(chunk) = response
 		.chunk()
 		.await
-		.map_err(|_| anyhow::anyhow!("private response interrupted"))?
+		.map_err(reqwest::Error::without_url)
+		.context("private response interrupted")?
 	{
 		ensure!(
 			bytes.len() + chunk.len() <= LIMIT,

@@ -1,5 +1,6 @@
 //! Actual format3 recovery with pruned derived payloads and retained lineage.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
@@ -233,6 +234,7 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 				archive_dir: current.root.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			},
 		)
 		.await?;

@@ -4,11 +4,15 @@ mod footfall;
 pub use continuation::{BodyMessage, Continuation, Moment};
 
 use anyhow::{Context, Result, ensure};
+use edd_event_narration::NarrationOptions;
 use edd_events::{STREAM_SCHEMA_VERSION, StreamMessage};
 use edd_exploration::Opportunity;
 use edd_exploration_scoring::{Alert, Category, ScoringState};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{
+	collections::{BTreeMap, BTreeSet, VecDeque},
+	num::NonZeroU64,
+};
 
 const FOOTFALL_PHRASE: &str = " A prior scan reported no footfall.";
 const MAX_SEEN: usize = 4096;
@@ -567,11 +571,15 @@ impl Policy {
 		if !self.args.events.contains(&event.kind) {
 			return Ok(update);
 		}
-		let Some(mut narration) = edd_event_narration::narrate_with_options(
+		let Some(mut narration) = edd_event_narration::narrate_with(
 			&payload,
-			self.cargo_capacity
-				.unwrap_or(self.args.construction_load_tonnes),
-			self.args.material.is_some(),
+			&NarrationOptions {
+				load_tonnes: NonZeroU64::new(
+					self.cargo_capacity
+						.unwrap_or(self.args.construction_load_tonnes),
+				),
+				mining_locations: self.args.material.is_some(),
+			},
 		) else {
 			return Ok(update);
 		};

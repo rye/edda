@@ -1,4 +1,5 @@
 //! Explicitly distinguish deferred-trigger timing from a protected COMMIT gate.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
@@ -6,7 +7,9 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use edd_domain::{PositionLy, RegionalSystem, SystemAddress};
 use edd_ingestion::{DetailTier, Lease, PreparedSource, Request};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_importer_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
+};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -32,7 +35,7 @@ impl Fixture {
 		edd_runtime::migrate(&mut admin).await?;
 		let resource_fixture = resources::ResourceFixture::install(&mut admin).await?;
 		configure_roles(&mut admin, &roles).await?;
-		authorize_login(&mut admin, &login, "importer").await?;
+		authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 		if !guarded {
 			// Reproduce the former ordinary-deferred-trigger implementation in
 			// this new disposable database only. Preserve all other validation,

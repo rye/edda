@@ -35,14 +35,9 @@ mod system {
 	fn current() -> Result<Identity> {
 		let mut path = [0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
 		let pid = i32::try_from(std::process::id()).map_err(Error::other)?;
+		let capacity = u32::try_from(path.len()).map_err(Error::other)?;
 		// SAFETY: the buffer is writable for the given length.
-		let length = unsafe {
-			libc::proc_pidpath(
-				pid,
-				path.as_mut_ptr().cast(),
-				path.len().try_into().unwrap(),
-			)
-		};
+		let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), capacity) };
 		if length <= 0 {
 			return Err(Error::last_os_error());
 		}
@@ -90,6 +85,7 @@ mod system {
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 pub(crate) mod tests {
 	use super::*;
 	use anyhow::Result;

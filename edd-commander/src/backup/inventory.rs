@@ -29,7 +29,7 @@ pub(super) fn check_files(
 		let name = entry
 			.file_name()
 			.into_string()
-			.map_err(|_| anyhow::anyhow!("invalid commander archive entry name"))?;
+			.map_err(|_not_utf8| anyhow::anyhow!("invalid commander archive entry name"))?;
 		// Companion latest-file state is a separate authority. Its private
 		// namespace is preserved but not interpreted/counted as journal facts.
 		// The runtime bundle verifies its own bounded snapshot separately.
@@ -77,7 +77,7 @@ pub(super) fn check_files(
 			let name = entry
 				.file_name()
 				.into_string()
-				.map_err(|_| anyhow::anyhow!("invalid commander artifact name"))?;
+				.map_err(|_not_utf8| anyhow::anyhow!("invalid commander artifact name"))?;
 			ensure!(
 				valid_key(kind, &name),
 				"unexpected commander artifact or unfinished scratch"

@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
@@ -5,7 +6,9 @@ mod resources;
 use anyhow::{Result, ensure};
 use edd_domain::{PositionLy, RegionalSystem, SystemAddress};
 use edd_ingestion::{DetailTier, Lease, PreparedSource, Request};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_importer_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
+};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -95,7 +98,7 @@ async fn profile() -> Result<(
 	edd_runtime::migrate(&mut admin).await?;
 	let resources = resources::ResourceFixture::install(&mut admin).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	Ok((database, admin, importer, resources))
 }
@@ -535,7 +538,7 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	edd_runtime::migrate(&mut admin).await?;
 	let _resources = resources::ResourceFixture::install(&mut admin).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_importer_service(&mut importer).await?;
 	let mut unknown = common::body(9, "Public unknown", json!([]), json!({"polonium":0.5}));

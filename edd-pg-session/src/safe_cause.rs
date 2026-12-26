@@ -1,13 +1,14 @@
 use anyhow::Error;
 use sqlx::error::DatabaseError;
 use std::io;
+use tokio::task::JoinError;
 
 /// Describes an error for a log that must not show private data.
 ///
 /// The text has only what the program itself fixes: the first literal message,
-/// and the SQLSTATE, the I/O kind or the position of a JSON error. Any other
-/// text of an error can quote journal lines, paths, tokens or connection
-/// strings, and is left out.
+/// and the SQLSTATE, the I/O kind, the position of a JSON error or how a task
+/// ended. Any other text of an error can quote journal lines, paths, tokens or
+/// connection strings, and is left out.
 #[must_use]
 pub fn safe_cause(error: &Error) -> String {
 	// `anyhow!` and `context` keep a literal as `&'static str`. A message with
@@ -19,6 +20,15 @@ pub fn safe_cause(error: &Error) -> String {
 		}
 		if let Some(error) = cause.downcast_ref::<serde_json::Error>() {
 			return Some(json(error));
+		}
+		if let Some(error) = cause.downcast_ref::<JoinError>() {
+			// The panic hook has already printed the message of a panic.
+			let end = if error.is_panic() {
+				"panicked"
+			} else {
+				"was canceled"
+			};
+			return Some(format!("a task {end}"));
 		}
 		let error = cause.downcast_ref::<io::Error>()?;
 		Some(format!("I/O error ({})", error.kind()))
@@ -142,6 +152,18 @@ mod tests {
 			assert_eq!(cause, expected);
 			assert!(!cause.contains(PRIVATE));
 		}
+	}
+
+	#[tokio::test]
+	async fn a_task_that_ended_early_is_described_without_its_message() {
+		let panicked = tokio::spawn(async { panic!("{PRIVATE}") }).await;
+		assert_eq!(safe_cause(&panicked.unwrap_err().into()), "a task panicked");
+		let task = tokio::spawn(std::future::pending::<()>());
+		task.abort();
+		assert_eq!(
+			safe_cause(&task.await.unwrap_err().into()),
+			"a task was canceled"
+		);
 	}
 
 	#[test]

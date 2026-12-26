@@ -1,4 +1,5 @@
 #![allow(dead_code, reason = "each test uses part of this module")]
+#![allow(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_cache::{DemandRequest, Policy};
 use edd_domain::{CommanderId, PositionLy};
 use edd_ingestion::DetailTier;

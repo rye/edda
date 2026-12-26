@@ -702,13 +702,13 @@ impl OnlineArchive {
 		let mut prefix = String::new();
 		for locator in &page {
 			let (kind, key) = (&locator.artifact_kind, &locator.artifact_key);
-			if cache
-				.as_ref()
-				.is_none_or(|(a, _)| a.kind != *kind || a.key != *key)
-			{
-				cache = Some(self.archive.artifact(kind, key)?);
-			}
-			let (artifact, records) = cache.as_ref().unwrap();
+			let cached = cache
+				.take()
+				.filter(|(a, _)| a.kind == *kind && a.key == *key);
+			let (artifact, records) = &*cache.insert(match cached {
+				Some(cached) => cached,
+				None => self.archive.artifact(kind, key)?,
+			});
 			ensure!(
 				artifact.sha256 == locator.artifact_sha256
 					&& artifact.bytes == locator.artifact_bytes

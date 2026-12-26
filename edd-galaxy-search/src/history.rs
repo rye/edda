@@ -95,7 +95,7 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 			let id: i64 = station
 				.trim()
 				.parse()
-				.map_err(|_| refuse("the ID of a station is a number"))?;
+				.map_err(|_not_a_number| refuse("the ID of a station is a number"))?;
 			let commodity = match &search.commodity {
 				Some(name) => Some(goods(db, &COMMODITY, std::slice::from_ref(name)).await?[0]),
 				None => None,

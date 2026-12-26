@@ -175,7 +175,7 @@ fn gap_days(gaps: &[Gap], now: DateTime<Utc>) -> BTreeSet<NaiveDate> {
 			.unwrap_or(DateTime::<Utc>::MIN_UTC)
 			.date_naive();
 		let end = (end + TIMESTAMP_MARGIN).min(now);
-		while day.and_hms_opt(0, 0, 0).unwrap().and_utc() < end {
+		while day.and_time(chrono::NaiveTime::MIN).and_utc() < end {
 			days.insert(day);
 			let Some(next) = day.succ_opt() else { break };
 			day = next;

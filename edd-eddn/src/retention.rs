@@ -259,7 +259,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 				let rows = rows(db, after, through, WINDOW)?;
 				let Some(last) = rows.last() else { break };
 				after = last.sequence;
-				let window = ledger.window(rows[0].sequence, after)?;
+				let window = ledger.window(rows[0].sequence..=after)?;
 				for row in rows {
 					if u64::try_from(row.captured_at).map_or(true, |at| at <= cutoff) {
 						selection.add(row.sequence, window.standing(row.sequence));
@@ -267,7 +267,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 				}
 			}
 			match reader.oldest()? {
-				Some((oldest, _)) => ledger.unrecorded(oldest, ack)?,
+				Some((oldest, _)) => ledger.unrecorded(oldest..=ack)?,
 				None => 0,
 			}
 		}
@@ -278,7 +278,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 				if sequence > ack {
 					break;
 				}
-				let standing = ledger.window(sequence, sequence)?.standing(sequence);
+				let standing = ledger.window(sequence..=sequence)?.standing(sequence);
 				unrecorded += u64::from(standing == Standing::Untracked);
 				if sequence <= through
 					&& storage::old_enough(&path, options.older_than_seconds, now)?
@@ -711,7 +711,7 @@ impl Retention {
 		let untracked = if oldest == 0 {
 			0
 		} else {
-			ledger.unrecorded(oldest, ack)?
+			ledger.unrecorded(oldest..=ack)?
 		};
 		let average = bytes / messages.max(1);
 		let pressure = Pressure {
@@ -844,7 +844,7 @@ impl Retention {
 				return Ok(chosen);
 			};
 			examined += rows.len();
-			let window = ledger.window(rows[0].sequence, last.sequence)?;
+			let window = ledger.window(rows[0].sequence..=last.sequence)?;
 			for row in rows {
 				// A stamp from the future is a past clock error: such a message
 				// counts as just captured and must not end the search.

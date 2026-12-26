@@ -1,4 +1,4 @@
-use crate::{RoleSet, identifier, migrate, quote};
+use crate::{RoleSet, ServiceCapability, identifier, migrate, quote};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -108,28 +108,32 @@ pub(crate) async fn verify_nondelegating(
 async fn verify_capability_grants(
 	db: &mut PgConnection,
 	role: &str,
-	capability: &str,
+	capability: ServiceCapability,
 	bound_role: &str,
 ) -> Result<()> {
 	verify_capability_grants_mode(db, role, capability, bound_role, true).await
 }
-type CapabilityRestrictions = (
-	&'static [&'static str],
-	&'static [&'static str],
-	&'static [&'static str],
-	&'static [&'static str],
-);
+struct CapabilityRestrictions {
+	/// Schemas whose tables the role must not read.
+	unreadable: &'static [&'static str],
+	/// Schemas whose tables the role must not change.
+	unwritable: &'static [&'static str],
+	/// Schemas the role must not use at all.
+	unusable: &'static [&'static str],
+	/// The only functions the role can run, all of them required.
+	functions: &'static [&'static str],
+}
 
-fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
-	Ok(match capability {
-		"cache" => (
-			&[
+fn capability_restrictions(capability: ServiceCapability) -> CapabilityRestrictions {
+	match capability {
+		ServiceCapability::Cache => CapabilityRestrictions {
+			unreadable: &[
 				"edda_ingestion",
 				"edda_retention",
 				"edda_private",
 				"edda_commander",
 			],
-			&[
+			unwritable: &[
 				"edda_catalog",
 				"edda_read",
 				"edda_retention",
@@ -138,17 +142,17 @@ fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
 				"edda_private",
 				"edda_commander",
 			],
-			&["edda_private", "edda_commander"],
-			CACHE_RUNTIME_FUNCTIONS,
-		),
-		"importer" => (
-			&[
+			unusable: &["edda_private", "edda_commander"],
+			functions: CACHE_RUNTIME_FUNCTIONS,
+		},
+		ServiceCapability::Importer => CapabilityRestrictions {
+			unreadable: &[
 				"edda_cache",
 				"edda_retention",
 				"edda_private",
 				"edda_commander",
 			],
-			&[
+			unwritable: &[
 				"edda_catalog",
 				"edda_read",
 				"edda_retention",
@@ -157,11 +161,11 @@ fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
 				"edda_private",
 				"edda_commander",
 			],
-			&["edda_cache", "edda_private", "edda_commander"],
-			IMPORTER_RUNTIME_FUNCTIONS,
-		),
-		"reader" => (
-			&[
+			unusable: &["edda_cache", "edda_private", "edda_commander"],
+			functions: IMPORTER_RUNTIME_FUNCTIONS,
+		},
+		ServiceCapability::Reader => CapabilityRestrictions {
+			unreadable: &[
 				"edda_ingestion",
 				"edda_cache",
 				"edda_retention",
@@ -169,7 +173,7 @@ fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
 				"edda_private",
 				"edda_commander",
 			],
-			&[
+			unwritable: &[
 				"edda_catalog",
 				"edda_read",
 				"edda_retention",
@@ -179,7 +183,7 @@ fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
 				"edda_private",
 				"edda_commander",
 			],
-			&[
+			unusable: &[
 				"edda_ingestion",
 				"edda_cache",
 				"edda_retention",
@@ -187,20 +191,19 @@ fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
 				"edda_private",
 				"edda_commander",
 			],
-			&[],
-		),
-		_ => anyhow::bail!("unknown service capability"),
-	})
+			functions: &[],
+		},
+	}
 }
 
 async fn verify_capability_grants_mode(
 	db: &mut PgConnection,
 	role: &str,
-	capability: &str,
+	capability: ServiceCapability,
 	bound_role: &str,
 	require_all_functions: bool,
 ) -> Result<()> {
-	if capability != "reader" {
+	if capability != ServiceCapability::Reader {
 		let can_login: bool =
 			sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
 				.bind(bound_role)
@@ -211,8 +214,12 @@ async fn verify_capability_grants_mode(
 			"service capabilities must be NOLOGIN; enroll a distinct service login"
 		);
 	}
-	let (read_schemas, write_schemas, forbidden_usage, functions) =
-		capability_restrictions(capability)?;
+	let CapabilityRestrictions {
+		unreadable,
+		unwritable,
+		unusable,
+		functions,
+	} = capability_restrictions(capability);
 	// An old bound profile is audited before installing new migrations. Only
 	// that preflight permits not-yet-installed ports; startup and post-migrate
 	// verification require the complete current set. NULL OIDs must never
@@ -234,31 +241,31 @@ async fn verify_capability_grants_mode(
 	verify_nondelegating(db, role, bound_role).await?;
 	verify_parameter_grants(db, role, bound_role).await?;
 	let private_read:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname=ANY($2::pg_catalog.text[]) OR (n.nspname='edda_catalog' AND c.relname='source_sphere') OR ($3='cache' AND n.nspname='edda_cache' AND c.relname NOT IN ('policy','interest','pin','demand','demand_key','demand_work')) OR ($3='importer' AND n.nspname='edda_ingestion' AND c.relname NOT IN ('source_reference','source_access','source_scope','work','attempt','work_interest')) OR ($3<>'reader' AND n.nspname='edda_runtime' AND c.relname<>'role_binding')) AND pg_catalog.has_any_column_privilege($1,c.oid,'SELECT'))")
-        .bind(role).bind(read_schemas).bind(capability).fetch_one(&mut *db).await?;
+        .bind(role).bind(unreadable).bind(capability.as_str()).fetch_one(&mut *db).await?;
 	ensure!(
 		!private_read,
 		"service role has forbidden private table/column reads"
 	);
 	let private_usage:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname=ANY($2::pg_catalog.text[]) AND pg_catalog.has_schema_privilege($1,n.oid,'USAGE'))")
-        .bind(role).bind(forbidden_usage).fetch_one(&mut *db).await?;
+        .bind(role).bind(unusable).fetch_one(&mut *db).await?;
 	ensure!(
 		!private_usage,
 		"service role has forbidden private schema access"
 	);
 	let cross_owner_write:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname=ANY($2::pg_catalog.text[]) OR (n.nspname='edda_catalog' AND c.relname='source_sphere')) AND (pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))")
-        .bind(role).bind(write_schemas).fetch_one(&mut *db).await?;
+        .bind(role).bind(unwritable).fetch_one(&mut *db).await?;
 	ensure!(
 		!cross_owner_write,
 		"service role has forbidden table/column mutation rights"
 	);
-	if capability == "importer" {
+	if capability == ServiceCapability::Importer {
 		let resource_write:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_ingestion' AND c.relname IN ('resource_policy','resource_observation','resource_reservation') AND (pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))").bind(role).fetch_one(&mut *db).await?;
 		ensure!(
 			!resource_write,
 			"importer role has operator-only resource mutation rights"
 		);
 	}
-	if capability == "cache" {
+	if capability == ServiceCapability::Cache {
 		let administrative:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_cache' AND c.relkind IN ('r','p','v','m','f') AND ((c.relname NOT IN ('demand','demand_key') AND (pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES'))) OR (c.relname IN ('demand','demand_key') AND pg_catalog.has_table_privilege($1,c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) OR (c.relname='demand_key' AND pg_catalog.has_any_column_privilege($1,c.oid,'UPDATE,REFERENCES')) OR (c.relname='demand' AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND ((a.attname NOT IN ('state','phase','checked_at','systems') AND pg_catalog.has_column_privilege($1,c.oid,a.attnum,'UPDATE')) OR pg_catalog.has_column_privilege($1,c.oid,a.attnum,'REFERENCES'))))))")
             .bind(role).fetch_one(&mut *db).await?;
 		ensure!(
@@ -443,22 +450,33 @@ pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<V
 	}
 }
 
+/// What the audit of a bound configuration found. The audit itself refuses any
+/// other difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundConfiguration {
+	/// Whether the reader role can log in itself. A restored target must refuse this.
+	pub reader_can_log_in: bool,
+}
+
 /// Operator-only read audit for backup/restore. Never repairs grants, changes
 /// ownership, migrates schemas, creates roles or enrolls login identities.
 /// Source installations may retain a legacy reader LOGIN; restored targets
-/// additionally require the returned `reader_login` flag to be false.
+/// additionally require the returned [`BoundConfiguration::reader_can_log_in`] to be false.
 ///
 /// # Errors
 /// Returns an error if the stored role binding or privileges differ from the requested
 /// configuration.
-pub async fn verify_bound_configuration(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
+pub async fn verify_bound_configuration(
+	db: &mut PgConnection,
+	roles: &RoleSet,
+) -> Result<BoundConfiguration> {
 	verify_bound_configuration_mode(db, roles, true).await
 }
 async fn verify_bound_configuration_mode(
 	db: &mut PgConnection,
 	roles: &RoleSet,
 	require_all_functions: bool,
-) -> Result<Value> {
+) -> Result<BoundConfiguration> {
 	roles.validate()?;
 	let mut tx = metadata_scope(db).await?;
 	let result=async {
@@ -472,7 +490,8 @@ async fn verify_bound_configuration_mode(
         for (name,owner,allow_login) in [(&roles.catalog_owner,true,false),(&roles.ingestion_owner,true,false),(&roles.cache_owner,true,false),(&roles.cache_runtime,false,false),(&roles.importer_runtime,false,false),(&roles.public_reader,false,true)] {
             ensure!(safe_role(&mut tx,name,owner,allow_login).await?,"bound configuration references a missing role");
         }
-        for (role,capability) in [(&roles.cache_runtime,"cache"),(&roles.importer_runtime,"importer"),(&roles.public_reader,"reader")] {
+        for capability in ServiceCapability::ALL {
+            let role=capability.role(roles);
             verify_capability_grants_mode(&mut tx,role,capability,role,require_all_functions).await?;
             for relation in PUBLIC_READS.split(',') {
                 let granted:bool=sqlx::query_scalar("SELECT pg_catalog.has_table_privilege($1,$2,'SELECT')").bind(role).bind(relation).fetch_one(&mut *tx).await?;
@@ -485,8 +504,8 @@ async fn verify_bound_configuration_mode(
             let unsafe_objects:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','S','f') AND pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text<>$2) OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND (pg_catalog.pg_get_userbyid(p.proowner)::pg_catalog.text<>$2 OR (p.prosecdef AND NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) setting WHERE setting~'^search_path=pg_catalog, ?pg_temp$'))))").bind(schema).bind(owner).fetch_one(&mut *tx).await?;
             ensure!(!unsafe_objects,"managed table/function ownership or security-definer metadata is unsafe");
         }
-        let reader_login:bool=sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1").bind(&roles.public_reader).fetch_one(&mut *tx).await?;
-        Ok::<_,anyhow::Error>(json!({"status":"verified","mutations_performed":false,"role_binding_version":1,"reader_login":reader_login,"restored_target_requires_reader_nologin":true}))
+        let reader_can_log_in:bool=sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1").bind(&roles.public_reader).fetch_one(&mut *tx).await?;
+        Ok::<_,anyhow::Error>(BoundConfiguration{reader_can_log_in})
     }.await;
 	match result {
 		Ok(value) => {
@@ -665,11 +684,8 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	}
 	function_grants(&mut tx, &roles.importer_runtime, IMPORTER_RUNTIME_FUNCTIONS).await?;
 	exec(&mut tx,format!("GRANT USAGE ON SCHEMA edda_runtime TO {cache},{importer};GRANT SELECT ON edda_runtime.role_binding TO {cache},{importer};")).await?;
-	for (role, capability) in [
-		(&roles.cache_runtime, "cache"),
-		(&roles.importer_runtime, "importer"),
-		(&roles.public_reader, "reader"),
-	] {
+	for capability in ServiceCapability::ALL {
+		let role = capability.role(roles);
 		verify_capability_grants(&mut tx, role, capability, role).await?;
 	}
 	sqlx::query("INSERT INTO edda_runtime.role_binding(singleton,version,roles) VALUES(true,1,$1) ON CONFLICT(singleton) DO UPDATE SET roles=EXCLUDED.roles,configured_at=clock_timestamp()")
@@ -692,7 +708,7 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 pub async fn authorize_login(
 	db: &mut PgConnection,
 	login: &str,
-	capability: &str,
+	capability: ServiceCapability,
 ) -> Result<Value> {
 	let mut scope = metadata_scope(db).await?;
 	match authorize_login_checked(&mut scope, login, capability).await {
@@ -710,7 +726,7 @@ pub async fn authorize_login(
 async fn authorize_login_checked(
 	db: &mut PgConnection,
 	login: &str,
-	capability: &str,
+	capability: ServiceCapability,
 ) -> Result<Value> {
 	identifier(login)?;
 	let mut tx = db.begin().await?;
@@ -726,12 +742,7 @@ async fn authorize_login_checked(
 		!roles.names().iter().any(|r| r == login),
 		"login must be distinct from owner/capability roles"
 	);
-	let target = match capability {
-		"cache" => &roles.cache_runtime,
-		"importer" => &roles.importer_runtime,
-		"reader" => &roles.public_reader,
-		_ => anyhow::bail!("unknown service capability"),
-	};
+	let target = capability.role(&roles);
 	for owner in [
 		&roles.catalog_owner,
 		&roles.ingestion_owner,
@@ -743,7 +754,13 @@ async fn authorize_login_checked(
 		);
 	}
 	ensure!(
-		safe_role(&mut tx, target, false, capability == "reader").await?,
+		safe_role(
+			&mut tx,
+			target,
+			false,
+			capability == ServiceCapability::Reader
+		)
+		.await?,
 		"bound service capability does not exist"
 	);
 	verify_capability_grants(&mut tx, target, capability, target).await?;
@@ -790,7 +807,7 @@ async fn authorize_login_checked(
 		json!({"login":login,"capability":capability,"credentials":"use existing PostgreSQL authentication; no password was created or exposed"}),
 	)
 }
-async fn verify_service(db: &mut PgConnection, capability: &str) -> Result<()> {
+async fn verify_service(db: &mut PgConnection, capability: ServiceCapability) -> Result<()> {
 	let mut scope = metadata_scope(db).await?;
 	match verify_service_checked(&mut scope, capability).await {
 		Ok(()) => {
@@ -806,7 +823,10 @@ async fn verify_service(db: &mut PgConnection, capability: &str) -> Result<()> {
 	}
 }
 
-async fn verify_service_checked(db: &mut PgConnection, capability: &str) -> Result<()> {
+async fn verify_service_checked(
+	db: &mut PgConnection,
+	capability: ServiceCapability,
+) -> Result<()> {
 	let attributes=sqlx::query("SELECT pg_catalog.bool_or(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) AS elevated FROM pg_catalog.pg_roles WHERE rolname IN (current_user,session_user)").fetch_one(&mut *db).await?;
 	ensure!(
 		!attributes.get::<bool, _>("elevated"),
@@ -817,11 +837,7 @@ async fn verify_service_checked(db: &mut PgConnection, capability: &str) -> Resu
 			.fetch_one(&mut *db)
 			.await?;
 	let roles: RoleSet = serde_json::from_value(value)?;
-	let target = match capability {
-		"cache" => &roles.cache_runtime,
-		"importer" => &roles.importer_runtime,
-		_ => anyhow::bail!("unknown service capability"),
-	};
+	let target = capability.role(&roles);
 	let extras:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid WHERE m.member IN (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN (current_user,session_user)) AND r.rolname<>$1)")
         .bind(target).fetch_one(&mut *db).await?;
 	let distinct_session: bool = sqlx::query_scalar("SELECT session_user::pg_catalog.text<>$1")
@@ -888,11 +904,11 @@ async fn verify_service_checked(db: &mut PgConnection, capability: &str) -> Resu
 /// # Errors
 /// Returns an error if the cache service is not authorized for its configured capabilities.
 pub async fn verify_cache_service(db: &mut PgConnection) -> Result<()> {
-	verify_service(db, "cache").await
+	verify_service(db, ServiceCapability::Cache).await
 }
 /// # Errors
 /// Returns an error if the importer service is not authorized for its configured
 /// capabilities.
 pub async fn verify_importer_service(db: &mut PgConnection) -> Result<()> {
-	verify_service(db, "importer").await
+	verify_service(db, ServiceCapability::Importer).await
 }

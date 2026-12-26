@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_sources::{
 	ArtifactContext, DigestScope, EdsmPairContext, FailureReason, FailureStage,
 	MAX_KEYS_PER_OBJECT, MAX_KEYS_PER_RECORD, SourceDigest, SourceFailure, SourceFailureCode,

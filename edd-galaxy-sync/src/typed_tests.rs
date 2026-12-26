@@ -343,7 +343,7 @@ async fn a_failure_at_any_point_loses_no_message_and_no_dump() -> Result<()> {
 	fail_at(&mut fixture.db, 22).await?;
 	assert!(fixture.drain().await.is_err());
 	assert_eq!(storage::ack(fixture.root())?, 0);
-	let queued = spool::Reader::open(fixture.root())?.retained_after(0, 9, 9)?;
+	let queued = spool::Reader::open(fixture.root())?.page(1..=9, 9, usize::MAX)?;
 	assert_eq!(queued.len(), 4);
 	recover(&mut fixture.db).await?;
 	fixture.drain().await?;

@@ -56,8 +56,9 @@ fn authenticated_options(database_url: Option<&str>) -> Result<PgConnectOptions,
 		.filter(|value| !value.is_empty());
 	let address = address.as_deref();
 	let options = if let Some(database_url) = database_url {
-		let mut url = Url::parse(database_url)
-			.map_err(|_| sqlx::Error::Configuration("invalid PostgreSQL URL".into()))?;
+		let mut url = Url::parse(database_url).map_err(|error| {
+			sqlx::Error::Configuration(format!("invalid PostgreSQL URL: {error}").into())
+		})?;
 		// SQLx applies the last `password` parameter over the user-info password.
 		let url_password = url
 			.query_pairs()

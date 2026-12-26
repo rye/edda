@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
 	collections::HashSet,
 	fs,
+	ops::RangeInclusive,
 	path::{Path, PathBuf},
 };
 
@@ -88,42 +89,6 @@ impl Reader {
 			)?)?),
 			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
 		}
-	}
-	/// Up to `limit` retained messages after `after` and through `through`, in
-	/// order. Deleted sequences are skipped. Each call is its own short read
-	/// transaction, so a long scan does not keep capture's WAL from shrinking.
-	///
-	/// # Errors
-	/// Returns an error for a legacy queue, or if a message is unreadable or corrupted.
-	pub fn retained_after(
-		&self,
-		after: u64,
-		through: u64,
-		limit: usize,
-	) -> Result<Vec<(u64, Vec<u8>)>> {
-		let Self::Sqlite(db) = self else {
-			anyhow::bail!("scanning a legacy queue requires scripts/galaxy-queue-migrate.py");
-		};
-		db.prepare_cached(
-			"SELECT sequence,payload,sha256 FROM messages WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3",
-		)?
-		.query_map(
-			params![
-				i64::try_from(after)?,
-				i64::try_from(through)?,
-				i64::try_from(limit)?
-			],
-			|r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, Vec<u8>>(2)?)),
-		)?
-		.map(|row| {
-			let (sequence, payload, hash): (i64, Vec<u8>, Vec<u8>) = row?;
-			ensure!(
-				Sha256::digest(&payload).as_slice() == hash,
-				"queue payload checksum mismatch at {sequence}"
-			);
-			Ok((u64::try_from(sequence)?, payload))
-		})
-		.collect()
 	}
 	/// # Errors
 	/// Returns an error if the sequence is absent, unreadable, or corrupted.
@@ -260,26 +225,26 @@ impl Reader {
 			}
 		}
 	}
-	/// The first retained sequence in `from..=through`.
+	/// The first retained sequence in `range`.
 	///
 	/// # Errors
 	/// Returns an error if the queue cannot be read.
-	pub fn next_retained(&self, from: u64, through: u64) -> Result<Option<u64>> {
+	pub fn next_retained(&self, range: RangeInclusive<u64>) -> Result<Option<u64>> {
 		match self {
 			Self::Sqlite(db) => Ok(db
 				.query_row(
 					"SELECT min(sequence) FROM messages WHERE sequence BETWEEN ?1 AND ?2",
-					[i64::try_from(from)?, i64::try_from(through)?],
+					[i64::try_from(*range.start())?, i64::try_from(*range.end())?],
 					|r| r.get::<_, Option<i64>>(0),
 				)?
 				.map(i64::unsigned_abs)),
 			Self::Legacy(root) => Ok(storage::records(root)?
 				.into_iter()
 				.map(|record| record.0)
-				.find(|sequence| (from..=through).contains(sequence))),
+				.find(|sequence| range.contains(sequence))),
 		}
 	}
-	/// Up to `limit` consecutive retained messages, stopping after about
+	/// Up to `limit` retained messages in `range`, in order, stopping after about
 	/// `bytes` of payload. Payload checksums are not verified here. Each call
 	/// is its own read transaction, so a long scan never pins the WAL that
 	/// capture is appending to.
@@ -288,8 +253,7 @@ impl Reader {
 	/// Returns an error for a legacy queue, or if the queue cannot be read.
 	pub fn page(
 		&self,
-		from: u64,
-		through: u64,
+		range: RangeInclusive<u64>,
 		limit: usize,
 		bytes: usize,
 	) -> Result<Vec<Message>> {
@@ -301,8 +265,8 @@ impl Reader {
 			WHERE sequence BETWEEN ?1 AND ?2 ORDER BY sequence LIMIT ?3",
 		)?;
 		let mut rows = statement.query(params![
-			i64::try_from(from)?,
-			i64::try_from(through)?,
+			i64::try_from(*range.start())?,
+			i64::try_from(*range.end())?,
 			i64::try_from(limit)?
 		])?;
 		let mut page = Vec::new();
@@ -355,17 +319,18 @@ impl Reader {
 			oldest: edge(db, "ASC")?,
 		})
 	}
-	/// Which of the sequences in `from..=through` have a quarantine copy.
+	/// Which of the sequences in `range` have a quarantine copy.
 	///
 	/// # Errors
 	/// Returns an error if the queue cannot be read.
-	pub fn quarantined(&self, from: u64, through: u64) -> Result<HashSet<u64>> {
+	pub fn quarantined(&self, range: RangeInclusive<u64>) -> Result<HashSet<u64>> {
 		match self {
 			Self::Sqlite(db) => Ok(db
 				.prepare_cached("SELECT sequence FROM quarantine WHERE sequence BETWEEN ?1 AND ?2")?
-				.query_map([i64::try_from(from)?, i64::try_from(through)?], |r| {
-					Ok(r.get::<_, i64>(0)?.unsigned_abs())
-				})?
+				.query_map(
+					[i64::try_from(*range.start())?, i64::try_from(*range.end())?],
+					|r| Ok(r.get::<_, i64>(0)?.unsigned_abs()),
+				)?
 				.collect::<rusqlite::Result<_>>()?),
 			Self::Legacy(_) => anyhow::bail!("quarantine lookup requires a SQLite queue"),
 		}

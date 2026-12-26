@@ -57,7 +57,7 @@ fn capture(fixture: &Fixture, messages: &[Value]) -> Result<()> {
 
 fn held(fixture: &Fixture) -> Result<Vec<(u64, String, String)>> {
 	Ok(Ledger::open(fixture.root())?
-		.held(1, i64::MAX as u64, 1_000)?
+		.held(1..=i64::MAX as u64, 1_000)?
 		.into_iter()
 		.map(|held| {
 			(
@@ -71,7 +71,7 @@ fn held(fixture: &Fixture) -> Result<Vec<(u64, String, String)>> {
 
 fn quarantined(fixture: &Fixture) -> Result<Vec<u64>> {
 	let mut found: Vec<_> = spool::Reader::open(fixture.root())?
-		.quarantined(1, i64::MAX as u64)?
+		.quarantined(1..=i64::MAX as u64)?
 		.into_iter()
 		.collect();
 	found.sort_unstable();
@@ -397,8 +397,8 @@ async fn refused_storage_never_records_an_undecided_run() -> Result<()> {
 		assert_eq!(storage::ack(fixture.root())?, 2, "{what}");
 		assert_eq!(held(&fixture)?, [], "{what}");
 		let ledger = Ledger::open(fixture.root())?;
-		assert_eq!(ledger.unrecorded(1, 2)?, 0, "{what}");
-		assert_eq!(ledger.unrecorded(3, 6)?, 4, "{what}");
+		assert_eq!(ledger.unrecorded(1..=2)?, 0, "{what}");
+		assert_eq!(ledger.unrecorded(3..=6)?, 4, "{what}");
 		if let Some(rest) = rest.take() {
 			capture(&fixture, &rest)?;
 		}
@@ -409,7 +409,7 @@ async fn refused_storage_never_records_an_undecided_run() -> Result<()> {
 	patience.gate = refusing_in_a_run(&[Step::Read, Step::Rejected, Step::Outcomes, Step::Ack], 3);
 	fixture.work(None, patience).await?;
 	assert_eq!(storage::ack(fixture.root())?, 6);
-	assert_eq!(Ledger::open(fixture.root())?.unrecorded(1, 6)?, 0);
+	assert_eq!(Ledger::open(fixture.root())?.unrecorded(1..=6)?, 0);
 	let held: Vec<_> = held(&fixture)?.into_iter().map(|held| held.0).collect();
 	assert_eq!(held, [3, 4]);
 	assert_eq!(quarantined(&fixture)?, [3, 4]);

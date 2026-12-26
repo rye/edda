@@ -114,7 +114,9 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			};
 			crate::configure_commander_profile(db, &profile, &roles).await
 		}
-		Command::Audit => crate::audit_commander_profile(db).await,
+		Command::Audit => Ok(serde_json::to_value(
+			crate::audit_commander_profile(db).await?,
+		)?),
 		Command::AuditLogin {
 			login,
 			capability,
@@ -224,7 +226,7 @@ where
 	edd_pg_session::ensure_idle_connection(db).await?;
 	let status = crate::audit_commander_profile(db).await?;
 	ensure!(
-		status["profile_id"] == expected.profile_id.to_string(),
+		status.profile_id == expected.profile_id,
 		"physical rebind profile differs from audited authority"
 	);
 	edd_commander::perform_physical_rebind_with_hook(db, path, expected, marker, limits, hook).await

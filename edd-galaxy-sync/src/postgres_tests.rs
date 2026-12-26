@@ -476,7 +476,7 @@ async fn every_message_gets_an_outcome_while_others_arrive() -> Result<()> {
 	assert_eq!(storage::ack(&root)?, 752);
 	// Every acknowledged message has an outcome; only the first was merged.
 	let ledger = Ledger::open(&root)?;
-	assert_eq!(ledger.unrecorded(1, 752)?, 0);
+	assert_eq!(ledger.unrecorded(1..=752)?, 0);
 	let totals = ledger.totals()?;
 	assert_eq!((totals.held, totals.counts["rejected"]), (751, 1));
 	assert_eq!(totals.counts["unsupported_schema"], 750);

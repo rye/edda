@@ -98,11 +98,11 @@ pub(super) async fn reconcile_artifacts(
 				.context("raw artifact has no SQL receipt metadata")?;
 			let mut expected_value = serde_json::to_value(&expected)?;
 			let mut stored_value = serde_json::to_value(stored)?;
-			expected_value
-				.as_object_mut()
-				.unwrap()
-				.remove("record_index");
-			stored_value.as_object_mut().unwrap().remove("record_index");
+			for value in [&mut expected_value, &mut stored_value] {
+				if let Some(fields) = value.as_object_mut() {
+					fields.remove("record_index");
+				}
+			}
 			ensure!(
 				expected_value == stored_value,
 				"raw record differs from SQL receipt metadata"

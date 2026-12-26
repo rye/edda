@@ -22,7 +22,7 @@ async fn scram_cluster() -> Result<IsolatedPostgres> {
 	)))
 	.execute(&mut admin)
 	.await
-	.map_err(|_| anyhow::anyhow!("could not create authentication fixture role"))?;
+	.map_err(|_withheld| anyhow::anyhow!("could not create authentication fixture role"))?;
 	admin.close().await?;
 	let hba = pg.data_dir().join("pg_hba.conf");
 	let original = fs::read_to_string(&hba)?;
@@ -145,7 +145,7 @@ async fn socket_pgpass() -> Result<()> {
 async fn socket_pgpass_child() -> Result<()> {
 	if let Ok(url) = std::env::var("EDDINGTON_TEST_SOCKET_URL") {
 		let options = edd_pg_session::connect_options(Some(&url))
-			.map_err(|_| anyhow::anyhow!("invalid fixture connection options"))?;
+			.map_err(|_withheld| anyhow::anyhow!("invalid fixture connection options"))?;
 		let result = PgConnection::connect_with(&options).await;
 		if std::env::var("EDDINGTON_TEST_SOCKET_SUCCESS")?.as_str() == "yes" {
 			ensure!(result.is_ok(), "socket authentication failed");

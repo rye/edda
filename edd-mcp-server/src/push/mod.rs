@@ -107,8 +107,8 @@ fn subscription_id(url: &str, filter: &Filter) -> Result<String> {
 
 fn request(params: Value) -> Result<(Request, String)> {
 	// Never echo the parser's message, which can quote a secret.
-	let mut request: Request =
-		serde_json::from_value(params).map_err(|_| invalid("Invalid subscription request"))?;
+	let mut request: Request = serde_json::from_value(params)
+		.map_err(|_withheld| invalid("Invalid subscription request"))?;
 	ensure!(request.name == NAME, invalid("Unknown event name"));
 	ensure!(
 		request.delivery.mode == "webhook",
@@ -390,7 +390,7 @@ async fn read_stream(bridge: &Bridge, push: &Push) -> Result<()> {
 	{
 		for data in decoder.feed(&chunk)? {
 			let message: StreamMessage = serde_json::from_str(&data)
-				.map_err(|_| anyhow::anyhow!("invalid stream message"))?;
+				.map_err(|_withheld| anyhow::anyhow!("invalid stream message"))?;
 			let state = match message {
 				StreamMessage::Ready { .. } => Some("waiting"),
 				StreamMessage::Event { .. } => Some("receiving"),

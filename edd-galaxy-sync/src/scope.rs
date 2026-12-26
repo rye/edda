@@ -56,7 +56,10 @@ impl Scope {
 		edd_eddn::storage::atomic(&root.join(FILE), self)
 	}
 	pub(crate) fn id(&self) -> String {
-		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
+		format!(
+			"{:x}",
+			Sha256::digest(serde_json::to_vec(self).expect("plain data always serializes"))
+		)
 	}
 	/// Names what this scope has imported into the galaxy tables: the
 	/// checkpoints, receipts and chain of dumps. A root that was used with the

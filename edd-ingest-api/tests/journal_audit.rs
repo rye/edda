@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 use serde_json::{Value, json};

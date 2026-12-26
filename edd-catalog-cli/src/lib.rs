@@ -324,7 +324,10 @@ pub fn run_cli(command_line: Vec<std::ffi::OsString>) -> Result<()> {
 	let env_file = Path::new(".env");
 	if !edd_config::help_requested(&command_line) && env_file.try_exists()? {
 		// Load before starting Tokio. Keep values out of dotenv parse errors.
-		dotenvy::from_path(env_file).map_err(|_| anyhow::anyhow!("could not load .env"))?;
+		dotenvy::from_path(env_file).map_err(|error| match error {
+			dotenvy::Error::Io(error) => anyhow::Error::new(error).context("could not load .env"),
+			_ => anyhow::anyhow!("could not load .env: a line is invalid"),
+		})?;
 	}
 	let args: Args = edd_config::parse_or_exit(edd_config::try_parse_profile_from(
 		"edd-catalog-cli",

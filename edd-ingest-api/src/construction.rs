@@ -250,8 +250,9 @@ impl Index {
 			}
 			return;
 		}
-		if !self.sites.contains_key(&id) && self.sites.len() == MAX_SITES {
-			let oldest = self
+		if !self.sites.contains_key(&id)
+			&& self.sites.len() == MAX_SITES
+			&& let Some(oldest) = self
 				.sites
 				.iter()
 				.min_by_key(|(_, site)| {
@@ -260,8 +261,8 @@ impl Index {
 						.map_or(0, |v| v.evidence.sequence.parse::<u64>().unwrap_or(0))
 				})
 				.map(|(id, _)| *id)
-				.unwrap();
-			let removed = self.sites.remove(&oldest).unwrap();
+			&& let Some(removed) = self.sites.remove(&oldest)
+		{
 			self.bytes -= removed
 				.observations
 				.values()

@@ -272,6 +272,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		archive_dir: raw.path.clone(),
 		output_dir: source.root().join("backup"),
 		limits: BackupLimits::default(),
+		service_connect: None,
 	};
 	let locked = OpenOptions::new()
 		.read(true)
@@ -315,6 +316,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		archive_dir: raw.path.clone(),
 		output_dir: source.root().join("tiny-backup"),
 		limits: tiny,
+		service_connect: None,
 	};
 	ensure!(
 		backup(&mut db, &tiny_options).await.is_err() && !tiny_options.output_dir.exists(),
@@ -329,6 +331,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 			archive_dir: raw.path.clone(),
 			output_dir: source.root().join("low-space-backup"),
 			limits,
+			service_connect: None,
 		};
 		ensure!(
 			backup(&mut db, &low)
@@ -524,6 +527,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		archive_dir: raw.path.clone(),
 		output_dir: source.root().join("unsupported-broad-backup"),
 		limits: BackupLimits::default(),
+		service_connect: None,
 	};
 	ensure!(
 		backup(&mut db, &broad)

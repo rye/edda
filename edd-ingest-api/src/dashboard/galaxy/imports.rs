@@ -221,7 +221,7 @@ fn read(path: &Path) -> Result<Sample, ReadStatus> {
 	#[cfg(not(unix))]
 	let file_identity = None;
 	Ok(Sample {
-		checkpoint: serde_json::from_slice(&bytes).map_err(|_| ReadStatus::Unavailable)?,
+		checkpoint: serde_json::from_slice(&bytes).map_err(|_malformed| ReadStatus::Unavailable)?,
 		file_identity,
 		modified_at_unix: metadata
 			.modified()

@@ -104,7 +104,7 @@ async fn public_center_selectors_override_private_context_and_never_guess_or_sub
 	)?;
 	edd_catalog::load_extract(&mut db, &alias.0).await?;
 	edd_runtime::configure_roles(&mut db, &roles).await?;
-	edd_runtime::authorize_login(&mut db, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut db, &login, edd_runtime::ServiceCapability::Reader).await?;
 	let private_calls = Arc::new(AtomicUsize::new(0));
 	let calls = private_calls.clone();
 	let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();

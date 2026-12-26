@@ -277,9 +277,9 @@ fn warn_once(path: &Path, messages: &mut dyn Write, warning: std::fmt::Arguments
 }
 
 fn rewrite_config(source: &str, prefix: &Path) -> Result<Option<String>> {
-	let mut document: DocumentMut = source
-		.parse()
-		.map_err(|_| anyhow::anyhow!("cannot edit TOML configuration"))?;
+	let mut document: DocumentMut = source.parse().map_err(|error: toml_edit::TomlError| {
+		crate::invalid_toml(source, "TOML configuration", error.span())
+	})?;
 	let mut changed = false;
 	for (key, item) in document.iter_mut() {
 		if is_config_path_flag(&key.get().replace('_', "-"))

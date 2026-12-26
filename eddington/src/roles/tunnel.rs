@@ -228,12 +228,12 @@ async fn health(http: &reqwest::Client, file: &Path) -> Upstream {
 impl Tunnel {
 	/// Check that the API is ready and accepts the reader.
 	async fn ready(&self, http: &reqwest::Client) -> Result<()> {
-		let unreachable = || anyhow::anyhow!("cannot reach local ingest-api readiness checks");
+		let unreachable = "cannot reach local ingest-api readiness checks";
 		let response = http
 			.get(format!("{}/health/ready", self.server))
 			.send()
 			.await
-			.map_err(|_| unreachable())?;
+			.context(unreachable)?;
 		let ready = response.status() == reqwest::StatusCode::OK
 			&& response
 				.json::<serde_json::Value>()
@@ -246,7 +246,7 @@ impl Tunnel {
 			.bearer_auth(token.trim())
 			.send()
 			.await
-			.map_err(|_| unreachable())?
+			.context(unreachable)?
 			.status();
 		ensure!(
 			status == reqwest::StatusCode::OK || status == reqwest::StatusCode::NO_CONTENT,

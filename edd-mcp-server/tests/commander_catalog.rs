@@ -1,4 +1,5 @@
 //! Actual private API -> MCP -> restricted catalog proof; no live setup or speech.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
@@ -248,7 +249,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 	)?;
 	edd_catalog::load_extract(&mut db, &public.0).await?;
 	edd_runtime::configure_roles(&mut db, &roles).await?;
-	edd_runtime::authorize_login(&mut db, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut db, &login, edd_runtime::ServiceCapability::Reader).await?;
 	let mut reader = PgConnection::connect_with(&database.options().username(&login)).await?;
 	sqlx::query("SET default_transaction_read_only=off")
 		.execute(&mut reader)

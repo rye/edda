@@ -70,7 +70,7 @@ pub(super) async fn system(
 ) -> Result<Json<Value>, Error> {
 	let not_found = || error(StatusCode::NOT_FOUND, "system_not_found");
 	// No system has an address that the column can't hold.
-	let address = i64::try_from(address).map_err(|_| not_found())?;
+	let address = i64::try_from(address).map_err(|_out_of_range| not_found())?;
 	let mut db = connect(&state).await?;
 	read_system(&mut db, address)
 		.await

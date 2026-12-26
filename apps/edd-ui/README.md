@@ -111,6 +111,7 @@ in `src/next/ui/icons/game.tsx`.
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
 than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 The data and the list of pages are in `preview/fixtures.ts`.
 
@@ -779,7 +780,7 @@ see the controls and legend.
 `/v1/dashboard/commander/context` and fly there. The notice gives the age
 when known and flags missing journal data. If a refresh fails, it says when
 the flight used an older position. A refused read hides the position.
-The choice is disabled when there is no location, and says so.
+The choice is off when there is no location, and says so.
 
 Enable **Options**, **Orbit selection** in 3D to zoom toward the current selection or
 the next system you pick. After a 1.2-second approach the camera turns
@@ -815,7 +816,8 @@ in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,
 whichever comes first, plus any tiles the current view still needs.
 Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
-cells and says why tiles are absent. Clicking a cell in either source lists up
+cells. Everyone reads that the detailed map is not ready, and people who maintain
+the store also read why. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
 
 "Not seen in" colors the map by the share of systems older than the chosen

@@ -738,9 +738,11 @@ async fn a_worker_publishes_its_outcome_totals() -> Result<()> {
 	let mut fixture = Fixture::start(&pg).await?;
 	let unknown = || envelope("fixture/1", &json!({}));
 	merge(&fixture, &[jump(1), unknown(), jump(1)]).await?;
-	merge(&fixture, &[unknown()]).await?;
+	let mut invalid = jump(1);
+	invalid["message"]["timestamp"] = json!("private invalid time");
+	merge(&fixture, &[unknown(), invalid]).await?;
 	let recent = "SELECT count(*) FROM edda_galaxy.eddn_recent_outcome";
-	assert_eq!(fixture.count(recent).await?, 4);
+	assert_eq!(fixture.count(recent).await?, 5);
 	let outcomes: Value = sqlx::query_scalar("SELECT outcomes FROM edda_galaxy.eddn_worker_status")
 		.fetch_one(&mut fixture.db)
 		.await?;
@@ -751,11 +753,16 @@ async fn a_worker_publishes_its_outcome_totals() -> Result<()> {
 			&outcomes["untracked"],
 			&outcomes["tracked_from"]
 		),
-		(&json!(2), &json!(0), &json!(1))
+		(&json!(3), &json!(0), &json!(1))
 	);
 	assert_eq!(outcomes["counts"].as_object().unwrap().len(), 10);
 	assert_eq!(outcomes["counts"]["unsupported_schema"], 2);
 	assert_eq!(outcomes["counts"]["test_message"], 0);
+	assert_eq!(outcomes["rejections"]["held"], 1);
+	let rejection = &outcomes["rejections"]["sample"][0];
+	assert_eq!(rejection["sequence"], "5");
+	assert_eq!(rejection["reason"], "invalid_time");
+	assert!(!outcomes.to_string().contains("private invalid time"));
 	let kinds = outcomes["kinds"].as_array().unwrap();
 	assert_eq!(kinds[0]["schema"], "fixture/1");
 	assert_eq!(

@@ -238,7 +238,7 @@ test("health is still judged when the worker runs without a quota", () => {
 
 test("retained errors have exact message numbers and safe explanations even outside the top kinds", () => {
 	const row = {
-		sequence: "9007199254740993", schema: "journal/1", event: "ApproachSettlement",
+		sequence: "9007199254740993", schema: "approachsettlement/1", event: "ApproachSettlement",
 		recorded_at: "2026-01-02T03:04:05Z", reason: "position_address_mismatch",
 	};
 	const shown = text(show(outcomes({
@@ -246,9 +246,11 @@ test("retained errors have exact message numbers and safe explanations even outs
 	})));
 	expect(shown).toContain("3 messages were rejected and need a look");
 	expect(shown).toContain("Showing 2 of 3 kept rejections");
-	expect(shown).toContain("9007199254740993 ApproachSettlement · journal/1 the coordinates fall outside the region encoded by the system address 2026-01-02 03:04:05");
+	expect(shown).toContain("9007199254740993 ApproachSettlement · approachsettlement/1 the coordinates fall outside the region encoded by the system address 2026-01-02 03:04:05");
 	expect(shown).toContain("Unclassified error");
-	expect(shown).not.toMatch(/raw private error|replay --errors/);
+	expect(shown).not.toContain("raw private error");
+	expect(shown).toContain("replay --errors");
+	expect(show(outcomes({ rejections: { held: 1, sample: [row] } }))).not.toContain("replay --errors");
 	for (const rejections of [null, { held: 1, sample: [null] }, { held: 0, sample: [row] }]) {
 		const old = text(show({ ...outcomes(), rejections }));
 		expect(old).toContain("12 messages were rejected");

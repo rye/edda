@@ -121,9 +121,17 @@ each publication. It is null when they cannot be read.
 | `held`, `held_bytes` | Messages kept for [replay](GALAXY-SYNC.md#spool-retention) |
 | `counts` | Messages by outcome since tracking began. Each message is counted once; a replay moves a held message to its new outcome |
 | `kinds` | Up to 64 combinations of `schema`, `event`, `classification` and `reason` with `messages`, `held`, `last_sequence` and `last_at`, the most held first |
+| `rejections` | Exact `held` rejection count and a `sample` of up to 12 retained rejections. Absent on older workers, null if diagnostics could not be read |
 | `spool` | Payload `bytes` against `quota_bytes`, `file_bytes` on disk, `oldest_sequence` and `oldest_at`. `quota_bytes` is null for a worker that runs without retention |
 
-`reason` says why a message was `ignored`: `older_observation`, `unchanged`,
+Each rejection sample includes a decimal string `sequence`, `schema`, `event`,
+ledger recording time `recorded_at` and a fixed `reason` code. The code is null
+for unrecognized errors. The worker also checks previously recorded held rows,
+even when the original kind had no reason. Only messages still held qualify.
+The sample has its own limit independent of `kinds`. Neither list includes raw
+rejection errors.
+
+For ignored messages, `reason` says why a message was `ignored`: `older_observation`, `unchanged`,
 `future_observation` or [`station_not_loaded`](GALAXY-SYNC.md).
 
 The EDDN feed serves one source per client. It keeps the client's current

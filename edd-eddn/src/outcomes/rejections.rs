@@ -4,7 +4,7 @@ use super::Ledger;
 use anyhow::Result;
 use std::collections::BTreeSet;
 
-/// Only exact diagnostics emitted by the EDDN reader have a public code.
+/// Only recognized diagnostics emitted by the EDDN reader have a public code.
 /// Unknown errors may contain arbitrary strings from a message or database.
 pub(super) fn category(schema: &str, error: Option<&str>) -> Option<&'static str> {
 	let detail = error?.strip_prefix(schema)?.strip_prefix(": ")?;
@@ -18,6 +18,16 @@ pub(super) fn category(schema: &str, error: Option<&str>) -> Option<&'static str
 		"the message has no time" => "missing_time",
 		"the body has no ID" => "missing_body_id",
 		"the station has no market ID" => "missing_market_id",
+		"the carrier has no market ID" => "missing_carrier_market_id",
+		"the organism has no species" => "missing_species",
+		"a material has no price" => "missing_price",
+		"a material has no quantity" => "missing_quantity",
+		"a negative offer" => "negative_offer",
+		"a material is there twice" => "duplicate_material",
+		"a material has no name" => "missing_material_name",
+		"the name of a material is too long" => "long_material_name",
+		// The reader quotes the supplied timestamp. Never include that value.
+		text if text.starts_with("invalid time \"") && text.ends_with('"') => "invalid_time",
 		"the codex entry has no ID" => "missing_codex_id",
 		"conflicting Codex system names" => "conflicting_system_names",
 		_ => return None,

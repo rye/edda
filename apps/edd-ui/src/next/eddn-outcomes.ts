@@ -47,6 +47,15 @@ const rejectionLabels: ReadonlyMap<string, string> = new Map([
 	["missing_time", "the observation time is missing"],
 	["missing_body_id", "the body ID is missing"],
 	["missing_market_id", "the station market ID is missing"],
+	["missing_carrier_market_id", "the carrier market ID is missing"],
+	["missing_species", "the organism species is missing"],
+	["missing_price", "the material price is missing"],
+	["missing_quantity", "the material quantity is missing"],
+	["negative_offer", "the offer has a negative price or quantity"],
+	["duplicate_material", "the same material appears twice"],
+	["missing_material_name", "the material name is missing"],
+	["long_material_name", "the material name is too long"],
+	["invalid_time", "the observation time is invalid or implausible"],
 	["missing_codex_id", "the Codex entry ID is missing"],
 	["conflicting_system_names", "the Codex report gives conflicting system names"],
 ]);
@@ -75,7 +84,7 @@ interface Rejection {
 	schema?: string;
 	event?: string;
 	recordedAt?: string;
-	explanation: string;
+	explanation?: string;
 }
 export interface Outcomes {
 	rejections?: { held: bigint; sample: Rejection[] };
@@ -121,7 +130,7 @@ function readRejections(value: unknown): Outcomes["rejections"] {
 		if (!sequence) return;
 		sample.push({
 			sequence, schema: text(row.schema), event: text(row.event), recordedAt: text(row.recorded_at),
-			explanation: rejectionLabels.get(text(row.reason) ?? "") ?? "Unclassified error. Details are private to the worker.",
+			explanation: rejectionLabels.get(text(row.reason) ?? ""),
 		});
 	}
 	return { held, sample };

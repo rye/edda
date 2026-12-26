@@ -224,7 +224,7 @@ rejection. This is a sample, not a history of discarded or resolved messages.
 
 The worker recognizes fixed error categories in existing and new held rows. It
 checks up to 1,024 held rows per report for additional examples, so older entries
-may appear over several reports. This needs no replay, new login or migration.
+can take many reports to appear in a large ledger. This needs no replay, new login or migration.
 Unrecognized errors stay unclassified. To inspect raw errors locally, run this
 on the worker's host:
 

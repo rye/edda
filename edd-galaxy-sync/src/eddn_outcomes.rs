@@ -20,6 +20,7 @@ pub(crate) struct Outcomes {
 	ledger: Option<Ledger>,
 	rejections: RejectionSample,
 	warned: bool,
+	warned_rejections: bool,
 }
 
 impl Outcomes {
@@ -31,6 +32,7 @@ impl Outcomes {
 			ledger: None,
 			rejections: RejectionSample::default(),
 			warned: false,
+			warned_rejections: false,
 		}
 	}
 
@@ -81,7 +83,12 @@ impl Outcomes {
 			})
 			.collect();
 		// An unavailable diagnostic must not hide the ordinary outcome totals.
-		let rejections = self.rejections.read(ledger).ok().map(|(held, sample)| {
+		let diagnostics = self.rejections.read(ledger);
+		if diagnostics.is_err() && !self.warned_rejections {
+			eprintln!("warning: EDDN rejection details could not be read from the outcome ledger");
+		}
+		self.warned_rejections = diagnostics.is_err();
+		let rejections = diagnostics.ok().map(|(held, sample)| {
 			let rows: Vec<_> = sample
 				.into_iter()
 				.map(|row| {
@@ -126,10 +133,22 @@ fn status_explains_pre_category_rejections_without_copying_errors() -> Result<()
 	crate::init(root)?;
 	let queue = Queue::new(&Connections::new(root), edd_eddn::retry::Gate::default());
 	let mut ledger = Ledger::open(root)?;
-	let known = "journal/1: the position is outside the cube of the system address";
+	let payload = json!({
+		"$schemaRef": "https://eddn.edcd.io/schemas/approachsettlement/1",
+		"header": {"gameversion": "4.0"},
+		"message": {
+			"event": "ApproachSettlement", "timestamp": "2026-01-01T00:00:00Z",
+			"StarSystem": "Sol", "SystemAddress": 10_477_373_803_u64, "StarPos": [10000, 0, 0]
+		}
+	});
+	let error = edd_galaxy_model::eddn::read(&serde_json::to_vec(&payload)?)
+		.err()
+		.context("expected the reader to reject the conflicting position")?;
+	let known = format!("{error:#}");
+	let known = known.as_str();
 	let rejected = |sequence, reason: &str| Entry {
 		sequence,
-		schema: Some("journal/1".into()),
+		schema: Some("approachsettlement/1".into()),
 		event: Some("ApproachSettlement".into()),
 		classification: Classification::Rejected,
 		reason: Some(reason.into()),
@@ -151,16 +170,18 @@ fn status_explains_pre_category_rejections_without_copying_errors() -> Result<()
 
 	ledger.commit(&[
 		rejected(2, &format!("{known} private detail")),
-		rejected(3, "journal/1: the message has no time"),
+		rejected(3, "approachsettlement/1: the message has no time"),
+		rejected(4, r#"approachsettlement/1: invalid time "private detail""#),
 	])?;
-	let next = worker.totals(&queue, 3)?;
-	assert_eq!(next["rejections"]["held"], 3);
+	let next = worker.totals(&queue, 4)?;
+	assert_eq!(next["rejections"]["held"], 4);
 	let rows = &next["rejections"]["sample"];
-	assert_eq!(rows[0]["reason"], "missing_time");
-	assert_eq!(rows[1]["sequence"], "2");
-	assert!(rows[1]["reason"].is_null());
-	assert_eq!(rows[2]["event"], "ApproachSettlement");
-	assert!(rows[2]["recorded_at"].is_string());
+	assert_eq!(rows[0]["reason"], "invalid_time");
+	assert_eq!(rows[1]["reason"], "missing_time");
+	assert_eq!(rows[2]["sequence"], "2");
+	assert!(rows[2]["reason"].is_null());
+	assert_eq!(rows[3]["event"], "ApproachSettlement");
+	assert!(rows[3]["recorded_at"].is_string());
 	assert!(!next.to_string().contains("private detail"));
 	assert_eq!(ledger.held(1, 1, 1)?[0].reason.as_deref(), Some(known));
 	Ok(())

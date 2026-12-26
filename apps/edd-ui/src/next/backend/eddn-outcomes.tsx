@@ -83,11 +83,13 @@ function Details({ outcomes, worker }: { outcomes: Outcomes; worker: string }) {
 }
 
 function Rejections({ rejections }: Pick<Outcomes, "rejections">) {
-	if (!rejections) return <p>To list the errors of rejected messages, run <code>eddington galaxy --root &lt;spool&gt; replay --errors</code> on the worker's host.</p>;
+	const hint = <p>To list the errors of rejected messages, run <code>eddington galaxy --root &lt;spool&gt; replay --errors</code> on the worker's host.</p>;
+	if (!rejections) return hint;
 	const { held, sample } = rejections;
+	const incomplete = BigInt(sample.length) < held;
 	return <>
 		<h3>Why messages were rejected</h3>
-		{BigInt(sample.length) < held && <p className="resolution">Showing {sample.length} of {count(held)} kept rejections. The worker samples up to 12 across reports.</p>}
+		{incomplete && <p className="resolution">Showing {sample.length} of {count(held)} kept rejections. The worker samples up to 12 across reports.</p>}
 		{sample.length > 0 && <div className="outcome-frame" tabIndex={0} role="region" aria-label="Kept rejections">
 			<table className="outcome-kinds" role="table">
 				<thead role="rowgroup"><tr role="row">
@@ -96,11 +98,15 @@ function Rejections({ rejections }: Pick<Outcomes, "rejections">) {
 				<tbody role="rowgroup">{sample.map(row => <tr key={row.sequence.toString()} role="row">
 					<th scope="row" role="rowheader" data-label="Message">{row.sequence.toString()}</th>
 					<td role="cell" data-label="Event">{nameOf(row.event)} · {nameOf(row.schema)}</td>
-					<td role="cell" data-label="Why" className="why">{row.explanation}</td>
+					<td role="cell" data-label="Why" className="why">{row.explanation ?? "Unclassified error"}</td>
 					<td role="cell" data-label="Recorded" className="seen">{moment(row.recordedAt)}</td>
 				</tr>)}</tbody>
 			</table>
 		</div>}
+		{(incomplete || sample.some(row => !row.explanation)) && <details>
+			<summary>Inspect original errors on the worker</summary>
+			{hint}
+		</details>}
 	</>;
 }
 

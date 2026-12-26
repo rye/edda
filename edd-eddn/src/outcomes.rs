@@ -654,7 +654,7 @@ fn kind_id(tx: &Transaction<'_>, entry: &Entry) -> Result<i64> {
 	let schema = name(entry.schema.as_deref(), NAME_BYTES).unwrap_or_default();
 	let event = name(entry.event.as_deref(), NAME_BYTES).unwrap_or_default();
 	// Never publish raw errors. They can contain arbitrary message content.
-	// Only a known, exact diagnostic may add a fixed category to the totals.
+	// Only a recognized diagnostic may add a fixed category to the totals.
 	let reason = if entry.classification == Classification::Rejected {
 		rejections::category(&schema, entry.reason.as_deref()).map(str::to_owned)
 	} else {

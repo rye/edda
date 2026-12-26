@@ -429,7 +429,9 @@ impl IsolatedPostgres {
 	pub async fn stop(&mut self) -> Result<()> {
 		if let Some(child) = self.child.as_mut() {
 			signal_child(child, libc::SIGINT)?;
-			if let Err(error) = wait_exit(child, Duration::from_secs(5)).await {
+			// The server writes everything to disk before it exits. Beside other tests
+			// on a slow disk that can take longer than a few seconds.
+			if let Err(error) = wait_exit(child, Duration::from_secs(30)).await {
 				if let Some(mut child) = self.child.take() {
 					kill_group(&mut child);
 				}

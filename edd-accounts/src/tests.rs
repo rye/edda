@@ -11,7 +11,7 @@ use axum::{
 	http::{Method, Request, StatusCode, header},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
-use edd_test_support::TestDatabase;
+use edd_test_support::{MailServer, TestDatabase};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -20,14 +20,14 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const DOMAIN: &str = "example.com";
-const ORIGIN: &str = "https://app.example.com";
+pub(crate) const ORIGIN: &str = "https://app.example.com";
 
 const PRESENT: u8 = 1;
 const VERIFIED: u8 = 4;
 const HAS_CREDENTIAL: u8 = 0x40;
 
 /// A passkey, and what an attacker could change about its answers.
-struct Authenticator {
+pub(crate) struct Authenticator {
 	key: SigningKey,
 	id: [u8; 16],
 	user: Vec<u8>,
@@ -38,7 +38,7 @@ struct Authenticator {
 }
 
 impl Authenticator {
-	fn new() -> Self {
+	pub(crate) fn new() -> Self {
 		let mut secret = [7; 32];
 		getrandom::fill(&mut secret[1..]).unwrap();
 		Self {
@@ -116,31 +116,33 @@ impl Authenticator {
 	}
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
 	database: TestDatabase,
 	config: Config,
 	accounts: Accounts,
+	pub(crate) mail: MailServer,
 }
 
 /// One browser with its cookie.
-struct Browser {
+pub(crate) struct Browser {
 	routes: Router,
 	cookie: Option<String>,
 }
 
-struct Answer {
-	status: StatusCode,
-	body: Value,
+pub(crate) struct Answer {
+	pub(crate) status: StatusCode,
+	pub(crate) body: Value,
 }
 
 impl Answer {
-	fn is(&self, status: StatusCode, code: &str) -> bool {
+	pub(crate) fn is(&self, status: StatusCode, code: &str) -> bool {
 		self.status == status && self.body["error"] == code
 	}
 }
 
 impl Fixture {
-	async fn new() -> Result<Self> {
+	pub(crate) async fn new() -> Result<Self> {
+		let mail = MailServer::start().await?;
 		let mut database = TestDatabase::create().await?;
 		let login = format!("{}_api", database.name());
 		database.register_role_cleanup(vec![login.clone()])?;
@@ -157,15 +159,40 @@ impl Fixture {
 			port: None,
 			domain: DOMAIN.into(),
 			origin: ORIGIN.into(),
+			mail: Some(toml::from_str(&format!(
+				"server = '127.0.0.1'\nport = {}\nsecurity = 'none'\n\
+				from = 'Eddington <no-reply@example.com>'",
+				mail.port()
+			))?),
 		};
 		Ok(Self {
 			accounts: Accounts::open(&config).await?,
 			config,
 			database,
+			mail,
 		})
 	}
 
-	async fn link(&self, email: &str) -> Result<String> {
+	/// Changes the database behind the API's back.
+	pub(crate) async fn sql(&self, sql: &str) -> Result<()> {
+		let mut db = self.database.connect().await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+			.execute(&mut db)
+			.await?;
+		Ok(())
+	}
+
+	pub(crate) async fn column<T>(&self, sql: &str) -> Result<Vec<T>>
+	where
+		T: Send + Unpin + for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+	{
+		let mut db = self.database.connect().await?;
+		Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+			.fetch_all(&mut db)
+			.await?)
+	}
+
+	pub(crate) async fn link(&self, email: &str) -> Result<String> {
 		let mut db = self.database.connect().await?;
 		let account = if let Some(account) = operator::find(&mut db, email).await? {
 			account.id
@@ -179,14 +206,14 @@ impl Fixture {
 		Ok(token.expose().to_owned())
 	}
 
-	fn browser(&self) -> Browser {
+	pub(crate) fn browser(&self) -> Browser {
 		Browser {
 			routes: self.accounts.routes(),
 			cookie: None,
 		}
 	}
 
-	async fn enrolled(&self, email: &str) -> Result<(Browser, Authenticator)> {
+	pub(crate) async fn enrolled(&self, email: &str) -> Result<(Browser, Authenticator)> {
 		let mut browser = self.browser();
 		let mut passkey = Authenticator::new();
 		let link = self.link(email).await?;
@@ -197,10 +224,31 @@ impl Fixture {
 }
 
 impl Browser {
-	async fn send(&mut self, method: Method, path: &str, body: Option<Value>) -> Result<Answer> {
+	pub(crate) async fn send(
+		&mut self,
+		method: Method,
+		path: &str,
+		body: Option<Value>,
+	) -> Result<Answer> {
+		self.exchange("app.example.com", method, path, body).await
+	}
+
+	/// Posts with another `Host` than the real one.
+	pub(crate) async fn post_to(&mut self, host: &str, path: &str, body: Value) -> Result<Answer> {
+		self.exchange(host, Method::POST, path, Some(body)).await
+	}
+
+	async fn exchange(
+		&mut self,
+		host: &str,
+		method: Method,
+		path: &str,
+		body: Option<Value>,
+	) -> Result<Answer> {
 		let mut request = Request::builder()
 			.method(method)
 			.uri(format!("/v1/account{path}"))
+			.header(header::HOST, host)
 			.header(header::ORIGIN, ORIGIN)
 			.header(header::USER_AGENT, "Test browser")
 			.header(header::CONTENT_TYPE, "application/json");
@@ -224,7 +272,7 @@ impl Browser {
 		Ok(Answer { status, body })
 	}
 
-	async fn post(&mut self, path: &str, body: Value) -> Result<Answer> {
+	pub(crate) async fn post(&mut self, path: &str, body: Value) -> Result<Answer> {
 		self.send(Method::POST, path, Some(body)).await
 	}
 
@@ -237,7 +285,11 @@ impl Browser {
 		))
 	}
 
-	async fn enroll(&mut self, link: &str, passkey: &mut Authenticator) -> Result<Answer> {
+	pub(crate) async fn enroll(
+		&mut self,
+		link: &str,
+		passkey: &mut Authenticator,
+	) -> Result<Answer> {
 		let (ceremony, options) = self
 			.start("/enroll/start", json!({"link": link, "name": "Laptop"}))
 			.await?;
@@ -265,7 +317,7 @@ impl Browser {
 			.await
 	}
 
-	async fn add_passkey(&mut self, passkey: &mut Authenticator) -> Result<Answer> {
+	pub(crate) async fn add_passkey(&mut self, passkey: &mut Authenticator) -> Result<Answer> {
 		let (ceremony, options) = self
 			.start("/passkeys/start", json!({"name": "Phone"}))
 			.await?;
@@ -273,7 +325,7 @@ impl Browser {
 		self.finish("/passkeys/finish", &ceremony, credential).await
 	}
 
-	async fn overview(&mut self) -> Result<Answer> {
+	pub(crate) async fn overview(&mut self) -> Result<Answer> {
 		self.send(Method::GET, "", None).await
 	}
 }
@@ -554,6 +606,7 @@ async fn an_unfinished_body_does_not_hold_its_connection() {
 		port: None,
 		domain: DOMAIN.into(),
 		origin: ORIGIN.into(),
+		mail: None,
 	};
 	let request = Request::post("/v1/account/sign-in/finish")
 		.header(header::ORIGIN, ORIGIN)
@@ -602,8 +655,8 @@ async fn the_database_keeps_no_tokens_and_the_api_cannot_change_the_schema() -> 
 		"DROP TABLE edd_account.link",
 		"DELETE FROM edd_account.migration",
 		"UPDATE edd_account.account SET is_admin = true",
-		"INSERT INTO edd_account.account(email, name) VALUES ('new@example.com', 'New')",
-		"UPDATE edd_account.link SET expires_at = 'infinity'",
+		"INSERT INTO edd_account.account(email, name, is_admin) VALUES ('a@example.com', 'A', true)",
+		"DELETE FROM edd_account.event",
 	] {
 		assert!(sqlx::raw_sql(denied).execute(&mut api).await.is_err());
 	}

@@ -3,10 +3,12 @@ use crate::{
 	ceremony::{Ceremonies, Ceremony},
 	config::Config,
 	database::{
-		Database, NewPasskey, NewSession, PasskeyRow, SESSION_SECONDS, SessionInfo, SessionRow,
+		Database, Link, NewPasskey, NewSession, PasskeyRow, SESSION_SECONDS, SessionInfo,
+		SessionRow,
 	},
 	failure::Failure,
 	live::{Guard, Live},
+	mail::Mailer,
 	relying_party::RelyingParty,
 	secret::{Token, TokenHash},
 };
@@ -18,8 +20,11 @@ use axum::{
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::watch;
+use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
+
+mod links;
 
 /// `__Host-` makes browsers refuse the cookie unless it is secure, and never
 /// send it to another host.
@@ -33,6 +38,9 @@ pub struct Accounts(Arc<Inner>);
 struct Inner {
 	database: Database,
 	party: RelyingParty,
+	/// The sign-in page, for links.
+	origin: Url,
+	mailer: Option<Mailer>,
 	/// Every domain whose passkeys count.
 	domains: Vec<String>,
 	ceremonies: Ceremonies,
@@ -93,12 +101,20 @@ impl Accounts {
 	/// Without asking the database whether it has the right schema.
 	pub(crate) fn unchecked(config: &Config) -> Result<Self> {
 		config.validate()?;
-		let party = RelyingParty::new(&config.domain, config.sign_in_origin()?)?;
+		let origin = config.sign_in_origin()?;
+		let party = RelyingParty::new(&config.domain, origin.clone())?;
+		let mailer = config
+			.mail
+			.as_ref()
+			.map(|mail| Mailer::new(mail, origin.host_str().unwrap_or_default()))
+			.transpose()?;
 		let database = Database::new(config)?;
 		Ok(Self(Arc::new(Inner {
 			domains: vec![party.domain().to_owned()],
 			database,
 			party,
+			origin,
+			mailer,
 			ceremonies: Ceremonies::default(),
 			live: Live::default(),
 		})))
@@ -194,26 +210,26 @@ impl Accounts {
 		Ok(token)
 	}
 
-	/// The name and email address behind a link, which stays usable.
+	/// The question for a link's new passkey. The link stays usable.
 	pub(crate) async fn start_enrollment(
 		&self,
 		link: &str,
 		name: String,
-	) -> Result<(Question, String), Failure> {
+	) -> Result<Question, Failure> {
 		let inner = &self.0;
+		let Link {
+			purpose, account, ..
+		} = self.link(link).await?;
+		if !purpose.enrolls() {
+			return Err(Failure::LinkInvalid);
+		}
 		let link = TokenHash::of(link).ok_or(Failure::LinkInvalid)?;
-		let account = inner
-			.database
-			.link(link)
-			.await?
-			.ok_or(Failure::LinkInvalid)?;
 		let known = self.known(account.id).await?;
 		let (options, state) =
 			inner
 				.party
 				.start_registration(account.id, &account.email, &account.name, known)?;
-		let question = self.ask(options, Ceremony::Enroll { link, name, state });
-		Ok((question, account.email))
+		Ok(self.ask(options, Ceremony::Enroll { link, name, state }))
 	}
 
 	pub(crate) async fn finish_enrollment(
@@ -228,7 +244,7 @@ impl Accounts {
 		};
 		let passkey = inner.party.finish_registration(credential, &state)?;
 		let token = new_token()?;
-		let ended = inner
+		let enrolled = inner
 			.database
 			.enroll(
 				link,
@@ -243,7 +259,15 @@ impl Accounts {
 				},
 			)
 			.await?;
-		inner.live.end(ended);
+		inner.live.end(enrolled.ended);
+		if !enrolled.is_first {
+			self.notify(
+				&enrolled.account,
+				format!(
+					"Someone used a link to add the passkey \"{name}\". Every other browser was signed out."
+				),
+			);
+		}
 		Ok(token)
 	}
 
@@ -316,7 +340,7 @@ impl Accounts {
 			_ => return Err(Failure::Refused),
 		};
 		let passkey = inner.party.finish_registration(credential, &state)?;
-		inner
+		let id = inner
 			.database
 			.add_passkey(
 				session.row.account.id,
@@ -326,7 +350,12 @@ impl Accounts {
 					passkey: &passkey,
 				},
 			)
-			.await
+			.await?;
+		self.notify(
+			&session.row.account,
+			format!("The passkey \"{name}\" was added."),
+		);
+		Ok(id)
 	}
 
 	pub(crate) async fn remove_passkey(
@@ -336,11 +365,15 @@ impl Accounts {
 	) -> Result<(), Failure> {
 		require_recent(session)?;
 		let inner = &self.0;
-		let ended = inner
+		let (name, ended) = inner
 			.database
 			.remove_passkey(session.row.account.id, passkey, &inner.domains)
 			.await?;
 		inner.live.end(ended);
+		self.notify(
+			&session.row.account,
+			format!("The passkey \"{name}\" was removed."),
+		);
 		Ok(())
 	}
 

@@ -16,6 +16,14 @@ pub(crate) enum Failure {
 	VerifyAgain,
 	/// The link is unknown, used, replaced or too old.
 	LinkInvalid,
+	AdminRequired,
+	AddressTaken,
+	/// Too many messages in a short time.
+	TooSoon,
+	/// The settings have no mail server.
+	MailOff,
+	/// The mail server did not accept a message.
+	MailFailed,
 	LastPasskey,
 	AlreadyRegistered,
 	NotFound,
@@ -31,6 +39,11 @@ impl Failure {
 			Self::Refused => (StatusCode::FORBIDDEN, "passkey_refused"),
 			Self::VerifyAgain => (StatusCode::FORBIDDEN, "verify_again"),
 			Self::LinkInvalid => (StatusCode::GONE, "link_invalid"),
+			Self::AdminRequired => (StatusCode::FORBIDDEN, "admin_required"),
+			Self::AddressTaken => (StatusCode::CONFLICT, "address_taken"),
+			Self::TooSoon => (StatusCode::TOO_MANY_REQUESTS, "too_soon"),
+			Self::MailOff => (StatusCode::CONFLICT, "mail_off"),
+			Self::MailFailed => (StatusCode::BAD_GATEWAY, "mail_failed"),
 			Self::LastPasskey => (StatusCode::CONFLICT, "last_passkey"),
 			Self::AlreadyRegistered => (StatusCode::CONFLICT, "already_registered"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),

@@ -2,7 +2,7 @@
 //! server run as processes, and Chrome holds a passkey made in software.
 #![cfg(all(unix, feature = "services"))]
 use anyhow::{Context, Result, bail, ensure};
-use edd_test_support::TestDatabase;
+use edd_test_support::{MailServer, TestDatabase};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +22,7 @@ const SOON: Duration = Duration::from_secs(20);
 
 struct Setup {
 	database: TestDatabase,
+	mail: MailServer,
 	directory: tempfile::TempDir,
 	config: PathBuf,
 	origin: String,
@@ -41,6 +42,7 @@ impl Setup {
 		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
 			.execute(&mut db)
 			.await?;
+		let mail = MailServer::start().await?;
 		let directory = tempfile::tempdir()?;
 		for name in ["collector", "reader"] {
 			let token = format!("synthetic-{name}-token-0123456789");
@@ -58,12 +60,16 @@ impl Setup {
 				collector_id = 'synthetic'\n\
 				[edd-ingest-api.accounts]\ndatabase = '{}'\nuser = '{login}'\n\
 				domain = 'localhost'\norigin = '{origin}'\n\
+				[edd-ingest-api.accounts.mail]\nserver = '127.0.0.1'\nport = {}\n\
+				security = 'none'\nfrom = 'Eddington <no-reply@example.com>'\n\
 				[edd-ui]\nbind = '127.0.0.1:{ui}'\n",
-				database.name()
+				database.name(),
+				mail.port()
 			),
 		)?;
 		Ok(Self {
 			database,
+			mail,
 			directory,
 			config,
 			origin,
@@ -101,16 +107,31 @@ impl Setup {
 		Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 	}
 
+	fn log(&self, component: &str) -> PathBuf {
+		self.directory.path().join(format!("{component}.log"))
+	}
+
+	/// Starts the API and the dashboard.
+	async fn serve(&self) -> Result<[Child; 2]> {
+		let config: toml::Table = std::fs::read_to_string(&self.config)?.parse()?;
+		let address = |component: &str| config[component]["bind"].as_str().unwrap_or_default();
+		Ok([
+			self.start("ingest-api", address("edd-ingest-api")).await?,
+			self.start("ui", address("edd-ui")).await?,
+		])
+	}
+
 	async fn start(&self, component: &str, address: &str) -> Result<Child> {
 		let mut child = self
 			.command(component)
 			.stdout(Stdio::null())
-			.stderr(Stdio::inherit())
+			.stderr(std::fs::File::create(self.log(component))?)
 			.spawn()?;
 		timeout(SOON, async {
 			while TcpStream::connect(address).await.is_err() {
 				if let Some(status) = child.try_wait()? {
-					bail!("{component} stopped: {status}");
+					let log = std::fs::read_to_string(self.log(component))?;
+					bail!("{component} stopped: {status}\n{log}");
 				}
 				sleep(Duration::from_millis(50)).await;
 			}
@@ -277,6 +298,25 @@ impl Page {
 		bail!("no enabled button {button:?}")
 	}
 
+	/// Enters text in the field with this label, as React expects it.
+	async fn fill(&mut self, label: &str, text: &str) -> Result<()> {
+		self.shows(label).await?;
+		let script = format!(
+			"(() => {{ const field = [...document.querySelectorAll('label')]
+				.find(label => label.innerText.trim() === {})?.querySelector('input:enabled');
+				if (!field) return false;
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, {});
+				field.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()",
+			json!(label),
+			json!(text)
+		);
+		ensure!(
+			self.run(&script).await? == true,
+			"no enabled field {label:?}"
+		);
+		Ok(())
+	}
+
 	/// The status that the page gets for a request of its own.
 	async fn status(&mut self, path: &str) -> Result<Value> {
 		self.run(&format!(
@@ -313,10 +353,7 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 		.accounts(&["add", "pilot@example.com", "Test pilot"])
 		.await?;
 	assert!(link.starts_with(&format!("{}/enroll#", setup.origin)));
-	let config: toml::Table = std::fs::read_to_string(&setup.config)?.parse()?;
-	let address = |component: &str| config[component]["bind"].as_str().unwrap_or_default();
-	let _api = setup.start("ingest-api", address("edd-ingest-api")).await?;
-	let _ui = setup.start("ui", address("edd-ui")).await?;
+	let _servers = setup.serve().await?;
 
 	let mut page = Page::open(&setup.directory.path().join("chrome")).await?;
 	page.call("WebAuthn.enable", json!({})).await?;
@@ -329,7 +366,7 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 
 	page.go(&link).await?;
 	page.click("Create passkey").await?;
-	page.shows("pilot@example.com").await?;
+	page.shows("Where you're signed in").await?;
 	assert_eq!(
 		page.run("location.pathname + location.hash").await?,
 		"/account"
@@ -343,7 +380,6 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 		"scripts must not see the session"
 	);
 	page.go(&link).await?;
-	page.click("Create passkey").await?;
 	page.shows("This link has been used").await?;
 
 	page.go(&format!("{}/account", setup.origin)).await?;
@@ -370,5 +406,88 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 	page.go(&setup.origin).await?;
 	page.click("Sign in with a passkey").await?;
 	page.shows("This passkey was not accepted").await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database and Chrome"]
+async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
+	let setup = Setup::new().await?;
+	setup.accounts(&["install"]).await?;
+	let first = setup
+		.accounts(&["add", "admin@example.com", "Admin", "--admin"])
+		.await?;
+	let _servers = setup.serve().await?;
+	let mut admin = Page::open(&setup.directory.path().join("admin")).await?;
+	let mut user = Page::open(&setup.directory.path().join("user")).await?;
+	for page in [&mut admin, &mut user] {
+		page.call("WebAuthn.enable", json!({})).await?;
+	}
+	admin.add_authenticator().await?;
+	admin.go(&first).await?;
+	admin.click("Create passkey").await?;
+	admin.shows("People").await?;
+	// Browsers would wait for someone to answer.
+	admin.run("window.confirm = () => true").await?;
+
+	admin.fill("Address", "pilot@example.com").await?;
+	admin.fill("Name of the person", "Test pilot").await?;
+	admin.click("Send invite").await?;
+	admin.shows("Invited pilot@example.com").await?;
+	let mail = setup.mail.next().await?;
+	let page = format!("{}/enroll#", setup.origin);
+	let invite = mail.word(&page).context("an invite")?.to_owned();
+	let lost = user.add_authenticator().await?;
+	user.go(&invite).await?;
+	user.shows("This is for Test pilot, pilot@example.com")
+		.await?;
+	user.click("Create passkey").await?;
+	user.shows("Where you're signed in").await?;
+
+	user.call(
+		"WebAuthn.removeVirtualAuthenticator",
+		json!({"authenticatorId": lost}),
+	)
+	.await?;
+	user.add_authenticator().await?;
+	admin.go(&format!("{}/account", setup.origin)).await?;
+	admin.shows("pilot@example.com").await?;
+	admin.run("window.confirm = () => true").await?;
+	admin
+		.run("[...document.querySelectorAll('tr')].find(row => row.innerText.includes('pilot@')).querySelector('button').click()")
+		.await?;
+	admin.shows("Sent a link to pilot@example.com").await?;
+	let mail = setup.mail.next().await?;
+	let recover = mail.word(&page).context("a recovery link")?.to_owned();
+	user.go(&recover).await?;
+	user.shows("Get back into your account").await?;
+	user.click("Create passkey").await?;
+	user.shows("You're back in").await?;
+	let notice = setup.mail.next().await?;
+	assert_eq!(notice.to, "pilot@example.com");
+
+	user.fill("New address", "moved@example.com").await?;
+	user.click("Change address").await?;
+	let mail = setup.mail.next().await?;
+	assert_eq!(mail.to, "moved@example.com");
+	let page = format!("{}/confirm#", setup.origin);
+	let confirm = mail.word(&page).context("a link to confirm")?.to_owned();
+	user.go(&confirm).await?;
+	user.click("Use this address").await?;
+	user.shows("Your address is now moved@example.com").await?;
+	assert_eq!(setup.mail.next().await?.to, "pilot@example.com");
+	let listed = setup.accounts(&["list"]).await?;
+	assert!(
+		listed.contains("moved@example.com\tTest pilot\tuser\t2 passkeys\t1 sessions"),
+		"{listed}"
+	);
+
+	for component in ["ingest-api", "ui"] {
+		let log = std::fs::read_to_string(setup.log(component))?;
+		for link in [&first, &invite, &recover, &confirm] {
+			let (_, token) = link.split_once('#').context("a token")?;
+			assert!(!log.contains(token), "{component} logged a token");
+		}
+	}
 	Ok(())
 }

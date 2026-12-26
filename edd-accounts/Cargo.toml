@@ -14,6 +14,7 @@ base64 = "0.22"
 edd-config = { path = "../edd-config" }
 edd-pg-session = { path = "../edd-pg-session" }
 getrandom = "0.4"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 percent-encoding = "2"
 serde.workspace = true
 serde_json.workspace = true

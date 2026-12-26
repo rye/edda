@@ -4,7 +4,13 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
 /// In order. An applied file is never edited.
-const MIGRATIONS: [(i32, &str); 1] = [(87, include_str!("../../../migrations/0087_accounts.sql"))];
+const MIGRATIONS: [(i32, &str); 2] = [
+	(87, include_str!("../../../migrations/0087_accounts.sql")),
+	(
+		88,
+		include_str!("../../../migrations/0088_account_mail.sql"),
+	),
+];
 const LOCK: i64 = 0x0061_6363_6f75_6e74;
 
 fn digest(sql: &str) -> String {
@@ -44,7 +50,7 @@ pub(crate) async fn is_installed(db: &mut PgConnection) -> Result<bool, sqlx::Er
 }
 
 /// Creates or updates the schema, and lets the API's login use it. The caller
-/// owns the schema. The login can't create accounts or links, or change the tables.
+/// owns the schema. The login can't create administrators or change the tables.
 ///
 /// # Errors
 /// Returns an error and changes nothing if the login doesn't exist, or if the
@@ -90,9 +96,11 @@ pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 		GRANT USAGE ON SCHEMA edd_account TO {role};
 		GRANT SELECT ON ALL TABLES IN SCHEMA edd_account TO {role};
 		GRANT INSERT, UPDATE, DELETE ON edd_account.passkey, edd_account.session TO {role};
-		GRANT DELETE ON edd_account.link TO {role};
-		-- Locking an account's row needs the right to update one of its columns.
-		GRANT UPDATE (email_verified_at) ON edd_account.account TO {role};"
+		GRANT INSERT, UPDATE, DELETE ON edd_account.link TO {role};
+		GRANT INSERT ON edd_account.event TO {role};
+		-- Only an operator makes someone an administrator.
+		GRANT INSERT (email, name) ON edd_account.account TO {role};
+		GRANT UPDATE (email, email_verified_at) ON edd_account.account TO {role};"
 	)))
 	.execute(&mut *tx)
 	.await

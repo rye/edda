@@ -5,7 +5,10 @@ mod cli;
 mod config;
 mod database;
 mod failure;
+#[cfg(test)]
+mod link_tests;
 mod live;
+mod mail;
 mod relying_party;
 mod routes;
 mod secret;

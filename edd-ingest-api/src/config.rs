@@ -110,7 +110,7 @@ pub(crate) fn parse_from(
 		Services {
 			eddn: eddn.map(|(config, directory)| config.rebased(&directory)),
 			maintenance: maintenance.map(|(settings, directory)| settings.rebased(&directory)),
-			accounts: accounts.map(|(config, _)| config),
+			accounts: accounts.map(|(config, directory)| config.rebased(&directory)),
 		},
 	))
 }

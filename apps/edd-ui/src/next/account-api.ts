@@ -19,8 +19,30 @@ export interface Account {
 	session: string;
 	/** A passkey was checked in the last few minutes, which adding and removing passkeys needs. */
 	recently_verified: boolean;
+	/** Links and notices can be sent by email. */
+	sends_mail: boolean;
 	passkeys: Passkey[];
 	sessions: Session[];
+}
+
+/** What a link is for. Asking does not use it. */
+export interface Link {
+	purpose: "enroll" | "invite" | "recover" | "change_email";
+	name: string;
+	email: string;
+	/** The address that the link was sent to. */
+	sent_to: string | null;
+}
+/** An account, as administrators see it. */
+export interface Person {
+	id: string;
+	email: string;
+	name: string;
+	is_admin: boolean;
+	is_disabled: boolean;
+	is_verified: boolean;
+	passkeys: Numeric;
+	link_expires_at_unix: Numeric | null;
 }
 
 /** Calls `/v1/account`. A failure has the API's status and code. */
@@ -38,7 +60,7 @@ export async function account<T = undefined>(path: string, method = "GET", body?
 	return (answer || undefined) as T;
 }
 
-interface Question<Options> { ceremony: string; options: Options; email?: string }
+interface Question<Options> { ceremony: string; options: Options }
 
 async function answer(path: string, question: Question<PublicKeyCredentialRequestOptionsJSON>) {
 	const credential = await navigator.credentials.get({
@@ -66,6 +88,12 @@ const codes: Record<string, string> = {
 	passkey_refused: "This passkey was not accepted. Try again, or use another one.",
 	verify_again: "Confirm it's you again, then repeat this.",
 	link_invalid: "This link has been used, replaced or has expired. Ask an administrator for a new one.",
+	admin_required: "Only an administrator can do this.",
+	address_taken: "This address already has an account.",
+	too_soon: "Too many messages were sent. Wait a minute, or try again tomorrow.",
+	mail_off: "This server is not set up to send email.",
+	mail_failed: "The email could not be sent, so nothing has changed. Try again later.",
+	invalid_request: "The server did not accept this. Check what you entered.",
 	last_passkey: "You need at least one passkey to sign in. Add another one before you remove this one.",
 	already_registered: "This passkey already belongs to an account.",
 	not_found: "It is already gone.",

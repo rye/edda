@@ -1,0 +1,189 @@
+//! Links and notices that go out by email.
+use super::{Accounts, Session, new_token, require_recent};
+use crate::{
+	database::{Account, Link, NewLink, Person, Purpose},
+	failure::Failure,
+	mail::{Mailer, Text},
+	secret::{Token, TokenHash, link_url},
+};
+use uuid::Uuid;
+
+impl Accounts {
+	/// Whether the settings have a mail server.
+	pub(crate) fn has_mail(&self) -> bool {
+		self.0.mailer.is_some()
+	}
+
+	fn mailer(&self) -> Result<&Mailer, Failure> {
+		self.0.mailer.as_ref().ok_or(Failure::MailOff)
+	}
+
+	pub(crate) async fn people(&self, session: &Session) -> Result<Vec<Person>, Failure> {
+		require_admin(session)?;
+		self.0.database.people().await
+	}
+
+	/// Creates an account and sends its invite. The message goes first, so that a
+	/// failure leaves no account behind.
+	pub(crate) async fn invite(
+		&self,
+		session: &Session,
+		email: &str,
+		name: &str,
+	) -> Result<(), Failure> {
+		require_admin(session)?;
+		require_recent(session)?;
+		let mailer = self.mailer()?;
+		let inner = &self.0;
+		if inner.database.is_taken(email).await? {
+			return Err(Failure::AddressTaken);
+		}
+		let token = new_token()?;
+		mailer
+			.send(name, email, self.message(Purpose::Invite, name, &token))
+			.await?;
+		inner
+			.database
+			.invite(email, name, token.hash(), &session.row)
+			.await
+	}
+
+	/// Sends someone a new link: to join if they never did, or else to recover
+	/// the account.
+	pub(crate) async fn send_link(&self, session: &Session, id: Uuid) -> Result<(), Failure> {
+		require_admin(session)?;
+		require_recent(session)?;
+		let mailer = self.mailer()?;
+		let inner = &self.0;
+		let person = inner
+			.database
+			.person(id)
+			.await?
+			.filter(|person| !person.is_disabled)
+			.ok_or(Failure::NotFound)?;
+		let purpose = if person.passkeys == 0 {
+			Purpose::Invite
+		} else {
+			Purpose::Recover
+		};
+		let token = new_token()?;
+		let message = self.message(purpose, &person.name, &token);
+		mailer.send(&person.name, &person.email, message).await?;
+		let link = NewLink {
+			purpose,
+			token: token.hash(),
+			email: Some(&person.email),
+		};
+		inner.database.add_link(id, &link, &session.row).await
+	}
+
+	/// Asks the holder of a new address to confirm it.
+	pub(crate) async fn ask_email(&self, session: &Session, email: &str) -> Result<(), Failure> {
+		require_recent(session)?;
+		let mailer = self.mailer()?;
+		let inner = &self.0;
+		if inner.database.is_taken(email).await? {
+			return Err(Failure::AddressTaken);
+		}
+		let account = &session.row.account;
+		inner.database.ask_email(account.id, email).await?;
+		let token = new_token()?;
+		let message = self.message(Purpose::ChangeEmail, &account.name, &token);
+		mailer.send(&account.name, email, message).await?;
+		let link = NewLink {
+			purpose: Purpose::ChangeEmail,
+			token: token.hash(),
+			email: Some(email),
+		};
+		inner
+			.database
+			.add_link(account.id, &link, &session.row)
+			.await
+	}
+
+	/// What a link is for. It stays usable, because mail scanners open links too.
+	pub(crate) async fn link(&self, link: &str) -> Result<Link, Failure> {
+		let link = TokenHash::of(link).ok_or(Failure::LinkInvalid)?;
+		self.0
+			.database
+			.link(link)
+			.await?
+			.ok_or(Failure::LinkInvalid)
+	}
+
+	/// Uses a link to confirm a new address. It signs nobody in.
+	pub(crate) async fn change_email(&self, link: &str) -> Result<(), Failure> {
+		let link = TokenHash::of(link).ok_or(Failure::LinkInvalid)?;
+		let (before, email) = self.0.database.change_email(link).await?;
+		self.notify(
+			&before,
+			format!(
+				"The address of your account is now {email}. Messages about the account no longer come here."
+			),
+		);
+		Ok(())
+	}
+
+	fn message(&self, purpose: Purpose, name: &str, token: &Token) -> Text {
+		let (subject, page, text, end) = match purpose {
+			Purpose::Enroll | Purpose::Invite => (
+				"Join Eddington",
+				"/enroll",
+				"You have been invited to Eddington. Open this link to create your passkey:",
+				"It works once, for three days.",
+			),
+			Purpose::Recover => (
+				"Get back into your Eddington account",
+				"/enroll",
+				"An administrator sent you this link to create a new passkey for your account:",
+				"It works once, for 15 minutes. If you didn't ask for it, tell your administrator.",
+			),
+			Purpose::ChangeEmail => (
+				"Confirm your new address for Eddington",
+				"/confirm",
+				"Someone wants to use this address for their Eddington account. If it was you, open this link:",
+				"It works once, for one day. If it wasn't you, ignore this message.",
+			),
+		};
+		let link = link_url(&self.0.origin, page, token);
+		Text {
+			subject,
+			body: format!(
+				"Hello {name},\n\n{text}\n\n{link}\n\n{end} Whoever has the link can use it, so don't forward it.\n"
+			),
+		}
+	}
+
+	/// Tells the owner of an account about a change that has already happened.
+	/// A failure is only logged.
+	pub(super) fn notify(&self, account: &Account, change: String) {
+		if !self.has_mail() {
+			return;
+		}
+		let accounts = self.clone();
+		let (name, email) = (account.name.clone(), account.email.clone());
+		tokio::spawn(async move {
+			let Some(mailer) = &accounts.0.mailer else {
+				return;
+			};
+			let page = accounts.0.origin.join("/account");
+			let page = page.map_or_else(|_| String::new(), String::from);
+			let text = Text {
+				subject: "Your Eddington account has changed",
+				body: format!(
+					"Hello {name},\n\n{change}\n\nIf this wasn't you, tell your administrator at once. You can check your account here:\n\n{page}\n"
+				),
+			};
+			// Already logged, and the change stands.
+			let _failed = mailer.send(&name, &email, text).await;
+		});
+	}
+}
+
+pub(super) fn require_admin(session: &Session) -> Result<(), Failure> {
+	if session.is_admin() {
+		Ok(())
+	} else {
+		Err(Failure::AdminRequired)
+	}
+}

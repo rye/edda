@@ -1,6 +1,7 @@
 //! Random tokens. Only their hashes are stored.
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
+use url::Url;
 
 const BYTES: usize = 32;
 
@@ -43,6 +44,15 @@ impl TokenHash {
 	pub(crate) fn as_bytes(&self) -> &[u8] {
 		&self.0
 	}
+}
+
+/// A link to a page of the dashboard. The token is in the fragment, which
+/// browsers send to no server and leave out of `Referer`.
+pub(crate) fn link_url(origin: &Url, page: &str, token: &Token) -> String {
+	let mut url = origin.clone();
+	url.set_path(page);
+	url.set_fragment(Some(token.expose()));
+	url.into()
 }
 
 #[cfg(test)]

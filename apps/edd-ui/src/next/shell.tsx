@@ -3,7 +3,7 @@ import { createRootRoute, createRoute, createRouter, defaultParseSearch, default
 import { useContext, useState } from "react";
 import { movedSections } from "../backend-paths";
 import { DashboardAccess, sessionContext, useAccessMode } from "./access";
-import { AccountView, EnrollView } from "./account";
+import { AccountView, ConfirmView, EnrollView } from "./account";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
 import { CommanderView } from "./commander-view";
@@ -29,8 +29,8 @@ function Dashboard() {
 	const path = useRouterState({ select: state => state.location.pathname });
 	const explorer = path === "/explorer";
 	const accounts = useAccessMode().data?.accounts;
-	// A new user has no session yet.
-	const enrolling = path === "/enroll";
+	// Whoever opens a link may have no session.
+	const fromLink = path === "/enroll" || path === "/confirm";
 	// "/backend" redirects here, so following it from here must not add a history entry.
 	const backendHome = path === `/backend/${sections[0].id}`;
 	return <>
@@ -45,7 +45,7 @@ function Dashboard() {
 				<div className="system-search-slot" ref={setSearchSlot} />
 			</div>
 		</header>
-		<main className={explorer ? "explorer-main" : undefined}>{enrolling ? <Outlet /> : <DashboardAccess><SystemDirectory>
+		<main className={explorer ? "explorer-main" : undefined}>{fromLink ? <Outlet /> : <DashboardAccess><SystemDirectory>
 			{searchSlot && !explorer && createPortal(<SystemSearch />, searchSlot)}
 			{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 			<EventsSession><Outlet /></EventsSession>
@@ -75,10 +75,11 @@ export function dashboardRouter(history?: RouterHistory) {
 	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
 	const account = createRoute({ getParentRoute: () => root, path: "/account", component: AccountView });
 	const enroll = createRoute({ getParentRoute: () => root, path: "/enroll", component: EnrollView });
+	const confirm = createRoute({ getParentRoute: () => root, path: "/confirm", component: ConfirmView });
 	return createRouter({
 		history,
 		routeTree: root.addChildren([
-			galaxy, commander, explorer, search, backend, account, enroll,
+			galaxy, commander, explorer, search, backend, account, enroll, confirm,
 			moved("/", "/galaxy"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),

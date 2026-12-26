@@ -12,7 +12,7 @@ do not belong to accounts. Give accounts only to people who may see all of it.
 | Request | Needs |
 | --- | --- |
 | Dashboard pages and their data, event streams included | A signed-in session |
-| `POST /v1/dashboard/maintenance` | A session of an administrator |
+| `POST /v1/dashboard/maintenance`, and sending links to people | A session of an administrator |
 | `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session, or the reader token, which the MCP server sends |
 | `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
 | Collector uploads | The collector token, as before |
@@ -62,7 +62,8 @@ front of `eddington ui`, and let it keep the `Host` header.
 
 3. Create the schema with a login that can create one in that database, then the
    first account. The login of step 3 owns the accounts. It must not be the API's
-   login, which can't create accounts or change the schema.
+   login, which can't create administrators or change the schema. It can still change
+   passkeys, links and addresses, so keep it for the API alone.
 
    ```sh
    export DATABASE_URL=postgres:///example_accounts
@@ -78,6 +79,46 @@ front of `eddington ui`, and let it keep the `Host` header.
 `eddington ui` is the only dashboard server with accounts. The Bun server refuses
 to start when they are configured.
 
+## Send links by email
+
+Add a mail server, and administrators can invite people and send recovery links
+from the **Account** page:
+
+```toml
+[edd-ingest-api.accounts.mail]
+server = "smtp.example.com"
+from = "Eddington <no-reply@example.com>"
+user = "example"
+password_file = "path/to/mail.password"
+# security = "starttls"  # or "tls"; "none" only for a server on this machine
+# port = 587
+```
+
+`user` and `password_file` go together, and both can be left out. The server's
+certificate has to come from a public authority.
+
+| Link | Sent when | Works for |
+| --- | --- | --- |
+| Join | An administrator invites someone, or sends the invite again | 3 days |
+| Recover the account | An administrator sends it to someone who has passkeys | 15 minutes |
+| Confirm a new address | Someone changes their own address | 1 day |
+
+Every link works once, only for its own purpose, and only until a newer one replaces
+it. Using a link to join or to recover the account ends the others too. Opening a link doesn't use it: the page asks first. Administrators never see the
+links. If the message can't be sent, nothing changes.
+
+Send a recovery link only after you have made sure who asks for it. Using it signs
+out the person's other browsers, and the page then asks them to remove the passkeys
+they no longer have. The old passkeys work until then.
+
+People can ask to change their address once a minute, and five times a day. An
+address that already has an account is refused.
+
+People get a message when a passkey of theirs is added or removed, or when their
+account is recovered. After a change of address, the old address gets one.
+A message that can't be sent is only noted in the API's log. `eddington accounts history`
+shows every change.
+
 ## Manage accounts
 
 Run `eddington accounts` with `DATABASE_URL` as in the setup.
@@ -88,12 +129,15 @@ Run `eddington accounts` with `DATABASE_URL` as in the setup.
 | `link EMAIL` | Prints a new enrollment link, for someone who has lost every passkey. It replaces an unused one. Using it ends the account's other sessions, and keeps its passkeys until they are removed. |
 | `list` | Shows the accounts |
 | `disable EMAIL`, `enable EMAIL` | Refuses or allows sign-in. Disabling ends sessions and open event streams within ten seconds. |
-| `sign-out EMAIL` | Ends the account's sessions |
+| `sign-out EMAIL` | Ends the account's sessions and its unused links |
+| `history` | Shows the latest changes: links sent, recoveries, and changes to passkeys and addresses |
+
+Only `add --admin` makes an administrator.
 
 Whoever has an enrollment link can sign in as that person. Send it privately.
 
 On the **Account** page, people add and remove their own passkeys and end their
-other sessions. Changing passkeys needs a passkey check from the last five minutes.
+other sessions. Changes, invites and links need a passkey check from the last five minutes.
 A new passkey then has five more minutes to be created.
 The last passkey can't be removed.
 
@@ -108,7 +152,7 @@ its own galaxy data.
 ## What is stored
 
 The schema `edd_account` holds names, email addresses, public keys and the browser
-name of each session. Private keys never leave the user's device. Session and link
+name of each session, and a history of changes. Private keys never leave the user's device. Session and link
 tokens are stored as SHA-256 hashes, so a copy of the database does not let anyone
 sign in. Include this database in backups: without it, everyone needs a new link.
 
@@ -123,4 +167,5 @@ fingerprint or a device PIN, is always required.
 | Open the dashboard at its sign-in address | The page's address is not exactly `origin` |
 | This browser cannot use passkeys here | The page is not on HTTPS, or the browser is too old |
 | This passkey was not accepted | The passkey was removed, belongs to a disabled account or was made for another domain |
+| The email could not be sent | The API's log has a line with `account_mail_error` and the cause |
 | Accounts are unavailable right now | The API can't reach the accounts database. Its log has the cause. |

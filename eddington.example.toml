@@ -35,6 +35,12 @@ collector_id = "example-collector"
 # user = "example_accounts_api"
 # domain = "example.com"
 # origin = "https://app.example.com"
+# Lets administrators send links by email.
+# [edd-ingest-api.accounts.mail]
+# server = "smtp.example.com"
+# from = "Eddington <no-reply@example.com>"
+# user = "example"
+# password_file = "path/to/mail.password"
 
 # Optional embedded capture. Initialize the spool before enabling the table.
 # The same keys work under [edd-galaxy-sync.eddn] for standalone listen.

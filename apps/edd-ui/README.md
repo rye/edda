@@ -102,9 +102,10 @@ tables. Nothing has to stop or restart: the worker looks for requests again with
 minute. A worker that uses another login than the owner needs `SELECT, UPDATE` on
 `edda_galaxy.spansh_request`.
 
-**Don't use the login of the galaxy search (`galaxy_user`).** The search refuses a login
-that can write anything, so it would stop. The login of the accounts can be used for the
-dashboard too.
+**Don't use the login of the galaxy search (`galaxy_user`)** unless
+`galaxy_allow_privileged_login = true` is set in `[edd-ingest-api]`. The search otherwise
+refuses a login that can write anything, so it would stop. The login of the accounts can
+be used for the dashboard too.
 
 To stop new requests, revoke `UPDATE (requested_at)` on `edda_galaxy.spansh_request`.
 Queued requests stay. The

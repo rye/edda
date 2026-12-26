@@ -1,9 +1,10 @@
 //! Links and notices that go out by email.
 use super::{Accounts, Session, new_token, require_recent};
 use crate::{
-	database::{Account, Link, NewLink, Person, Purpose},
+	database::{Account, EventRow, Link, NewLink, Person, PersonChange, Purpose},
 	failure::Failure,
 	mail::{Mailer, Text},
+	permission::{Operation, Resource},
 	secret::{Token, TokenHash, link_url},
 };
 use uuid::Uuid;
@@ -19,7 +20,7 @@ impl Accounts {
 	}
 
 	pub(crate) async fn people(&self, session: &Session) -> Result<Vec<Person>, Failure> {
-		require_admin(session)?;
+		session.require(Operation::Read, Resource::People)?;
 		let inner = &self.0;
 		inner.database.people(inner.sites.main.domain()).await
 	}
@@ -53,37 +54,84 @@ impl Accounts {
 		Ok(link_url(inner.sites.main.origin(), "/enroll", &token))
 	}
 
+	/// The latest changes to accounts, newest first.
+	pub(crate) async fn history(&self, session: &Session) -> Result<Vec<EventRow>, Failure> {
+		session.require(Operation::Read, Resource::People)?;
+		self.0.database.history().await
+	}
+
+	/// Changes what someone may do, or signs them out.
+	pub(crate) async fn change_person(
+		&self,
+		session: &Session,
+		id: Uuid,
+		change: PersonChange,
+	) -> Result<(), Failure> {
+		session.require(Operation::Change, Resource::People)?;
+		require_recent(session)?;
+		let inner = &self.0;
+		let ended = inner
+			.database
+			.change_person(id, change, &session.row)
+			.await?;
+		inner.live.end(ended);
+		Ok(())
+	}
+
+	/// A link for the administrator to pass on, because the server can't send it.
+	fn unsent(&self, token: &Token) -> String {
+		link_url(self.0.sites.main.origin(), "/enroll", token)
+	}
+
 	/// Creates an account and sends its invite. The message goes first, so that a
-	/// failure leaves no account behind.
+	/// failure leaves no account behind. Without a mail server, returns the link.
 	pub(crate) async fn invite(
 		&self,
 		session: &Session,
 		email: &str,
 		name: &str,
-	) -> Result<(), Failure> {
-		require_admin(session)?;
+	) -> Result<Option<String>, Failure> {
+		session.require(Operation::Change, Resource::People)?;
 		require_recent(session)?;
-		let mailer = self.mailer()?;
 		let inner = &self.0;
 		if inner.database.is_taken(email).await? {
 			return Err(Failure::AddressTaken);
 		}
 		let token = new_token()?;
-		mailer
-			.send(name, email, self.message(Purpose::Invite, name, &token))
-			.await?;
+		let link = NewLink {
+			purpose: self.purpose(Purpose::Invite),
+			token: token.hash(),
+			email: self.has_mail().then_some(email),
+		};
+		if let Some(mailer) = &inner.mailer {
+			let message = self.message(Purpose::Invite, name, &token);
+			mailer.send(name, email, message).await?;
+		}
 		inner
 			.database
-			.invite(email, name, token.hash(), &session.row)
-			.await
+			.invite(email, name, &link, &session.row)
+			.await?;
+		Ok((!self.has_mail()).then(|| self.unsent(&token)))
+	}
+
+	/// A link that isn't sent has a purpose of its own, and confirms no address.
+	fn purpose(&self, sent: Purpose) -> Purpose {
+		if self.has_mail() {
+			sent
+		} else {
+			Purpose::Enroll
+		}
 	}
 
 	/// Sends someone a new link: to join if they never did, or else to recover
-	/// the account.
-	pub(crate) async fn send_link(&self, session: &Session, id: Uuid) -> Result<(), Failure> {
-		require_admin(session)?;
+	/// the account. Without a mail server, returns it.
+	pub(crate) async fn send_link(
+		&self,
+		session: &Session,
+		id: Uuid,
+	) -> Result<Option<String>, Failure> {
+		session.require(Operation::Change, Resource::People)?;
 		require_recent(session)?;
-		let mailer = self.mailer()?;
 		let inner = &self.0;
 		let person = inner
 			.database
@@ -97,14 +145,17 @@ impl Accounts {
 			Purpose::Recover
 		};
 		let token = new_token()?;
-		let message = self.message(purpose, &person.name, &token);
-		mailer.send(&person.name, &person.email, message).await?;
+		if let Some(mailer) = &inner.mailer {
+			let message = self.message(purpose, &person.name, &token);
+			mailer.send(&person.name, &person.email, message).await?;
+		}
 		let link = NewLink {
-			purpose,
+			purpose: self.purpose(purpose),
 			token: token.hash(),
-			email: Some(&person.email),
+			email: self.has_mail().then_some(person.email.as_str()),
 		};
-		inner.database.add_link(id, &link, &session.row).await
+		inner.database.add_link(id, &link, &session.row).await?;
+		Ok((!self.has_mail()).then(|| self.unsent(&token)))
 	}
 
 	/// Asks the holder of a new address to confirm it.
@@ -208,13 +259,5 @@ impl Accounts {
 			// Already logged, and the change stands.
 			let _failed = mailer.send(&name, &email, text).await;
 		});
-	}
-}
-
-pub(super) fn require_admin(session: &Session) -> Result<(), Failure> {
-	if session.is_admin() {
-		Ok(())
-	} else {
-		Err(Failure::AdminRequired)
 	}
 }

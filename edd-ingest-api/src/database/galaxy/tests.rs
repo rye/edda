@@ -168,6 +168,27 @@ async fn galaxy_and_accounts_share_a_database_but_not_a_login() -> Result<()> {
 		refused.is_some(),
 		"a login that asks for dumps searched the galaxy"
 	);
+
+	// An operator can allow one login for everything. Its searches still only read.
+	let shared = GalaxyReader::new(GalaxyConfig {
+		database: Some(database.name()),
+		user: Some(accounts),
+		allow_privileged_login: true,
+		..Default::default()
+	})?;
+	let mut search = shared.unwrap().acquire().await?;
+	sqlx::query("SELECT count(*) FROM edda_galaxy.explorer_tile")
+		.execute(&mut *search)
+		.await?;
+	let refused = sqlx::query("INSERT INTO edd_account.account(email, name) VALUES ('a@b.c', 'A')")
+		.execute(&mut *search)
+		.await
+		.unwrap_err();
+	assert_eq!(
+		refused.as_database_error().unwrap().code().as_deref(),
+		Some("25006"),
+		"a search can write"
+	);
 	Ok(())
 }
 

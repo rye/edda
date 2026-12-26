@@ -19,7 +19,7 @@ const collector = {
 /** Opens a page of the dashboard for a signed-in user whose passkey was just checked. */
 async function open(path: string, run: (page: {
 	mount: HTMLElement; calls: Call[]; click: (label: string) => Promise<void>; type: (text: string) => Promise<void>;
-}) => Promise<void>, answer: (call: Call) => Response | undefined = () => undefined, isRecent = () => true) {
+}) => Promise<void>, answer: (call: Call) => Response | undefined = () => undefined, isRecent = () => true, isAdmin = false) {
 	const window = new Window({ url: `https://app.example.com${path}` });
 	const calls: Call[] = [];
 	const globals = {
@@ -30,7 +30,7 @@ async function open(path: string, run: (page: {
 			const call = { path: String(path), method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : undefined };
 			if (call.path === "/dashboard/session") return Response.json({ trusted_devices: false, accounts: true });
 			if (call.path === "/v1/account") {
-				return Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: false },
+				return Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: isAdmin }, can: { manage_people: isAdmin, maintain: isAdmin },
 					session: "1", recently_verified: isRecent(), sends_mail: false, passkeys: [], sessions: [] });
 			}
 			if (!call.path.startsWith("/v1/account/")) return new Response(null, { status: 404 });
@@ -158,5 +158,45 @@ test("the account page adds new commanders and revokes a collector", async () =>
 			{ path: "/v1/account/collectors/c1/commanders", method: "POST", body: { frontier_id: "F2", accept: false } },
 			{ path: "/v1/account/collectors/c1", method: "DELETE", body: undefined },
 		]);
+	});
+});
+
+const person = (id: string, name: string, change: object = {}) => ({
+	id, name, email: `${name.toLowerCase()}@example.com`, is_admin: false, is_disabled: false, is_verified: false,
+	passkeys: "1", is_ready: true, link_expires_at_unix: null, ...change,
+});
+
+test("administrators manage other people, and pass on links that the server can't send", async () => {
+	const link = "https://app.example.com/enroll#secret";
+	const people = [person("1", "One", { is_admin: true }), person("2", "Two"), person("3", "Three", { is_disabled: true })];
+	await open("/account", async ({ mount, calls, click }) => {
+		const rows = [...mount.querySelectorAll("tr")].filter(row => row.textContent?.includes("@example.com"));
+		const buttons = rows.map(row => [...row.querySelectorAll("button")].filter(button => !button.disabled).map(button => button.textContent));
+		expect(buttons).toEqual([
+			["Create recovery link"],
+			["Create recovery link", "Make administrator", "Sign out", "Disable"],
+			["Make administrator", "Enable"],
+		]);
+		await click("Disable");
+		await click("Enable");
+		await click("Make administrator");
+		expect(mount.innerHTML).not.toContain(link);
+		await click("Create recovery link");
+		expect(mount.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe(link);
+		expect(calls.filter(call => call.method === "POST")).toEqual([
+			{ path: "/v1/account/people/2", method: "POST", body: { change: "disable" } },
+			{ path: "/v1/account/people/3", method: "POST", body: { change: "enable" } },
+			{ path: "/v1/account/people/2", method: "POST", body: { change: "make_admin" } },
+			{ path: "/v1/account/people/1/link", method: "POST", body: undefined },
+		]);
+	}, call => call.path === "/v1/account/people" ? Response.json({ people, moving_to: null })
+		: call.path.endsWith("/link") ? Response.json({ link }, { status: 201 }) : undefined, () => true, true);
+});
+
+test("ordinary users don't see other people", async () => {
+	await open("/account", async ({ mount, calls }) => {
+		expect(mount.textContent).toContain("Collectors");
+		expect(mount.textContent).not.toContain("People");
+		expect(calls.some(call => call.path.includes("people"))).toBe(false);
 	});
 });

@@ -103,7 +103,8 @@ pub(super) enum Command {
 	/// Create the galaxy schemas, or add what is new. Services can keep running.
 	Migrate {
 		/// Also let this PostgreSQL login serve the dashboard's reports and ask for Spansh
-		/// dumps. The login of the galaxy search can't be used: it must not write anything.
+		/// dumps. The API then refuses galaxy searches with this login, unless its settings
+		/// have `galaxy_allow_privileged_login`.
 		#[arg(long)]
 		dashboard_login: Option<String>,
 	},

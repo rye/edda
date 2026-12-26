@@ -34,7 +34,7 @@ impl Setup {
 	async fn invite(&mut self, email: &str) -> Result<StatusCode> {
 		let body = json!({"email": email, "name": "Test pilot"});
 		let answer = self.admin.post("/people", body).await?;
-		// Whatever happened, the administrator never sees a link.
+		// Whatever happened, the administrator never sees a link that is sent.
 		assert!(!answer.body.to_string().contains('#'));
 		Ok(answer.status)
 	}
@@ -261,6 +261,148 @@ async fn using_one_link_ends_the_others() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "disposable PostgreSQL database"]
+async fn administrators_change_everyone_but_themselves() -> Result<()> {
+	let mut setup = Setup::new().await?;
+	let (mut user, passkey) = setup.fixture.enrolled("user@example.com").await?;
+	let path = |person: &serde_json::Value| format!("/people/{}", person["id"].as_str().unwrap());
+	let theirs = path(&setup.person("user@example.com").await?.context("a user")?);
+	let own = path(
+		&setup
+			.person("admin@example.com")
+			.await?
+			.context("an admin")?,
+	);
+	let change = |change: &str| json!({ "change": change });
+
+	for wanted in ["make_admin", "disable", "sign_out"] {
+		let refused = user.post(&theirs, change(wanted)).await?;
+		assert!(refused.is(StatusCode::FORBIDDEN, "admin_required"));
+		let refused = setup.admin.post(&own, change(wanted)).await?;
+		assert!(refused.is(StatusCode::CONFLICT, "own_account"));
+	}
+	let unknown = format!("/people/{}", uuid::Uuid::nil());
+	let refused = setup.admin.post(&unknown, change("disable")).await?;
+	assert!(refused.is(StatusCode::NOT_FOUND, "not_found"));
+
+	// The new role counts from the next request on, and so does its loss.
+	let made = setup.admin.post(&theirs, change("make_admin")).await?;
+	assert_eq!(made.status, StatusCode::NO_CONTENT);
+	assert_eq!(user.overview().await?.body["can"]["manage_people"], true);
+	let removed = user.post(&own, change("remove_admin")).await?;
+	assert_eq!(removed.status, StatusCode::NO_CONTENT);
+	let refused = setup.admin.post(&theirs, change("remove_admin")).await?;
+	assert!(refused.is(StatusCode::FORBIDDEN, "admin_required"));
+	user.post(&own, change("make_admin")).await?;
+	setup.admin.post(&theirs, change("remove_admin")).await?;
+
+	let signed_out = setup.admin.post(&theirs, change("sign_out")).await?;
+	assert_eq!(signed_out.status, StatusCode::NO_CONTENT);
+	assert_eq!(user.overview().await?.status, StatusCode::UNAUTHORIZED);
+	assert_eq!(user.sign_in(&passkey).await?.status, StatusCode::NO_CONTENT);
+	setup.admin.post(&theirs, change("disable")).await?;
+	assert_eq!(user.overview().await?.status, StatusCode::UNAUTHORIZED);
+	let refused = user.sign_in(&passkey).await?;
+	assert!(refused.is(StatusCode::FORBIDDEN, "passkey_refused"));
+	assert_eq!(
+		setup.send_link("user@example.com").await?,
+		StatusCode::NOT_FOUND
+	);
+	setup.admin.post(&theirs, change("enable")).await?;
+	assert_eq!(user.sign_in(&passkey).await?.status, StatusCode::NO_CONTENT);
+
+	let history = setup
+		.admin
+		.send(Method::GET, "/people/history", None)
+		.await?;
+	let events = history.body["events"].as_array().context("events")?;
+	let kinds: Vec<_> = events
+		.iter()
+		.take(4)
+		.map(|event| (event["kind"].as_str(), event["actor"].as_str()))
+		.collect();
+	let admin = Some("admin@example.com");
+	assert_eq!(
+		kinds,
+		[
+			(Some("enabled"), admin),
+			(Some("disabled"), admin),
+			(Some("signed_out"), admin),
+			(Some("admin_removed"), admin),
+		]
+	);
+
+	setup
+		.fixture
+		.sql("UPDATE edd_account.session SET verified_at = now() - interval '6 minutes'")
+		.await?;
+	let refused = setup.admin.post(&theirs, change("disable")).await?;
+	assert!(refused.is(StatusCode::FORBIDDEN, "verify_again"));
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database"]
+async fn two_administrators_cannot_remove_each_other() -> Result<()> {
+	let mut setup = Setup::new().await?;
+	let (mut other, _) = setup.fixture.enrolled("other@example.com").await?;
+	setup
+		.fixture
+		.sql("UPDATE edd_account.account SET is_admin = true")
+		.await?;
+	let id = |person: Option<serde_json::Value>| {
+		person.map(|person| format!("/people/{}", person["id"].as_str().unwrap()))
+	};
+	let first = id(setup.person("admin@example.com").await?).context("one")?;
+	let second = id(setup.person("other@example.com").await?).context("the other")?;
+	let change = || json!({"change": "remove_admin"});
+	let (one, two) = tokio::join!(
+		setup.admin.post(&second, change()),
+		other.post(&first, change())
+	);
+	let mut statuses = [one?.status, two?.status];
+	statuses.sort();
+	assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::FORBIDDEN]);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database"]
+async fn without_a_mail_server_the_administrator_gets_the_link() -> Result<()> {
+	let mut setup = Setup::new().await?;
+	setup.fixture.restart(|config| config.mail = None).await?;
+	setup.admin.reload(&setup.fixture);
+	let link = |answer: &crate::tests::Answer| {
+		let link = answer.body["link"].as_str().context("a link")?;
+		let token = link.strip_prefix(ENROLL).context("the page")?;
+		anyhow::Ok(token.to_owned())
+	};
+	let body = json!({"email": "new@example.com", "name": "Test pilot"});
+	let answer = setup.admin.post("/people", body).await?;
+	assert_eq!(answer.status, StatusCode::CREATED);
+	let mut user = setup.fixture.browser();
+	let joined = user
+		.enroll(&link(&answer)?, &mut Authenticator::new())
+		.await?;
+	assert_eq!(joined.status, StatusCode::NO_CONTENT);
+	let person = setup.person("new@example.com").await?.context("a person")?;
+	assert_eq!(
+		person["is_verified"], false,
+		"nobody sent it to the address"
+	);
+
+	let path = format!("/people/{}/link", person["id"].as_str().unwrap());
+	let answer = setup.admin.send(Method::POST, &path, None).await?;
+	let mut found = setup.fixture.browser();
+	let recovered = found
+		.enroll(&link(&answer)?, &mut Authenticator::new())
+		.await?;
+	assert_eq!(recovered.status, StatusCode::NO_CONTENT);
+	assert_eq!(user.overview().await?.status, StatusCode::UNAUTHORIZED);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database"]
 async fn only_administrators_send_links_and_failures_change_nothing() -> Result<()> {
 	let mut setup = Setup::new().await?;
 	let (mut user, _) = setup.fixture.enrolled("user@example.com").await?;
@@ -268,6 +410,7 @@ async fn only_administrators_send_links_and_failures_change_nothing() -> Result<
 	for answer in [
 		user.post("/people", body).await?,
 		user.send(Method::GET, "/people", None).await?,
+		user.send(Method::GET, "/people/history", None).await?,
 	] {
 		assert!(answer.is(StatusCode::FORBIDDEN, "admin_required"));
 	}

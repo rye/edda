@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type Link, type Person } from "./account-api";
+import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type AccountEvent, type Link, type Person, type PersonChange } from "./account-api";
 import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
 import { Collectors } from "./collectors";
 import { time, type Credentials } from "./feeds";
@@ -53,7 +53,7 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 	if (refused) {
 		return <p role="alert">The Eddington API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p>;
 	}
-	return <><MoveNotice user={user.data} refetch={refetch} />{children({ revision, onRefused, canMaintain: user.data.account.is_admin })}</>;
+	return <><MoveNotice user={user.data} refetch={refetch} />{children({ revision, onRefused, canMaintain: user.data.can.maintain })}</>;
 }
 
 const Incomplete = () => <p role="alert">This link is incomplete. Open it exactly as you received it.</p>;
@@ -139,25 +139,75 @@ export function ConfirmView() {
 }
 
 const linkStatus = (person: Person, moving: boolean) => person.is_disabled ? "Disabled"
-	: person.link_expires_at_unix !== null ? `Link sent, works until ${time(person.link_expires_at_unix)}`
+	: person.link_expires_at_unix !== null ? `Unused link, works until ${time(person.link_expires_at_unix)}`
 	: !Number(person.passkeys) ? "Has not joined" : moving && !person.is_ready ? "Has not moved" : "";
 
-function People({ locked, sendsMail }: { locked: boolean; sendsMail: boolean }) {
+const events: Record<string, string> = {
+	admin_made: "Made an administrator", admin_removed: "No longer an administrator",
+	disabled: "Disabled", enabled: "Enabled", signed_out: "Signed out everywhere",
+	link_printed: "Link created", invite_sent: "Invite sent", recovery_sent: "Recovery link sent",
+};
+
+/** The latest changes to all accounts, loaded when someone opens it. */
+function History() {
+	const [open, setOpen] = useState(false);
+	const history = useQuery({
+		queryKey: ["people", "history"], enabled: open,
+		queryFn: ({ signal }) => account<{ events: AccountEvent[] }>("/people/history", "GET", undefined, signal),
+	});
+	return <details onToggle={event => setOpen(event.currentTarget.open)}>
+		<summary>History</summary>
+		{history.error && <p role="alert">{failure(history.error)}</p>}
+		{history.data && <div className="storage-scroll"><table>
+			<thead><tr><th scope="col">When</th><th scope="col">Account</th><th scope="col">Change</th><th scope="col">By</th></tr></thead>
+			<tbody>{history.data.events.map((event, index) => <tr key={index}>
+				<td>{time(Date.parse(event.at) / 1000)}</td><th scope="row">{event.account}</th>
+				<td>{events[event.kind] ?? event.kind.replaceAll("_", " ")}{event.detail && `: ${event.detail}`}</td><td>{event.actor}</td>
+			</tr>)}</tbody>
+		</table></div>}
+	</details>;
+}
+
+/** Everything that administrators do with accounts. */
+function People({ own, locked, sendsMail }: { own: string; locked: boolean; sendsMail: boolean }) {
+	const client = useQueryClient();
 	const people = useQuery({
 		queryKey: ["people"],
 		queryFn: ({ signal }) => account<{ people: Person[]; moving_to: string | null }>("/people", "GET", undefined, signal),
 	});
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
+	const [created, setCreated] = useState<{ name: string; link: string }>();
 	const { busy, run, status } = useAction();
 	const change = (action: () => Promise<unknown>, done: string) => run(async () => {
-		try { await action(); } finally { await people.refetch(); }
+		setCreated(undefined);
+		try { await action(); } finally { await client.invalidateQueries({ queryKey: ["people"] }); }
 	}, done);
-	const off = locked || busy || !sendsMail;
+	const off = locked || busy;
+	/** A server without email answers with the link instead of sending it. */
+	const link = (name: string, email: string, path: string, body?: object) => change(async () => {
+		const { link } = await account<{ link: string | null }>(path, "POST", body);
+		if (link) setCreated({ name, link });
+		if (body) {
+			setName("");
+			setEmail("");
+		}
+	}, sendsMail ? `Sent a link to ${email}.` : `Created a link for ${name}.`);
+	const edit = (person: Person, what: PersonChange, question: string, done: string) => {
+		if (confirm(question)) void change(() => account(`/people/${person.id}`, "POST", { change: what }), done);
+	};
 	return <section className="panel">
 		<h2>People</h2>
-		<p className="caption">Everyone here can see every commander.{!sendsMail && " This server is not set up to send email, so links come from the command line."}</p>
+		<p className="caption">Everyone here can see every commander. Only administrators can change anything besides their own account and collectors.
+			{!sendsMail && " This server does not send email, so you pass on the links yourself."}</p>
 		{status}
+		{created && <div role="alert">
+			<p>Send this link to {created.name} privately. Whoever opens it first can sign in as {created.name}. It works once, for one day, and is not shown again.</p>
+			<div className="controls">
+				<label>Link <input type="text" readOnly value={created.link} onFocus={event => event.target.select()} /></label>
+				<button type="button" onClick={() => void navigator.clipboard.writeText(created.link)}>Copy</button>
+			</div>
+		</div>}
 		{people.error && <p role="alert">{failure(people.error)}</p>}
 		{people.data?.moving_to && <p>{people.data.people.filter(person => !person.is_disabled && !person.is_ready).length} without
 			a passkey for {people.data.moving_to} yet.</p>}
@@ -166,26 +216,36 @@ function People({ locked, sendsMail }: { locked: boolean; sendsMail: boolean }) 
 			<tbody>{people.data.people.map(person => <tr key={person.id}>
 				<th scope="row">{person.name}{person.is_admin && " (administrator)"}</th>
 				<td>{person.email}{!person.is_verified && " (not confirmed)"}</td><td>{person.passkeys}</td><td>{linkStatus(person, Boolean(people.data.moving_to))}</td>
-				<td><button type="button" disabled={off || person.is_disabled} onClick={() => {
-					const recovers = Number(person.passkeys) > 0;
-					if (!recovers || confirm(`Send ${person.name} a link to recover the account? Do this only if they asked for it.`)) {
-						void change(() => account(`/people/${person.id}/link`, "POST"), `Sent a link to ${person.email}.`);
-					}
-				}}>{Number(person.passkeys) ? "Send recovery link" : "Send invite again"}</button></td>
+				<td><div className="controls">
+					<button type="button" disabled={off || person.is_disabled} onClick={() => {
+						if (!Number(person.passkeys) || confirm(`${sendsMail ? "Send" : "Create"} a link for ${person.name} to recover the account? Do this only if they asked for it.`)) {
+							void link(person.name, person.email, `/people/${person.id}/link`);
+						}
+					}}>{Number(person.passkeys) ? sendsMail ? "Send recovery link" : "Create recovery link" : sendsMail ? "Send invite again" : "Create new link"}</button>
+					{person.id !== own && <>
+						<button type="button" disabled={off} onClick={() => person.is_admin
+							? edit(person, "remove_admin", `Make ${person.name} an ordinary user, who can only read?`, `${person.name} is no longer an administrator.`)
+							: edit(person, "make_admin", `Make ${person.name} an administrator, who can manage everything and everyone?`, `${person.name} is an administrator.`)}>
+							{person.is_admin ? "Remove administrator" : "Make administrator"}</button>
+						<button type="button" disabled={off || person.is_disabled} onClick={() =>
+							edit(person, "sign_out", `Sign ${person.name} out everywhere? Unused links stop working too.`, `Signed ${person.name} out.`)}>Sign out</button>
+						<button type="button" disabled={off} onClick={() => person.is_disabled
+							? edit(person, "enable", `Let ${person.name} sign in again?`, `Enabled ${person.name}.`)
+							: edit(person, "disable", `Disable ${person.name}? They are signed out, and their collectors stop uploading until you enable them again.`, `Disabled ${person.name}.`)}>
+							{person.is_disabled ? "Enable" : "Disable"}</button>
+					</>}
+				</div></td>
 			</tr>)}</tbody>
 		</table></div>}
 		<form className="controls" onSubmit={event => {
 			event.preventDefault();
-			void change(async () => {
-				await account("/people", "POST", { name, email });
-				setName("");
-				setEmail("");
-			}, `Invited ${email}.`);
+			void link(name, email, "/people", { name, email });
 		}}>
 			<label>Name of the person <input type="text" required maxLength={64} disabled={off} value={name} onChange={event => setName(event.target.value)} /></label>
 			<label>Address <input type="email" required maxLength={254} disabled={off} value={email} onChange={event => setEmail(event.target.value)} /></label>
-			<button type="submit" disabled={off}>Send invite</button>
+			<button type="submit" disabled={off}>{sendsMail ? "Send invite" : "Create account"}</button>
 		</form>
+		<History />
 	</section>;
 }
 
@@ -256,6 +316,6 @@ export function AccountView() {
 			</table></div>
 		</section>
 		<Collectors locked={!data.recently_verified} />
-		{data.account.is_admin && <People locked={!data.recently_verified} sendsMail={data.sends_mail} />}
+		{data.can.manage_people && <People own={data.account.id} locked={!data.recently_verified} sendsMail={data.sends_mail} />}
 	</div>;
 }

@@ -1,6 +1,10 @@
 //! Collectors that people approved, and the commanders that they report.
 use super::{Account, Database, SessionRow, check_session, lock_account, record, unavailable};
-use crate::{failure::Failure, secret::TokenHash};
+use crate::{
+	failure::Failure,
+	permission::{Operation, Resource},
+	secret::TokenHash,
+};
 use serde::Serialize;
 use sqlx::{FromRow, Postgres, Transaction, types::Json};
 use uuid::Uuid;
@@ -74,6 +78,25 @@ async fn lock_user(
 	Ok(account)
 }
 
+/// A collector that the user may change, and who approved it. Others get the same answer
+/// as for one that doesn't exist.
+async fn lock_collector(
+	tx: &mut Transaction<'_, Postgres>,
+	account: &Account,
+	collector: Uuid,
+) -> Result<Uuid, Failure> {
+	let owner: Option<Uuid> = sqlx::query_scalar(
+		"SELECT approved_by FROM edd_account.collector WHERE id = $1 FOR UPDATE",
+	)
+	.bind(collector)
+	.fetch_optional(&mut **tx)
+	.await
+	.map_err(unavailable)?;
+	owner
+		.filter(|owner| account.can(Operation::Change, Resource::Collector(*owner)))
+		.ok_or(Failure::NotFound)
+}
+
 impl Database {
 	/// Stores the credential of an approved collector. Any earlier one stops working.
 	/// Returns the account that approved it.
@@ -89,18 +112,30 @@ impl Database {
 			.await
 			.map_err(unavailable)?
 			.ok_or(Failure::CollectorRefused)?;
+		let owner: Option<Uuid> = sqlx::query_scalar(
+			"SELECT approved_by FROM edd_account.collector WHERE installation = $1 FOR UPDATE",
+		)
+		.bind(collector.installation)
+		.fetch_optional(&mut *tx)
+		.await
+		.map_err(unavailable)?;
+		let owner = owner.unwrap_or(by);
+		if !account.can(Operation::Change, Resource::Collector(owner)) {
+			return Err(Failure::CollectorRefused);
+		}
+		// Someone else may have paired it for the first time just now.
 		let stored = sqlx::query(
 			"INSERT INTO edd_account.collector AS c (installation, name, token_hash, approved_by)
 			VALUES ($1, $2, $3, $4) ON CONFLICT (installation) DO UPDATE SET name = excluded.name,
 				token_hash = excluded.token_hash, approved_by = excluded.approved_by,
 				approved_at = now(), last_used_at = NULL
-				WHERE c.approved_by = excluded.approved_by OR $5",
+				WHERE c.approved_by = $5",
 		)
 		.bind(collector.installation)
 		.bind(&collector.name)
 		.bind(token.as_bytes())
 		.bind(by)
-		.bind(account.is_admin)
+		.bind(owner)
 		.execute(&mut *tx)
 		.await
 		.map_err(unavailable)?;
@@ -232,8 +267,7 @@ impl Database {
 		.map_err(unavailable)
 	}
 
-	/// Accepts or declines a commander. It must be new, and its collector approved by
-	/// the account unless that is an administrator.
+	/// Accepts or declines a commander, which must be new.
 	pub(crate) async fn answer_commander(
 		&self,
 		session: &SessionRow,
@@ -243,16 +277,14 @@ impl Database {
 	) -> Result<(), Failure> {
 		let mut tx = self.begin().await?;
 		let account = lock_user(&mut tx, session).await?;
+		lock_collector(&mut tx, &account, collector).await?;
 		let name: String = sqlx::query_scalar(
-			"UPDATE edd_account.collector_commander m SET is_accepted = $5, answered_by = $3
-			FROM edd_account.collector c
-			WHERE c.id = m.collector_id AND m.collector_id = $1 AND m.frontier_id = $2
-				AND (c.approved_by = $3 OR $4) AND m.commander IS NULL RETURNING m.name",
+			"UPDATE edd_account.collector_commander SET is_accepted = $4, answered_by = $3
+			WHERE collector_id = $1 AND frontier_id = $2 AND commander IS NULL RETURNING name",
 		)
 		.bind(collector)
 		.bind(frontier_id)
 		.bind(account.id)
-		.bind(account.is_admin)
 		.bind(accept)
 		.fetch_optional(&mut *tx)
 		.await
@@ -277,14 +309,12 @@ impl Database {
 	) -> Result<(), Failure> {
 		let mut tx = self.begin().await?;
 		let account = lock_user(&mut tx, session).await?;
-		let (owner, name): (Uuid, String) = sqlx::query_as(
+		let owner = lock_collector(&mut tx, &account, collector).await?;
+		let name: String = sqlx::query_scalar(
 			"UPDATE edd_account.collector SET token_hash = NULL
-			WHERE id = $1 AND (approved_by = $2 OR $3) AND token_hash IS NOT NULL
-			RETURNING approved_by, name",
+			WHERE id = $1 AND token_hash IS NOT NULL RETURNING name",
 		)
 		.bind(collector)
-		.bind(account.id)
-		.bind(account.is_admin)
 		.fetch_optional(&mut *tx)
 		.await
 		.map_err(unavailable)?

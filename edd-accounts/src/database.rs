@@ -1,9 +1,14 @@
 //! Everything here that talks to PostgreSQL.
-use crate::{config::Config, failure::Failure, secret::TokenHash};
+use crate::{
+	config::Config,
+	failure::Failure,
+	permission::{Operation, Resource},
+	secret::TokenHash,
+};
 use anyhow::{Context, Result, ensure};
 use edd_pg_session::safe_cause;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, Postgres, Transaction, postgres::PgPoolOptions, types::Json};
 use std::{fmt::Write as _, time::Duration};
 use uuid::Uuid;
@@ -103,6 +108,29 @@ impl Purpose {
 	}
 }
 
+/// What administrators and operators do to an account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PersonChange {
+	/// Also ends the sessions and unused links.
+	Disable,
+	Enable,
+	MakeAdmin,
+	RemoveAdmin,
+	/// Ends the sessions and whatever links they asked for.
+	SignOut,
+}
+
+/// One change to an account.
+#[derive(Debug, Serialize, FromRow)]
+pub(crate) struct EventRow {
+	pub(crate) at: String,
+	pub(crate) account: String,
+	pub(crate) actor: String,
+	pub(crate) kind: String,
+	pub(crate) detail: Option<String>,
+}
+
 /// An unused link, and the account it is for.
 #[derive(Debug, FromRow)]
 pub(crate) struct Link {
@@ -181,35 +209,41 @@ fn unavailable(error: sqlx::Error) -> Failure {
 	Failure::Unavailable
 }
 
+/// The connection of the API's login.
+fn options(config: &Config) -> Result<sqlx::postgres::PgConnectOptions> {
+	let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
+	let mut url = format!(
+		"postgres:///?user={}&dbname={}",
+		encode(&config.user),
+		encode(&config.database)
+	);
+	if let Some(host) = &config.host {
+		write!(url, "&host={}", encode(host))?;
+	}
+	if let Some(port) = config.port {
+		write!(url, "&port={port}")?;
+	}
+	Ok(edd_pg_session::connect_options(Some(&url))
+		.map_err(|_withheld| anyhow::anyhow!("invalid accounts database options"))?
+		.application_name("edd-accounts")
+		.options([
+			// The login may also be the one that searches the galaxy, which only reads.
+			("default_transaction_read_only", "off"),
+			("statement_timeout", "5000"),
+			("lock_timeout", "2000"),
+			("idle_in_transaction_session_timeout", "10000"),
+			("search_path", "pg_catalog,pg_temp"),
+		]))
+}
+
 impl Database {
 	/// It connects when first used.
 	pub(crate) fn new(config: &Config) -> Result<Self> {
-		let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
-		let mut url = format!(
-			"postgres:///?user={}&dbname={}",
-			encode(&config.user),
-			encode(&config.database)
-		);
-		if let Some(host) = &config.host {
-			write!(url, "&host={}", encode(host))?;
-		}
-		if let Some(port) = config.port {
-			write!(url, "&port={port}")?;
-		}
-		let options = edd_pg_session::connect_options(Some(&url))
-			.map_err(|_withheld| anyhow::anyhow!("invalid accounts database options"))?
-			.application_name("edd-accounts")
-			.options([
-				("statement_timeout", "5000"),
-				("lock_timeout", "2000"),
-				("idle_in_transaction_session_timeout", "10000"),
-				("search_path", "pg_catalog,pg_temp"),
-			]);
 		Ok(Self(
 			PgPoolOptions::new()
 				.max_connections(4)
 				.acquire_timeout(Duration::from_secs(3))
-				.connect_lazy_with(options),
+				.connect_lazy_with(options(config)?),
 		))
 	}
 
@@ -305,6 +339,91 @@ async fn lock_account(
 	)
 	.bind(account)
 	.fetch_optional(&mut **tx)
+	.await
+}
+
+/// An account that the signed-in user may change, and whether it is disabled. Both
+/// accounts are locked, always in the same order.
+async fn lock_person(
+	tx: &mut Transaction<'_, Postgres>,
+	session: &SessionRow,
+	id: Uuid,
+	resource: Resource,
+) -> Result<(Account, bool), Failure> {
+	#[derive(FromRow)]
+	struct Row {
+		#[sqlx(flatten)]
+		account: Account,
+		is_disabled: bool,
+	}
+	let rows: Vec<Row> = sqlx::query_as(
+		"SELECT id, email, name, is_admin, disabled_at IS NOT NULL AS is_disabled
+		FROM edd_account.account WHERE id IN ($1, $2) ORDER BY id FOR NO KEY UPDATE",
+	)
+	.bind(id)
+	.bind(session.account.id)
+	.fetch_all(&mut **tx)
+	.await
+	.map_err(unavailable)?;
+	check_session(tx, session).await?;
+	let actor = rows
+		.iter()
+		.find(|row| row.account.id == session.account.id && !row.is_disabled)
+		.ok_or(Failure::SignedOut)?;
+	if !actor.account.can(Operation::Change, resource) {
+		return Err(Failure::AdminRequired);
+	}
+	rows.into_iter()
+		.find(|row| row.account.id == id)
+		.map(|row| (row.account, row.is_disabled))
+		.ok_or(Failure::NotFound)
+}
+
+/// Makes a change and records it. Returns the sessions that ended.
+async fn change_person(
+	tx: &mut Transaction<'_, Postgres>,
+	id: Uuid,
+	change: PersonChange,
+	actor: Option<Uuid>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+	let (set, kind) = match change {
+		PersonChange::Disable => ("disabled_at = coalesce(disabled_at, now())", "disabled"),
+		PersonChange::Enable => ("disabled_at = NULL", "enabled"),
+		PersonChange::MakeAdmin => ("is_admin = true", "admin_made"),
+		PersonChange::RemoveAdmin => ("is_admin = false", "admin_removed"),
+		// Locks the account, so that nobody signs in meanwhile.
+		PersonChange::SignOut => ("disabled_at = disabled_at", "signed_out"),
+	};
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"UPDATE edd_account.account SET {set} WHERE id = $1"
+	)))
+	.bind(id)
+	.execute(&mut **tx)
+	.await?;
+	record(tx, id, actor, kind, None).await?;
+	if !matches!(change, PersonChange::Disable | PersonChange::SignOut) {
+		return Ok(Vec::new());
+	}
+	sqlx::query("DELETE FROM edd_account.link WHERE account_id = $1")
+		.bind(id)
+		.execute(&mut **tx)
+		.await?;
+	sqlx::query_scalar("DELETE FROM edd_account.session WHERE account_id = $1 RETURNING id")
+		.bind(id)
+		.fetch_all(&mut **tx)
+		.await
+}
+
+/// The latest changes to accounts, newest first.
+async fn history(db: impl sqlx::PgExecutor<'_>) -> Result<Vec<EventRow>, sqlx::Error> {
+	sqlx::query_as(
+		"SELECT to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at,
+			a.email AS account, coalesce(actor.email, 'operator') AS actor, e.kind, e.detail
+		FROM edd_account.event e JOIN edd_account.account a ON a.id = e.account_id
+		LEFT JOIN edd_account.account actor ON actor.id = e.actor_id
+		ORDER BY e.id DESC LIMIT 200",
+	)
+	.fetch_all(db)
 	.await
 }
 
@@ -604,16 +723,40 @@ impl Database {
 		.map_err(unavailable)
 	}
 
-	/// Creates an account with its invite.
+	pub(crate) async fn history(&self) -> Result<Vec<EventRow>, Failure> {
+		history(&self.0).await.map_err(unavailable)
+	}
+
+	/// Changes someone else's account. Returns the sessions that ended.
+	pub(crate) async fn change_person(
+		&self,
+		id: Uuid,
+		change: PersonChange,
+		session: &SessionRow,
+	) -> Result<Vec<Uuid>, Failure> {
+		// So at least one administrator always remains.
+		if id == session.account.id {
+			return Err(Failure::OwnAccount);
+		}
+		let mut tx = self.begin().await?;
+		lock_person(&mut tx, session, id, Resource::People).await?;
+		let ended = change_person(&mut tx, id, change, Some(session.account.id))
+			.await
+			.map_err(unavailable)?;
+		tx.commit().await.map_err(unavailable)?;
+		Ok(ended)
+	}
+
+	/// Creates an account with its first link.
 	pub(crate) async fn invite(
 		&self,
 		email: &str,
 		name: &str,
-		token: TokenHash,
+		link: &NewLink<'_>,
 		session: &SessionRow,
 	) -> Result<(), Failure> {
 		let mut tx = self.begin().await?;
-		check_session(&mut tx, session).await?;
+		lock_person(&mut tx, session, session.account.id, Resource::People).await?;
 		let account: Option<Uuid> = sqlx::query_scalar(
 			"INSERT INTO edd_account.account(email, name) VALUES ($1, $2)
 			ON CONFLICT (lower(email)) DO NOTHING RETURNING id",
@@ -624,12 +767,7 @@ impl Database {
 		.await
 		.map_err(unavailable)?;
 		let account = account.ok_or(Failure::AddressTaken)?;
-		let link = NewLink {
-			purpose: Purpose::Invite,
-			token,
-			email: Some(email),
-		};
-		put_link(&mut tx, account, &link, Some(session.account.id))
+		put_link(&mut tx, account, link, Some(session.account.id))
 			.await
 			.map_err(unavailable)?;
 		tx.commit().await.map_err(unavailable)
@@ -643,11 +781,11 @@ impl Database {
 		session: &SessionRow,
 	) -> Result<(), Failure> {
 		let mut tx = self.begin().await?;
-		let current = lock_account(&mut tx, account)
-			.await
-			.map_err(unavailable)?
-			.ok_or(Failure::NotFound)?;
-		check_session(&mut tx, session).await?;
+		let resource = Resource::Account(account);
+		let (current, is_disabled) = lock_person(&mut tx, session, account, resource).await?;
+		if is_disabled {
+			return Err(Failure::NotFound);
+		}
 		// The address may have changed since the message was written.
 		if matches!(link.purpose, Purpose::Invite | Purpose::Recover)
 			&& link.email != Some(current.email.as_str())
@@ -1002,32 +1140,37 @@ impl Database {
 	}
 }
 
-/// What `eddington accounts` does, with the operator's own connection.
+/// What `eddington accounts` does. It needs no session, because whoever can connect
+/// with the API's login or as the owner can do all of it anyway.
 pub(crate) mod operator {
-	use super::{Account, AccountRow, NewLink, Purpose, TokenHash, lock_account, put_link, record};
+	use super::{
+		Account, AccountRow, EventRow, NewLink, PersonChange, Purpose, TokenHash, lock_account,
+		put_link,
+	};
+	use crate::config::Config;
 	use anyhow::{Context, Result};
 	use edd_pg_session::safe_cause;
-	use sqlx::PgConnection;
+	use sqlx::{PgConnection, postgres::PgConnectOptions};
 	use uuid::Uuid;
 
-	/// One change to an account, as `eddington accounts history` shows it.
-	#[derive(sqlx::FromRow)]
-	pub(crate) struct EventRow {
-		pub(crate) at: String,
-		pub(crate) account: String,
-		pub(crate) actor: String,
-		pub(crate) kind: String,
-		pub(crate) detail: Option<String>,
-	}
-
-	pub(crate) async fn connect(url: Option<&str>) -> Result<PgConnection> {
-		let options = edd_pg_session::connect_options(url)
-			.map_err(|_withheld| anyhow::anyhow!("invalid DATABASE_URL"))?
-			.application_name("edd-accounts-operator");
+	async fn open(options: PgConnectOptions) -> Result<PgConnection> {
+		let options = options.application_name("edd-accounts-operator");
 		<PgConnection as sqlx::Connection>::connect_with(&options)
 			.await
 			.map_err(|error| anyhow::anyhow!(safe_cause(&error.into())))
 			.context("cannot connect to the accounts database")
+	}
+
+	/// Connects with the operator's own URL.
+	pub(crate) async fn connect(url: &str) -> Result<PgConnection> {
+		let options = edd_pg_session::connect_options(Some(url))
+			.map_err(|_withheld| anyhow::anyhow!("invalid DATABASE_URL"))?;
+		open(options).await
+	}
+
+	/// Connects as the API does.
+	pub(crate) async fn connect_as_api(config: &Config) -> Result<PgConnection> {
+		open(super::options(config)?).await
 	}
 
 	pub(crate) async fn add(
@@ -1075,17 +1218,8 @@ pub(crate) mod operator {
 		Ok(())
 	}
 
-	/// The latest changes to accounts, newest first.
 	pub(crate) async fn history(db: &mut PgConnection) -> Result<Vec<EventRow>> {
-		Ok(sqlx::query_as(
-			"SELECT to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at,
-				a.email AS account, coalesce(actor.email, 'operator') AS actor, e.kind, e.detail
-			FROM edd_account.event e JOIN edd_account.account a ON a.id = e.account_id
-			LEFT JOIN edd_account.account actor ON actor.id = e.actor_id
-			ORDER BY e.id DESC LIMIT 200",
-		)
-		.fetch_all(db)
-		.await?)
+		Ok(super::history(db).await?)
 	}
 
 	pub(crate) async fn list(db: &mut PgConnection) -> Result<Vec<AccountRow>> {
@@ -1100,49 +1234,15 @@ pub(crate) mod operator {
 		.await?)
 	}
 
-	/// Disabling an account also ends its sessions and unused links.
-	pub(crate) async fn set_disabled(
+	/// Returns how many sessions ended.
+	pub(crate) async fn change(
 		db: &mut PgConnection,
 		account: Uuid,
-		disabled: bool,
-	) -> Result<()> {
+		change: PersonChange,
+	) -> Result<usize> {
 		let mut tx = sqlx::Connection::begin(db).await?;
-		sqlx::query(
-			"UPDATE edd_account.account SET disabled_at = CASE WHEN $2 THEN now() END WHERE id = $1",
-		)
-		.bind(account)
-		.bind(disabled)
-		.execute(&mut *tx)
-		.await?;
-		if disabled {
-			for sql in [
-				"DELETE FROM edd_account.link WHERE account_id = $1",
-				"DELETE FROM edd_account.session WHERE account_id = $1",
-			] {
-				sqlx::query(sql).bind(account).execute(&mut *tx).await?;
-			}
-		}
-		let kind = if disabled { "disabled" } else { "enabled" };
-		record(&mut tx, account, None, kind, None).await?;
+		let ended = super::change_person(&mut tx, account, change, None).await?;
 		tx.commit().await?;
-		Ok(())
-	}
-
-	/// Ends the sessions and whatever links they asked for.
-	pub(crate) async fn end_sessions(db: &mut PgConnection, account: Uuid) -> Result<u64> {
-		let mut tx = sqlx::Connection::begin(db).await?;
-		// A disabled account can't ask for links, so it needs no lock.
-		lock_account(&mut tx, account).await?;
-		sqlx::query("DELETE FROM edd_account.link WHERE account_id = $1")
-			.bind(account)
-			.execute(&mut *tx)
-			.await?;
-		let ended = sqlx::query("DELETE FROM edd_account.session WHERE account_id = $1")
-			.bind(account)
-			.execute(&mut *tx)
-			.await?
-			.rows_affected();
-		tx.commit().await?;
-		Ok(ended)
+		Ok(ended.len())
 	}
 }

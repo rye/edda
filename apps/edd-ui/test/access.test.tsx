@@ -147,7 +147,7 @@ for (const admin of [true, false]) {
 			expect(new Headers(init.headers).has("authorization")).toBe(false);
 			expect(init.credentials).toBe("same-origin");
 			if (path === "/v1/account") {
-				return signedIn ? Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: admin },
+				return signedIn ? Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: admin }, can: { manage_people: admin, maintain: admin },
 					session: "1", recently_verified: true, passkeys: [], sessions: [] })
 					: Response.json({ error: "signed_out" }, { status: 401 });
 			}
@@ -163,7 +163,7 @@ for (const admin of [true, false]) {
 		await fixture(async path => {
 			if (path === "/dashboard/session") return Response.json({ trusted_devices: false, accounts: true });
 			if (path === "/v1/account") {
-				return signedIn ? Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: admin },
+				return signedIn ? Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: admin }, can: { manage_people: admin, maintain: admin },
 					session: "1", recently_verified: true, passkeys: [], sessions: [] })
 					: Response.json({ error: "signed_out" }, { status: 401 });
 			}

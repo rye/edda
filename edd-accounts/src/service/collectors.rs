@@ -4,6 +4,7 @@ use crate::{
 	database::{Added, CollectorRow, NewCollector, PairedCollector},
 	device::{Refusal, Started},
 	failure::Failure,
+	permission::{Operation, Resource},
 	secret::{Token, TokenHash},
 };
 use axum::http::{HeaderMap, header};
@@ -215,7 +216,7 @@ impl Accounts {
 		let account = &session.row.account;
 		match self.0.database.paired_by(collector.installation).await? {
 			None => Ok(false),
-			Some(by) if by == account.id || account.is_admin => Ok(true),
+			Some(by) if account.can(Operation::Change, Resource::Collector(by)) => Ok(true),
 			Some(_) => Err(Failure::AdminRequired),
 		}
 	}
@@ -249,7 +250,8 @@ impl Accounts {
 	/// The collectors that the user may manage.
 	pub(crate) async fn collectors(&self, session: &Session) -> Result<Vec<CollectorRow>, Failure> {
 		let account = &session.row.account;
-		let own = (!account.is_admin).then_some(account.id);
+		let sees_all = account.can(Operation::Read, Resource::Collectors);
+		let own = (!sees_all).then_some(account.id);
 		self.0.database.collectors(own).await
 	}
 

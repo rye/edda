@@ -224,6 +224,17 @@ test("a system deep link restores the full address, details and marker", async (
 });
 
 for (const [what, record, summary] of [
+	["all stations", { known_stations: 2 }, "2"],
+	["the stations that didn't fit in the answer", { known_stations: 1590 }, "2 of 1,590"],
+	["no stations", { known_stations: 0, stations: null }, "Unknown"],
+] as const) test(`the inspector counts ${what}`, async () => {
+	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
+		await waitFor(() => get('[aria-label="System inspector"] details'));
+		expect(get('[aria-label="System inspector"] summary')!.textContent).toBe(`Stations · ${summary}`);
+	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail(record) : new Response(null, { status: 400 }));
+});
+
+for (const [what, record, summary] of [
 	["fewer bodies than reported", { body_count: 26, bodies: Array.from({ length: 12 }, (_, at) => body(at, "planet")) }, "12 of 26 recorded"],
 	["every body, barycenters and a belt cluster", { body_count: 26, bodies: [
 		...Array.from({ length: 2 }, (_, at) => body(at, "star")), ...Array.from({ length: 24 }, (_, at) => body(at + 2, "planet")),

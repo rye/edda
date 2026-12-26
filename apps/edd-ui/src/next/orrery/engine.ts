@@ -74,6 +74,18 @@ export function barOf(scale: number): Report["bar"] {
 	return { value, unit, pixels: value / most * longestBar };
 }
 
+/** The camera on the way from the galaxy map. The main star stays on that of the map as long as one can see it, even if the middle is next to it. */
+export function cameraOnWay(scene: Scene, camera: OrreryCamera, share: number, distance: number, leaving: Triple = none): OrreryCamera {
+	const main = scene.placeOf(scene.model.order[0] ?? camera.focus) ?? none, home = scene.placeOf(camera.focus) ?? none;
+	const { aside } = mixAt(share);
+	return { ...camera, distance, offset: add(times(leaving, aside), times(minus(main, home), 1 - aside)) };
+}
+/** Where the middle of the view is on the way. The galaxy map takes its star there, too, so this only follows panels that changed since. */
+export function middleOnWay(share: number, star: ScreenPoint, middle: ScreenPoint): ScreenPoint {
+	const by = clamp((share - 0.85) / 0.15, 0, 1) ** 2;
+	return { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
+}
+
 /** A star with a belt, and a planet with a ring and a moon. */
 const sample: OrreryRecord = {
 	address: "0", name: "", bodies: [
@@ -90,6 +102,7 @@ export class Engine {
 	private camera: OrreryCamera = { focus: 0, offset: none, distance: 1, yaw: 0, pitch: 35 };
 	private view: Lens | undefined;
 	private viewport: Viewport = { width: 1, height: 1 };
+	private sized = false;
 	private ratio = 1;
 	private insets: Insets = { left: 0, top: 0, right: 0, bottom: 0 };
 	/** The middle of the view follows the panels a little later. */
@@ -97,7 +110,9 @@ export class Engine {
 	private options = usualOptions;
 	private selected = -1;
 	private hovered = -1;
-	private approach: Approach = { share: 1 };
+	private approach: Approach = { share: 0 };
+	/** Whether somebody has said how far along the way it is. Nothing shows before that. */
+	private placed = false;
 	private flight: { path: Flight; start: number } | undefined;
 	private morph = { from: 0, to: 0, start: 0 };
 	private squeeze = 0;
@@ -247,6 +262,7 @@ export class Engine {
 
 	resize(viewport: Viewport, ratio: number) {
 		this.ratio = ratio;
+		this.sized = true;
 		this.refit(() => { this.viewport = viewport; });
 	}
 
@@ -316,6 +332,7 @@ export class Engine {
 			this.leaving = undefined;
 		}
 		this.approach = approach;
+		this.placed = true;
 		if (direction) {
 			// The galaxy map can be seen from straight above, but a system is best seen at a slant.
 			const by = mixAt(approach.share).turn;
@@ -326,7 +343,9 @@ export class Engine {
 			this.flight = undefined;
 			this.camera = { ...this.camera, focus: this.start.focus, offset: none };
 		}
-		this.draw();
+		// The galaxy map draws right now, too. A picture later in the frame would show a frame apart from it.
+		if (approach.share > 0 && approach.share < 1) this.paint(performance.now());
+		else this.draw();
 	}
 
 	/** The tilt at which orbits fill the view: the wider it is, the flatter. */
@@ -390,8 +409,11 @@ export class Engine {
 		return { width: Math.max(80, this.viewport.width - left - right), height: Math.max(80, this.viewport.height - top - bottom) };
 	}
 
-	/** The middle of that part, where a view of the whole system is. */
-	get center(): ScreenPoint {
+	/** Where a view of the whole system has its middle, or undefined as long as nobody said how much room there is. */
+	get rest(): ScreenPoint | undefined {
+		return this.sized ? this.center : undefined;
+	}
+	private get center(): ScreenPoint {
 		const { left, top } = this.insets;
 		const free = this.free;
 		return { x: left + free.width / 2, y: top + free.height / 2 };
@@ -580,7 +602,9 @@ export class Engine {
 	private paint(now: number) {
 		const { scene, renderer } = this;
 		window.clearTimeout(this.timer);
-		if (!renderer || this.disposed) return;
+		window.cancelAnimationFrame(this.frame);
+		this.frame = 0;
+		if (!renderer || this.disposed || !this.placed) return;
 		const elapsed = this.last ? now - this.last : 0;
 		this.last = now;
 		let moving = false;
@@ -625,10 +649,8 @@ export class Engine {
 		const mix = mixAt(share);
 		let { camera } = this;
 		if (share < 1) {
-			// The main star stays on that of the galaxy map as long as one can see it, even if the middle is next to it.
-			const main = scene.placeOf(scene.model.order[0] ?? this.home) ?? none, home = scene.placeOf(camera.focus) ?? none;
 			const end = this.leaving?.distance ?? whole;
-			camera = { ...camera, distance: this.approach.distance?.(end) ?? end, offset: add(times(this.leaving?.offset ?? none, mix.aside), times(minus(main, home), 1 - mix.aside)) };
+			camera = cameraOnWay(scene, camera, share, this.approach.distance?.(end) ?? end, this.leaving?.offset);
 		}
 		const center = this.center;
 		const settling = share < 1 || stillMotion() ? 1 : 1 - Math.exp(-Math.min(elapsed, 50) / 110);
@@ -638,9 +660,7 @@ export class Engine {
 		else moving = true;
 		this.middle = middle;
 		if (share < 1 && star) {
-			// The galaxy map takes the star to the same place. This is only for panels that changed since.
-			const by = clamp((share - 0.85) / 0.15, 0, 1) ** 2;
-			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
+			middle = middleOnWay(share, star, middle);
 		}
 		// On the way the star has the size that it ends up with, rather than one that shrinks again to make room for its planets.
 		const focal = this.viewport.height / 2 / tanHalf;
@@ -681,6 +701,8 @@ export class Engine {
 			this.reported = now;
 			this.events.report(this.reportOf(scene, camera, view));
 		}
+		// On the way, every step of it draws.
+		if (share > 0 && share < 1) return;
 		if (moving) this.draw();
 		else if (clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
 	}

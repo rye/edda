@@ -5,7 +5,7 @@
  * The URL says where the user is: `view` is there only inside a system, so a link
  * opens there and Back leaves again.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
 import { FeedHttpError } from "../feeds";
 import type { View } from "./controls";
@@ -79,6 +79,14 @@ export function useOrrery(props: Props) {
 	const readyRef = useRef(ready);
 	readyRef.current = ready;
 
+	/** What the orrery shows as soon as the galaxy map draws the camera that belongs to it, so that the star is in one place on both. */
+	const steps = useRef<{ map: Camera; present: () => void }[]>([]);
+	useLayoutEffect(() => {
+		const index = steps.current.findIndex(({ map }) => map === camera);
+		// The next step can be there already, before the map draws this one.
+		if (index >= 0) steps.current.splice(0, index + 1).at(-1)!.present();
+	}, [camera]);
+
 	/** Shows a part of the way: the galaxy camera, the orrery, and how much of its frame there is. */
 	const show = useCallback((share: number) => {
 		const { current } = way;
@@ -100,27 +108,34 @@ export function useOrrery(props: Props) {
 			current.rest = { x: x + (before.x - x) * stays, y: y + (before.y - y) * stays };
 			return { x: x + (current.rest.x - x) * (1 - late), y: y + (current.rest.y - y) * (1 - late) };
 		};
-		let near = depth;
-		const center = engine.current?.center;
+		let near = depth, map: Camera | undefined;
+		const center = engine.current?.rest;
 		if (star) {
 			const [outer, inner] = [root.current?.getBoundingClientRect(), stage.current?.getBoundingClientRect()];
 			const [left, top] = outer && inner ? [inner.left - outer.left, inner.top - outer.top] : [0, 0];
 			const rest = settle(center ? { x: center.x - left, y: center.y - top } : { x: viewport.width / 2, y: viewport.height / 2 });
 			if (share > 0 && share < 1) near = distance(engine.current?.end ?? usualEnd) / auPerLy;
-			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, near, viewport, rest);
-			if (share < 1) setCamera(next);
-			at = starOnScreen(next, viewport, star);
+			map = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, near, viewport, rest);
+			if (share < 1) setCamera(map);
+			at = starOnScreen(map, viewport, star);
 			if (at) at = { x: at.x + left, y: at.y + top };
 		}
 		const { mode, yaw, pitch } = current.base;
-		engine.current?.setApproach({ share, distance: () => near * auPerLy, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
-		const { backdrop, detail, away } = mixAt(share);
-		const { x, y } = (share < 1 ? at : center) ?? {};
-		root.current?.style.setProperty("--orr-x", x === undefined ? "50%" : `${x.toFixed(1)}px`);
-		root.current?.style.setProperty("--orr-y", y === undefined ? "50%" : `${y.toFixed(1)}px`);
-		root.current?.parentElement?.style.setProperty("--orr-away", away.toFixed(3));
-		root.current?.style.setProperty("--orr-detail", detail.toFixed(3));
-		root.current?.style.setProperty("--orr-backdrop", backdrop.toFixed(4));
+		const present = () => {
+			engine.current?.setApproach({ share, distance: () => near * auPerLy, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
+			const { backdrop, detail, away } = mixAt(share);
+			const { x, y } = (share < 1 ? at : center) ?? {};
+			root.current?.style.setProperty("--orr-x", x === undefined ? "50%" : `${x.toFixed(1)}px`);
+			root.current?.style.setProperty("--orr-y", y === undefined ? "50%" : `${y.toFixed(1)}px`);
+			root.current?.parentElement?.style.setProperty("--orr-away", away.toFixed(3));
+			root.current?.style.setProperty("--orr-detail", detail.toFixed(3));
+			root.current?.style.setProperty("--orr-backdrop", backdrop.toFixed(4));
+		};
+		if (map && share > 0 && share < 1) steps.current.push({ map, present });
+		else {
+			steps.current = [];
+			present();
+		}
 	}, []);
 
 	const apply = useCallback((next: Handoff) => {

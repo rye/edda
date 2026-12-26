@@ -87,11 +87,14 @@ function come(share: number) {
  */
 export const distanceAt = (share: number, start: number, end: number) => end * (start / end) ** (1 - come(share));
 
+/** The part of the way after which nothing of the galaxy map shows. Until then its star and that of the system are in one place. */
+export const blendEnd = 0.75;
+
 /** How the two pictures mix at a part of the way. */
 export function mixAt(share: number) {
 	return {
 		/** Of the dark sky of the system over the stars of the galaxy map. */
-		backdrop: smooth(0.2, 0.8, share),
+		backdrop: smooth(0.2, blendEnd, share),
 		/** Of the star itself. The galaxy map already shows it at the start. */
 		star: smooth(0, 0.12, share),
 		/** Of the least size of a star, from a dot like the others. */
@@ -103,7 +106,7 @@ export function mixAt(share: number) {
 		/** Of the way from the direction of the galaxy map to that of the system. */
 		turn: smooth(0.25, 1, share),
 		/** Of the way from the main star to the middle of the system, or to where the camera was in it. */
-		aside: smooth(0.7, 1, share),
+		aside: smooth(blendEnd, 1, share),
 	};
 }
 

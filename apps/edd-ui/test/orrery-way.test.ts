@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { minDistance, project, projection, type Camera } from "../src/next/explorer/camera";
+import { cameraOnWay, middleOnWay } from "../src/next/orrery/engine";
 import { flight, lens, pointAt, projectTo, zoom, type OrreryCamera } from "../src/next/orrery/camera";
 import {
-	along, approach, atClosest, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
-	depthOf, distanceAt, mixAt, patience, settled, starOnScreen, waitShare, zoomed, type Handoff,
+	aimed, aimLy, aimMs, aimZoom, along, approach, atClosest, auPerLy, blendEnd, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
+	depthOf, distanceAt, mixAt, noAim, patience, settled, starOnScreen, target, waitShare, zoomed, type Handoff,
 } from "../src/next/orrery/handoff";
+import { Scene } from "../src/next/orrery/scene";
+import { readSystem } from "../src/next/orrery/system";
+import { apart, binary, wide } from "./orrery-showcase";
 
 const viewport = { width: 1_200, height: 800 };
 const star = { x: 120, y: -14, z: 300 };
@@ -184,4 +188,60 @@ test("a flight starts and ends at its views, and goes out for a far one", () => 
 	// The short way around.
 	expect(at(duration / 2).yaw < 21 || at(duration / 2).yaw > 349).toBe(true);
 	expect(flight(from, { ...from, distance: 0.03 }).at(1).distance).toBeGreaterThan(0.01);
+});
+
+/** Where the map draws the star and where the orrery does, at a part of the way. */
+function starOnBoth(scene: Scene, base: Camera, view: { width: number; height: number }, rest: { x: number; y: number }, share: number) {
+	const { focus } = scene.frame(Math.max(0, scene.model.orrery.root), view);
+	const away = distanceAt(share, depthOf(base, star, view), 14 / auPerLy);
+	const map = approach(base, star, share, away, view, rest);
+	const onMap = starOnScreen(map, view, star)!;
+	const camera = cameraOnWay(scene, { focus, offset: [0, 0, 0], distance: 14, yaw: base.yaw, pitch: base.pitch }, share, away * auPerLy);
+	scene.view(camera, view, middleOnWay(share, onMap, rest), mixAt(share).grown);
+	const at = scene.model.order[0]! * 3;
+	return { onMap, inOrrery: { x: scene.shown.screen[at]!, y: scene.shown.screen[at + 1]! } };
+}
+const apartBy = (one: { x: number; y: number }, other: { x: number; y: number }) => Math.hypot(one.x - other.x, one.y - other.y);
+
+test("the star is in one place on the map and in the orrery in every picture of the blend, with and without a wait", () => {
+	const screens = [
+		// The middle that is left beside a panel or below one, and that of the whole screen.
+		{ view: { width: 1_440, height: 780 }, rests: [{ x: 720, y: 390 }, { x: 720, y: 345 }, { x: 545, y: 345 }] },
+		{ view: { width: 390, height: 640 }, rests: [{ x: 195, y: 320 }, { x: 195, y: 290 }, { x: 195, y: 180 }] },
+	];
+	for (const record of [wide, binary, apart]) {
+		const scene = new Scene(readSystem(record));
+		scene.move(Date.parse("2026-12-26T00:00:00Z"));
+		// Two or three stars around an empty middle, which is not where the map has its star.
+		for (const { view, rests } of screens) for (const rest of rests) for (const base of [camera, { ...camera, target: star }, { ...camera, pitch: 80 }]) for (const wait of [0, 40]) {
+			let at: Handoff = inGalaxy, pictures = 0, before: { x: number; y: number } | undefined;
+			while (at.share < blendEnd) {
+				at = along(at, 1000 / 60, 1, at.share < waitShare || pictures >= wait);
+				if (at.waits) pictures++;
+				const { onMap, inOrrery } = starOnBoth(scene, base, view, rest, at.share);
+				expect(apartBy(onMap, inOrrery)).toBeLessThan(0.01);
+				if (at.waits && before && pictures > 1) expect(apartBy(onMap, before)).toBe(0);
+				if (before) expect(apartBy(onMap, before)).toBeLessThan(25);
+				before = onMap;
+			}
+			expect(pictures).toBe(wait);
+		}
+	}
+});
+
+test("zooming in on a star is meant for it only when it is near, and goes on toward the same one", () => {
+	const near = aimLy - 1;
+	const turns = (addresses: (string | undefined)[], distance = near, amount = aimZoom / 2, every = 100) =>
+		target(addresses.reduce((aim, address, index) => aimed(aim, distance, address, amount, index * every), noAim));
+	// The first turn only says which star, so that a single one never asks for anything.
+	expect(turns(["1"])).toBeUndefined();
+	expect(turns(["1", "1"])).toBeUndefined();
+	expect(turns(["1", "1", "1"])).toBe("1");
+	expect(turns(["1", "1", "2"])).toBeUndefined();
+	expect(turns(["1", "1", "2", "2", "2"])).toBe("2");
+	expect(turns(["1", "1", undefined, "1"])).toBeUndefined();
+	// Zooming past from afar, back out, or now and then.
+	expect(turns(["1", "1", "1"], aimLy + 1)).toBeUndefined();
+	expect(turns(["1", "1", "1"], near, -aimZoom)).toBeUndefined();
+	expect(turns(["1", "1", "1"], near, aimZoom / 2, aimMs + 1)).toBeUndefined();
 });

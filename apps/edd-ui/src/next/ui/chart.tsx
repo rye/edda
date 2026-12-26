@@ -35,15 +35,15 @@ interface Point { key: string; time: Date; value: number | null; series: string 
 interface Tag { id: string; y: number; text: string }
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const color = (series: Series) => `var(--series-${(series.color - 1) % 8 + 1})`;
+const color = (series: Pick<Series, "color">) => `var(--series-${(series.color - 1) % 8 + 1})`;
 /** The second cue for series that share a color. */
 const dashes = [undefined, "7 4", "2 4"];
-const dash = (series: Series) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
-const swatch = (series: Series) => {
+const dash = (series: Pick<Series, "color">) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
+const swatch = (series: Pick<Series, "color">) => {
 	const pattern = dash(series)?.split(" ").map(Number);
 	return pattern ? `repeating-linear-gradient(90deg, ${color(series)} 0 ${pattern[0] / 2}px, transparent 0 ${(pattern[0] + pattern[1]) / 2}px)` : color(series);
 };
-const tinted = (series?: Series) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
+const tinted = (series?: Pick<Series, "color">) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
 /** What shows the color of a series elsewhere, such as in a table that is the legend. */
 export const seriesStyle = tinted;
 const known = (value: number | null | undefined) => isUnknown(value) ? null : value!;

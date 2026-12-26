@@ -9,7 +9,7 @@ import { SearchForm, useCenter, type Problems } from "./search-form";
 import { modes, type Mode } from "./search-modes";
 import { Limitations, QueryStatus, Results, type Answer } from "./search-results";
 import type { DirectorySystem } from "./system-directory";
-import { Button, Empty, Hero, Icon, Loading, Panel } from "./ui";
+import { Button, Empty, Hero, Icon, Loading, Panel, useScrollingRow } from "./ui";
 import { classes } from "./ui/classes";
 import tabs from "./ui/tabs.module.css";
 
@@ -59,6 +59,7 @@ export function SearchView() {
 	const asked = useRef(false);
 	const status = useRef<HTMLDivElement>(null);
 	const formId = useId();
+	const row = useScrollingRow(mode);
 	useEffect(() => {
 		// On a phone the form fills the screen, so a search that was just asked for brings its results into view.
 		if (!query.isFetching || !asked.current) return;
@@ -119,7 +120,7 @@ export function SearchView() {
 	const outdated = answered && differs(mode, form, submitted);
 	const name = JSON.stringify(request);
 	return <>
-		<Hero size="small" title="Search" lede={mode.about} tabs={<nav className={classes("search-modes", tabs.tabs)} aria-label="Search for">{modes.map(item => {
+		<Hero size="small" title="Search" lede={mode.about} tabs={<nav {...row} className={classes("search-modes", tabs.tabs)} aria-label="Search for">{modes.map(item => {
 			const search = item === mode ? url : encodeSearch(item, carryDraft(mode, item, form));
 			const { href } = router.buildLocation({ to: "/search", search });
 			return <a key={item.id} href={href} aria-current={item === mode ? "page" : undefined} onClick={event => {

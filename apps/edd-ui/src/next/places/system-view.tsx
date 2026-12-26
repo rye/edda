@@ -11,7 +11,7 @@ import { distance, explain, useCommanderPlace, useSites, validId, type SystemRec
 import { BodiesPanel } from "./bodies";
 import { isBody, realRings } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
-import { classWords, count, people } from "./names";
+import { classWords, count, people, powerName } from "./names";
 import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
 import styles from "./system-view.module.css";
 import { systemMap as SystemMap } from "./system-map-slot";
@@ -35,8 +35,7 @@ function artwork(record?: SystemRecord): { star?: string | null; planets: ArtPla
 		planets: near.flatMap((body): ArtPlanet[] => {
 			if (body === stars[0] || !isBody(body) || moon(body.parent_id)) return [];
 			if (body.kind === "star") return [{ star: body.class ?? "M" }];
-			const kind = planetKind(body.class);
-			return kind ? [{ kind, ring: realRings(body).length > 0 }] : [];
+			return body.class ? [{ kind: body.class, ring: realRings(body).length > 0 }] : [];
 		}),
 	};
 }
@@ -113,7 +112,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 				<Panel title="About the system"><Facts facts={[
 					["Allegiance", record.allegiance && words(record.allegiance)], ["Government", record.government && words(record.government)], ["In charge", record.controlling_faction],
 					["Main star", classWords({ kind: "star", class: record.star_class ?? bodies.find(({ kind }) => kind === "star")?.class })],
-					["Power", record.power ? `${words(record.power).replace(/ [a-z]/g, letter => letter.toUpperCase())}${record.power_state ? `, ${words(record.power_state).toLowerCase()}` : ""}` : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
+					["Power", record.power ? `${powerName(record.power)}${record.power_state ? `, ${words(record.power_state).toLowerCase()}` : ""}` : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
 					["Position", <span className={styles.position} title="Light-years from Sol">{record.position_ly.map((value, axis) => <span key={axis}><small>{"xyz"[axis]}</small> {value.toLocaleString("en", { maximumFractionDigits: 2 })}</span>)}</span>],
 				]} /></Panel>
 			</Grid>

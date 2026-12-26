@@ -2,7 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { BodyArt } from "./places/bodies";
-import { arrival as lightSeconds, classWords, people, stationName, stationType } from "./places/names";
+import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
 import { StationLink } from "./places/stations";
 import type { Values } from "./search-fields";
 import { Ago, Badge, StationIcon, SystemName, type Column as TableColumn } from "./ui";
@@ -236,7 +236,7 @@ const departureColumns = inGroup("Depart from", [
 	amount("leg", "Jump from there", row => row.departure?.distance_ly, { unit: " ly", most: 2, descending: false }),
 	text("origin_owner", "In charge there", row => row.departure?.controlling_faction),
 	seen("control", "Leader reported", row => row.departure?.factions_at),
-	text("power", "Departure power", row => row.departure?.power && words(row.departure.power)),
+	text("power", "Departure power", row => row.departure?.power && powerName(row.departure.power)),
 	seen("power_age", "Departure power reported", row => row.departure?.power_at),
 ]);
 const influenceColumns: Column[] = [
@@ -247,7 +247,7 @@ const influenceColumns: Column[] = [
 ];
 const powerColumns = inGroup("Powerplay", [
 	text("state", "Powerplay state", row => row.power_state && words(row.power_state)),
-	text("powers", "Powers", row => states(row.powers)),
+	text("powers", "Powers", row => row.powers?.map(powerName).join(", ")),
 	seen("target_power_age", "Powers reported", row => row.power_at),
 ]);
 const supportColumns = inGroup("Powerplay", [
@@ -293,7 +293,7 @@ export const systemColumns = (values: Values): Column[] => [
 
 const landable: Column = {
 	id: "landable", label: "Landable", value: row => row.landable == null ? null : row.landable ? "Yes" : "No",
-	cell: row => row.landable == null ? undefined : row.landable ? <Badge tone="ok" icon="plane-landing">Yes</Badge> : "No",
+	cell: row => row.landable == null ? undefined : row.landable ? <Badge tone="ok">Yes</Badge> : "No",
 };
 const gravity = amount("gravity", "Gravity", row => row.gravity_g, { unit: " g", most: 2, descending: false });
 export const bodyColumns = (values: Values): Column[] => [
@@ -303,8 +303,8 @@ export const bodyColumns = (values: Values): Column[] => [
 		text("terraform", "Terraforming", row => row.terraforming), landable,
 	] : []),
 	...(values.kind === "biology" ? [
-		{ ...text("genera", "Genera", row => row.genera?.map(words).join(", ") || "Not reported yet"), wrap: true },
-		amount("signals", "Biological signals", row => row.biological_count),
+		{ ...text("genera", "Life", row => row.genera?.map(words).join(", ") || "Not reported yet"), cell: row => <span className="search-genera">{row.genera?.map(words).join(", ") || "Not reported yet"}</span> },
+		amount("signals", "Signals", row => row.biological_count),
 		gravity, text("atmosphere", "Atmosphere", row => row.atmosphere), landable,
 	] : []),
 	distance, arrival, observed,
@@ -314,8 +314,8 @@ const geologyRank = { reported: 0, unknown: 1, none_reported: 2 } as const;
 const geologyText = { reported: "Reported", unknown: "Nobody has looked", none_reported: "None reported" } as const;
 export const farmingColumns = (): Column[] => [
 	body, system,
-	{ ...percent("surface", "Of the surface", row => row.farming?.surface_percent), big: true },
-	{ ...percent("share", "Estimated share of drops", row => row.farming?.pool_share_percent), big: true },
+	{ ...percent("surface", "On the surface", row => row.farming?.surface_percent), big: true },
+	{ ...percent("share", "Share of drops", row => row.farming?.pool_share_percent), big: true },
 	{ ...distance, big: true },
 	{
 		id: "method", label: "Collect", value: row => row.farming?.method?.collect ?? null,

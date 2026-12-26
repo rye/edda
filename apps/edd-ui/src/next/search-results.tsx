@@ -76,10 +76,12 @@ export function QueryStatus({ mode, values, center, query }: { mode: Mode; value
 			{failure.retry && <Button icon="refresh-cw" onClick={() => void query.refetch()}>Try again</Button>}</div>;
 	}
 	const { length } = mode.rows(query.data, values);
+	const { text, note } = mode.order(values);
 	const stopped = stoppedText(query.data as Answer);
 	return <>
-		<p>{length ? <><strong>{length.toLocaleString("en-US")} {mode.noun[length === 1 ? 0 : 1]} found.</strong> {mode.order(values).text}
+		<p>{length ? <><strong>{length.toLocaleString("en-US")} {mode.noun[length === 1 ? 0 : 1]} found.</strong> {text}
 			{length >= mode.limit(values) && " There may be more."}</> : <><strong>No matches.</strong> {mode.widen}</>}</p>
+		{length > 0 && note && <p className="search-note">{note}</p>}
 		{stopped && <p className="search-stopped">{stopped}</p>}
 		{mode.near && <p>{centerText(query.data as Answer, center)}</p>}
 	</>;

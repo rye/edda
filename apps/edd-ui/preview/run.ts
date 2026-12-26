@@ -43,7 +43,7 @@ const serve = (persona: Persona, commanders: number) => Bun.serve({
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
-		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders) ?? secured(null, 404);
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders).then(found => found ?? secured(null, 404));
 		return secured(page, 200, html);
 	},
 });

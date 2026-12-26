@@ -30,7 +30,7 @@ export interface Mode extends FieldSet {
 	/** Too many facts for a table. */
 	cards?: (values: Values) => boolean;
 	/** The order the API returns, in words and as a column when one matches it. */
-	order: (values: Values) => { text: string; sort?: Sort };
+	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
 	/** What to try when nothing matches. */
 	widen: string;
 	/** More of the answer, shown below the table. */
@@ -296,8 +296,8 @@ const systems: Mode = {
 	columns: systemColumns,
 	order: values => values.survey ? {
 		sort: values.survey === "footfall" ? { column: "pocket", descending: true } : nearest.sort,
-		text: (values.survey === "footfall" ? "Most leads first among the nearest matches. " : "Nearest first. ") +
-			"30 ly totals include the row itself and only the systems returned. Pockets overlap. Leads are landable bodies with no footfall reported in a scan within 180 days. Credit estimates cover high-value bodies only and exclude bonuses.",
+		text: values.survey === "footfall" ? "Most leads first among the nearest matches." : "Nearest first.",
+		note: "Leads are landable bodies with no footfall reported in a scan within 180 days. Totals within 30 ly count the system itself and only the systems found here, so they overlap. Credits are an estimate for high-value bodies, without bonuses.",
 	} : nearest,
 	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match.",
 };
@@ -377,7 +377,7 @@ const exploration: Mode = {
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
-		values.kind === "first_footfall" ? { ...nearest, text: "Nearest first. A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
+		values.kind === "first_footfall" ? { ...nearest, note: "A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
 	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
 };
 
@@ -463,7 +463,7 @@ const farming: Mode = {
 	limit: values => Number(values.limit),
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :
-		{ text: "Each row explains its rank. Choose Nearest first to search by distance." },
+		{ text: "Best ranked first, and each says why. The share of drops is an estimate." },
 	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
 	extra: payload => <FarmingNotes payload={payload} />,
 };

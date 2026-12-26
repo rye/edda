@@ -72,6 +72,9 @@ export function serviceLook(name: string) {
 	return { label: known?.label ?? name, icon: known?.icon ?? "check" as IconName, popular: known?.key };
 }
 
+/** A power by its full name. */
+export const powerName = (name: string) => words(name).replace(/ [a-z]/g, letter => letter.toUpperCase());
+
 const planets: Record<string, string> = {
 	earth_like: "Earth-like world", water_world: "Water world", ammonia_world: "Ammonia world", high_metal_content: "High metal content world", metal_rich: "Metal-rich body",
 	rocky: "Rocky body", rocky_ice: "Rocky ice world", icy: "Icy body", water_giant_with_life: "Water giant with life", gas_giant_with_water_life: "Gas giant with water-based life",

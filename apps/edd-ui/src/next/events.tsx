@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { sessionContext } from "./access";
 import { forCommander } from "./feeds";
 import { reconnect, readStream } from "./stream";
+import { Ago } from "./ui/ago";
 import { Menu } from "./ui/menu";
 import { useVoice, VoiceControls } from "./voice";
 
@@ -29,14 +30,14 @@ export type Row = { envelope: Envelope; arrived: Date; key: number; search: stri
 type JournalListener = (message: Message) => void;
 export const journalContext = createContext<(listener: JournalListener) => () => void>(() => () => {});
 
-export const emptyEventBuffer = { rows: [] as Row[], total: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
+export const emptyEventBuffer = { rows: [] as Row[], total: 0, /** Without the snapshots, which are no events of the game. */ written: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
 
 export function retainEvent(previous: typeof emptyEventBuffer, envelope: Envelope) {
 	const raw = JSON.stringify(envelope);
 	const size = new TextEncoder().encode(raw).length;
 	const last = new Date();
-	const total = previous.total + 1;
-	if (size > 2 * 1024 * 1024) return { ...previous, total, last, gaps: previous.gaps + 1 };
+	const total = previous.total + 1, written = previous.written + Number(envelope.source !== "snapshot");
+	if (size > 2 * 1024 * 1024) return { ...previous, total, written, last, gaps: previous.gaps + 1 };
 	const rows = [{ envelope, arrived: last, key: total, search: raw.toLowerCase(), bytes: size }, ...previous.rows];
 	let bytes = previous.bytes + size;
 	let evicted = previous.evicted;
@@ -44,7 +45,7 @@ export function retainEvent(previous: typeof emptyEventBuffer, envelope: Envelop
 		bytes -= rows.pop()!.bytes;
 		evicted++;
 	}
-	return { ...previous, rows, total, last, bytes, evicted };
+	return { ...previous, rows, total, written, last, bytes, evicted };
 }
 
 const eventsContext = createContext<{
@@ -139,30 +140,39 @@ function fields(value: unknown, depth = 0, budget = { remaining: 1000 }): ReactN
 	return rows;
 }
 
-function Detail({ row, heading, listed, back }: {
-	row: Row | null; heading: RefObject<HTMLHeadingElement | null>; listed: boolean; back: () => void;
+function Detail({ row, heading, listed, back, title }: {
+	row: Row | null; heading: RefObject<HTMLHeadingElement | null>; listed: boolean; back: () => void; title?: (row: Row) => string;
 }) {
+	const administrator = useContext(sessionContext).canMaintain !== false;
 	const [view, setView] = useState("Fields");
 	const [notice, setNotice] = useState("");
 	if (!row) return <section className="panel"><h2>Event details</h2><p>Choose an event to see all of it.</p></section>;
 	const event = row.envelope;
 	const received = event.received_at_unix == null ? null : new Date(Number(event.received_at_unix) * 1000);
 	const json = JSON.stringify(view === "Envelope" ? event : event.payload, null, 2);
+	const record = <dl className="metrics">
+		<div><dt>Sequence</dt><dd>{event.sequence ?? "—"}</dd></div>
+		<div><dt>Event ID</dt><dd title={event.id}>{event.id ?? "—"}</dd></div>
+		<div><dt>Observed</dt><dd>{event.observed_at ?? "—"}</dd></div>
+		<div><dt>Received</dt><dd>{received?.toLocaleString() ?? "—"}</dd></div>
+		<div><dt>Arrival</dt><dd>{row.arrived.toLocaleTimeString()}</dd></div>
+		<div><dt>Replay</dt><dd>{event.replay == null ? "Unknown" : event.replay ? "Yes" : "No"}</dd></div>
+	</dl>;
+	// The heading of a player's event has its name and its time already.
+	const shown = title && event.payload !== null && typeof event.payload === "object" ? Object.fromEntries(Object.entries(event.payload).filter(([key]) => key !== "event" && key !== "timestamp")) : event.payload;
 	return <section className="panel event-detail">
-		<h2 ref={heading} tabIndex={-1}>{event.kind} · {sources[event.source]}</h2>
+		<h2 ref={heading} tabIndex={-1}>{title ? title(row) : `${event.kind} · ${sources[event.source]}`}</h2>
 		<button onClick={back}>{listed ? "Back to selected event" : "Back to event list"}</button>
-		<p>{summary(event)}</p>
-		<dl className="metrics">
-			<div><dt>Sequence</dt><dd>{event.sequence ?? "—"}</dd></div>
-			<div><dt>Event ID</dt><dd title={event.id}>{event.id ?? "—"}</dd></div>
-			<div><dt>Observed</dt><dd>{event.observed_at ?? "—"}</dd></div>
-			<div><dt>Received</dt><dd>{received?.toLocaleString() ?? "—"}</dd></div>
-			<div><dt>Arrival</dt><dd>{row.arrived.toLocaleTimeString()}</dd></div>
-			<div><dt>Replay</dt><dd>{event.replay == null ? "Unknown" : event.replay ? "Yes" : "No"}</dd></div>
-		</dl>
-		{event.processing && <p>{event.processing}</p>}
+		{title ? <>
+			<p><Ago time={event.observed_at ?? row.arrived} /></p>
+			{administrator && <details><summary>Details</summary>{record}</details>}
+		</> : <>
+			<p>{summary(event)}</p>
+			{record}
+			{event.processing && <p>{event.processing}</p>}
+		</>}
 		<div className="controls">
-			{["Fields", "Payload JSON", "Envelope"].map(value => <button key={value} aria-pressed={view === value}
+			{["Fields", "Payload JSON", ...title && !administrator ? [] : ["Envelope"]].map(value => <button key={value} aria-pressed={view === value}
 				onClick={() => { setView(value); setNotice(""); }}>{value}</button>)}
 			<button onClick={async () => {
 				try { await navigator.clipboard.writeText(json); setNotice("JSON copied"); }
@@ -170,7 +180,7 @@ function Detail({ row, heading, listed, back }: {
 			}}>Copy JSON</button>
 		</div>
 		<p role="status">{notice}</p>
-		{view === "Fields" ? fields(event.payload) : <pre>{json}</pre>}
+		{view === "Fields" ? fields(shown) : <pre>{json}</pre>}
 	</section>;
 }
 
@@ -218,10 +228,12 @@ export function EventsView() {
 	</>;
 }
 
-export function EventWorkspace({ rows, selected, select, emptyMessage, describe }: {
+export function EventWorkspace({ rows, selected, select, emptyMessage, describe, title }: {
 	rows: Row[]; selected: Row | null; select: (row: Row) => void; emptyMessage: string;
 	/** What a row says, instead of the event's own name and source. */
 	describe?: (row: Row) => ReactNode;
+	/** For players: heads the details with this, and leaves what only programs need to administrators. */
+	title?: (row: Row) => string;
 }) {
 	const heading = useRef<HTMLHeadingElement>(null);
 	const list = useRef<HTMLElement>(null);
@@ -244,7 +256,7 @@ export function EventWorkspace({ rows, selected, select, emptyMessage, describe 
 					<span>{summary(row.envelope)}</span></>}
 			</button>)}
 		</section>
-		<Detail key={selected?.key} row={selected} heading={heading} listed={selected !== null && rows.includes(selected)}
+		<Detail key={selected?.key} row={selected} title={title} heading={heading} listed={selected !== null && rows.includes(selected)}
 			back={() => (selectedButton.current ?? list.current)?.focus()} />
 	</div>;
 }

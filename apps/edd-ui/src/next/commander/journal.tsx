@@ -4,7 +4,7 @@ import { readableSymbol } from "../names/readable";
 import { shipName } from "../names/ships";
 import { Button, Field, Notice } from "../ui";
 import styles from "./commander.module.css";
-import { count, credits, sentence } from "./words";
+import { count, credits, plural, sentence } from "./words";
 
 /** Words that say more than the event's own name, for the ones that players see most. */
 const says: Readonly<Record<string, (of: Record<string, any>) => string | undefined>> = {
@@ -31,6 +31,7 @@ export function LiveJournal() {
 	const all = useMemo(() => (frozen ?? live?.buffer.rows ?? []).filter(({ envelope }) => envelope.source !== "snapshot"), [frozen, live?.buffer.rows]);
 	const kinds = [...new Set([...all.map(({ envelope }) => envelope.kind), ...kind ? [kind] : []])].sort();
 	const query = find.trim().toLowerCase();
+	const written = live?.buffer.written ?? 0;
 	const rows = all.filter(row => (!kind || row.envelope.kind === kind) && (row.search.includes(query) || eventText(row.envelope).toLowerCase().includes(query)));
 	if (!live) return null;
 	const connected = live.status.startsWith("Connected");
@@ -38,7 +39,7 @@ export function LiveJournal() {
 		{!connected && live.status !== "Connecting" && <Notice tone="warn">The connection to your journal was lost, and comes back by itself. What happens in between is missing from this list.</Notice>}
 		{connected && (live.lagged || live.reconnected) && <p className={styles.trust}>Some events are missing from this list, because the connection was slow or lost for a while.</p>}
 		<div className={styles.journalTools}>
-			<Field label="Find an event" hint={query || kind ? `${count(rows.length)} of ${count(all.length)} events` : `${count(all.length)} events since you opened Eddington`}><input type="search" value={find} onChange={event => setFind(event.target.value)} /></Field>
+			<Field label="Find an event" hint={query || kind ? `${count(rows.length)} of the ${plural(all.length, "event")} in the list` : `${plural(written, "event")} since you opened Eddington${all.length < written ? `, ${count(all.length)} of them in the list` : ""}`}><input type="search" value={find} onChange={event => setFind(event.target.value)} /></Field>
 			<Field label="Kind"><select value={kind} onChange={event => setKind(event.target.value)}><option value="">All</option>{kinds.map(kind => <option key={kind} value={kind}>{words(kind)}</option>)}</select></Field>
 			<div>
 				<Button icon={frozen ? "play" : "pause"} aria-pressed={frozen !== null} onClick={() => freeze(frozen ? null : live.buffer.rows)}>{frozen ? "Go on" : "Hold still"}</Button>
@@ -46,7 +47,7 @@ export function LiveJournal() {
 			</div>
 		</div>
 		{frozen && <p className={styles.trust} role="status">The list holds still. New events wait until you go on.</p>}
-		<div className={styles.journal}><EventWorkspace rows={rows} selected={selected} select={select} emptyMessage={all.length ? "No event matches." : "What you do in the game shows up here, as it happens."}
+		<div className={styles.journal}><EventWorkspace title={row => eventText(row.envelope)} rows={rows} selected={selected} select={select} emptyMessage={all.length ? "No event matches." : "What you do in the game shows up here, as it happens."}
 			describe={({ envelope, arrived }) => <span className={styles.event}><strong>{eventText(envelope)}</strong><time dateTime={arrived.toISOString()}>{arrived.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</time></span>} /></div>
 	</>;
 }

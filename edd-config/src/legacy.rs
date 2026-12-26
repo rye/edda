@@ -572,11 +572,9 @@ mod tests {
 		fs::set_permissions(parent, fs::Permissions::from_mode(0o555))?;
 		// The portable rollback fixture covers privileged runners.
 		let mut messages = Vec::new();
-		let result = if tempfile::NamedTempFile::new_in(parent).is_err() {
-			Some(read_app_config(APP, directory.path(), Some(&mut messages)))
-		} else {
-			None
-		};
+		let result = tempfile::NamedTempFile::new_in(parent)
+			.is_err()
+			.then(|| read_app_config(APP, directory.path(), Some(&mut messages)));
 		fs::set_permissions(parent, permissions)?;
 		if let Some(result) = result {
 			assert_eq!(result?.0, old);

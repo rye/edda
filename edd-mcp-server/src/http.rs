@@ -386,7 +386,7 @@ async fn protect(State(state): State<Boundary>, mut request: Request, next: Next
 	if request.method() != axum::http::Method::POST {
 		return rejection(StatusCode::METHOD_NOT_ALLOWED);
 	}
-	let Ok(permit) = state.slots.clone().try_acquire_owned() else {
+	let Ok(permit) = Arc::clone(&state.slots).try_acquire_owned() else {
 		return rejection(StatusCode::TOO_MANY_REQUESTS);
 	};
 	let (parts, body) = request.into_parts();
@@ -561,7 +561,7 @@ struct Readiness {
 }
 impl Readiness {
 	async fn status(&self) -> StatusCode {
-		let Ok(_permit) = self.slots.clone().try_acquire_owned() else {
+		let Ok(_permit) = Arc::clone(&self.slots).try_acquire_owned() else {
 			return StatusCode::SERVICE_UNAVAILABLE;
 		};
 		// Query readiness is independent of optional demand admission and of
@@ -750,7 +750,7 @@ mod tests {
 		opts.tls_terminated_at_trusted_local_proxy = true;
 		assert!(Config::load(&opts, READER).is_err());
 		opts.http_public_url = Some("https://eddington.example/mcp".into());
-		assert!(Config::load(&opts, READER).is_ok());
+		Config::load(&opts, READER).unwrap();
 		opts.http_allowed_origin = vec!["https://*.example".into()];
 		assert!(Config::load(&opts, READER).is_err());
 		opts.http_allowed_origin = vec!["https://client.example:8443".into()];
@@ -761,7 +761,7 @@ mod tests {
 			header::ORIGIN,
 			"https://client.example:8443".parse().unwrap(),
 		);
-		assert!(config.headers(&headers).is_ok());
+		config.headers(&headers).unwrap();
 		headers.insert(header::ORIGIN, "https://client.example".parse().unwrap());
 		assert_eq!(config.headers(&headers), Err(StatusCode::FORBIDDEN));
 		opts.http_bind = Some("[::1]:9876".parse().unwrap());
@@ -772,7 +772,7 @@ mod tests {
 		let config = Config::load(&opts, READER).unwrap().unwrap();
 		headers.insert(header::HOST, "[::1]:9876".parse().unwrap());
 		headers.remove(header::ORIGIN);
-		assert!(config.headers(&headers).is_ok());
+		config.headers(&headers).unwrap();
 	}
 	#[tokio::test]
 	async fn exact_https_origin_uses_the_default_port_through_the_sdk() -> Result<()> {
@@ -798,12 +798,12 @@ mod tests {
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 		let address = listener.local_addr()?;
 		let available = Arc::new(std::sync::atomic::AtomicBool::new(false));
-		let state = available.clone();
+		let state = Arc::clone(&available);
 		let server = tokio::spawn(async move {
 			let app = Router::new().route(
 				"/health/ready",
 				axum::routing::get(move |headers: HeaderMap| {
-					let state = state.clone();
+					let state = Arc::clone(&state);
 					async move {
 						assert!(!headers.contains_key(header::AUTHORIZATION));
 						if !state.load(std::sync::atomic::Ordering::SeqCst) {
@@ -819,7 +819,7 @@ mod tests {
 			bridge: bridge(&format!("http://{address}")),
 			slots: Arc::new(Semaphore::new(1)),
 		};
-		let occupied = readiness.slots.clone().acquire_owned().await?;
+		let occupied = Arc::clone(&readiness.slots).acquire_owned().await?;
 		ensure!(
 			tokio::time::timeout(Duration::from_millis(100), readiness.status()).await?
 				== StatusCode::SERVICE_UNAVAILABLE
@@ -894,12 +894,12 @@ mod tests {
 		page["unrecognized"] = json!("PRIVATE_UNRECOGNIZED");
 
 		let seen = Arc::new(Mutex::new(Vec::new()));
-		let seen_upstream = seen.clone();
+		let seen_upstream = Arc::clone(&seen);
 		let upstream = Router::new().route(
 			"/v1/commander/events/recent",
 			axum::routing::get(
 				move |headers: HeaderMap, Query(query): Query<HashMap<String, String>>| {
-					let seen = seen_upstream.clone();
+					let seen = Arc::clone(&seen_upstream);
 					let page = page.clone();
 					async move {
 						assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {READER}"));
@@ -1073,7 +1073,7 @@ mod tests {
 				0;
 				MAX_RESPONSE + 1
 			])))),
-			permit: Some(slots.clone().acquire_owned().await?),
+			permit: Some(Arc::clone(&slots).acquire_owned().await?),
 			deadline: Box::pin(tokio::time::sleep(Duration::from_secs(1))),
 			bytes: 0,
 			done: false,
@@ -1095,7 +1095,7 @@ mod tests {
 		let slots = Arc::new(Semaphore::new(4));
 		let boundary = Boundary {
 			config,
-			slots: slots.clone(),
+			slots: Arc::clone(&slots),
 		};
 		let app = Router::new()
 			.route(
@@ -1116,7 +1116,7 @@ mod tests {
 		ensure!(slots.available_permits() == 1);
 		drop(held);
 		ensure!(slots.available_permits() == 4);
-		let permit = slots.clone().acquire_owned().await?;
+		let permit = Arc::clone(&slots).acquire_owned().await?;
 		let mut body = BoundedBody {
 			inner: Body::new(PendingBody),
 			permit: Some(permit),
@@ -1135,8 +1135,8 @@ mod tests {
 	async fn disconnected_json_call_releases_bridge_and_http_capacity() -> Result<()> {
 		use std::sync::atomic::{AtomicUsize, Ordering};
 		let started = Arc::new(AtomicUsize::new(0));
-		let upstream_started = started.clone();
-		let upstream=Router::new().route("/v1/commander/context",axum::routing::get(move|headers:HeaderMap|{let started=upstream_started.clone();async move{
+		let upstream_started = Arc::clone(&started);
+		let upstream=Router::new().route("/v1/commander/context",axum::routing::get(move|headers:HeaderMap|{let started=Arc::clone(&upstream_started);async move{
             assert_eq!(headers[header::AUTHORIZATION],format!("Bearer {READER}"));
             if started.fetch_add(1,Ordering::SeqCst)<2{std::future::pending::<()>().await;}
             axum::Json(json!({"received_through":7,"processed_through":7,"confirmed_location":null,"transport_gap":false,"warnings":[]}))
@@ -1151,9 +1151,9 @@ mod tests {
 		let root = Owned::new();
 		let config = Config::load(&options(root.token(), address), READER)?.unwrap();
 		let bridge = bridge(&upstream_url);
-		let bridge_slots = bridge.slots.clone();
+		let bridge_slots = Arc::clone(&bridge.slots);
 		let http_slots = Arc::new(Semaphore::new(4));
-		let app = router_with_slots(bridge, config, http_slots.clone());
+		let app = router_with_slots(bridge, config, Arc::clone(&http_slots));
 		let task = tokio::spawn(async move {
 			axum::serve(listener, app).await.unwrap();
 		});

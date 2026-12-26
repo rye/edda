@@ -190,7 +190,7 @@ fn a_capture_stopped_at_its_quota_gets_space_again() -> Result<()> {
 		spool.add(1_000, 60, Some(Classification::Applied));
 	}
 	let next = [record(1_000, ago(0))];
-	assert!(spool.queue.push_batch(&next).is_err());
+	spool.queue.push_batch(&next).unwrap_err();
 	// Capture keeps retrying and reporting, but commits nothing that would
 	// restart the checkpointed WAL.
 	let mut retention = spool.retention(10_000);
@@ -405,13 +405,13 @@ fn messages_survive_a_failed_pass_and_go_in_the_next() -> Result<()> {
 		"CREATE TRIGGER fixture BEFORE DELETE ON messages WHEN OLD.sequence > 35
 		BEGIN SELECT RAISE(ABORT, 'fixture'); END",
 	)?;
-	assert!(retention.pass(&|| false).is_err());
+	retention.pass(&|| false).unwrap_err();
 	assert_eq!(spool.left(), (33..=40).collect::<Vec<_>>());
 	assert!(retention.connections.retention().is_none());
 	execute("queue.sqlite", "DROP TRIGGER fixture")?;
 	// So does reading the ledger halfway through the search.
 	execute("outcomes.sqlite", "ALTER TABLE held RENAME TO away")?;
-	assert!(retention.pass(&|| false).is_err());
+	retention.pass(&|| false).unwrap_err();
 	execute("outcomes.sqlite", "ALTER TABLE away RENAME TO held")?;
 	assert_eq!(settle(&mut retention), 8);
 	assert_eq!(spool.left(), [] as [u64; 0]);
@@ -490,8 +490,8 @@ fn another_queue_beside_the_ack_or_ledger_is_refused() -> Result<()> {
 	};
 	// A restored queue ends before the ACK.
 	ack(spool.root(), 6);
-	assert!(spool.retention(1_000_000).pass(&|| false).is_err());
-	assert!(cleanup(spool.root(), &options).is_err());
+	spool.retention(1_000_000).pass(&|| false).unwrap_err();
+	cleanup(spool.root(), &options).unwrap_err();
 	assert_eq!(spool.left().len(), 5);
 	// Later its new messages reach the ACK, but the recorded one differs.
 	ack(spool.root(), 5);
@@ -500,7 +500,7 @@ fn another_queue_beside_the_ack_or_ledger_is_refused() -> Result<()> {
 	spool.ledger.commit(&[last])?;
 	let error = spool.retention(1_000_000).pass(&|| false).unwrap_err();
 	assert!(format!("{error:#}").contains("another queue"), "{error:#}");
-	assert!(cleanup(spool.root(), &options).is_err());
+	cleanup(spool.root(), &options).unwrap_err();
 	assert_eq!(spool.left().len(), 5);
 	Ok(())
 }
@@ -609,7 +609,7 @@ fn a_running_replay_keeps_what_it_has_not_read() -> Result<()> {
 	}
 	let mut retention = spool.retention(1_000_000);
 	let replay = Reservation::acquire(spool.root())?;
-	assert!(Reservation::acquire(spool.root()).is_err());
+	Reservation::acquire(spool.root()).unwrap_err();
 	replay.keep_from(1)?;
 	assert_eq!(settle(&mut retention), 0);
 	assert_eq!(spool.cleanup(100, false).deleted, 0);
@@ -653,8 +653,8 @@ fn a_failing_background_thread_recovers_and_stops_promptly() -> Result<()> {
 		quota_bytes: 1_000,
 	};
 	let mut retention = Retention::new(legacy.path(), policy);
-	assert!(retention.pass(&|| false).is_err());
-	assert!(retention.pass(&|| false).is_err());
+	retention.pass(&|| false).unwrap_err();
+	retention.pass(&|| false).unwrap_err();
 	Ok(())
 }
 
@@ -736,7 +736,7 @@ fn legacy_cleanup_removes_only_old_handled_acknowledged_files() -> Result<()> {
 	])?;
 	let alias = queue.join("2.json");
 	fs::write(&alias, b"{}")?;
-	assert!(cleanup(root, &options(1, true)).is_err());
+	cleanup(root, &options(1, true)).unwrap_err();
 	fs::remove_file(alias)?;
 	assert_eq!(cleanup(root, &options(0, true))?.deleted, 0);
 	let dry = cleanup(root, &options(1, false))?;
@@ -773,6 +773,6 @@ fn deletion_keeps_quarantine_copies_and_never_reuses_sequences() -> Result<()> {
 		unreachable!()
 	};
 	db.execute("UPDATE messages SET payload=X'00' WHERE sequence=4", [])?;
-	assert!(reader.raw(4).is_err());
+	reader.raw(4).unwrap_err();
 	Ok(())
 }

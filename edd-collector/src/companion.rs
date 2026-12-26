@@ -207,17 +207,13 @@ mod tests {
 				.unwrap(),
 			0
 		);
-		assert!(
-			store
-				.capture_companions(&source, &["../secret.json".into()], 2 * MAX_RECORD_BYTES)
-				.is_err()
-		);
+		store
+			.capture_companions(&source, &["../secret.json".into()], 2 * MAX_RECORD_BYTES)
+			.unwrap_err();
 		store.set_paused(true).unwrap();
-		assert!(
-			store
-				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
-				.is_err()
-		);
+		store
+			.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
+			.unwrap_err();
 		drop(store);
 		fs::remove_dir_all(root).unwrap();
 	}

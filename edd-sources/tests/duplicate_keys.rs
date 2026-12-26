@@ -125,7 +125,7 @@ fn valid_escaped_strings_siblings_and_unsigned_values_keep_exact_output() {
 		br#"[{"name":"s","extra":{"x" 1}}]"#,
 		br#"[{"name":"s","extra":{"x":1} "y":2}]"#,
 	] {
-		assert!(spansh(raw, 4096).is_err());
+		spansh(raw, 4096).unwrap_err();
 	}
 }
 #[test]
@@ -162,7 +162,7 @@ fn object_and_aggregate_key_budgets_are_enforced_inside_the_raw_byte_budget() {
 		.join(",");
 	// The root name itself is a key; exactly the object bound remains valid.
 	let valid = format!("[{{\"name\":\"s\",\"extra\":{{{object}}}}}]");
-	assert!(spansh(valid.as_bytes(), valid.len()).is_ok());
+	spansh(valid.as_bytes(), valid.len()).unwrap();
 	let invalid = format!("[{{\"name\":\"s\",\"extra\":{{{object},\"one-more\":0}}}}]");
 	let error = spansh(invalid.as_bytes(), invalid.len()).unwrap_err();
 	assert_eq!(
@@ -190,13 +190,11 @@ fn object_and_aggregate_key_budgets_are_enforced_inside_the_raw_byte_budget() {
 	);
 	assert!(serde_json::to_vec(&error).unwrap().len() < 2048);
 	// A quoted fake object never creates keys or containers.
-	assert!(
-		spansh(
-			serde_json::to_vec(&json!([{"name":"s","extra":"{\"x\":0,\"x\":1}"}]))
-				.unwrap()
-				.as_slice(),
-			4096
-		)
-		.is_ok()
-	);
+	spansh(
+		serde_json::to_vec(&json!([{"name":"s","extra":"{\"x\":0,\"x\":1}"}]))
+			.unwrap()
+			.as_slice(),
+		4096,
+	)
+	.unwrap();
 }

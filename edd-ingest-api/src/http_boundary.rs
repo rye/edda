@@ -71,7 +71,7 @@ async fn upload(State(boundary): State<UploadBoundary>, request: Request, next: 
 	{
 		return reject(StatusCode::UNAUTHORIZED);
 	}
-	let Ok(permit) = boundary.slots.clone().try_acquire_owned() else {
+	let Ok(permit) = Arc::clone(&boundary.slots).try_acquire_owned() else {
 		return reject(StatusCode::TOO_MANY_REQUESTS);
 	};
 	let (parts, body) = request.into_parts();
@@ -90,7 +90,7 @@ async fn upload(State(boundary): State<UploadBoundary>, request: Request, next: 
 	// or its HTTP future cannot release capacity while that worker still owns
 	// the request and performs a potentially committed filesystem operation.
 	let permit = Arc::new(UploadPermit { _permit: permit });
-	request.extensions_mut().insert(permit.clone());
+	request.extensions_mut().insert(Arc::clone(&permit));
 	let mut response = next.run(request).await;
 	drop(permit);
 	response.headers_mut().insert(

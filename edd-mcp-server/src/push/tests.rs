@@ -45,9 +45,9 @@ impl Fixture {
 	}
 
 	fn sender(&self) -> Sender {
-		let (sent, status) = (self.sent.clone(), self.status.clone());
+		let (sent, status) = (Arc::clone(&self.sent), Arc::clone(&self.status));
 		Box::new(move |message| {
-			let (sent, status) = (sent.clone(), status.clone());
+			let (sent, status) = (Arc::clone(&sent), Arc::clone(&status));
 			Box::pin(async move {
 				let body: Value = serde_json::from_slice(&message.body)?;
 				sent.lock().unwrap().push(Sent {
@@ -250,9 +250,9 @@ async fn a_slow_callback_does_not_block_ingestion() {
 	fixture.message(event(11, "Touchdown"));
 	let release = Arc::new(tokio::sync::Notify::new());
 	let started = Arc::new(tokio::sync::Notify::new());
-	let (wait, entered) = (release.clone(), started.clone());
+	let (wait, entered) = (Arc::clone(&release), Arc::clone(&started));
 	fixture.push.as_mut().unwrap().send = Box::new(move |_| {
-		let (wait, entered) = (wait.clone(), entered.clone());
+		let (wait, entered) = (Arc::clone(&wait), Arc::clone(&entered));
 		Box::pin(async move {
 			entered.notify_one();
 			wait.notified().await;
@@ -371,7 +371,7 @@ fn invalid_targets_keep_the_previous_objective() {
 			target_market_id: market.map(Into::into),
 			..resolved()
 		};
-		assert!(fixture.push().set_objective(&args).is_err());
+		fixture.push().set_objective(&args).unwrap_err();
 	}
 	assert_eq!(fixture.objective(), before);
 }
@@ -667,7 +667,7 @@ fn private_and_malformed_callbacks_are_refused() {
 	] {
 		assert!(callback(url).is_err(), "{url}");
 	}
-	assert!(callback("https://example.com:443/path?token=1").is_ok());
+	callback("https://example.com:443/path?token=1").unwrap();
 	let addresses = |ips: &[&str]| {
 		ips.iter()
 			.map(|ip| (ip.parse::<std::net::IpAddr>().unwrap(), 443).into())
@@ -689,7 +689,7 @@ fn private_and_malformed_callbacks_are_refused() {
 	] {
 		assert!(all_public(addresses(ips)).is_err(), "{ips:?}");
 	}
-	assert!(all_public(addresses(&["8.8.8.8", "2606:4700::1111"])).is_ok());
+	all_public(addresses(&["8.8.8.8", "2606:4700::1111"])).unwrap();
 }
 
 /// Speak to the server the way a tunnel client does: a legacy handshake first,
@@ -705,7 +705,7 @@ async fn one_server_lists_tools_and_events() {
 		slots: Arc::new(tokio::sync::Semaphore::new(1)),
 		catalog: None,
 		hydration: None,
-		push: Some(push.clone()),
+		push: Some(Arc::clone(&push)),
 	};
 	assert!(
 		!rmcp::ServerHandler::get_info(&bridge)

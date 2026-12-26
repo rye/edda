@@ -309,25 +309,25 @@ mod tests {
 			address
 		);
 		for bad in ["\"-1\"", "\"18446744073709551616\"", "1.0", "\" 1\""] {
-			assert!(serde_json::from_str::<SystemAddress>(bad).is_err());
+			serde_json::from_str::<SystemAddress>(bad).unwrap_err();
 		}
 	}
 	#[test]
 	fn invalid_units_and_inventory_underflow_are_rejected() {
-		assert!(RadiusLy::new(f64::NAN).is_err());
-		assert!(TemperatureK::new(-1.0).is_err());
-		assert!(ArrivalDistanceLs::new(f64::INFINITY).is_err());
-		assert!(serde_json::from_str::<MaterialPercent>("100.01").is_err());
-		assert!(MaterialCount::new(0).checked_delta(-1).is_err());
-		assert!(serde_json::from_str::<MaterialCount>("-1").is_err());
-		assert!(SystemId::new(0).is_err());
+		RadiusLy::new(f64::NAN).unwrap_err();
+		TemperatureK::new(-1.0).unwrap_err();
+		ArrivalDistanceLs::new(f64::INFINITY).unwrap_err();
+		serde_json::from_str::<MaterialPercent>("100.01").unwrap_err();
+		MaterialCount::new(0).checked_delta(-1).unwrap_err();
+		serde_json::from_str::<MaterialCount>("-1").unwrap_err();
+		SystemId::new(0).unwrap_err();
 	}
 	#[test]
 	fn raw_keys_are_canonical_but_unknowns_remain_unresolved() {
 		assert_eq!(MaterialKey::new("Polonium").unwrap().raw_grade(), Some(4));
 		assert_eq!(MaterialKey::new("selenium").unwrap().raw_grade(), Some(4));
 		assert_eq!(MaterialKey::new("unobtainium").unwrap().raw_grade(), None);
-		assert!(MaterialKey::new("Polonium; DROP").is_err());
+		MaterialKey::new("Polonium; DROP").unwrap_err();
 		assert_eq!(RAW_MATERIALS.len(), 28);
 		assert_ne!(
 			serde_json::to_string(&Presence::<u8>::Unknown).unwrap(),

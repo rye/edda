@@ -622,11 +622,9 @@ where
 				&& usage.resident_generations < policy.resident_limit,
 			"physical rebind generation resident/metadata capacity is full; no mutation performed"
 		);
-		let policy_fence = if crate::generation_lifecycle::installed(db).await? {
-			Some(policy.fence())
-		} else {
-			None
-		};
+		let policy_fence = crate::generation_lifecycle::installed(db)
+			.await?
+			.then(|| policy.fence());
 		let (profile_sha256, roles_sha256, state_sha256) = proof_fields(db).await?;
 		RebindIntent {
 			version: 1,
@@ -761,8 +759,8 @@ mod tests {
 	#[test]
 	fn quarantine_accepts_only_the_original_restore_marker() {
 		let id = Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
-		assert!(quarantine(crate::restore_marker(id).as_bytes()).is_ok());
-		assert!(quarantine(b"edda-restore-v1:11111111-1111-4111-8111-111111111111\n").is_ok());
+		quarantine(crate::restore_marker(id).as_bytes()).unwrap();
+		quarantine(b"edda-restore-v1:11111111-1111-4111-8111-111111111111\n").unwrap();
 		assert!(quarantine(b"edd-restore-v1:11111111-1111-4111-8111-111111111111\n").is_err());
 	}
 }

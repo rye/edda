@@ -98,9 +98,9 @@ struct Checked<R, F> {
 	check: F,
 }
 impl<R: Read, F: Fn() -> Result<()>> Read for Checked<R, F> {
-	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
 		(self.check)().map_err(std::io::Error::other)?;
-		let count = self.inner.read(buffer)?;
+		let count = self.inner.read(buf)?;
 		(self.check)().map_err(std::io::Error::other)?;
 		Ok(count)
 	}

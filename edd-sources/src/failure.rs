@@ -26,8 +26,8 @@ impl SourceDigest {
 	}
 }
 impl Serialize for SourceDigest {
-	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-		s.serialize_str(&self.0)
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_str(&self.0)
 	}
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

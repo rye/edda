@@ -53,7 +53,7 @@ fn rejected_batch_leaves_sequence_and_quota_unchanged() -> Result<()> {
 	];
 	let mut queue = Queue::open(root, records[0].payload_len() as u64, 0)?;
 	let reader = Reader::open(root)?;
-	assert!(queue.push_batch(&records).is_err());
+	queue.push_batch(&records).unwrap_err();
 	assert_eq!(reader.latest()?, 0);
 	assert_eq!(queue.push_batch(&records[..1])?, 1);
 	assert_eq!(reader.raw(1)?, b"{\"n\":1}\n");
@@ -255,7 +255,7 @@ fn a_failure_after_confirming_a_commit_leaves_it_in_doubt() -> Result<()> {
 	let bytes = counters(&db)?.1;
 	// Only the read of the counters fails.
 	db.execute("UPDATE queue_meta SET logical_bytes = 'unreadable'", [])?;
-	assert!(queue.settle(&db, &records).is_err());
+	queue.settle(&db, &records).unwrap_err();
 	assert!(queue.doubt.is_some());
 	db.execute("UPDATE queue_meta SET logical_bytes = ?1", [bytes])?;
 	assert_eq!(queue.settle(&db, &records)?, Some(1));

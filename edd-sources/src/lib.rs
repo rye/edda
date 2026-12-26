@@ -248,7 +248,7 @@ mod tests {
 		assert!(body.game_body_id.is_none());
 		assert_eq!(body.provider_id.as_deref(), Some("88"));
 		let wrong = json!({"id":8,"name":"Same Name","bodies":[]});
-		assert!(edsm_system(&public, &wrong).is_err());
+		edsm_system(&public, &wrong).unwrap_err();
 		let public_with_address =
 			json!({"id":7,"id64":42,"name":"Same Name","coords":{"x":1,"y":2,"z":3}});
 		assert_eq!(
@@ -262,9 +262,9 @@ mod tests {
 	}
 	struct Chunks<'a>(&'a [u8]);
 	impl Read for Chunks<'_> {
-		fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-			let n = out.len().min(3).min(self.0.len());
-			out[..n].copy_from_slice(&self.0[..n]);
+		fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+			let n = buf.len().min(3).min(self.0.len());
+			buf[..n].copy_from_slice(&self.0[..n]);
 			self.0 = &self.0[n..];
 			Ok(n)
 		}
@@ -306,7 +306,7 @@ mod tests {
 			);
 		}
 		let text = r#"[{"id64":1,"name":"long enough"}]"#;
-		assert!(stream_spansh(&mut text.as_bytes(), 8, |_| Ok(())).is_err());
+		stream_spansh(&mut text.as_bytes(), 8, |_| Ok(())).unwrap_err();
 		assert_eq!(
 			stream_spansh(&mut "[]".as_bytes(), 8, |_| Ok(())).unwrap(),
 			0
@@ -325,13 +325,11 @@ mod tests {
 		assert!(bodies[1].material_percent.as_ref().unwrap().is_empty());
 		assert!(bodies[2].material_percent.is_none());
 		assert_eq!(bodies[2].landable, None);
-		assert!(edsm_system(&public, &json!({"id64":8,"name":"s","bodies":[]})).is_err());
-		assert!(
-			edsm_system(
-				&public,
-				&json!({"id64":7,"name":"s","bodies":[{"name":"b","materials":{"Polonium":101}}]})
-			)
-			.is_err()
-		);
+		edsm_system(&public, &json!({"id64":8,"name":"s","bodies":[]})).unwrap_err();
+		edsm_system(
+			&public,
+			&json!({"id64":7,"name":"s","bodies":[{"name":"b","materials":{"Polonium":101}}]}),
+		)
+		.unwrap_err();
 	}
 }

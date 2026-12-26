@@ -724,19 +724,19 @@ mod tests {
 			1
 		);
 		temp.batch(vec![record(1, r#"{"event":"Changed"}"#)]);
-		assert!(ArchiveIndex::scan(&temp.0, 100).is_err());
+		ArchiveIndex::scan(&temp.0, 100).unwrap_err();
 
 		let temp = Temp::new();
 		let mut duplicate_identity = first.clone();
 		duplicate_identity.record.sequence = 2;
 		temp.batch(vec![first.clone(), duplicate_identity]);
-		assert!(ArchiveIndex::scan(&temp.0, 100).is_err());
+		ArchiveIndex::scan(&temp.0, 100).unwrap_err();
 
 		let temp = Temp::new();
 		let mut invalid = record(2, r#"{"event":"Two"}"#);
 		invalid.record.event_id = "bad-digest".into();
 		temp.batch(vec![first, invalid]);
-		assert!(ArchiveIndex::scan(&temp.0, 100).is_err());
+		ArchiveIndex::scan(&temp.0, 100).unwrap_err();
 	}
 
 	#[test]
@@ -745,7 +745,7 @@ mod tests {
 		temp.legacy(&record(1, r#"{"event":"Original"}"#));
 		let mut archive = ArchiveIndex::scan(&temp.0, 100).unwrap();
 		temp.legacy(&record(1, r#"{"event":"Rewritten"}"#));
-		assert!(archive.contiguous_batch(0, 256).is_err());
+		archive.contiguous_batch(0, 256).unwrap_err();
 		// Planning has no cursor mutation or source writes; a fresh scan explicitly
 		// sees a different digest which SQL prefix verification must reject.
 		let replacement = ArchiveIndex::scan(&temp.0, 100).unwrap();
@@ -756,14 +756,14 @@ mod tests {
 	fn metadata_and_artifact_limits_bound_memory_without_dropping_records() {
 		let temp = Temp::new();
 		temp.batch(vec![record(1, "{}"), record(2, "{}")]);
-		assert!(ArchiveIndex::scan(&temp.0, 1).is_err());
+		ArchiveIndex::scan(&temp.0, 1).unwrap_err();
 		let temp = Temp::new();
 		fs::write(
 			temp.0.join("batches/oversized.json"),
 			vec![b' '; usize::try_from(MAX_ARCHIVE_BYTES).unwrap() + 1],
 		)
 		.unwrap();
-		assert!(ArchiveIndex::scan(&temp.0, 100).is_err());
+		ArchiveIndex::scan(&temp.0, 100).unwrap_err();
 	}
 
 	#[test]

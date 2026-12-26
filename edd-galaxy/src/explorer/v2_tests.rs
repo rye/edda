@@ -98,7 +98,7 @@ fn aggregate_fixture(file: &'static str, cells: &[v2::Cell]) -> Result<Value> {
 		assert_eq!(raw.len(), v2::MAX_AGGREGATE_BYTES);
 		assert_eq!(size_of_val(cells), 688_128);
 	}
-	assert!(decode(&raw).is_err());
+	decode(&raw).unwrap_err();
 	assert_eq!(
 		v2::decode(&decompress(&compress(&raw)?)?)?,
 		v2::Tile::Aggregate {
@@ -188,8 +188,8 @@ fn shared_height_fixtures() -> Result<()> {
 		manifest
 	);
 	expected["manifest"]["height_edges_ly"][0] = json!(-4095);
-	assert!(serde_json::from_value::<v2::Manifest>(expected["manifest"].take()).is_err());
-	assert!(serde_json::from_value::<v2::Manifest>(json!(manifest.base)).is_err());
+	serde_json::from_value::<v2::Manifest>(expected["manifest"].take()).unwrap_err();
+	serde_json::from_value::<v2::Manifest>(json!(manifest.base)).unwrap_err();
 	let rejects = reject_cases(&golden_dir(), bad_profiles(), v2::FORMAT, v2::decode)?;
 	fixture(
 		"reject-v2.json",
@@ -390,10 +390,10 @@ fn counts_cannot_overflow_or_partially_merge() -> Result<()> {
 	assert_eq!(v2::decode(&raw)?.systems(), 2 * u64::from(u32::MAX));
 	let mut invalid = cells[0];
 	invalid.heights[0] = 1;
-	assert!(v2::encode_aggregate(TileId::ROOT, 1, &[invalid]).is_err());
-	assert!(v2::CellSum::from_parts(base, invalid.heights).is_err());
+	v2::encode_aggregate(TileId::ROOT, 1, &[invalid]).unwrap_err();
+	v2::CellSum::from_parts(base, invalid.heights).unwrap_err();
 	base.systems += 1;
-	assert!(v2::CellSum::from_parts(base, heights).is_err());
+	v2::CellSum::from_parts(base, heights).unwrap_err();
 	for y in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
 		assert!(one.add(y, false, 0).is_err());
 	}
@@ -405,16 +405,16 @@ fn counts_cannot_overflow_or_partially_merge() -> Result<()> {
 fn bounded_single_member_and_exact_lengths() -> Result<()> {
 	let raw = v2::encode_aggregate(TileId::ROOT, 1, &examples()?[..1])?;
 	for end in 0..raw.len() {
-		assert!(v2::decode(&raw[..end]).is_err());
+		v2::decode(&raw[..end]).unwrap_err();
 	}
 	let payload = compress(&raw)?;
-	assert!(decompress(&payload[..payload.len() - 1]).is_err());
-	assert!(decompress(&[payload.clone(), payload].concat()).is_err());
-	assert!(decompress(&vec![0; MAX_PAYLOAD_BYTES + 1]).is_err());
+	decompress(&payload[..payload.len() - 1]).unwrap_err();
+	decompress(&[payload.clone(), payload].concat()).unwrap_err();
+	decompress(&vec![0; MAX_PAYLOAD_BYTES + 1]).unwrap_err();
 	let mut oversized = raw;
 	oversized.resize(MAX_RAW_BYTES + 1, 0);
-	assert!(decompress(&compress(&oversized)?).is_err());
-	assert!(v2::decode(&oversized).is_err());
+	decompress(&compress(&oversized)?).unwrap_err();
+	v2::decode(&oversized).unwrap_err();
 	Ok(())
 }
 

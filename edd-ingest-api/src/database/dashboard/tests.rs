@@ -43,12 +43,12 @@ fn dashboard_database_options_keep_local_defaults_and_encode_remote_parts() -> R
 	chosen.database_host = Some("2001:db8::1".into());
 	assert_eq!(connect_options(&chosen)?.unwrap().get_host(), "2001:db8::1");
 	chosen.database_host = Some("db.example.invalid?password=fixture".into());
-	assert!(connect_options(&chosen).is_err());
+	connect_options(&chosen).unwrap_err();
 	chosen.database_host = None;
 	chosen.maintenance_user = Some("dash:fixture".into());
-	assert!(connect_options(&chosen).is_err());
+	connect_options(&chosen).unwrap_err();
 	chosen.maintenance_user = Some("dash".into());
 	chosen.database = Some("galaxy password=fixture".into());
-	assert!(connect_options(&chosen).is_err());
+	connect_options(&chosen).unwrap_err();
 	Ok(())
 }

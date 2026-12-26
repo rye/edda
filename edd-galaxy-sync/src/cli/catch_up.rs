@@ -140,7 +140,7 @@ mod tests {
 			if completed < artifacts.len() {
 				assert!(result.as_ref().is_err_and(import_interrupted));
 			} else {
-				assert!(result.is_ok());
+				result.unwrap();
 			}
 		}
 	}

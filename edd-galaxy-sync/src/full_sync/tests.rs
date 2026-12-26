@@ -44,10 +44,8 @@ fn handoff_requires_an_explicit_positive_count() {
 			crate::cli::Cli::try_parse_from(["galaxy", "handoff"].into_iter().chain(args)).is_err()
 		);
 	}
-	assert!(
-		crate::cli::Cli::try_parse_from(["galaxy", "handoff", "--verified-batches", "1", "--once"])
-			.is_ok()
-	);
+	crate::cli::Cli::try_parse_from(["galaxy", "handoff", "--verified-batches", "1", "--once"])
+		.unwrap();
 }
 
 #[test]
@@ -112,9 +110,9 @@ fn require_capture_and_preserve_existing_limits() -> Result<()> {
 	budget::configure(root, &manifest(), vec![], 0, None, limit)?;
 	check_budget(&guard)?;
 	guard.reserve = 2;
-	assert!(check_budget(&guard).is_err());
+	check_budget(&guard).unwrap_err();
 	guard.reserve = u64::MAX;
-	assert!(check_budget(&guard).is_err());
+	check_budget(&guard).unwrap_err();
 	assert_eq!(
 		StorageLimit::load(root)?.disk_floor.unwrap().reserve_bytes,
 		1
@@ -295,7 +293,7 @@ async fn full_sync_captures_loads_replays_and_reuses_the_sealed_snapshot() -> Re
 	let first = fs::read(&receipt)?;
 	prepare(&guard, &url, Input::Stream(&settings)).await?;
 	assert_eq!(first, fs::read(&receipt)?);
-	assert!(lock(root, "capture.lock").is_ok());
+	lock(root, "capture.lock").unwrap();
 	let mut changed = settings.clone();
 	changed.full_url.push_str("-different");
 	assert!(
@@ -391,11 +389,9 @@ async fn a_replayed_download_must_match_every_saved_batch() -> Result<()> {
 			.to_string()
 			.contains("differs")
 	);
-	assert!(
-		edd_galaxy_store::load(&options, &first[..], 1, 1, None)
-			.await
-			.is_err()
-	);
+	edd_galaxy_store::load(&options, &first[..], 1, 1, None)
+		.await
+		.unwrap_err();
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
 		.fetch_one(&mut db)
 		.await?;
@@ -426,7 +422,7 @@ fn only_one_full_sync_can_initialize_a_root_with_enough_space() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let mut guard = guard(dir.path());
 	guard.reserve = u64::MAX;
-	assert!(automatic::initialize(&guard).is_err());
+	automatic::initialize(&guard).unwrap_err();
 	assert!(!spool::exists(dir.path())?);
 	guard.reserve = 1;
 	let owner = automatic::initialize(&guard)?;

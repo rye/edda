@@ -25,6 +25,6 @@ fn legacy_checkpoint_wire_order_and_hash_are_preserved_by_the_pure_state_crate()
 	extended["future_checkpoint_field"] = serde_json::json!(true);
 	let extended = serde_json::to_vec(&extended)?;
 	let extended_hash = format!("{:x}", Sha256::digest(&extended));
-	assert!(Checkpoint::decode(&extended, &extended_hash, &bounds).is_err());
+	Checkpoint::decode(&extended, &extended_hash, &bounds).unwrap_err();
 	Ok(())
 }

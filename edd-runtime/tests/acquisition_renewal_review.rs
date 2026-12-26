@@ -200,7 +200,7 @@ async fn abandoned_renewal_terminalizes_clones_without_releasing_or_recreating_t
 {
 	let mut f = Fixture::new().await?;
 	let guard = Arc::new(f.guard(5, 20).await?);
-	let clone = guard.clone();
+	let clone = Arc::clone(&guard);
 	let id = guard.id();
 	let before = f.state().await?;
 	let mut blocker = f.database.connect().await?;
@@ -368,13 +368,13 @@ async fn backup_never_treats_cancelled_or_expired_renewed_tokens_as_free_capacit
 async fn delayed_commit_ack_keeps_successful_sql_extension_but_local_expiry_is_terminal()
 -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(15),async {
-        let mut f=Fixture::new().await?;let guard=Arc::new(f.guard(2,8).await?);let producer=guard.clone();let id=guard.id();
+        let mut f=Fixture::new().await?;let guard=Arc::new(f.guard(2,8).await?);let producer=Arc::clone(&guard);let id=guard.id();
         let half=guard.next_lease_check()?;let old_deadline=half+Duration::from_secs(1);
         sqlx::raw_sql("CREATE FUNCTION edda_ingestion.owned_delay_renewal_commit() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$ BEGIN PERFORM pg_catalog.pg_advisory_xact_lock(19773129::pg_catalog.int8);RETURN NEW;END $$;REVOKE ALL ON FUNCTION edda_ingestion.owned_delay_renewal_commit() FROM PUBLIC;CREATE CONSTRAINT TRIGGER owned_delay_renewal_commit AFTER UPDATE ON edda_ingestion.resource_reservation DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION edda_ingestion.owned_delay_renewal_commit()").execute(&mut f.db).await?;
         let mut blocker=f.database.connect().await?;
         sqlx::query("SELECT pg_catalog.pg_advisory_lock(19773129::pg_catalog.int8)").execute(&mut blocker).await?;
         tokio::time::sleep_until(tokio::time::Instant::from_std(half)).await;
-        let options=f.database.options();let renewed=guard.clone();
+        let options=f.database.options();let renewed=Arc::clone(&guard);
         let task=tokio::spawn(async move {
             let mut db=PgConnection::connect_with(&options).await?;
             let result=renew_acquisition(&mut db,&renewed).await;

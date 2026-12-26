@@ -380,11 +380,9 @@ async fn a_full_budget_stops_capture_and_merging() -> Result<()> {
 			.await
 			.is_err()
 	);
-	assert!(
-		budget::background_check(&root, url.as_deref())
-			.await
-			.is_err()
-	);
+	budget::background_check(&root, url.as_deref())
+		.await
+		.unwrap_err();
 	assert!(
 		guarded_listen(
 			url.clone(),
@@ -400,7 +398,7 @@ async fn a_full_budget_stops_capture_and_merging() -> Result<()> {
 		.await
 		.is_err()
 	);
-	assert!(lock(&root, "capture.lock").is_ok());
+	lock(&root, "capture.lock").unwrap();
 	assert!(fixture.drain().await.is_err());
 	assert_eq!(storage::ack(&root)?, 1);
 
@@ -423,7 +421,7 @@ async fn a_full_budget_stops_capture_and_merging() -> Result<()> {
 	)
 	.await?;
 	assert!(format!("{:#}", refused.unwrap_err()).contains("combined budget"));
-	assert!(lock(&root, "capture.lock").is_ok());
+	lock(&root, "capture.lock").unwrap();
 
 	configure(0)?;
 	fixture.drain().await?;

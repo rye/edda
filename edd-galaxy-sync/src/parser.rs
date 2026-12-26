@@ -438,7 +438,7 @@ mod tests {
 			b"[{}{}]",
 			b"[{}, []]",
 		] {
-			assert!(array(&mut source, 4096, 2, |_, _| unreachable!()).is_err());
+			array(&mut source, 4096, 2, |_, _| unreachable!()).unwrap_err();
 		}
 		let err = array(&mut b"[{}, {]]".as_slice(), 4096, 2, |_, _| unreachable!()).unwrap_err();
 		assert_eq!(
@@ -450,7 +450,7 @@ mod tests {
 	#[test]
 	fn verified_prefix_is_framed_without_decoding() -> Result<()> {
 		let input = b"[{bad}, {}]";
-		assert!(array(&mut input.as_slice(), 4096, 0, |_, _| unreachable!()).is_err());
+		array(&mut input.as_slice(), 4096, 0, |_, _| unreachable!()).unwrap_err();
 		assert_eq!(
 			array(&mut input.as_slice(), 4096, 1, |ordinal, value| {
 				assert_eq!(ordinal, 2);
@@ -604,7 +604,7 @@ mod tests {
 				"{s}"
 			);
 		}
-		assert!(array(&mut &raw[..], 10, 0, |_, _| Ok(())).is_err());
+		array(&mut &raw[..], 10, 0, |_, _| Ok(())).unwrap_err();
 		Ok(())
 	}
 	#[test]
@@ -615,9 +615,9 @@ mod tests {
 		e.write_all(&serde_json::to_vec(&v)?)?;
 		let b = e.finish()?;
 		assert_eq!(decompress(&b, 200_000)?, v);
-		assert!(decompress(&b, 8192).is_err());
+		decompress(&b, 8192).unwrap_err();
 		for missing in 1..=5 {
-			assert!(decompress(&b[..b.len() - missing], 200_000).is_err());
+			decompress(&b[..b.len() - missing], 200_000).unwrap_err();
 		}
 		Ok(())
 	}
@@ -628,8 +628,8 @@ mod tests {
 		let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
 		e.write_all(&vec![b' '; 10000])?;
 		let b = e.finish()?;
-		assert!(decompress(&b, 100).is_err());
-		assert!(decompress(&b[..b.len() - 3], 20000).is_err());
+		decompress(&b, 100).unwrap_err();
+		decompress(&b[..b.len() - 3], 20000).unwrap_err();
 		Ok(())
 	}
 }
@@ -642,11 +642,11 @@ mod public_record_tests {
 	fn duplicate_decoded_keys_rejected_in_all_formats() -> Result<()> {
 		let raw = br#"{"id64":1,"id\u00364":2}"#;
 		let array_raw = [b"[".as_slice(), raw, b"]"].concat();
-		assert!(scan_array_from(&mut array_raw.as_slice(), 4096, 0, |_, _, _| Ok(())).is_err());
-		assert!(lines(&mut BufReader::new(raw.as_slice()), 4096, |_, _| Ok(())).is_err());
+		scan_array_from(&mut array_raw.as_slice(), 4096, 0, |_, _, _| Ok(())).unwrap_err();
+		lines(&mut BufReader::new(raw.as_slice()), 4096, |_, _| Ok(())).unwrap_err();
 		let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
 		e.write_all(raw)?;
-		assert!(decompress(&e.finish()?, 4096).is_err());
+		decompress(&e.finish()?, 4096).unwrap_err();
 		Ok(())
 	}
 	#[test]

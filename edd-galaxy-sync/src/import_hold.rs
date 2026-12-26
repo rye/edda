@@ -165,11 +165,9 @@ mod tests {
 		set(root, 1)?;
 		let waiting = wait(root, pending(), held);
 		tokio::pin!(waiting);
-		assert!(
-			tokio::time::timeout(RECHECK * 10, &mut waiting)
-				.await
-				.is_err()
-		);
+		tokio::time::timeout(RECHECK * 10, &mut waiting)
+			.await
+			.unwrap_err();
 		run(root, Command::Release)?;
 		tokio::time::timeout(RECHECK * 2, waiting).await??;
 		assert_eq!(reports.get(), 1);

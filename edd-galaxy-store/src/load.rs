@@ -33,11 +33,11 @@ pub struct Loaded {
 }
 
 impl std::ops::AddAssign for Loaded {
-	fn add_assign(&mut self, other: Self) {
-		self.skipped += other.skipped;
-		self.batches += other.batches;
-		self.systems += other.systems;
-		self.rejected += other.rejected;
+	fn add_assign(&mut self, rhs: Self) {
+		self.skipped += rhs.skipped;
+		self.batches += rhs.batches;
+		self.systems += rhs.systems;
+		self.rejected += rhs.rejected;
 	}
 }
 
@@ -196,8 +196,8 @@ async fn load_inner(
 		end.map(|()| total)
 	});
 	// The workers had the lock too, so it does not matter if this one was lost.
-	unlock(&mut db).await.ok();
-	db.close().await.ok();
+	let _ = unlock(&mut db).await;
+	let _ = db.close().await;
 	result
 }
 
@@ -388,7 +388,7 @@ fn work(
 			.recv();
 		let Ok((number, lines)) = next else {
 			// Every batch is stored, also if this fails.
-			runtime.block_on(unlock(&mut db)).ok();
+			let _ = runtime.block_on(unlock(&mut db));
 			return Ok(loaded);
 		};
 		if let Some(disk) = disk {
@@ -418,7 +418,7 @@ fn work(
 		);
 		let hash = pinned.then(|| fingerprint(&lines));
 		// The reader may be done already.
-		giver.send(lines).ok();
+		let _ = giver.send(lines);
 		runtime
 			.block_on(async {
 				// Committed at once, so that workers seldom wait for each other.
@@ -528,7 +528,7 @@ mod tests {
 	#[test]
 	fn a_disk_is_checked_without_a_server() {
 		let here = std::env::temp_dir();
-		assert!(Disk::new(here.clone(), 0).check().is_ok());
+		Disk::new(here.clone(), 0).check().unwrap();
 		let full = Disk::new(here.clone(), u64::MAX).check().unwrap_err();
 		assert!(full.to_string().contains("have to stay free"), "{full}");
 		let missing = Disk::new(here.join("eddington/no/such/place"), 0).check();

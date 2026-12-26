@@ -73,8 +73,8 @@ pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 		http::serve(bridge, config).await?;
 	} else if let Some((directory, status_file)) = events {
 		let push = Arc::new(Push::open(&directory, status_file)?);
-		bridge.push = Some(push.clone());
-		let delivery = tokio::spawn(push::run(bridge.clone(), push.clone()));
+		bridge.push = Some(Arc::clone(&push));
+		let delivery = tokio::spawn(push::run(bridge.clone(), Arc::clone(&push)));
 		let server = EventServer { bridge, push }.serve(stdio()).await?;
 		server.waiting().await?;
 		delivery.abort();

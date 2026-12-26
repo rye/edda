@@ -653,11 +653,9 @@ async fn markets_pair_and_rank() -> Result<()> {
 		assert_eq!(row["farming"]["evidence"], "catalog_candidate");
 		assert!(row["farming"]["pool_share_percent"].is_null());
 	}
-	assert!(
-		find_materials(db, &farming, &near(100.0), DEFAULT_TIME)
-			.await
-			.is_err()
-	);
+	find_materials(db, &farming, &near(100.0), DEFAULT_TIME)
+		.await
+		.unwrap_err();
 	Ok(())
 }
 
@@ -676,11 +674,9 @@ async fn hotspot_rings_carry_the_best_sell_nearby() -> Result<()> {
 		sell_radius_ly: Some(30.0),
 		..hotspots.clone()
 	};
-	assert!(
-		find_hotspots(db, &with_radius, &near(100.0), DEFAULT_TIME)
-			.await
-			.is_err()
-	);
+	find_hotspots(db, &with_radius, &near(100.0), DEFAULT_TIME)
+		.await
+		.unwrap_err();
 	// Beta is 22 ly from Sol and 24.2 from Alpha, whose Port buys platinum. Its
 	// B ring has only alexandrite and is left out.
 	let rings = find_hotspot_rings(db, &with_radius, &near(100.0), DEFAULT_TIME).await?;

@@ -13,8 +13,8 @@ pub(crate) struct CountedInput<'a> {
 }
 
 impl Read for CountedInput<'_> {
-	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-		let count = self.reader.read(buffer)?;
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+		let count = self.reader.read(buf)?;
 		self.bytes.set(self.bytes.get() + count as u64);
 		Ok(count)
 	}
@@ -26,11 +26,11 @@ pub(crate) struct InterruptibleInput<'a, R> {
 }
 
 impl<R: Read> Read for InterruptibleInput<'_, R> {
-	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
 		if self.stop.load(Ordering::Relaxed) {
 			return Err(std::io::Error::other(ImportInterrupted));
 		}
-		self.input.read(buffer)
+		self.input.read(buf)
 	}
 }
 
@@ -69,7 +69,7 @@ mod tests {
 		);
 		let mut r =
 			std::io::BufReader::new(decode(Cursor::new(b[..b.len() - 6].to_vec()), "bzip2")?);
-		assert!(parser::lines(&mut r, 1024, |_, _| Ok(())).is_err());
+		parser::lines(&mut r, 1024, |_, _| Ok(())).unwrap_err();
 		assert_eq!(
 			archive_url("2026-10-30".parse()?, "Commodity"),
 			"https://edgalaxydata.space/EDDN/2026-10/Commodity-2026-10-30.jsonl.bz2"

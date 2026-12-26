@@ -105,7 +105,7 @@ fn incomplete_conversion_fences_clients_and_real_converter_preserves_bytes() -> 
 	for n in 1..=4 {
 		fs::write(d.path().join("queue").join(format!("{n:020}.json")), raw)?;
 	}
-	assert!(Queue::open(d.path(), 10000, 0).is_err());
+	Queue::open(d.path(), 10000, 0).unwrap_err();
 	let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/galaxy-queue-migrate.py");
 	let output = std::process::Command::new("python3")
 		.arg(&tool)
@@ -123,8 +123,8 @@ fn incomplete_conversion_fences_clients_and_real_converter_preserves_bytes() -> 
 		"converter failed: {}",
 		String::from_utf8_lossy(&output.stderr)
 	);
-	assert!(Reader::open(d.path()).is_err());
-	assert!(Queue::open(d.path(), 10000, 0).is_err());
+	Reader::open(d.path()).unwrap_err();
+	Queue::open(d.path(), 10000, 0).unwrap_err();
 	let output = std::process::Command::new("python3")
 		.arg(tool)
 		.args([

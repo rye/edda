@@ -152,9 +152,7 @@ async fn gather_supply(
 			now,
 		});
 	}
-	let permit = files
-		.reads
-		.clone()
+	let permit = Arc::clone(&files.reads)
 		.try_acquire_owned()
 		.map_err(|_busy| fail(FailureKind::Busy, "market_reads_busy"))?;
 	let (depot, mut markets, truncated) = tokio::task::spawn_blocking(move || {
@@ -459,9 +457,7 @@ async fn market_read<E: From<Error> + Send + 'static>(
 	if !files.credentials.reader.authorizes(&headers) {
 		return Err((StatusCode::UNAUTHORIZED, "unauthorized").into());
 	}
-	let permit = files
-		.reads
-		.clone()
+	let permit = Arc::clone(&files.reads)
 		.try_acquire_owned()
 		.map_err(|_busy| (StatusCode::TOO_MANY_REQUESTS, "market reads busy"))?;
 	tokio::task::spawn_blocking(move || {
@@ -610,9 +606,7 @@ async fn read(
 	if !valid_companion_name(&name) {
 		return Err((StatusCode::BAD_REQUEST, "invalid companion name"));
 	}
-	let permit = files
-		.reads
-		.clone()
+	let permit = Arc::clone(&files.reads)
 		.try_acquire_owned()
 		.map_err(|_busy| (StatusCode::TOO_MANY_REQUESTS, "companion reads busy"))?;
 	tokio::task::spawn_blocking(move || {

@@ -43,7 +43,7 @@ fn other_galaxies_and_tests_are_left_out() {
 	] {
 		assert!(matches!(envelope(schema, version), Ok(Message::Nothing(_))));
 	}
-	assert!(envelope(journal, "4.0.0.1").is_err());
+	envelope(journal, "4.0.0.1").unwrap_err();
 	let new = envelope("https://eddn.edcd.io/schemas/journal/2", "4.0.0.1");
 	assert_eq!(new.unwrap(), Message::Nothing(UNKNOWN_SCHEMA));
 }
@@ -94,13 +94,11 @@ fn a_codex_entry_names_its_region() {
 	assert_eq!(sighting.subcategory, None);
 	assert_eq!(sighting.region, CODEX_REGION.read("Inner Orion Spur"));
 	assert_eq!(sighting.region, Some(Code::Known(18)));
-	assert!(
-		message(
-			"codexentry/1",
-			json!({"System": "Col 359 Sector IL-V c3-9"})
-		)
-		.is_err()
-	);
+	message(
+		"codexentry/1",
+		json!({"System": "Col 359 Sector IL-V c3-9"}),
+	)
+	.unwrap_err();
 }
 
 #[test]
@@ -118,7 +116,7 @@ fn a_message_can_do_without_its_sender() {
 		read(text.as_bytes()).unwrap()
 	);
 	assert_eq!(without_sender(reduced.as_bytes()).unwrap(), reduced);
-	assert!(without_sender(b"{}").is_err());
+	without_sender(b"{}").unwrap_err();
 }
 
 #[test]
@@ -135,13 +133,13 @@ fn only_samples_report_an_organism() {
 #[test]
 fn the_address_must_fit_the_place() {
 	let jump = json!({"event": "FSDJump"});
-	assert!(message("journal/1", jump).is_ok());
+	message("journal/1", jump).unwrap();
 	let elsewhere = json!({"event": "FSDJump", "StarPos": [0.0, 0.0, 0.0]});
-	assert!(message("journal/1", elsewhere).is_err());
+	message("journal/1", elsewhere).unwrap_err();
 	let future = json!({"event": "FSDJump", "timestamp": "2198-09-24T02:41:44Z"});
-	assert!(message("journal/1", future).is_err());
+	message("journal/1", future).unwrap_err();
 	let other_name = json!({"event": "FSDJump", "StarSystem": "Col 359 Sector IL-V c3-7"});
-	assert!(message("journal/1", other_name).is_err());
+	message("journal/1", other_name).unwrap_err();
 }
 
 #[test]
@@ -184,8 +182,8 @@ fn misplaced_signal_lists_have_no_facts() {
 		}
 	}
 	let elsewhere = json!({"StarPos": [0, 0, 0], "Signals": []});
-	assert!(message("fssbodysignals/1", elsewhere.clone()).is_err());
-	assert!(message("fssdiscoveryscan/1", elsewhere).is_err());
+	message("fssbodysignals/1", elsewhere.clone()).unwrap_err();
+	message("fssdiscoveryscan/1", elsewhere).unwrap_err();
 }
 
 #[test]

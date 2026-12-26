@@ -518,8 +518,8 @@ mod tests {
 			assert_eq!(request.filter.technology_broker_type, Some(kind));
 			assert_eq!(request.filter.broker_reports, None);
 		}
-		assert!(parse(&json!({"technology_broker_type": "Guardian"})).is_err());
-		assert!(parse(&json!({"technology_broker_type": "thargoid"})).is_err());
+		parse(&json!({"technology_broker_type": "Guardian"})).unwrap_err();
+		parse(&json!({"technology_broker_type": "thargoid"})).unwrap_err();
 		let generic = parse(&json!({"services": ["technology_broker"]})).unwrap();
 		assert_eq!(generic.filter.technology_broker_type, None);
 		check(&generic.filter).unwrap();

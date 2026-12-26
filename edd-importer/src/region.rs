@@ -541,11 +541,9 @@ mod tests {
 					true
 				);
 				assert_eq!(manifest["source_scan_complete"], true);
-				assert!(
-					prepare(&args, &mut Api::new(&format!("http://{address}")).unwrap())
-						.await
-						.is_err()
-				);
+				prepare(&args, &mut Api::new(&format!("http://{address}")).unwrap())
+					.await
+					.unwrap_err();
 			}
 			fs::remove_dir_all(parent).unwrap();
 		}
@@ -567,8 +565,8 @@ mod tests {
 		assert_eq!(selected[1]["id64"], 2);
 		let (all, _) = select(&system(1, 0.0), &json!([system(u64::MAX, 30.0)]), 30.0, 64).unwrap();
 		assert_eq!(all[1]["id64"].as_u64(), Some(u64::MAX));
-		assert!(select(&system(1, 0.0), &json!({}), 30.0, 2).is_err());
-		assert!(select(&system(1, 0.0), &json!([system(1, 1.0)]), 30.0, 2).is_err());
+		select(&system(1, 0.0), &json!({}), 30.0, 2).unwrap_err();
+		select(&system(1, 0.0), &json!([system(1, 1.0)]), 30.0, 2).unwrap_err();
 	}
 	#[tokio::test]
 	async fn failed_source_leaves_no_published_or_staging_directory() {
@@ -581,7 +579,7 @@ mod tests {
 			output_dir: output.clone(),
 		};
 		let mut api = Api::new("http://127.0.0.1:0").unwrap();
-		assert!(prepare(&args, &mut api).await.is_err());
+		prepare(&args, &mut api).await.unwrap_err();
 		assert!(!output.exists());
 		assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
 		fs::remove_dir(parent).unwrap();

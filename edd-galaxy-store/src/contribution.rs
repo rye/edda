@@ -35,15 +35,15 @@ pub struct Changes {
 }
 
 impl std::ops::AddAssign for Changes {
-	fn add_assign(&mut self, other: Self) {
-		self.observed += other.observed;
-		self.new += other.new;
-		self.changed += other.changed;
-		self.changed_and_filled += other.changed_and_filled;
-		self.filled += other.filled;
-		self.refreshed += other.refreshed;
-		self.unchanged += other.unchanged;
-		self.not_stored += other.not_stored;
+	fn add_assign(&mut self, rhs: Self) {
+		self.observed += rhs.observed;
+		self.new += rhs.new;
+		self.changed += rhs.changed;
+		self.changed_and_filled += rhs.changed_and_filled;
+		self.filled += rhs.filled;
+		self.refreshed += rhs.refreshed;
+		self.unchanged += rhs.unchanged;
+		self.not_stored += rhs.not_stored;
 	}
 }
 
@@ -56,10 +56,10 @@ pub struct Contribution {
 }
 
 impl std::ops::AddAssign for Contribution {
-	fn add_assign(&mut self, other: Self) {
-		self.systems += other.systems;
-		self.bodies += other.bodies;
-		self.stations += other.stations;
+	fn add_assign(&mut self, rhs: Self) {
+		self.systems += rhs.systems;
+		self.bodies += rhs.bodies;
+		self.stations += rhs.stations;
 	}
 }
 

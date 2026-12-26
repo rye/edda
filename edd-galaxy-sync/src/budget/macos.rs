@@ -256,7 +256,7 @@ mod tests {
 		assert_eq!(allocated(&d.path().join("nested"), &mut fast_seen)?, 0);
 		assert!(directory_allocated(d.path(), &mut HashSet::new(), None)?.is_some());
 		std::os::unix::fs::symlink("empty", d.path().join("link"))?;
-		assert!(allocated(d.path(), &mut HashSet::new()).is_err());
+		allocated(d.path(), &mut HashSet::new()).unwrap_err();
 		Ok(())
 	}
 

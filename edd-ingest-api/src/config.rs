@@ -302,7 +302,7 @@ dashboard_database_port = 6543
 		])?;
 		assert_eq!(args.dashboard_database_host.as_deref(), Some("localhost"));
 		assert_eq!(args.dashboard_database_port, Some(5544));
-		assert!(parse(&["--dashboard-database-port=0"]).is_err());
+		parse(&["--dashboard-database-port=0"]).unwrap_err();
 
 		fs::write(
 			&config,

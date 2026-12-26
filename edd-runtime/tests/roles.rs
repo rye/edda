@@ -47,7 +47,7 @@ fn system(id: u64, x: f64) -> Value {
 #[test]
 fn role_identifiers_cannot_alias_or_escape_ownership_boundaries() {
 	let mut roles = RoleSet::default();
-	assert!(roles.validate().is_ok());
+	roles.validate().unwrap();
 	roles.cache_runtime = roles.catalog_owner.clone();
 	assert!(roles.validate().is_err());
 	roles = RoleSet::default();

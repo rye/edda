@@ -63,15 +63,15 @@ pub enum Outcome {
 }
 
 impl std::ops::AddAssign for Written {
-	fn add_assign(&mut self, other: Self) {
-		self.reports += other.reports;
-		self.unplaced += other.unplaced;
-		self.held += other.held;
-		self.released += other.released;
-		self.expired += other.expired;
-		self.misplaced += other.misplaced;
-		self.rejected += other.rejected;
-		self.unknown += other.unknown;
+	fn add_assign(&mut self, rhs: Self) {
+		self.reports += rhs.reports;
+		self.unplaced += rhs.unplaced;
+		self.held += rhs.held;
+		self.released += rhs.released;
+		self.expired += rhs.expired;
+		self.misplaced += rhs.misplaced;
+		self.rejected += rhs.rejected;
+		self.unknown += rhs.unknown;
 	}
 }
 

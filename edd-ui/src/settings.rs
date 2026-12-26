@@ -318,7 +318,7 @@ mod tests {
 		for config in [api, "[edd-ui]\naccounts = true"] {
 			let settings = with_config(config, &[]).unwrap();
 			assert!(settings.accounts && !settings.trusted_devices, "{config}");
-			assert!(with_config(config, &["--dashboard-trusted-devices"]).is_err());
+			with_config(config, &["--dashboard-trusted-devices"]).unwrap_err();
 		}
 		let settings = with_config("[edd-ui]\naccounts = false", &[]).unwrap();
 		assert!(!settings.accounts && settings.trusted_devices);
@@ -388,7 +388,7 @@ mod tests {
 			assert!(!settings.trusted_devices);
 			assert!(parse(&["--no-config"], None).unwrap().trusted_devices);
 		}
-		assert!(parse(&[], None).is_err());
+		parse(&[], None).unwrap_err();
 
 		// Without its own table, the program falls back to its separate file.
 		std::fs::remove_file(root.join("config.toml")).unwrap();
@@ -451,7 +451,7 @@ mod tests {
 			"--allow-insecure-http",
 			"--upstream=http://api.example.test",
 		];
-		assert!(parse(&insecure).is_ok());
-		assert!(parse(&["--no-config", "--dashboard-database=only"]).is_err());
+		parse(&insecure).unwrap();
+		parse(&["--no-config", "--dashboard-database=only"]).unwrap_err();
 	}
 }

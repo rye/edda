@@ -20,16 +20,16 @@ impl<'de: 'a, 'a> Deserialize<'de> for Text<'a> {
 		impl<'de> Visitor<'de> for TextVisitor {
 			type Value = Text<'de>;
 
-			fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-				f.write_str("a string")
+			fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+				formatter.write_str("a string")
 			}
 
-			fn visit_borrowed_str<E: Error>(self, text: &'de str) -> Result<Self::Value, E> {
-				Ok(Text(Cow::Borrowed(text)))
+			fn visit_borrowed_str<E: Error>(self, v: &'de str) -> Result<Self::Value, E> {
+				Ok(Text(Cow::Borrowed(v)))
 			}
 
-			fn visit_str<E: Error>(self, text: &str) -> Result<Self::Value, E> {
-				Ok(Text(Cow::Owned(text.to_owned())))
+			fn visit_str<E: Error>(self, v: &str) -> Result<Self::Value, E> {
+				Ok(Text(Cow::Owned(v.to_owned())))
 			}
 		}
 		deserializer.deserialize_str(TextVisitor)
@@ -46,8 +46,8 @@ impl<'de: 'a, 'a, T: Deserialize<'de>> Deserialize<'de> for Pairs<'a, T> {
 		impl<'de, T: Deserialize<'de>> Visitor<'de> for PairsVisitor<T> {
 			type Value = Pairs<'de, T>;
 
-			fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-				f.write_str("an object")
+			fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+				formatter.write_str("an object")
 			}
 
 			fn visit_map<A: serde::de::MapAccess<'de>>(

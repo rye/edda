@@ -1013,7 +1013,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 	] {
 		let search = StationSearch {
 			technology_broker_type: Some(kind),
-			broker_reports: Some(reports.clone()),
+			broker_reports: Some(Arc::clone(&reports)),
 			..StationSearch::default()
 		};
 		let found = find_stations(&mut galaxy.db, &search, &one, DEFAULT_TIME).await?;
@@ -1028,7 +1028,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 	}
 	let generic = StationSearch {
 		services: vec!["technology_broker".into()],
-		broker_reports: Some(reports.clone()),
+		broker_reports: Some(Arc::clone(&reports)),
 		..StationSearch::default()
 	};
 	let found = find_stations(&mut galaxy.db, &generic, &near(50.0), DEFAULT_TIME).await?;
@@ -1039,6 +1039,6 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		..StationSearch::default()
 	};
 	let refused = find_stations(&mut galaxy.db, &unreported, &one, DEFAULT_TIME).await;
-	assert!(refused.unwrap_err().downcast::<Refused>().is_ok());
+	refused.unwrap_err().downcast::<Refused>().unwrap();
 	Ok(())
 }

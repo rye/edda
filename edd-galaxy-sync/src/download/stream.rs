@@ -144,7 +144,7 @@ impl Stream {
 			.spawn(move || {
 				let end = parse(input, &a, max_record_bytes, &sender);
 				// Nobody listens after the stream was dropped.
-				sender.send(Message::End(end)).ok();
+				let _ = sender.send(Message::End(end));
 			})?;
 		Ok(Self {
 			messages,
@@ -201,14 +201,14 @@ impl BufRead for Stream {
 		Ok(&self.lines[self.at..])
 	}
 
-	fn consume(&mut self, count: usize) {
-		self.at += count;
+	fn consume(&mut self, amount: usize) {
+		self.at += amount;
 	}
 }
 
 impl Read for Stream {
-	fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-		read_buffered(self, buffer)
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+		read_buffered(self, buf)
 	}
 }
 
@@ -271,7 +271,7 @@ async fn feed<B, E, S, F>(
 		{
 			Ok(body) => body,
 			Err(error) => {
-				chunks.send(Err(io::Error::other(error))).ok();
+				let _ = chunks.send(Err(io::Error::other(error)));
 				return;
 			}
 		};
@@ -397,14 +397,14 @@ impl BufRead for Compressed {
 			.map_or(&[], |chunk| &chunk.bytes[self.at..]))
 	}
 
-	fn consume(&mut self, count: usize) {
-		self.at += count;
+	fn consume(&mut self, amount: usize) {
+		self.at += amount;
 	}
 }
 
 impl Read for Compressed {
-	fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-		read_buffered(self, buffer)
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+		read_buffered(self, buf)
 	}
 }
 
@@ -743,7 +743,7 @@ mod tests {
 		let a = artifact(dump.len());
 		let start =
 			|| Stream::start(&a, BOUND, futures_util::stream::iter(body(&dump, 50))).unwrap();
-		assert!(start().finish().is_err());
+		start().finish().unwrap_err();
 		let mut stream = start();
 		let task = tokio::task::spawn_blocking(move || {
 			stream.read_until(b'\n', &mut Vec::new()).unwrap();

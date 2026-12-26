@@ -403,7 +403,7 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 		let import = fixture.import(&dump);
 		tokio::pin!(import);
 		let wait = tokio::time::timeout(Duration::from_secs(3), &mut import);
-		assert!(wait.await.is_err());
+		wait.await.unwrap_err();
 		let mut other = database::connect(Some(&fixture.url)).await?;
 		let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
 			.fetch_one(&mut other)

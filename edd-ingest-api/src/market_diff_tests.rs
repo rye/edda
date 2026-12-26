@@ -140,8 +140,8 @@ fn two_snapshots_report_changed_added_and_removed_commodities() {
 
 	// Explicit snapshots compare in the requested direction.
 	let reverse = Query {
-		from: Some(new.clone()),
-		to: Some(old.clone()),
+		from: Some(new),
+		to: Some(old),
 		..Query::default()
 	};
 	let view = diff(&fx.history, &reverse).unwrap();

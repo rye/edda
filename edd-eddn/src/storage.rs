@@ -189,7 +189,7 @@ mod tests {
 	#[test]
 	fn legacy_records_reject_non_utf8_names() {
 		use std::os::unix::ffi::OsStrExt;
-		assert!(record_sequence(OsStr::from_bytes(b"bad-\xff.json")).is_err());
+		record_sequence(OsStr::from_bytes(b"bad-\xff.json")).unwrap_err();
 	}
 
 	#[cfg(target_os = "linux")]
@@ -200,7 +200,7 @@ mod tests {
 		let queue = d.path().join("queue");
 		fs::create_dir(&queue)?;
 		fs::write(queue.join(OsStr::from_bytes(b"bad-\xff.json")), b"{}")?;
-		assert!(records(d.path()).is_err());
+		records(d.path()).unwrap_err();
 		Ok(())
 	}
 
@@ -214,7 +214,7 @@ mod tests {
 		let target = d.path().join("must-not-be-read");
 		fs::write(&target, b"{}")?;
 		symlink(&target, queue.join("00000000000000000001.json"))?;
-		assert!(records(d.path()).is_err());
+		records(d.path()).unwrap_err();
 		Ok(())
 	}
 
@@ -225,7 +225,7 @@ mod tests {
 		{
 			let mut q = Queue::open(d.path(), 100, 0)?;
 			assert_eq!(q.push(&serde_json::json!({"x":1}))?, 1);
-			assert!(Queue::open(d.path(), 100, 0).is_err());
+			Queue::open(d.path(), 100, 0).unwrap_err();
 		}
 		atomic(&d.path().join("ack.json"), &1u64)?;
 		let mut entry = crate::outcomes::tests::entry(1, crate::outcomes::Classification::Applied);
@@ -246,7 +246,7 @@ mod tests {
 		assert_eq!(removed.deleted, 1);
 		let mut q = Queue::open(d.path(), 10, 0)?;
 		assert_eq!(q.push(&serde_json::json!({"x":2}))?, 2);
-		assert!(q.push(&serde_json::json!({"x":3})).is_err());
+		q.push(&serde_json::json!({"x":3})).unwrap_err();
 		Ok(())
 	}
 }
@@ -274,7 +274,7 @@ mod retention_tests {
 		assert!(!old_enough(&p, 86400, stamp + Duration::from_secs(86399))?);
 		assert!(old_enough(&p, 86400, stamp + Duration::from_hours(24))?);
 		assert!(!old_enough(&p, 86400, stamp - Duration::from_secs(1))?);
-		assert!(old_enough(&d.path().join("missing"), 86400, stamp).is_err());
+		old_enough(&d.path().join("missing"), 86400, stamp).unwrap_err();
 		Ok(())
 	}
 }

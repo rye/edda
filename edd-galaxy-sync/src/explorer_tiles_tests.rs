@@ -1048,7 +1048,7 @@ fn height_scratch_matches_shared_fixtures_and_rejects_other_bindings() -> Result
 	);
 	let mut bad = serde_json::to_value(&checkpoint)?;
 	bad["codec"]["height_edges_ly"][0] = json!(-4095);
-	assert!(current_state(bad).is_err());
+	current_state(bad).unwrap_err();
 	let fixtures = [
 		(
 			[-600., 600., -600., 600., -600., 600., -600., 600.],

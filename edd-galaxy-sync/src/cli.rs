@@ -588,7 +588,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			.await?;
 		}
 		Command::DiscoverArchives(args) => discover_archives::run(&args).await?,
-		Command::ConfigureScope { all: _ } => {
+		Command::ConfigureScope { .. } => {
 			let scope = configure_scope(&c.root)?;
 			println!("{}", json!({"scope":scope,"scope_hash":scope.intake()}));
 		}
@@ -795,7 +795,7 @@ mod tests {
 			parse(&["--checkpoint-records", "50", "--checkpoint-seconds", "3"]).unwrap(),
 			(50, 3)
 		);
-		assert!(parse(&["--checkpoint-records", "0"]).is_err());
-		assert!(parse(&["--checkpoint-seconds", "0"]).is_err());
+		parse(&["--checkpoint-records", "0"]).unwrap_err();
+		parse(&["--checkpoint-seconds", "0"]).unwrap_err();
 	}
 }

@@ -354,18 +354,18 @@ mod tests {
 		use std::os::unix::fs::{PermissionsExt, symlink};
 		let files = Files::new();
 		let token = files.token("token", OLD);
-		assert!(private_file(&token, 4096).is_ok());
+		private_file(&token, 4096).unwrap();
 		let link = files.0.join("link");
 		symlink(&token, &link).unwrap();
-		assert!(private_file(&link, 4096).is_err());
+		private_file(&link, 4096).unwrap_err();
 		let hardlink = files.0.join("hardlink");
 		fs::hard_link(&token, &hardlink).unwrap();
-		assert!(private_file(&token, 4096).is_err());
+		private_file(&token, 4096).unwrap_err();
 		fs::remove_file(hardlink).unwrap();
 		fs::set_permissions(&token, fs::Permissions::from_mode(0o644)).unwrap();
-		assert!(private_file(&token, 4096).is_err());
+		private_file(&token, 4096).unwrap_err();
 		let oversized = files.token("large", &"x".repeat(4097));
-		assert!(private_file(&oversized, 4096).is_err());
+		private_file(&oversized, 4096).unwrap_err();
 		let invalid = files.token(
 			"invalid-document",
 			"{\"version\":1,\"password-should-not-be-printed\":true}",

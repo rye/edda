@@ -106,7 +106,7 @@ mod tests {
 		let mut journal = Journal::new(MATERIAL_SPEND_PARSER_VERSION);
 		journal.read(&stored(1, "{}")).unwrap();
 		for sequence in [0, 1, 3] {
-			assert!(journal.read(&stored(sequence, "not JSON")).is_err());
+			journal.read(&stored(sequence, "not JSON")).unwrap_err();
 		}
 		assert_eq!(journal.processed_through(), 1);
 		assert_eq!(journal.commander().ranks().omissions().unreadable_lines, 1);

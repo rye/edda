@@ -164,7 +164,7 @@ mod tests {
 			.remove("database_growth_factor")
 			.unwrap();
 		misspelled["database_growth_facter"] = value;
-		assert!(factor(misspelled).is_err());
-		assert!(factor(with(&admitted, json!({"database_growth_factor": 129}))).is_err());
+		factor(misspelled).unwrap_err();
+		factor(with(&admitted, json!({"database_growth_factor": 129}))).unwrap_err();
 	}
 }

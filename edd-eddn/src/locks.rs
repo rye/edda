@@ -103,6 +103,13 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 /// Lock types as `flock` holds them.
 #[cfg(unix)]
 #[cfg_attr(
+	target_vendor = "apple",
+	expect(
+		trivial_numeric_casts,
+		reason = "the type is c_int on other systems, where the cast is needed"
+	)
+)]
+#[cfg_attr(
 	not(target_vendor = "apple"),
 	expect(
 		clippy::cast_possible_truncation,

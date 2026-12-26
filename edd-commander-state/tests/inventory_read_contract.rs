@@ -181,9 +181,7 @@ fn checkpoint_evidence_is_versioned_bounded_and_tied_to_its_applied_prefix() -> 
 		};
 		target[mutate.0] = mutate.1;
 		let bytes = serde_json::to_vec(&invalid)?;
-		assert!(
-			Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).is_err()
-		);
+		Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).unwrap_err();
 	}
 	let original = serde_json::to_value(&p)?;
 	for bad_category in ["Unknown", "Encoded"] {
@@ -191,13 +189,11 @@ fn checkpoint_evidence_is_versioned_bounded_and_tied_to_its_applied_prefix() -> 
 		invalid["inventory_evidence"]["categories"][bad_category] =
 			original["inventory_evidence"]["categories"]["Raw"].clone();
 		let bytes = serde_json::to_vec(&invalid)?;
-		assert!(
-			Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).is_err()
-		);
+		Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).unwrap_err();
 	}
 	let mut invalid = original;
 	invalid["inventory_evidence"]["categories"] = json!({});
 	let bytes = serde_json::to_vec(&invalid)?;
-	assert!(Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).is_err());
+	Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).unwrap_err();
 	Ok(())
 }

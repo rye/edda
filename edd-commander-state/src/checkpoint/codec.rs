@@ -50,14 +50,14 @@ struct CappedOutput {
 }
 
 impl std::io::Write for CappedOutput {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		if buf.len() > self.limit.saturating_sub(self.bytes.len()) {
 			return Err(std::io::Error::other(
 				"normalized checkpoint byte capacity reached",
 			));
 		}
-		self.bytes.extend_from_slice(bytes);
-		Ok(bytes.len())
+		self.bytes.extend_from_slice(buf);
+		Ok(buf.len())
 	}
 	fn flush(&mut self) -> std::io::Result<()> {
 		Ok(())

@@ -63,7 +63,7 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 	let server = format!("http://{}", listener.local_addr()?);
 	let app = Router::new()
 		.route("/v1/collector/events", post(deliver))
-		.with_state(batches.clone());
+		.with_state(Arc::clone(&batches));
 	let _server = Server(tokio::spawn(async move {
 		axum::serve(listener, app).await.unwrap();
 	}));
@@ -214,7 +214,7 @@ async fn transient_retry_keeps_identity_and_sigint_stops_a_long_poll() -> Result
 	let server = format!("http://{}", listener.local_addr()?);
 	let app = Router::new()
 		.route("/v1/collector/events", post(deliver))
-		.with_state(calls.clone());
+		.with_state(Arc::clone(&calls));
 	let _server = Server(tokio::spawn(async move {
 		axum::serve(listener, app).await.unwrap();
 	}));
@@ -337,7 +337,7 @@ async fn exact_admin_retry_retains_rejected_raw_identity_and_never_reuploads_acc
 	let address = listener.local_addr()?;
 	let app = Router::new()
 		.route("/v1/collector/events", post(receipt))
-		.with_state(batches.clone());
+		.with_state(Arc::clone(&batches));
 	let _server = Server(tokio::spawn(async move {
 		axum::serve(listener, app).await.unwrap();
 	}));
@@ -522,9 +522,9 @@ async fn interrupted_receipt_retries_and_sigint_cancels_an_active_request_withou
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let server = format!("http://{}", listener.local_addr()?);
 	let calls = Arc::new(Mutex::new(Vec::<JournalBatch>::new()));
-	let recorded = calls.clone();
+	let recorded = Arc::clone(&calls);
 	let second = Arc::new(tokio::sync::Notify::new());
-	let ready = second.clone();
+	let ready = Arc::clone(&second);
 	let _server = Server(tokio::spawn(async move {
 		let (mut first, _) = listener.accept().await.unwrap();
 		let first_batch = request(&mut first).await.unwrap();

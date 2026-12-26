@@ -104,7 +104,7 @@ async fn case(actual_handler: bool) -> Result<()> {
 	)?));
 	let (_sender, shutdown) = watch::channel(false);
 	let app = App {
-		store: store.clone().into(),
+		store: Arc::clone(&store).into(),
 		read_slots: crate::store_reads::slots(),
 		freshness: None,
 		credentials: Credentials::new(COLLECTOR, READER, None, false)?,
@@ -117,7 +117,7 @@ async fn case(actual_handler: bool) -> Result<()> {
 	let weak = Arc::new(Mutex::new(Vec::<Weak<UploadPermit>>::new()));
 	let boundary = UploadBoundary {
 		credential: app.credentials.collector,
-		slots: slots.clone(),
+		slots: Arc::clone(&slots),
 		body_limit: MAX_BATCH_BYTES,
 	};
 	let app = Router::new()
@@ -125,12 +125,12 @@ async fn case(actual_handler: bool) -> Result<()> {
 		.route_layer(middleware::from_fn_with_state(boundary, upload))
 		.with_state(Observed {
 			app,
-			weak: weak.clone(),
+			weak: Arc::clone(&weak),
 			actual_handler,
 		});
 	let (held_sender, held) = tokio::sync::oneshot::channel();
 	let (release_sender, release) = std::sync::mpsc::channel();
-	let locked_store = store.clone();
+	let locked_store = Arc::clone(&store);
 	let blocker = tokio::task::spawn_blocking(move || {
 		let _lock = locked_store.lock().unwrap();
 		let _ = held_sender.send(());

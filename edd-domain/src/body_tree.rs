@@ -139,15 +139,13 @@ mod tests {
 	}
 	#[test]
 	fn cycle_duplicate_and_self_parent_are_rejected() {
-		assert!(
-			validate_body_tree(&[
-				body(1, Some(vec![("Planet", 2)])),
-				body(2, Some(vec![("Planet", 1)]))
-			])
-			.is_err()
-		);
-		assert!(validate_body_tree(&[body(1, None), body(1, None)]).is_err());
-		assert!(validate_body_tree(&[body(1, Some(vec![("Planet", 1)]))]).is_err());
+		validate_body_tree(&[
+			body(1, Some(vec![("Planet", 2)])),
+			body(2, Some(vec![("Planet", 1)])),
+		])
+		.unwrap_err();
+		validate_body_tree(&[body(1, None), body(1, None)]).unwrap_err();
+		validate_body_tree(&[body(1, Some(vec![("Planet", 1)]))]).unwrap_err();
 	}
 	#[test]
 	fn omitted_barycenters_and_unknown_parent_lists_remain_unknown() {

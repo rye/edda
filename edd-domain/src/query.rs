@@ -651,7 +651,7 @@ mod tests {
 			assert_eq!(to_value(query).unwrap(), Value::Object(expected));
 		}
 		for invalid in [json!({"market_id": u64::MAX}), json!({"unexpected": true})] {
-			assert!(from_value::<ConstructionQuery>(invalid).is_err());
+			from_value::<ConstructionQuery>(invalid).unwrap_err();
 		}
 	}
 
@@ -693,7 +693,7 @@ mod tests {
 			json!({"cargo_capacity":1.5}),
 			json!({"cargo_capacity":1,"unexpected":true}),
 		] {
-			assert!(from_value::<ConstructionHaulQuery>(missing_or_invalid).is_err());
+			from_value::<ConstructionHaulQuery>(missing_or_invalid).unwrap_err();
 		}
 		for invalid in [
 			json!({"cargo_capacity":0}),
@@ -723,12 +723,10 @@ mod tests {
 			json!({"cargo_capacity":1,"public_supply":false}),
 			json!({"cargo_capacity":1,"public_supply":true,"radius_ly":250.0,"min_pad":"medium","max_arrival_ls":5000.0}),
 		] {
-			assert!(
-				from_value::<ConstructionHaulQuery>(valid)
-					.unwrap()
-					.validate()
-					.is_ok()
-			);
+			from_value::<ConstructionHaulQuery>(valid)
+				.unwrap()
+				.validate()
+				.unwrap();
 		}
 	}
 
@@ -740,7 +738,7 @@ mod tests {
 			json!({"market_id":"7","commodity":"steel","limit":10,"radius_ly":1.0,"min_pad":"small"}),
 			json!({"station_name":"Depot","max_market_age_seconds":60,"max_arrival_ls":1.0}),
 		] {
-			assert!(parse(valid).validate().is_ok());
+			parse(valid).validate().unwrap();
 		}
 		for invalid in [
 			json!({"limit":0}),
@@ -752,7 +750,7 @@ mod tests {
 		] {
 			assert!(parse(invalid).validate().is_err());
 		}
-		assert!(from_value::<ConstructionSourcesQuery>(json!({"min_pad":"huge"})).is_err());
-		assert!(from_value::<ConstructionSourcesQuery>(json!({"cargo_capacity":1})).is_err());
+		from_value::<ConstructionSourcesQuery>(json!({"min_pad":"huge"})).unwrap_err();
+		from_value::<ConstructionSourcesQuery>(json!({"cargo_capacity":1})).unwrap_err();
 	}
 }

@@ -362,7 +362,7 @@ async fn refused_storage_never_records_an_undecided_run() -> Result<()> {
 	};
 	let shutdown = {
 		let in_run = Arc::new(tokio::sync::Notify::new());
-		let signal = in_run.clone();
+		let signal = Arc::clone(&in_run);
 		let mut patience = Patience::new(hour, async move {
 			signal.notified().await;
 			Ok(())

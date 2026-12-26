@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
 	collections::{BTreeSet, HashMap},
+	sync::Arc,
 	time::Duration,
 };
 
@@ -281,9 +282,7 @@ pub(crate) fn current_route_path(offset: usize, limit: usize) -> String {
 
 impl Bridge {
 	pub(crate) async fn route_neutron_stars(&self, args: Args) -> Result<Value> {
-		let _permit = self
-			.slots
-			.clone()
+		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let limit = args.limit.unwrap_or(MAX_ROUTE_SYSTEMS);

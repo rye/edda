@@ -94,10 +94,10 @@ mod tests {
 			fence: None,
 			hosted: false,
 		};
-		assert!(guard.storage_limit(None, true, Some(1)).is_err());
+		guard.storage_limit(None, true, Some(1)).unwrap_err();
 		guard.database_volume = Some(root.path().into());
-		assert!(guard.storage_limit(None, true, None).is_err());
-		assert!(guard.storage_limit(None, true, Some(0)).is_err());
+		guard.storage_limit(None, true, None).unwrap_err();
+		guard.storage_limit(None, true, Some(0)).unwrap_err();
 
 		let args = [
 			"edd-galaxy-sync",

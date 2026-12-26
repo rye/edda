@@ -182,5 +182,5 @@ fn an_unusable_token_file_stops_token_mode() {
 		path.to_str().unwrap(),
 	];
 	let settings = edd_ui::Settings::parse_from(input.map(Into::into).to_vec()).unwrap();
-	assert!(settings.router(watch::channel(false).1).is_err());
+	settings.router(watch::channel(false).1).unwrap_err();
 }

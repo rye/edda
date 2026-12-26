@@ -113,7 +113,7 @@ fn event_budget_charges_whitespace_and_invalid_input() {
 	assert_eq!(read_event(&path, &mut budget).unwrap(), Some(json!({})));
 	assert_eq!(budget, 4);
 	fs::write(&path, b"bad!").unwrap();
-	assert!(read_event(&path, &mut budget).is_err());
+	read_event(&path, &mut budget).unwrap_err();
 	assert_eq!(budget, 0);
 	fs::write(&path, b"{}").unwrap();
 	assert!(read_event(&path, &mut budget).unwrap().is_none());

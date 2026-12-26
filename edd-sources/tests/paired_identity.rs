@@ -212,5 +212,5 @@ fn names_never_replace_a_shared_identity_and_every_shared_identity_must_agree() 
 	no_common.as_object_mut().unwrap().remove("id64");
 	let mut public = public;
 	public.as_object_mut().unwrap().remove("id");
-	assert!(edsm_system_checked(&public, &no_common, &ArtifactContext::default()).is_err());
+	edsm_system_checked(&public, &no_common, &ArtifactContext::default()).unwrap_err();
 }

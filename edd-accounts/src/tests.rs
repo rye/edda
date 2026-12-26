@@ -658,7 +658,7 @@ async fn the_database_keeps_no_tokens_and_the_api_cannot_change_the_schema() -> 
 		"INSERT INTO edd_account.account(email, name, is_admin) VALUES ('a@example.com', 'A', true)",
 		"DELETE FROM edd_account.event",
 	] {
-		assert!(sqlx::raw_sql(denied).execute(&mut api).await.is_err());
+		sqlx::raw_sql(denied).execute(&mut api).await.unwrap_err();
 	}
 	// The login that owns the accounts could undo all of these.
 	let owner: String = sqlx::query_scalar("SELECT current_user::text")

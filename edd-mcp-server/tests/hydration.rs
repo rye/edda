@@ -252,14 +252,14 @@ async fn query_results_survive_admission_retries_rejection_timeout_auth_failure_
 	// the synchronous result is already available. No background retry occurs.
 	let seen = Arc::new(AtomicUsize::new(0));
 	let notified = Arc::new(tokio::sync::Notify::new());
-	let (counter, signal) = (seen.clone(), notified.clone());
+	let (counter, signal) = (Arc::clone(&seen), Arc::clone(&notified));
 	let status_seen = Arc::new(AtomicUsize::new(0));
-	let status_counter = status_seen.clone();
+	let status_counter = Arc::clone(&status_seen);
 	let slow = axum::Router::new()
 		.route(
 			"/internal/v1/hydration-demands",
 			axum::routing::post(move || {
-				let (counter, signal) = (counter.clone(), signal.clone());
+				let (counter, signal) = (Arc::clone(&counter), Arc::clone(&signal));
 				async move {
 					counter.fetch_add(1, Ordering::SeqCst);
 					signal.notify_one();
@@ -271,7 +271,7 @@ async fn query_results_survive_admission_retries_rejection_timeout_auth_failure_
 		.route(
 			"/internal/v1/hydration-demands/{id}",
 			axum::routing::get(move || {
-				let counter = status_counter.clone();
+				let counter = Arc::clone(&status_counter);
 				async move {
 					counter.fetch_add(1, Ordering::SeqCst);
 					tokio::time::sleep(Duration::from_secs(5)).await;

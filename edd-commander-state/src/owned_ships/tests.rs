@@ -543,13 +543,9 @@ fn a_list_never_settles_which_ship_is_flown() {
 		]
 		.concat(),
 		// The missed line was a swap to ship 2.
-		[&start[..2], &[torn.clone(), full.clone()]].concat(),
+		[&start[..2], &[torn, full.clone()]].concat(),
 		// No line is missing, but ship 2 can be the one flown now.
-		[
-			&start[..2],
-			&[list(ALPHA, &[here(2, "asp")], &[]), full.clone()],
-		]
-		.concat(),
+		[&start[..2], &[list(ALPHA, &[here(2, "asp")], &[]), full]].concat(),
 	] {
 		let mut data = reduce(&journal);
 		assert_eq!(active(&data), None, "{journal:?}");

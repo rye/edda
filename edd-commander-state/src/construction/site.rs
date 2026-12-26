@@ -101,7 +101,7 @@ impl Site {
 			.latest
 			.as_ref()
 			.filter(|latest| *latest.status == status)
-			.map(|latest| (latest.status.clone(), latest.change_sequence));
+			.map(|latest| (Arc::clone(&latest.status), latest.change_sequence));
 		let changed = same.is_none();
 		let (status, change_sequence) = same.unwrap_or_else(|| (Arc::new(status), sequence));
 		if let Some(time) = evidence.observed_at_millis() {

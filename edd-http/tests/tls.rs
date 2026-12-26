@@ -41,11 +41,11 @@ async fn tls_requires_real_trust_and_name_and_counts_incomplete_handshakes() -> 
 	)?;
 	let address = listener.local_addr()?;
 	let requests = Arc::new(AtomicUsize::new(0));
-	let observed = requests.clone();
+	let observed = Arc::clone(&requests);
 	let app = Router::new().route(
 		"/",
 		get(move || {
-			let observed = observed.clone();
+			let observed = Arc::clone(&observed);
 			async move {
 				observed.fetch_add(1, Ordering::SeqCst);
 				"TLS owned fixture"

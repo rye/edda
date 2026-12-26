@@ -66,7 +66,7 @@ pub fn public_reader_pool(
 		.max_connections(2)
 		.acquire_timeout(Duration::from_secs(3))
 		.after_connect(move |db, _| {
-			let log = log.clone();
+			let log = Arc::clone(&log);
 			Box::pin(async move {
 				for check in checks.into_iter().flatten() {
 					// The pool keeps this error to itself and tries again until its

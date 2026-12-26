@@ -1036,14 +1036,14 @@ pub(crate) mod tests {
 			other.path().join(FILE),
 			b"not a database, but long enough to fail",
 		)?;
-		assert!(Ledger::open(other.path()).is_err());
-		assert!(Ledger::open_existing(other.path()).is_err());
+		Ledger::open(other.path()).unwrap_err();
+		Ledger::open_existing(other.path()).unwrap_err();
 		#[cfg(unix)]
 		{
 			let linked = tempfile::tempdir()?;
 			std::os::unix::fs::symlink(d.path().join(FILE), linked.path().join(FILE))?;
-			assert!(Ledger::open(linked.path()).is_err());
-			assert!(Ledger::open_existing(linked.path()).is_err());
+			Ledger::open(linked.path()).unwrap_err();
+			Ledger::open_existing(linked.path()).unwrap_err();
 		}
 		Ok(())
 	}

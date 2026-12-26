@@ -119,7 +119,7 @@ async fn a_refused_free_space_check_does_not_end_capture_but_a_low_floor_does() 
 /// Refuses chosen steps the first few times they are reached.
 fn refusing(steps: &[(Step, u64)]) -> (Gate, Arc<Mutex<HashMap<Step, u64>>>) {
 	let left: Arc<Mutex<HashMap<_, _>>> = Arc::new(Mutex::new(steps.iter().copied().collect()));
-	let shared = left.clone();
+	let shared = Arc::clone(&left);
 	let gate = Gate::new(move |step| {
 		if let Some(left) = shared.lock().unwrap().get_mut(&step)
 			&& *left > 0

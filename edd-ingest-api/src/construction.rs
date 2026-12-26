@@ -367,20 +367,18 @@ mod tests {
 		assert_eq!(output["history_truncated"], true);
 		assert!(output["snapshot"]["evidence"]["observed_at"].is_null());
 		assert_eq!(output["site"]["status_changes"], 1);
-		assert!(
-			read(
-				&journal,
-				&Query {
-					limit: Some(101),
-					..query()
-				},
-				journal.processed_through(),
-				false
-			)
-			.is_err()
-		);
+		read(
+			&journal,
+			&Query {
+				limit: Some(101),
+				..query()
+			},
+			journal.processed_through(),
+			false,
+		)
+		.unwrap_err();
 		let duplicate = stored(journal.processed_through(), &report("unknown", 143));
-		assert!(journal.read(&duplicate).is_err());
+		journal.read(&duplicate).unwrap_err();
 		for id in [1_u64, 2] {
 			apply(
 				&mut journal,

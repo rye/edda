@@ -153,7 +153,7 @@ pub async fn serve_transport(
 			Some(_)=children.join_next(),if !children.is_empty()=>{}
 			accepted=listener.accept()=>{
 				let (stream,_)=accepted?;
-				let Ok(permit)=slots.clone().try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
+				let Ok(permit)=Arc::clone(&slots).try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
 				let app=app.clone();
 				let tls=tls.clone();
 				let mut shutdown=shutdown.clone();

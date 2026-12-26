@@ -348,7 +348,7 @@ mod tests {
 			history.read(id).unwrap().unwrap()["snapshot"],
 			a["snapshot"]
 		);
-		assert!(history.read("../secret").is_err());
+		history.read("../secret").unwrap_err();
 		history.bytes = MAX_BYTES;
 		assert!(
 			history

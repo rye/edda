@@ -576,13 +576,11 @@ mod tests {
 		let (center, metadata) = center_file_value(&location(), 1000).unwrap();
 		assert_eq!(center.y, -2.0);
 		assert_eq!(metadata["source_age_seconds"], 900);
-		assert!(
-			center_file_value(
-				&json!({"confirmed_location":null, "coords":{"x":0,"y":0,"z":0}}),
-				1000,
-			)
-			.is_err()
-		);
+		center_file_value(
+			&json!({"confirmed_location":null, "coords":{"x":0,"y":0,"z":0}}),
+			1000,
+		)
+		.unwrap_err();
 	}
 
 	#[test]
@@ -602,9 +600,9 @@ mod tests {
 
 	#[test]
 	fn center_sources_and_transport_policy_are_explicit() {
-		assert!(commander_endpoint("http://127.0.0.1:8733", false).is_err());
-		assert!(commander_endpoint("http://user:secret@127.0.0.1:8733", true).is_err());
-		assert!(commander_endpoint("https://example.test?token=secret", false).is_err());
+		commander_endpoint("http://127.0.0.1:8733", false).unwrap_err();
+		commander_endpoint("http://user:secret@127.0.0.1:8733", true).unwrap_err();
+		commander_endpoint("https://example.test?token=secret", false).unwrap_err();
 		assert_eq!(
 			commander_endpoint("http://127.0.0.1:8733", true)
 				.unwrap()
@@ -739,7 +737,7 @@ mod database_config_tests {
 		assert_eq!(database_name(None).unwrap(), "edda-dev");
 		assert_eq!(database_name(Some("configured")).unwrap(), "configured");
 		for name in ["", " ", "postgres", "template0", "template1"] {
-			assert!(database_name(Some(name)).is_err());
+			database_name(Some(name)).unwrap_err();
 		}
 	}
 
@@ -891,21 +889,19 @@ mod profile_tests {
 			}
 			_ => panic!("expected search"),
 		}
-		assert!(parse(root, &["migrate"], &[]).is_ok());
-		assert!(
-			parse(
-				root,
-				&[
-					"--no-config",
-					"search",
-					"--commander-server",
-					"https://example.test",
-					"--token-file",
-					"cli.token"
-				],
-				&[]
-			)
-			.is_ok()
-		);
+		parse(root, &["migrate"], &[]).unwrap();
+		parse(
+			root,
+			&[
+				"--no-config",
+				"search",
+				"--commander-server",
+				"https://example.test",
+				"--token-file",
+				"cli.token",
+			],
+			&[],
+		)
+		.unwrap();
 	}
 }

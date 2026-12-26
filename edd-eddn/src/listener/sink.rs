@@ -32,10 +32,10 @@ impl Sink for Queue {
 	}
 
 	fn usage(&self) -> Option<Usage> {
-		Some(Queue::usage(self))
+		Some(Self::usage(self))
 	}
 
 	fn last_capture_before(&self, at: Timestamp) -> Result<Option<Timestamp>> {
-		Queue::last_capture_before(self, at)
+		Self::last_capture_before(self, at)
 	}
 }

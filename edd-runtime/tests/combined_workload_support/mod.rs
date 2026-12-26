@@ -150,11 +150,12 @@ impl Children {
 		self.children
 			.iter_mut()
 			.filter_map(|c| {
-				if c.child.try_wait().ok().flatten().is_none() {
-					Some(c.child.id())
-				} else {
-					None
-				}
+				c.child
+					.try_wait()
+					.ok()
+					.flatten()
+					.is_none()
+					.then(|| c.child.id())
 			})
 			.collect()
 	}
@@ -407,6 +408,6 @@ fn cpu_time_formats_are_numeric_and_bounded() {
 	assert_eq!(cpu_seconds("0:01.25").unwrap(), 1.25);
 	assert_eq!(cpu_seconds("01:02:03").unwrap(), 3723.0);
 	assert_eq!(cpu_seconds("2-01:02:03").unwrap(), 176_523.0);
-	assert!(cpu_seconds("NaN:00").is_err());
-	assert!(cpu_seconds("00").is_err());
+	cpu_seconds("NaN:00").unwrap_err();
+	cpu_seconds("00").unwrap_err();
 }

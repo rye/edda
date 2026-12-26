@@ -87,6 +87,10 @@ pub async fn router(pool: PgPool, scope: AuthScope, token: &str) -> Result<Route
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+	clippy::empty_structs_with_brackets,
+	reason = "serde reads a query string into a struct with fields, even with none"
+)]
 struct StatusQuery {}
 async fn read_status(
 	State(app): State<App>,

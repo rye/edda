@@ -23,6 +23,7 @@ mod eddn_capture;
 mod engineers;
 mod event_presentation;
 mod event_ws;
+mod expeditions;
 mod faction_reputation;
 mod failure;
 mod footfall;

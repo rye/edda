@@ -50,6 +50,11 @@ Names of values ignore case, spaces and punctuation, so `high_tech` and
 `High Tech` are the same. A name that does not exist is refused, and the answer
 lists those that do.
 
+`side` is what the player does. With `buy`, which it is if left out, stations count
+that sell the goods, and with `sell` those that want them. For how an assistant
+gets from a question to a search, see
+[Answer a player's question](MCP-BRIDGE.md#answer-a-players-question).
+
 | Search | Filters |
 | --- | --- |
 | `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `catalog` (see [gaps in the catalog](#gaps-in-the-catalog)), `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |

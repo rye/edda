@@ -36,6 +36,15 @@ impl Setup {
 		})
 	}
 
+	/// Whose bookmarks a page with this cookie shows. Nil without a session.
+	async fn account(&self, cookie: &str) -> Result<Value> {
+		let (_, answer) =
+			send(&self.fixture, cookie, None, Method::GET, PATH, &Value::Null).await?;
+		let nobody = json!("00000000-0000-0000-0000-000000000000");
+		Ok(answer.get("account").cloned().unwrap_or(nobody))
+	}
+
+	/// Sends it for whoever has the cookie, unless the body names an account.
 	async fn send(
 		&self,
 		cookie: &str,
@@ -44,6 +53,11 @@ impl Setup {
 		body: &Value,
 	) -> Result<(StatusCode, Value)> {
 		let origin = Some(ORIGIN);
+		let mut body = body.clone();
+		if body.is_object() && body.get("account").is_none() {
+			body["account"] = self.account(cookie).await?;
+		}
+		let body = &body;
 		send(&self.fixture, cookie, origin, method, path, body).await
 	}
 
@@ -122,12 +136,33 @@ async fn bookmarks_belong_to_one_account_alone() -> Result<()> {
 	);
 	let both = json!({"places": ["system-1", "system-2"]});
 	let (status, _) = setup.send(&admin, Method::POST, &removed(), &both).await?;
-	assert_eq!(status, StatusCode::NO_CONTENT);
+	assert_eq!(status, StatusCode::OK);
 	let own = json!({"bookmarks": [system(1)]});
 	setup.send(&admin, Method::POST, PATH, &own).await?;
 	let kept = setup.list(&user).await?;
 	assert_eq!(kept.len(), 2);
 	assert!(kept.iter().all(|one| one["title"] == "Test"), "{kept:?}");
+
+	// A page that still shows the user, after the administrator signed in beside it.
+	let shown = setup.account(&user).await?;
+	for (method, path, mut body) in [
+		(
+			Method::POST,
+			PATH.to_owned(),
+			json!({"bookmarks": [system(3)]}),
+		),
+		(Method::PATCH, PATH.to_owned(), change),
+		(Method::POST, removed(), both),
+	] {
+		body["account"] = shown.clone();
+		let (status, answer) = setup.send(&admin, method, &path, &body).await?;
+		assert_eq!(
+			(status, &answer["error"]),
+			(StatusCode::CONFLICT, &json!("other_account"))
+		);
+	}
+	assert_eq!(setup.list(&admin).await?.len(), 1);
+	assert_eq!(setup.list(&user).await?, kept);
 
 	// Neither another site nor somebody without a session can change them.
 	for (cookie, origin, status) in [
@@ -237,8 +272,60 @@ async fn a_library_can_be_changed_and_has_a_limit() -> Result<()> {
 	let (status, _) = setup
 		.send(&user, Method::POST, &removed(), &json!({"places": places}))
 		.await?;
-	assert_eq!(status, StatusCode::NO_CONTENT);
+	assert_eq!(status, StatusCode::OK);
 	assert_eq!(setup.list(&user).await?, Vec::<Value>::new());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database"]
+async fn nothing_that_was_written_gets_lost() -> Result<()> {
+	let setup = Setup::new().await?;
+	let user = signed_in(&setup.database, "user@example.com", false).await?;
+	let mut old = system(1);
+	old["added_at_unix"] = json!(1_700_000_000);
+	old["tags"] = json!(["Farm"]);
+	let new = json!({"bookmarks": [old, system(2)]});
+	setup.send(&user, Method::POST, PATH, &new).await?;
+
+	// Two devices wrote something else over the same title.
+	let mine = json!({"places": ["system-1"], "title": "Mine", "was": {"title": "Test"}});
+	let (status, _) = setup.send(&user, Method::PATCH, PATH, &mine).await?;
+	assert_eq!(status, StatusCode::OK);
+	let stale = json!({"places": ["system-1"], "title": "Stale", "was": {"title": "Test"}});
+	let (status, answer) = setup.send(&user, Method::PATCH, PATH, &stale).await?;
+	assert_eq!(
+		(status, &answer["error"]),
+		(StatusCode::CONFLICT, &json!("changed_elsewhere"))
+	);
+	assert_eq!(setup.list(&user).await?[1]["title"], "Mine");
+
+	// What PostgreSQL can't keep never reaches it, and takes no time.
+	let endless: Vec<_> = (0..20_000).map(|tag| tag.to_string()).collect();
+	let mut late = system(3);
+	late["added_at_unix"] = json!(i64::MAX);
+	for (method, body) in [
+		(
+			Method::PATCH,
+			json!({"places": ["system-1"], "remove_tags": ["\u{0}"]}),
+		),
+		(
+			Method::PATCH,
+			json!({"places": ["system-1"], "remove_tags": endless}),
+		),
+		(Method::POST, json!({"bookmarks": [late]})),
+	] {
+		let (status, _) = setup.send(&user, method, PATH, &body).await?;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+	}
+
+	// What was removed comes back in the answer, so that it can be added again as it was.
+	let before = setup.list(&user).await?;
+	let one = json!({"places": ["system-1", "system-9"]});
+	let (_, gone) = setup.send(&user, Method::POST, &removed(), &one).await?;
+	assert_eq!(gone["bookmarks"], json!([before[1]]));
+	setup.send(&user, Method::POST, PATH, &gone).await?;
+	assert_eq!(setup.list(&user).await?, before);
 	Ok(())
 }
 

@@ -2,10 +2,11 @@
 use crate::{
 	database::bookmarks::Bookmark,
 	failure::Failure,
+	permission::{Operation, Resource},
 	service::{Accounts, Session},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use uuid::Uuid;
 
 /// How many one account may keep, and change at once.
 pub const MOST_BOOKMARKS: usize = 1000;
@@ -16,6 +17,8 @@ const MAX_NOTE: usize = 500;
 const MAX_NAME: usize = 256;
 /// Light-years from Sol. The galaxy ends far before that.
 const MAX_COORDINATE: f64 = 200_000.0;
+/// The end of the year 9999. Later times are no dates in PostgreSQL's text form.
+const MAX_TIME: i64 = 253_402_300_799;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,7 +47,7 @@ impl Color {
 /// A place to keep, with what was known about it at that time.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NewBookmark {
+struct NewBookmark {
 	/// `system-<address>`, `body-<address>-<body ID>` or `station-<market ID>`.
 	place: String,
 	name: String,
@@ -62,11 +65,34 @@ pub struct NewBookmark {
 	added_at_unix: Option<i64>,
 }
 
+/// Places to add.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewBookmarks {
+	/// Whose they are to be. Another tab may have signed in as somebody else meanwhile.
+	account: Uuid,
+	bookmarks: Vec<NewBookmark>,
+}
+
+/// What a change found before it. The change is refused if another device has written something
+/// else there since, so that neither text is lost.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Before {
+	title: Option<String>,
+	note: Option<String>,
+	color: Option<String>,
+}
+
 /// One change to some bookmarks. What is left out stays as it is.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookmarkChange {
+	/// Whose they are, as for [`NewBookmarks`].
+	account: Uuid,
 	places: Vec<String>,
+	#[serde(default)]
+	was: Before,
 	title: Option<String>,
 	note: Option<String>,
 	color: Option<Color>,
@@ -80,6 +106,8 @@ pub struct BookmarkChange {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookmarkRemoval {
+	/// Whose they are, as for [`NewBookmarks`].
+	account: Uuid,
 	places: Vec<String>,
 }
 
@@ -106,9 +134,22 @@ fn places(places: &[String]) -> Result<(), Failure> {
 	is_fine.then_some(()).ok_or(Failure::Invalid)
 }
 
+/// Characters that show nothing: Unicode's `Default_Ignorable_Code_Point`, and the empty braille
+/// pattern.
+fn is_invisible(ch: char) -> bool {
+	ch.is_whitespace()
+		|| matches!(ch, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+			| '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+			| '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}'
+			| '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
 fn line(text: &str, most: usize) -> Result<String, Failure> {
 	let text = text.trim();
-	if text.is_empty() || text.chars().count() > most || text.contains(char::is_control) {
+	if text.chars().all(is_invisible)
+		|| text.chars().count() > most
+		|| text.contains(char::is_control)
+	{
 		return Err(Failure::Invalid);
 	}
 	Ok(text.to_owned())
@@ -125,21 +166,33 @@ fn note(text: &str) -> Result<String, Failure> {
 
 /// Each once, whatever its case. People type several with commas between them.
 fn tags(tags: &[String]) -> Result<Vec<String>, Failure> {
-	let mut seen = HashSet::new();
+	if tags.len() > MOST_TAGS {
+		return Err(Failure::Invalid);
+	}
 	let mut kept = Vec::new();
-	for tag in tags.iter().take(MOST_BOOKMARKS) {
+	for tag in tags {
 		let tag = line(tag, MAX_TAG)?;
 		if tag.contains(',') {
 			return Err(Failure::Invalid);
 		}
-		if seen.insert(tag.to_lowercase()) {
+		if !has(&kept, &tag) {
 			kept.push(tag);
 		}
 	}
-	if kept.len() > MOST_TAGS {
-		return Err(Failure::Invalid);
-	}
 	Ok(kept)
+}
+
+fn has(tags: &[String], tag: &str) -> bool {
+	let tag = tag.to_lowercase();
+	tags.iter().any(|own| own.to_lowercase() == tag)
+}
+
+/// Another tab may have signed in as somebody else since the page was loaded.
+fn is_own(session: &Session, named: Uuid) -> Result<(), Failure> {
+	session
+		.can(Operation::Change, Resource::Bookmarks(named))
+		.then_some(())
+		.ok_or(Failure::OtherAccount)
 }
 
 impl NewBookmark {
@@ -150,7 +203,9 @@ impl NewBookmark {
 		if !is_known
 			|| !is_place(&self.place, address)
 			|| !self.position.iter().flatten().all(is_near)
-			|| self.added_at_unix.is_some_and(|at| at < 0)
+			|| self
+				.added_at_unix
+				.is_some_and(|at| !(0..=MAX_TIME).contains(&at))
 		{
 			return Err(Failure::Invalid);
 		}
@@ -185,8 +240,10 @@ impl Accounts {
 	pub async fn add_bookmarks(
 		&self,
 		session: &Session,
-		new: Vec<NewBookmark>,
+		new: NewBookmarks,
 	) -> Result<Vec<Bookmark>, Failure> {
+		is_own(session, new.account)?;
+		let new = new.bookmarks;
 		if !(1..=MOST_BOOKMARKS).contains(&new.len()) {
 			return Err(Failure::Invalid);
 		}
@@ -201,15 +258,17 @@ impl Accounts {
 			.await
 	}
 
-	/// Returns those that were changed.
+	/// Returns those that were changed, without the ones that the user doesn't have.
 	///
 	/// # Errors
-	/// Returns an error and changes nothing if a value is invalid.
+	/// Returns an error and changes nothing if a value is invalid, or if another device has
+	/// written something else over what the change starts from.
 	pub async fn change_bookmarks(
 		&self,
 		session: &Session,
 		change: BookmarkChange,
 	) -> Result<Vec<Bookmark>, Failure> {
+		is_own(session, change.account)?;
 		places(&change.places)?;
 		let change = BookmarkEdit {
 			title: change
@@ -219,7 +278,8 @@ impl Accounts {
 			note: change.note.map(|text| note(&text)).transpose()?,
 			color: change.color.map(Color::name),
 			add_tags: tags(&change.add_tags)?,
-			remove_tags: change.remove_tags,
+			remove_tags: tags(&change.remove_tags)?,
+			was: change.was,
 			places: change.places,
 		};
 		self.database()
@@ -227,13 +287,16 @@ impl Accounts {
 			.await
 	}
 
+	/// Returns those that were removed, as they were.
+	///
 	/// # Errors
 	/// Returns an error if a place is invalid or the database is unavailable.
 	pub async fn remove_bookmarks(
 		&self,
 		session: &Session,
 		removal: BookmarkRemoval,
-	) -> Result<(), Failure> {
+	) -> Result<Vec<Bookmark>, Failure> {
+		is_own(session, removal.account)?;
 		places(&removal.places)?;
 		self.database()
 			.remove_bookmarks(session.account(), &removal.places)
@@ -244,11 +307,46 @@ impl Accounts {
 /// A [`BookmarkChange`] that was checked.
 pub(crate) struct BookmarkEdit {
 	pub(crate) places: Vec<String>,
-	pub(crate) title: Option<String>,
-	pub(crate) note: Option<String>,
-	pub(crate) color: Option<&'static str>,
-	pub(crate) add_tags: Vec<String>,
-	pub(crate) remove_tags: Vec<String>,
+	title: Option<String>,
+	note: Option<String>,
+	color: Option<&'static str>,
+	add_tags: Vec<String>,
+	remove_tags: Vec<String>,
+	was: Before,
+}
+
+impl BookmarkEdit {
+	/// Decides here what does not fit, because PostgreSQL would log the whole row with its error.
+	pub(crate) fn apply(&self, one: &mut Bookmark) -> Result<(), Failure> {
+		for (was, now, new) in [
+			(&self.was.title, &one.title, self.title.as_deref()),
+			(&self.was.note, &one.note, self.note.as_deref()),
+			(&self.was.color, &one.color, self.color),
+		] {
+			if was.as_ref().is_some_and(|was| was != now) && new.is_some_and(|new| new != now) {
+				return Err(Failure::ChangedElsewhere);
+			}
+		}
+		if let Some(title) = &self.title {
+			one.title.clone_from(title);
+		}
+		if let Some(note) = &self.note {
+			one.note.clone_from(note);
+		}
+		if let Some(color) = self.color {
+			color.clone_into(&mut one.color);
+		}
+		one.tags.retain(|tag| !has(&self.remove_tags, tag));
+		for tag in &self.add_tags {
+			if !has(&one.tags, tag) {
+				one.tags.push(tag.clone());
+			}
+		}
+		if one.tags.len() > MOST_TAGS {
+			return Err(Failure::Invalid);
+		}
+		Ok(())
+	}
 }
 
 #[cfg(test)]
@@ -288,6 +386,8 @@ mod tests {
 			json!({"position": [0, 0]}),
 			json!({"color": "pink"}),
 			json!({"account_id": "1"}),
+			json!({"added_at_unix": -1}),
+			json!({"added_at_unix": i64::MAX}),
 		] {
 			assert_eq!(checked(&wrong).err(), Some(Failure::Invalid), "{wrong}");
 		}
@@ -308,6 +408,8 @@ mod tests {
 			json!({"title": " "}),
 			json!({"title": long(101)}),
 			json!({"title": "two\nlines"}),
+			json!({"title": "\u{200b}\u{2060} \u{feff}"}),
+			json!({"tags": ["\u{200d}"]}),
 			json!({"note": long(501)}),
 			json!({"note": "\u{7}"}),
 			json!({"tags": [""]}),
@@ -317,5 +419,48 @@ mod tests {
 		] {
 			assert_eq!(checked(&wrong).err(), Some(Failure::Invalid), "{wrong}");
 		}
+	}
+
+	fn edit(change: &Value) -> BookmarkEdit {
+		let strings = |name: &str| serde_json::from_value(change[name].clone()).unwrap_or_default();
+		BookmarkEdit {
+			places: Vec::new(),
+			title: change["title"].as_str().map(str::to_owned),
+			note: change["note"].as_str().map(str::to_owned),
+			color: None,
+			add_tags: strings("add_tags"),
+			remove_tags: strings("remove_tags"),
+			was: serde_json::from_value(change["was"].clone()).unwrap_or_default(),
+		}
+	}
+
+	#[test]
+	fn a_change_keeps_what_another_device_wrote() {
+		let applied = |change: Value| {
+			let mut one = Bookmark::default();
+			one.title = "Farm".to_owned();
+			one.note = "Theirs".to_owned();
+			one.tags = ["Été", "Raw"].map(str::to_owned).to_vec();
+			edit(&change).apply(&mut one).map(|()| one)
+		};
+		// It started from another note, and would write a third.
+		let stale = json!({"note": "Mine", "was": {"note": "Before"}});
+		assert_eq!(applied(stale).err(), Some(Failure::ChangedElsewhere));
+		for fine in [
+			json!({"note": "Mine", "was": {"note": "Theirs"}}),
+			// The same change, sent again because its answer was lost.
+			json!({"note": "Theirs", "was": {"note": "Before"}}),
+			json!({"title": "Crater", "was": {"title": "Farm"}}),
+		] {
+			applied(fine).unwrap();
+		}
+		// Tags are the same in either case, with accents too.
+		let one = applied(json!({"add_tags": ["RAW", "Near"], "remove_tags": ["éTÉ"]})).unwrap();
+		assert_eq!(one.tags, ["Raw", "Near"]);
+		let many: Vec<_> = (0..11).map(|tag| tag.to_string()).collect();
+		assert_eq!(
+			applied(json!({"add_tags": many})).err(),
+			Some(Failure::Invalid)
+		);
 	}
 }

@@ -1,5 +1,5 @@
 // Made-up bookmarks, near the made-up systems.
-import { bodyPlace, edited, stationPlace, systemPlace, type Bookmark, type Change, type Place } from "../src/next/bookmarks/api";
+import { bodyPlace, edited, isStale, stationPlace, systemPlace, type Bookmark, type Change, type Place } from "../src/next/bookmarks/api";
 
 const days = (some: number) => Math.floor(Date.now() / 1000 - some * 86_400);
 const home = { address: "7207301546731", name: "Velloran Reach", position: [412.5, -38.25, 1907.75] };
@@ -21,15 +21,22 @@ export const manyBookmarks = (most: number): Bookmark[] => Array.from({ length: 
 		{ color: (["blue", "green", "yellow", "orange", "red", "purple"] as const)[index % 6] }, index);
 });
 
-/** A server that keeps them for as long as it runs. */
-export function bookmarkServer(first: readonly Bookmark[] = someBookmarks, most = 1000) {
+/** A server that keeps them for as long as it runs, for the account that is signed in. */
+export function bookmarkServer(first: readonly Bookmark[] = someBookmarks, most = 1000, account = "1") {
 	let bookmarks = [...first];
 	return (path: string, method = "GET", body: Record<string, unknown> = {}): { status: number; body: unknown } | undefined => {
 		if (!path.startsWith("/v1/dashboard/bookmarks")) return undefined;
-		if (method === "GET") return { status: 200, body: { kept: "account", most, bookmarks } };
-		const next = edited(bookmarks, path.endsWith("/remove") ? { remove: body.places as string[] } : method === "PATCH" ? { change: body as unknown as Change } : { add: body.bookmarks as Bookmark[] });
-		if (next.length > most) return { status: 409, body: { error: "too_many_bookmarks" } };
+		if (method === "GET") return { status: 200, body: { kept: "account", account, most, bookmarks } };
+		const { account: named, ...change } = body, refused = (error: string) => ({ status: 409, body: { error } });
+		if (named !== account) return refused("other_account");
+		const isRemoval = path.endsWith("/remove"), added = body.bookmarks as Bookmark[] | undefined;
+		const places = added?.map(({ place }) => place) ?? body.places as string[];
+		const about = (list: Bookmark[]) => list.filter(({ place }) => places.includes(place));
+		if (method === "PATCH" && about(bookmarks).some(bookmark => isStale(bookmark, change as unknown as Change))) return refused("changed_elsewhere");
+		const next = edited(bookmarks, isRemoval ? { remove: places } : added ? { add: added } : { change: change as unknown as Change });
+		if (next.length > most) return refused("too_many_bookmarks");
+		const answer = about(isRemoval ? bookmarks : next);
 		bookmarks = next;
-		return { status: 200, body: { bookmarks } };
+		return { status: 200, body: { bookmarks: answer } };
 	};
 }

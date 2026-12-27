@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useState, type ComponentProps, type ComponentType, type FormEvent, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useState, type ComponentProps, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type AccountEvent, type Link, type Person, type PersonChange } from "./account-api";
 import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
 import { Collectors } from "./collectors";
@@ -74,7 +74,9 @@ export function AccountAccess({ Guest, children }: { Guest?: GuestPage; children
 	if (refused) {
 		return <>{note}<p role="alert">The Eddington API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p></>;
 	}
-	return <>{note}<MoveNotice user={user.data} refetch={refetch} />{children({ revision, onRefused, canMaintain: user.data.can.maintain })}</>;
+	// Another tab may sign in as somebody else, for whom nothing here may stay.
+	const { account: { id }, can } = user.data;
+	return <Fragment key={id}>{note}<MoveNotice user={user.data} refetch={refetch} />{children({ account: id, revision: `${id} ${revision}`, onRefused, canMaintain: can.maintain })}</Fragment>;
 }
 
 const Incomplete = () => <p role="alert">This link is incomplete. Open it exactly as you received it.</p>;

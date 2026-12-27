@@ -7,7 +7,7 @@ import { act } from "react";
 import { bookmarkServer, manyBookmarks, someBookmarks } from "../preview/bookmarks";
 import { answerPlace } from "../preview/places";
 import { answerSearch } from "../preview/search";
-import { bodyPlace, browserKey, edited, pageOf, readTags, stationPlace, systemPlace, type Bookmark } from "../src/next/bookmarks/api";
+import { answered, bodyPlace, browserKey, edited, isBlank, isStale, pageOf, plain, readTags, stationPlace, systemPlace, type Bookmark } from "../src/next/bookmarks/api";
 import { bookmarkMarks, drawBookmarks, nameBookmarks } from "../src/next/bookmarks/map";
 import { projection } from "../src/next/explorer/camera";
 import { patience } from "../src/next/private-reads";
@@ -22,17 +22,20 @@ interface Page {
 	click: (selector: string, text?: string) => Promise<void>; type: (selector: string, value: string) => Promise<void>;
 	waitFor: (condition: () => unknown) => Promise<void>;
 }
+const reads = (asked: Asked[]) => asked.filter(({ path, method }) => path === "/v1/dashboard/bookmarks" && method === "GET");
 const changes = (asked: Asked[]) => asked.filter(({ path, method }) => path.includes("/bookmarks") && method !== "GET");
 
-async function open(path: string, scenario: (page: Page) => Promise<void>, answer: (asked: Asked) => Answer | Promise<Answer> = bookmarksOf()) {
+async function open(path: string, scenario: (page: Page) => Promise<void>, answer: (asked: Asked) => Answer | Promise<Answer> = bookmarksOf(),
+	/** The account that is signed in, if there are accounts. */ whoIs?: () => string) {
 	const window = new Window({ url: `http://fixture.test${path}` });
 	window.HTMLCanvasElement.prototype.getContext = () => null;
 	const asked: Asked[] = [];
 	const globals = {
-		window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},
+		window, document: window.document, localStorage: window.localStorage, location: window.location, IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},
 		fetch: async (target: string, init: RequestInit = {}) => {
 			const url = new URL(target, "http://fixture.test");
-			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
+			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: !whoIs, accounts: Boolean(whoIs) });
+			if (url.pathname === "/v1/account" && whoIs) return Response.json({ account: { id: whoIs(), email: "one@example.com", name: `Tester ${whoIs()}`, is_admin: false }, can: {}, session: whoIs(), recently_verified: true, sends_mail: false, passkeys: [], sessions: [] });
 			const one = { path: url.pathname, method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : {}, init };
 			asked.push(one);
 			// The directory refuses this before it looks for anything, so there is one.
@@ -109,6 +112,198 @@ test("the page's own edits do what the API does", () => {
 	expect(changed).toEqual({ ...field, note: "New", tags: ["Farm", "Near"] });
 	expect(other).toBe(home);
 	expect(edited([field, home], { remove: [home.place] })).toEqual([field]);
+	// Text that nobody could see is no title or tag.
+	expect([isBlank(" \u200b\u2060\ufeff"), isBlank("\u200bA"), plain("\tTwo\twords \n"), readTags("\u200d, a\tb")]).toEqual([true, false, "Two words", ["a b"]] as never);
+});
+
+test("the list takes over what the API answers", () => {
+	const [field, home] = someBookmarks.slice(-2) as [Bookmark, Bookmark], theirs = { ...home, note: "Theirs" };
+	expect(answered([field], { add: [home] }, [theirs])).toEqual([field, theirs]);
+	expect(answered([field, home], { change: { places: [field.place, home.place], color: "red" } }, [theirs])).toEqual([theirs]);
+	expect(answered([field, home], { remove: [field.place] }, [])).toEqual([home]);
+	const change = { places: [home.place], note: "Mine" };
+	expect([change, { ...change, was: { note: "Before" } }, { ...change, was: { note: "Theirs" } }, { ...change, note: "Theirs", was: { note: "Before" } }].map(one => isStale(theirs, one))).toEqual([false, true, false, false]);
+});
+
+const path = "/v1/dashboard/bookmarks";
+/** A server that other devices use too. `elsewhere` is what one of them does. */
+function shared(first?: readonly Bookmark[]) {
+	const server = bookmarkServer(first), failing = { method: "", status: 503 };
+	const answer = ({ path, method, body }: Asked): Answer => path.startsWith("/v1/dashboard/bookmarks") && method === failing.method ? { status: failing.status, body: {} }
+		: JSON.stringify(body).length > 1 << 20 ? { status: 413, body: {} } : server(path, method, body);
+	return { answer, failing, elsewhere: (method: string, body: object, end = "") => server(path + end, method, { account: "1", ...body }), list: () => (server(path)!.body as { bookmarks: Bookmark[] }).bookmarks };
+}
+const form = "form[aria-label^=Edit]";
+const editField = async (page: Page) => {
+	await page.waitFor(() => titles(page).length === 5);
+	await page.click("article button", "Edit Selenium field");
+	await page.waitFor(() => page.all(form).length === 1);
+};
+const field = "body-7207301546801-7";
+
+test("whoever signs in with another tab never sees or gets the bookmarks of the one before", async () => {
+	const first = shared(), second = bookmarkServer([], 1000, "2");
+	let who = "1";
+	const answer = (asked: Asked): Answer => who === "1" ? first.answer(asked) : second(asked.path, asked.method, asked.body);
+	await open("/bookmarks", async page => {
+		await page.waitFor(() => titles(page).length === 5);
+		await page.click("article [aria-pressed]", "Bookmark Velloran Reach");
+		await page.waitFor(() => first.list().length === 4);
+		who = "2";
+		await page.click("body > [role=status] button", "Undo");
+		await page.waitFor(() => page.find("main").textContent!.includes("No bookmarks yet"));
+		expect(changes(page.asked).at(-1)!.body).toMatchObject({ account: "1", bookmarks: [{ title: "Home" }] });
+		expect(second(path)!.body).toMatchObject({ bookmarks: [] });
+		expect(page.document.body.textContent).not.toContain("Home”");
+	}, answer, () => who);
+	// The session changes between the read of the account and that of the list.
+	who = "1";
+	let asks = 0;
+	await open("/bookmarks", async page => {
+		await page.waitFor(() => page.find("main").textContent!.includes("No bookmarks yet"));
+		expect(asks).toBe(2);
+	}, asked => { if (asked.path === path) { who = "2"; asks++; } return answer(asked); }, () => who);
+});
+
+test("an edit sends only what somebody changed, and keeps what another device did", async () => {
+	const { answer, elsewhere, list } = shared();
+	await open("/bookmarks", async page => {
+		await editField(page);
+		elsewhere("PATCH", { places: [field], note: "From the phone", add_tags: ["Phone"] });
+		await page.click(`${form} input[value=red]`);
+		await page.type(`${form} [aria-describedby]:not(textarea)`, "Farm, Near");
+		await page.click(`${form} button`, "Save");
+		await page.waitFor(() => page.all(form).length === 0);
+		expect(changes(page.asked)[0]!.body).toEqual({ account: "1", places: [field], color: "red", was: { color: "yellow" }, add_tags: ["Near"], remove_tags: ["Raw materials"] });
+		expect(list().find(({ place }) => place === field)).toMatchObject({ note: "From the phone", color: "red", tags: ["Farm", "Phone", "Near"] });
+		expect(page.find("article[aria-label='Selenium field']").textContent).toContain("From the phone");
+		// Nothing was typed, so there is nothing to send.
+		await page.click("article button", "Edit Selenium field");
+		await page.waitFor(() => page.all(form).length === 1);
+		await page.click(`${form} button`, "Save");
+		await page.waitFor(() => page.all(form).length === 0);
+		expect(changes(page.asked)).toHaveLength(1);
+	}, answer);
+});
+
+test("two notes for one bookmark are both shown, and its owner chooses", async () => {
+	for (const [button, note] of [["Keep mine", "Mine"], ["Use that", "Theirs"]] as const) {
+		const { answer, elsewhere, list } = shared();
+		await open("/bookmarks", async page => {
+			await editField(page);
+			await page.type(`${form} textarea`, "Mine");
+			await page.type(`${form} input`, "Crater");
+			elsewhere("PATCH", { places: [field], note: "Theirs" });
+			await page.click(`${form} button`, "Save");
+			await page.waitFor(() => page.all(`${form} [role=alert]`).length === 1);
+			expect(page.find(`${form} [role=alert]`).textContent).toContain("“Theirs”");
+			expect((page.find(`${form} textarea`) as HTMLTextAreaElement).value).toBe("Mine");
+			// It asks first.
+			await page.click(`${form} button`, "Save");
+			expect(changes(page.asked)).toHaveLength(1);
+			await page.click(`${form} button`, button);
+			await page.click(`${form} button`, "Save");
+			await page.waitFor(() => page.all(form).length === 0);
+			expect(list().find(({ place }) => place === field)).toMatchObject({ title: "Crater", note });
+		}, answer);
+	}
+});
+
+test("a bookmark that another device removed keeps its form, and can be put back", async () => {
+	const { answer, elsewhere, list } = shared();
+	await open("/bookmarks", async page => {
+		await editField(page);
+		await page.type(`${form} textarea`, "Long text");
+		elsewhere("POST", { places: [field] }, "/remove");
+		await page.click(`${form} button`, "Save");
+		await page.waitFor(() => page.find(form).textContent!.includes("was removed elsewhere"));
+		expect((page.find(`${form} textarea`) as HTMLTextAreaElement).value).toBe("Long text");
+		await page.click(`${form} button`, "Save");
+		await page.waitFor(() => page.all(form).length === 0);
+		expect(list().find(({ place }) => place === field)).toMatchObject({ note: "Long text", tags: ["Raw materials", "Farm"], added_at_unix: someBookmarks[3]!.added_at_unix });
+	}, answer);
+});
+
+test("an edit that fails is not shown as saved, and nothing typed is lost", async () => {
+	const { answer, failing } = shared();
+	await open("/bookmarks", async page => {
+		await editField(page);
+		Object.assign(failing, { method: "PATCH", status: 500 });
+		await page.type(`${form} input`, "Crater");
+		await page.click(`${form} button`, "Save");
+		await page.waitFor(() => said(page)?.startsWith("That was not saved."));
+		expect((page.find(`${form} input`) as HTMLInputElement).value).toBe("Crater");
+		await page.click(`${form} button`, "Cancel");
+		await page.waitFor(() => titles(page).length === 5);
+		expect(titles(page)).toContain("Selenium field");
+		await page.click("article input[type=checkbox]");
+		await page.type('form[aria-label="Selected bookmarks"] input', "Later");
+		await page.click("button", "Add tag");
+		await page.waitFor(() => changes(page.asked).length === 2);
+		await page.waitFor(() => reads(page.asked).length === 3);
+		expect((page.find('form[aria-label="Selected bookmarks"] input') as HTMLInputElement).value).toBe("Later");
+		expect(page.all("article li").map(({ textContent }) => textContent)).not.toContain("Later");
+	}, answer);
+});
+
+test("a removal that can't be undone at once can be tried again, with what the server had", async () => {
+	const { answer, failing, elsewhere, list } = shared();
+	await open("/bookmarks", async page => {
+		await page.waitFor(() => titles(page).length === 5);
+		elsewhere("PATCH", { places: ["system-7207301546731"], note: "From the phone" });
+		await page.click("article [aria-pressed]", "Bookmark Velloran Reach");
+		await page.waitFor(() => list().length === 4);
+		Object.assign(failing, { method: "POST", status: 500 });
+		await page.click("body > [role=status] button", "Undo");
+		await page.waitFor(() => said(page)?.startsWith("“Home” is not back yet."));
+		// Another message goes before it for a while, but it does not get lost.
+		await page.click("article button", "Edit Selenium field");
+		await page.click("body > [role=status] button", "Try again");
+		await page.waitFor(() => said(page)?.startsWith("“Home” is not back yet.") && changes(page.asked).length === 3);
+		failing.method = "";
+		await page.click("body > [role=status] button", "Try again");
+		await page.waitFor(() => said(page) === "“Home” is back.");
+		expect(list().at(-1)).toEqual({ ...someBookmarks.at(-1)!, note: "From the phone" });
+		await page.click("body > [role=status] button", "Close");
+		expect(said(page)).toBeUndefined();
+	}, answer);
+});
+
+test("a full library comes back in parts that the API takes", async () => {
+	const full = manyBookmarks(1000).map(bookmark => ({ ...bookmark, note: "\u{1f680}".repeat(500) }));
+	const { answer, list } = shared(full);
+	await open("/bookmarks", async page => {
+		await page.waitFor(() => titles(page).length === 100);
+		await page.click("article input[type=checkbox]");
+		await page.click("button", "Select all 1000");
+		await page.click('form[aria-label="Selected bookmarks"] button', "Remove");
+		await page.waitFor(() => list().length === 0);
+		await page.click("body > [role=status] button", "Undo");
+		await page.waitFor(() => said(page) === "1000 bookmarks are back.");
+		const sent = changes(page.asked).slice(1);
+		expect(sent.length).toBeGreaterThan(1);
+		for (const { init } of sent) expect(new TextEncoder().encode(String(init.body)).length).toBeLessThan(1 << 20);
+		expect(list()).toHaveLength(1000);
+	}, answer);
+}, 20_000);
+
+test("the keyboard stays in the list when a card goes", async () => {
+	await open("/bookmarks", async page => {
+		await page.waitFor(() => titles(page).length === 5);
+		const press = async (name: string) => {
+			await act(async () => page.find("article [aria-pressed]", name).focus());
+			await page.click("article [aria-pressed]", name);
+			return page.document.activeElement?.getAttribute("aria-label");
+		};
+		expect(await press("Bookmark Oshann Drift 2 a")).toBe("Bookmark Velloran Reach");
+		// There is none after the last.
+		expect(await press("Bookmark Velloran Reach")).toBe("Bookmark Kestrel Yard");
+		await page.click("article input[type=checkbox]");
+		await page.click("button", "Select all 3");
+		await act(async () => page.find('form[aria-label="Selected bookmarks"] button', "Remove").focus());
+		await page.click('form[aria-label="Selected bookmarks"] button', "Remove");
+		await page.waitFor(() => page.document.activeElement?.textContent === "Open the galaxy map");
+	});
 });
 
 test("one press keeps a system, a body or a station, and the next takes it out", async () => {
@@ -242,7 +437,7 @@ test("several get a tag or go at once", async () => {
 		await page.type('form[aria-label="Selected bookmarks"] input', "Later, near");
 		await page.click("button", "Add tag");
 		await page.waitFor(() => changes(page.asked).length === 1);
-		expect(changes(page.asked)[0]!.body).toEqual({ places: ["station-3700000004", "body-7207301546801-7"], add_tags: ["Later", "near"] });
+		expect(changes(page.asked)[0]!.body).toEqual({ account: "1", places: ["station-3700000004", "body-7207301546801-7"], add_tags: ["Later", "near"] });
 		await page.click('form[aria-label="Selected bookmarks"] button', "Remove");
 		await page.waitFor(() => changes(page.asked).length === 2);
 		expect(said(page)).toBe("Removed 2 bookmarks.");
@@ -265,8 +460,10 @@ test("what the server refuses is taken back and explained", async () => {
 		await page.waitFor(() => page.all("h1 [aria-pressed]").length === 1);
 		await page.click("h1 [aria-pressed]");
 		await page.waitFor(() => changes(page.asked).length === 3);
-		await page.waitFor(() => page.asked.filter(({ path, method }) => path.endsWith("/bookmarks") && method === "GET").length === 2);
+		await page.waitFor(() => refused === 3);
 		expect(page.find("h1 [aria-pressed]").getAttribute("aria-pressed")).toBe("true");
+		// The answer has what changed, so the list needs no other read.
+		expect(reads(page.asked)).toHaveLength(1);
 	}, asked => asked.method === "POST" && asked.path.endsWith("/bookmarks") && refused++ < 2 ? { status: 429, body: {} } : usual(asked));
 });
 

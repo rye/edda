@@ -10,7 +10,7 @@ import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, finishedExpedition, noExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
-import { manyBookmarks, someBookmarks } from "./bookmarks";
+import { bookmarkServer, manyBookmarks, someBookmarks } from "./bookmarks";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -140,7 +140,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
-	const body = request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
+	const body = request.method === "POST" || request.method === "PATCH" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
 	if (pathname === expeditionsPath) return reply(noExpeditions);
 	if (pathname.startsWith("/v1/galaxy/system/") && state === "down") return reply({ error: "unavailable" }, 503);
 	const known = orbits.get(pathname.slice("/v1/galaxy/system/".length));
@@ -155,8 +155,11 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
 	}
 	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(() => null) });
-	if (pathname === "/v1/dashboard/bookmarks") return reply(persona === "open" ? { kept: "browser", most: 1000 }
-		: { kept: "account", most: 1000, bookmarks: state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks });
+	if (pathname.startsWith("/v1/dashboard/bookmarks")) {
+		const kept = persona === "open" ? { status: 200, body: { kept: "browser", most: 1000 } }
+			: bookmarkServer(state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks, 1000, "p1")(pathname, request.method, body)!;
+		return reply(kept.body, kept.status);
+	}
 	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {

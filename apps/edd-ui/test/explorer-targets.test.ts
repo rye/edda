@@ -146,3 +146,26 @@ test("collocated commander and selection keep separate labels at the phone edge"
 		expect(a.x + 7 * a.text.length < b.x || b.x + 7 * b.text.length < a.x).toBe(true);
 	}
 });
+
+test("in 3D the names of the selected system and of the commander in it do not cover each other", () => {
+	const viewport = { width: 800, height: 600 };
+	const camera = homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, "3d");
+	const drawn = (elsewhere: number) => {
+		const labels: { text: string; x: number; y: number }[] = [];
+		const ctx = new Proxy({
+			fillText: (text: string, x: number, y: number) => labels.push({ text, x: Math.round(x), y: Math.round(y) }),
+			measureText: (text: string) => ({ width: 7 * text.length }),
+		} as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+		drawOverlay(ctx, {
+			camera, viewport, dpr: 1, selected: { position: camera.target, label: "Selected" },
+			landmarks: [{ position: { ...camera.target, x: camera.target.x + elsewhere }, name: "Commander", priority: true }],
+			colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+		});
+		expect(labels.map(({ text }) => text).toSorted()).toEqual(["Commander", "Selected"]);
+		return labels;
+	};
+	const [a, b] = drawn(0);
+	expect(Math.abs(a.y - b.y) >= 18 || a.x + 7 * a.text.length < b.x || b.x + 7 * b.text.length < a.x).toBe(true);
+	// Anywhere else the names stay where they were.
+	expect(drawn(60).find(({ text }) => text === "Selected")).toEqual({ text: "Selected", x: 413, y: 290 });
+});

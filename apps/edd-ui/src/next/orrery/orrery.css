@@ -305,7 +305,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr[data-view=map] .orr-side { bottom: .5rem; }
 	.orr-bar { padding-inline: .7rem; }
 	.orr-scale { order: -1; flex-basis: 100%; }
-	.orr[data-buttons] .orr-scale { min-height: 3.75rem; }
+	.orr[data-buttons] .orr-scale { height: 5rem; overflow: auto; align-content: start; }
 	.orr-scale .orr-cell { display: none; }
 	.orr-measure { left: .8rem; }
 	.orr:has(.orr-facts) .orr-measure { bottom: auto; top: calc(var(--orr-high, 7rem) + .5rem); }

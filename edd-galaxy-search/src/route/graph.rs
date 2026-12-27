@@ -4,7 +4,15 @@
 //! second one reaches from those, and so on. A system that was reached in the best
 //! state it can have leaves the grid, so no later jump looks at it again.
 use super::RouteRules;
-use std::{collections::HashSet, ops::Range, time::Instant};
+use std::{
+	collections::HashSet,
+	ops::Range,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::Instant,
+};
 
 /// A system as it was read.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +90,19 @@ pub(super) const ENDLESS: u8 = u8::MAX;
 /// Not reached yet.
 const NEVER: u8 = u8::MAX;
 
+/// When a search has to end, because the time is up or nobody waits for it any more.
+#[derive(Clone)]
+pub(super) struct Deadline {
+	pub end: Instant,
+	pub is_given_up: Arc<AtomicBool>,
+}
+
+impl Deadline {
+	pub(super) fn is_over(&self) -> bool {
+		self.is_given_up.load(Ordering::Relaxed) || Instant::now() >= self.end
+	}
+}
+
 /// Systems that jumps can connect.
 pub(super) struct Graph {
 	/// The named stops first, then every other system that a route may pass.
@@ -105,7 +126,7 @@ pub(super) struct Task {
 	/// The range of the first jump without a boost.
 	pub first_range: f64,
 	pub most_jumps: u16,
-	pub end: Instant,
+	pub deadline: Deadline,
 }
 
 /// One system that a jump reached.
@@ -177,32 +198,44 @@ impl Graph {
 		}
 	}
 
-	/// The shortest and the longest jump that leaves a system.
-	fn reach(&self, star: usize, range: f64, is_start: bool) -> (f64, f64) {
+	/// The longest jump that leaves a system, and the distance that a jump from there
+	/// has to exceed, if there is one.
+	fn reach(&self, star: usize, range: f64, is_start: bool) -> (Option<f64>, f64) {
 		let star = &self.stars[star];
 		// An avoided star is worth a stop only for its boost.
-		let least = if star.is_avoided(&self.rules) && !is_start {
-			range
-		} else {
-			0.0
-		};
+		let least = (star.is_avoided(&self.rules) && !is_start).then_some(range);
 		(least, range * star.boost(&self.rules))
+	}
+
+	/// The fewest jumps since a fuel star with which a system is reached already before
+	/// a search begins. A later visit is worth something only with fewer.
+	fn best_at_start(&self, task: &Task) -> u8 {
+		if task.first_range < self.rules.jump_range_ly {
+			// Coming back pays, because the next jump from there goes farther.
+			NEVER
+		} else {
+			task.used
+		}
 	}
 
 	pub(super) fn search(&self, task: &Task) -> Reached {
 		let mut open = self.grid.open.clone();
 		let mut best = vec![NEVER; self.stars.len()];
-		best[task.from] = 0;
+		best[task.from] = self.best_at_start(task);
 		let mut reached = Reached {
 			layers: vec![vec![Visit {
 				star: index(task.from),
 				used: task.used,
 				from: 0,
 			}]],
-			jumps: vec![None; task.wanted.len()],
+			jumps: task
+				.wanted
+				.clone()
+				.map(|stop| (stop == task.from).then_some(0))
+				.collect(),
 			is_late: false,
 		};
-		let mut missing = task.wanted.len() - usize::from(task.wanted.contains(&task.from));
+		let mut missing = reached.jumps.iter().filter(|jumps| jumps.is_none()).count();
 		for jumps in 1..=task.most_jumps {
 			let mut next: Vec<Visit> = Vec::new();
 			let is_start = jumps == 1;
@@ -213,7 +246,7 @@ impl Graph {
 			};
 			let frontier = &reached.layers[reached.layers.len() - 1];
 			for (place, visit) in frontier.iter().enumerate() {
-				if place % 64 == 0 && Instant::now() >= task.end {
+				if place % 64 == 0 && task.deadline.is_over() {
 					reached.is_late = true;
 					return reached;
 				}
@@ -231,14 +264,19 @@ impl Graph {
 						let square = square(at, self.stars[other].at);
 						let used = self.stars[other].used_after(visit.used, task.tank);
 						let is_wanted = task.wanted.contains(&other);
+						// Two systems can have the same position. A jump between them is
+						// like any other short one.
 						let is_near = square <= most * most
-							&& square > least * least
+							&& other != star && least.is_none_or(|least| square > least * least)
 							// With an empty tank only the end of a leg is worth reaching.
 							&& (used < task.tank || (is_wanted && !task.goes_on));
 						if is_near && used < best[other] {
-							if is_wanted && best[other] == NEVER {
-								reached.jumps[other - task.wanted.start] = Some(jumps);
-								missing -= 1;
+							if is_wanted {
+								let first = &mut reached.jumps[other - task.wanted.start];
+								if first.is_none() {
+									*first = Some(jumps);
+									missing -= 1;
+								}
 							}
 							best[other] = used;
 							next.push(Visit {
@@ -337,7 +375,7 @@ impl Graph {
 			let nexts = &onward[onward.len() - 1];
 			let mut found = Vec::new();
 			for (place, &visit) in layer.iter().enumerate() {
-				if place % 64 == 0 && Instant::now() >= task.end {
+				if place % 64 == 0 && task.deadline.is_over() {
 					return None;
 				}
 				let star = &self.stars[visit.star as usize];
@@ -347,19 +385,20 @@ impl Graph {
 				{
 					continue;
 				}
-				let (shortest, longest) = self.reach(visit.star as usize, range, jumps == 0);
+				let (exceeded, longest) = self.reach(visit.star as usize, range, jumps == 0);
 				let mut best: Option<(f64, usize)> = None;
 				for (place, next) in nexts.iter().enumerate() {
 					let square = square(star.at, self.stars[next.visit.star as usize].at);
 					if square > longest * longest
-						|| square <= shortest * shortest
+						|| visit.star == next.visit.star
+						|| exceeded.is_some_and(|range| square <= range * range)
 						|| self.stars[next.visit.star as usize].used_after(visit.used, task.tank)
 							> next.visit.used
 					{
 						continue;
 					}
 					let left = square.sqrt() + next.left;
-					if best.is_none_or(|(least, _)| left < least) {
+					if best.is_none_or(|(shortest, _)| left < shortest) {
 						best = Some((left, place));
 					}
 				}

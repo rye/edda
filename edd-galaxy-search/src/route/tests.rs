@@ -23,6 +23,20 @@ fn star(address: i64, at: [f64; 3], class: i16) -> Star {
 	}
 }
 
+fn deadline(seconds: u64) -> Deadline {
+	Deadline {
+		end: Instant::now() + Duration::from_secs(seconds),
+		is_given_up: Arc::default(),
+	}
+}
+
+/// What the tests ask of a route besides the rules.
+#[derive(Clone, Copy, Debug, Default)]
+struct Trip {
+	used: u8,
+	goes_on: bool,
+}
+
 /// A start, an end, and systems of several classes around the line between them.
 fn region(dice: &mut Dice, count: i64) -> Vec<Star> {
 	let classes = [5, 7, 9, 0, 60, 41, 8, 0];
@@ -45,11 +59,12 @@ fn region(dice: &mut Dice, count: i64) -> Vec<Star> {
 }
 
 /// The fewest jumps and the shortest way with so many, by trying every jump from
-/// every state.
-fn try_all(stars: &[Star], rules: &RouteRules, goes_on: bool) -> Option<(usize, f64)> {
+/// every state. It may come back to where it was, also to the start.
+fn try_all(stars: &[Star], rules: &RouteRules, trip: Trip) -> Option<(usize, f64)> {
 	let tank = rules.tank();
-	let mut states: HashMap<(usize, u8), f64> = HashMap::from([((0, 0), 0.0)]);
-	for jumps in 1..200 {
+	let mut states: HashMap<(usize, u8), f64> = HashMap::from([((0, trip.used), 0.0)]);
+	// A shortest way is in no state twice.
+	for jumps in 1..=stars.len() * usize::from(rules.scoopable_every.unwrap_or(1)) + 1 {
 		let range = rules
 			.first_jump_range_ly
 			.filter(|_| jumps == 1)
@@ -57,7 +72,8 @@ fn try_all(stars: &[Star], rules: &RouteRules, goes_on: bool) -> Option<(usize, 
 		let mut next: HashMap<(usize, u8), f64> = HashMap::new();
 		for (&(from, used), &length) in &states {
 			let is_remnant = (40..=60).contains(&stars[from].class);
-			let is_avoided = rules.avoid_remnants && is_remnant && from > 1;
+			// The start is a stop like any other for who comes back to it.
+			let is_avoided = rules.avoid_remnants && is_remnant && jumps > 1;
 			let reach = range * stars[from].boost(rules);
 			for (to, star) in stars.iter().enumerate() {
 				let distance = stars[from].distance(star);
@@ -67,7 +83,11 @@ fn try_all(stars: &[Star], rules: &RouteRules, goes_on: bool) -> Option<(usize, 
 					used + 1
 				};
 				let is_far = distance > reach || (is_avoided && distance <= range);
-				if is_far || to == from || used > tank || (used == tank && (to != 1 || goes_on)) {
+				if is_far
+					|| to == from
+					|| used > tank
+					|| (used == tank && (to != 1 || trip.goes_on))
+				{
 					continue;
 				}
 				let least = next.entry((to, used)).or_insert(f64::INFINITY);
@@ -83,45 +103,72 @@ fn try_all(stars: &[Star], rules: &RouteRules, goes_on: bool) -> Option<(usize, 
 	None
 }
 
-fn search(stars: &[Star], rules: &RouteRules, goes_on: bool, end: Instant) -> Option<Path> {
-	let axis = [100.0, 20.0, -30.0];
-	let graph = Graph::new(&stars[..2], stars[2..].iter().copied(), rules, axis);
-	let task = Task {
+const AXIS: [f64; 3] = [100.0, 20.0, -30.0];
+
+fn task(rules: &RouteRules, trip: Trip, deadline: Deadline) -> Task {
+	Task {
 		from: 0,
 		wanted: 1..2,
 		tank: rules.tank(),
-		used: 0,
-		goes_on,
+		used: trip.used,
+		goes_on: trip.goes_on,
 		first_range: rules.first_jump_range_ly.unwrap_or(rules.jump_range_ly),
 		most_jumps: u16::MAX,
-		end,
-	};
+		deadline,
+	}
+}
+
+fn search(stars: &[Star], rules: &RouteRules, trip: Trip, deadline: Deadline) -> Option<Path> {
+	let graph = Graph::new(&stars[..2], stars[2..].iter().copied(), rules, AXIS);
+	let task = task(rules, trip, deadline);
 	let reached = graph.search(&task);
 	graph.path(&task, &reached)
 }
 
+/// A map with rules of all kinds: every part of them, and what the leg before left.
+fn some_case(dice: &mut Dice, round: i64) -> (Vec<Star>, RouteRules, Trip) {
+	let mut stars = region(dice, 4 + round % 37);
+	if round % 3 == 0 {
+		stars[0].class = [5, 60, 41][usize::try_from(round / 3 % 3).unwrap()];
+	}
+	if round % 5 == 0 {
+		// Some systems have the same position.
+		let last = stars.len() - 1;
+		stars[last].at = stars[usize::from(round % 2 == 0)].at;
+	}
+	let range = 18.0 + dice.roll() * 30.0;
+	let first = [None, Some(0.4), Some(0.7), Some(1.3)][usize::try_from(round / 2 % 4).unwrap()];
+	let every = [None, Some(1), Some(2), Some(3), Some(5)][usize::try_from(round % 5).unwrap()];
+	let rules = RouteRules {
+		first_jump_range_ly: first.map(|part| part * range),
+		scoopable_every: every,
+		avoid_remnants: dice.roll() < 0.4,
+		neutron_boost: dice.roll() < 0.3,
+		white_dwarf_boost: dice.roll() < 0.3,
+		..RouteRules::new(range)
+	};
+	let trip = Trip {
+		used: every.map_or(0, |every| {
+			u8::try_from(round / 5 % i64::from(every)).unwrap()
+		}),
+		goes_on: dice.roll() < 0.3,
+	};
+	(stars, rules, trip)
+}
+
 #[test]
 fn a_route_is_as_good_as_the_best_of_all() {
-	let end = Instant::now() + Duration::from_mins(1);
+	let deadline = deadline(300);
 	let mut dice = Dice(7);
 	let (mut found, mut missing) = (0, 0);
-	for round in 0..240_i64 {
-		let stars = region(&mut dice, 20 + round % 60);
-		let rules = RouteRules {
-			first_jump_range_ly: (round % 5 == 0).then_some(12.0),
-			scoopable_every: [None, Some(1), Some(2), Some(4)][usize::try_from(round % 4).unwrap()],
-			avoid_remnants: round % 3 == 0,
-			neutron_boost: round % 7 < 3,
-			white_dwarf_boost: round % 11 < 4,
-			..RouteRules::new(18.0 + dice.roll() * 14.0)
-		};
-		let goes_on = round % 13 == 0;
-		let best = try_all(&stars, &rules, goes_on);
-		let path = search(&stars, &rules, goes_on, end);
+	for round in 0..12_000 {
+		let (stars, rules, trip) = some_case(&mut dice, round);
+		let best = try_all(&stars, &rules, trip);
+		let path = search(&stars, &rules, trip, deadline.clone());
 		assert_eq!(
 			path.as_ref().map(Path::jumps),
 			best.map(|(jumps, _)| jumps),
-			"{round} {rules:?}"
+			"{round} {rules:?} {trip:?}"
 		);
 		let (Some(path), Some((_, shortest))) = (path, best) else {
 			missing += 1;
@@ -134,18 +181,110 @@ fn a_route_is_as_good_as_the_best_of_all() {
 		}
 	}
 	// Both happen often enough to mean something.
-	assert!(found > 60 && missing > 60, "{found} {missing}");
+	assert!(found > 3_000 && missing > 3_000, "{found} {missing}");
+}
+
+/// A route may come back to its start: for a farther jump than the first, or with fuel.
+#[test]
+fn a_route_can_come_back_to_its_start() {
+	let at = |address, x: f64, y: f64, class| star(address, [x, y, 0.0], class);
+	let heavy = RouteRules {
+		first_jump_range_ly: Some(10.0),
+		..RouteRules::new(30.0)
+	};
+	let mut stars = vec![at(1, 0.0, 0.0, 8), at(2, 29.5, 0.0, 8), at(3, -8.0, 0.0, 8)];
+	let route = search(&stars, &heavy, Trip::default(), deadline(60)).unwrap();
+	let stops: Vec<_> = route.stars.iter().map(|star| star.address).collect();
+	assert_eq!(stops, [1, 3, 1, 2]);
+	// Also if there is a way around, which takes more jumps.
+	stars.extend([at(4, 7.0, 25.0, 8), at(5, 14.0, 25.0, 8)]);
+	let route = search(&stars, &heavy, Trip::default(), deadline(60)).unwrap();
+	assert_eq!(route.jumps(), 3);
+
+	let fuel = RouteRules {
+		scoopable_every: Some(3),
+		..RouteRules::new(20.0)
+	};
+	let row = [
+		at(1, 40.0, 0.0, 8),
+		at(2, 80.0, 0.0, 8),
+		at(3, 60.0, 0.0, 8),
+		at(4, 40.0, 5.0, 5),
+	];
+	let trip = |used| Trip {
+		used,
+		goes_on: false,
+	};
+	assert_eq!(
+		search(&row, &fuel, trip(1), deadline(60)).unwrap().jumps(),
+		2
+	);
+	let route = search(&row, &fuel, trip(2), deadline(60)).unwrap();
+	let stops: Vec<_> = route.stars.iter().map(|star| star.address).collect();
+	assert_eq!((stops, route.used), (vec![1, 4, 1, 3, 2], 3));
+}
+
+/// What a look at a part of a map calls certain has to hold for all of it.
+#[test]
+fn what_is_certain_in_a_corridor_holds_everywhere() {
+	let deadline = deadline(300);
+	let mut dice = Dice(11);
+	let (mut fewest, mut cut_start, mut cut_end) = (0, 0, 0);
+	for round in 0..12_000 {
+		let (stars, rules, trip) = some_case(&mut dice, round);
+		let leg = Leg {
+			from: stars[0],
+			to: stars[1],
+			used: trip.used,
+			first_range: rules.first_jump_range_ly.unwrap_or(rules.jump_range_ly),
+			goes_on: trip.goes_on,
+		};
+		let corridor = leg.corridor(dice.roll() * 60.0);
+		let near = stars[2..].iter().copied();
+		let near = near.filter(|star| corridor.distance(star.at.map(f64::from)) <= corridor.radius);
+		let graph = Graph::new(&stars[..2], near, &rules, AXIS);
+		let task = task(&rules, trip, deadline.clone());
+		let look = look(&graph, &rules, &task, corridor, true, true);
+		let best = try_all(&stars, &rules, trip).map(|(jumps, _)| jumps);
+		if let Some(path) = &look.path {
+			let is_all = corridor.radius >= leg.widest(&rules, path.jumps() - 1);
+			if is_all || path.jumps() <= leg.fewest(&rules) {
+				fewest += 1;
+				assert_eq!(Some(path.jumps()), best, "{round} {rules:?} {trip:?}");
+			}
+		}
+		match look.cut_off {
+			Some(RouteEnd::Start) => cut_start += 1,
+			Some(RouteEnd::End) => cut_end += 1,
+			None => continue,
+		}
+		assert_eq!(best, None, "{round} {rules:?} {trip:?}");
+	}
+	assert!(
+		fewest > 500 && cut_start > 500 && cut_end > 100,
+		"{fewest} {cut_start} {cut_end}"
+	);
 }
 
 #[test]
-fn without_time_there_is_no_answer() {
+fn without_time_or_a_caller_there_is_no_answer() {
 	let stars = region(&mut Dice(1), 80);
-	assert!(search(&stars, &RouteRules::new(30.0), false, Instant::now()).is_none());
+	let rules = RouteRules::new(30.0);
+	assert!(search(&stars, &rules, Trip::default(), deadline(60)).is_some());
+	assert!(search(&stars, &rules, Trip::default(), deadline(0)).is_none());
+	let asked = Asked(Arc::default());
+	let deadline = Deadline {
+		is_given_up: Arc::clone(&asked.0),
+		..deadline(60)
+	};
+	assert!(!deadline.is_over());
+	drop(asked);
+	assert!(search(&stars, &rules, Trip::default(), deadline).is_none());
 }
 
 #[test]
 fn a_table_has_the_jumps_of_single_routes() {
-	let end = Instant::now() + Duration::from_mins(1);
+	let deadline = deadline(60);
 	let mut stars = region(&mut Dice(5), 90);
 	for rules in [
 		RouteRules::new(24.0),
@@ -157,7 +296,7 @@ fn a_table_has_the_jumps_of_single_routes() {
 		},
 	] {
 		let graph = Graph::new(&stars[..12], stars[12..].iter().copied(), &rules, [0.0; 3]);
-		let (table, is_late) = count(&graph, &rules, end);
+		let (table, is_late) = count(&graph, &rules, &[true; 12], &deadline);
 		assert!(!is_late);
 		for (from, row) in table.iter().enumerate() {
 			for (to, &counted) in row.iter().enumerate() {
@@ -169,7 +308,8 @@ fn a_table_has_the_jumps_of_single_routes() {
 				stars.swap(0, from);
 				let to_now = if to == 0 { from } else { to };
 				stars.swap(1, to_now);
-				let one = search(&stars, &rules, false, end).map(|path| path.jumps());
+				let one = search(&stars, &rules, Trip::default(), deadline.clone());
+				let one = one.map(|path| path.jumps());
 				assert_eq!(counted.map(usize::from), one, "{from} {to} {rules:?}");
 				stars.swap(1, to_now);
 				stars.swap(0, from);

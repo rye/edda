@@ -256,6 +256,26 @@ pub fn address_of(name: &str) -> Option<SystemAddress> {
 	designation.address(first_cube)
 }
 
+/// What the generated names in a cube have in common, for example `Wregoe AA-A h`
+/// or `Wregoe AA-Z d13-`. The number of a system follows it. `None` means what it
+/// does for [`generated_name`].
+#[must_use]
+pub fn cube_name(cube: Cube, region: Option<RegionId>) -> Option<String> {
+	let mut name = generated_name(SystemAddress::from_parts(cube, 0)?, region)?;
+	name.pop();
+	Some(name)
+}
+
+/// The cube that a [`cube_name`] spells, in any letter case. `Wregoe AA-Z d13`
+/// is no such name but system 13 of the cube `Wregoe AA-Z d`.
+#[must_use]
+pub fn cube_of(name: &str) -> Option<Cube> {
+	let name = name.trim();
+	let (_, last) = name.rsplit_once(' ')?;
+	(last.len() == 1 || last.ends_with('-')).then_some(())?;
+	address_of(&format!("{name}0")).map(SystemAddress::cube)
+}
+
 /// Every known sector with its name.
 pub fn sectors() -> impl Iterator<Item = (Sector, &'static str)> {
 	NAMES.sectors.iter().map(|(&sector, &name)| (sector, name))

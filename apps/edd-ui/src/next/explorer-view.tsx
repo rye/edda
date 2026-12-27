@@ -1083,10 +1083,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			if (contact) Object.assign(contact, { clientX: event.clientX, clientY: event.clientY });
 		}}
 		onClickCapture={event => {
-			// On a phone, the panel that a tap opened is where the second tap lands.
+			// Opening a panel can put it or a repositioned camera control under the second tap.
 			const tap = lastTap.current;
 			if (!tap || event.timeStamp - tap.time > doublePressMs || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 2 * pressReach.finger
-				|| !(event.target as Element).closest(".explorer-panels")) return;
+				|| !(event.target as Element).closest(".explorer-panels, .explorer-stage [data-map-controls]")) return;
 			lastTap.current = undefined;
 			event.preventDefault();
 			event.stopPropagation();

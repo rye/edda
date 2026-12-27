@@ -8,6 +8,7 @@
  * system lies among the stars, so sharing yaw and pitch with the galaxy map only
  * keeps the picture still.
  */
+import type { TouchMotion } from "../explorer/touch";
 import { clamp, ease, fovDegrees, normalizeYaw, type Viewport } from "../explorer/camera";
 
 export type Triple = readonly [x: number, y: number, z: number];
@@ -108,6 +109,18 @@ export const turn = (camera: OrreryCamera, yaw: number, pitch: number): OrreryCa
 export function pan(camera: OrreryCamera, view: Lens, dx: number, dy: number): OrreryCamera {
 	const by = view.distance / view.focal;
 	return { ...camera, offset: add(camera.offset, add(times(view.right, -dx * by), times(view.up, dy * by))) };
+}
+
+/** Keep the moving midpoint anchored at focus depth. The engine handles
+ * the zoom separately, since it can change focus or leave the system. */
+export function moveByTouch(camera: OrreryCamera, view: Lens, { from, to, rotation, tilt }: TouchMotion): OrreryCamera {
+	if (!rotation && !tilt) return pan(camera, view, to.x - from.x, to.y - from.y);
+	const side = camera.pitch < 0 ? -1 : 1;
+	// Keep the current side at the horizon so the next sample cannot reverse the tilt.
+	if (tilt) return { ...camera, pitch: side * clamp(Math.abs(camera.pitch) + tilt, 0.1, 89.9) };
+	const next = turn(camera, -side * rotation / radians, 0);
+	const after = lens(next, view, { x: view.cx, y: view.cy });
+	return { ...next, offset: add(next.offset, minus(pointAt(view, from), pointAt(after, to))) };
 }
 
 /** The same view with another body in focus. `from` and `to` are the places of both. */

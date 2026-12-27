@@ -16,6 +16,7 @@ import { loadEngine } from "./load";
 import { keyZoom, rememberedOptions, rememberOptions, type View } from "./settings";
 import { BodyStrip } from "./strip";
 import { readSystem, type OrreryRecord } from "./system";
+import { useSystemTouch } from "./use-system-touch";
 import { MapLegend, SystemMap, type Frame } from "./system-map";
 
 /** Why the 3D view can't show: the browser can't draw it, or its script didn't arrive. */
@@ -209,6 +210,7 @@ export function OrreryLayer({ mute, root, engine, phase, name, record, trouble, 
 		const next = model.order[at < 0 ? by > 0 ? 0 : model.order.length - 1 : (at + by + model.order.length) % model.order.length]!;
 		setBody(model.entries[next]!.body.body_id, true);
 	};
+	const touch = useSystemTouch(false, motion => engine.current?.touch(motion), phase !== "galaxy" && shown === "orrery");
 	const pixelOf = (event: { clientX: number; clientY: number }) => {
 		const rect = ink.current!.getBoundingClientRect();
 		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -216,6 +218,7 @@ export function OrreryLayer({ mute, root, engine, phase, name, record, trouble, 
 	useEffect(() => {
 		const canvas = ink.current!;
 		const wheel = (event: WheelEvent) => {
+			touch.stop();
 			event.preventDefault();
 			const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
 			const amount = -event.deltaY * scale * 0.0015;
@@ -226,10 +229,16 @@ export function OrreryLayer({ mute, root, engine, phase, name, record, trouble, 
 		return () => canvas.removeEventListener("wheel", wheel);
 	}, [engine]);
 	const pointerEnd = (event: PointerEvent<HTMLCanvasElement>) => {
-		event.currentTarget.releasePointerCapture?.(event.pointerId);
+		if (touch.input.has(event.pointerId)) {
+			const tap = touch.end(event);
+			if (tap) engine.current?.tap(tap, true);
+			return;
+		}
+		if (event.type !== "lostpointercapture") event.currentTarget.releasePointerCapture?.(event.pointerId);
 		engine.current?.pointerUp(event.pointerId, pixelOf(event), event.type === "pointerup" && event.button === 0);
 	};
 	const onKeyDown = (event: KeyboardEvent) => {
+		touch.stop();
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (phase !== "system") {
 			const amount = "+=".includes(event.key) ? 1 : "-−_".includes(event.key) ? -1 : 0;
@@ -286,13 +295,18 @@ export function OrreryLayer({ mute, root, engine, phase, name, record, trouble, 
 			onPointerDown={event => {
 				if (!clickButton(event)) return;
 				event.currentTarget.setPointerCapture?.(event.pointerId);
+				if (event.pointerType === "touch" || event.pointerType === "pen") {
+					engine.current?.stop();
+					return touch.down(event);
+				}
+				touch.stop();
 				engine.current?.pointerDown(event.pointerId, pixelOf(event), event.shiftKey || event.button === 2);
 			}}
-			onPointerMove={event => engine.current?.pointerMove(event.pointerId, pixelOf(event), event.pointerType === "mouse")}
-			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={event => engine.current?.pointerUp(event.pointerId, pixelOf(event), false)} onPointerLeave={() => engine.current?.hover(-1)}
+			onPointerMove={event => touch.input.has(event.pointerId) ? touch.move(event) : engine.current?.pointerMove(event.pointerId, pixelOf(event), event.pointerType === "mouse")}
+			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} onPointerLeave={() => engine.current?.hover(-1)}
 			onContextMenu={event => event.preventDefault()} />
 		<p id="orr-help" className="visually-hidden">
-			Drag turns, shift-drag or right-drag moves, scroll or pinch zooms.{!embedded && " Zooming out of the whole system goes back to the galaxy."}
+			Mouse drag turns, shift-drag or right-drag moves, scroll or pinch zooms. Drag one finger to pan, flick to glide, twist to turn or slide two fingers together vertically to tilt.{!embedded && " Zooming out of the whole system goes back to the galaxy."}
 			Keys: arrows move, plus and minus zoom, Q and E turn, R and V tilt, 0 shows the whole system, left and right brackets go through the bodies,
 			Space stops the time, M switches to the flat map, Escape closes the selection{!embedded && " and then the system"}.
 		</p>

@@ -56,7 +56,17 @@ const turnArc = 16;
 
 type Sample = { point: ScreenPoint; time: number };
 
-export class MapTouch {
+export type TouchMotion = {
+	from: ScreenPoint; to: ScreenPoint;
+	factor: number; tilt: number; rotation: number;
+};
+
+export class TouchGesture {
+	constructor(private readonly tapRadius = slop) {}
+
+	get active() { return this.points.size > 0; }
+	get dragged() { return this.single && gap(this.start[0], [...this.points.values()][0]) > this.tapRadius; }
+
 	private points = new Map<number, ScreenPoint>();
 	private start: ScreenPoint[] = [];
 	private previous: ScreenPoint[] = [];
@@ -108,7 +118,7 @@ export class MapTouch {
 		if (!this.has(id)) return;
 		this.time = time;
 		this.points.set(id, point);
-		if (this.tap && gap(this.tap, point) > slop) this.tap = undefined;
+		if (this.tap && gap(this.tap, point) > this.tapRadius) this.tap = undefined;
 		if (this.points.size === 1) {
 			// Consume jitter even when multiple samples arrive before a frame.
 			if (this.tap) this.previous = [point];
@@ -117,19 +127,18 @@ export class MapTouch {
 		}
 	}
 
-	frame(camera: Camera, viewport: Viewport, zoomInto?: (amount: number, midpoint: ScreenPoint) => boolean) {
+	sample(flat: boolean) {
 		const points = [...this.points.values()];
 		const before = this.previous;
 		if (points.every((point, i) => point === before[i])) return;
 		if (points.length === 1) {
 			this.previous = points;
-			return anchor(camera, camera, viewport, before[0], points[0]);
+			return { from: before[0], to: points[0], factor: 1, tilt: 0, rotation: 0, before, points };
 		}
 		if (points.length !== 2) return;
 		const first = pair(this.start);
 		const prev = pair(before);
 		const now = pair(points);
-		const flat = camera.mode === "2d";
 		this.minSpan = Math.min(this.minSpan, first.span, now.span);
 		if (!this.mode) {
 			const [a, b] = this.start;
@@ -154,7 +163,7 @@ export class MapTouch {
 			this.mode ??= "transform";
 		}
 		this.previous = points;
-		if (this.mode === "tilt") return orbit(camera, 0, Math.sign(camera.pitch) * (now.mid.y - prev.mid.y) * 0.25);
+		if (this.mode === "tilt") return { from: prev.mid, to: prev.mid, factor: 1, tilt: (now.mid.y - prev.mid.y) * 0.25, rotation: 0, before, points };
 
 		// Use the smallest radius so spreading alone cannot amplify jitter.
 		// Once active, apply only the current frame, never the wait.
@@ -164,21 +173,14 @@ export class MapTouch {
 		if (separated && angle * this.minSpan / 2 >= turnArc) this.turning = true;
 		if (Math.abs(now.span - first.span) >= slop) this.scaling = true;
 		const factor = this.scaling ? now.span / prev.span : 1;
-		// A consumed pinch still advances the pair's baseline for reversal.
-		if (factor !== 1 && zoomInto?.(Math.log(factor), now.mid)) return;
-		// Compare both ground bearings at the new midpoint so translation
-		// alone cannot change heading under perspective.
-		const shifted = before.map(p => ({ x: p.x + now.mid.x - prev.mid.x, y: p.y + now.mid.y - prev.mid.y }));
-		const turn = !flat && this.turning && separated
-			? (bearing(camera, viewport, points) - bearing(camera, viewport, shifted)) * 180 / Math.PI : 0;
-		const next = orbit(camera, turn, 0);
-		next.distance = clampDistance(camera.distance / factor);
-		return anchor(camera, next, viewport, prev.mid, now.mid);
+		const change = now.angle - prev.angle;
+		const rotation = !flat && this.turning && separated ? Math.atan2(Math.sin(change), Math.cos(change)) : 0;
+		return { from: prev.mid, to: now.mid, factor, tilt: 0, rotation, before, points };
 	}
 
-	end(id: number, point: ScreenPoint, time: number, canceled: boolean, reduced: boolean) {
-		const tap = !canceled && this.tap && gap(this.tap, point) <= slop ? this.tap : undefined;
-		const coast = !tap && !canceled && !reduced && time >= this.glideAfter ? this.flick(time) : undefined;
+	release(id: number, point: ScreenPoint, time: number, canceled: boolean, reduced: boolean) {
+		const tap = !canceled && this.tap && gap(this.tap, point) <= this.tapRadius ? this.tap : undefined;
+		const coast = this.single && !tap && !canceled && !reduced && time >= this.glideAfter ? this.flick(time) : undefined;
 		this.points.delete(id);
 		if (this.points.size === 1) this.glideAfter = time + 90;
 		this.tap = undefined;
@@ -194,17 +196,44 @@ export class MapTouch {
 		if (speed < 0.08) return;
 		const scale = Math.min(1, 3 / speed) / elapsed;
 		const vx = (b.point.x - a.point.x) * scale, vy = (b.point.y - a.point.y) * scale;
-		// Integrate from release, independent of frame cadence.
-		return (camera: Camera, viewport: Viewport, now: number) => {
+		return (now: number) => {
 			const decay = Math.exp(-Math.max(0, now - time) / 200);
+			return { origin: b.point, vx, vy, travel: 200 * (1 - decay), done: decay < 0.002 };
+		};
+	}
+}
+
+export class MapTouch extends TouchGesture {
+	frame(camera: Camera, viewport: Viewport, zoomInto?: (amount: number, midpoint: ScreenPoint) => boolean) {
+		const motion = this.sample(camera.mode === "2d");
+		if (!motion) return;
+		const { from, to, factor, rotation, tilt, points, before } = motion;
+		if (this.single) return anchor(camera, camera, viewport, from, to);
+		if (tilt) return orbit(camera, 0, Math.sign(camera.pitch) * tilt);
+		// A consumed pinch still advances the pair's baseline for reversal.
+		if (factor !== 1 && zoomInto?.(Math.log(factor), to)) return;
+		// Compare both ground bearings at the new midpoint so translation
+		// alone cannot change heading under perspective.
+		const shifted = before.map(p => ({ x: p.x + to.x - from.x, y: p.y + to.y - from.y }));
+		const turn = rotation
+			? (bearing(camera, viewport, points) - bearing(camera, viewport, shifted)) * 180 / Math.PI : 0;
+		const next = orbit(camera, turn, 0);
+		next.distance = clampDistance(camera.distance / factor);
+		return anchor(camera, next, viewport, from, to);
+	}
+
+	end(id: number, point: ScreenPoint, time: number, canceled: boolean, reduced: boolean) {
+		const { tap, coast } = this.release(id, point, time, canceled, reduced);
+		if (!coast) return { tap, coast: undefined };
+		return { tap, coast: (camera: Camera, viewport: Viewport, now: number) => {
+			const { origin, vx, vy, travel, done } = coast(now);
 			// Freeze the ground velocity at release. Reprojecting the entire
 			// glide would accelerate as the ray approached the horizon.
-			const travel = 200 * (1 - decay);
-			const to = { x: b.point.x + vx, y: b.point.y + vy };
-			const step = anchor(camera, camera, viewport, b.point, to).target;
+			const to = { x: origin.x + vx, y: origin.y + vy };
+			const step = anchor(camera, camera, viewport, origin, to).target;
 			const { x, y, z } = camera.target;
 			const target = { x: x + (step.x - x) * travel, y, z: z + (step.z - z) * travel };
-			return { camera: { ...camera, target }, done: decay < 0.002 };
-		};
+			return { camera: { ...camera, target }, done };
+		} };
 	}
 }

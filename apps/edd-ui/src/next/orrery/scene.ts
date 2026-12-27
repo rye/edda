@@ -155,9 +155,9 @@ export class Scene {
 	 * Puts the bodies in front of a camera. Their places are relative to the middle of the
 	 * view, so nothing loses digits. `grown` is the part of their least size that stars
 	 * have, which are dots among others on the galaxy map, `most` the pixels that an enlarged one has,
-	 * and `first` the distance of the first view of the system.
+	 * and `full` the distance from which bodies have all of their size.
 	 */
-	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity, first = Infinity): Lens {
+	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity, full = Infinity): Lens {
 		const view = lens(camera, viewport, center);
 		const middle = this.middle(camera);
 		const { nodes } = this.model.orrery;
@@ -171,7 +171,7 @@ export class Scene {
 			const depth = screen[at + 2]!;
 			const known = Number.isFinite(depth) && entry.kind !== "barycenter";
 			const kind = entry.kind === "star" ? "star" : "planet";
-			const part = drawnPart(kind, viewport), wish = by * grownAt(kind, view.distance, first);
+			const part = drawnPart(kind, viewport), wish = by * grownAt(kind, view.distance, full);
 			// A star next to a close planet is small already, so only the size that it wants gets smaller, and not its room.
 			const large = larger && (kind === "star" ? enlarged(this.model, sizes, index, scale, wish * part, most) : enlarged(this.model, sizes, index, scale, wish) * part);
 			// What is in front would be enlarged twice, by this and by being near.

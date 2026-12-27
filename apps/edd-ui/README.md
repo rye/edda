@@ -166,7 +166,12 @@ in the dashboard defines it, and no address can.
 
 ### A system
 
-Zooming in on a star of the galaxy map goes on into its system, and zooming out goes back. `src/next/orrery` has all of it:
+Zooming in on a star of the galaxy map goes on into its system, and zooming out goes back.
+On the orrery and the flat map, drag one finger or a pen to pan, flick to glide, tap to select and pinch to zoom.
+In the orrery, twist to turn or slide two fingers side by side up toward the horizon or down toward overhead.
+Lift before switching between tilt and the other gestures. The flat map keeps its orientation.
+
+`src/next/orrery` has all of it:
 
 - `handoff.ts` says what shows at each part of the way, and `use-orrery.tsx` moves the camera of the galaxy map and that
   of the orrery along it. Both use one real distance, so the bar with the scale is right from light-years to light-seconds.
@@ -174,7 +179,7 @@ Zooming in on a star of the galaxy map goes on into its system, and zooming out 
   zooms past. Until they are there, the way goes on with the star alone, or waits while the drawing code loads.
 - `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
   scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
-  On the way in they start as points and grow until the first view of the system.
+  On the way in they start as points and grow until the whole system is in view.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
   which loads when a system is selected. After an update an open page gets the new one. Raise `engineVersion` in
   `settings.ts` when a change needs both, and an older page then shows the flat map and asks to be reloaded.

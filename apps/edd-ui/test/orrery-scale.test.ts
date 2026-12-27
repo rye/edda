@@ -119,10 +119,17 @@ test("bodies grow with the zoom until the whole system is in view, and never fas
 	expect(grownAt("star", 100, 10)).toBeGreaterThan(grownAt("planet", 100, 10));
 });
 
-test("planets take less of their room on a large window than on a phone", () => {
-	const large = { width: 1_600, height: 900 };
-	for (const kind of ["star", "planet"] as const) expect(drawnPart(kind, large)).toBeLessThan(drawnPart(kind, phone));
-	for (const port of [large, phone]) expect(drawnPart("star", port)).toBeGreaterThan(drawnPart("planet", port));
+test("bodies are drawn with less of their size on a large window than on a phone", () => {
+	const parts = (width: number) => [drawnPart("star", { width, height: 900 }), drawnPart("planet", { width, height: 900 })];
+	for (const [width, star, planet] of [[390, 0.8, 0.78], [700, 0.8, 0.78], [950, 0.76, 0.69], [1_000, 0.752, 0.672], [1_200, 0.72, 0.6], [2_400, 0.72, 0.6]] as const) {
+		expect(parts(width)[0]).toBeCloseTo(star, 9);
+		expect(parts(width)[1]).toBeCloseTo(planet, 9);
+	}
+	// A star without close planets has all the room that it wants.
+	const { scene, at } = made(compact);
+	const port = { width: 1_440, height: 900 };
+	scene.view(first(scene, port), port);
+	expect(scene.shown.pixels[at(0)]!).toBeCloseTo(Math.max(5, 0.72 * 1.15 * wishedPixels("star", scene.model.entries[at(0)]!.body.radius_km!)), 0);
 });
 
 test("the first view fits its kind of system", () => {

@@ -6,7 +6,8 @@
  * keep up with the real time.
  */
 import { clamp, clampPitch, normalizeYaw, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
-import { add, flight, minus, none, pan, pointAt, refocus, tanHalf, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import type { TouchMotion } from "../explorer/touch";
+import { add, flight, moveByTouch, minus, none, pan, pointAt, refocus, tanHalf, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { held } from "./held";
 import { auPerLy, leaveFactor, mixAt, usualEnd } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
@@ -67,10 +68,12 @@ const labelFade = 4;
 const earlyLabels = 4;
 const doubleClickMs = 350;
 
-/** The pixels of a star as long as nobody knows what is around it. */
+/** The most pixels that a star is enlarged to as long as nobody knows what is around it. */
 const unknownStar = 10;
 /** How many pixels past the edge of a body a finger still reaches it. That makes the smallest one more than 44 pixels wide. */
 const fingerReach = 22;
+/** Bodies have all of their size from a bit farther away than any view of everything, which on a wide window can be 1.27 times as far as `around`. */
+const grownBy = 1.3;
 const longestBar = 110;
 /** A round length for the bar of the scale, from the pixels of an astronomical unit. */
 export function barOf(scale: number): Report["bar"] {
@@ -311,7 +314,8 @@ export class Engine {
 
 	/** Whether this is the first view of the system, and nobody has changed it. */
 	private get fitted() {
-		return !!this.scene && !this.flight && this.camera.focus === this.start.focus && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
+		return !!this.scene && !this.flight && this.camera.focus === this.start.focus
+			&& this.camera.offset.every(value => value === 0) && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
 	}
 
 	/** Moves what is in the middle out from under the panels. */
@@ -468,6 +472,10 @@ export class Engine {
 	private get everything() {
 		return this.framed({ focus: this.home, limit: Infinity });
 	}
+	/** About how far a view of everything is, but the same from all directions, so that nothing depends on turning. */
+	private get around() {
+		return this.scene ? this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height : 1;
+	}
 
 	/** How far away the system is at its end of the way from the galaxy map, or undefined while nobody knows what is in it. */
 	get end() {
@@ -476,7 +484,7 @@ export class Engine {
 
 	/** Farther than this, the system is left. The same from all directions, so that turning never leaves it. */
 	private get farthest() {
-		return this.scene ? Math.max(this.everything, this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height) * leaveFactor : 1;
+		return this.scene ? Math.max(this.everything, this.around) * leaveFactor : 1;
 	}
 
 	/** `exact` says that the distance allows for the panels already. */
@@ -496,7 +504,7 @@ export class Engine {
 
 	// Pointers and keys. `at` is in CSS pixels of the canvas.
 
-	private stop() {
+	stop() {
 		this.flight = undefined;
 	}
 
@@ -564,20 +572,14 @@ export class Engine {
 			this.camera = gesture.pan ? pan(this.camera, view, dx, dy) : turn(this.camera, -dx * 0.25, dy * 0.25);
 			return this.draw();
 		}
-		// Two fingers zoom, move and turn at once.
-		const [one, two] = [...this.pointers.keys()];
-		const pair = () => [this.pointers.get(one!)!, this.pointers.get(two!)!] as const;
-		const [a, b] = pair();
-		this.pointers.set(id, pixel);
-		const [c, d] = pair();
-		const apart = (p: ScreenPoint, q: ScreenPoint) => Math.hypot(p.x - q.x, p.y - q.y);
-		const angle = (p: ScreenPoint, q: ScreenPoint) => Math.atan2(q.y - p.y, q.x - p.x);
-		const middle = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
-		if (this.approach.share === 1) {
-			this.camera = pan(this.camera, view, middle.x - (a.x + b.x) / 2, middle.y - (a.y + b.y) / 2);
-			this.camera = turn(this.camera, (angle(c, d) - angle(a, b)) * 180 / Math.PI, 0);
+	}
+
+	touch(motion: TouchMotion) {
+		if (this.view && this.approach.share === 1) {
+			this.camera = moveByTouch(this.camera, this.view, motion);
+			this.draw();
 		}
-		if (apart(a, b) > 0 && apart(c, d) > 0) this.zoomBy(Math.log(apart(c, d) / apart(a, b)), middle);
+		if (motion.factor !== 1) this.zoomBy(Math.log(motion.factor), motion.to);
 	}
 
 	pointerUp(id: number, pixel: ScreenPoint, click: boolean) {
@@ -585,8 +587,12 @@ export class Engine {
 		const { gesture } = this;
 		if (!known || !gesture || this.pointers.size) return;
 		this.gesture = undefined;
-		if (gesture.moved || !click) return;
-		const index = this.at(pixel, matchMedia("(pointer: coarse)").matches ? fingerReach : 14);
+		if (!gesture.moved && click) this.tap(pixel);
+	}
+
+	/** Selects what is there. A finger is less exact than a mouse. */
+	tap(pixel: ScreenPoint, finger = false) {
+		const index = this.at(pixel, finger ? fingerReach : 14);
 		const twice = this.clicked.index === index && performance.now() - this.clicked.at < doubleClickMs;
 		this.clicked = { index, at: performance.now() };
 		if (index >= 0) this.events.select(index);
@@ -705,7 +711,7 @@ export class Engine {
 		// On the way the star has the size that it ends up with, rather than one that shrinks again to make room for its planets.
 		const focal = this.viewport.height / 2 / tanHalf;
 		const most = !this.known ? unknownStar : share === 1 ? Infinity : scene.starPixels(focal / whole, this.viewport);
-		let view = scene.view(camera, this.viewport, middle, mix.grown, most, whole);
+		let view = scene.view(camera, this.viewport, middle, mix.grown, most, this.known ? this.around * grownBy : usualEnd);
 		// On the way to the galaxy the bodies leave the map for their orbits.
 		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
 		const eased = this.open.now * this.open.now * (3 - 2 * this.open.now);

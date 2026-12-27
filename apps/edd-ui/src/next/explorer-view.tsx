@@ -41,7 +41,7 @@ import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
-import { MapTouch } from "./explorer/touch";
+import { MapTouch, tapSlack } from "./explorer/touch";
 import { keyZoom } from "./orrery/settings";
 import { useOrrery, type Change } from "./orrery/use-orrery";
 import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
@@ -212,7 +212,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
-	const gliding = useRef(false);
+	/** How many CSS pixels the glide after a flick still has to go. */
+	const gliding = useRef(0);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
 	const buttonsKey = "eddington.explorer.mapButtons";
 	const [mapButtons, setMapButtons] = useState(() => {
@@ -257,7 +258,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		cues.current?.cancel();
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
-		gliding.current = false;
+		gliding.current = 0;
 		if (orbitAddress.current) {
 			orbitAddress.current = undefined;
 			setOrbitAnchor(undefined);
@@ -508,13 +509,17 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [frame, openCell, cellSource, observedAt]);
 	/** Where the overlay last drew its marks. */
 	const spots = useRef<Mark[]>([]);
-	const systemAt = useCallback((pixel: ScreenPoint, reach: number) => {
+	const systemAt = useCallback((pixel: ScreenPoint, reach: number, names = true) => {
 		const star = source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, reach) : undefined;
-		return pickMark(spots.current, pixel, reach, star?.distancePx) ?? star;
+		const marks = names ? spots.current : spots.current.map(({ name: _, ...mark }) => mark);
+		return pickMark(marks, pixel, reach, star?.distancePx) ?? star;
 	}, [source, frame, viewport]);
-	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse) => {
-		const system = systemAt(pixel, reach);
-		if (system) return selectAddress(system.address, system.position, false);
+	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse, names = true) => {
+		const system = systemAt(pixel, reach, names);
+		if (system) {
+			selectAddress(system.address, system.position, false);
+			return system;
+		}
 		const hit = pickCell(frame, cameraRef.current, viewport, pixel);
 		if (hit) openPickedCell(hit);
 	}, [systemAt, frame, viewport, selectAddress, openPickedCell]);
@@ -572,7 +577,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Keep the CPU pyramid and GPU buffers across camera moves.
 	const [splat] = useState(createSplatState);
 	const marker = address && selectedPosition
-		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
+		? { position: selectedPosition, address, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
 	// Nearest targets: the panel owns the search; the map marks what it found.
 	const [targetsOpen, setTargetsOpen] = useState(false);
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
@@ -685,7 +690,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (!point) return undefined;
 		const where = `X ${number(Math.round(point.x))} · Z ${number(Math.round(point.z))} ly`;
 		if (source.kind === "tiles") {
-			const hit = pickSystem(frame, current, viewport, pixel, 10);
+			const hit = pickSystem(frame, current, viewport, pixel, pressReach.mouse);
+			const mark = pickMark(spots.current, pixel, pressReach.mouse, hit?.distancePx);
+			if (mark && mark.address !== hit?.address) {
+				const { x, y, z } = mark.position;
+				return `System ${mark.address} · X ${number(x)} Y ${number(y)} Z ${number(z)}`;
+			}
 			if (hit) {
 				const found = frame.sources.find(candidate => candidate.key === hit.key);
 				const day = found?.kind === "points" ? found.tile.seenDays[hit.index] : undefined;
@@ -783,7 +793,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (event.button !== 0 && event.button !== 2) return;
 		if (drawing && pointers.current.size) return;
-		const select = event.button === 0 && !gliding.current;
+		// A touch that stops a glide does not select, unless the map had all but stopped.
+		const select = event.button === 0 && gliding.current < tapSlack;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
 		cancelReplay();
@@ -836,18 +847,25 @@ function Explorer({ coverage, explorer, credentials }: {
 			return;
 		}
 	};
+	const lastTap = useRef<{ address: string; time: number }>(undefined);
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (touch.has(event.pointerId)) {
 			flushTouch();
 			const { tap, coast } = touch.end(event.pointerId, touchPixel(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
-			if (tap) activate(tap, pressReach.finger);
+			if (tap) {
+				canvasRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+				const system = activate(tap, pressReach.finger);
+				const again = system && lastTap.current?.address === system.address && event.timeStamp - lastTap.current.time < 350;
+				lastTap.current = system && !again ? { address: system.address, time: event.timeStamp } : undefined;
+				if (again && directory) openOrrery("orrery", system.position);
+			}
 			if (coast && !orrery.moving) {
-				gliding.current = true;
+				gliding.current = Infinity;
 				const from = cameraRef.current;
 				const tick = (now: number) => {
 					const step = coast(from, viewport, now);
 					moveCamera(step.camera, true);
-					gliding.current = !step.done;
+					gliding.current = step.done ? 0 : step.left;
 					if (!step.done) flight.current = window.requestAnimationFrame(tick);
 				};
 				flight.current = window.requestAnimationFrame(tick);
@@ -888,6 +906,14 @@ function Explorer({ coverage, explorer, credentials }: {
 		canvas.addEventListener("wheel", wheel, { passive: false });
 		return () => canvas.removeEventListener("wheel", wheel);
 	}, [viewport, moveCamera, zoomInto]);
+	useEffect(() => {
+		// A tap opens a panel, perhaps under the finger. Without this, the browser
+		// then clicks whatever is there, such as a link in that panel.
+		const canvas = canvasRef.current!;
+		const touchEnd = (event: TouchEvent) => { if (event.cancelable) event.preventDefault(); };
+		canvas.addEventListener("touchend", touchEnd, { passive: false });
+		return () => canvas.removeEventListener("touchend", touchEnd);
+	}, []);
 
 	// Full screen, with the filled viewport as the fallback.
 	const [fullscreen, setFullscreen] = useState<"none" | "native" | "filled">("none");
@@ -971,7 +997,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
 		if (event.key === "?") return handled(), setHelpOpen(open => !open);
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
-		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
+		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 }, pressReach.mouse, false);
 		if (event.key === "o" || event.key === "O") return handled(), openOrrery();
 		if (!projectionGoal.current && ("+=".includes(event.key) && zoomInto(keyZoom) || "-−_".includes(event.key) && zoomInto(-keyZoom))) return handled();
 		const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, event.key, home);

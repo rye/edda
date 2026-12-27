@@ -30,7 +30,7 @@ test("system drag pans and coasts, while the wobble of a finger still selects", 
 			else {
 				expect(coast!(156).vx).toBe(1);
 				expect(coast!(156).travel).toBeGreaterThan(15);
-				expect(coast!(1500).done).toBe(true);
+				expect(coast!(1500)).toMatchObject({ done: true, left: expect.any(Number) });
 			}
 		}
 	}

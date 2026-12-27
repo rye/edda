@@ -204,8 +204,34 @@ test.each(["2d", "3d"] as const)("a press on a landmark or its name selects it i
 	expect(press(-11, 0, finger, 1)).toBe("10477373803");
 	expect(press(-16, 0, finger, 9)).toBe("10477373803");
 	expect(press(-16, 0, finger, 7)).toBeUndefined();
-	expect(press(-6, 0, mouse, 2)).toBeUndefined();
-	// The selected system keeps its mark, though its name is that of the selection.
-	const selected = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors, selected: { position: landmarks[0]!.position, label: "Sol" } });
-	expect(selected.map(({ address, name }) => [address, name])).toEqual([["10477373803", undefined]]);
+	expect(press(-7, 0, mouse, 2)).toBeUndefined();
+	// A finger can also land beside the name, but not when it is on a star.
+	expect(press(26, 8, finger, 9)).toBe("10477373803");
+	expect(press(26, 8, finger, 5)).toBeUndefined();
+	expect(press(26, 8, mouse)).toBeUndefined();
+	// The name of the selection means that system as well, so a second press finds it again.
+	const selected = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors, selected: { position: landmarks[0]!.position, address: "10477373803", label: "Sol" } });
+	const { left, right, baseline } = selected.findLast(({ name }) => name)!.name!;
+	expect(pickMark(selected, { x: (left + right) / 2, y: baseline - 4 }, mouse, 1)?.address).toBe("10477373803");
+});
+
+test("a press on a mark means that mark, even under the name of another", () => {
+	const at = (address: string, x: number, name?: { left: number; right: number; baseline: number }) => ({ address, position: { x: 0, y: 0, z: 0 }, x, y: 100, name });
+	const marks = [at("1", 100, { left: 107, right: 180, baseline: 104 }), at("2", 140)];
+	expect(pickMark(marks, { x: 143, y: 102 }, pressReach.finger)?.address).toBe("2");
+	expect(pickMark(marks, { x: 160, y: 100 }, pressReach.finger)?.address).toBe("1");
+});
+
+test("in 3D the names of the commander and of a landmark close by go to both sides", () => {
+	const viewport = { width: 390, height: 600 };
+	const camera = { ...homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, "3d"), target: { x: 0, y: 0, z: 0 } };
+	const ctx = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+		get: (target, key: string) => target[key] ?? (() => {}),
+	}) as unknown as CanvasRenderingContext2D;
+	const [sol, commander] = drawOverlay(ctx, {
+		camera, viewport, dpr: 2, colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+		landmarks: [landmarks[0]!, { name: "Commander", position: { x: 3, y: 0, z: 0 }, address: "7" }],
+	});
+	expect(sol!.name!.left).toBeGreaterThan(sol!.x);
+	expect(commander!.name!.right).toBeLessThan(commander!.x);
 });

@@ -190,6 +190,7 @@ export class TouchGesture {
 		return { tap, coast };
 	}
 
+	/** The glide after a flick. `left` is how many CSS pixels it still has to go. */
 	private flick(time: number) {
 		const a = this.samples[0], b = this.samples.at(-1);
 		if (!b || time - b.time > 65 || b.time <= a.time) return;
@@ -200,7 +201,8 @@ export class TouchGesture {
 		const vx = (b.point.x - a.point.x) * scale, vy = (b.point.y - a.point.y) * scale;
 		return (now: number) => {
 			const decay = Math.exp(-Math.max(0, now - time) / 200);
-			return { origin: b.point, vx, vy, travel: 200 * (1 - decay), done: decay < 0.002 };
+			const left = 200 * decay * Math.hypot(vx, vy);
+			return { origin: b.point, vx, vy, travel: 200 * (1 - decay), left, done: left < 0.5 };
 		};
 	}
 }
@@ -228,14 +230,14 @@ export class MapTouch extends TouchGesture {
 		const { tap, coast } = this.release(id, point, time, canceled, reduced);
 		if (!coast) return { tap, coast: undefined };
 		return { tap, coast: (camera: Camera, viewport: Viewport, now: number) => {
-			const { origin, vx, vy, travel, done } = coast(now);
+			const { origin, vx, vy, travel, left, done } = coast(now);
 			// Freeze the ground velocity at release. Reprojecting the entire
 			// glide would accelerate as the ray approached the horizon.
 			const to = { x: origin.x + vx, y: origin.y + vy };
 			const step = anchor(camera, camera, viewport, origin, to).target;
 			const { x, y, z } = camera.target;
 			const target = { x: x + (step.x - x) * travel, y, z: z + (step.z - z) * travel };
-			return { camera: { ...camera, target }, done };
+			return { camera: { ...camera, target }, left, done };
 		} };
 	}
 }

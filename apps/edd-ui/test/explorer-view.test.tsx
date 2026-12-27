@@ -1026,6 +1026,39 @@ for (const stop of [true, false]) test(stop ? "a tap to stop a glide does not se
 		});
 });
 
+test("a finger beside a landmark or on its name selects it, a second tap goes in, and the browser gets no click", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, all, waitFor, window, search, key }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get(".explorer-map")!, overlay = all(".explorer-overlay").at(-1)!;
+			const context = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+				get: (target, name: string) => target[name] ?? (() => {}), set: () => true,
+			});
+			Object.defineProperty(overlay, "getContext", { value: () => context });
+			// Draw again, now with a context.
+			await key("e");
+			const tap = (x: number, y: number, time: number) => act(async () => {
+				for (const type of ["pointerdown", "pointerup"]) {
+					const event = new window.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: y, button: 0 });
+					Object.defineProperty(event, "timeStamp", { value: type === "pointerup" ? time + 40 : time });
+					canvas.dispatchEvent(event as unknown as Event);
+				}
+			});
+			await tap(464, 330, 100);
+			await waitFor(() => search().system === "10477373803");
+			await key("Escape");
+			await waitFor(() => search().system === undefined);
+			await tap(498, 310, 1000);
+			await waitFor(() => search().system === "10477373803");
+			const end = new window.Event("touchend", { bubbles: true, cancelable: true });
+			canvas.dispatchEvent(end as unknown as Event);
+			expect(end.defaultPrevented).toBe(true);
+			expect(search().view).toBeUndefined();
+			await tap(500, 308, 1200);
+			await waitFor(() => search().view === "orrery");
+		});
+});
+
 test("drawing a box ignores a second contact", async () => {
 	await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=30&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
 		async ({ get, waitFor, window, search, setRange, click }) => {

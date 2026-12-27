@@ -6,7 +6,7 @@ const view = { width: 1194, height: 834 };
 const camera: Camera = { mode: "3d", pitch: 48, yaw: 12, target: { x: -125, y: 42, z: 700 }, distance: 900 };
 const point = (x: number, y: number) => ({ x, y });
 
-/** With less slack for taps, so that a drag begins early. */
+/** The first pixels of a drag are the slack of a tap, which do not move the map. With less of it, every frame here can be compared. */
 function start(...points: ScreenPoint[]) {
 	const input = new MapTouch(4);
 	points.forEach((p, id) => input.down(id, p, id * 8));

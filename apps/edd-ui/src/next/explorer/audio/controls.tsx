@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Camera, Vec3 } from "../camera";
+import type { Chosen } from "./chime";
 import type { Tuning } from "./mix";
 import { cameraMotion } from "./motion";
 import type { createSoundscape, Samples, sampleNames } from "./soundscape";
@@ -7,9 +8,9 @@ import type { Engine } from "../../orrery/engine";
 
 export interface MapCues {
 	depart(): void;
-	arrive(): void;
+	arrive(chosen?: Chosen): void;
 	cancel(): void;
-	select(): void;
+	select(chosen?: Chosen): void;
 }
 
 type Instrument = ReturnType<typeof createSoundscape>;
@@ -29,17 +30,17 @@ export function navigation(sound: Pick<Instrument, "depart" | "chime" | "silence
 			if (flying) sound.silence();
 			flying = false;
 		},
-		arrive() {
+		arrive(chosen?: Chosen) {
 			if (flying) {
 				sound.silence();
-				sound.chime();
+				sound.chime(chosen);
 			}
 			flying = false;
 		},
-		select() {
+		select(chosen?: Chosen) {
 			sound.silence();
 			flying = false;
-			sound.chime();
+			sound.chime(chosen);
 		},
 	};
 }

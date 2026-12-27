@@ -83,22 +83,22 @@ function Trip({ itinerary, rules, start, fly, showTrip }: { itinerary: Itinerary
 /** Hands the plan to the server, which follows it in the journal from then on. */
 function StartTrip({ legs, credentials, started }: { legs: readonly Leg[]; credentials: Credentials; started: () => void }) {
 	const client = useQueryClient(), { feed, error } = useExpeditions(credentials);
-	const here = useRef(true);
+	const here = useRef(true), active = feed?.selected;
 	useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 	const start = useMutation({
-		mutationFn: () => changeTrip({ action: "start", stops: stopsOf(legs) }, credentials),
+		// On the way, the plan takes the place of the stops that are left.
+		mutationFn: () => changeTrip(active ? { action: "change_aim", expedition: active.id, aim: "survey", stops: stopsOf(legs) } : { action: "start", stops: stopsOf(legs) }, credentials),
 		// Another commander can be chosen by now, whose map this must not open.
 		onSuccess: async answer => { await keepAnswer(client, credentials.revision, answer); if (here.current) started(); },
 		onError: () => client.invalidateQueries({ queryKey: ["expeditions", credentials.revision] }),
 	});
 	if (isMissing(error)) return null;
 	const why = credentials.canMaintain === false ? "Only an administrator can start an expedition."
-		: legs.length > mostStops ? `An expedition can have ${mostStops} stops, with those for fuel. Plan fewer.`
-		: feed?.selected ? "Another expedition is active. Finish it first." : undefined;
+		: legs.length > mostStops ? `An expedition can have ${mostStops} stops, with those for fuel. Plan fewer.` : undefined;
 	return <div className={styles.start}>
-		<div className="controls"><Button look="primary" icon="flag" disabled={!!why || start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting…" : "Start this expedition"}</Button>
-			{feed?.selected && <Button onClick={started}>Show the active one</Button>}</div>
-		<p className="readout" role="status">{why ?? (start.error ? start.error.message : "Track visits and compare your scans with the public catalog. Your itinerary stays private.")}</p>
+		<div className="controls"><Button look="primary" icon="flag" disabled={!!why || start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting…" : active ? "Continue your expedition with this" : "Start this expedition"}</Button>
+			{active && <Button onClick={started}>Show the active one</Button>}</div>
+		<p className="readout" role="status">{why ?? (start.error ? start.error.message : active ? "It becomes the next leg. The stops that are left now are dropped, and all that you did stays." : "Track visits and compare your scans with the public catalog. Your itinerary stays private.")}</p>
 	</div>;
 }
 
@@ -211,7 +211,7 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 			setOpen(false);
 			setAlone(true);
 		}
-		const { center, distance } = overview({ start: asked!.start.position, legs: itinerary!.legs });
+		const { center, distance } = overview([asked!.start.position, ...itinerary!.legs.map(({ to }) => to.position)]);
 		fly(center, distance);
 	};
 	const short = shown?.region.coverage.filter(({ complete }) => !complete) ?? [];

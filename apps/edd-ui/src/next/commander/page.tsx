@@ -3,6 +3,7 @@ import { useContext, type ComponentType } from "react";
 import { sessionContext } from "../access";
 import { SharedVoice } from "../events";
 import { Button, Empty, Rank, Tabs, useTab, type Tab } from "../ui";
+import { Colonies } from "./colonies";
 import styles from "./commander.module.css";
 import { Exploration } from "./exploration";
 import { Inventory } from "./inventory";
@@ -21,6 +22,7 @@ const sections = [
 	{ id: "missions", label: "Missions", page: Missions },
 	{ id: "exploration", label: "Exploration", page: Exploration },
 	{ id: "travel", label: "Travel", page: Travel },
+	{ id: "colonies", label: "Colonies", page: Colonies },
 ] as const satisfies readonly (Tab & { page: ComponentType })[];
 
 /** Everything about the commander who plays, one section at a time. */

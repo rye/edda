@@ -12,12 +12,16 @@
 .projection button:focus-visible { outline-offset: -3px; }
 .group { display: grid; gap: .15rem; }
 /* Like the menus beside it, and as wide with either label. */
-.legend {
+.legend, .trip {
 	flex: none; display: flex; align-items: center; gap: .45rem; min-width: 8.9rem; min-height: 2.5rem; padding: .4rem .8rem; border-color: transparent;
 	background: none; font: 600 .9375rem/1.2 var(--font); white-space: nowrap;
 }
-.legend > svg { flex: none; color: var(--accent); }
+:is(.legend, .trip) > svg { flex: none; color: var(--accent); }
 .narrow, .part { display: none; }
+/* Its name is there where the bar has room for it. */
+.trip { justify-content: center; min-width: 2.75rem; }
+.trip[aria-pressed=true] { background: var(--accent-wash); }
+@media (width < 80rem) { .trip > span { display: none; } }
 .pages { display: grid; grid-template-columns: auto auto; }
 .about { padding: 0 .7rem .5rem; color: var(--soft); font-size: var(--text-small); overflow-wrap: anywhere; }
 .age {
@@ -28,7 +32,7 @@
 .age output { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (pointer: coarse) {
 	.projection button { min-height: 2.75rem; }
-	.legend { min-height: 2.75rem; }
+	.legend, .trip { min-height: 2.75rem; }
 }
 /* Leave room for the filter button and the full layer name on small tablets. */
 @media (52rem <= width < 60rem) {
@@ -64,11 +68,10 @@
 }
 /* Phones have room for the words, and narrow ones for nothing else. */
 @media (width < 27rem) {
-	.menu:not(.options) > button > svg:first-child { display: none; }
+	.menu:not(.options) > button > svg { display: none; }
+	.projection button { min-width: 2.25rem; padding-inline: .3rem; }
 }
 @media (width < 24rem) {
-	.projection button { min-width: 2.25rem; padding-inline: .3rem; }
-	.menu:not(.options) > button > svg { display: none; }
 	.menu > button { padding-inline: .5rem; }
 }
 /* Hidden, only the options button is left, over the map. The rest is in its menu. */

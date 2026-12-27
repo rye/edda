@@ -184,7 +184,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			note={commander.location ? `Last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
 				: unavailableText(commander.error)}>Commander</MenuItem>
 		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore.">Targets</MenuItem>
-		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Track your stops, scans and changes to the public catalog.">Expedition</MenuItem>}
+		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Your trip: the next stop, your trail and what you found.">Expedition</MenuItem>}
 		<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
 		<h3>Landmarks</h3>
 		{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
@@ -229,6 +229,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			<MenuItem icon="info" hotkey="?" pressed={help.on} onClick={help.toggle} note="The map's controls and legend.">Help</MenuItem>
 			{about && <><h3>About this map</h3><p className={`explorer-about ${styles.about}`}>{about}</p></>}
 		</Menu>
+		{bar.on && trip && <button type="button" className={styles.trip} title="Your trip: the next stop, your trail and what you found" aria-label="Expedition" aria-pressed={trip.on} onClick={trip.toggle}>
+			<Icon name="flag" /><span>Expedition</span></button>}
 		{bar.on && <button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
 			<Icon name={legend.on ? "eye-off" : "eye"} />
 			{/* In a narrow window an open panel has the legend's place, and only the scale is left to hide. */}

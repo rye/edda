@@ -4,7 +4,7 @@
 //! Scans and completed samples are held until a sale lists them or a death
 //! loses them. Names that could mean two systems never clear anything, and an
 //! uncertain loss stays held and marked.
-mod held;
+pub(crate) mod held;
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +13,7 @@ use crate::fields::{credits, label, optional_decimal};
 use crate::vehicle::ship_was_lost;
 use crate::{Evidence, Vehicle};
 use chrono::DateTime;
-use edd_exploration_scoring::body_value::BodyValueInput;
+pub(crate) use edd_exploration_scoring::body_value::BodyValueInput;
 use held::{Body, Organism, System};
 pub use held::{ExobiologyTotals, ExplorationTotals, OrganismRow, SystemRow, Unvalued};
 use serde::Serialize;
@@ -445,10 +445,7 @@ impl UnsoldData {
 		{
 			return Some(());
 		}
-		let efficient = event["ProbesUsed"]
-			.as_u64()
-			.zip(event["EfficiencyTarget"].as_u64())
-			.is_some_and(|(used, target)| used <= target);
+		let efficient = held::is_efficient(event);
 		if let Some(body) = self.body(address, body_id, Evidence::new(event, sequence)) {
 			body.mapped(efficient);
 		}
@@ -791,6 +788,13 @@ impl UnsoldData {
 	#[must_use]
 	pub fn exobiology(&self) -> ExobiologyTotals {
 		held::exobiology_totals(&self.organisms, &self.species_values)
+	}
+
+	/// The base value of a species from the commander's latest sale of it. `None` if
+	/// they never sold one.
+	#[must_use]
+	pub fn species_value(&self, species: &str) -> Option<u64> {
+		self.species_values.get(&species.to_lowercase()).copied()
 	}
 
 	/// Unsold systems, the one held longest first.

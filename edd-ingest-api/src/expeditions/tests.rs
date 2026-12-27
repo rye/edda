@@ -10,7 +10,7 @@ use super::{
 	*,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use edd_commander::body_scans::{BodyScans, Span};
+use edd_commander::body_scans::BodyScans;
 use edd_galaxy_search::{CatalogBody, CatalogEntry, CatalogRead, CatalogState};
 use edd_journal_protocol::expeditions::{BeforePlot, SystemEvidence};
 use plotted_routes::reconnaissance::Plot;
@@ -86,6 +86,7 @@ impl Watch {
 					after_sequence: 0,
 					ended: None,
 				}],
+				legs: Vec::new(),
 				stops: vec![stop(StopKind::Lead, SYSTEM)],
 				systems: std::iter::once((SYSTEM.unsigned_abs(), SystemEvidence::default()))
 					.collect(),
@@ -151,6 +152,8 @@ fn stop(kind: StopKind, address: i64) -> ExpeditionStop {
 		position_ly: [0.0; 3],
 		note: None,
 		skipped: false,
+		leg: 0,
+		added: None,
 	}
 }
 

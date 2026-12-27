@@ -78,6 +78,7 @@ beforeAll(async () => {
 				path: url.pathname, query: url.search, body: await request.text(),
 				authForwarded: request.headers.get("authorization") === auth.authorization,
 				forwardingHeader: request.headers.has("x-forwarded-host"),
+				...(url.pathname !== "/v1/example" || request.headers.has("x-forwarded-for")) && { callers: request.headers.get("x-forwarded-for") },
 			}, { headers: { connection: "x-hop", "x-hop": "upstream only" } });
 		},
 		websocket: {
@@ -418,6 +419,12 @@ test("proxies request and response, health routes, and strips hop-by-hop headers
 		path: "/v1/example", query: "?q=one", body: "synthetic input", authForwarded: true, forwardingHeader: false,
 	});
 	expect((await fetch(new URL("/health/ready", url))).status).toBe(200);
+});
+
+test("only public searches say who asked, after whatever the caller claims", async () => {
+	const callers = async (path: string) => (await (await fetch(new URL(path, tokenUi.server.url), { headers: { ...auth, "x-forwarded-for": "192.0.2.1" } })).json()).callers;
+	expect(await callers("/v1/public/search")).toBe("192.0.2.1, 127.0.0.1");
+	expect(await callers("/v1/other")).toBeNull();
 });
 
 test("streams the first SSE event before the upstream ends", async () => {

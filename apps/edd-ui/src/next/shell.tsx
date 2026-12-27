@@ -1,9 +1,9 @@
 import { createPortal } from "react-dom";
 import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, lazyRouteComponent, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { firstSection, movedSections } from "../backend-paths";
 import { DashboardAccess, useAccessMode } from "./access";
-import { AccountView, ConfirmView, EnrollView } from "./account";
+import { AccountView, ConfirmView, EnrollView, type GuestPage } from "./account";
 import { signedOut, useAccount } from "./account-state";
 import { PairView } from "./collectors";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
@@ -76,6 +76,12 @@ function DashboardPages({ slot, path, children }: { slot: HTMLDivElement | null;
 	</Listening.Provider>;
 }
 
+const GuestSearch = lazy(() => import("./public-search").then(({ GuestSearch }) => ({ default: GuestSearch }),
+	// Without its script, visitors can still sign in.
+	() => ({ default: ({ page }: ComponentProps<GuestPage>) => <>{page}</> })));
+/** Search, for those who are not signed in. */
+const SearchGuest: GuestPage = props => <Suspense fallback={<Loading />}><GuestSearch {...props} /></Suspense>;
+
 function Dashboard() {
 	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
 	// The page that shows. The router's address is already the next one's while the script of that page loads.
@@ -90,7 +96,7 @@ function Dashboard() {
 			<Navigation path={path} fromLink={fromLink} />
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
-		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
+		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess Guest={path === "/search" ? SearchGuest : undefined}><CommanderAccess><SystemDirectory>
 			<DashboardPages slot={searchSlot} path={path}>
 				{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 				<EventsSession><Outlet /></EventsSession>

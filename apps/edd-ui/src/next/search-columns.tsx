@@ -211,6 +211,15 @@ const body: Column = {
 		<Link to="/system/$address" params={{ address: row.system_address }} search={{ tab: "bodies" } as never}>{row.body_name ?? "Unnamed body"}</Link>, classWords({ class: row.sub_type })),
 };
 
+/** The columns that name a place, without the links to its page, by their ids. */
+export const places: Readonly<Record<string, Column["cell"]>> = {
+	system: row => <SystemName name={row.system_name ?? "Unnamed system"} />,
+	station: row => named(<StationIcon type={row.station_type} size="2rem" />, <strong>{stationName({ name: row.station_name })}</strong>, stationType(row.station_type)),
+	body: row => named(<BodyArt body={row.body ?? { body_id: Number(row.body_id), name: row.body_name, kind: "planet", class: row.sub_type }} address={row.system_address} size="2rem" tight />,
+		<strong>{row.body_name ?? "Unnamed body"}</strong>, classWords({ class: row.sub_type })),
+	claim_port: undefined, departure: undefined, support: undefined,
+};
+
 const distance = amount("distance", "Distance", row => row.distance_ly, { unit: " ly", most: 1, descending: false });
 const arrival: Column = { ...amount("arrival", "Arrival", row => row.distance_to_arrival_ls, { descending: false }), cell: row => lightSeconds(row.distance_to_arrival_ls) };
 const pad: Column = {
@@ -384,7 +393,7 @@ const geologyText = { reported: "Reported", unknown: "Nobody has looked", none_r
 export const farmingColumns = (): Column[] => [
 	body, system,
 	{ ...percent("surface", "On the surface", row => row.farming?.surface_percent), big: true },
-	{ ...percent("share", "Share of drops", row => row.farming?.pool_share_percent), big: true },
+	{ ...percent("share", "Estimated pool share", row => row.farming?.pool_share_percent), big: true },
 	{ ...distance, big: true },
 	{
 		id: "method", label: "Collect", value: row => row.farming?.method?.collect ?? null,

@@ -3,11 +3,17 @@
 use anyhow::{Result, ensure};
 use axum::{
 	Router,
+	extract::ConnectInfo,
 	http::{HeaderValue, StatusCode, header},
 	middleware::map_response,
 	response::Response,
 };
-use hyper::rt::{Read, ReadBufCursor, Write};
+use hyper::{
+	Request,
+	body::Incoming,
+	rt::{Read, ReadBufCursor, Write},
+	service::{Service, service_fn},
+};
 use hyper_util::rt::TokioIo;
 use std::{
 	io::{self, IoSlice},
@@ -103,6 +109,7 @@ async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 /// One owner accepts sockets and reaps completed tasks before each next accept.
 /// Saturation closes the newly accepted socket. The supplied router retains
 /// responsibility for request limits and workers surviving HTTP cancellation.
+/// Each request has the address of its connection as [`ConnectInfo<SocketAddr>`].
 ///
 /// # Errors
 /// Returns an error for invalid limits or if the listener cannot accept a connection.
@@ -152,7 +159,7 @@ pub async fn serve_transport(
 			changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break;}}
 			Some(_)=children.join_next(),if !children.is_empty()=>{}
 			accepted=listener.accept()=>{
-				let (stream,_)=accepted?;
+				let (stream,peer)=accepted?;
 				let Ok(permit)=Arc::clone(&slots).try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
 				let app=app.clone();
 				let tls=tls.clone();
@@ -166,9 +173,9 @@ pub async fn serve_transport(
 							result=tokio::time::timeout_at(until,tls.acceptor.accept(stream))=>result,
 							()=stopping(&mut shutdown)=>return,
 						};
-						if let Ok(Ok(stream))=handshake {connection(stream,permit,app,limits,shutdown,deadline).await;}
+						if let Ok(Ok(stream))=handshake {connection((stream,peer),permit,app,limits,shutdown,deadline).await;}
 					} else {
-						connection(stream,permit,app,limits,shutdown,deadline).await;
+						connection((stream,peer),permit,app,limits,shutdown,deadline).await;
 					}
 				});
 			}
@@ -182,7 +189,7 @@ pub async fn serve_transport(
 	Ok(())
 }
 async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
-	stream: I,
+	(stream, peer): (I, SocketAddr),
 	permit: OwnedSemaphorePermit,
 	app: Router,
 	limits: Limits,
@@ -195,7 +202,7 @@ async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 		_permit: permit,
 		_closed: closed,
 	};
-	drive_http(io, app, limits, shutdown.clone(), deadline).await;
+	drive_http(io, (app, peer), limits, shutdown.clone(), deadline).await;
 	// The HTTP driver returns after handing off an upgrade. The I/O keeps
 	// its physical slot, and graceful shutdown waits for the upgraded owner.
 	if let Shutdown::Graceful(drain) = limits.shutdown {
@@ -211,12 +218,16 @@ async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 
 async fn drive_http<I: Read + Write + Unpin + Send + 'static>(
 	io: I,
-	app: Router,
+	(app, peer): (Router, SocketAddr),
 	limits: Limits,
 	mut shutdown: watch::Receiver<bool>,
 	deadline: Option<tokio::time::Instant>,
 ) {
-	let service = hyper_util::service::TowerToHyperService::new(app);
+	let app = hyper_util::service::TowerToHyperService::new(app);
+	let service = service_fn(move |mut request: Request<Incoming>| {
+		request.extensions_mut().insert(ConnectInfo(peer));
+		app.call(request)
+	});
 	let mut builder = hyper::server::conn::http1::Builder::new();
 	builder
 		.timer(hyper_util::rt::TokioTimer::new())

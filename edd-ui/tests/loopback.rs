@@ -49,7 +49,10 @@ async fn echo(headers: HeaderMap) -> String {
 
 /// Answers with what it was asked, and with what the access rules depend on.
 async fn public_search(headers: HeaderMap, body: String) -> (StatusCode, String) {
-	let answer = format!("{}|{body}", echo(headers).await);
+	let callers = headers.get_all("x-forwarded-for").iter();
+	let callers: Vec<_> = callers.map(|value| value.to_str().unwrap()).collect();
+	let callers = callers.join(";");
+	let answer = format!("{}|{callers}|{body}", echo(headers).await);
 	(StatusCode::FORBIDDEN, answer)
 }
 
@@ -371,15 +374,21 @@ async fn public_searches_are_answered_by_the_api_alone() {
 		let fixture = with_options(options, api_has_accounts).await;
 		// Nobody is asked for a session, and the server's own token stays here. The
 		// answer is the one that a direct request gets, a refusal too.
-		for server in [fixture.ui, fixture.api] {
+		// Only the caller's address is added, for the limits of each caller.
+		for (server, callers) in [
+			(fixture.ui, "192.0.2.1, 127.0.0.1"),
+			(fixture.api, "192.0.2.1"),
+		] {
 			let answer = client()
 				.post(format!("http://{server}/v1/public/search/systems"))
+				.header("x-forwarded-for", "192.0.2.1")
+				.header("connection", "x-forwarded-for")
 				.body(r#"{"limit":1}"#)
 				.send()
 				.await
 				.unwrap();
 			assert_eq!(answer.status(), 403, "{options:?}");
-			let expected = format!("-|-|{}|{{\"limit\":1}}", fixture.api);
+			let expected = format!("-|-|{}|{callers}|{{\"limit\":1}}", fixture.api);
 			assert_eq!(answer.text().await.unwrap(), expected, "{options:?}");
 		}
 		assert_eq!(fixture.asked.load(Ordering::Relaxed), 0);

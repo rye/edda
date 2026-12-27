@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentProps, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type AccountEvent, type Link, type Person, type PersonChange } from "./account-api";
 import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
 import { Collectors } from "./collectors";
@@ -13,19 +13,30 @@ const Unsupported = () => <p role="alert">This browser cannot use passkeys here.
 /** Comes after the page, which has room for it from the start and works without it. */
 const WelcomeArt = lazy<ComponentType>(() => import("./welcome-art").then(({ WelcomeArt }) => ({ default: WelcomeArt }), () => ({ default: () => null })));
 
-function SignIn({ onDone }: { onDone: () => Promise<unknown> }) {
+/** Signs in with a passkey, or says why this browser can't. */
+function SignInButton({ onDone, ...rest }: { onDone: () => Promise<unknown> } & Pick<ComponentProps<typeof Button>, "look" | "autoFocus">) {
 	const { busy, run, status } = useAction();
-	return <Hero title="Sign in" seed="Eddington" art={<Suspense><WelcomeArt /></Suspense>}
-		lede={<p>New here, or lost your passkeys? Ask an administrator for a link.</p>}
-		actions={<>
-			{passkeysSupported() ? <Button look="primary" icon="key-round" autoFocus disabled={busy}
-				onClick={() => void run(async () => { await signIn(); await onDone(); })}>Sign in with a passkey</Button> : <Unsupported />}
-			{status}
-		</>} />;
+	return <>
+		{passkeysSupported() ? <Button {...rest} icon="key-round" disabled={busy}
+			onClick={() => void run(async () => { await signIn(); await onDone(); })}>Sign in with a passkey</Button> : <Unsupported />}
+		{status}
+	</>;
 }
 
-/** Shows the dashboard to a signed-in user, and the sign-in page to everyone else. */
-export function AccountAccess({ children }: { children: (credentials: Credentials) => ReactNode }) {
+function SignIn({ onDone }: { onDone: () => Promise<unknown> }) {
+	return <Hero title="Sign in" seed="Eddington" art={<Suspense><WelcomeArt /></Suspense>}
+		lede={<p>New here, or lost your passkeys? Ask an administrator for a link.</p>}
+		actions={<SignInButton look="primary" autoFocus onDone={onDone} />} />;
+}
+
+/**
+ * What a page shows to those who are not signed in. `button` signs in, and `page` is the sign-in page,
+ * for when there is nothing else to show.
+ */
+export type GuestPage = ComponentType<{ button: ReactNode; page: ReactNode }>;
+
+/** Shows the dashboard to a signed-in user, and the sign-in page or `Guest` to everyone else. */
+export function AccountAccess({ Guest, children }: { Guest?: GuestPage; children: (credentials: Credentials) => ReactNode }) {
 	const client = useQueryClient();
 	const user = useAccount();
 	const [revision, refresh] = useState(0);
@@ -49,13 +60,15 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 	}, [refused, reconnect]);
 	if (user.isPending) return <p role="status">Loading account…</p>;
 	if (signedOut(user.error)) {
-		return <>{note}<SignIn onDone={async () => {
+		const onDone = async () => {
 			clear();
 			// Nothing that an earlier user loaded may stay.
 			client.removeQueries({ predicate: query => query.queryKey[0] !== "session" && query.queryKey[0] !== "account" });
 			await refetch();
 			reconnect();
-		}} /></>;
+		};
+		const page = <SignIn onDone={onDone} />;
+		return <>{note}{Guest ? <Guest button={<SignInButton onDone={onDone} />} page={page} /> : page}</>;
 	}
 	if (!user.data) return <p role="alert">{failure(user.error)}</p>;
 	if (refused) {

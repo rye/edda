@@ -4,6 +4,9 @@
 //! the operator approved exactly this question near this place, and measurements that
 //! still apply prove that it is quick. Nothing here can reach a commander: this module
 //! gets neither their data nor a credential, and ignores what callers say they are.
+//!
+//! Every request also has to fit the budgets of its caller and of all callers together,
+//! whichever route it takes. They bound what many quick searches cost.
 use crate::{
 	Credential,
 	dashboard::secured,
@@ -17,27 +20,32 @@ use axum::{
 	Json, Router,
 	body::Body,
 	extract::{Path, RawQuery, State},
-	http::StatusCode,
+	http::{Extensions, HeaderMap, HeaderValue, StatusCode, header::RETRY_AFTER},
 	response::{IntoResponse, Response},
 	routing::{get, post},
 };
 use edd_galaxy_search::{
-	DEFAULT_TIME, Refused,
+	DEFAULT_TIME,
 	measure::{self, Origin},
 	qualify::{Candidate, Environment, Reason},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+	net::IpAddr,
 	path::{self, PathBuf},
 	sync::{Arc, PoisonError, RwLock},
 	time::{Duration, Instant},
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 
+mod budgets;
+mod callers;
 mod policy;
 
-use policy::Policy;
+use budgets::{Budgets, Limits, Visit, Wait};
+use callers::Callers;
+use policy::{Admitted, Offer, Policy};
 
 /// Among the reports about the installation, which only administrators read.
 const REPORT: &str = "/v1/dashboard/galaxy/public-search";
@@ -50,7 +58,7 @@ const READING: usize = 4;
 /// Searches at once. The galaxy has two connections, so one is always left for people
 /// with an account.
 const SEARCHING: usize = 1;
-/// Requests that a refusal names. The list has all of them.
+/// Approved requests that an answer names. The list has all of them.
 const ALTERNATIVES: usize = 5;
 
 /// How soon a changed file or database counts.
@@ -71,6 +79,12 @@ pub(crate) struct Config {
 	approvals: PathBuf,
 	criteria: PathBuf,
 	evidence: PathBuf,
+	/// Proxies in front of the API, the dashboard server included. They tell who asked
+	/// them, which nobody else is believed about.
+	#[serde(default)]
+	trusted_proxies: Vec<IpAddr>,
+	#[serde(default)]
+	limits: Limits,
 }
 
 impl Config {
@@ -103,7 +117,7 @@ impl Config {
 			has_accounts || !self.enabled,
 			"public_search needs [edd-ingest-api.accounts], which keep everything else private"
 		);
-		Ok(())
+		self.limits.validate()
 	}
 }
 
@@ -124,6 +138,8 @@ enum Refusal {
 	NotApproved,
 	/// It is approved, but not known to be quick at the moment.
 	NotProven,
+	/// It is approved and quick, but costs more than one caller may ever use.
+	ExceedsLimits,
 	/// The policy itself can't be read at the moment.
 	Unavailable,
 }
@@ -147,9 +163,21 @@ impl Refusal {
 			Self::InvalidRequest | Self::NeedsPrivateData | Self::PlaceNotResolved => {
 				StatusCode::BAD_REQUEST
 			}
-			Self::NotApproved | Self::NotProven => StatusCode::FORBIDDEN,
+			Self::NotApproved | Self::NotProven | Self::ExceedsLimits => StatusCode::FORBIDDEN,
 			Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
 		}
+	}
+}
+
+/// A refusal, with the question if it could be read.
+struct Refused {
+	why: Refusal,
+	asked: Option<Candidate>,
+}
+
+impl From<Refusal> for Refused {
+	fn from(why: Refusal) -> Self {
+		Self { why, asked: None }
 	}
 }
 
@@ -159,14 +187,14 @@ struct Current {
 	policy: Result<Policy, String>,
 	environment: Option<Environment>,
 	/// The approved requests that would have run then.
-	offers: Vec<Value>,
+	offers: Vec<Offer>,
 	at: Instant,
 }
 
 impl Current {
-	fn new(policy: Result<Policy>, environment: Option<Environment>) -> Self {
+	fn new(policy: Result<Policy>, environment: Option<Environment>, limits: Limits) -> Self {
 		let offers = match &policy {
-			Ok(policy) => policy.offers(environment.as_ref(), chrono::Utc::now()),
+			Ok(policy) => policy.offers(environment.as_ref(), chrono::Utc::now(), limits),
 			Err(_) => Vec::new(),
 		};
 		Self {
@@ -187,6 +215,8 @@ struct Shared {
 	galaxy: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 	current: RwLock<Option<Arc<Current>>>,
+	callers: Callers,
+	budgets: Budgets,
 	reading: Semaphore,
 	searching: Arc<Semaphore>,
 }
@@ -194,6 +224,8 @@ struct Shared {
 impl PublicSearch {
 	fn new(config: Config, galaxy: Option<GalaxyReader>, metrics: SearchMetrics) -> Self {
 		Self(Arc::new(Shared {
+			callers: Callers::new(&config.trusted_proxies),
+			budgets: Budgets::new(config.limits),
 			config,
 			galaxy,
 			metrics,
@@ -226,6 +258,7 @@ impl PublicSearch {
 				_ = shutdown.wait_for(|stop| *stop) => return,
 				_ = every.tick() => {}
 			}
+			self.0.budgets.sweep();
 			self.refresh().await;
 			let Some(current) = self.current() else {
 				continue;
@@ -262,7 +295,7 @@ impl PublicSearch {
 			}
 			None => None,
 		};
-		self.set(Current::new(policy, environment));
+		self.set(Current::new(policy, environment, self.0.config.limits));
 	}
 
 	fn set(&self, current: Current) {
@@ -283,39 +316,92 @@ impl PublicSearch {
 		known.clone().filter(|current| current.at.elapsed() < STALE)
 	}
 
-	/// Decides about a request before anything is spent on it.
-	fn admit(&self, kind: &str, query: Option<&str>, body: &[u8]) -> Result<Candidate, Refusal> {
+	/// Counts a request before anything is done for it.
+	fn enter(&self, extensions: &Extensions, headers: &HeaderMap) -> Result<Visit, Wait> {
+		let found = self.0.callers.find(extensions, headers);
+		if found.has_untrusted_forward {
+			self.0.budgets.count_untrusted_forward();
+		}
+		self.0.budgets.enter(found.caller)
+	}
+
+	/// Decides about a request before the database is used for it.
+	fn admit(&self, kind: &str, query: Option<&str>, body: &[u8]) -> Result<Admitted, Refused> {
 		if query.is_some() {
 			// No parameter means anything here, least of all a commander.
-			return Err(Refusal::InvalidRequest);
+			return Err(Refusal::InvalidRequest.into());
 		}
-		let candidate = Candidate::read(kind, body)?;
+		let candidate = Candidate::read(kind, body).map_err(Refusal::from)?;
 		let current = self.current().ok_or(Refusal::Unavailable)?;
 		let policy = current
 			.policy
 			.as_ref()
 			.map_err(|_problem| Refusal::Unavailable)?;
-		policy.admit(candidate, current.environment.as_ref(), chrono::Utc::now())
+		policy
+			.admit(
+				&candidate,
+				current.environment.as_ref(),
+				chrono::Utc::now(),
+				self.0.config.limits,
+			)
+			.map(|cost| Admitted {
+				candidate: candidate.clone(),
+				cost,
+			})
+			.map_err(|why| Refused {
+				why,
+				asked: Some(candidate),
+			})
 	}
 
-	fn refuse(&self, kind: &str, refusal: Refusal) -> Response {
+	/// Approved requests that are like this one, and how they differ from it.
+	fn alternatives(
+		&self,
+		kind: &str,
+		asked: Option<&Candidate>,
+		fits: impl Fn(&Offer) -> bool,
+	) -> Vec<Value> {
 		let current = self.current();
-		let mut offers: Vec<_> = current.iter().flat_map(|current| &current.offers).collect();
-		offers.sort_by_key(|offer| offer["kind"] != kind);
-		offers.truncate(ALTERNATIVES);
-		let answer = json!({
+		let offers = current.iter().flat_map(|current| &current.offers);
+		let mut offers: Vec<_> = offers
+			.filter(|offer| fits(offer))
+			.map(|offer| (offer, asked.map(|asked| offer.differences(asked))))
+			.collect();
+		offers.sort_by_key(|(offer, differs)| {
+			(offer.kind() != kind, differs.as_ref().map_or(0, Vec::len))
+		});
+		let offers = offers.into_iter().take(ALTERNATIVES);
+		let offers = offers.map(|(offer, differs)| {
+			let mut offer = offer.describe();
+			if let Some(differs) = differs {
+				offer["differs"] = json!(differs);
+			}
+			offer
+		});
+		offers.collect()
+	}
+
+	/// The answer to what the policy doesn't allow, now or ever.
+	fn refuse(&self, kind: &str, refused: &Refused) -> Response {
+		self.0.budgets.count_refusal();
+		let mut answer = json!({
 			"error": "public_search_refused",
-			"reason": refusal,
-			"alternatives": offers,
+			"reason": refused.why,
+			"alternatives": self.alternatives(kind, refused.asked.as_ref(), |_| true),
 			"all_alternatives": LIST,
 		});
-		(refusal.status(), Json(answer)).into_response()
+		// Only this one can end by itself.
+		let retry = (refused.why == Refusal::Unavailable).then_some(REFRESH);
+		if let Some(retry) = retry {
+			answer["retry_after_seconds"] = json!(retry.as_secs());
+		}
+		with_retry(refused.why.status(), answer, retry)
 	}
 
-	async fn answer(&self, kind: &str, query: Option<&str>, body: Body) -> Response {
-		let candidate = {
+	async fn answer(&self, kind: &str, query: Option<&str>, body: Body, visit: Visit) -> Response {
+		let admitted = {
 			let Ok(_place) = self.0.reading.try_acquire() else {
-				return busy();
+				return wait(self.0.budgets.busy(), None);
 			};
 			let body = axum::body::to_bytes(body, MOST_BYTES);
 			let body = match tokio::time::timeout(BODY_TIME, body).await {
@@ -325,24 +411,36 @@ impl PublicSearch {
 			};
 			self.admit(kind, query, &body)
 		};
-		let candidate = match candidate {
-			Ok(candidate) => candidate,
-			Err(refusal) => return self.refuse(kind, refusal),
+		let Admitted { candidate, cost } = match admitted {
+			Ok(admitted) => admitted,
+			Err(refused) => return self.refuse(kind, &refused),
 		};
-		let Ok(place) = Arc::clone(&self.0.searching).try_acquire_owned() else {
-			return busy();
+		// Visitors don't even line up for a connection while others have all of them.
+		let galaxy = self.0.galaxy.as_ref();
+		let place = Arc::clone(&self.0.searching).try_acquire_owned().ok();
+		let Some(place) = place.filter(|_| !galaxy.is_some_and(GalaxyReader::is_exhausted)) else {
+			return wait(self.0.budgets.busy(), None);
 		};
+		if let Err(longer) = visit.spend(cost) {
+			// Nothing that costs as much would run either.
+			let cheaper = |offer: &Offer| offer.cost < cost && visit.affords(offer.cost);
+			let alternatives = self.alternatives(kind, Some(&candidate), cheaper);
+			return wait(longer, Some(alternatives));
+		}
 		// A caller who leaves doesn't end the search: PostgreSQL would go on with the
 		// statement, and the place would be free for the next one too early.
+		let (sender, answer) = oneshot::channel();
 		let this = self.clone();
-		let search = tokio::spawn(async move {
-			let response = this.search(&candidate).await;
-			drop(place);
-			response
+		tokio::spawn(async move {
+			let found = this.search(&candidate, cost, &visit).await;
+			drop((place, visit));
+			if sender.send(found).is_err() {
+				this.0.budgets.count_abandoned();
+			}
 		});
-		match tokio::time::timeout(DEADLINE, search).await {
+		match tokio::time::timeout(DEADLINE, answer).await {
 			Ok(Ok(Ok(response))) => response,
-			Ok(Ok(Err(refusal))) => self.refuse(kind, refusal),
+			Ok(Ok(Err(refusal))) => self.refuse(kind, &refusal.into()),
 			Ok(Err(_stopped)) => galaxy::error(
 				StatusCode::INTERNAL_SERVER_ERROR,
 				"galaxy_query_unavailable",
@@ -354,14 +452,19 @@ impl PublicSearch {
 	}
 
 	/// Runs an admitted request, counted like others.
-	async fn search(&self, candidate: &Candidate) -> Result<Response, Refusal> {
+	async fn search(
+		&self,
+		candidate: &Candidate,
+		cost: Duration,
+		visit: &Visit,
+	) -> Result<Response, Refusal> {
 		let body = candidate.request().to_string();
 		let kind = &candidate.question.kind;
 		let request = self
 			.0
 			.metrics
 			.start(Origin::Foreground, kind, body.as_bytes());
-		let search = self.find(candidate);
+		let search = self.find(candidate, cost, visit);
 		let Some(request) = request else {
 			return search.await;
 		};
@@ -375,17 +478,27 @@ impl PublicSearch {
 		found
 	}
 
-	async fn find(&self, candidate: &Candidate) -> Result<Response, Refusal> {
+	async fn find(
+		&self,
+		candidate: &Candidate,
+		cost: Duration,
+		visit: &Visit,
+	) -> Result<Response, Refusal> {
 		let unavailable =
 			|| galaxy::error(StatusCode::SERVICE_UNAVAILABLE, "typed_galaxy_unavailable");
 		let Some(galaxy) = &self.0.galaxy else {
 			return Ok(unavailable().into_response());
 		};
 		let found = async {
-			match galaxy.connect().await? {
-				Some(mut db) => candidate.find(&mut db, DEFAULT_TIME).await.map(Some),
-				None => Ok(None),
-			}
+			let Some(mut db) = galaxy.connect().await? else {
+				return Ok(None);
+			};
+			// A search holds one connection from here on, however many statements and
+			// searches around its rows it runs.
+			let began = tokio::time::Instant::now();
+			let found = candidate.find(&mut db, DEFAULT_TIME).await;
+			visit.settle(cost, began.elapsed());
+			found.map(Some)
 		};
 		match found.await {
 			Ok(Some(mut found)) => {
@@ -396,7 +509,7 @@ impl PublicSearch {
 			}
 			Ok(None) => Ok(unavailable().into_response()),
 			// For example an unknown commodity in an approved request.
-			Err(error) if error.is::<Refused>() => Err(Refusal::InvalidRequest),
+			Err(error) if error.is::<edd_galaxy_search::Refused>() => Err(Refusal::InvalidRequest),
 			Err(error) => {
 				measure::failed(&error);
 				Ok(query_failure(&error).into_response())
@@ -405,28 +518,54 @@ impl PublicSearch {
 	}
 
 	fn report(&self) -> Value {
-		let enabled = self.0.config.enabled;
+		let mut report = self.policy_report();
+		report["enabled"] = json!(self.0.config.enabled);
+		report["load"] = self.0.budgets.report();
+		report
+	}
+
+	fn policy_report(&self) -> Value {
 		let Some(current) = self.current() else {
-			return json!({"status": "not_read", "enabled": enabled, "approved": []});
+			return json!({"status": "not_read", "approved": []});
 		};
+		let limits = self.0.config.limits;
 		match &current.policy {
 			Ok(policy) => json!({
 				"status": "ready",
-				"enabled": enabled,
-				"approved": policy.review(current.environment.as_ref(), chrono::Utc::now()),
+				"approved": policy.review(current.environment.as_ref(), chrono::Utc::now(), limits),
 			}),
-			Err(problem) => json!({
-				"status": "unusable",
-				"enabled": enabled,
-				"problem": problem,
-				"approved": [],
-			}),
+			Err(problem) => json!({"status": "unusable", "problem": problem, "approved": []}),
 		}
 	}
 }
 
-fn busy() -> Response {
-	galaxy::error(StatusCode::TOO_MANY_REQUESTS, "public_search_busy").into_response()
+/// The answer to what may work later. Without `alternatives` it cost next to nothing.
+fn wait(wait: Wait, alternatives: Option<Vec<Value>>) -> Response {
+	let time = wait.time();
+	let mut answer = json!({
+		"error": if wait.is_busy() { "public_search_busy" } else { "public_search_limited" },
+		"limit": if wait.is_own() { "caller" } else { "everyone" },
+		"retry_after_seconds": seconds(time),
+	});
+	if let Some(alternatives) = alternatives {
+		answer["alternatives"] = json!(alternatives);
+		answer["all_alternatives"] = json!(LIST);
+	}
+	with_retry(StatusCode::TOO_MANY_REQUESTS, answer, Some(time))
+}
+
+/// Rounded up, so that nobody comes back too early.
+fn seconds(time: Duration) -> u64 {
+	(time.as_secs() + u64::from(time.subsec_nanos() > 0)).max(1)
+}
+
+fn with_retry(status: StatusCode, answer: Value, retry: Option<Duration>) -> Response {
+	let mut response = (status, Json(answer)).into_response();
+	if let Some(retry) = retry {
+		let retry = HeaderValue::from(seconds(retry));
+		response.headers_mut().insert(RETRY_AFTER, retry);
+	}
+	response
 }
 
 /// The routes for everyone, or none if they are not switched on.
@@ -440,14 +579,24 @@ pub(crate) fn router(public: Option<PublicSearch>) -> Router {
 		.with_state(public)
 }
 
-async fn list(State(public): State<PublicSearch>) -> Response {
+async fn list(
+	State(public): State<PublicSearch>,
+	extensions: Extensions,
+	headers: HeaderMap,
+) -> Response {
+	let _visit = match public.enter(&extensions, &headers) {
+		Ok(visit) => visit,
+		Err(longer) => return secured(wait(longer, None)),
+	};
+	public.0.budgets.count_list();
 	let current = public.current().filter(|current| current.policy.is_ok());
 	let status = if current.is_some() {
 		"available"
 	} else {
 		"unavailable"
 	};
-	let offers: Vec<_> = current.iter().flat_map(|current| &current.offers).collect();
+	let offers = current.iter().flat_map(|current| &current.offers);
+	let offers: Vec<_> = offers.map(Offer::describe).collect();
 	secured(Json(json!({"status": status, "searches": offers})))
 }
 
@@ -455,9 +604,14 @@ async fn find(
 	State(public): State<PublicSearch>,
 	Path(kind): Path<String>,
 	RawQuery(query): RawQuery,
+	extensions: Extensions,
+	headers: HeaderMap,
 	body: Body,
 ) -> Response {
-	secured(public.answer(&kind, query.as_deref(), body).await)
+	secured(match public.enter(&extensions, &headers) {
+		Ok(visit) => public.answer(&kind, query.as_deref(), body, visit).await,
+		Err(longer) => wait(longer, None),
+	})
 }
 
 /// The operator's review of the policy, whether it is switched on or not.

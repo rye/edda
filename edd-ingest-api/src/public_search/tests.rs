@@ -10,6 +10,7 @@ use crate::{
 };
 use axum::{
 	body::Bytes,
+	extract::ConnectInfo,
 	http::{Request, header},
 };
 use chrono::{TimeDelta, Utc};
@@ -21,14 +22,20 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{
 	collections::BTreeSet,
 	fs,
+	net::SocketAddr,
 	sync::atomic::{AtomicUsize, Ordering},
 };
 use tower::ServiceExt;
+
+mod load_tests;
 
 const PUBLIC: &str = "/v1/public/search";
 const OWNER: &str = "/v1/galaxy/search";
 const DASHBOARD: &str = "/v1/dashboard/search/galaxy";
 const DEPLOYMENT: &str = "fixture";
+
+/// The proxy that these tests ask through, unless a test names another peer.
+const PROXY: &str = "127.0.0.1";
 
 fn criteria() -> Value {
 	json!({
@@ -155,10 +162,11 @@ impl Files {
 		fs::write(self.0.path().join(name), value.to_string()).unwrap();
 	}
 
-	fn config(&self, enabled: bool) -> Config {
+	fn config(&self, enabled: bool, limits: &Value) -> Config {
 		let config: Config = serde_json::from_value(json!({
 			"enabled": enabled, "deployment": DEPLOYMENT, "approvals": "approvals.json",
 			"criteria": "criteria.json", "evidence": "evidence.json",
+			"trusted_proxies": [PROXY], "limits": limits,
 		}))
 		.unwrap();
 		config.rebased(self.0.path())
@@ -178,13 +186,27 @@ struct Fixture {
 	_temp: Temp,
 }
 
+/// Limits that only tests about limits reach.
+fn roomy() -> Value {
+	json!({"caller_requests_per_minute": 60_000, "all_requests_per_minute": 60_000,
+		"caller_search_ms_per_minute": 60_000, "all_search_ms_per_minute": 60_000})
+}
+
 impl Fixture {
 	async fn new(enabled: bool) -> Self {
+		Self::with_limits(enabled, &roomy()).await
+	}
+
+	async fn with_limits(enabled: bool, limits: &Value) -> Self {
 		let temp = Temp::new();
 		let (files, galaxy) = (Files::new(&environment()), Unused::new().await);
 		let reader = Some(galaxy.reader.clone());
 		let metrics = SearchMetrics::new();
-		let public = PublicSearch::new(files.config(enabled), reader.clone(), metrics.clone());
+		let public = PublicSearch::new(
+			files.config(enabled, limits),
+			reader.clone(),
+			metrics.clone(),
+		);
 		let options = dashboard::Options {
 			search_metrics: metrics,
 			public_search: Some(public.clone()),
@@ -203,8 +225,10 @@ impl Fixture {
 
 	/// Reads the files again, for a database that looks like this.
 	fn reread(&self, environment: Option<Environment>) {
-		let policy = Policy::read(&self.public.0.config);
-		self.public.set(Current::new(policy, environment));
+		let config = &self.public.0.config;
+		let policy = Policy::read(config);
+		self.public
+			.set(Current::new(policy, environment, config.limits));
 	}
 
 	async fn ask(&self, kind: &str, query: &Value) -> (StatusCode, Value) {
@@ -215,6 +239,15 @@ impl Fixture {
 		let (status, answer) = self.ask(kind, query).await;
 		(status, answer["reason"].clone())
 	}
+}
+
+/// A request that the proxy passes on for somebody at this address.
+fn from(address: &str, mut request: Request<Body>) -> Request<Body> {
+	let proxy = SocketAddr::new(PROXY.parse().unwrap(), 4711);
+	request.extensions_mut().insert(ConnectInfo(proxy));
+	let address = address.parse().unwrap();
+	request.headers_mut().append("x-forwarded-for", address);
+	request
 }
 
 async fn send(router: &Router, request: Request<Body>) -> Response {
@@ -567,7 +600,8 @@ async fn refusals_follow_the_evidence_and_the_approvals() {
 	);
 
 	// Nothing counts before the first look, or long after the last one.
-	let mut last = Current::new(Policy::read(&fixture.public.0.config), Some(environment()));
+	let config = &fixture.public.0.config;
+	let mut last = Current::new(Policy::read(config), Some(environment()), config.limits);
 	last.at -= STALE;
 	fixture.public.set(last);
 	assert_eq!(
@@ -581,18 +615,18 @@ async fn refusals_follow_the_evidence_and_the_approvals() {
 async fn slow_and_large_bodies_hold_up_only_the_public() {
 	let fixture = Fixture::new(true).await;
 	let path = format!("{PUBLIC}/systems");
-	let post = |body: Body| {
+	let post = |caller: usize, body: Body| {
 		let request = Request::post(&path).body(body).unwrap();
+		let request = from(&format!("192.0.2.{caller}"), request);
 		Box::pin(fixture.router.clone().oneshot(request))
 	};
-	let large = post(vec![b' '; MOST_BYTES + 1].into()).await.unwrap();
+	let large = post(1, vec![b' '; MOST_BYTES + 1].into()).await.unwrap();
 	assert_eq!(large.status(), StatusCode::PAYLOAD_TOO_LARGE);
 	assert_eq!(large.headers()[header::CACHE_CONTROL], "no-store");
 	let mut held: Vec<_> = (0..READING)
-		.map(|_| {
-			post(Body::from_stream(futures_util::stream::pending::<
-				std::io::Result<Bytes>,
-			>()))
+		.map(|caller| {
+			let never = futures_util::stream::pending::<std::io::Result<Bytes>>();
+			post(caller, Body::from_stream(never))
 		})
 		.collect();
 	for request in &mut held {
@@ -619,7 +653,7 @@ async fn slow_and_large_bodies_hold_up_only_the_public() {
 	drop(held);
 
 	// One search at a time, also when its caller has left.
-	let mut first = post(query.to_string().into());
+	let mut first = post(1, query.to_string().into());
 	assert!(futures_util::poll!(&mut first).is_pending());
 	drop(first);
 	let (status, _) = fixture.ask("systems", &query).await;
@@ -656,6 +690,17 @@ fn enabling_needs_accounts_and_a_galaxy() {
 	};
 	prepared.validate(false, privileged).unwrap();
 	enabled.validate(true, privileged).unwrap_err();
+	let limited = |text: &str| {
+		config(&format!(
+			"deployment = 'one'\n{files}[edd-ingest-api.public_search.limits]\n{text}"
+		))
+	};
+	limited("caller_requests_per_minute = 7")
+		.validate(true, reader)
+		.unwrap();
+	limited("caller_requests_per_minute = 0")
+		.validate(true, reader)
+		.unwrap_err();
 	config(&format!("deployment = ' '\n{files}"))
 		.validate(true, reader)
 		.unwrap_err();
@@ -663,6 +708,7 @@ fn enabling_needs_accounts_and_a_galaxy() {
 		files,
 		"enabled = true",
 		"deployment = 'one'\nenabeld = true",
+		"deployment = 'one'\ntrusted_proxies = ['proxy.example.test']",
 	] {
 		assert!(toml_config(incomplete).is_err(), "{incomplete}");
 	}
@@ -761,7 +807,11 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 	let build = |enabled| {
 		let metrics = SearchMetrics::new();
 		let reader = Some(galaxy.clone());
-		let public = PublicSearch::new(files.config(enabled), reader.clone(), metrics.clone());
+		let public = PublicSearch::new(
+			files.config(enabled, &roomy()),
+			reader.clone(),
+			metrics.clone(),
+		);
 		let options = dashboard::Options {
 			accounts: Some(accounts.clone()),
 			search_metrics: metrics,

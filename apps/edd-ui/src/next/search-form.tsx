@@ -7,7 +7,9 @@ import type { Mode } from "./search-modes";
 import { filled } from "./search-presets";
 import { useTerms, type Terms } from "./search-terms";
 import { systemPosition, SystemSearch, useSystemRecord, type DirectorySystem } from "./system-directory";
-import { Button, Chip, Chips, Field as Labeled, Icon, Notice, Panel, Segments } from "./ui";
+import { Button, Chip, Chips, Field as Labeled, Icon, Notice, Panel, Segments, useScrollingRow } from "./ui";
+import { classes } from "./ui/classes";
+import tabs from "./ui/tabs.module.css";
 import { words } from "./words";
 
 export type Problems = Readonly<Record<string, string>>;
@@ -112,9 +114,31 @@ export function setting(field: Field, value: string) {
 	return `${field.label}: ${text}`;
 }
 
-export function SearchForm({ mode, draft, problems, center, edit, fill, pick, submit, id }: {
-	id: string; mode: Mode; draft: Draft; problems: Problems; center?: Center;
-	edit: (key: string, value: string) => void; fill: (fields: Draft, alone?: boolean) => void; pick: (row?: DirectorySystem) => void; submit: (event: FormEvent<HTMLFormElement>) => void;
+/** Puts the focus on the first field with a problem. False if there is none. */
+export function focusProblem(form: HTMLFormElement, mode: Mode, problems: Problems) {
+	const first = mode.fields.find(field => problems[field.key]);
+	if (!first) return false;
+	const control = form.querySelector<HTMLElement>(`[name="${first.key}"]`);
+	const fold = control?.closest("details");
+	if (fold) fold.open = true;
+	control?.focus();
+	return true;
+}
+
+/** The tabs of the search modes. `href` is the page of a mode, and `open` goes there without loading it again. */
+export function ModeTabs({ modes, mode, href, open }: { modes: readonly Mode[]; mode: Mode; href: (mode: Mode) => string; open: (mode: Mode) => void }) {
+	const row = useScrollingRow(mode);
+	return <nav {...row} className={classes("search-modes", tabs.tabs)} aria-label="Search for">{modes.map(item =>
+		<a key={item.id} href={href(item)} aria-current={item === mode ? "page" : undefined} onClick={event => {
+			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			event.preventDefault();
+			if (item !== mode) open(item);
+		}}><Icon name={item.icon} />{item.label}</a>)}</nav>;
+}
+
+export function SearchForm({ mode, draft, problems, place, edit, fill, submit, id }: {
+	id: string; mode: Mode; draft: Draft; problems: Problems; /** Chooses what the search is measured from. */ place: ReactNode;
+	edit: (key: string, value: string) => void; fill: (fields: Draft, alone?: boolean) => void; submit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
 	const folds = useRef<HTMLDetailsElement>(null);
 	const fields = mode.fields.filter(field => isActive(field, draft));
@@ -136,7 +160,7 @@ export function SearchForm({ mode, draft, problems, center, edit, fill, pick, su
 				onClick={() => fill(preset.fields, preset.alone)}>{preset.label}</Chip>)}</Chips>}
 			<div className="search-main">
 				{first}
-				{mode.near && <CenterControl address={draft.system} center={center} problem={problems.system ?? center?.problem} pick={pick} />}
+				{mode.near && place}
 				{rest}
 				<Button type="submit" look="primary" icon="search" className="search-submit">Search</Button>
 			</div>

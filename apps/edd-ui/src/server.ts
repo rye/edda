@@ -99,7 +99,7 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 				url.search = incoming.search;
 				server.timeout(request, 0);
 				const identity = dashboard ? { authorization: await access.upstream(request.headers) } : undefined;
-				return upgrade ? proxyWebSocket(request, url, identity, server) : proxyHttp(request, url, identity);
+				return upgrade ? proxyWebSocket(request, url, identity, server) : proxyHttp(request, url, identity, server.requestIP(request)?.address);
 			}
 			return secured(null, 404);
 		},

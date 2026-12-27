@@ -133,6 +133,7 @@ const readUnscanned = (address: string, i: number) => {
 	return {
 		address, name: `Synthuea ${letter(0)}${letter(3)}-${letter(6)} d${code % 14}-${code % 97}`, position_ly: [0, 0, 0], star_class: ["K", "M", "G", "F", "TTS", "N", undefined][code % 7],
 		body_count: i % 7 === 6 ? 9 : null, updated_at: code % 3 ? ago(30 + code % 900) : null,
+		population: null, society_at: null, factions_at: null, power_at: null, known_bodies: 0, bodies: null, known_stations: code % 9 ? 0 : 1, stations: null,
 	};
 };
 

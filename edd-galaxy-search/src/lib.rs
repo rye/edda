@@ -12,6 +12,8 @@ use std::{fmt, time::Duration};
 mod analyzed;
 mod batch;
 mod body;
+mod boxel;
+pub mod boxel_estimate;
 mod broker;
 mod carrier;
 mod directory;
@@ -19,6 +21,7 @@ pub mod farming;
 mod history;
 mod market;
 mod mining;
+mod names;
 mod near;
 mod place;
 mod rings;
@@ -30,6 +33,10 @@ pub use analyzed::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 pub use batch::{BatchRead, read_batch};
 pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
+};
+pub use boxel::{
+	Bounds, Boxel, Candidate, Evidence, Finished, GapSearch, Gaps, NameBasis, SizeClass, Stop,
+	Unread, find_gaps,
 };
 pub use broker::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict,
@@ -46,6 +53,7 @@ pub use mining::{
 	Materials, find_hotspot_rings, find_hotspots, find_material_farms, find_materials,
 	search_hotspots, search_materials,
 };
+pub use names::{Named, find_names};
 pub use near::Near;
 pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,

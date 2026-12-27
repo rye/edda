@@ -1,7 +1,7 @@
 // The map without its toolbar and the page's header: the switch, the keys for it, and the search over the map.
 // The options button stays, and the rest is in its menu (toolbar.tsx).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { asksForSearch, SystemSearch, useSystemSelection } from "../system-directory";
+import { asksForSearch, FindBar } from "../find/find-bar";
 import { useRemembered, type Toggle } from "./toolbar";
 
 type FocusMap = (visible: boolean) => void;
@@ -18,7 +18,7 @@ function firstTime() {
 }
 
 export function useClearView({ searches, options, focusMap }: {
-	/** Whether a system can be searched for now. */
+	/** Whether there is something to search now. */
 	searches: boolean;
 	/** The button that stays. */
 	options: RefObject<HTMLButtonElement | null>;
@@ -67,9 +67,8 @@ export function useClearView({ searches, options, focusMap }: {
 	return { bar, notice: notice ? () => setNotice(false) : undefined, find: searches ? find : undefined, popup: finding && <SearchPopup close={close} focusMap={focusMap} /> };
 }
 
-/** Choosing a system, Escape and a press outside close it, and the map gets the focus. */
+/** A choice, Escape and a press outside close it, and the map gets the focus. */
 function SearchPopup({ close, focusMap }: { close: () => void; focusMap: FocusMap }) {
-	const { select } = useSystemSelection();
 	const root = useRef<HTMLDialogElement>(null);
 	/** Whether the keyboard was used last. It then needs to see where the focus is. */
 	const keys = useRef(false);
@@ -83,18 +82,13 @@ function SearchPopup({ close, focusMap }: { close: () => void; focusMap: FocusMa
 			focusMap(keys.current);
 		};
 	}, [focusMap]);
-	return <dialog ref={root} className="explorer-search" aria-label="Find a system"
+	return <dialog ref={root} className="explorer-search" aria-label="Quick search"
 		onPointerDownCapture={() => { keys.current = false; }}
-		onKeyDownCapture={event => {
-			keys.current = true;
-			if (event.key !== "Escape") return;
-			// Elsewhere the first Escape closes only the results.
-			event.preventDefault();
-			event.stopPropagation();
-			close();
-		}}
+		onKeyDownCapture={() => { keys.current = true; }}
+		// The map has keys of its own.
+		onKeyDown={event => event.stopPropagation()}
 		onCancel={event => { event.preventDefault(); close(); }}
 		onClick={event => { if (event.target === event.currentTarget) close(); }}>
-		<SystemSearch onSelect={row => { select(row); close(); }} />
+		<FindBar leave={close} />
 	</dialog>;
 }

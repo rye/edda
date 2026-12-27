@@ -179,6 +179,8 @@
 	width: min(34rem, 100vw - 2rem); max-width: none; margin: max(1rem, 12dvh) auto auto; padding: 0; overflow: visible; border: 0; background: none; color: inherit;
 }
 .explorer-search::backdrop { background: rgb(5 4 3 / 45%); }
-.explorer-search .system-search-field input { min-height: 3.25rem; padding-inline: 1rem; border-color: var(--accent); font-size: 1.125rem; box-shadow: 0 .75rem 2rem var(--shadow); }
-.explorer-search .system-search-popover { inset-inline: 0; width: auto; }
-.explorer-search .system-results { max-height: min(24rem, 45dvh); }
+.explorer-search .find > .system-search-field input { min-height: 3.25rem; padding-inline: 1rem; border-color: var(--accent); font-size: 1.125rem; box-shadow: 0 .75rem 2rem var(--shadow); }
+.explorer-search .find > .system-search-field kbd { display: none; }
+.explorer-search .find-filters { width: 3.25rem; background: var(--sunken); }
+.explorer-search .find > .system-search-popover { inset-inline: 0; width: auto; }
+.explorer-search .find-panel { max-height: calc(88dvh - 5rem); }

@@ -87,6 +87,17 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		),
 		("galaxy_changes", "changes", json!({"filter": {"hours": 5}})),
 		(
+			"galaxy_boxel_gaps",
+			"boxel-gaps",
+			json!({"boxel": "Wregoe BC-D d12-", "limit": 5, "continue_at": "10477373803"}),
+		),
+		(
+			"galaxy_boxel_gaps",
+			"boxel-gaps",
+			json!({"bounds": {"low_ly": [0.0, 0.0, 0.0], "high_ly": [50.0, 50.0, 50.0]},
+				"size_classes": ["c", "d"]}),
+		),
+		(
 			"galaxy_read_systems",
 			"read-systems",
 			json!({"systems": ["Sol"], "bodies": true}),

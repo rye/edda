@@ -52,13 +52,13 @@ const wait = ({ waitFor }: Fixture, ms: number) => {
 
 /** The page fills the window, with the head and the foot of the orrery on top. */
 const boxes = (element: Element) => element.matches(".orr-head") ? [0, 0, 960, 70] as const : element.matches(".orr-foot") ? [0, 520, 960, 120] as const : element.matches(".orr-side") ? [0, 0, 0, 0] as const : [0, 0, 960, 640] as const;
-/** Lets windows draw, and gives the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. */
-async function withGraphics(readyMs: number, scenario: (seen: { current: () => Engine | undefined; approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>) {
+/** Lets windows draw, and gives the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. One that isn't `right` turns out not to work then. */
+async function withGraphics(readyMs: number, scenario: (seen: { current: () => Engine | undefined; approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>, right = true) {
 	const approaches: Approach[] = [], marked: Approach["star"][] = [];
 	let current: Engine | undefined;
 	const { prototype } = Engine;
 	const replaced = {
-		working: { get: () => true },
+		working: { get: () => right || !current },
 		prepare: { value(this: Engine) { current = this; return Bun.sleep(readyMs); } },
 		setApproach: { value(this: Engine, approach: Approach, ...rest: unknown[]) {
 			approaches.push(approach);
@@ -81,6 +81,12 @@ async function withGraphics(readyMs: number, scenario: (seen: { current: () => E
 		for (const [key, descriptor] of Object.entries(original)) Object.defineProperty(prototype, key, descriptor!);
 	}
 }
+
+test("graphics that turn out not to work while they get ready leave the flat map", async () => {
+	await withGraphics(50, () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: answers }, async ({ text, waitFor }) => {
+		await waitFor(() => text().includes("This browser can't draw the orrery. This map shows what is known."));
+	}), false);
+}, 15_000);
 
 test("the bodies of a system are asked for with the press, before the map moves, and once for all the way in and out", async () => {
 	await explorer(above, { explorer: tiles, boxes, directory: answers }, async fixture => {
@@ -604,6 +610,51 @@ function contact({ window, dispatch }: Fixture, target: Element, type: string, p
 		bubbles: true, pointerId, pointerType: "touch", clientX: x, clientY: y, button: 0,
 	}));
 }
+
+test("the click that brings the window back selects a body on the flat map, which stands still until then", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, all, search, waitFor, dispatch, window } = fixture;
+		await waitFor(() => all(".orr-spot[data-index]").length > 10);
+		const over = get<HTMLElement>(".orr-map-over")!, map = get(".orr-map")!;
+		const [first, second, third] = all(".orr-spot[data-index]") as HTMLElement[];
+		const send = (target: Element, type: string, more: object = {}) => dispatch(target, Object.assign(new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 0, detail: 1 }), more));
+		const down = (target: Element) => send(target, "pointerdown", { pointerId: 1, pointerType: "mouse" }), up = (target: Element) => send(target, "pointerup", { pointerId: 1, pointerType: "mouse" });
+		const id = (spot: HTMLElement) => readSystem(record("1001")).entries[Number(spot.dataset.index)]!.body.body_id;
+		await act(async () => first!.focus());
+		// Far away from the body that has the focus.
+		for (let turns = 0; turns < 4; turns++) await send(map, "wheel", { clientX: 900, clientY: 500, deltaX: 0, deltaY: -400, deltaMode: 0 });
+		const before = over.style.transform;
+		// The window loses the focus and gets it back. The body has it all along.
+		for (const type of ["focusout", "focusin"]) await dispatch(first!, new window.FocusEvent(type, { bubbles: true }));
+		expect(document.activeElement).toBe(first!);
+		expect(over.style.transform).toBe(before);
+		await down(second!), await up(second!), await send(second!, "click");
+		await waitFor(() => search().body === id(second!));
+		// The window never hears of the end of a press that opened a menu of the browser, and then the mouse moves.
+		await down(map);
+		await send(map, "pointermove", { pointerId: 1, pointerType: "mouse", clientX: 340 });
+		await down(third!), await up(third!), await send(third!, "click");
+		await waitFor(() => search().body === id(third!));
+	});
+}, 30_000);
+
+test("a body that is selected already comes back into view when somebody chooses it again", async () => {
+	await withGraphics(0, () => explorer(`${inside}&view=orrery&body=5`, { explorer: tiles, boxes, directory: answers }, async ({ get, waitFor, click }) => {
+		const chosen = ".orr-strip [aria-current]";
+		await waitFor(() => get(chosen) && get(".orr-bar"));
+		const visit = spyOn(Engine.prototype, "visit");
+		try {
+			const index = Number((get(chosen) as HTMLElement).dataset.index);
+			await click(get(chosen)!);
+			expect(visit.mock.calls).toEqual([[index]]);
+			// Another one is on its way there by being selected, once.
+			visit.mockClear();
+			await click(get(".orr-strip [data-index]:not([aria-current])")!);
+			await waitFor(() => visit.mock.calls.length);
+			expect(visit).toHaveBeenCalledTimes(1);
+		} finally { visit.mockRestore(); }
+	}));
+}, 30_000);
 
 test("a two-pixel slip on release does not reverse a 2.2x pinch into a system", async () => {
 	await explorer(inside, { explorer: tiles, boxes, directory: answers }, async fixture => {

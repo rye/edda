@@ -129,11 +129,19 @@ test("a slash searches over the map while the toolbar is hidden", async () => {
 		// Typing a capital there is not the key for the toolbar.
 		await toggle(page, get("dialog input")!);
 		expect([popup(page)?.open, hidden(page)]).toEqual([true, true]);
+		// The filters have their own fields and buttons, and the map takes none of their keys.
+		const filters = get("dialog .find-filters")!;
+		await click(filters);
+		await waitFor(() => get("dialog .find-category select"));
+		await press(page, "f", filters);
+		await press(page, "h", filters);
+		await toggle(page, filters);
+		expect([get(".explorer")!.getAttribute("data-fullscreen"), !!get(".explorer-legend"), hidden(page)]).toEqual(["none", true, true]);
 		await click(popup(page)!);
 		expect([popup(page), onMap()]).toEqual([null, true]);
 
 		await click(choice(page, "Options"));
-		await click(choice(page, "Find a system"));
+		await click(choice(page, "Quick search"));
 		await type("vel");
 		await waitFor(() => all("dialog [role=option]").length === 1);
 		await press(page, "Enter");
@@ -151,7 +159,7 @@ test("without a system directory there is nothing to search", async () => {
 		await page.waitFor(() => page.get(".explorer-caption"));
 		await toggle(page);
 		await press(page, "/");
-		expect([popup(page), !!choice(page, "Find a system")]).toEqual([null, false]);
+		expect([popup(page), !!choice(page, "Quick search")]).toEqual([null, false]);
 	});
 });
 

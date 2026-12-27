@@ -9,7 +9,7 @@ import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from ".
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
-import { answerSearch, searchPages } from "./search";
+import { answerSearch, find, searchPages } from "./search";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or someone at a server without accounts, which may ask for its token. */
 export type Persona = "admin" | "user" | "signed-out" | "open" | "token";
@@ -141,7 +141,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		const read = commanderAnswer(new URL(request.url), state);
 		return read && reply(read.body, read.status);
 	}
-	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system], search_complete: true }) : reply({ error: "missing_query" }, 400);
+	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system].filter(({ name }) => name.toLowerCase().startsWith((searchParams.get("q") ?? "").toLowerCase())), search_complete: true }) : reply({ error: "missing_query" }, 400);
 	if (pathname === "/v1/dashboard/galaxy/explorer") return reply({
 		status: "available", generation: "7", format: 1, started_at: ago(.6), completed_at: ago(.5), manifest: galaxy().manifestJson,
 	});
@@ -211,7 +211,8 @@ export const pages: Page[] = [
 	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
 	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
 	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
-	...[["", ""], ["-options", ""], ["-search", 'await wait(300); key("/", false);']]
+	...[["", ""], ["-options", ""], ["-search", `await wait(300); key("/", false); await wait(100); await ${find("vel")}; await wait(900);`],
+		["-filters", `await wait(300); key("/", false); await wait(100); await ${find("", true)}; await wait(300);`]]
 		.map(([more, then]): Page => ({ name: `galaxy-clear${more}`, path: "/explorer", low: true, press: more === "-options" ? ".explorer-toolbar button" : undefined, act: `(async () => {
 			const wait = ms => new Promise(done => setTimeout(done, ms));
 			const key = (key, shiftKey) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));

@@ -25,12 +25,12 @@
 .nav .push { margin-inline-start: auto; }
 .tools { display: flex; align-items: center; gap: .75rem; width: clamp(12rem, 22vw, 20rem); }
 .tools:empty { display: none; }
-.tools:has(select) { width: clamp(20rem, 36vw, 32rem); }
+.tools:has(> label) { width: clamp(20rem, 36vw, 32rem); }
 .tools > * { flex: 1; min-width: 0; }
 .tools > .sound { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; color: var(--accent); }
-.tools :is(input, select) { min-height: 2.5rem; padding-block: .3rem; }
-.tools label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--soft); }
-.tools select { flex: 1; width: 100%; min-width: 0; max-width: none; }
+.tools > label select, .tools > [class~=find] > [class~=system-search-field] > input { min-height: 2.5rem; padding-block: .3rem; }
+.tools > label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--soft); }
+.tools > label select { flex: 1; width: 100%; min-width: 0; max-width: none; }
 
 /* Children sit in the page column. A hero spans the window. */
 .main {
@@ -51,7 +51,7 @@
 .fill > :not([class~=explorer], header) { margin: .75rem var(--gutter) 0; }
 
 @media (pointer: coarse) {
-	.tools :is(input, select) { min-height: 2.75rem; }
+	.tools > label select, .tools > [class~=find] > [class~=system-search-field] > input { min-height: 2.75rem; }
 	.tools > .sound { width: 2.75rem; height: 2.75rem; }
 }
 
@@ -59,7 +59,7 @@
 @media (width < 72rem) {
 	.nav .side { flex-direction: column; justify-content: center; gap: .2rem; font-size: .75rem; }
 	.nav .side > svg { width: 1.2rem; height: 1.2rem; }
-	.tools label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.tools > label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (width < 48rem) {
 	.brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -67,7 +67,7 @@
 	:has(> .fill) > .bar:has(> .nav):has(> .tools:empty) { min-height: env(safe-area-inset-top, 0px); border: 0; }
 	:has(> .fill) > .bar:has(> .nav):has(> .tools:empty) > .brand { display: none; }
 	.brand:last-child span { position: static; width: auto; height: auto; clip-path: none; }
-	.tools, .tools:has(select) { flex: 1; width: auto; min-width: 0; }
+	.tools, .tools:has(> label) { flex: 1; width: auto; min-width: 0; }
 	.nav {
 		position: fixed; inset: auto 0 0; z-index: 30; height: var(--bottom-bar); padding-bottom: env(safe-area-inset-bottom, 0px);
 		background: var(--sunken); border-top: 1px solid var(--line);

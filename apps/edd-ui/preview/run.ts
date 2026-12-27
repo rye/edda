@@ -5,7 +5,7 @@
  *
  * Add --check-map-buttons to exercise all six controls after the galaxy-system screenshot.
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
- * logs an error, breaks the content security policy, is wider than the window, has text outside of its box hides what has the focus, or has
+ * logs an error, breaks the content security policy, is wider than the window, has text outside of its box, hides what has the focus, or has
  * things that overlap beside the galaxy map. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
  */
@@ -117,6 +117,8 @@ const coveredFocus = `async () => {
 	for (const element of [...all, ...all.toReversed()]) {
 		if (!element.isConnected) continue;
 		element.focus();
+		// What opened for the last one, such as the list of the search bar, closes first.
+		await Promise.resolve();
 		const { left, right, top, bottom } = element.getBoundingClientRect();
 		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
 		const seen = [.1, .3, .5, .7, .9].some(x => [.1, .3, .5, .7, .9].some(y => {
@@ -229,7 +231,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 	try {
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
-		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: page.share === undefined ? "reduce" : "no-preference" }] });
 		// Stops the clock of the orrery, and with it the way from the galaxy map into a system.
 		if (page.share !== undefined) await call("Page.addScriptToEvaluateOnNewDocument", { source: `window.orreryHeld = { time: ${Date.now()} };` });
 		if (page.before) await call("Page.addScriptToEvaluateOnNewDocument", { source: page.before });
@@ -242,7 +244,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			let changed = started, size = -1;
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
-				if (Math.abs(next - size) > 200 || document.querySelector("main [aria-busy=true], main [role=status][aria-label^=Loading]")) { size = next; changed = now; }
+				if (Math.abs(next - size) > 200 || document.querySelector("main [aria-busy=true], main [role=status][aria-label^=Loading], .orr-loading")) { size = next; changed = now; }
 				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 15_000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
@@ -282,7 +284,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		}
 		// An open menu covers the page until the focus leaves it.
 		await press();
-		const covered = await evaluate(`(${coveredFocus})()`);
+		// On the way into a system the galaxy map is still behind it for a moment.
+		const covered = page.share === undefined ? await evaluate(`(${coveredFocus})()`) : [];
 		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
 		if (page.name === "galaxy-system" && process.argv.includes("--check-map-buttons")) {
 			problems.push(...await evaluate(`(${stationaryButtons})()`));

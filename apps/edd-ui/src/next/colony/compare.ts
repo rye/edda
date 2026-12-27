@@ -21,7 +21,7 @@ function stepWords(step: Step, other: Step, bodyOf: BodyName) {
 		differs("body") && (step.body === null ? "no body yet" : bodyOf(step.body)),
 		differs("layout") && (step.layout ?? "any layout"),
 		differs("state") && states[step.state],
-		differs("market") && (step.market ? "linked to a station" : "not linked to a station"),
+		differs("market") && (step.market ? "linked to a port" : "not linked to a port"),
 	].filter(Boolean).join(", ");
 }
 

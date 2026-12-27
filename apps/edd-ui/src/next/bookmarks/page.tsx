@@ -15,7 +15,7 @@ import { BookmarkButton } from "./button";
 import { useBookmarkReading, type Bookmarks } from "./state";
 
 const kinds: Record<ReturnType<typeof kindOf>, { icon: IconName; label: string }> = {
-	system: { icon: "sun", label: "System" }, body: { icon: "globe", label: "Star, planet or moon" }, station: { icon: "warehouse", label: "Station" },
+	system: { icon: "sun", label: "System" }, body: { icon: "globe", label: "Star, planet or moon" }, station: { icon: "warehouse", label: "Port" },
 };
 /** Each tag once, however it is written, with how many have it. The most used first. */
 function allTags(bookmarks: readonly Bookmark[]) {
@@ -71,7 +71,7 @@ function Library({ bookmarks }: { bookmarks: Bookmarks }) {
 	const { box, onFocus } = useFocusInList(rows);
 	if (!all.length) return <div ref={box}><Empty title="No bookmarks yet" icon="bookmark" action={<div className={styles.actions}>
 		<ButtonLink look="primary" icon="orbit" to="/explorer">Open the galaxy map</ButtonLink><ButtonLink icon="search" to="/search">Search</ButtonLink></div>}>
-		Press <Icon name="bookmark" label="the bookmark button" className={styles.inline} /> beside the name of a system, station, star or planet to keep it here. You can then add a note, a color and tags.</Empty></div>;
+		Press <Icon name="bookmark" label="the bookmark button" className={styles.inline} /> beside the name of a system, port, star or planet to keep it here. You can then add a note, a color and tags.</Empty></div>;
 	const mark = (place: string) => select(new Set(selected.has(place) ? [...selected].filter(one => one !== place) : [...selected, place]));
 	return <div ref={box} onFocus={onFocus}><Panel title={query || tag ? `${rows.length} of ${count(all.length, "bookmark")}` : count(all.length, "bookmark")}
 		note={here && <>Distances are from your last confirmed position, {here.name ?? "an unnamed system"}, {seenText(here, now)}.{here.gap && gapText}</>}>

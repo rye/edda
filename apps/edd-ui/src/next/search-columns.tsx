@@ -239,7 +239,7 @@ const distance = amount("distance", "Distance", row => row.distance_ly, { unit: 
 const arrival: Column = { ...amount("arrival", "Arrival", row => row.distance_to_arrival_ls, { descending: false }), cell: row => lightSeconds(row.distance_to_arrival_ls) };
 const pad: Column = {
 	id: "pad", label: "Largest pad", descending: true, value: row => row.largest_pad ? padRank[row.largest_pad] : null,
-	cell: row => row.largest_pad && <>{words(row.largest_pad)}{row.pad_inferred && <small title="Nobody reported the pads. Every station of this type has them.">By its type</small>}</>,
+	cell: row => row.largest_pad && <>{words(row.largest_pad)}{row.pad_inferred && <small title="Nobody reported the pads. Every port of this type has them.">By its type</small>}</>,
 };
 const observed = seen("observed", "Reported", row => row.observed);
 
@@ -279,11 +279,11 @@ const states = (names?: string[] | null) => names?.map(words).join(", ");
 export const pocket: Column = { ...amount("pocket", "Leads within 30 ly", row => row.survey?.footfalls_within_30_ly), big: true };
 // Only older searches for systems ask for these. Colonization has cards.
 const claimColumns = inGroup("Claim from", [
-	{ ...text("claim_port", "Claim station", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
+	{ ...text("claim_port", "Claim port", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
 		cell: row => row.departure?.claim_station && <StationLink station={row.departure.claim_station}>{stationName(row.departure.claim_station)}</StationLink> },
-	text("claim_owner", "Station owner", row => row.departure?.claim_station?.faction),
-	text("claim_pad", "Station’s largest pad", row => row.departure?.claim_station?.largest_pad && words(row.departure.claim_station.largest_pad)),
-	{ ...amount("claim_arrival", "Station arrival", row => row.departure?.claim_station?.arrival_ls, { descending: false }), cell: row => lightSeconds(row.departure?.claim_station?.arrival_ls) },
+	text("claim_owner", "Port owner", row => row.departure?.claim_station?.faction),
+	text("claim_pad", "Port’s largest pad", row => row.departure?.claim_station?.largest_pad && words(row.departure.claim_station.largest_pad)),
+	{ ...amount("claim_arrival", "Port arrival", row => row.departure?.claim_station?.arrival_ls, { descending: false }), cell: row => lightSeconds(row.departure?.claim_station?.arrival_ls) },
 	seen("claim_age", "Contact reported", row => row.departure?.claim_station?.docked_at),
 ]);
 const departureColumns = inGroup("Depart from", [

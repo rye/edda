@@ -234,8 +234,8 @@ const catalogNote = "A honk supplies the body total, and FSS scans identify the 
 /** Older links and saved searches can have these, which are in Colonization now. Whoever has none does not see them. */
 const earlier: readonly Field[] = [
 	{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false" },
-	{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128 },
-	{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
+	{ key: "claim_faction", label: "Claim port owner", kind: "text", initial: "", maxBytes: 128 },
+	{ key: "claim_allegiance", label: "Claim port allegiance", kind: "choice", initial: "",
 		options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
 	{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128, hint: "It must control a system under 15 ly away." },
 	{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128, hint: "It must control the same system." },

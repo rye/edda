@@ -1025,7 +1025,9 @@ tiles.
   reasons, how completely the system was scanned and what to check in the game.
   `search-colony.ts` describes a result and has its words, and `Actions` in
   `search-colonies.tsx` has the buttons of a card. Links from before it had a tab of its
-  own, which were for Systems, are rewritten in `search-moved.ts`.
+  own were for Systems. `search-moved.ts` rewrites those with `colonizable`. The others, and
+  saved background searches, keep working in Systems, which shows their old fields only if
+  they are set.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A

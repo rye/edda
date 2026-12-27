@@ -497,9 +497,9 @@ guaranteed yield. The brain-tree reports have their own coordinates and sources.
 
 ## Systems to colonize
 
-`colonies` ranks every system within the radius that could be claimed: nobody lives there,
-it has no station, and an inhabited system is within 15 light-years. In the dashboard it is
-**Search → Colonization**.
+`colonies` ranks every system within the radius that could be claimed: nobody is known to
+live there, it has no known station, and an inhabited system is within 15 light-years. In
+the dashboard it is **Search → Colonization**.
 
 ```json
 {"near_system": "Sol", "radius_ly": 150, "filter": {
@@ -514,7 +514,7 @@ it has no station, and an inhabited system is within 15 light-years. In the dash
 | `min_landable` | Least number of landable planets and moons |
 | `home_system` | A home or supply system. The location then counts the distance to it, not to the start. |
 | `claim_faction`, `claim_allegiance` | Who owns the station with the System Colonisation contact, within 15 light-years |
-| `departure_faction`, `departure_power` | Who controls the system with that station |
+| `departure_faction`, `departure_power` | Who controls the system with that station. The contact must have been reported there. |
 | `acquisition_power` | The power that must reach the system: a Fortified system within 20 light-years or a Stronghold within 30 |
 
 ### How the scores work
@@ -558,6 +558,7 @@ which power is near, and leave the weights as they are.
   many (`count`) or how far (`distance_ly`), and its `points`.
 - `scan` with a `state`: `complete`, `partial`, `unknown_total` if nobody reported how many
   bodies there are, or `none`. A low score of a system without a complete scan says little.
+  Even a complete one can lack life, hotspots and ring reserves, which other scans report.
 - `bodies` with the number of stars, planets and landable ones, and of each class. `rings`
   with their class, the reserves and the hotspots. `refinery_world` is the landable rocky
   world nearest to the star.
@@ -568,19 +569,34 @@ which power is near, and leave the weights as they are.
   and when it was last seen (`docked_at`). Null means that nobody reported one.
 - `nearest_inhabited`, `supply_hub` and `power_support` with their distance.
 - `distance_ly` from the start, and `home_distance_ly` from the home system.
+- `warnings`: what can mean that the system is taken after all, each with its `kind`, the
+  `name` of a station and when it was last reported (`seen_at`).
+
+| Warning | Meaning |
+| --- | --- |
+| `unknown_population` | Nobody reported whether people live there. |
+| `unknown_station` | A station was reported there without its type. It can be a port, or a carrier that is gone. |
+| `construction_site` | A construction site was there, and its claim has probably ended. |
+| `colonization_beacon` | Somebody saw a colonization beacon, or the place to deploy one. It belongs to a claim, which may have ended since. |
+
+A claim ends if its first port is not finished in four weeks. A system with a construction
+site is therefore left out, unless a complete report of the system says that nobody lives
+there more than five weeks after the site was last reported. Without such a report an ended
+claim still hides its system.
 
 If the time ends before the facts of the best systems are read, those rows have
 `details_missing: true`. Their scores are complete.
 
-**What no report shows.** Claims by others, free building sites, an orbital site for the
-first port and what a port will produce are only visible in the game.
+**What no report shows.** Claims by others, permits that a system needs, free building
+sites, an orbital site for the first port and what a port will produce are only visible in
+the game.
 
-**How it reads.** It walks outward like the other searches. It compares inhabited systems in
-memory and counts the bodies of 2,000 systems at a time by primary key. With 97,000 made-up
-systems and 1.4 million bodies within 210 light-years, a radius of 100 light-years took
-0.2 to 0.8 seconds and 200 light-years 1.1 to 1.6 seconds, the longer times on a busy
-computer. If the time is up, it says how far it got, and it can
-[go on](#continue-a-partial-search).
+**How it reads.** It walks outward like the other searches, but reads each map cell only
+once. It compares inhabited systems in memory and counts the bodies of about 500 systems at
+a time, nearest first. If the time is up, it says how far it got, everything that was
+counted by then is in the answer, and it can [go on](#continue-a-partial-search). How far it
+gets depends on how many systems are known there and how much of them is in the memory of
+the server.
 
 ## Exploration pockets and influence
 
@@ -595,9 +611,11 @@ Presets keep the center and radius, using 200 ly for a blank radius.
   Check the dates of both Powerplay reports and confirm available actions
   in the current [Powerplay cycle](https://newp.io/powerplay).
 
-Older links from Systems that look for a colony open Colonization, with the filters that it
-has too. The API still has all of them for `systems`, for example to find pockets of
-first-footfall leads that can be claimed:
+Older links from Systems with `colonizable` open Colonization, which names the filters that
+it doesn't have. Other links stay in Systems. The API still has all of the filters for
+`systems`, for example to find pockets of first-footfall leads that can be claimed. There
+`colonizable` leaves out every system with a construction site or a station of an unknown
+type, because its rows have no warnings:
 
 ```json
 {

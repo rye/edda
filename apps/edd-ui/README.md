@@ -77,6 +77,7 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Missions | `?tab=missions` | Active missions, community goals and past missions |
 | Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
 | Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
+| Colonies | `?tab=colonies` | Plans for systems to colonize with their build order, bodies, economies and shopping list, and the construction sites from the journal. `&system=` with an address starts or opens a plan. See [the colony planner](../../docs/COLONY-PLANNER.md) |
 
 The game's list of a ship's modules has no empty slots. `ship-layouts.ts` has the slots of each type of ship, and `ship-slots.ts`
 puts the modules into them. [Owned ships](../../docs/OWNED-SHIPS.md#slots-of-each-ship) has the sources and what happens when the

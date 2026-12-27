@@ -5,6 +5,7 @@ not an exact production simulator. Read relevant sources before a consequential
 build; a recently crawled page can still describe an older patch. The user-requested
 durable [HIP 76875 plan](plans/HIP-76875.md) preserves decisions and objectives;
 transient journal-derived observations remain in ignored `.eddington/plans/`.
+The dashboard's [colony planner](COLONY-PLANNER.md) applies these mechanics as estimates.
 
 ## Separate the questions
 

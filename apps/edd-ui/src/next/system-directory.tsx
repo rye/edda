@@ -4,6 +4,8 @@ import {
 	createContext, useContext, useEffect, useId, useRef, useState, type ReactNode,
 } from "react";
 import { sessionContext } from "./access";
+import { systemPlace } from "./bookmarks/api";
+import { BookmarkButton } from "./bookmarks/button";
 import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
 import { usePageLocation } from "./page-location";
@@ -257,7 +259,8 @@ export function SystemInspector({ address, summary, record, close, open }: {
 	const panel = useRef<HTMLElement>(null);
 	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
-		<div className="system-panel-header"><h2>{name ?? "System inspector"}{name && <CopyButton text={name} />}</h2>
+		<div className="system-panel-header"><h2>{name ?? "System inspector"}{name && <CopyButton text={name} />}
+			{address && name && <BookmarkButton place={systemPlace({ address, name, position: pasted })} />}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
 			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}

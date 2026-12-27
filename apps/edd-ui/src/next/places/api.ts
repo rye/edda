@@ -126,4 +126,4 @@ export function useCommanderPlace(): CommanderLocation | undefined {
 		readJson<CommanderContext>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"]))), { every: minute });
 	return useMemo(() => commanderLocation(data), [data]);
 }
-export const distance = ({ x, y, z }: CommanderLocation["position"], place: Place["position_ly"]) => Math.hypot(x - place[0], y - place[1], z - place[2]);
+export const distance = ({ x, y, z }: CommanderLocation["position"], place: Readonly<Place["position_ly"]>) => Math.hypot(x - place[0], y - place[1], z - place[2]);

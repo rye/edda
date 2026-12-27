@@ -10,6 +10,7 @@ import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, finishedExpedition, noExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
+import { manyBookmarks, someBookmarks } from "./bookmarks";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -154,6 +155,8 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
 	}
 	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(() => null) });
+	if (pathname === "/v1/dashboard/bookmarks") return reply(persona === "open" ? { kept: "browser", most: 1000 }
+		: { kept: "account", most: 1000, bookmarks: state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks });
 	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -359,6 +362,19 @@ export const pages: Page[] = [
 	{ name: "orrery-body-wide", path: inside(showcase.address, "orrery&body=5"), at: [[1281, 800]] },
 	...searchPages,
 	...placePages,
+	{ name: "bookmarks", path: "/bookmarks" },
+	{ name: "bookmarks-empty", path: "/bookmarks", state: "empty" },
+	{ name: "bookmarks-browser", path: "/bookmarks", as: "open" },
+	{ name: "bookmarks-edit", path: "/bookmarks?edit=body-7207301546801-7" },
+	{ name: "bookmarks-select", path: "/bookmarks?tag=farm", act: 'document.querySelectorAll("article input[type=checkbox]").forEach(box => box.click())' },
+	{ name: "bookmarks-removed", path: "/bookmarks", act: 'document.querySelector("article [aria-pressed=true]").click()' },
+	{ name: "bookmarks-body", path: `/system/${showcase.address}?tab=bodies`, act: `(() => {
+		document.querySelector("details [aria-pressed]").click();
+		return document.querySelector("details[open]") ? ["opens the row of a body with its bookmark button"] : [];
+	})()` },
+	{ name: "bookmarks-map", path: "/explorer?m=3d&t=440,-38,1890&d=260&yaw=20&pitch=50" },
+	{ name: "bookmarks-map-many", path: "/explorer?m=2d&t=412,-38,1908&d=1400", state: "long" },
+	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },
 	{ name: "commander-ship", path: "/commander?tab=ships&ship=21" },

@@ -79,7 +79,10 @@ reads the offers of the commodity from an index when the stations near the point
 take too long, and in order of price before them from a radius of 10 light-years.
 The index `market_in_stock` or `market_wanted` of migration 0084 makes that fast, and
 `eddington galaxy-store install` builds both beside running work. With `min_quantity: 0`
-there is only the way from station to station. `hotspots` answers with
+there is only the way from station to station. `bodies` with `order: "value"` reads
+the most valuable bodies of the galaxy first from a radius of 500 light-years, if the
+database has the [optional index](design/GALAXY-STORAGE.md#the-most-valuable-bodies-of-a-wide-radius)
+for it. `hotspots` answers with
 two such lists, `hotspots` and `markets`, unless it asks for `sell_radius_ly`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
@@ -110,6 +113,7 @@ Each ring with hotspots of the mineral is one row:
 - `ring` with `ordinal`, `name`, `class` and `signals_at`, the body's `reserve`,
   `arrival_ls`, `body_signals_at` and `scanned_at`, the `system` and `distance_ly`.
   A ring class or reserve that nobody reported is null.
+  `name` is null only if the name of the body is unknown too.
 - `sell`: the best result of the sell side of `markets` within `sell_radius_ly`
   of the ring's system, with the same `min_demand`, `max_market_age_hours` and
   `station`. `best` has the `station`, `sell_price`, `demand`, `distance_ly` from
@@ -198,6 +202,8 @@ first. A strict search for the newest kind keeps such a station, so check
 `contradicted` before relying on it. If the bound of 16 reports drops an older
 report, `contradicted` can no longer see it, and `reports_may_be_missing` says so.
 
+When there is a report, `technology_broker.age_hours` gives the age of the newest
+observation at search time. It is absent for an unknown broker.
 Use `max_broker_evidence_age_hours` to limit the age of broker reports. It
 accepts nonnegative values. By default there is no age limit for those reports.
 `max_age_hours` applies to station timestamps (`updated_at`, and `docked_at`
@@ -217,7 +223,7 @@ The `markets`, `trades`, `hotspots` and `materials` searches accept it in
 `station` too:
 
 - Market rows in `markets` and `hotspots.markets`, and both stations in each
-  `trades` pair, get a short `technology_broker` with `type`, `status`, `observed_at` and
+  `trades` pair, get a short `technology_broker` with `type`, `status`, `observed_at`, `age_hours` when known and
   `contradicted`. They don't repeat `evidence` and `observed_unlocks`. Ask
   `stations` with the same `technology_broker_type`, and the station's `name`
   if needed, for those.

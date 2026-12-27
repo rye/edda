@@ -184,7 +184,7 @@ fn an_hour_keeps_a_bounded_number_of_groups() {
 #[test]
 fn a_sample_that_would_wait_is_dropped_and_counted() {
 	let metrics = SearchMetrics::new();
-	let store = metrics.0.clone().unwrap();
+	let store = metrics.store.clone().unwrap();
 	let start = |body: &[u8]| metrics.start(Origin::Foreground, "systems", body).unwrap();
 	let busy = store.hours.lock().unwrap();
 	drop(start(b"{}"));
@@ -240,11 +240,11 @@ fn a_request_counts_once_whatever_becomes_of_it() {
 #[test]
 fn times_are_sorted_into_buckets() {
 	let mut times = Times::default();
-	for ms in [1, 2, 3, 100, 101, 20_000] {
+	for ms in [1, 2, 3, 100, 101, 90_000] {
 		times.add(Duration::from_millis(ms));
 	}
 	assert_eq!(times.percentile(50), 5.0);
-	assert_eq!(times.percentile(90), 20_000.0, "above every bucket");
+	assert_eq!(times.percentile(90), 90_000.0, "above every bucket");
 	assert_eq!(times.percentile(1), 1.0);
 	let mut one = Times::default();
 	one.add(Duration::from_millis(3));

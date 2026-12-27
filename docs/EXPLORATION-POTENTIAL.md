@@ -80,6 +80,12 @@ copy of the records with a time of their own, which the panel also gives.
 The bounds of the cube are a search volume, not a position. The system can be anywhere in it,
 and some numbers are not in use. A measured position exists only once somebody reports the system.
 
+## Plan a trip
+
+**Plan expedition** orders the systems of the area that are known and incomplete into a trip.
+Cubes and names are not part of it until somebody reports the system.
+[Plan an expedition](EXPEDITION-PLANNER.md) explains the choice and its limits.
+
 ## Ask the API
 
 The dashboard uses two routes that need the reader credential. Both only read.

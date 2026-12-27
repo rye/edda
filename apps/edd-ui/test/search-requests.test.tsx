@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SearchRequests } from "../src/next/backend/search-requests";
 import type { SearchRequestsFeed } from "../src/next/feeds";
-import { feedFixtures } from "./next-fixtures";
+import { comparisonFixture, feedFixtures } from "./next-fixtures";
 
 const fixture = () => feedFixtures()["search-requests"] as Required<SearchRequestsFeed>;
 const render = (data?: SearchRequestsFeed) => renderToStaticMarkup(<SearchRequests data={data} />);
@@ -25,6 +25,20 @@ test("background comparisons have their own totals", () => {
 	expect(html).toContain("Background comparisons");
 	expect(html).toContain("6 of 10");
 	expect(html).toContain("1 of 3");
+});
+
+test("comparisons are shown only if they are on, and a second cutoff is a lower bound", () => {
+	const data = fixture();
+	expect(render(data)).not.toContain("with more time");
+	data.comparisons = { status: "disabled" };
+	expect(render(data)).not.toContain("with more time");
+	data.comparisons = comparisonFixture(1_790_000_000);
+	const html = render(data);
+	for (const text of ["About one in 20", "underrepresented", "Finished with more time", "25%, 100%", "Not known", "Over a limit</dt><dd>2", "Gave way to a search</dt><dd>1", "minutes", "Lists at the result limit"])
+		expect(html).toContain(text);
+	expect(html).not.toContain("lower bounds");
+	data.comparisons.cut_off_again!.comparisons = 1;
+	expect(render(data)).toContain("These are lower bounds");
 });
 
 test("no searches and no report are not a perfect rate", () => {

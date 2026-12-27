@@ -1,7 +1,6 @@
 //! Real searches, as the report counts them.
 use super::*;
 use crate::{
-	database::GalaxyReader,
 	galaxy::test_routes::{READER, call, json_body, measured_routes, request},
 	search_metrics::SearchMetrics,
 	tests::{Temp, query_test_app, typed_galaxy},
@@ -13,7 +12,6 @@ use axum::{
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use sqlx::{Connection as _, postgres::PgPoolOptions};
-use std::time::Duration;
 use tower::ServiceExt;
 
 const API: &str = "/v1/galaxy/search";

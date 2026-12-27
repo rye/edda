@@ -253,6 +253,10 @@ test("the focus stays with the stop that was changed", async () => {
 		};
 		expect(await press("Later Synthuea KL-3 d9", 2)).toEndWith("Synthuea KL-3 d9");
 		expect(await press("Drop Synthuea KL-3 d9", 3)).toEndWith("Veyrith Sector QT-R b4-1");
+		// Without a neighbor it goes to the top.
+		const next = () => [...panel().querySelectorAll("button")].map(at => at.getAttribute("aria-label")).find(label => label?.startsWith("Drop "));
+		for (let count = 4, label = next(); label; label = next()) await press(label, count++);
+		expect(window.document.activeElement?.tagName).toBe("H2");
 	});
 });
 

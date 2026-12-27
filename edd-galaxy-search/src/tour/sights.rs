@@ -81,6 +81,13 @@ impl Sight {
 		)
 	}
 
+	const fn is_world(self) -> bool {
+		matches!(
+			self,
+			Self::EarthLike | Self::AmmoniaWorld | Self::WaterWorld
+		)
+	}
+
 	/// What it counts for beside the others. Rare ones count for more.
 	const fn worth(self) -> f64 {
 		match self {
@@ -252,12 +259,11 @@ fn biological() -> i16 {
 	BODY_SIGNAL.code("biological").unwrap_or_default()
 }
 
-/// The codes of the classes that are a sight, stars or worlds.
-fn classes(stars: bool) -> Vec<i16> {
-	let sight = |name: &str| Sight::of_class(name).is_some_and(|sight| sight.is_star() == stars);
+/// The codes of the classes that are such a sight.
+fn classes(is_it: impl Fn(Sight) -> bool) -> Vec<i16> {
 	let terms = BODY_CLASS.terms().iter();
 	terms
-		.filter(|term| sight(&term.name))
+		.filter(|term| Sight::of_class(&term.name).is_some_and(&is_it))
 		.map(|term| term.code)
 		.collect()
 }
@@ -278,11 +284,13 @@ fn statement(kind: Kind, section: &Section, widest: f64, max_ls: f32) -> QueryBu
 			query.push(" AS distance FROM galaxy.system AS s WHERE ");
 			section.push_cells(&mut query, "s", widest.min(STARS));
 			query.push(" AND s.star_class = ANY(");
-			query.push_bind(classes(true));
+			query.push_bind(classes(Sight::is_star));
 			query.push(") OFFSET 0) AS f WHERE f.distance <= ");
 			query.push_bind(widest.min(STARS));
 			// White dwarfs are the most common of them.
-			query.push(" ORDER BY f.star_class BETWEEN 40 AND 54, f.distance, f.address LIMIT ");
+			query.push(" ORDER BY f.star_class = ANY(");
+			query.push_bind(classes(|sight| sight == Sight::WhiteDwarf));
+			query.push("), f.distance, f.address LIMIT ");
 			query.push_bind(MOST_STARS);
 		}
 		Kind::Worlds => {
@@ -296,13 +304,15 @@ fn statement(kind: Kind, section: &Section, widest: f64, max_ls: f32) -> QueryBu
 			query.push(
 				"JOIN galaxy.system AS f ON f.address = v.system_address WHERE b.class = ANY(",
 			);
-			query.push_bind(classes(false));
+			query.push_bind(classes(Sight::is_world));
 			query.push(") AND b.arrival_ls <= ").push_bind(max_ls);
 			query
 				.push(" AND v.distance <= ")
 				.push_bind(widest.min(WORLDS));
 			// Water worlds are the most common of them.
-			query.push(" ORDER BY b.class = 107, v.distance, v.system_address, v.body_id LIMIT ");
+			query.push(" ORDER BY b.class = ANY(");
+			query.push_bind(classes(|sight| sight == Sight::WaterWorld));
+			query.push("), v.distance, v.system_address, v.body_id LIMIT ");
 			query.push_bind(MOST_WORLDS);
 		}
 		Kind::Details => {
@@ -337,9 +347,9 @@ fn statement(kind: Kind, section: &Section, widest: f64, max_ls: f32) -> QueryBu
 			));
 			query.push_bind(max_ls);
 			query.push(" AND (b.kind = 2 AND b.class = ANY(");
-			query.push_bind(classes(true));
+			query.push_bind(classes(Sight::is_star));
 			query.push(") OR b.kind = 3 AND (b.class = ANY(");
-			query.push_bind(classes(false));
+			query.push_bind(classes(Sight::is_world));
 			query.push(format!(
 				") OR pair.km IS NOT NULL OR ring.radii >= {WIDE} OR b.landable AND ring.radii > 0
 					OR EXISTS (SELECT FROM galaxy.body_signal AS g WHERE g.system_address = b.system_address AND g.body_id = b.body_id
@@ -419,14 +429,17 @@ mod tests {
 
 	#[test]
 	fn every_class_of_a_sight_is_known_and_nothing_else_is_one() {
-		let names = |stars: bool| -> Vec<_> {
-			let codes = classes(stars).into_iter();
+		let names = |is_it: fn(Sight) -> bool| -> Vec<_> {
+			let codes = classes(is_it).into_iter();
 			codes
 				.map(|code| BODY_CLASS.name_of(code).unwrap())
 				.collect()
 		};
-		assert_eq!(names(false), ["earth_like", "water_world", "ammonia_world"]);
-		let stars = names(true);
+		assert_eq!(
+			names(Sight::is_world),
+			["earth_like", "water_world", "ammonia_world"]
+		);
+		let stars = names(Sight::is_star);
 		assert_eq!(stars.len(), 23);
 		assert!(stars.contains(&"DA") && stars.contains(&"WC") && !stars.contains(&"M"));
 	}

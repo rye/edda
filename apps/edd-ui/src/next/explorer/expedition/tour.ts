@@ -177,6 +177,7 @@ export const tourAims: readonly (readonly [TourAim, title: string, note: string]
 ];
 
 export const minutesText = (minutes: number) => playedText(minutes * 60);
+export const aboutText = (seconds: number) => `${seconds < 60 ? "" : "about "}${playedText(seconds)}`;
 /** "1 h 10 min to 2 h" */
 export function spanText({ low, high }: Seconds): string {
 	const [from, to] = [playedText(low), playedText(high)];

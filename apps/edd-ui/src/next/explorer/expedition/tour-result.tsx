@@ -5,7 +5,7 @@ import { Ago, Badge, Button, CopyButton, Icon, type IconName } from "../../ui";
 import type { Vec3 } from "../camera";
 import { creditsText, playedText } from "./trail";
 import {
-	isGuess, jumpsText, jumpText, minutesText, padWarning, paceRows, placeName, spanText, taskReason, taskTitle, tourList, vecOf, worthText, type GrandTour, type Pad, type Task, type TourStop,
+	aboutText, isGuess, jumpsText, jumpText, minutesText, padWarning, paceRows, placeName, spanText, taskReason, taskTitle, tourList, vecOf, worthText, type GrandTour, type Pad, type Task, type TourStop,
 } from "./tour";
 import { plural } from "./words";
 import styles from "./panel.module.css";
@@ -21,7 +21,7 @@ function Todo({ task, system }: { task: Task; system: string | null }) {
 }
 
 function Jumps({ stop, fly }: { stop: TourStop; fly: (to: Vec3) => void }) {
-	const { route, travel } = stop, title = `${jumpsText(stop)}${stop.jumps ? `, about ${playedText(travel.likely)}` : ""}`;
+	const { route, travel } = stop, title = `${jumpsText(stop)}${stop.jumps ? `, ${aboutText(travel.likely)}` : ""}`;
 	if (!route?.length) return <small>{title}</small>;
 	return <details className={own.jumps}><summary>{title}</summary><ol aria-label={`Jumps to ${placeName(stop)}`}>{route.map((jump, i) => <li key={i} data-fuel={jump.scoopable || undefined}>
 		{jump.scoopable ? <Icon name="fuel" /> : <i />}
@@ -66,7 +66,7 @@ function notes(tour: GrandTour): string[] {
 		end === "nowhere_to_sell" && "No place to sell your data was found that fits into the time. This is the best plan without one, so keep your data safe until you find one.",
 		end === "destination" && direct_jumps === null && visits > 0 && "The straight way could not be plotted in time. So nobody knows how many jumps the stops add, and it can be more than you allowed.",
 		!is_plotted && "The search for some routes stopped early. Their jumps are estimates, and the game may need more.",
-		is_full && `This is as many stops as one tour can have, and about ${playedText(budget_seconds! - reserve_seconds - time.likely)} are left. Plan the next tour where this one ends.`,
+		is_full && `This is as many stops as one tour can have, and ${aboutText(budget_seconds! - reserve_seconds - time.likely)} are left. Plan the next tour where this one ends.`,
 		!is_history_known && "Your journal can't be read right now. So the plan may lead to places that you know already, and its times are guesses.",
 		is_best_so_far && "This is the best plan so far, because the time was up before every route was worked out. Plan again, or ask for less.",
 	].filter(text => typeof text === "string");
@@ -81,7 +81,7 @@ export function tourStatus(tour: GrandTour): string {
 	if (is_out_of_range) return "No route was found with this jump range.";
 	if (!stops.length && isCutShort(tour)) return "The search stopped before it found a tour.";
 	if (!visits && tour.end !== "destination") return choices ? "Nothing fits into that." : "Nothing new to do was found near there.";
-	return [visits ? plural(visits, "stop") : "No stop is worth it", plural(jumps, "jump"), direct_jumps !== null && direct_jumps < jumps && `${is_plotted ? "" : "about "}${number(jumps - direct_jumps)} more than straight there`, `about ${playedText(time.likely)}`].filter(Boolean).join(" · ");
+	return [visits ? plural(visits, "stop") : "No stop is worth it", plural(jumps, "jump"), direct_jumps !== null && direct_jumps < jumps && `${is_plotted ? "" : "about "}${number(jumps - direct_jumps)} more than straight there`, aboutText(time.likely)].filter(Boolean).join(" · ");
 }
 
 export function TourResult({ tour, pinned, edit, busy, pad, fly, show }: { tour: GrandTour; pinned: ReadonlySet<string>; edit: Edit; busy: boolean; /** The pad that the ship needs, if somebody knows. */ pad?: Pad; fly: (to: Vec3) => void; show: () => void }) {

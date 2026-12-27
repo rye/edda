@@ -155,7 +155,7 @@ export function TourPanel({ credentials, commander, selected, show, fly, started
 		const time = read.request.body!.minutes;
 		focusNext.current = change?.focus;
 		plan.mutate({ request: read.request, from, pad, minutes: typeof time === "number" ? time : undefined });
-		if (!change) heading.current?.focus();
+		if (!change?.focus) heading.current?.focus();
 	};
 	const cancel = () => {
 		controller.current?.abort();

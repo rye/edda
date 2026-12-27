@@ -1,10 +1,9 @@
 //! Systems that nobody has scanned, by the public records.
 //!
-//! Close to Sol there are none left to find. The few without a scan there are locked, or
-//! were made up or renamed, and all of them have a name that somebody typed. The game
-//! names a star by its sector, such as "Synthuea AB-C d1-2", so far out that is the
-//! name of nearly every star that lacks a scan. One without a scan and without such a
-//! name is left out. docs/GRAND-TOUR.md
+//! The game names a star by its sector, such as "Synthuea AB-C d1-2". Nearly every star
+//! that lacks a scan has such a name. The others have one that somebody typed: they are
+//! locked, renamed, or not in the game at all, and most are close to Sol. So a system
+//! without a scan and with a typed name is left out. docs/GRAND-TOUR.md
 use crate::{
 	Near,
 	near::{CELL, Shell, cell_at, run},

@@ -1,9 +1,9 @@
 // Reads and changes the trips that the server keeps for one commander, and says what they show.
 // docs/EXPEDITION-PROGRESS.md
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { FeedHttpError, forCommander, number, parseExact, ReaderRefused, readJson, type Credentials, type Revision } from "../../feeds";
-import { inTurnWhenBusy, urgency } from "../../private-reads";
+import { inTurnWhenBusy, urgency, whenBusy } from "../../private-reads";
 import type { Vec3 } from "../camera";
 import type { Route } from "./draw";
 import type { Leg } from "./planner";
@@ -14,6 +14,11 @@ export const expeditionsPath = "/v1/dashboard/commander/expeditions";
 export const mostStops = 64;
 /** While a trip is active. */
 export const followMs = 10_000;
+
+/** What a leg of the trip is for. "free" is to wander. */
+export type Aim = "survey" | "payday" | "first_light" | "scenic_route" | "free";
+/** A waypoint is a place to go to, with nothing to do there. */
+export type StopKind = Leg["kind"] | "waypoint";
 
 export type StopStatus = "untracked" | "planned" | "plotted" | "visited" | "honked" | "surveyed";
 export interface Observed {
@@ -43,7 +48,11 @@ export interface CatalogCheck {
 	catalog: { state: string; route_only: boolean; last_reported_at: string | null; reported_total: number | null; cataloged: number; lacking_detail: number } | null;
 }
 export interface TripStop {
-	kind: Leg["kind"];
+	kind: StopKind;
+	/** The index of the leg that has it. */
+	leg: number;
+	/** The aim changed before the commander got there. */
+	is_left_out: boolean;
 	address: string | null;
 	name: string;
 	position_ly: readonly number[];
@@ -57,7 +66,16 @@ export interface TripStop {
 	comparison: { start: CatalogCheck | null; latest: CatalogCheck | null; before_plot: { plotted_at: string | null; class: string; uncertain_because: string | null } | null };
 	changes: PublicChange[];
 }
-export interface TripSummary { id: string; is_active: boolean; started_at: string | null; ended_at: string | null; stops: number; first_stop: string | null; last_stop: string | null }
+/** What a leg or the whole trip brought. Values are estimates, and null if nothing could be valued. */
+export interface Found {
+	systems: number; jumps: number; light_years: number; played_seconds: number;
+	honked: number; bodies: number; undiscovered: number; mapped: number; unmapped: number; footfalls: number; untrodden: number; samples: number;
+	credits: number | null; sample_credits: number | null; possible_bonus: number | null; unvalued: number;
+	/** Null if too little was played to tell. */
+	credits_per_hour: number | null;
+}
+export interface TripLeg extends Found { aim: Aim; started_at: string | null; ended_at: string | null; stops: { all: number; done: number; left_out: number } }
+export interface TripSummary { id: string; aims: Aim[]; is_active: boolean; started_at: string | null; ended_at: string | null; stops: number; first_stop: string | null; last_stop: string | null }
 export interface TripProgress extends Omit<TripSummary, "stops"> {
 	parts: { started_at: string | null; ended_at: string | null }[];
 	progress: { stops: number; done: number; skipped: number; passed: number; remaining: number };
@@ -67,6 +85,15 @@ export interface TripProgress extends Omit<TripSummary, "stops"> {
 	elsewhere: { observed: Observed; changes: PublicChange[] };
 	journal: { may_be_incomplete: boolean; is_behind: boolean; lost_records: number; is_truncated: boolean; commander_reset: boolean };
 	stops: TripStop[];
+	/** In order. The last one is the current one. */
+	legs: TripLeg[];
+	total: Found & { sold: { sales: number; credits: number | null } };
+	/** All that is unsold, also from before the trip. */
+	unsold: { credits: number | null; uncertain_credits: number | null; systems: number; samples: number; possible_bonus: number | null; last_death_at: string | null };
+	/** Where the commander was last. */
+	place: { address: string; name: string | null; position_ly: readonly number[] | null } | null;
+	/** The trail has more once this changes. */
+	trail_through: string | null;
 }
 export interface ExpeditionsFeed {
 	schema_version: number;
@@ -76,12 +103,30 @@ export interface ExpeditionsFeed {
 	selected: TripProgress | null;
 	caveat: string;
 }
+/** One stay in a system, from the journal. What is none or zero is left out. */
+export interface TrailStep {
+	address: string; name?: string; position_ly?: readonly number[];
+	/** The index of the leg. */
+	leg: number;
+	/** "began" is where the trip, or this leg, began. "other" is a carrier, or a jump that the journal lacks. */
+	by: "jump" | "other" | "began";
+	arrived_at?: string;
+	body_count?: number; honked?: number; bodies?: number; undiscovered?: number; mapped?: number; unmapped?: number; footfalls?: number; untrodden?: number;
+	credits?: number; sample_credits?: number; possible_bonus?: number; unvalued?: number;
+	samples?: { name: string; credits: number | null; was_logged: boolean | null }[];
+}
+/** The oldest first. The server leaves out the oldest of a very long one. */
+export interface TrailFeed { schema_version: number; expedition: string; through: string | null; omitted: number; steps: TrailStep[] }
 
-interface NewStop { kind: Leg["kind"]; address: string | null; name: string; position_ly: [number, number, number]; note?: string }
+export interface NewStop { kind: StopKind; address: string | null; name: string; position_ly: [number, number, number]; note?: string }
 export type TripChange =
-	| { action: "start"; stops: NewStop[] }
+	| { action: "start"; aim?: Aim; stops?: NewStop[] }
+	/** Without `keep`, the stops that are left are left out. */
+	| { action: "change_aim"; expedition: string; aim: Aim; stops?: NewStop[]; keep?: boolean }
+	/** With `next`, before the first one that is left. */
+	| { action: "add_stops"; expedition: string; stops: NewStop[]; next?: boolean }
 	| { action: "finish" | "resume" | "delete"; expedition: string }
-	| { action: "skip"; expedition: string; stop: number; skipped: boolean };
+	| { action: "skip"; expedition: string; stop: number; name: string; skipped: boolean };
 
 const keyOf = (revision: Revision, trip = "active") => ["expeditions", revision, trip] as const;
 
@@ -109,6 +154,19 @@ export function useExpeditions({ token, commander, revision, onRefused }: Creden
 	return { feed: refused ? undefined : query.data ?? undefined, error: query.error, refetch: query.refetch };
 }
 
+/** Reads where a trip went, again whenever the journal has more of it. */
+export function useTrail({ token, commander, revision }: Credentials, trip?: TripProgress) {
+	const id = trip?.id;
+	const query = useQuery({
+		queryKey: ["expedition-trail", revision, id, trip?.trail_through], enabled: id !== undefined,
+		queryFn: ({ signal }) => inTurnWhenBusy(signal, signal => readJson<TrailFeed>(forCommander(`${expeditionsPath}/trail?expedition=${encodeURIComponent(id!)}`, commander), signal, token), urgency.more),
+		// The longer one replaces it in place.
+		placeholderData: keepPreviousData, ...whenBusy, refetchOnWindowFocus: false,
+	});
+	// The trail of another trip must not show, not even for a moment. Whoever may not read the trip loses it, and its trail with it.
+	return { trail: query.data?.expedition === id ? query.data : undefined, error: query.error, refetch: query.refetch };
+}
+
 /** The server keeps no trips, because it is older or reads no journal. */
 export const isMissing = (error: unknown) => error instanceof FeedHttpError && error.status === 404 && error.code !== "expedition_not_found";
 
@@ -120,6 +178,9 @@ const refusals: Record<string, string> = {
 	expedition_active: "Another expedition is active. Finish it first.",
 	expedition_finished: "This expedition is finished already.",
 	expedition_resumed_too_often: "This expedition was resumed too often. Start a new one.",
+	expedition_changed: "The stops have changed meanwhile. Look at them, then try again.",
+	expedition_full: "This expedition has no room for more stops. Do or skip some first, or finish it and start a new one.",
+	expedition_aim_changed_too_often: "The aim of this expedition was changed too often. Finish it and start a new one.",
 	expedition_not_found: "This expedition is no longer there.",
 	invalid_expedition_change: "The server did not understand the change. This page and the server may be of different versions. Reload the page, then try again.",
 	expeditions_unavailable: "The file with your expeditions could not be read or written, and nothing was changed.",
@@ -171,32 +232,43 @@ const isVisited = ({ status }: TripStop) => status === "visited" || status === "
 /** What the map, the list and the status say about a stop, so that they never differ. */
 export function stopWord(stop: TripStop): string {
 	if (stop.is_done) return "done";
+	if (stop.is_left_out) return "left out";
 	if (stop.is_skipped) return "skipped";
 	return { untracked: "not tracked", planned: "not visited", plotted: "plotted only", visited: "visited", honked: "honked", surveyed: "done" }[stop.status];
 }
 
-/** What each stop is called: a number for a target, as in the plan. */
+/** What each stop is called: a number for a target, as in the plan. Each leg counts from one. */
 export function titlesOf(stops: readonly TripStop[]) {
-	let at = 0;
-	return stops.map(({ kind }) => kind === "lead" ? `Stop ${++at}` : kind === "fuel" ? "Fuel" : "Return");
+	const counted = new Map<number, number>();
+	return stops.map(({ kind, leg }) => {
+		if (kind !== "lead") return { fuel: "Fuel", return: "Return", waypoint: "Waypoint" }[kind];
+		counted.set(leg, (counted.get(leg) ?? 0) + 1);
+		return `Stop ${counted.get(leg)}`;
+	});
 }
 
-/** Broken lines lead to stops that nobody has reached. Where the trip began is not kept, so the first line begins at the first stop. */
-export function routeOf({ stops }: TripProgress): Route {
-	const titles = titlesOf(stops);
+const isLeft = (stop: TripStop) => !stop.is_done && !stop.is_skipped && !stop.is_left_out && stop.status !== "untracked";
+/** The stops that are still to be made, the next one first. Those that the commander went past come last. */
+export function stopsLeft(trip: Pick<TripProgress, "stops" | "legs">): TripStop[] {
+	const left = trip.stops.filter(stop => stop.leg === trip.legs.length - 1 && isLeft(stop));
+	return [...left.filter(stop => !stop.is_passed), ...left.filter(stop => stop.is_passed)];
+}
+
+/** Where a system is, unless the journal doesn't say so. */
+export const pointOf = (position?: readonly number[] | null): Vec3 | undefined => position ? { x: position[0], y: position[1], z: position[2] } : undefined;
+
+/** Broken lines lead from where the commander is to the stops that are left, in their order. Where they really went is the trail. */
+export function routeOf(trip: TripProgress): Route {
+	const { stops, legs, place, is_active } = trip, titles = titlesOf(stops);
+	const left = is_active ? stopsLeft(trip).map(placeOf) : [], start = pointOf(place?.position_ly) ?? left.shift();
 	return {
-		start: placeOf(stops[0]), legs: stops.slice(1).map(stop => ({ to: { position: placeOf(stop) }, unverified: !isVisited(stop) })),
-		marks: stops.map((stop, i) => ({ position: placeOf(stop), label: `${titles[i]} · ${stopWord(stop)}`, address: stop.address ?? undefined })),
+		start, legs: left.map(position => ({ to: { position }, unverified: true })),
+		marks: stops.flatMap((stop, i) => stop.leg === legs.length - 1 ? { position: placeOf(stop), label: `${titles[i]} · ${stopWord(stop)}`, address: stop.address ?? undefined } : []),
 	};
 }
 
-export const nextStop = (stops: readonly TripStop[]) => {
-	const left = stops.filter(stop => !stop.is_done && !stop.is_skipped && stop.status !== "untracked");
-	return left.find(stop => !stop.is_passed) ?? left[0];
-};
-
-export const progressText = ({ progress: { stops, done, skipped, remaining } }: TripProgress) =>
-	`${number(done)} of ${plural(stops, "stop")} done · ${number(remaining)} left${skipped ? ` · ${number(skipped)} skipped` : ""}`;
+export const progressText = ({ progress: { stops, done, skipped, remaining } }: TripProgress) => stops
+	? `${number(done)} of ${plural(stops, "stop")} done · ${number(remaining)} left${skipped ? ` · ${number(skipped)} skipped` : ""}` : "No stops planned";
 
 /** What the journal says about a stop. */
 export function observedText({ observed, kind }: TripStop): string | undefined {

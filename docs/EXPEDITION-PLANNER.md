@@ -19,7 +19,7 @@ says that a leg can be flown, or that it is safe.
 you unfold it.
 
 Copy the stops one by one, or all at once, and plot each leg in the galaxy map of the game.
-**Start this expedition** [follows the trip](EXPEDITION-PROGRESS.md) in your journal and compares what you find with the public records.
+**Start this expedition** [follows the trip](EXPEDITION-PROGRESS.md) in your journal and compares what you find with the public records. If an expedition is active, the plan becomes its next leg instead.
 The dashboard remembers the rules in this browser, but not the start.
 
 ## What is a target

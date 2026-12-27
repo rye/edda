@@ -1251,9 +1251,12 @@ in it can suggest names to search for in the game.
 **Plan expedition** in that panel orders the known survey targets of the area into a trip, for a start,
 a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
 a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
-**Start this expedition** hands the plan to the API, and the **Expedition** panel then follows it: the state of each stop,
-what the commander observed, and apart from that what is confirmed as added to the public records. An active one shows
-folded on every map, and **Fly to → Expedition** opens it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
+**Start this expedition** hands the plan to the API.
+
+The **Expedition** panel follows a trip, with or without a plan: the next stop, the aim and how to change it, what each leg
+brought, the trail, and apart from that what is confirmed as added to the public records. The map has the trail as a solid
+line and the plan as a broken one. An active trip shows folded on every map. The flag in the toolbar, **Fly to → Expedition**,
+the card on **Commander → Travel** and `?trip=open` open it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

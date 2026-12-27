@@ -604,7 +604,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [planned, setPlanned] = useState<Route>();
 	/** The trip that the commander follows. Nobody asks for it on a first visit, so an active one shows by itself. */
 	const trips = useExpeditions(credentials);
-	const [tripAsked, setTripAsked] = useState<boolean>();
+	const [tripAsked, setTripAsked] = useState((location.search as Record<string, unknown>).trip === "open" ? true : undefined as boolean | undefined);
 	const tripShown = !expedition && (tripAsked ?? !!trips.feed?.selected);
 	const [followed, setFollowed] = useState<{ revision: Revision; route: Route }>();
 	const follow = useCallback((route?: Route) => setFollowed(route && { revision, route }), [revision]);
@@ -624,7 +624,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		[plan, potential.cubes, potential.waiting, cube]);
 	const paintUnder = useMemo(() => !route ? paintPotential : (ctx: CanvasRenderingContext2D, p: Projection) => {
 		paintPotential?.(ctx, p);
-		drawRoute(ctx, p, route);
+		return drawRoute(ctx, p, route);
 	}, [paintPotential, route]);
 	const centerPoint = selectedPosition ?? settled.target;
 	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
@@ -1030,7 +1030,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, location.position));
 	}, [commander.latest, directory, selectAddress, fly]);
 	/** Selects a target's system and flies to it; without the directory there is no inspector to open. */
-	const chooseTarget = useCallback((system: TargetSystem) => {
+	const chooseTarget = useCallback((system: Pick<TargetSystem, "address" | "position">) => {
 		if (directory) selectAddress(system.address, system.position, true);
 		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, system.position));
 	}, [directory, selectAddress, fly]);
@@ -1045,6 +1045,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	const hideTrip = () => {
 		setTripAsked(false);
+		const { trip, ...search } = locationRef.current.search as Record<string, unknown>;
+		if (trip !== undefined) setSearch(search, true);
 		canvasRef.current?.focus({ preventScroll: true });
 	};
 	const flyToPlace = (to: Vec3, distance = Math.min(cameraRef.current.distance, 400)) => fly(cameraAt(projectionGoal.current ?? cameraRef.current, to, distance));
@@ -1276,7 +1278,8 @@ function Explorer({ coverage, explorer, credentials }: {
 					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
 				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setPlanned}
 					fly={flyToPlace} started={() => { setExpedition(undefined); setTripAsked(true); }} close={closeExpedition} />}
-				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={address} show={follow} fly={flyToPlace} close={hideTrip} />}
+				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={marker} show={follow} fly={flyToPlace}
+					choose={(address, at) => at ? chooseTarget({ address, position: at }) : setSearch({ ...locationRef.current.search, system: address }, false)} close={hideTrip} />}
 				{showsPotential && <div hidden={!!expedition}><PotentialPanel plan={plan} reading={potential} credentials={credentials} region={{ ...regionControl, planTrip: plan && (() => setExpedition(plan)) }} choice={sizeClass} choose={setSizeClass}
 					selected={cube} select={found => setCubeId(found?.id)} mapSource={source.kind === "tiles" ? `generation ${source.feed.generation} of ${source.feed.startedAt.slice(0, 10)}` : "a coarse snapshot"}
 					changeHeight={by => {

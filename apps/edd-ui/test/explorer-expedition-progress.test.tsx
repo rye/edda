@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { act } from "react";
 import { overview } from "../src/next/explorer/expedition/draw";
 import {
-	nextStop, routeOf, stopsOf, stopWord, titlesOf, type ExpeditionsFeed, type Observed, type PublicChange, type TripProgress,
+	placeOf, routeOf, stopsLeft, stopsOf, stopWord, titlesOf, type ExpeditionsFeed, type Observed, type PublicChange, type TripProgress,
 } from "../src/next/explorer/expedition/progress";
 import { origin, systemsAnswer } from "./expedition-fixtures";
 import { activeExpedition, finishedExpedition, noExpeditions, pastExpeditions, uncheckedExpedition } from "./expedition-progress-fixtures";
@@ -24,7 +24,7 @@ async function trip(options: Options, scenario: (page: Page & {
 		await scenario({
 			...page, panel, status: () => panel()!.querySelector("[role=status]")!.textContent!,
 			button: label => page.all("button").find(({ textContent }) => textContent === label) as HTMLButtonElement,
-			stops: () => [...panel()!.querySelectorAll("ol > li")].map(stop => `${stop.querySelector("button")!.textContent} · ${stop.getAttribute("data-word")}`),
+			stops: () => [...panel()!.querySelectorAll("ol[aria-label^=Stops] > li")].map(stop => `${stop.querySelector("button")!.textContent} · ${stop.getAttribute("data-word")}`),
 			unfold: async () => { await page.click(panel()!.querySelector("[aria-label='Unfold the expedition']")!); },
 			menu: async () => {
 				await page.click(page.all(".explorer-toolbar button").find(({ textContent }) => textContent === "Fly to")!);
@@ -52,15 +52,16 @@ test("the stops, the map and the totals of a trip agree", () => {
 		expect(words.filter(word => word === "skipped")).toHaveLength(progress.skipped);
 		expect(marks.map(({ label }) => label)).toEqual(titlesOf(stops).map((title, i) => `${title} · ${words[i]}`));
 		expect(marks.map(({ address }) => address)).toEqual(stops.map(({ address }) => address!));
-		// The lines lead to all but the first stop, and a plotted stop is not reached.
-		expect(legs.map(({ unverified }) => unverified)).toEqual([true, false, false, true, true, true]);
+		// The lines lead through what is left, and the trail shows where they were. This journal has no positions, so they begin at the next stop.
+		expect(selected!.place!.position_ly).toBeNull();
+		expect(legs.map(({ to }) => to.position)).toEqual(selected!.is_active ? stopsLeft(selected!).slice(1).map(placeOf) : []);
 	}
 	expect(routeOf(active).marks.map(({ label }) => label)).toEqual([
 		"Stop 1 · done", "Stop 2 · skipped", "Stop 3 · honked", "Fuel · done", "Stop 4 · plotted only", "Stop 5 · not visited", "Return · not visited",
 	]);
 	// The one that is only honked was not passed, and comes before what lies ahead.
-	expect(nextStop(active.stops)?.name).toBe("Synthuea East 1");
-	expect(overview(routeOf(active)).distance).toBeGreaterThan(60);
+	expect(stopsLeft(active)[0].name).toBe("Synthuea East 1");
+	expect(overview(active.stops.map(placeOf)).distance).toBeGreaterThan(60);
 });
 
 test("an active trip shows by itself, folded, and keeps observations and public additions apart", async () => {
@@ -75,8 +76,9 @@ test("an active trip shows by itself, folded, and keeps observations and public 
 			"Stop 1: Synthuea North 1 · done", "Stop 2: Synthuea North 2 · skipped", "Stop 3: Synthuea East 1 · honked", "Fuel: Synthuea Lantern · done",
 			"Stop 4: Synthuea East 2 · plotted only", "Stop 5: Synthuea East 3 · not visited", "Return: Synthuea Start · not visited",
 		]);
+		expect(panel()!.textContent).toContain("Next stop");
 		const said = panel()!.textContent!;
-		const part = (from: string, to: string) => said.slice(said.indexOf(from), said.indexOf(to));
+		const part = (from: string, to: string, records = said.slice(said.indexOf("What you observed"))) => records.slice(records.indexOf(from), records.indexOf(to));
 		expect([...panel()!.querySelectorAll("tbody tr")].map(row => [...row.children].map(({ textContent }) => textContent))).toEqual([
 			["Systems visited", "4", "1"], ["Arrivals", "4", "1"], ["Honked", "2", "1"], ["All bodies found", "1", "0"], ["Stars and planets found", "6", "1"], ["Planets mapped", "1", "0"],
 		]);
@@ -88,7 +90,7 @@ test("an active trip shows by itself, folded, and keeps observations and public 
 		const open = part("Cannot be attributed", "What the game said");
 		expect(open).toContain("The public report doesn’t match the time or count in your journal.");
 		expect(open).toContain("Somebody else may have reported it.");
-		expect(part("What the game said", "Stops in order")).toContain("5 bodies marked undiscovered at scan time, 1 planet marked unmapped before mapping. These flags don’t guarantee first discovery or mapping credit.");
+		expect(part("What the game said", "What this proves")).toContain("5 bodies marked undiscovered at scan time, 1 planet marked unmapped before mapping. These flags don’t guarantee first discovery or mapping credit.");
 		expect(said).toContain("That is no visit.");
 		expect(said).toContain("2 arrivals · honked · 3 of 3 bodies found · 1 planet mapped.");
 		expect(said).not.toMatch(/first discover(?:ed|er) by you|you discovered/i);
@@ -114,7 +116,7 @@ test("without a comparison nothing is credited, and a gap in the journal is said
 		await unfold();
 		const said = panel()!.textContent!;
 		for (const part of ["The public catalog was not checked yet.", "Some of what you did may be missing here: the newest records are not read yet.", "Confirmed public additionsNone so far.", "The catalog was not checked for this.",
-			"Only an administrator can change an expedition."]) expect(said).toContain(part);
+			"Only an administrator can start or change an expedition."]) expect(said).toContain(part);
 		for (const label of ["Finish", "Skip", "Delete…"]) expect(button(label)).toBeUndefined();
 	});
 });
@@ -128,7 +130,7 @@ test("a server that keeps no trips has no entry for them, and one without a trip
 	await trip({ expeditions: url => Response.json(url.searchParams.has("expedition") ? finishedExpedition : pastExpeditions) }, async ({ panel, menu, click, waitFor, status, button }) => {
 		await click((await menu())!);
 		await waitFor(() => panel() && status() === "No expedition is active.");
-		expect(panel()!.textContent).toContain("Plan one from the exploration potential");
+		expect(panel()!.textContent).toContain("Start one now, from where you are.");
 		await click(button("Synthuea North 1 to Synthuea Start"));
 		await waitFor(() => status().startsWith("Finished · 2 of 7 stops done"));
 		expect(button("Resume").disabled).toBe(false);
@@ -183,10 +185,10 @@ test("a planned trip can be started, changed, finished, resumed and deleted", as
 		expect(window.document.activeElement?.textContent).toBe("Expedition");
 		expect(all("h2").some(({ textContent }) => textContent === "Plan expedition")).toBe(false);
 
-		const stop = [...panel()!.querySelectorAll("ol > li")][4];
+		const stop = [...panel()!.querySelectorAll("ol[aria-label^=Stops] > li")][4];
 		await click([...stop.querySelectorAll("button")].find(({ textContent }) => textContent === "Skip")!);
 		await waitFor(() => status().endsWith("2 skipped"));
-		expect(changes.at(-1)).toEqual({ action: "skip", expedition: id, stop: 4, skipped: true });
+		expect(changes.at(-1)).toEqual({ action: "skip", expedition: id, stop: 4, name: "Synthuea East 2", skipped: true });
 		expect(stops()[4]).toBe("Stop 4: Synthuea East 2 · skipped");
 
 		refuse = new Response("gateway", { status: 502 });

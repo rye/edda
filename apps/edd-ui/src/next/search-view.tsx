@@ -1,11 +1,12 @@
 // The Search page. The URL holds the submitted search; the form holds edits to it until the next submit.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { sessionContext } from "./access";
 import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import { runSearch, SearchFailure } from "./search-api";
+import { ContinuationControls, ContinuationStatus, useContinuation } from "./search-continue";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
 import { CenterControl, focusProblem, ModeTabs, SearchForm, useCenter, type Problems } from "./search-form";
 import { modes, type Mode } from "./search-modes";
@@ -25,7 +26,8 @@ function differs(mode: Mode, a: Draft, b: Draft) {
 export function SearchView() {
 	const router = useRouter();
 	const client = useQueryClient();
-	const { token, commander, revision, onRefused } = useContext(sessionContext);
+	const session = useContext(sessionContext);
+	const { token, commander, revision, onRefused } = session;
 	const url = usePageLocation().search as Readonly<Record<string, unknown>>;
 	const address = JSON.stringify(url);
 	const { mode, draft: submitted, invalid } = decodeSearch(modes, url);
@@ -48,10 +50,11 @@ export function SearchView() {
 	const formCenter = useCenter(form.system, picked);
 	const ready = usable && (!center || center.position !== undefined);
 	const request = ready ? mode.request(values, center?.position) : undefined;
+	const queryKey = ["search", revision, request];
 	const query = useQuery({
-		queryKey: ["search", revision, request],
+		queryKey,
 		enabled: request !== undefined,
-		queryFn: ({ signal }) => runSearch(request!, signal, { token, commander }),
+		queryFn: ({ signal }) => runSearch({ ...request!, path: `${request!.path}?resumable=true` }, signal, { token, commander }),
 		// A search runs when asked for. Back and forward show the earlier answer.
 		staleTime: Infinity, gcTime: 300_000, ...whenBusy, networkMode: "always",
 		refetchOnWindowFocus: false, refetchOnReconnect: false,
@@ -61,6 +64,8 @@ export function SearchView() {
 	const asked = useRef(false);
 	const status = useRef<HTMLDivElement>(null);
 	const section = useRef<HTMLElement>(null);
+	const toResults = useCallback(() => section.current?.focus({ preventScroll: true }), []);
+	const continuation = useContinuation(queryKey, query.data as Answer | undefined, searching, session, toResults);
 	const formId = useId();
 	useEffect(() => {
 		// On a phone the form fills the screen, so a search that was just asked for brings its results into view.
@@ -102,7 +107,7 @@ export function SearchView() {
 		asked.current = true;
 		// "Search again" goes away with the search that it starts, and would take the focus with it.
 		const { submitter } = event.nativeEvent as SubmitEvent;
-		if (submitter && !element.contains(submitter)) section.current?.focus({ preventScroll: true });
+		if (submitter && !element.contains(submitter)) toResults();
 		const search = encodeSearch(mode, form);
 		if (request && JSON.stringify(search) === JSON.stringify(encodeSearch(mode, submitted))) void query.refetch();
 		else {
@@ -113,7 +118,7 @@ export function SearchView() {
 	}
 
 	function retry() {
-		section.current?.focus({ preventScroll: true });
+		toResults();
 		if (!searching) void query.refetch();
 	}
 
@@ -135,9 +140,11 @@ export function SearchView() {
 				{request ? <QueryStatus mode={mode} values={values} center={center} query={query} /> :
 					usable && center && <p>{center.pending ? "Looking up the center system…" : center.problem}{" "}
 						{center.retry && <Button icon="refresh-cw" onClick={center.retry}>Try again</Button>}</p>}
+				{answered && !searching && <ContinuationStatus answer={query.data as Answer} at={continuation.at} />}
 				{outdated && <div className="search-outdated"><Icon name="warning" /><p>The form has changed. These results are for the previous search.</p>
 					<Button type="submit" form={formId}>Search again</Button></div>}
 			</div>
+			{answered && !searching && <ContinuationControls answer={query.data as Answer} continuation={continuation} restart={retry} />}
 			{answered && <Recovery mode={mode} values={values} answer={query.data as Answer} form={form} submitted={submitted} fill={fill} retry={query.error ? undefined : retry} />}
 			{request && searching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}

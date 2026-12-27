@@ -1,14 +1,19 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
-use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
+use super::{
+	DEADLINE, Error, Galaxy,
+	continuation::{self, CONTINUE, Caller, Continue, Step},
+	error, query_failure, resolve_center,
+};
 use crate::{
 	App, commanders,
 	database::{Connection, GalaxyReader},
 	failure::{Failure, FailureKind, fail, log_cause},
 };
 use axum::{
-	Json,
+	Extension, Json,
+	body::Bytes,
 	extract::{Path, Query, State},
-	http::StatusCode,
+	http::{HeaderMap, StatusCode},
 	response::{IntoResponse, Response},
 };
 use edd_galaxy_search::{
@@ -17,9 +22,9 @@ use edd_galaxy_search::{
 	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,20 +35,24 @@ struct Terms {
 #[derive(Deserialize)]
 pub(super) struct Choice {
 	commander: Option<String>,
+	/// Whether an answer that ran out of time says how to go on.
+	#[serde(default)]
+	resumable: bool,
 }
 
 /// Where a search looks, and whose journal it may ask. Most searches need none.
-#[derive(Clone, Copy)]
 struct Asked<'a> {
 	reader: Option<&'a GalaxyReader>,
 	commander: Result<&'a App, Failure>,
+	/// If the client wants to go on when the time is up.
+	step: Option<Step>,
 	time: Duration,
 	/// Where to look instead of the place that the request names.
 	center: Option<[f64; 3]>,
 }
 
 impl Asked<'_> {
-	async fn connect(self) -> Result<Connection, Error> {
+	async fn connect(&self) -> Result<Connection, Error> {
 		connect_to(self.reader).await
 	}
 }
@@ -52,18 +61,60 @@ pub(super) async fn find(
 	State(state): State<Galaxy>,
 	Path(kind): Path<String>,
 	Query(choice): Query<Choice>,
-	body: axum::body::Bytes,
+	headers: HeaderMap,
+	session: Option<Extension<edd_accounts::Guard>>,
+	body: Bytes,
 ) -> Response {
-	let Some(request) = state.metrics.start(Origin::Foreground, &kind, &body) else {
-		return search_for(&state, &kind, &choice, &body)
-			.await
-			.into_response();
+	let caller = Caller::new(&headers, session.map(|Extension(guard)| guard));
+	let continuing = kind == CONTINUE;
+	let (kind, body, step) = match begin(&state, &kind, &choice, caller, body) {
+		Ok(begun) => begun,
+		Err(refused) => return refused.into_response(),
 	};
-	let search = search_for(&state, &kind, &choice, &body);
+	let request = state.metrics.start(Origin::Foreground, &kind, &body);
+	let search = Box::pin(search_for(&state, &kind, &choice, &body, step));
+	let Some(request) = request else {
+		return search.await.into_response();
+	};
 	let mut response = request.meter().scope(search).await.into_response();
-	state.metrics.sample(&request, &body, response.status());
+	// A resumed step has already benefited from earlier work. Comparing its
+	// cost with a fresh walk would misstate the cost of finishing the search.
+	if !continuing {
+		state.metrics.sample(&request, &body, response.status());
+	}
 	request.finish(&mut response);
 	response
+}
+
+/// The search that a request is for. One that goes on has the kind and the body of
+/// the first request, and is refused here before anything is read.
+fn begin<'a>(
+	state: &Galaxy,
+	kind: &'a str,
+	choice: &Choice,
+	caller: Caller,
+	body: Bytes,
+) -> Result<(Cow<'a, str>, Bytes, Option<Step>), Error> {
+	let commander = state.commanders.choose(choice.commander.as_deref());
+	let commander = commander.map(|entry| entry.id.clone());
+	if kind == CONTINUE {
+		if choice.commander.is_some() {
+			commander.as_ref().map_err(|refused| *refused)?;
+		}
+		let Continue { token } = read(&body)?;
+		let lease = state
+			.continuations
+			.take(&token, &caller, commander.as_ref().ok())?;
+		let (kind, body) = (lease.kind(), lease.body());
+		return Ok((kind.into(), body, Some(Step::next(lease, caller))));
+	}
+	let step = measure::kind(kind)
+		.filter(|_| choice.resumable)
+		.map(|kind| {
+			let commander = commander.ok();
+			Step::first(&state.continuations, caller, commander, kind, body.clone())
+		});
+	Ok((kind.into(), body, step))
 }
 
 /// Answers a request for a search near a point again, from the center that it was
@@ -81,9 +132,10 @@ pub(crate) async fn repeat(
 		commander: Err(fail(FailureKind::Forbidden, "no_commander_to_ask")),
 		time,
 		center: Some(center),
+		step: None,
 	};
 	let most = time + DEADLINE.saturating_sub(DEFAULT_TIME);
-	match tokio::time::timeout(most, answer(asked, kind, body)).await {
+	match tokio::time::timeout(most, Box::pin(answer(asked, kind, body))).await {
 		Ok(Ok(_)) => StatusCode::OK,
 		Ok(Err((status, _))) => status,
 		Err(_elapsed) => {
@@ -98,6 +150,7 @@ async fn search_for(
 	kind: &str,
 	choice: &Choice,
 	body: &[u8],
+	step: Option<Step>,
 ) -> Result<Response, Error> {
 	let entry = state.commanders.choose(choice.commander.as_deref());
 	if choice.commander.is_some()
@@ -111,7 +164,8 @@ async fn search_for(
 			Ok(entry) => entry.app(),
 			Err(refused) => Err(*refused),
 		},
-		time: DEFAULT_TIME,
+		step,
+		time: state.time,
 		center: None,
 	};
 	let found = tokio::time::timeout(DEADLINE, answer(asked, kind, body))
@@ -131,8 +185,9 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 	macro_rules! around {
 		($find:path) => {{
 			let mut start = Start::new(asked, body).await?;
-			let found = $find(&mut start.db, &start.filter, &start.near, asked.time).await;
-			start.answer(found, None)
+			let found = $find(&mut start.db, &start.filter, &start.near, start.time);
+			let found = continuation::run(&mut start.step, Box::pin(found)).await;
+			start.answer(found, None).await
 		}};
 		// A search with a station filter, which may ask for a kind of broker. The
 		// reports are read before a galaxy connection is taken.
@@ -147,9 +202,10 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			)
 			.await?;
 			let mut start = Start::with(asked, request).await?;
-			let found = $find(&mut start.db, &start.filter, &start.near, asked.time).await;
+			let found = $find(&mut start.db, &start.filter, &start.near, start.time);
+			let found = continuation::run(&mut start.step, Box::pin(found)).await;
 			let evidence = evidence.map(|coverage| ("technology_broker_reports", coverage));
-			start.answer(found, evidence)
+			start.answer(found, evidence).await
 		}};
 	}
 	match kind {
@@ -158,19 +214,19 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			if start.filter.name_prefix.is_some() && !start.has_radius {
 				start.near.radius_ly = WHOLE_GALAXY;
 			}
-			let found = search::find_systems(&mut start.db, &start.filter, &start.near, asked.time);
-			let found = found.await;
-			start.answer(found, None)
+			let found = search::find_systems(&mut start.db, &start.filter, &start.near, start.time);
+			let found = continuation::run(&mut start.step, Box::pin(found)).await;
+			start.answer(found, None).await
 		}
 		"bodies" => {
 			let mut request: Around<BodySearch> = read(body)?;
 			check_place(&request)?;
 			let evidence = add_analyses(asked.commander, &mut request.filter).await?;
 			let mut start = Start::with(asked, request).await?;
-			let found =
-				search::find_bodies(&mut start.db, &start.filter, &start.near, asked.time).await;
+			let found = search::find_bodies(&mut start.db, &start.filter, &start.near, start.time);
+			let found = continuation::run(&mut start.step, Box::pin(found)).await;
 			let evidence = evidence.map(|coverage| ("analyzed_genera_reports", coverage));
-			start.answer(found, evidence)
+			start.answer(found, evidence).await
 		}
 		"stations" => around!(search::find_stations, StationSearch, |f| f, true),
 		"markets" => around!(
@@ -346,9 +402,11 @@ struct Start<T> {
 	has_radius: bool,
 	context: Value,
 	filter: T,
+	time: Duration,
+	step: Option<Step>,
 }
 
-impl<T: DeserializeOwned + Default> Start<T> {
+impl<T: DeserializeOwned + Serialize + Default> Start<T> {
 	/// Finds the place that the request names.
 	async fn new(asked: Asked<'_>, body: &[u8]) -> Result<Self, Error> {
 		let request: Around<T> = read(body)?;
@@ -358,7 +416,23 @@ impl<T: DeserializeOwned + Default> Start<T> {
 
 	/// Finds the place that a request read already names.
 	async fn with(asked: Asked<'_>, request: Around<T>) -> Result<Self, Error> {
-		let mut db = asked.connect().await?;
+		let mut step = asked.step;
+		let mut db = connect_to(asked.reader).await?;
+		if let Some(step) = &mut step {
+			step.begin(&mut db).await?;
+		}
+		// The place stays what it was, also if the commander has moved since.
+		if let Some((near, context)) = step.as_ref().and_then(Step::place) {
+			return Ok(Self {
+				db,
+				near,
+				has_radius: true,
+				context,
+				filter: request.filter,
+				time: asked.time,
+				step,
+			});
+		}
 		let (center, context) = if let Some(center) = asked.center {
 			(center, Value::Null)
 		} else if let Some(name) = &request.near_system {
@@ -383,11 +457,13 @@ impl<T: DeserializeOwned + Default> Start<T> {
 			has_radius: request.radius_ly.is_some(),
 			context,
 			filter: request.filter,
+			time: asked.time,
+			step,
 		})
 	}
 
-	fn answer(
-		self,
+	async fn answer(
+		mut self,
 		found: anyhow::Result<impl measure::Answer>,
 		evidence: Option<(&str, Value)>,
 	) -> Result<Json<Value>, Error> {
@@ -398,6 +474,12 @@ impl<T: DeserializeOwned + Default> Start<T> {
 			log_cause("encoding_failed", cause);
 			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
 		})?;
+		if let Some(step) = self.step.take() {
+			let continuation = step.end(&mut self.db, &self.filter, &self.context, &answer);
+			if let Some(continuation) = continuation.await? {
+				answer["continuation"] = continuation;
+			}
+		}
 		answer["center_ly"] = json!(self.near.center);
 		answer["center_context"] = self.context;
 		if let Some((key, evidence)) = evidence {

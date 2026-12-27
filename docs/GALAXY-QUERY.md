@@ -33,6 +33,8 @@ share two request slots, separate from the API routes' slots. The lookup of
 [names](GALAXY-SEARCH.md#stations-and-bodies-by-name) has two more, and a body cap of 1 KiB. All
 share the galaxy pool's two connections.
 
+Both can [continue a partial search](GALAXY-SEARCH.md#continue-a-partial-search).
+
 They authorize like the other dashboard feeds. In token mode they require the
 reader credential. In trusted-device mode, credentials are ignored and a request
 is accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
@@ -46,6 +48,7 @@ is accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
 | 401 | | Missing or wrong credential. |
 | 408 | | The body did not arrive within five seconds. |
 | 409 | `center_unavailable…` | No `center` was sent and no confirmed commander position is known. |
+| 409, 410 | `search_continuation_…` | A partial search can't go on. See [its errors](GALAXY-SEARCH.md#errors). |
 | 413 | | The body exceeds 4 KiB. |
 | 429 | | Both request slots are busy. |
 | 503 | `galaxy_query_timeout` | The statement timeout or the total deadline ended the search. Try a smaller radius. |

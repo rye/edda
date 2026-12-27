@@ -17,6 +17,8 @@ const saturn: SystemBody = {
 	rings: [{ ordinal: 1, name: "Saturn A Ring", class: "icy", mass_mt: 3e10, inner_radius_km: 74_500, outer_radius_km: 140_000 }],
 };
 const jupiter: SystemBody = { ...saturn, body_id: 7, name: "Jupiter", radius_km: 69_911, arrival_ls: 2_600, rings: null };
+/** One whose air hides more than half of its ground. */
+const veiled: SystemBody = { body_id: 40, parent_id: 0, name: "Test 40", kind: "planet", class: "rocky", radius_km: 5_000, temperature_k: 520, atmosphere: "thick_nitrogen", pressure_atm: 6, landable: false, arrival_ls: 7_000, rings: null };
 const record = { address: sol, name: "Sol", position_ly: [0, 0, 0], updated_at: "2026-01-02T00:00:00Z", bodies: [{ body_id: 0, name: "Sun", kind: "star", class: "G", arrival_ls: 0 }, jupiter, saturn] };
 
 /** The colors of a drawing, for each planet with bands: from the south to the north, and of its rings from the inside. */
@@ -43,10 +45,11 @@ const same = (found: ReturnType<typeof drawn>[number] | undefined, body: SystemB
 };
 
 let page: CommanderPage | undefined;
-afterEach(async () => { await page?.close(); page = undefined; });
-const found = { ...saturn, kind: undefined, system: { address: sol, name: "Sol", position_ly: [0, 0, 0] }, distance_ly: 0, gravity_g: 1, landable: false, claims: null, signals: null, scanned_at: null };
+afterEach(async () => { await page?.close(); page = undefined; found = foundOf(saturn); bodies = record.bodies; });
+const foundOf = (body: SystemBody) => ({ ...body, kind: undefined, system: { address: sol, name: "Sol", position_ly: [0, 0, 0] }, distance_ly: 0, gravity_g: 1, landable: false, claims: null, signals: null, scanned_at: null });
+let found = foundOf(saturn), bodies = record.bodies;
 const visit = async (path: string, change?: (reads: CommanderReads) => void) => {
-	page = await openCommander(path, change, undefined, asked => asked === `/v1/galaxy/system/${sol}` ? record : asked.endsWith("/galaxy/bodies") ? { rows: [found], limit: 100, search_complete: true } : undefined);
+	page = await openCommander(path, change, undefined, asked => asked === `/v1/galaxy/system/${sol}` ? { ...record, bodies } : asked.endsWith("/galaxy/bodies") ? { rows: [found], limit: 100, search_complete: true } : undefined);
 	return page;
 };
 const pictures = (selector: string) => page!.all(selector).map(element => element.outerHTML.replaceAll("lineargradient", "linearGradient").replaceAll("radialgradient", "radialGradient"));
@@ -135,4 +138,51 @@ test("a page that draws again does not work out the looks again", () => {
 	expect(pictureOf(body, "1").look).not.toEqual(pictureOf(body, sol).look);
 	const { entries } = readSystem({ ...record, bodies: [body] });
 	expect(entries[0]!.look).toBe(pictureOf(body, sol).look);
+});
+
+/** The colors of worlds without bands, and what is on top of their ground. */
+const ground = (html: string) => html.split("<defs>").slice(1).filter(part => /<radialGradient id="[^"]*light"/.test(part)).map(part => {
+	const light = /<radialGradient id="[^"]*light".*?<\/radialGradient>/.exec(part)![0];
+	return { light: [...light.matchAll(/stop-color="([^"]+)"/g)].map(([, color]) => color), over: [...part.matchAll(/stroke="([^"]+)"[^>]*? opacity="([^"]+)"/g)].map(([, ...found]) => found) };
+});
+const worldOf = (body: SystemBody) => ground(renderToStaticMarkup(<Planet {...pictureOf(body, sol)} r={20} />))[0]!;
+
+test("a world with air looks the same in the lists, on the page of its system and in search", async () => {
+	const drawing = worldOf(veiled);
+	expect(drawing.over.length).toBeGreaterThan(3);
+	// Without these, the pictures would differ.
+	for (const missing of ["pressure_atm", "atmosphere", "temperature_k"] as const) expect(worldOf({ ...veiled, [missing]: null })).not.toEqual(drawing);
+	expect(ground(renderToStaticMarkup(<BodyArt body={veiled as Parameters<typeof BodyArt>[0]["body"]} address={sol} />))).toEqual([drawing]);
+	expect(ground(renderToStaticMarkup(<Disc entry={readSystem({ ...record, bodies: [veiled] }).entries[0]!} />))).toEqual([drawing]);
+	bodies = [record.bodies[0]!, veiled];
+	await visit(`/system/${sol}?tab=bodies`);
+	await page!.until(() => page!.all("details summary svg defs").length > 0);
+	expect(ground(pictures("details summary svg").join(""))).toEqual([drawing]);
+	await page!.close();
+	found = foundOf(veiled);
+	await visit(`/search?mode=exploration&system=${sol}`);
+	await page!.until(() => page!.all("main svg defs").length > 0);
+	expect(ground(pictures("main svg").join(""))[0]).toEqual(drawing);
+});
+
+test("a world that only the commander has scanned has the air of the scan", async () => {
+	const scanned = async (landable: boolean) => {
+		await visit("/commander?tab=exploration", reads => {
+			inSol(reads);
+			const { last_scanned_body: last } = reads.bodyContext;
+			Object.assign(last!, { body_id: "41" });
+			Object.assign(last!.dossier!.scan!, { planet_class: "Rocky body", atmosphere_type: "SilicateVapour", temperature_k: 310, landable });
+		});
+		const drawn = () => ground(pictures("main svg[viewBox='-60 -60 120 120']").join(""));
+		await page!.until(() => drawn().length > 0);
+		const found = drawn();
+		await page!.close();
+		page = undefined;
+		return found;
+	};
+	for (const landable of [true, false]) {
+		const body: SystemBody = { body_id: 41, kind: "planet", class: "Rocky body", atmosphere: "silicate_vapour", temperature_k: 310, landable };
+		expect(worldOf(body).over.length).toBeGreaterThan(0);
+		expect(await scanned(landable)).toEqual([worldOf(body)]);
+	}
 });

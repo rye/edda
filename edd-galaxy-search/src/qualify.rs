@@ -35,8 +35,8 @@ use evidence::{Breach, Judged};
 /// statements, steps, strategies, limits or a new index. All evidence for the kind is
 /// void from then on, until somebody measures again.
 const REVISIONS: [(&str, u32); 9] = [
-	("systems", 1),
-	("bodies", 2), // Wide value rankings can probe for and use body_value_best.
+	("systems", 2), // Distance ties now sort by system address before the limit.
+	("bodies", 2),  // Wide value rankings can probe for and use body_value_best.
 	("stations", 1),
 	("markets", 1),
 	("trades", 1),

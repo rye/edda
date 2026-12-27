@@ -18,6 +18,7 @@ use std::{
 mod outline;
 mod shape;
 pub use outline::{Difference, Outline, Winner};
+pub(crate) use shape::category;
 pub use shape::{KINDS, Shape, can_compare, kind};
 
 tokio::task_local! {

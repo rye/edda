@@ -130,7 +130,7 @@ hashes open their React routes.
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
 | `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report, or fill a series' `assumed`, a time without any. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
 | `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
-| `ShipArt` | A drawing of a ship. Related types share a hull, and an unknown type gets a plain one |
+| `ShipArt` | A wireframe of a ship in its own proportions. An unknown type gets a plain hull. See [Ship drawings](#ship-drawings) |
 | `Slot`, `Slots` | Modules on a ship, and empty places |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
@@ -148,6 +148,28 @@ security policy allows, so set no `style` attribute in HTML text. React's `style
 
 General icons are from [Lucide](src/next/ui/icons/LICENSE-LUCIDE), and Eddington's own drawings are
 in `src/next/ui/icons/game.tsx`.
+
+#### Ship drawings
+
+`ShipArt` draws every ship from a handful of flat faces, always from the same angle. The shapes are in
+`src/next/ui/ship-shapes.ts`, and `ship-model.ts` turns one into lines: it leaves out what the hull hides, adds a line
+where two parts meet, and draws big ships smaller than they really are next to small ones. Only the pages that show ships load them.
+
+A shape has the ship's size in meters, its parts and its engines. Places are percentages of that size, from the nose,
+the middle and the keel, and every part is mirrored:
+
+| Part | Is |
+| --- | --- |
+| `body` | A hull on the axis, as cuts from the nose to the tail. `glass` is the same for a canopy that stands out |
+| `pods` | A hull on each side, such as an engine |
+| `plates` | A flat part on each side, such as a wing or a fin |
+| `lines`, `pane` | Markings and a flush canopy. They are only seen from above, and lie on the hull |
+
+To add a ship, give it an entry under the symbol that the journal writes. The cuts of one part have the same number of
+corners in the same order. The parts together go from 0 to 100 along the length and the height, and to 100 at the
+wing tips, so that the proportions are right. Look at pictures of the ship without added parts, keep what makes it
+recognizable, and leave out the rest. Shapes are drawn by hand: don't trace pictures, or copy game files, models or other
+people's drawings. `bun run preview components` shows all ships together, and until a ship has a shape it gets a plain hull.
 
 ### Preview
 

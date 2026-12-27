@@ -1,5 +1,6 @@
 /** Small pictures of bodies for lists, and for the map of a browser that can't draw the others. */
-import { Planet, Star } from "../ui/art";
+import { Star } from "../ui/art";
+import { Planet } from "../ui/system-art";
 import { compressedRadius, radiusKm } from "./layout";
 import type { Entry, SystemModel } from "./system";
 

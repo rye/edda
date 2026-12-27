@@ -88,14 +88,22 @@ function snapshot(map: Props) {
 	};
 }
 
+const labels = {
+	off: "Play map sound", on: "Mute map sound", loading: "Cancel map sound",
+	failed: "Retry map sound", reload: "Reload page for map sound",
+};
+
 export function useListening() {
+	// Keep just the listening position across mute and retry, including a
+	// canceled first load that never reached its first audio update.
+	const saved = useRef<ReturnType<typeof snapshot> | undefined>(undefined);
 	const live = useRef<Props | null>(null);
 	const flight = useRef<MapCues | null>(null);
 	function connect(next: MapCues | null) {
 		flight.current = next;
 		if (live.current) live.current.cues.current = next;
 	}
-	const [state, setState] = useState<"off" | "loading" | "on" | "failed">("off");
+	const [state, setState] = useState<keyof typeof labels>("off");
 	const [volume, setVolume] = useState(68);
 	const session = useRef<{ close(): void; sound?: Instrument } | null>(null);
 	useEffect(() => () => session.current?.close(), []);
@@ -106,8 +114,11 @@ export function useListening() {
 			setState("off");
 			return;
 		}
-		if (!live.current) return;
-		let frame = snapshot(live.current);
+		if (state === "reload") return window.location.reload();
+		const start = live.current ? snapshot(live.current) : saved.current;
+		if (!start) return;
+		saved.current = start;
+		let frame = start;
 		setState("loading");
 		const abort = new AbortController();
 		let context: AudioContext;
@@ -136,8 +147,14 @@ export function useListening() {
 		session.current = { close };
 		try {
 			// Resume in the button gesture, before waiting for any network IO.
-			const [, module] = await Promise.all([context.resume(), import("./soundscape")]);
+			// A removed script URL can remain a failed import for this document.
+			const [, module] = await Promise.all([context.resume(), import("./soundscape").catch(() => null)]);
 			if (abort.signal.aborted) return;
+			if (!module) {
+				close();
+				setState("reload");
+				return;
+			}
 			const samples = await loadSamples(context, abort.signal, module.sampleNames);
 			if (abort.signal.aborted) return;
 			const instrument = module.createSoundscape(context, samples);
@@ -152,7 +169,7 @@ export function useListening() {
 				// an engine, a DOM node or the unmounted map's camera ref.
 				const map = live.current, now = context.currentTime;
 				const previous = frame;
-				if (map) frame = snapshot(map);
+				if (map) saved.current = frame = snapshot(map);
 				const { camera, share, focus, selected, tuning } = frame;
 				const elapsed = attached && attached === map?.camera ? now - last : 0;
 				const motion = cameraMotion(previous.camera, camera, elapsed, previous.share, share);
@@ -190,7 +207,9 @@ export function useListening() {
 	}
 
 	const audio = {
-		state, toggle, volume,
+		state, toggle, volume, label: labels[state],
+		error: state === "reload" ? "Map sound failed to load. Reload the page to try again."
+			: state === "failed" ? "Map sound unavailable. Try again or reload the page." : undefined,
 		changeVolume(level: number) {
 			setVolume(level);
 			session.current?.sound?.volume(level / 100);

@@ -621,9 +621,9 @@ void main() {
 	float there = smoothstep(0., aa * 1.5, r) * (1. - smoothstep(1. - aa * 1.5, 1., r));
 	if (there <= 0.) discard;
 	vec4 strand = stripAt(r, layer, aa);
-	// From near, there are finer ones.
-	float near = 1. - smoothstep(0.001, 0.003, aa);
-	if (near > 0.) strand.a *= 1. + near * (0.35 * noise(vec3(r * 420., seed * 57., 9.)) + 0.25 * noise(vec3(r * 1300., seed * 23., 5.)));
+	// From near, there are finer ones, but none finer than two pixels.
+	float near = 1. - smoothstep(0.0004, 0.001, aa), nearer = 1. - smoothstep(0.00012, 0.0003, aa);
+	if (near > 0.) strand.a *= 1. + near * 0.35 * noise(vec3(r * 420., seed * 57., 9.)) + (nearer > 0. ? nearer * 0.25 * noise(vec3(r * 1300., seed * 23., 5.)) : 0.);
 	float along = dot(from, light), miss = sqrt(max(dot(from, from) - along * along, 0.));
 	float sun = along > 0. ? 1. : smoothstep(0.97, 1.04, miss);
 	float tilt = abs(dot(light, pole));

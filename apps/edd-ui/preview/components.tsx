@@ -6,10 +6,11 @@ import { createRoot } from "react-dom/client";
 import shell from "../src/next/shell.module.css";
 import {
 	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Chips, Choice, Choices, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu,
-	MenuItem, Meter, Notice, Panel, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Slots, Star, Stat, StatStrip, StationArt, StationIcon, SystemArt, SystemName, Table, Tabs, Tile, Verdict, careers, materialGrades,
+	MenuItem, Meter, Notice, Panel, Rank, Ring, Scale, Segments, ShipArt, Slot, Slots, Star, Stat, StatStrip, StationArt, StationIcon, SystemName, Table, Tabs, Tile, Verdict, careers, materialGrades,
 	materialKinds, starColors, useTab,
 	type Career, type Column, type Grade, type IconName, type Kind, type Option, type StarClass, type Tab,
 } from "../src/next/ui";
+import { Planet, SystemArt } from "../src/next/ui/system-art";
 import { LineChart, toggled, type Series } from "../src/next/ui/chart";
 import { lucide } from "../src/next/ui/icons/lucide";
 import { shipName, shipSymbols } from "../src/next/names/ships";

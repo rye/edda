@@ -239,12 +239,20 @@ const knownRings: Record<number, RingLook["parts"]> = {
 	28: [[0, 1e6, 0.02], [40_900, 42_900, 0.06], [53_150, 53_350, 0.3], [53_200, 57_200, 0.05]],
 };
 
-/** All that a picture of a planet needs. `address` is that of its system. */
-export type Picture = { look: Look; rings?: readonly RingLook[]; radius?: number | null };
-export const pictureOf = (body: SystemBody, address?: string): Picture => {
-	const look = lookOf(body, address);
-	return { look, radius: body.radius_km, rings: (body.rings ?? []).filter(isRing).map((ring, number) => ringLookOf(ring, number, look, body, address)) };
-};
+/** All that a picture of a planet needs. */
+export type Picture = { readonly look: Look; readonly rings?: readonly RingLook[]; readonly radius?: number | null };
+const pictures = new WeakMap<SystemBody, Map<string | undefined, Picture>>();
+/** `address` is that of its system. Worked out once for a record of a body, so that pages can ask whenever they draw. */
+export function pictureOf(body: SystemBody, address?: string): Picture {
+	let known = pictures.get(body);
+	if (!known) pictures.set(body, known = new Map());
+	let picture = known.get(address);
+	if (!picture) {
+		const look = lookOf(body, address);
+		known.set(address, picture = { look, radius: body.radius_km, rings: (body.rings ?? []).filter(isRing).map((ring, number) => ringLookOf(ring, number, look, body, address)) });
+	}
+	return picture;
+}
 
 /** `number` is its place among the rings of the body, and `look` that of the body. */
 export function ringLookOf(ring: Ring, number: number, look: Look, body: SystemBody, address?: string): RingLook {

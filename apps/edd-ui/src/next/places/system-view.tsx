@@ -3,9 +3,10 @@ import { useMemo, useRef, useState } from "react";
 import { gapText, seenText } from "../explorer/commander";
 import { useSystemRecord } from "../system-directory";
 import {
-	Ago, ButtonLink, CopyButton, Empty, ErrorNotice, Facts, Grid, Hero, Loading, Notice, Panel, Stat, StatStrip, SystemArt, Tabs, useNow, useTab,
-	type ArtPlanet, type Tab,
+	Ago, ButtonLink, CopyButton, Empty, ErrorNotice, Facts, Grid, Hero, Loading, Notice, Panel, Stat, StatStrip, Tabs, useNow, useTab,
+	type Tab,
 } from "../ui";
+import { SystemArt, type ArtPlanet } from "../ui/system-art";
 import { milliseconds } from "../ui/time";
 import { words } from "../words";
 import { distance, explain, useCommanderPlace, useSites, validId, type SystemRecord } from "./api";

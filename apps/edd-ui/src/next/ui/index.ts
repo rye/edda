@@ -1,6 +1,6 @@
 /** The dashboard's components. Every page is built from these; see "Components" in the README. */
 export { Ago } from "./ago";
-export { Planet, Star, StarField, SystemArt, starClass, starColors, type ArtPlanet, type StarClass } from "./art";
+export { Star, StarField, starClass, starColors, type StarClass } from "./art";
 export { Badge, type Tone } from "./badge";
 export { Banner } from "./banner";
 export { Button, ButtonLink } from "./button";
@@ -29,4 +29,5 @@ export { Tabs, useTab, type Tab } from "./tabs";
 export { Tile } from "./tile";
 export { Verdict } from "./verdict";
 export { exactTime, relativeTime, useNow, type Time } from "./time";
-// Charts are in "./chart", because their library is large and only some pages have any.
+// Charts are in "./chart", because their library is large and only some pages have any. Planets and `SystemArt` are in
+// "./system-art", because their looks would be in what every page loads first.

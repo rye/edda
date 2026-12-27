@@ -82,7 +82,8 @@ there is only the way from station to station. `hotspots` answers with
 two such lists, `hotspots` and `markets`, unless it asks for `sell_radius_ly`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
-which differs from a reported `none` or 0. Times such as `updated_at` and
+which differs from a reported `none` or 0. A row of `bodies` has the `atmosphere` and,
+as `pressure_atm`, its pressure at the ground, where that of Earth is 1. Times such as `updated_at` and
 `market_at` say how old the facts are. A system without `updated_at` has no
 dated visit evidence. Plotted routes and some carrier reports can name a
 system without establishing a visit. A search with no matches does not

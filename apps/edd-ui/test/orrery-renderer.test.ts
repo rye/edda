@@ -6,30 +6,34 @@ import { Scene } from "../src/next/orrery/scene";
 import { Engine, sample } from "../src/next/orrery/engine";
 import { bodyFragments, drawnBy } from "../src/next/orrery/shaders";
 import { surface } from "../src/next/orrery/looks";
-import { readSystem } from "../src/next/orrery/system";
+import { readSystem, type SystemBody } from "../src/next/orrery/system";
 import { singleStar } from "./orrery-fixtures";
 
-/** A graphics card that draws nothing, but keeps the strips it gets and says which layers each program reads, and which program draws which surface. */
+/** A graphics card that draws nothing, but keeps the strips it gets and says what each body and ring is drawn with: the layer, the program and all other values. */
 function recorder() {
-	const strips: Uint8Array[] = [], bodies: { layer: number; ring?: number; kind: number; program: number }[] = [], rings: number[] = [];
+	const strips: Uint8Array[] = [], bodies: { layer: number; ring?: number; kind: number; program: number; values: Values }[] = [], rings: number[] = [];
 	let layer = -1, first = -1, count = 0, kind = -1, used: string[] = [];
+	// Every program has its own.
+	const all = new Map<string[], Values>(), keep = (name: string, value: number | number[]) => { all.set(used, { ...all.get(used), [name]: value }); };
 	const own: Record<string, unknown> = {
 		getUniformLocation: (_: object, name: string) => name,
 		getParameter: () => 256, getShaderInfoLog: () => "", checkFramebufferStatus: () => "FRAMEBUFFER_COMPLETE",
 		isContextLost: () => false, getSyncParameter: () => "SIGNALED",
 		texImage3D: (...given: unknown[]) => { strips.push(given.at(-1) as Uint8Array); },
-		uniform1f: (name: string, value: number) => { if (name === "layer") layer = value; },
-		uniform1i: (name: string, value: number) => { if (name === "ringCount") count = value; else if (name === "kind") kind = value; },
+		uniform1f: (name: string, value: number) => { keep(name, value); if (name === "layer") layer = value; },
+		uniform1i: (name: string, value: number) => { keep(name, value); if (name === "ringCount") count = value; else if (name === "kind") kind = value; },
 		createProgram: () => [],
 		createShader: () => ({}),
 		shaderSource: (shader: { source?: string }, source: string) => { shader.source = source; },
 		attachShader: (program: string[], shader: { source: string }) => { program.push(shader.source); },
 		useProgram: (program: string[]) => { used = program; },
-		uniform4fv: (name: string, values: Float32Array) => { if (name === "rings[0]") first = values[2]!; },
+		uniform3f: (name: string, ...values: number[]) => { keep(name, values); },
+		uniform4f: (name: string, ...values: number[]) => { keep(name, values); },
+		uniform4fv: (name: string, values: Float32Array) => { keep(name, [...values]); if (name === "rings[0]") first = values[2]!; },
 		drawArrays: (shape: string, _: number, points: number) => {
 			if (shape !== "TRIANGLE_STRIP" || layer < 0) return;
 			if (points > 4) rings.push(layer);
-			else bodies.push({ layer, kind, program: bodyFragments.findIndex(fragment => used.includes(fragment)), ...count > 0 && { ring: first } });
+			else bodies.push({ layer, kind, values: all.get(used)!, program: bodyFragments.findIndex(fragment => used.includes(fragment)), ...count > 0 && { ring: first } });
 			layer = -1;
 		},
 	};
@@ -37,6 +41,38 @@ function recorder() {
 	const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement;
 	return { canvas, strips, bodies, rings };
 }
+type Values = Record<string, number | number[]>;
+
+/** The values that a planet gets which fills the view, if it is alone with the star that is in the first place. */
+function given(planet: Partial<SystemBody>, record: Partial<Parameters<typeof readSystem>[0]> = {}) {
+	const { canvas, bodies } = recorder(), renderer = createRenderer(canvas)!;
+	const [star, , first] = singleStar.bodies as SystemBody[];
+	const { rings, ...orbit } = first!, body = { ...orbit, signals: [], ...planet };
+	const scene = new Scene(readSystem({ ...singleStar, bodies: [star!, body], ...record })), viewport = { width: 1200, height: 900 };
+	scene.rescale({ larger: 0, compressed: 0 });
+	scene.move(Date.parse("2026-01-03T00:00:00Z"));
+	const focus = scene.model.entries.findIndex(entry => entry.body === body);
+	const camera = { focus, offset: [0, 0, 0] as const, distance: fitDistance(scene.layout.radius[focus]! / 0.3, viewport, 0), yaw: 40, pitch: 20 };
+	renderer.draw({ scene, camera, view: scene.view(camera, viewport), viewport, ratio: 1, time: 0, backdrop: 0, star: 1, detail: 1, grown: 1, grid: 0, measured: true, stalks: false, plane: 0, selected: -1, hovered: -1, flat: { share: 0 } } as unknown as Parameters<typeof renderer.draw>[0]);
+	renderer.dispose();
+	const { look } = scene.model.entries[focus]!;
+	return { look, values: bodies.find(({ kind }) => kind === look.surface)!.values };
+}
+/** As the shaders get them. */
+const about = (values: readonly number[]) => values.map(value => expect.closeTo(value, 5));
+
+test("the shaders get the air of a world", () => {
+	const world = (atmosphere: string | null, pressure_atm: number) => given({ class: "rocky", landable: false, temperature_k: 250, atmosphere, pressure_atm });
+	for (const pressure of [0.01, 1.5, 90]) {
+		const { look: { sky }, values } = world("carbon_dioxide", pressure);
+		expect(values.haze).toEqual(about([...sky!.haze, sky!.cover]));
+		expect(values.wisps).toEqual(about([...sky!.other, sky!.stir]));
+		expect(values.air).toEqual(about(sky!.rim));
+		expect(values.dense).toBeCloseTo(sky!.dense);
+	}
+	expect((world("carbon_dioxide", 90).values.haze as number[])[3]).toBeGreaterThan(0.9);
+	expect((world(null, 90).values.haze as number[])[3]).toBe(0);
+});
 
 test("each giant and each ring is drawn with its own strip", () => {
 	const { canvas, strips, bodies, rings } = recorder(), renderer = createRenderer(canvas)!;

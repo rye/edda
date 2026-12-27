@@ -6,9 +6,10 @@ import styles from "./commander.module.css";
 import { LiveJournal } from "./journal";
 import { Dated, PlaceLink, SystemLink, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
+import { Routes } from "./routes";
 import { count, credits, place, shipTitle, short } from "./words";
 
-const views = [{ id: "recent", label: "Recent" }, { id: "live", label: "Live journal" }] as const;
+const views = [{ id: "recent", label: "Recent" }, { id: "routes", label: "Routes" }, { id: "live", label: "Live journal" }] as const;
 
 export function Travel() {
 	const view = useTab(views, "view");
@@ -20,7 +21,7 @@ export function Travel() {
 				<Stat label="Systems visited" value={count(totals?.exploration.systems_visited)} /><Stat label="Distance jumped" value={short(totals?.exploration.hyperspace_distance_ly)} unit="ly" />
 				<Stat label="Farthest from the start" value={short(totals?.exploration.greatest_distance_from_start_ly)} unit="ly" /><Stat label="Time played" value={totals?.time.played_seconds == null ? null : count(Number(totals.time.played_seconds) / 3600)} unit="hours" />
 			</StatStrip>} tabs={<Tabs tabs={views} label="Travel" name="view" />} />
-		{view === "live" ? <LiveJournal /> : <Recent profile={profile} context={context} />}
+		{view === "live" ? <LiveJournal /> : view === "routes" ? <Routes /> : <Recent profile={profile} context={context} />}
 	</>;
 }
 

@@ -533,10 +533,10 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 	let answer = (): Response => Response.json({
 		rows: [
 			body(3),
-			body(1, { system: { address: "18446744073709551615", name: null, position_ly: [400, 20, 600] }, name: null, distance_ly: 512.25 }),
+			body(1, { system: { address: "18446744073709551615", name: null, position_ly: [400, 20, 600] }, name: null, distance_ly: 412.25 }),
 			body(7),
 		],
-		search_complete: false, searched_radius_ly: 620.5,
+		search_complete: false, searched_radius_ly: 482.96,
 		center_context: { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: "Fixture Home", observation: { observed_at: null } } },
 	});
 	const commander = () => ({ confirmed_location: { system_name: "Fixture Home", system_address: "1003", star_pos_ly: [90, 0, 150] } });
@@ -558,9 +558,9 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		await click(button("Find targets"));
 		await waitFor(() => all(".explorer-target-list button").length === 2);
 		expect(asked).toEqual([{ filter: { no_footfall: true }, radius_ly: 500, limit: 50 }]);
-		expect(get(".explorer-targets [role=status]")!.textContent).toBe("3 bodies in 2 systems, nearest first");
+		expect(get(".explorer-targets [role=status]")!.textContent).toBe("Searched only 482.9 of 500 ly. 3 bodies in 2 systems, nearest first");
 		const text = panel()!.textContent!;
-		expect(text).toContain("The search ran out of time. Only targets within 620.5 ly are complete.");
+		expect(text).toContain("Try a smaller radius or a different center.");
 		expect(text).toContain("Measured from your last confirmed position, Fixture Home (age unknown).");
 		expect(all(".explorer-target-list strong").map(node => node.textContent)).toEqual(["1. Fixture Reach", "2. System 18446744073709551615"]);
 		expect(all(".explorer-target-list li:first-child small").map(node => node.textContent)).toEqual([
@@ -579,6 +579,13 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		await setSelect(selects()[1], "view");
 		await setSelect(selects()[2], "2000");
 		expect(get(".explorer-targets [role=status]")!.textContent).toContain("options changed");
+		expect(panel()!.textContent).toContain("482.9 of 500 ly");
+		for (const covered of [482.96, 0]) {
+			answer = () => Response.json({ rows: [], search_complete: false, searched_radius_ly: covered });
+			await click(button("Search again"));
+			await waitFor(() => get(".explorer-targets [role=status]")!.textContent!.startsWith(covered ? "Searched only 482.9 of 2,000 ly" : "Coverage was not established."));
+			expect(panel()!.textContent).not.toContain("wider");
+		}
 		answer = () => Response.json({ rows: [], search_complete: true, searched_radius_ly: 2000 });
 		await click(button("Search again"));
 		await waitFor(() => get(".explorer-targets [role=status]")!.textContent === "No matches. Try a wider radius.");
@@ -592,7 +599,7 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		answer = () => Response.json({ error: "galaxy_query_timeout" }, { status: 503 });
 		await click(button("Search again"));
 		await waitFor(() => get(".explorer-targets [role=status]")!.textContent === "The search timed out. Try a smaller radius or stricter limits.");
-		expect(asked.length).toBe(4);
+		expect(asked.length).toBe(6);
 		// T and Escape close the panel; Escape closes the selection first.
 		await key("Escape");
 		await waitFor(() => search().system === undefined);
@@ -605,14 +612,15 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		expect(panel()).toBeNull();
 	});
 	// Without a commander position the search starts from the view center.
+	asked.length = 0;
 	await explorer("/explorer?m=2d&t=50,0,-70&d=9000&yaw=0&pitch=45", { explorer: notBuilt, exploration: request => (asked.push(request), answer()) },
 		async ({ get, all, click, key, waitFor }) => {
 			await waitFor(() => get(".explorer-notice"));
 			await key("t");
 			expect((all(".explorer-targets select") as HTMLSelectElement[])[1].value).toBe("view");
 			await click(all(".explorer-targets button").find(candidate => candidate.textContent === "Find targets")!);
-			await waitFor(() => asked.length === 5);
-			expect(asked[4].center).toEqual([50, 0, -70]);
+			await waitFor(() => asked.length === 1);
+			expect(asked[0].center).toEqual([50, 0, -70]);
 		});
 });
 

@@ -55,7 +55,7 @@ const farming = {
 const center_context = { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: "Velloran Reach", observation: { observed_at: ago(.12) } } };
 const limitations = ["Only stations that players visited while they shared their data are known.", "Prices change after every report."];
 
-/** The answer to a search, or undefined if it is not one. "Tea" is too much for the server, and nobody sells "Tritium". */
+/** The answer to a search, or undefined if it is not one. "Tea" is too much for the server, and nobody sells "Tritium". "Steel" and a far "Tritium" take too long. */
 export function answerSearch(pathname: string, body: Record<string, unknown>): { status: number; body: unknown } | undefined {
 	const search = pathname.match(/^\/v1\/dashboard\/search\/galaxy\/([a-z]+)$/)?.[1];
 	const filter = (body.filter ?? {}) as Record<string, any>;
@@ -65,7 +65,7 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 		case "names": return { status: 200, body: {
 			stations: ports.map(([name, type], index) => ({ id: station(index).id, name, type, system: place(index), updated_at: ago(index + 1) })).filter(({ name }) => name.toLowerCase().startsWith(String(body.prefix).toLowerCase())), bodies: [], search_complete: true,
 		} };
-		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0) :
+		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0, Number(body.radius_ly) > 100 ? { search_complete: false, searched_radius_ly: Number(body.radius_ly) > 10_000 ? 0 : 482.96 } : {}) :
 			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3 }) : ok(market);
 		case "stations": return ok(station);
 		case "systems": return filter.survey || filter.faction || filter.claim_faction ? ok(claim, 6) : ok(system);
@@ -97,6 +97,9 @@ export const searchPages = [
 	{ name: "search-sell", path: "/search?mode=commodities&commodity=Gold&side=sell&quantity=720&min_pad=large&max_age_days=30" },
 	{ name: "search-edited", path: "/search?mode=commodities&commodity=Gold", act: outdated },
 	{ name: "search-partial", path: "/search?mode=commodities&commodity=Steel" },
+	{ name: "search-partial-best", path: "/search?mode=commodities&commodity=Steel&side=sell&radius_ly=10000", act: `(async () => { for (const chip of document.querySelectorAll(".search-recovery [aria-pressed]")) { chip.click(); await new Promise(done => setTimeout(done, 40)); } })()` },
+	{ name: "search-partial-none", path: "/search?mode=commodities&commodity=Tritium&radius_ly=10000" },
+	{ name: "search-uncovered", path: "/search?mode=commodities&commodity=Tritium&side=sell&radius_ly=20000" },
 	{ name: "search-none", path: "/search?mode=commodities&commodity=Tritium" },
 	{ name: "search-failed", path: "/search?mode=commodities&commodity=Tea" },
 	{ name: "search-invalid", path: "/search?mode=commodities&commodity=Gold&radius_ly=-5&max_age_days=soon" },

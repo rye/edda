@@ -75,7 +75,7 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
 | Missions | `?tab=missions` | Active missions, community goals and past missions |
 | Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
-| Travel | `?tab=travel` | What happened lately, and the live journal (`view=live`) with a filter and details |
+| Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
 
 A section reads only what it shows, once a minute and after the game writes something
 that can change it. `changes.ts` has the reads that each event can change, and a test
@@ -89,6 +89,11 @@ most over the whole page and starts with what it still lacks. It asks again up t
 times, after a growing, slightly random wait, while the old values stay. Factions and past missions
 are read a page at a time. The others come with a search or on request, and until then
 the page says how many are missing.
+
+A route is in the address as `route`, and a second one to compare it with as `compare`. An
+unknown one opens the latest. Its totals and waypoints come from the
+[reconnaissance read](../../docs/COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot),
+64 waypoints at a time and always for one route ID, so a new plot can't mix with the pages of an older one.
 
 Each part of a section says how old the newest journal entry behind it is. If a read
 fails, the section keeps the last answer, says how old that is, and offers another
@@ -997,8 +1002,7 @@ tiles.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
-  blank radius means 100 ly, or no limit with a name. When the search runs out
-  of time, the page says within which distance the results are complete.
+  blank radius means 100 ly, or no limit with a name.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
   estimated scan value, biological signals or of one type of planet, through
   `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
@@ -1014,6 +1018,14 @@ the earlier results visible with a reminder to search again. Reverting the
 edits or submitting the new search clears the reminder. Back and forward show
 the earlier answer. Results start in the API's order, and each column header
 sorts the rows already loaded. Unknown values sort last.
+
+A search that runs out of time leads with the radius it covered out of the one that was
+asked for, rounded down. Its matches and their order count only for that area. If no part
+was finished, the page says that coverage was not established. Below that are changes to
+try: a smaller radius, and nearest first where the search can rank by something else. They
+fill in the form, like a quick pick, and run with "Search again". The page suggests a
+larger radius only when the whole area was searched. A full list of the nearest ends a
+search early too, but nothing nearer is missing then, so it counts as complete.
 
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is

@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState } from "react";
 import { number, type Credentials } from "./feeds";
-import { failures, runSearch, SearchFailure, type SearchRequest } from "./search-api";
+import { failures, roundDown, runSearch, SearchFailure, type SearchRequest } from "./search-api";
 import { ageText } from "./ui/time";
 import type { BodyKind } from "./bodies";
 import type { Vec3 } from "./explorer/camera";
@@ -12,7 +12,7 @@ import {
 } from "./explorer/targets";
 
 type Near = "commander" | "selected" | "view";
-type Submitted = { request: SearchRequest; kind: BodyKind; form: string; from: string };
+type Submitted = { request: SearchRequest; kind: BodyKind; radius: number; form: string; from: string };
 
 /** Bodies listed under one system before the rest are counted. */
 const bodiesShown = 4;
@@ -87,7 +87,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 		const center = near === "commander" ? undefined : near === "selected" ? selected!.position : view;
 		const from = near === "selected" ? selected!.label
 			: `the view center (X ${number(Math.round(view.x))}, Y ${number(Math.round(view.y))}, Z ${number(Math.round(view.z))})`;
-		const next: Submitted = { request: targetRequest(kind, radius, center), kind, form, from };
+		const next: Submitted = { request: targetRequest(kind, radius, center), kind, radius, form, from };
 		if (submitted && JSON.stringify(next.request) === JSON.stringify(submitted.request)) {
 			setSubmitted(next);
 			void query.refetch();
@@ -100,11 +100,16 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	const now = Date.now();
 	const changed = submitted !== undefined && submitted.form !== form;
 	const note = targetKinds.find(([candidate]) => candidate === kind)![2];
+	const covered = roundDown(answer?.searchedRadiusLy ?? 0);
+	const coverage = answer && !answer.complete && submitted
+		? covered > 0 ? `Searched only ${number(covered, 20)} of ${number(submitted.radius)} ly. ` : "Coverage was not established. "
+		: "";
 	const status = query.isFetching ? "Searching…"
 		: query.error ? failureText(query.error)
 		: !answer ? "Search for the nearest targets."
-		: answer.bodies === 0 ? "No matches. Try a wider radius."
-		: `${number(answer.bodies)} ${answer.bodies === 1 ? "body" : "bodies"} in ${number(answer.systems.length)} ${answer.systems.length === 1 ? "system" : "systems"}, nearest first${changed ? " · options changed" : ""}`;
+		: answer.bodies === 0 ? answer.complete ? "No matches. Try a wider radius."
+			: `${coverage}No targets returned before time ran out.${changed ? " · options changed" : ""}`
+		: `${coverage}${number(answer.bodies)} ${answer.bodies === 1 ? "body" : "bodies"} in ${number(answer.systems.length)} ${answer.systems.length === 1 ? "system" : "systems"}, nearest first${changed ? " · options changed" : ""}`;
 	return <section className="panel explorer-targets" aria-labelledby={heading}>
 		<div className="system-panel-header"><h2 id={heading}>Nearest targets</h2>
 			<button type="button" onClick={close} aria-label="Close nearest targets">×</button></div>
@@ -127,9 +132,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 		</div>
 		<p className="caption" role="status">{status}</p>
 		{answer && !query.isFetching && <>
-			{!answer.complete && <p className="readout">{answer.searchedRadiusLy !== undefined
-				? `The search ran out of time. Only targets within ${ly(answer.searchedRadiusLy)} are complete.`
-				: "The search ran out of time, so the list is incomplete."}</p>}
+			{!answer.complete && <p className="readout">Try a smaller radius or a different center.</p>}
 			<p className="readout">{originText(answer, submitted!.from)}</p>
 			{answer.systems.length > 0 && <ol className="system-results explorer-target-list">{answer.systems.map((system, index) => <li key={system.address}>
 				<button type="button" onClick={() => choose(system)}>

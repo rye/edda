@@ -38,6 +38,7 @@ fn one() -> i64 {
 mod catalog;
 mod survey;
 pub use catalog::CatalogState;
+pub(crate) use catalog::evidence;
 pub use survey::Survey;
 
 /// What a system must be like. A filter that is left out accepts everything, and
@@ -284,7 +285,7 @@ impl<'a> Plan<'a> {
 		if !self.search.catalog.is_empty() {
 			// Out here it is read for the rows of the answer only.
 			query.push(" || jsonb_build_object('catalog', ");
-			query.push(catalog::evidence("f")).push(")");
+			query.push(evidence("f")).push(")");
 		}
 		if self.has_departure() {
 			query.push(" || jsonb_build_object('departure', f.departure)");

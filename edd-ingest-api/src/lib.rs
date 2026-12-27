@@ -17,12 +17,14 @@ pub use construction::Query as ConstructionQuery;
 mod community_goals;
 mod config;
 mod credentials;
+mod crime_debts;
 mod dashboard;
 mod database;
 mod eddn_capture;
 mod engineers;
 mod event_presentation;
 mod event_ws;
+mod expeditions;
 mod faction_reputation;
 mod failure;
 mod footfall;
@@ -51,7 +53,9 @@ mod startup;
 mod store_reads;
 mod system_survey;
 mod technology_brokers;
+mod trades;
 mod unsold_data;
+mod vouchers;
 mod wealth;
 mod work;
 use application::{App, StoreAuthority};
@@ -110,6 +114,15 @@ mod community_goals_tests;
 
 #[cfg(test)]
 mod powerplay_tests;
+
+#[cfg(test)]
+mod vouchers_tests;
+
+#[cfg(test)]
+mod crime_debts_tests;
+
+#[cfg(test)]
+mod trades_tests;
 
 mod admin;
 pub use admin::run_admin;

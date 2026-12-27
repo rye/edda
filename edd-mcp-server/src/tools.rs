@@ -7,8 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edd_domain::query::{
-	ConstructionHaulQuery, ConstructionQuery, FactionReputationQuery, MissionsQuery,
-	OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, WealthQuery,
+	ConstructionHaulQuery, ConstructionQuery, CrimeDebtsQuery, FactionReputationQuery,
+	MissionsQuery, OwnedShipsQuery, QueryPerformanceQuery, TradesQuery, UnsoldDataQuery,
+	VouchersQuery, WealthQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -119,6 +120,66 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/missions", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the bounty vouchers and combat bonds that the commander has not redeemed, rebuilt from their own journal. No event lists them, so amounts are what the game awarded minus what was redeemed. bounties and combat_bonds have the totals, always apart. view=held (default): the credits owed for each type and faction, the largest first. view=lost: what deaths took off that list, the latest death first. The game never says what a death cost: loss_is_certain is true only for bounties when the ship was lost, by player reports; combat bonds are never certain. credits null means unknown, not zero; known_credits is the part that is known. A broker pays less than a voucher is worth, so rows subtract the worth, not the payment, and credits_are_estimated says that the broker's rounding can put them off by a few credits. redeemed_without_faction is what redemptions that named no faction were worth; the rows still include it. Which stations redeem a faction's vouchers is not stated. Read may_be_outdated and reasons of each type first: start_unknown (vouchers from before the captured journal are missing), transport_gap, events_not_yet_processed, unreadable_line, malformed_event, limit_reached, redeemed_without_faction, redeemed_more_than_known (an award is missing, or the game added a bonus) and uncertain_death. A lost ship settles bounties, and a new commander settles both.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_vouchers(
+		&self,
+		Parameters(args): Parameters<VouchersQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/vouchers", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the fines and bounties that the commander owes, by faction and power, rebuilt from their own journal. This is debt, not the bounty vouchers they earned (get_vouchers). No event lists debts, so amounts are the crimes minus the payments, without a broker's fee. Read standing first, for all and for bounties and fines apart: owes; may_owe (everything listed is unconfirmed or may have been paid); no_known_debt (nothing is listed, but debts can be missing); clean (everything since a new commander is accounted for). no_known_debt is not a clean record: say so. view=debts (default): what is owed to each jurisdiction, confirmed debts first. view=crimes: each crime with its amount, crime and time, the latest first. credits null means unknown, not zero; known_credits is the part that is known. confirmed false: the authorities have not recorded the crime, and the journal never says when it is dropped. No event says what a death or respawn paid, so older debts stay listed with death_since, and crimes with may_be_paid. Docking permission is not stated. reasons of each type: start_unknown (debts from before the captured journal are missing), transport_gap, events_not_yet_processed, unreadable_line, malformed_event, limit_reached, unmatched_payment (rows still include it), more_than_known (a crime is missing), less_than_known (the rest may not be owed), uncertain_death and unconfirmed_crime.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_crime_debts(
+		&self,
+		Parameters(args): Parameters<CrimeDebtsQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/crime-debts", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report what the commander bought and sold at markets, and what the cargo aboard cost, rebuilt from their own journal. trades has the totals of a time range: from (inclusive) and to (exclusive) are RFC 3339 game times, and without them the range is everything captured. trades.sales.profit is the credits received minus units times AvgPricePaid. When trades.may_be_outdated is true, label totals as partial and report the reasons. Missing sales could raise or lower profit. Where that price is 0 (without_price_paid), all of the sale counts as profit; the game doesn't say why, so report sales_without_price_paid and credits_without_price_paid with the profit. view=trades (default): each purchase and sale in the range with commodity, units, price, credits, station and time, the latest first; a sale also has cost, profit, stolen, illegal and black_market. view=cargo: what is aboard now, the largest known cost first; the time range doesn't apply. The cost of cargo is the purchases since the hold was last empty, at their average price. It is null when cargo was mined, collected, given for a mission or transferred (unpriced says which), and while cargo.reasons is not empty; known_cost is the part that is known. null means unknown, not zero. Limpets are not cargo here. Only market trades count: no fuel, repairs, fines or mission rewards, and no credits per hour. Read may_be_outdated and reasons of trades and cargo first, for each apart: start_unknown (what was before the captured journal is missing), transport_gap, events_not_yet_processed, unreadable_line, malformed_event and limit_reached; for cargo also more_than_known (more left the hold than was known to be in it), fewer_aboard (the game counted less), price_disagrees (a sale stated another average price, so a purchase may be missing) and uncertain_death. An empty hold or the list at a game start settles the cargo; a missed trade stays missing in its time range.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_trades(
+		&self,
+		Parameters(args): Parameters<TradesQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/trades", &args) => result,
 		})
 	}
 

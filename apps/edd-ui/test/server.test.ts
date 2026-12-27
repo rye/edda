@@ -339,13 +339,15 @@ test("trusted mode checks origin at the edge and ignores credentials sent by the
 			expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
 		}
 	}
-	// Maintenance writes need a same-origin Origin in trusted mode and refuse cross-site requests in both modes.
-	for (const [ui, headers] of [[trustedUi, {}], [trustedUi, { "sec-fetch-site": "cross-site" }], [tokenUi, { ...auth, "sec-fetch-site": "cross-site" }]] as const) {
-		const response = await fetch(new URL("/v1/dashboard/maintenance", ui.server.url), {
-			method: "POST", headers: { ...headers, "content-type": "application/json" }, body: '{"action":"analyze","table":"entity"}',
-		});
-		expect(response.status).toBe(403);
-		expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
+	// Changes need a same-origin Origin in trusted mode and refuse cross-site requests in both modes.
+	for (const path of ["/v1/dashboard/maintenance", "/v1/dashboard/commander/expeditions"]) {
+		for (const [ui, headers] of [[trustedUi, {}], [trustedUi, { "sec-fetch-site": "cross-site" }], [tokenUi, { ...auth, "sec-fetch-site": "cross-site" }]] as const) {
+			const response = await fetch(new URL(path, ui.server.url), {
+				method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}",
+			});
+			expect(response.status).toBe(403);
+			expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
+		}
 	}
 	expect((await fetch(new URL(events, url), { headers })).status).toBe(200);
 	expect((await fetch(new URL(events, tokenUi.server.url))).status).toBe(401);
@@ -366,6 +368,7 @@ test("trusted mode identifies itself upstream on dashboard routes only and rerea
 		expect(await forwarded("/v1/dashboard/commander/unsold-data")).toBe(true);
 		expect(await forwarded("/v1/dashboard/search/galaxy/systems", search)).toBe(true);
 		expect(await forwarded("/v1/dashboard/maintenance", search)).toBe(true);
+		expect(await forwarded("/v1/dashboard/commander/expeditions", search)).toBe(true);
 		for (const path of ["/v1/commander/context", "/v1/commander/unsold-data", "/v1/collector/events", "/v1/galaxy/find-station"]) {
 			expect(await forwarded(path, { method: "POST", body: "{}" })).toBe(false);
 		}

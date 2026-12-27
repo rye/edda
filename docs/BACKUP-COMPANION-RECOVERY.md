@@ -13,16 +13,18 @@ have separate digests. If present, the bounded `.route-history` companion file
 is included in the summary digest and contributes to its byte count. So is
 `.route-baselines`, with
 [what the catalog had about each route](COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot).
-The catalog changes, so lost baselines cannot be reconstructed. Keep a pre-upgrade
+`.expeditions` is included in the same way, with the plans of
+[expeditions](EXPEDITION-PROGRESS.md#where-it-is-kept) and what the catalog had when they started.
+The catalog changes, so neither can be reconstructed. Keep a pre-upgrade
 backup for rollback. Older versions refuse to back up or restore a companion
-directory containing `.route-baselines`. Empty directory presence is preserved and bound
+directory containing a file that they do not know: `.route-baselines` or `.expeditions`. Empty directory presence is preserved and bound
 by the manifest's structural/hash checks; hashes do not establish authenticity.
 
 Limits remain 64 latest filenames and 4,096 market observations / 256 MiB history,
 within the existing composite archive file/byte limits. Each envelope is bounded
 by the smaller of the configured file limit and 4 MiB. The route history file
 is additionally limited to 128 envelopes and 8 MiB total, and the baseline file
-to 128 routes and 8 MiB. Capture and restore reject
+to 128 routes and 8 MiB. The expeditions file is limited to 32 trips and 8 MiB. Capture and restore reject
 invalid JSON/envelopes, collector/name/hash mismatches, invalid market identity,
 wrong retention labels, scratch/unknown entries, nested directories, symlinks and
 hardlinks. Regular-file opening uses Unix no-follow/nonblocking checks. The

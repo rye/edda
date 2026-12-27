@@ -115,7 +115,7 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -130,6 +130,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	flyTo: (position: Vec3) => void;
 	reset: () => void;
 	targets: Toggle;
+	/** The expedition that the commander follows. Undefined if the server keeps none. */
+	trip?: Toggle;
 	orbit: Toggle;
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
@@ -180,6 +182,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			note={commander.location ? `Last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
 				: unavailableText(commander.error)}>Commander</MenuItem>
 		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore.">Targets</MenuItem>
+		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Track your stops, scans and changes to the public catalog.">Expedition</MenuItem>}
 		<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
 		<h3>Landmarks</h3>
 		{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}

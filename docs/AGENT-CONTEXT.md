@@ -19,6 +19,9 @@ ignored `.eddington/plans/`.
 | Unsold scans and samples, exploration sales | [unsold data](UNSOLD-DATA.md) | `edd-commander-state`, `edd-ingest-api` |
 | Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Open and recently ended missions | [missions](MISSIONS.md) | `edd-commander-state`, `edd-ingest-api` |
+| Bounty vouchers and combat bonds not redeemed | [vouchers](VOUCHERS.md) | `edd-commander-state`, `edd-ingest-api` |
+| Fines and bounties the commander owes | [crime debts](CRIME-DEBTS.md) | `edd-commander-state`, `edd-ingest-api` |
+| What trades earned and what the cargo aboard cost | [trades](TRADES.md) | `edd-commander-state`, `edd-ingest-api` |
 | Commander name, credits and wealth at game starts, lifetime totals | [commander profile](COMMANDER-PROFILE.md) | `edd-commander-state`, `edd-ingest-api` |
 | Ranks, rank progress and reputation, also with minor factions | [ranks](RANKS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Engineer progress | [engineers](ENGINEERS.md) | `edd-commander-state`, `edd-ingest-api` |
@@ -40,6 +43,7 @@ ignored `.eddington/plans/`.
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
 | Estimates of missing systems, boxel by boxel | [boxel estimates](BOXEL-ESTIMATES.md), [on the map](EXPLORATION-POTENTIAL.md) | `edd-galaxy-search`, `apps/edd-ui` |
 | Trips through known survey targets | [expedition planner](EXPEDITION-PLANNER.md) | `apps/edd-ui` |
+| Progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |
 | API/MCP behavior and authorization | [Several commanders](COMMANDERS.md), [in one database](COMMANDER-DATABASE.md), [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |
 | Accounts, passkeys and sessions | [accounts](ACCOUNTS.md) | `edd-accounts`, `edd-ingest-api`, `edd-ui` |
 

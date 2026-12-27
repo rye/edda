@@ -385,7 +385,13 @@ async fn the_owner_searches_while_visitors_use_all_that_they_may() -> Result<()>
 		public_search: Some(public.clone()),
 		..Default::default()
 	};
-	let router = routes(&commander(&temp), Some(galaxy.clone()), &options);
+	let router = all_routes(
+		&commander(&temp),
+		None,
+		Some(galaxy.clone()),
+		None,
+		&options,
+	)?;
 	let visit = |address: String| {
 		let request = Request::post(format!("{PUBLIC}/stations"));
 		let request = request.body(stations().to_string().into()).unwrap();
@@ -398,9 +404,13 @@ async fn the_owner_searches_while_visitors_use_all_that_they_may() -> Result<()>
 		.execute(&mut locking)
 		.await?;
 	let stuck = tokio::spawn(visit("192.0.2.1".into()));
-	while galaxy.in_use() == 0 {
-		tokio::time::sleep(Duration::from_millis(5)).await;
-	}
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while galaxy.in_use() == 0 {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.expect("visitor did not acquire a galaxy connection");
 	let bearer = format!("Bearer {READER}");
 	let owner = [("authorization", bearer.as_str())];
 	let (path, query) = (format!("{OWNER}/systems"), systems());

@@ -3,6 +3,7 @@ use crate::body_scans::BodyScans;
 use crate::commander_profile::Profile;
 use crate::community_goals::CommunityGoals;
 use crate::construction::Construction;
+use crate::crime_debts::CrimeDebts;
 use crate::engineers::Engineers;
 use crate::faction_reputation::FactionReputation;
 use crate::missions::Missions;
@@ -11,7 +12,9 @@ use crate::powerplay::Powerplay;
 use crate::ranks::Ranks;
 use crate::route_journal::RouteJournal;
 use crate::technology_brokers::TechnologyBrokers;
+use crate::trades::Trades;
 use crate::unsold_data::UnsoldData;
+use crate::vouchers::Vouchers;
 use crate::{Disposition, Progress, Situation, StoredRecord};
 use serde_json::Value;
 
@@ -28,6 +31,9 @@ pub struct Commander {
 	unsold_data: UnsoldData,
 	ships: OwnedShips,
 	missions: Missions,
+	vouchers: Vouchers,
+	crime_debts: CrimeDebts,
+	trades: Trades,
 	ranks: Ranks,
 	faction_reputation: FactionReputation,
 	engineers: Engineers,
@@ -55,6 +61,9 @@ impl Commander {
 			self.unsold_data.apply(event, sequence);
 			self.ships.apply(event, sequence);
 			self.missions.apply(event, sequence);
+			self.vouchers.apply(event, sequence);
+			self.crime_debts.apply(event, sequence);
+			self.trades.apply(event, sequence);
 			self.ranks.apply(event, sequence);
 			self.faction_reputation.apply(event, sequence);
 			self.engineers.apply(event, sequence);
@@ -68,6 +77,9 @@ impl Commander {
 			self.unsold_data.unreadable_line();
 			self.ships.unreadable_line(sequence);
 			self.missions.unreadable_line(sequence);
+			self.vouchers.unreadable_line();
+			self.crime_debts.unreadable_line();
+			self.trades.unreadable_line();
 			self.ranks.unreadable_line(sequence);
 			self.faction_reputation.unreadable_line();
 			self.engineers.unreadable_line(sequence);
@@ -119,6 +131,24 @@ impl Commander {
 	#[must_use]
 	pub fn missions(&self) -> &Missions {
 		&self.missions
+	}
+
+	/// Bounty vouchers and combat bonds they hold or lost.
+	#[must_use]
+	pub fn vouchers(&self) -> &Vouchers {
+		&self.vouchers
+	}
+
+	/// Fines and bounties they owe, never the vouchers they earned.
+	#[must_use]
+	pub fn crime_debts(&self) -> &CrimeDebts {
+		&self.crime_debts
+	}
+
+	/// What they traded, and what the cargo aboard cost.
+	#[must_use]
+	pub fn trades(&self) -> &Trades {
+		&self.trades
 	}
 
 	/// Their ranks and their reputation with each superpower.
@@ -188,6 +218,9 @@ mod tests {
 			unsold_data: _,
 			ships: _,
 			missions: _,
+			vouchers: _,
+			crime_debts: _,
+			trades: _,
 			ranks: _,
 			faction_reputation: _,
 			engineers: _,

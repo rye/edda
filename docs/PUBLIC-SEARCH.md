@@ -32,9 +32,9 @@ A request runs if all of this is true:
 This is decided without the database. The request then runs in its normalized form, the one
 that was decided about.
 
-Who sends it makes no difference: tokens, cookies and other headers are ignored, and query
-parameters are refused. An administrator gets the same answer here as a visitor, and has the
-full search in the dashboard.
+The public routes ignore tokens and cookies and refuse query parameters. Administrators
+use the same public approvals and [limits](#limits) as visitors here. They keep full search
+in the signed-in dashboard. The API uses the [caller address](#who-a-caller-is) for limits.
 
 ### What is private
 
@@ -50,7 +50,8 @@ around a place that you want to keep to yourself.
 
 ```json
 {"error": "public_search_refused", "reason": "not_approved",
-	"alternatives": [{"kind": "systems", "within_ly": 20, "request": {},
+	"alternatives": [{"kind": "systems", "within_ly": 20,
+		"request": {"center": [0, 0, 0], "radius_ly": 100, "limit": 10, "filter": {}},
 		"differs": ["radius_ly", "filter.order"]}],
 	"all_alternatives": "/v1/public/search"}
 ```
@@ -213,7 +214,6 @@ Sign in to the dashboard as an administrator and open
 | `enabled` | Whether the public routes exist |
 | `approved` | Each approval as it would run, with every default written out |
 | `approved[].decision` | The [verdict, reason](SEARCH-QUALIFICATION.md#reasons) and measurements at its center. Only `proven_within_bounds` runs. |
-
 | `approved[].cost_ms` | What it takes from the budgets of search time |
 | `approved[].within_limits` | Whether one caller can ever run it. Raise `caller_search_ms_per_minute` or withdraw it if not. |
 | `load` | The limits and what they did, see [below](#adjust-the-limits) |

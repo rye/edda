@@ -268,9 +268,10 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
 	if dashboard {
 		let trusted = matches!(app.access, Access::Open { .. });
 		let upgrade = is_websocket(headers);
-		let maintenance = path == "/v1/dashboard/maintenance" && method == Method::POST;
-		if (trusted || upgrade || maintenance)
-			&& origin_refused(headers, upgrade || (maintenance && trusted))
+		// A search is a read, whatever its method.
+		let changes = !read && !path.starts_with("/v1/dashboard/search/");
+		if (trusted || upgrade || changes)
+			&& origin_refused(headers, upgrade || (changes && trusted))
 		{
 			return json(
 				StatusCode::FORBIDDEN,

@@ -10,6 +10,7 @@ mod tests;
 
 use crate::event::starts_over;
 use crate::fields::{credits, label, optional_decimal};
+use crate::vehicle::ship_was_lost;
 use crate::{Evidence, Vehicle};
 use chrono::DateTime;
 use edd_exploration_scoring::body_value::BodyValueInput;
@@ -286,8 +287,7 @@ impl UnsoldData {
 		}
 		let after_death = self.awaiting_resurrect;
 		let applied = match kind {
-			"Location" | "FSDJump" | "CarrierJump" | "Embark" | "Disembark" | "LaunchSRV"
-			| "DockSRV" | "SRVDestroyed" | "Liftoff" | "JoinACrew" => {
+			kind if Vehicle::is_reported_by(kind) => {
 				self.vehicle = self.vehicle.after(kind, event);
 				Some(())
 			}
@@ -710,7 +710,7 @@ impl UnsoldData {
 		let Some((option, death)) = option.zip(self.losses.back_mut().map(|l| &mut l.death)) else {
 			return;
 		};
-		let ship_lost = matches!(option, "rebuy" | "free");
+		let ship_lost = ship_was_lost(option);
 		match (death.rule, death.vehicle) {
 			(DeathRule::EverythingLost, _) if !ship_lost => {
 				death.rule = DeathRule::ExplorationPossiblyLost;

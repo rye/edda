@@ -9,6 +9,13 @@ sites from the commander's journal.
 start one. `plan=<id>` opens one plan, and `view` is `order`, `bodies`, `economies`
 or `shopping`. `add=<body number>` is the list of buildings for a body.
 
+A plan starts with what stands in the system: stations and construction sites that
+reports know, with a guess which building each is. The player corrects or removes
+them. No report says which port claimed the system, so the planner takes the first
+standing one in orbit in the build order. As long as any port is known there, no
+planned port is free or asks for the materials of a claim, even if the player leaves
+the standing one out. A goal suggests only what is still missing.
+
 Plans are only kept until the page is closed or reloaded. The pages say so. They only
 know `PlanStore` in `src/next/commander/colonies/store.ts`, and `colony/plan.ts` says
 what a stored plan looks like: format version 1, at most 200 buildings and 64 KiB,
@@ -22,12 +29,14 @@ The rules are in `apps/edd-ui/src/next/colony/`. They have no React and ask no s
 | File | What it knows |
 | --- | --- |
 | `buildings.ts` | Every building: tier, pads, points, prerequisite, economy, effects |
-| `materials.ts` | What sites ask for, and which economies sell it |
+| `amounts.ts` | How much each kind of building asks for |
+| `materials.ts` | What a site asks for, and which economies sell it |
 | `bodies.ts` | What a body gives its ports, and what nobody reported about it |
 | `links.ts` | Which building links to which port |
 | `economy.ts` | How strong each economy of a port will be, with every reason |
 | `goods.ts` | What a market will likely sell |
-| `points.ts` | What each step costs and gives, and the first that can't be paid |
+| `points.ts` | Which port is the first, what each step costs and gives, and the first that can't be paid |
+| `standing.ts` | What is in the system already, and which building it likely is |
 | `effects.ts` | Security, technology, wealth, standard of living and development |
 | `check.ts` | Why something can't be built at a body, or not yet |
 | `goals.ts` | The first buildings for steel, outfitting or food |

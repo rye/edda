@@ -3,18 +3,14 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import type { Plan } from "../../colony/plan";
 import { trips } from "../../colony/materials";
+import { isIn, siteName } from "../../colony/standing";
 import { explain, useDepot, useSites, type Site } from "../../places/api";
 import { buildOf } from "../../places/construction-data";
-import { stationName } from "../../places/names";
 import { Ago, Badge, Button, ButtonLink, Empty, ErrorNotice, Loading, Meter, Panel } from "../../ui";
 import { plural } from "../words";
 import styles from "./colonies.module.css";
 import { addressOf, needsOf, tons, toColonies, useShip } from "./data";
 import { Needs } from "./needs";
-
-export const siteName = (site: Site) => stationName({ name: site.identity?.station_name });
-/** Whether a site belongs to a system, by its address, or by its name in reports without one. */
-export const isIn = (site: Site, { address, name }: Plan["system"]) => site.identity?.system_address ? addressOf(site.identity.system_address) === address : site.identity?.system_name === name;
 
 function Left({ site }: { site: Site }) {
 	const depot = useDepot(site.market_id), ship = useShip();

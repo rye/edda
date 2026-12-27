@@ -1,14 +1,13 @@
 /** One plan, one view at a time. */
 import { useMemo, useRef, useState } from "react";
-import { buildings, effectNames, type Effects } from "../../colony/buildings";
+import { buildingOf, canBeFirst, effectNames, type Effects } from "../../colony/buildings";
 import { goalOf, goals } from "../../colony/goals";
 import { trips, tonnes } from "../../colony/materials";
-import { overviewOf, shopping, type SiteReport } from "../../colony/overview";
-import { limits, newStep, type GoalId, type Plan } from "../../colony/plan";
+import { overviewOf, shopping, type Overview, type SiteReport } from "../../colony/overview";
+import { limits, type GoalId, type Plan } from "../../colony/plan";
 import { pointsText } from "../../colony/points";
-import { buildingFor } from "../../colony/standing";
+import { missingFrom, standingIn, standingStep, type Standing } from "../../colony/standing";
 import { explain, useDepots, useSites } from "../../places/api";
-import { stationName } from "../../places/names";
 import { usePageLocation } from "../../page-location";
 import { Badge, Button, ErrorNotice, Field, Hero, Loading, Menu, MenuItem, Notice, Panel, Stat, StatStrip, SystemName, Tabs, useTab } from "../../ui";
 import { plural } from "../words";
@@ -18,8 +17,7 @@ import styles from "./colonies.module.css";
 import { about, siteReport, tons, useColonySystem, useGo, useShip, type ColonySystem, type Place } from "./data";
 import { Forecasts } from "./forecast";
 import { Load, Needs, useRoom } from "./needs";
-import { Back, NotKept, Rules, type PlanView } from "./parts";
-import { isIn, siteName } from "./sites";
+import { Back, BuildingOptions, NotKept, Rules, standingWords, type PlanView } from "./parts";
 import { Steps } from "./steps";
 import type { Plans } from "./store";
 
@@ -35,7 +33,8 @@ export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["
 		const report = siteReport(depot);
 		return report ? [[id, report]] : [];
 	})), [depots.data]);
-	const overview = useMemo(() => overviewOf(plan, record ?? { name: plan.system.name }, reports), [plan, record, reports]);
+	const sites = useSites(true), known = useMemo(() => standingIn(plan.system, record?.stations ?? [], sites.data ?? []), [plan.system, record, sites.data]);
+	const overview = useMemo(() => overviewOf(plan, record ?? { name: plan.system.name }, reports, known), [plan, record, reports, known]);
 	const change: PlanView["change"] = next => void update(plan.id, next).then(kept => setRejected(!kept));
 	const left = useMemo(() => tonnes(shopping(overview.steps)), [overview]), exact = overview.steps.every(({ exact, state }) => exact || state === "built"), built = overview.steps.filter(({ state }) => state === "built").length;
 	const shared: PlanView = { plan, overview, record, change };
@@ -51,12 +50,12 @@ export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["
 		{Boolean(system.error) && !record && <ErrorNotice retry={() => void system.refetch()}>The bodies and stations of this system could not be loaded, so the plan can't check what fits. {explain(system.error)}</ErrorNotice>}
 		{Boolean(depots.error) && <ErrorNotice retry={() => void depots.refetch()}>Your construction reports could not be loaded, so the plan may be behind. {explain(depots.error)}</ErrorNotice>}
 		{system.isPending ? <Panel><Loading label="Loading the system" lines={8} /></Panel>
-			: adding ? <Add {...shared} /> : view === "bodies" ? <Bodies {...shared} /> : view === "economies" ? <Forecasts {...shared} /> : view === "shopping" ? <Shopping {...shared} /> : <Order {...shared} />}
+			: adding ? <Add {...shared} /> : view === "bodies" ? <Bodies {...shared} /> : view === "economies" ? <Forecasts {...shared} /> : view === "shopping" ? <Shopping {...shared} /> : <Order {...shared} missing={missingFrom(plan, known)} />}
 	</>;
 }
 
-function Order(shared: PlanView) {
-	const { plan, overview, change } = shared, go = useGo();
+function Order(shared: PlanView & { missing: readonly Standing[] }) {
+	const { plan, overview, change } = shared, go = useGo(), first = firstWords(overview);
 	const { stuck } = overview.ledger;
 	const number = plan.steps.findIndex(({ id }) => id === stuck?.id);
 	return <div className={styles.split}>
@@ -65,6 +64,7 @@ function Order(shared: PlanView) {
 			<Panel title="Build order" note="T2 and T3 are tier 2 and tier 3 construction points. A step costs its points when it starts, and gives others once it is finished."
 				actions={<Button look="primary" icon="plus" onClick={() => void go({ plan: plan.id, add: "" })}>Add a building</Button>}>
 				{stuck && <Notice tone="warn">Step {number + 1} can't be paid: you lack {pointsText(stuck.missing!)}. Put something before it that gives points, such as {stuck.missing!.two ? "a satellite or a small settlement" : "a hub or a large settlement"}.</Notice>}
+				{first && <p className={styles.caution}>{first}</p>}
 				<Steps {...shared} />
 			</Panel>
 		</div>
@@ -97,38 +97,36 @@ function Notes({ plan, change }: Pick<PlanView, "plan" | "change">) {
 		onChange={({ target }) => { setText(target.value); latest.current = target.value; }} onBlur={() => { if (latest.current !== plan.notes) change(plan => ({ ...plan, notes: latest.current })); }} /></Panel>;
 }
 
-/** What is in the system already and isn't in the plan: construction sites of the commander, and stations that somebody reported. */
-function Found({ plan, change, record }: PlanView) {
-	const sites = useSites(true);
-	const listed = new Set(plan.steps.flatMap(({ market }) => market ?? []));
-	const own = (sites.data ?? []).filter(site => isIn(site, plan.system) && !listed.has(site.market_id) && !site.construction_failed);
-	const known = new Set(own.map(({ market_id }) => market_id));
-	const standing = ((record as ColonySystem | undefined)?.stations ?? []).flatMap(station => {
-		const guess = !listed.has(station.id) && !known.has(station.id) ? buildingFor(station) : undefined;
-		return guess ? [{ station, guess }] : [];
-	});
+/** What is in the system already and isn't in the plan: construction sites of the commander, and what somebody reported. */
+function Found({ plan, change, missing }: PlanView & { missing: readonly Standing[] }) {
 	const free = plan.steps.filter(({ market }) => market === null);
-	const add = (building: string, body: number | null, name: string, market: string, state: "building" | "built") =>
-		// What stands comes before everything that is still planned.
-		change(plan => ({ ...plan, steps: [...plan.steps.filter(step => step.state === "built"), newStep(building, body, { name: name.slice(0, limits.name), market, state }), ...plan.steps.filter(step => step.state !== "built")] }));
-	if (!own.length && !standing.length) return null;
+	// What stands comes before everything that is still planned.
+	const add = (one: Standing, building: string) => change(plan => ({ ...plan, steps: [...plan.steps.filter(({ state }) => state !== "planned"), standingStep(one, building), ...plan.steps.filter(({ state }) => state === "planned")] }));
+	if (!missing.length) return null;
 	return <Panel title="Already in this system" note="The points and links of these only count once they are part of the plan.">
 		<ul className={styles.found}>
-			{own.map(site => <li key={site.market_id}><div><strong>{siteName(site)}</strong><small>Your construction site{site.construction_complete && ", finished"}</small></div>
-				<select aria-label={`Which building is ${siteName(site)}?`} value="" onChange={({ target }) => {
-					const [kind, id] = target.value.split(" ");
-					if (kind === "step") change(plan => ({ ...plan, steps: plan.steps.map(step => step.id === id ? { ...step, market: site.market_id, state: site.construction_complete ? "built" : "building" } : step) }));
-					else add(id!, null, siteName(site), site.market_id, site.construction_complete ? "built" : "building");
+			{missing.slice(0, 20).map(one => { const { ids: [id], name, guess, state, place } = one, fits = (building: string) => !place || buildingOf(building)!.place === place; return <li key={id}><div><strong>{name}</strong><small>{standingWords(one)}</small></div>
+				{guess ? <Button icon="plus" onClick={() => add(one, guess.id)}>Add<span className="visually-hidden"> {name}</span></Button>
+				: <select aria-label={`Which building is ${name}?`} value="" onChange={({ target }) => {
+					const [kind, chosen] = target.value.split(" ");
+					if (kind === "step") change(plan => ({ ...plan, steps: plan.steps.map(step => step.id === chosen ? { ...step, market: id!, state } : step) }));
+					else add(one, chosen!);
 				}}>
 					<option value="" disabled>Which building is it?</option>
-					{free.length > 0 && <optgroup label="A step of this plan">{free.map(step => <option key={step.id} value={`step ${step.id}`}>{plan.steps.indexOf(step) + 1}. {step.name || buildings.find(({ id }) => id === step.building)!.name}</option>)}</optgroup>}
-					<optgroup label="Another building">{buildings.map(({ id, name }) => <option key={id} value={`new ${id}`}>{name}</option>)}</optgroup>
-				</select></li>)}
-			{standing.slice(0, 20).map(({ station, guess }) => <li key={station.id}><div><strong>{stationName(station)}</strong><small>{guess.sure ? "" : "Probably a "}{buildings.find(({ id }) => id === guess.id)!.name}</small></div>
-				<Button icon="plus" onClick={() => add(guess.id, typeof station.body_id === "number" ? station.body_id : null, stationName(station), station.id, "built")}>Add<span className="visually-hidden"> {stationName(station)}</span></Button></li>)}
+					{free.some(({ building }) => fits(building)) && <optgroup label="A step of this plan">{free.filter(({ building }) => fits(building)).map(step => <option key={step.id} value={`step ${step.id}`}>{plan.steps.indexOf(step) + 1}. {step.name || buildingOf(step.building)!.name}</option>)}</optgroup>}
+					<optgroup label="Another building"><BuildingOptions place={place} prefix="new " /></optgroup>
+				</select>}</li>; })}
 		</ul>
-		{standing.length > 20 && <p className={styles.quiet}>And {plural(standing.length - 20, "more station")}.</p>}
+		{missing.length > 20 && <p className={styles.quiet}>And {plural(missing.length - 20, "more place")}.</p>}
 	</Panel>;
+}
+
+/** Which port the plan takes for the first one, if that isn't plain. */
+function firstWords({ steps, outside }: Overview) {
+	const first = steps.find(({ entry }) => entry.first), others = outside.length - 1;
+	if (!first) return outside.length ? `No port here is the free first one, because ${outside[0]!.name} ${others ? `and ${plural(others, "other place")} are` : "is"} in this system and not in the plan.` : undefined;
+	return first.state !== "planned" && steps.filter(({ building, state }) => state !== "planned" && canBeFirst(building)).length > 1
+		? `Nobody reported which port came first. The plan takes ${first.name}. Move another one above it if you know better.` : undefined;
 }
 
 function Shopping({ plan, overview }: PlanView) {

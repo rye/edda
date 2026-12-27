@@ -27,6 +27,9 @@ const stations: Station[] = [
 	{ id: "3700000022", name: "Nyx Anchorage H0W-41B", type: "fleet_carrier", updated_at: ago(1) },
 ];
 export const colonyRecord: SystemRecord = { ...colony, position_ly: [431.2, -29.8, 1914.1], updated_at: ago(2), population: 0, star_class: "K", body_count: 10, known_stations: 2, bodies, stations };
+/** The same system under another name, where nothing stands. */
+export const emptyColony = { address: "7207301546812", name: "Ossa Hollow" };
+export const emptyColonyRecord: SystemRecord = { ...JSON.parse(JSON.stringify(colonyRecord).replaceAll(colony.name, emptyColony.name)), ...emptyColony, known_stations: 0, stations: [] };
 
 const need = (display_name: string, required: number, provided: number): Requirement => ({ name: display_name.toLowerCase().replaceAll(" ", ""), display_name, required, provided, remaining: required - provided, payment: 4_000 });
 const resources = [need("Steel", 10_212, 6_480), need("Aluminium", 7_104, 7_104), need("CMM Composite", 6_731, 1_152), need("Titanium", 5_802, 0), need("Liquid oxygen", 2_390, 2_390), need("Surface Stabilisers", 604, 0), need("Structural Regulators", 671, 384), need("Survival Equipment", 55, 0)];
@@ -62,17 +65,20 @@ const does = (...steps: string[]) => `(async () => {
 	window.scrollTo(0, 0);
 	return [];
 })()`;
-const start = `/commander?tab=colonies&system=${colony.address}`, steel = "Start with these 3, Steel";
+const start = `/commander?tab=colonies&system=${colony.address}`, empty = `/commander?tab=colonies&system=${emptyColony.address}`, steel = "Start with these 3, Steel", more = "Add these 2, Steel";
 export const colonyPages = [
 	{ name: "colonies", path: "/commander?tab=colonies" },
 	{ name: "colonies-site", path: "/commander?tab=colonies", act: does("What is left, and", "Find the nearest") },
 	{ name: "colonies-start", path: start },
-	{ name: "colonies-order", path: start, act: does(steel) },
-	{ name: "colonies-step", path: start, act: does(steel, "Refinery Hub") },
-	{ name: "colonies-stuck", path: start, act: does("Start from nothing", "Add a building", "Body=2,", "Add: Civilian Outpost", "Add anyway: Tourist Settlement: Small", "Add anyway: Coriolis", "Add anyway: Refinery Hub", "Done") },
-	{ name: "colonies-add", path: start, act: does(steel, "Add a building", "Body=2,") },
-	{ name: "colonies-bodies", path: start, act: does(steel, "Bodies") },
-	{ name: "colonies-economies", path: start, act: does(steel, "Add Calder Reach", "Economies", "Why these economies") },
-	{ name: "colonies-shopping", path: start, act: does(steel, "Shopping list", "For=Everything", "Find the nearest") },
-	{ name: "colonies-linked", path: start, act: does(steel, "Which building is Dunmore Works?=2. Civilian", "Shopping list") },
+	{ name: "colonies-start-empty", path: empty },
+	{ name: "colonies-order", path: start, act: does(more) },
+	{ name: "colonies-order-empty", path: empty, act: does(steel) },
+	{ name: "colonies-left-out", path: start, act: does("Which building is Calder Reach?=Not in", "Start with these 2, Steel") },
+	{ name: "colonies-step", path: start, act: does(more, "Calder Reach") },
+	{ name: "colonies-stuck", path: empty, act: does("Start from nothing", "Add a building", "Body=2,", "Add: Civilian Outpost", "Add anyway: Tourist Settlement: Small", "Add anyway: Coriolis", "Add anyway: Refinery Hub", "Done") },
+	{ name: "colonies-add", path: start, act: does(more, "Add a building", "Body=2,") },
+	{ name: "colonies-bodies", path: start, act: does(more, "Bodies") },
+	{ name: "colonies-economies", path: start, act: does(more, "Economies", "Why these economies") },
+	{ name: "colonies-shopping", path: start, act: does(more, "Shopping list", "For=Everything", "Find the nearest") },
+	{ name: "colonies-linked", path: start, act: does(more, "Which building is Dunmore Works?=2. Civilian", "Shopping list") },
 ];

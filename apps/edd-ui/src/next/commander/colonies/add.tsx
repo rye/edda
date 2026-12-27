@@ -5,6 +5,7 @@ import { obstacles } from "../../colony/check";
 import { materials, tonnes } from "../../colony/materials";
 import { limits, newStep } from "../../colony/plan";
 import { ledger } from "../../colony/points";
+import { outsideOf } from "../../colony/standing";
 import { usePageLocation } from "../../page-location";
 import { Badge, Button, ButtonLink, Chip, Chips, Empty, Field, Notice, Panel } from "../../ui";
 import styles from "./colonies.module.css";
@@ -23,9 +24,9 @@ export function Add({ plan, overview, record, change }: PlanView) {
 	const ground = chosen === null ? undefined : overview.setting.grounds.get(chosen);
 	const [group, setGroup] = useState<string>(), [text, setText] = useState(""), [possible, setPossible] = useState(false), [said, setSaid] = useState("");
 	const offers = useMemo(() => {
-		const now = overview.steps.map(({ step, building }) => ({ id: step.id, building, body: step.body }));
+		const now = overview.steps.map(({ step, building, state }) => ({ id: step.id, building, body: step.body, stands: state !== "planned" }));
 		return buildings.map(building => {
-			const entry = ledger([...now, { id: "new", building }], plan.points).entries.at(-1)!;
+			const entry = ledger([...now, { id: "new", building }], plan.points, outsideOf(overview.outside)).entries.at(-1)!;
 			return { building, entry, against: obstacles(building, ground, now, now, entry) };
 		});
 	}, [overview, plan.points, ground]);

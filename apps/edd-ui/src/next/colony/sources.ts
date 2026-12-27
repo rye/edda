@@ -1,6 +1,7 @@
 /**
- * Where the rules and numbers come from. Nothing was copied from these projects: the facts are in
- * tables of our own, amounts are rounded, and the code was written for Eddington.
+ * Where the rules and numbers come from. The code was written for Eddington, and no file of these
+ * projects is here. The amounts of materials in `amounts.ts` are derived from the numbers that
+ * Raven Colonial publishes, rounded to two digits and regrouped by kinds of buildings.
  */
 export interface Source {
 	name: string;

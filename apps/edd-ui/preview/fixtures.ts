@@ -10,7 +10,7 @@ import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, finishedExpedition, noExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
-import { colony, colonyPages, colonyRecord } from "./colonies";
+import { colony, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -154,7 +154,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.endsWith("/galaxy/systems") && Array.isArray(center) && (filter?.catalog || filter?.survey === "overview" || filter?.star_classes?.includes("B_supergiant"))) {
 		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
 	}
-	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(system => system === colony.address ? colonyRecord : null) });
+	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(system => system === colony.address ? colonyRecord : system === emptyColony.address ? emptyColonyRecord : null) });
 	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {

@@ -1,7 +1,7 @@
 // The Colonies section of the Commander page, with a made-up system and construction site.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
-import { colony, colonyDepot, colonyRecord, colonySite } from "../preview/colonies";
+import { colony, colonyDepot, colonyRecord, colonySite, emptyColony, emptyColonyRecord } from "../preview/colonies";
 import { newPlan, newStep, type Plan } from "../src/next/colony/plan";
 import { memoryStore, storage } from "../src/next/commander/colonies/store";
 import { openCommander } from "./commander-page";
@@ -10,6 +10,7 @@ type Page = Awaited<ReturnType<typeof openCommander>>;
 let page: Page | undefined;
 const market = { rows: [{ id: "3700000099", name: "Calloway Dock", system: { address: "7207301546731", name: "Velloran Reach" }, distance_ly: 21.44, supply: 41_306, market_at: "2026-06-29T10:00:00Z", largest_pad: "large" }], search_complete: true };
 const answers = (path: string): object | undefined => path.endsWith("/read-systems") ? { systems: [colonyRecord] } : path.endsWith("/galaxy/markets") ? market : path.endsWith("/commander/construction") ? { ...colonyDepot, sites: [colonySite] } : path === "/v1/galaxy/systems" ? { systems: [], search_complete: true } : undefined;
+const emptyAnswers = (path: string) => path.endsWith("/read-systems") ? { systems: [emptyColonyRecord] } : answers(path);
 const start = `/commander?tab=colonies&system=${colony.address}`;
 const planned = (...steps: Plan["steps"]): Plan => ({ ...newPlan(colony), id: "one", steps });
 
@@ -43,8 +44,9 @@ const order = () => all("ol > li summary strong").map(({ textContent }) => textC
 const kept = async () => (await storage.current.list("0"))[0];
 
 test("a link to a system offers goals, and one of them starts a plan that can be paid", async () => {
-	await open(start);
+	await open(`/commander?tab=colonies&system=${emptyColony.address}`, undefined, emptyAnswers);
 	await until(() => text().includes("Steel and CMM composites"));
+	expect(text()).not.toContain("Already in this system");
 	expect(text()).toContain("Civilian Outpost at body 2");
 	await press("Start with these 3");
 	await until(() => order().length === 3);
@@ -52,9 +54,53 @@ test("a link to a system offers goals, and one of them starts a plan that can be
 	expect(text()).toContain("Civilian Planetary Outpost will likely sell steel and CMM composites.");
 	expect(text()).not.toContain("can't be paid");
 	expect(text()).toContain("Plans aren't saved yet");
+	expect(text()).toContain("First port, free");
 	// The same link opens the plan that is there now.
-	await act(async () => { await page!.router.navigate({ to: "/commander", search: { tab: "colonies", system: colony.address } as never }); });
+	await act(async () => { await page!.router.navigate({ to: "/commander", search: { tab: "colonies", system: emptyColony.address } as never }); });
 	await until(() => order().length === 3);
+});
+
+test("a standing outpost is the first port, and a goal suggests only the rest", async () => {
+	await open(start);
+	await until(() => text().includes("Add these 2, Steel"));
+	expect(text()).toContain("Probably a Civilian Outpost, at body 2");
+	expect(text()).not.toContain("Civilian Outpost at body 2");
+	await press("Add these 2, Steel");
+	await until(() => order().length === 3);
+	expect(order()).toEqual(["Calder Reach", "Civilian Planetary Outpost", "Refinery Hub"]);
+	expect((await kept())!.steps).toMatchObject([{ building: "civilian_outpost", body: 5, market: "3700000021", state: "built" }, { state: "planned" }, { state: "planned" }]);
+	expect(text()).toContain("First port");
+	expect(text()).not.toContain("First port, free");
+	expect(text()).not.toContain("can't be paid");
+	// What was guessed can be corrected.
+	await press("Calder Reach");
+	await choose("Building", "commercial_outpost");
+	expect((await kept())!.steps[0]).toMatchObject({ building: "commercial_outpost", name: "Calder Reach", state: "built" });
+	// Without it in the plan, another port is still not the first.
+	await press("Remove from the plan");
+	await until(() => order().length === 2);
+	expect(text()).toContain("No port here is the free first one, because Calder Reach and 1 other place are in this system and not in the plan.");
+	expect(text()).not.toContain("First port");
+});
+
+test("a construction site that is the only thing there has to be named first", async () => {
+	const site = { ...colonySite, identity: { ...colonySite.identity, station_name: "Orbital Construction Site: Dunmore Works" } };
+	await open(start, undefined, path => path.endsWith("/read-systems") ? { systems: [{ ...colonyRecord, stations: [] }] } : path.endsWith("/commander/construction") ? { ...colonyDepot, site, sites: [site] } : answers(path));
+	await until(() => text().includes("First say above which building Dunmore Works is."));
+	const buttons = () => all("button").filter(one => /^(Add these|Start with)/.test(one.textContent!)) as HTMLButtonElement[];
+	expect(buttons().every(({ disabled }) => disabled)).toBeTrue();
+	// It is in orbit, so only what is built there is asked about.
+	expect(all("[aria-label='Which building is Dunmore Works?'] option").map(({ textContent }) => textContent)).not.toContain("Refinery Hub");
+	await choose("Which building is Dunmore Works?", "");
+	expect(buttons().some(({ disabled }) => disabled)).toBeFalse();
+	await choose("Which building is Dunmore Works?", "coriolis");
+	await choose("Which body is Dunmore Works at?", "5");
+	expect(text()).toContain("Dunmore Works serves this goal.");
+	await press("Add these 2, Steel");
+	await until(() => order().length === 3);
+	expect((await kept())!.steps[0]).toMatchObject({ building: "coriolis", body: 5, market: colonySite.market_id, state: "building" });
+	expect(order()[0]).toBe("Dunmore Works");
+	expect(text()).not.toContain("can't be paid");
 });
 
 test("the arrow keys and a drag move a step, and the first that can't be paid is marked", async () => {

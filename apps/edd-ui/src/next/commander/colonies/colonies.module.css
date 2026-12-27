@@ -33,6 +33,7 @@
 .found li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: .5rem 1rem; padding-block: .6rem; border-top: 1px solid var(--line); }
 .found li:first-child { border: 0; }
 .found select { max-width: 100%; min-height: 2.75rem; }
+.answers { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; min-width: 0; }
 
 /* The start of a plan */
 .goal { display: grid; align-content: start; gap: 1rem; }
@@ -144,6 +145,7 @@
 	.siteHead { grid-template-columns: minmax(0, 1fr); }
 	.found li { grid-template-columns: minmax(0, 1fr); }
 	.found li > button { justify-self: start; }
+	.answers { justify-content: start; }
 	.steps > li { grid-template-columns: 2.9rem minmax(0, 1fr); }
 	.handle { flex-direction: column; min-height: 5.5rem; }
 	.step summary { grid-template-columns: minmax(0, 1fr) auto; padding-inline: .3rem; }

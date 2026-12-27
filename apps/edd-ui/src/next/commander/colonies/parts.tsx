@@ -1,10 +1,11 @@
 /** Small parts that several pages about colonies share. */
 import { Link } from "@tanstack/react-router";
 import { bodyEconomies, type Ground, type Setting } from "../../colony/bodies";
-import { economyNames, effectNames, type Building, type Effects, type Points } from "../../colony/buildings";
+import { buildings, economyNames, effectNames, type Building, type Effects, type Points } from "../../colony/buildings";
 import type { Obstacle } from "../../colony/check";
 import type { Plan } from "../../colony/plan";
 import type { Overview } from "../../colony/overview";
+import type { Standing } from "../../colony/standing";
 import { doubts, sources } from "../../colony/sources";
 import { classWords } from "../../places/names";
 import type { SystemRecord } from "../../places/api";
@@ -28,12 +29,12 @@ export const Obstacles = ({ list }: { list: readonly Obstacle[] }) => list.lengt
 
 const tiers = [["two", "T2"], ["three", "T3"]] as const;
 /** What a building costs and gives, as "−1 T2 +1 T3". */
-export function Price({ cost, gives, first }: { cost: Points; gives: Points; first?: boolean }) {
+export function Price({ cost, gives, first, stands }: { cost: Points; gives: Points; first?: boolean; /** Whether it is there already. */ stands?: boolean }) {
 	const parts = [
 		...tiers.flatMap(([key, tier]) => cost[key] ? [{ key: `cost ${tier}`, text: `−${cost[key]} ${tier}`, spoken: `costs ${cost[key]} ${tier}`, gain: false }] : []),
 		...tiers.flatMap(([key, tier]) => gives[key] ? [{ key: `gives ${tier}`, text: `+${gives[key]} ${tier}`, spoken: `gives ${gives[key]} ${tier}`, gain: true }] : []),
 	];
-	return <span className={styles.price}>{first && <span className={styles.free}>First port, free</span>}{parts.map(({ key, text, spoken, gain }) => <b key={key} data-gain={gain || undefined}><span aria-hidden="true">{text}</span><span className="visually-hidden">{spoken}</span></b>)}</span>;
+	return <span className={styles.price}>{first && <span className={styles.free}>{stands ? "First port" : "First port, free"}</span>}{parts.map(({ key, text, spoken, gain }) => <b key={key} data-gain={gain || undefined}><span aria-hidden="true">{text}</span><span className="visually-hidden">{spoken}</span></b>)}</span>;
 }
 
 const signed = (value: number) => value > 0 ? `+${value}` : `−${Math.abs(value)}`;
@@ -63,13 +64,18 @@ export function bodyWords(ground: Pick<Ground, "name" | "kind">, system: string)
 
 /** Chooses one of the bodies. */
 export function BodySelect({ value, onChange, record, setting, system, any, ...rest }: {
-	value: number | null; onChange: (body: number | null) => void; record?: SystemRecord; setting: Setting; system: string; /** What it says without a body. */ any: string; id?: string; className?: string;
+	value: number | null; onChange: (body: number | null) => void; record?: SystemRecord; setting: Setting; system: string; /** What it says without a body. */ any: string; id?: string; className?: string; "aria-label"?: string;
 }) {
 	return <select {...rest} className={classes(rest.className)} value={value ?? ""} onChange={({ target }) => onChange(target.value === "" ? null : Number(target.value))}>
 		<option value="">{any}</option>
 		{inOrder(record, setting).map(({ ground, depth }) => <option key={ground.id} value={ground.id}>{"\u2003".repeat(Math.min(3, depth))}{shortBody(ground.name, system)}, {[classWords({ kind: ground.kind === "star" || ground.kind === "remnant" ? "star" : "planet", class: ground.class } as never)?.toLowerCase() ?? "class unknown", ground.landable && "landable", ground.rings && "rings"].filter(Boolean).join(", ")}</option>)}
 	</select>;
 }
+
+export const BuildingOptions = ({ place, prefix = "" }: { place?: Building["place"]; prefix?: string }) => <>{buildings.filter(one => !place || one.place === place).map(({ id, name }) => <option key={id} value={prefix + id}>{name}</option>)}</>;
+/** "Your construction site, finished", or which building a station likely is. */
+export const standingWords = ({ guess, own, state }: Standing) => guess ? `${guess.sure ? "" : "Probably a "}${buildings.find(({ id }) => id === guess.id)!.name}`
+	: `${own ? "Your" : "A"} construction site${state === "built" ? ", finished" : ""}`;
 
 /** What the forecasts rest on. */
 export const Rules = () => <Panel title="How sure is this?">

@@ -10,6 +10,7 @@ import type { Placed } from "./links";
 import { materials, sum, type Need } from "./materials";
 import { corrections, type Plan, type State, type Step } from "./plan";
 import { ledger, type Entry, type Ledger } from "./points";
+import { missingFrom, outsideOf, portLike, type Standing } from "./standing";
 
 /** What the commander saw at a construction site that belongs to a step. */
 export interface SiteReport { state: Exclude<State, "planned">; /** What it still needs. Undefined if no report listed it. */ needs?: Need[] }
@@ -32,15 +33,21 @@ export interface Overview {
 	setting: Setting;
 	steps: Planned[];
 	ledger: Ledger;
+	/** Ports that are known in the system and aren't steps, and sites that can be one. No planned port is the first then. */
+	outside: readonly Standing[];
 	ports: Forecast[];
 	effects: Effects;
 	goal?: Goal & { reached: boolean; text: string };
 }
 
 export type Known = Pick<SystemRecord, "name" | "bodies"> & { reserve?: string | null };
-export function overviewOf(plan: Plan, record: Known, sites: ReadonlyMap<string, SiteReport> = new Map()): Overview {
+export function overviewOf(plan: Plan, record: Known, sites: ReadonlyMap<string, SiteReport> = new Map(), known: readonly Standing[] = []): Overview {
 	const setting = settingOf(record, corrections(plan), plan.reserve);
-	const list = plan.steps.map(step => ({ step, building: buildingOf(step.building)! }));
+	const list = plan.steps.map(step => {
+		const report = step.market === null ? undefined : sites.get(step.market);
+		return { step, building: buildingOf(step.building)!, report, state: report?.state ?? step.state };
+	});
+	const outside = portLike(missingFrom(plan, known));
 	const same = new Map<string, number>();
 	const names = list.map(({ step, building }) => {
 		if (step.name) return step.name;
@@ -48,11 +55,11 @@ export function overviewOf(plan: Plan, record: Known, sites: ReadonlyMap<string,
 		same.set(building.id, number);
 		return number > 1 ? `${building.name} ${number}` : building.name;
 	});
-	const balance = ledger(list.map(({ step, building }) => ({ id: step.id, building })), plan.points);
+	const balance = ledger(list.map(({ step, building, state }) => ({ id: step.id, building, stands: state !== "planned" })), plan.points, outsideOf(outside));
 	const neighbors = list.map(({ step, building }) => ({ building, body: step.body }));
-	const steps = list.map(({ step, building }, index): Planned => {
+	const steps = list.map(({ step, building, report, state }, index): Planned => {
 		const ground = step.body === null ? undefined : setting.grounds.get(step.body);
-		const report = step.market === null ? undefined : sites.get(step.market), state = report?.state ?? step.state, entry = balance.entries[index]!;
+		const entry = balance.entries[index]!;
 		const against = state === "planned" ? obstacles(building, ground, neighbors.slice(0, index), neighbors.filter((_, other) => other !== index), entry) : [];
 		return {
 			step, building, name: names[index]!, ground, state, entry, exact: report?.needs !== undefined,
@@ -61,8 +68,8 @@ export function overviewOf(plan: Plan, record: Known, sites: ReadonlyMap<string,
 		};
 	});
 	const placed = steps.flatMap(({ step, building, name }): Placed[] => step.body === null ? [] : [{ id: step.id, name, building, body: step.body }]);
-	const ports = forecasts(placed, setting), effects = totalEffects(list.map(({ building }) => building)), goal = goalOf(plan.goal);
-	return { setting, steps, ledger: balance, ports, effects, ...(goal && { goal: { ...goal, ...progress(goal, ports, effects.technology) } }) };
+	const ports = forecasts(placed, setting), effects = totalEffects(list.map(({ building }) => building), balance.entries.findIndex(({ first }) => first)), goal = goalOf(plan.goal);
+	return { setting, steps, ledger: balance, outside, ports, effects, ...(goal && { goal: { ...goal, ...progress(goal, ports, effects.technology) } }) };
 }
 
 /** What to bring for some steps together. */

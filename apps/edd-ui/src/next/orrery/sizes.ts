@@ -82,6 +82,24 @@ export function standsForPair({ orrery: { nodes } }: SystemModel, radius: ArrayL
 export const pixelScale = ({ width, height }: Viewport) => clamp(Math.min(width / 900, height / 620), 0.78, 1.15);
 
 /**
+ * How much of its size a body is drawn with. The full sizes still decide
+ * what the first view shows and which bodies wait for more room, so neither depends on it.
+ * Small windows keep a bit more, because there the full sizes are smaller already.
+ */
+export function drawnPart(kind: "star" | "planet", { width }: Viewport) {
+	const small = clamp((1200 - width) / 500, 0, 1);
+	return kind === "star" ? 0.72 + 0.08 * small : 0.6 + 0.18 * small;
+}
+
+/**
+ * How far bodies have grown on the way in: all of it where the whole system is in view,
+ * and from there on. Until then they grow more slowly than the orbits open, so that
+ * they start close to points. A star starts larger, being what somebody flies to.
+ */
+export const grownAt = (kind: "star" | "planet", distance: number, whole: number) =>
+	distance > whole ? (whole / distance) ** (kind === "star" ? 0.2 : 0.6) : 1;
+
+/**
  * The enlarged size of a body in astronomical units, where `scale` is the pixels of
  * one in the middle of the view, and `most` the pixels that it may have.
  */

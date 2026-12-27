@@ -69,6 +69,8 @@ const doubleClickMs = 350;
 
 /** The pixels of a star as long as nobody knows what is around it. */
 const unknownStar = 10;
+/** How many pixels past the edge of a body a finger still reaches it. That makes the smallest one more than 44 pixels wide. */
+const fingerReach = 22;
 const longestBar = 110;
 /** A round length for the bar of the scale, from the pixels of an astronomical unit. */
 export function barOf(scale: number): Report["bar"] {
@@ -584,7 +586,7 @@ export class Engine {
 		if (!known || !gesture || this.pointers.size) return;
 		this.gesture = undefined;
 		if (gesture.moved || !click) return;
-		const index = this.at(pixel, 14);
+		const index = this.at(pixel, matchMedia("(pointer: coarse)").matches ? fingerReach : 14);
 		const twice = this.clicked.index === index && performance.now() - this.clicked.at < doubleClickMs;
 		this.clicked = { index, at: performance.now() };
 		if (index >= 0) this.events.select(index);
@@ -703,7 +705,7 @@ export class Engine {
 		// On the way the star has the size that it ends up with, rather than one that shrinks again to make room for its planets.
 		const focal = this.viewport.height / 2 / tanHalf;
 		const most = !this.known ? unknownStar : share === 1 ? Infinity : scene.starPixels(focal / whole, this.viewport);
-		let view = scene.view(camera, this.viewport, middle, mix.grown, most);
+		let view = scene.view(camera, this.viewport, middle, mix.grown, most, whole);
 		// On the way to the galaxy the bodies leave the map for their orbits.
 		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
 		const eased = this.open.now * this.open.now * (3 - 2 * this.open.now);

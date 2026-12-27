@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { lens, projectTo, type OrreryCamera } from "../src/next/orrery/camera";
 import { barOf } from "../src/next/orrery/engine";
 import { Scene } from "../src/next/orrery/scene";
-import { wishedPixels } from "../src/next/orrery/sizes";
+import { drawnPart, grownAt, wishedPixels } from "../src/next/orrery/sizes";
 import { hasStar, readSystem, type OrreryRecord } from "../src/next/orrery/system";
 import { largeSystem } from "./orrery-fixtures";
 import { apart, binary, compact, scanned, showcase, wide } from "./orrery-showcase";
@@ -73,8 +73,8 @@ test("the first view shows most planets of a wide system, as globes in the order
 	for (const id of [0, 1, 2, 3, 5, 6, 11]) expect([id, visible[at(id)]!]).toEqual([id, 1]);
 	// Moons are inside of what is drawn of their planets.
 	for (const id of [4, 7, 8, 9, 10]) expect([id, visible[at(id)]!]).toEqual([id, 0]);
-	expect(pixels[at(6)]!).toBeGreaterThan(12);
-	expect(pixels[at(5)]!).toBeGreaterThan(4);
+	expect(pixels[at(6)]!).toBeGreaterThan(8);
+	expect(pixels[at(5)]!).toBeGreaterThan(3);
 	expect(pixels[at(5)]!).toBeLessThan(pixels[at(6)]! / 2);
 	expect(scene.outside({ left: 0, top: 0, right: 1_440, bottom: 520 })).toBe(2);
 	// From where one sees all of it, the far ones are there too.
@@ -85,6 +85,44 @@ test("the first view shows most planets of a wide system, as globes in the order
 	expect(wishedPixels("star", 700_000)).toBeGreaterThan(wishedPixels("planet", 70_000));
 	expect(wishedPixels("planet", 70_000)).toBeGreaterThan(2 * wishedPixels("planet", 6_400));
 	expect(wishedPixels("planet", 2_500)).toBeGreaterThan(wishedPixels("moon", 2_500));
+});
+
+test("bodies grow with the zoom until the whole system is in view, and never faster than the orbits open", () => {
+	const step = 1.03;
+	for (const [record, port] of [[wide, viewport], [wide, phone], [showcase, viewport], [compact, viewport], [binary, viewport], [largeSystem, viewport]] as const) {
+		const { scene } = made(record);
+		const end = first(scene, port);
+		const { pixels, visible } = scene.shown;
+		scene.view(end, port, undefined, 1, Infinity, end.distance);
+		const largest = pixels.slice(), shown = visible.slice();
+		let before = largest;
+		for (let distance = end.distance * step; distance < end.distance * 500; distance *= step) {
+			scene.view({ ...end, distance }, port, undefined, 1, Infinity, end.distance);
+			pixels.forEach((now, index) => {
+				// Other stars and what is around them can be beside the camera, which passes them.
+				if (!shown[index] || !before[index] || scene.shown.screen[index * 3 + 2]! < distance / 2) return;
+				// Farther away, everything is seen more from the front, which moves the near ones back a little.
+				expect(before[index]! / now).toBeGreaterThan(0.98);
+				expect(before[index]! / now).toBeLessThan(step * 1.02);
+			});
+			before = pixels.slice();
+		}
+		// They start as points.
+		scene.model.entries.forEach(({ kind }, index) => {
+			if (kind === "planet" && shown[index]) expect(before[index]!).toBeLessThan(2.7);
+			if (kind === "star" && shown[index] && largest[index]) expect(before[index]!).toBeLessThan(largest[index]! + 0.01);
+		});
+	}
+	expect(grownAt("planet", 10, 10)).toBe(1);
+	expect(grownAt("planet", 3, 10)).toBe(1);
+	expect(grownAt("planet", 100, 10)).toBeLessThan(0.3);
+	expect(grownAt("star", 100, 10)).toBeGreaterThan(grownAt("planet", 100, 10));
+});
+
+test("planets take less of their room on a large window than on a phone", () => {
+	const large = { width: 1_600, height: 900 };
+	for (const kind of ["star", "planet"] as const) expect(drawnPart(kind, large)).toBeLessThan(drawnPart(kind, phone));
+	for (const port of [large, phone]) expect(drawnPart("star", port)).toBeGreaterThan(drawnPart("planet", port));
 });
 
 test("the first view fits its kind of system", () => {

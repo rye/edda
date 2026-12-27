@@ -6,7 +6,7 @@ import type { Viewport } from "../explorer/camera";
 import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
 import { offsetAt } from "./orbits";
-import { clearOf, drawnSize, enlarged, firstFrame, pixelScale, sizesOf, standsForPair, whole, type Frame, type Sizes } from "./sizes";
+import { clearOf, drawnPart, drawnSize, enlarged, firstFrame, grownAt, pixelScale, sizesOf, standsForPair, whole, type Frame, type Sizes } from "./sizes";
 import { hostOf, kmPerAu, type SystemModel } from "./system";
 
 /** Pixels that a body has at least, however far away it is. */
@@ -154,9 +154,10 @@ export class Scene {
 	/**
 	 * Puts the bodies in front of a camera. Their places are relative to the middle of the
 	 * view, so nothing loses digits. `grown` is the part of their least size that stars
-	 * have, which are dots among others on the galaxy map, and `most` the pixels that an enlarged one has.
+	 * have, which are dots among others on the galaxy map, `most` the pixels that an enlarged one has,
+	 * and `first` the distance of the first view of the system.
 	 */
-	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity): Lens {
+	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity, first = Infinity): Lens {
 		const view = lens(camera, viewport, center);
 		const middle = this.middle(camera);
 		const { nodes } = this.model.orrery;
@@ -169,10 +170,13 @@ export class Scene {
 			const seen = projectTo(view, place[at]!, place[at + 1]!, place[at + 2]!, screen, at);
 			const depth = screen[at + 2]!;
 			const known = Number.isFinite(depth) && entry.kind !== "barycenter";
-			const share = entry.kind === "star" ? by * grown : by;
+			const kind = entry.kind === "star" ? "star" : "planet";
+			const part = drawnPart(kind, viewport), wish = by * grownAt(kind, view.distance, first);
+			// A star next to a close planet is small already, so only the size that it wants gets smaller, and not its room.
+			const large = larger && (kind === "star" ? enlarged(this.model, sizes, index, scale, wish * part, most) : enlarged(this.model, sizes, index, scale, wish) * part);
 			// What is in front would be enlarged twice, by this and by being near.
 			const near = depth > 0 && depth < view.distance ? Math.sqrt(Math.max(0.2, depth / view.distance)) : 1;
-			const drawn = drawnSize(layout.radius[index]!, larger && enlarged(this.model, sizes, index, scale, share, entry.kind === "star" ? most : undefined) * larger * near);
+			const drawn = drawnSize(layout.radius[index]!, large * larger * near);
 			const least = entry.kind === "star" ? leastRadius.star * grown : entry.moon ? leastRadius.moon : leastRadius.planet;
 			pixels[index] = known && seen ? drawnSize(drawn * view.focal / depth, least) : 0;
 			size[index] = seen ? pixels[index]! * depth / view.focal : 0;
@@ -372,7 +376,7 @@ export class Scene {
 	/** The pixels of the enlarged main star in a view where one astronomical unit has `scale` pixels. */
 	starPixels(scale: number, viewport: Viewport) {
 		const main = this.model.order[0];
-		return main === undefined ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport)) * scale;
+		return main === undefined ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport) * drawnPart("star", viewport)) * scale;
 	}
 
 	/** How much larger than it is a body is drawn. */

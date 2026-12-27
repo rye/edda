@@ -173,6 +173,7 @@ Zooming in on a star of the galaxy map goes on into its system, and zooming out 
   zooms past. Until they are there, the way goes on with the star alone, or waits while the drawing code loads.
 - `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
   scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
+  On the way in they start as points and grow until the first view of the system.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
   which loads when a system is selected. After an update an open page gets the new one. Raise `engineVersion` in
   `settings.ts` when a change needs both, and an older page then shows the flat map and asks to be reloaded.

@@ -19,14 +19,19 @@ const apart = (one: readonly number[], other: readonly number[]) => Math.hypot(.
 /** How much there is of a ring on average, from 0 to 1. */
 const seen = (one: Ring, address = elsewhere, body = giant()) => shorten(ringStrip(pictureOf({ ...body, rings: [one] }, address).rings![0]!), 1)[0]![3];
 
-test("a ring with an ordinary mass or an unknown one is solid, and a light one is a veil that is still there", () => {
-	for (const mass of [300, 1_000, 9_000, 1e6, null, undefined, 0, NaN]) expect([mass, ringShare(ring(mass ?? null))]).toEqual([mass, 1]);
-	const shares = [1e-8, 1e-4, 1e-3, 0.01, 1, 50, 299].map(mass => ringShare(ring(mass)));
+test("the more a ring weighs for its size, the more there is of it, and a light one is still there", () => {
+	for (const mass of [9_000, 1e6, null, undefined, 0, NaN]) expect([mass, ringShare(ring(mass ?? null))]).toEqual([mass, 1]);
+	const shares = [1e-8, 1e-4, 1e-3, 0.01, 1, 50, 300, 1_000, 5_000].map(mass => ringShare(ring(mass)));
 	expect(shares).toEqual(shares.toSorted((one, other) => one - other));
 	expect(shares[0]).toBe(0.07);
 	expect(shares.at(-1)).toBeLessThan(1);
 	expect(ringShare({ ...ring(1), inner_radius_km: null, outer_radius_km: null })).toBe(1);
-	expect(seen(ring(9_000))).toBeGreaterThan(0.45 * ringSolidity);
+	const [veil, light, most] = [1, 1_000, 9_000].map(mass => seen(ring(mass))) as [number, number, number];
+	expect(veil).toBeLessThan(light - 0.02);
+	expect(light).toBeLessThan(most - 0.02);
+	// Stars and the planet show through an ordinary one.
+	expect(most).toBeGreaterThan(0.35);
+	expect(most).toBeLessThan(ringSolidity + 0.05);
 	expect(seen(ring(1e-4))).toBeGreaterThan(0.02);
 	expect(seen(ring(1e-4))).toBeLessThan(0.12);
 });
@@ -50,6 +55,17 @@ test("each recorded ring is drawn with its own width, color and density, and bel
 	expect(solidity(1)).toBeLessThan(solidity(0) * 0.7);
 	expect(solidity(1)).toBeGreaterThan(0.1);
 	for (const body of [giant(), giant({ rings, radius_km: null }), giant({ rings: null })]) expect(draw(body)).not.toMatch(/ring0|NaN|undefined/);
+});
+
+test("a ring reaches from its recorded inner to its outer edge, and is thinner there", () => {
+	for (let body_id = 1; body_id < 12; body_id++) {
+		const strip = ringStrip(pictureOf(giant({ body_id, rings: [ring(9_000)] }), elsewhere).rings![0]!), parts = shorten(strip, 16).map(part => part[3]);
+		for (const edge of [parts[0]!, parts[15]!]) {
+			expect(edge).toBeGreaterThan(0.1);
+			expect(edge).toBeLessThan(0.75 * Math.max(...parts));
+		}
+		expect(strip.every(part => part >= 0 && part <= 1)).toBe(true);
+	}
 });
 
 test("the orrery and the small pictures use the same looks", () => {

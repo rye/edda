@@ -533,7 +533,7 @@ void main() {
 	float along = dot(from, light), miss = sqrt(max(dot(from, from) - along * along, 0.));
 	float sun = along > 0. ? 1. : smoothstep(0.97, 1.04, miss);
 	float tilt = abs(dot(light, pole));
-	vec3 c = strand.rgb * shine * (0.5 + 0.42 * sqrt(tilt)) * mix(0.07, 1., sun);
+	vec3 c = strand.rgb * shine * (0.62 + 0.32 * sqrt(tilt)) * mix(0.07, 1., sun);
 	float alpha = min(strand.a, 0.96) * there;
 	gl_FragDepth = depthOf(z);
 	color = vec4(c * alpha * 1.1, alpha) * share;

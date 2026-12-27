@@ -149,10 +149,10 @@ export const lightOf = (body: SystemBody): Color => {
 };
 
 const ringLooks: Record<string, [Color, Color]> = {
-	icy: [color(0xb8ccd8), color(0xeff6fa)],
-	rocky: [color(0x8e7f6d), color(0xc9b79d)],
-	metal_rich: [color(0x9c7a50), color(0xdcb27c)],
-	metallic: [color(0x7f8790), color(0xc2c8cf)],
+	icy: [color(0xb0bbc3), color(0xe6ecf0)],
+	rocky: [color(0xa0968a), color(0xd3cabd)],
+	metal_rich: [color(0xa8947a), color(0xdcc9aa)],
+	metallic: [color(0x9da1a6), color(0xd2d5d9)],
 };
 export const ringColors = (name: string | null | undefined) =>
 	ringLooks[(name ?? "").toLowerCase().replace(/[^a-z]+/g, "_").replace("metalic", "metallic")] ?? ringLooks.rocky!;
@@ -175,10 +175,10 @@ export type RingLook = {
 	readonly parts?: readonly (readonly [from: number, to: number, dense: number, color?: Color])[];
 };
 
-/** How solid ordinary rings are drawn: less than 1 lets more of what is behind them through. */
-export const ringSolidity = 1;
-/** Kilograms on a square meter of a ring, from which it is as solid as any, and at which hardly anything is left. Almost all have thousands. */
-const solid = 300, thinnest = 1e-4;
+/** How much an ordinary ring hides of what is behind it, from 0 for nothing to 1 for all. */
+export const ringSolidity = 0.62;
+/** Kilograms on a square meter of a ring, from which it is as solid as any, and at which hardly anything is left. Half of all have about 9,000. */
+const solid = 9_000, thinnest = 1e-4;
 /** How much of a ring there is to see. Without a reported mass it is like most. */
 export function ringShare({ mass_mt: mass, inner_radius_km: inner, outer_radius_km: outer }: Pick<Ring, "mass_mt" | "inner_radius_km" | "outer_radius_km">) {
 	const area = Math.PI * ((outer ?? 0) ** 2 - (inner ?? 0) ** 2) * 1e6;
@@ -191,7 +191,7 @@ const uranus = [color(0x4c5054), color(0x858a90)] as const;
 /** The rings of the giants of Sol, within what is reported of them. */
 const knownRings: Record<number, RingLook["parts"]> = {
 	7: [[0, 1e6, 0.035], [92_000, 122_500, 0.05], [122_500, 129_000, 0.16], [181_000, 1e6, 0.02]],
-	13: [[0, 1e6, 0.03], [74_500, 92_000, 0.24, saturn[0]], [92_000, 99_000, 0.72, saturn[1]], [99_000, 117_580, 0.93, saturn[1]], [117_580, 122_170, 0.1, saturn[0]], [122_170, 136_775, 0.68, saturn[2]], [133_410, 133_740, 0.03], [139_800, 140_300, 0.25, saturn[1]]],
+	13: [[0, 1e6, 0.03], [74_500, 92_000, 0.24, saturn[0]], [92_000, 99_000, 0.72, saturn[1]], [99_000, 117_580, 0.93, saturn[1]], [117_580, 122_170, 0.1, saturn[0]], [122_170, 136_775, 0.56, saturn[2]], [133_410, 133_740, 0.03], [139_800, 140_300, 0.25, saturn[1]]],
 	// Wider than they are, because lines of a few kilometers would be lost.
 	22: [[0, 1e6, 0.025], [41_400, 51_700, 0.2, uranus[0]], ...[41_840, 42_570, 44_720, 45_660, 47_180, 48_300].map(km => [km - 170, km + 170, 0.6, uranus[1]] as const), [50_700, 51_500, 0.85, uranus[1]], [66_100, 69_900, 0.07], [86_000, 103_000, 0.05]],
 	28: [[0, 1e6, 0.02], [40_900, 42_900, 0.06], [53_150, 53_350, 0.3], [53_200, 57_200, 0.05]],
@@ -208,7 +208,7 @@ export const pictureOf = (body: SystemBody, address?: string): Picture => {
 export function ringLookOf(ring: Ring, number: number, look: Look, body: SystemBody, address?: string): RingLook {
 	const [base, second] = ringColors(ring.class);
 	return {
-		base, second, dense: (/icy/i.test(ring.class ?? "") ? 0.95 : 0.8) * ringSolidity * ringShare(ring), seed: (look.seed * 13.7 + number * 0.37) % 1,
+		base, second, dense: ringSolidity * ringShare(ring), seed: (look.seed * 13.7 + number * 0.37) % 1,
 		from: ring.inner_radius_km ?? 0, to: ring.outer_radius_km ?? 0, parts: address === sol ? knownRings[body.body_id] : undefined,
 	};
 }

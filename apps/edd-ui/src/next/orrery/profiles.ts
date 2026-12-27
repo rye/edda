@@ -64,7 +64,7 @@ export const giantStrip = ({ clouds, seed }: Pick<Look, "clouds" | "seed">) => k
 /** From the inner edge to the outer one. */
 export const ringStrip = (look: RingLook) => kept(look, () => {
 	const { base, second, dense, seed, parts, from, to } = look, strip = new Float32Array(stripLength * 4);
-	const gap = 0.58 + 0.2 * (seed - 0.5);
+	const gap = 0.58 + 0.2 * (seed - 0.5), split = seed * 7 % 1 < 0.5;
 	for (let index = 0; index < stripLength; index++) {
 		const at = (index + 0.5) / stripLength;
 		const wide = 1.4 * ripple(at * 7, seed), fine = 0.9 * ripple(at * 38, seed + 0.2) + 0.44 * ripple(at * 130, seed + 0.4);
@@ -82,9 +82,10 @@ export const ringStrip = (look: RingLook) => kept(look, () => {
 			continue;
 		}
 		// What there is little of is an even veil.
-		const thin = 1 - Math.min(1, dense * 1.6);
-		const strands = Math.min(1, Math.max(0.08, 0.66 + wide * (1 - 0.5 * thin) + fine * (1 - 0.8 * thin))) * mix(mix(0.25, 1, thin), 1, smooth(0.012, 0.03, Math.abs(at - gap)));
-		strip.set([...blend(base, second, strands), Math.min(0.94, strands * dense * 1.1)], index * 4);
+		const relief = (0.5 * wide + 0.5 * fine) * Math.min(1, 0.3 + dense);
+		// It gets thinner toward its edges, and some have a gap.
+		const edge = mix(0.3, 1, smooth(0, 0.18, at) * smooth(0, 0.18, 1 - at)), hollow = split ? mix(0.12, 1, smooth(0.01, 0.022, Math.abs(at - gap))) : 1;
+		strip.set([...blend(base, second, Math.min(1, Math.max(0, 0.6 + relief))), Math.min(0.94, dense * (1.08 + 0.7 * relief) * edge * hollow)], index * 4);
 	}
 	return strip;
 });

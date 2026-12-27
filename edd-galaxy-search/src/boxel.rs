@@ -526,5 +526,16 @@ impl Found {
 	}
 }
 
+impl Bounds {
+	/// First and last cubes with positive overlap. Every face of a cube is at a
+	/// whole light-year, so use the last whole coordinate below the open end.
+	/// This also works at the far edge of the grid and for very thin slices.
+	pub(crate) fn cubes(&self, size: u8) -> Option<(Cube, Cube)> {
+		let low = Cube::at(size, self.low_ly.map(f64::floor))?;
+		let high = Cube::at(size, self.high_ly.map(|at| at.ceil() - 1.0))?;
+		Some((low, high))
+	}
+}
+
 #[cfg(test)]
 mod tests;

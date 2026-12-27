@@ -6,6 +6,7 @@ import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
 import { patience } from "../src/next/private-reads";
+import { roundDown } from "../src/next/search-api";
 import { atmospheres, catalogStates, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
 import { starClasses } from "../src/next/explorer/stellar";
 import { dashboardRouter } from "../src/next/shell";
@@ -590,7 +591,7 @@ test("a sale in order of price shows whether demand covers the cargo", async () 
 		rows, search_complete: false, searched_radius_ly: 130.04, center_context: confirmed,
 	}), async ({ all, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
-		expect(text(status)).toStartWith("2 markets found. Highest price first.The search ran out of time. Only results within 130 ly are complete.");
+		expect(text(status)).toStartWith("Searched only 130 of 500 ly. The search ran out of time, so nothing is known farther out.2 markets found within 130 ly. Highest price first. Only that area was compared, so there may be better ones farther out.");
 		expect(all("tbody tr").map(row => [...row.children].slice(2, 5).map(cell => cell.textContent))).toEqual([["Highest60,000 Cr", "700 t", "Yes"], ["50,000 Cr", "100 t", "No"]]);
 	});
 	expect(commodities.order({ side: "buy", buy_order: "price" }).text).toBe("Lowest price first.");
@@ -616,7 +617,7 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 	}), async ({ all, calls, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(calls[0]).toMatchObject({ path: systemPath, body: { filter: { star_classes: ["K"], min_population: 1 } } });
-		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
+		expect(text(status)).toStartWith("Searched only 41.2 of 100 ly. The search ran out of time, so nothing is known farther out.2 systems found within 41.2 ly. Nearest first.Centered on your last");
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
 			["AsterOn the map", "3.7 ly", "K star", "12", "45,000", "Pilots federation", "1 year ago"],
 			["Unnamed systemOn the map", "9 ly", "K giant", "Unknown", "1", "Unknown", "Unknown"],
@@ -626,6 +627,131 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 		await waitFor(() => text(status).startsWith("No matches."));
 		expect(text(status)).not.toContain("ran out of time");
 		expect(text(status)).toContain("unknown values never match");
+	});
+});
+
+const stopped = (radius: number | null | undefined, rows: object[] = []) => ({ rows, search_complete: false, searched_radius_ly: radius, center_context: confirmed });
+const recovery = ".search-recovery";
+const chips = ({ all }: Page) => all(`${recovery} [aria-pressed]`).map(chip => [chip.textContent, chip.getAttribute("aria-pressed")]);
+
+test("a covered radius is never rounded up", () => {
+	expect(roundDown(0)).toBe(0);
+	expect(roundDown(0.29999999999999993)).toBeLessThanOrEqual(0.29999999999999993);
+	expect([482, 481.96, 482.04, 99.99, 1, 0.999, 0.046, 0.0000001].map(roundDown)).toEqual([482, 481.9, 482, 99.9, 1, 0.99, 0.046, 0.0000001]);
+});
+
+test("a search that stopped early leads with the area it covered and never suggests a wider one", async () => {
+	const url = "/search?commodity=Gold&side=sell&radius_ly=10000&min_pad=large";
+	await page(url, () => Response.json(stopped(482, [marketRow("Rich", { sell_price: 60_000 })])), async fixture => {
+		await fixture.waitFor(() => fixture.all("tbody tr").length === 1);
+		expect(fixture.text(status)).toStartWith("Searched only 482 of 10,000 ly. The search ran out of time, so nothing is known farther out." +
+			"1 market found within 482 ly. Highest price first. Only that area was compared, so there may be better ones farther out.Centered on");
+		expect(chips(fixture)).toEqual([["Search only within 482 ly", "false"], ["Order by nearest first", "false"]]);
+		expect(fixture.text("main")).not.toMatch(/larger|wider/);
+	});
+	await page(url, () => Response.json(stopped(482.96)), async fixture => {
+		await fixture.waitFor(() => fixture.text(status).startsWith("Searched only 482.9 of 10,000 ly."));
+		expect(fixture.text(status)).toContain("No matches within 482.9 ly.");
+		// No order brings up a market where there is none.
+		expect(chips(fixture)).toEqual([["Search only within 482.9 ly", "false"]]);
+		expect(fixture.text("main")).not.toMatch(/larger|wider|No matches\./);
+	});
+	for (const [radius, reason] of [[0, "before it finished any part of the 10,000 ly."], [null, "does not say how far it got."], [undefined, "does not say how far it got."]] as const) {
+		for (const rows of [[], [marketRow("Rich")]]) await page(url, () => Response.json(stopped(radius, rows)), async fixture => {
+			await fixture.waitFor(() => fixture.text(status).startsWith("Coverage was not established."));
+			expect(fixture.text(status)).toContain(reason);
+			expect(fixture.text(status)).toContain(rows.length ? "1 market found. Highest price first. Nearer or better ones may be missing." : "there may be matches at any distance.");
+			expect(fixture.text(status)).not.toMatch(/larger|wider|No matches|within \d/);
+			expect(chips(fixture)).toEqual([["Search only within 10 ly", "false"], ["Order by nearest first", "false"]]);
+			await fixture.click(`${recovery} button`, "Try the same search again");
+			await fixture.waitFor(() => fixture.calls.length === 2);
+			expect(fixture.calls[1].body).toEqual(fixture.calls[0].body!);
+			expect(document.activeElement).toBe(fixture.get(".search-found"));
+		});
+	}
+	// A name is looked for everywhere, and other searches of systems within 100 ly.
+	for (const [query, asked] of [["q=Nowhere", "Searched only 482 ly."], ["min_population=1", "Searched only 82 of 100 ly."]] as const) {
+		await page(`/search?mode=systems&${query}`, () => Response.json(stopped(query.startsWith("q") ? 482 : 82)), async ({ text, waitFor }) => {
+			await waitFor(() => text(status).startsWith(asked));
+			expect(text(status)).toContain("unknown values never match");
+		});
+	}
+});
+
+test("a complete search does not mention coverage, even if the nearest filled the list early", async () => {
+	const rows = Array.from({ length: 20 }, (_, index) => marketRow(`Market ${index}`, { id: String(index) }));
+	for (const [found, said] of [[rows, "20 markets found. Nearest first. There may be more."], [[], "No matches. Try a larger radius and looser limits."]] as const) {
+		await page("/search?commodity=Gold&radius_ly=10000", () => Response.json({ rows: found, search_complete: true, searched_radius_ly: 16, center_context: confirmed }), async ({ all, text, waitFor }) => {
+			await waitFor(() => text(status).startsWith(said));
+			expect(text(status)).not.toMatch(/16|ran out|Coverage/);
+			expect(all(recovery)).toHaveLength(0);
+		});
+	}
+});
+
+test("changes after a stopped search only fill in the form until the search is asked for", async () => {
+	await page(`/search?commodity=Gold&side=sell&radius_ly=10000&min_pad=large&system=${address}`, call => call.path.startsWith("/v1/galaxy/system/") ?
+		Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null }) :
+		Response.json(call.body!.radius_ly === 482 ? { rows: [marketRow("Near")], search_complete: true, searched_radius_ly: 482 } : stopped(482, [marketRow("Rich")])), async fixture => {
+		const { all, calls, click, get, text, value, waitFor } = fixture;
+		await waitFor(() => all("tbody tr").length === 1);
+		// The buttons stay out of what is read out with each change.
+		expect(all(`${status} [aria-pressed]`)).toHaveLength(0);
+		await click(`${recovery} button`, "Order by nearest first");
+		await click(`${recovery} button`, "Search only within 482 ly");
+		expect(chips(fixture).map(([, pressed]) => pressed)).toEqual(["true", "true"]);
+		expect([value("radius_ly"), value("sell_order"), value("min_pad"), calls.length]).toEqual(["482", "distance", "large", 1]);
+		expect(text(status)).toStartWith("Searched only 482 of 10,000 ly.");
+		expect(text(status)).toContain("These results are for the previous search.");
+		await click(`${recovery} button`, "Order by nearest first");
+		expect(value("sell_order")).toBe("price");
+		await click(`${recovery} button`, "Order by nearest first");
+		await click(`${status} button`, "Search again");
+		await waitFor(() => calls.length === 2 && text(status).startsWith("1 market found. Nearest first."));
+		const [first, second] = calls.map(call => call.body!);
+		expect(second).toEqual({ ...first, radius_ly: 482, filter: { ...first.filter as object, order: "distance" } });
+		expect(second.center).toEqual([1, 2, 3]);
+		expect(all(recovery)).toHaveLength(0);
+		expect(document.activeElement).toBe(get(".search-found"));
+	});
+	for (const [url, field] of [["mode=exploration&kind=value&sort=value", "sort"], ["mode=farming", "farming_order"]]) {
+		await page(`/search?${url}`, () => Response.json(stopped(0)), async ({ calls, click, value, waitFor, all }) => {
+			await waitFor(() => all(recovery).length);
+			await click(`${recovery} button`, "Order by nearest first");
+			expect([value(field), calls.length]).toEqual(["distance", 1]);
+		});
+	}
+});
+
+test("a repeat keeps the coverage of the earlier results while it runs and when it fails", async () => {
+	for (const [error, title] of [["galaxy_query_busy", "Search is busy."], ["galaxy_query_timeout", "The search timed out."]]) {
+		let answer = () => Promise.resolve(Response.json(stopped(482, [marketRow("Rich")])));
+		await page("/search?commodity=Gold&radius_ly=10000", () => answer(), async ({ all, submit, text, waitFor }) => {
+			await waitFor(() => all("tbody tr").length === 1);
+			let fail = () => {};
+			const held = new Promise<void>(done => { fail = done; });
+			answer = () => held.then(() => Response.json({ error }, { status: 503 }));
+			await submit();
+			const kept = "These are the results from just now.";
+			await waitFor(() => text(status).startsWith(`Searching…${kept}Searched only 482 of 10,000 ly.`));
+			fail();
+			await waitFor(() => text(status).startsWith(title));
+			expect(text(status)).toContain(kept);
+			expect(text(status)).toContain("Searched only 482 of 10,000 ly.");
+			expect(all("tbody tr")).toHaveLength(1);
+		});
+	}
+});
+
+test("a failed repeat of a search without coverage offers one way to try again", async () => {
+	let fail = false;
+	await page("/search?commodity=Gold", () => fail ? new Response(null, { status: 502 }) : Response.json(stopped(0)), async ({ all, click, text, waitFor }) => {
+		await waitFor(() => all(recovery).length);
+		fail = true;
+		await click(`${recovery} button`, "Try the same search again");
+		await waitFor(() => text(status).startsWith("Search is unavailable."));
+		expect(text(status)).toContain("Coverage was not established.");
+		expect(all("button").filter(({ textContent }) => /^Try .*again$/.test(textContent!)).map(({ textContent }) => textContent)).toEqual(["Try again"]);
 	});
 });
 
@@ -659,7 +785,7 @@ test("gaps in the catalog keep known bodies apart from missing ones and never cl
 		const card = (at: number) => all(".search-card")[at].textContent!;
 		await waitFor(() => all(".search-card").length === 5);
 		expect(calls[0].body).toEqual({ limit: 20, filter: { catalog: ["missing_bodies", "no_total", "undated"] } });
-		expect(text(status)).toContain("Only results within 41.3 ly are complete.");
+		expect(text(status)).toContain("Searched only 41.2 of 100 ly.");
 		for (const words of ["A honk supplies the body total", "FSS scans identify the bodies", "Mapping is a separate opportunity", "your own scans are on the Commander page"]) expect(text(status)).toContain(words);
 		expect(text("main")).not.toMatch(/unvisited|never visited|undiscovered/i);
 		expect(facts(page)).toMatchObject({
@@ -687,8 +813,8 @@ test("gaps in the catalog keep known bodies apart from missing ones and never cl
 		// Time that ran out is not an answer about the systems that were not reached.
 		await click(".search-options label", "reported as zero");
 		await submit();
-		await waitFor(() => calls.length === 3 && text(status).startsWith("No matches."));
-		expect(text(status)).toContain("Only results within 12 ly are complete.");
+		await waitFor(() => calls.length === 3 && text(status).startsWith("Searched only 12 of 100 ly."));
+		expect(text(status)).toContain("No matches within 12 ly.");
 	});
 });
 

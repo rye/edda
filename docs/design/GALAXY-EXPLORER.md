@@ -611,7 +611,7 @@ states when the scan started and completed, and the explorer shows it.
   to a chip. Its sentences are in **Help**. The scale, position, number of systems
   and date float over the map without a strip of their own. One button and `H`
   hide all of it, and the browser remembers that. Notices and the loading message
-  stay. The generation, tile and point counts are at the end of **Options**, for
+  are at the top left and stay. The generation, tile and point counts are at the end of **Options**, for
   the people who maintain the store.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
 - **Mouse.** Drag pans in 2D and orbits in 3D. Dragging right swings the

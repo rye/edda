@@ -13,7 +13,7 @@ import { auPerLy, leaveFactor, mixAt, usualEnd } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
 import { placeAt } from "./orbits";
 import { pick, type Target } from "./pick";
-import { createRenderer, gridCell, type Renderer } from "./renderer";
+import { createRenderer, gridCell, longestPreparation, type Renderer } from "./renderer";
 import { bodyFragments } from "./shaders";
 import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
@@ -189,7 +189,8 @@ export class Engine {
 	async prepare() {
 		const { renderer } = this;
 		if (!renderer) return;
-		const right = await renderer.compiled();
+		const until = performance.now() + longestPreparation;
+		const right = await renderer.compiled(until);
 		// It can be gone by now.
 		if (this.renderer !== renderer) return;
 		if (!right) {
@@ -205,11 +206,13 @@ export class Engine {
 		const camera = { ...this.camera, focus, distance: scene.tight(this.camera, viewport, { focus, limit }) };
 		// One program for bodies after the other, so that the page can show something between them.
 		for (const only of [-1, ...bodyFragments.keys()]) {
+			// On slow graphics the rest is prepared when it is first drawn.
+			if (performance.now() > until) return;
 			renderer.draw({
 				scene, camera, view: scene.view(camera, viewport, { x: 320, y: 200 }), viewport, ratio: 1, time: 0, only,
 				backdrop: 1, star: 1, grown: 1, detail: 1, grid: 1, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
 			});
-			await renderer.finish();
+			await renderer.finish(until);
 			if (this.renderer !== renderer) return;
 		}
 	}

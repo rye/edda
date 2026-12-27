@@ -720,9 +720,10 @@ function Explorer({ coverage, explorer, credentials }: {
 		};
 	}, [location.pathname, clearInput]);
 	useLayoutEffect(() => {
+		// Keep the orrery in control until the pinch finishes crossing, so it
+		// can reverse. The flat map can unmount before then and must hand off early.
+		if ((orrery.moving || orrery.covered) && [...returning.current.values()].some(({ source }) => source.matches(".orr-ink"))) return;
 		if (orrery.covered) return clearInput();
-		// Take both contacts as the return begins. The flat map and its
-		// buttons can unmount before the galaxy finishes coming into view.
 		const canvas = canvasRef.current;
 		// Reduced motion may remove the source in this same commit, releasing
 		// capture. Pointer up and cancel already remove ended contacts.
@@ -731,7 +732,14 @@ function Explorer({ coverage, explorer, credentials }: {
 			const contacts = new Map<number, ScreenPoint>();
 			touchOrigin.current = canvas.getBoundingClientRect();
 			for (const [id, contact] of returning.current) {
-				canvas.setPointerCapture(id);
+				try {
+					canvas.setPointerCapture(id);
+				} catch (error) {
+					// A removed button may have lost the release outside the explorer.
+					if (!(error instanceof Error) || error.name !== "NotFoundError") throw error;
+					for (const captured of contacts.keys()) canvas.releasePointerCapture(captured);
+					return returning.current.clear();
+				}
 				contacts.set(id, touchPixel(contact));
 			}
 			touch.resumePinch(contacts, performance.now());

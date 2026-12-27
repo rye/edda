@@ -651,3 +651,100 @@ test("a flat map pinch starting on a body and a station transfers both contacts 
 		await waitFor(() => Number(fixture.search().d) > 2);
 	});
 });
+
+test("a drag does not disable the flat map edge arrows", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, waitFor, window, dispatch } = fixture;
+		await waitFor(() => get(".orr-map-more"));
+		const flat = get(".orr-map")!, over = get<HTMLElement>(".orr-map-over")!;
+		await contact(fixture, flat, "pointerdown", 1, 480);
+		await contact(fixture, flat, "pointermove", 1, 390);
+		await contact(fixture, flat, "pointercancel", 1, 390);
+		const arrow = get(".orr-map-more")!, before = over.style.transform;
+		await contact(fixture, arrow, "pointerdown", 2, 20);
+		await contact(fixture, arrow, "pointerup", 2, 20);
+		await dispatch(arrow, new window.MouseEvent("click", { bubbles: true, detail: 1 }));
+		await waitFor(() => over.style.transform !== before);
+	});
+});
+
+test("an orrery pinch can reverse twice without lifting", async () => {
+	await withGraphics(0, () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, waitFor } = fixture;
+		await waitFor(() => get(".orr-strip"));
+		const ink = get(".orr-ink")!, galaxy = get(".explorer-map")!;
+		let owner = ink;
+		ink.hasPointerCapture = () => owner === ink;
+		galaxy.setPointerCapture = () => { owner = galaxy; };
+		const pair = async (radius: number, type = "pointermove") => {
+			await contact(fixture, owner, type, 1, 480 - radius);
+			await contact(fixture, owner, type, 2, 480 + radius);
+			await wait(fixture, 30);
+		};
+		await pair(160, "pointerdown");
+		await pair(90);
+		await waitFor(() => where(fixture).orrery === "between");
+		await pair(165);
+		await waitFor(() => where(fixture).orrery === "open");
+		await pair(20);
+		await waitFor(() => where(fixture).orrery === "galaxy");
+		expect(owner === galaxy).toBe(true);
+	}));
+});
+
+test("a contact lost outside the map after switching views cannot break Escape", async () => {
+	await withGraphics(0, () => explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, waitFor, key, window } = fixture;
+		await waitFor(() => get(".orr-spot[data-index]"));
+		const button = get(".orr-spot[data-index]")!;
+		await contact(fixture, button, "pointerdown", 1, 300);
+		await key("m", button);
+		await waitFor(() => !button.isConnected);
+		const ink = get(".orr-ink")!;
+		ink.hasPointerCapture = () => true;
+		await contact(fixture, ink, "pointerdown", 2, 500);
+		get(".explorer-map")!.setPointerCapture = () => { throw new window.DOMException("Pointer ended", "NotFoundError"); };
+		await key("Escape", ink);
+		await waitFor(() => where(fixture).orrery === "galaxy");
+	}));
+});
+
+test("a new flat map destination stops the previous flick", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, waitFor, window, dispatch } = fixture;
+		await waitFor(() => get(".orr-map-over"));
+		const flat = get(".orr-map")!, over = get<HTMLElement>(".orr-map-over")!;
+		const initial = over.style.transform;
+		await dispatch(flat, Object.assign(new window.MouseEvent("wheel", { bubbles: true, clientX: 480, clientY: 320 }), { deltaX: 0, deltaY: -700, deltaMode: 0 }));
+		await contact(fixture, flat, "pointerdown", 1, 480);
+		await wait(fixture, 20);
+		await contact(fixture, flat, "pointermove", 1, 440);
+		await contact(fixture, flat, "pointerup", 1, 440);
+		const released = over.style.transform;
+		await waitFor(() => over.style.transform !== released);
+		await dispatch(flat, new window.MouseEvent("dblclick", { bubbles: true }));
+		await waitFor(() => over.style.transform === initial);
+	});
+});
+
+test("resizing refits an untouched system but preserves a pan at the same zoom", async () => {
+	await explorer(inside, { explorer: tiles, boxes, directory: answers }, async ({ get }) => {
+		const canvas = get<HTMLCanvasElement>(".explorer-map")!;
+		const ignore = () => {};
+		const engine = new Engine(canvas, canvas, { select: ignore, hover: ignore, report: ignore, leave: ignore, drawn: ignore, lost: ignore, restored: ignore });
+		try {
+			engine.resize({ width: 844, height: 390 }, 1);
+			engine.setSystem(readSystem(record("1001")));
+			const before = engine["camera"].distance;
+			engine.setInsets({ left: 0, right: 0, top: 0, bottom: 100 });
+			expect(engine["camera"].distance).toBe(engine.end!);
+			expect(engine["camera"].distance).not.toBe(before);
+			const panned = { ...engine["camera"], offset: [2, 0, -1] as const };
+			engine["camera"] = panned;
+			engine.resize({ width: 844, height: 334 }, 1);
+			expect(engine["camera"]).toEqual(panned);
+		} finally {
+			engine.dispose();
+		}
+	});
+});

@@ -310,7 +310,8 @@ export class Engine {
 
 	/** Whether this is the first view of the system, and nobody has changed it. */
 	private get fitted() {
-		return !!this.scene && !this.flight && this.camera.focus === this.start.focus && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
+		return !!this.scene && !this.flight && this.camera.focus === this.start.focus
+			&& this.camera.offset.every(value => value === 0) && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
 	}
 
 	/** Moves what is in the middle out from under the panels. */

@@ -204,6 +204,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		at.current.frame = 0;
 	};
 	const glide = useCallback((to: MapView) => {
+		touch.stop();
 		halt();
 		if (stillMotion()) return show(to);
 		const from = at.current.view, start = performance.now();
@@ -351,7 +352,10 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		</div>
 		<div ref={box} className="orr-map" role="group" aria-label="Flat map" aria-describedby="orr-map-help" onKeyDown={onKeyDown}
 			onPointerDown={event => {
-				if (!pointers.current.size && !touch.input.active) press.current = undefined;
+				if (!pointers.current.size && !touch.input.active) {
+					press.current = undefined;
+					drag.current.moved = false;
+				}
 				if (event.button !== 0 || (event.target as HTMLElement).closest(".orr-map-more")) return;
 				const pixel = pixelOf(event);
 				if (!pointers.current.size && !touch.input.active) {

@@ -1,6 +1,6 @@
 //! Owned loopback sockets only. No application credentials or durable workers.
 use anyhow::{Result, ensure};
-use axum::{Router, routing::get};
+use axum::{Router, extract::ConnectInfo, routing::get};
 use edd_http::{BindOptions, Limits, Shutdown};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
@@ -322,4 +322,19 @@ async fn explicit_bounds_and_unix_rebind_preserve_listener_contract() -> Result<
 		ensure!(rebound.local_addr()? == address);
 	}
 	Ok(())
+}
+
+#[tokio::test]
+async fn a_request_knows_who_opened_its_connection() -> Result<()> {
+	let app = Router::new().route(
+		"/",
+		get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.to_string() }),
+	);
+	let mut server = Server::start(app, limits())?;
+	let socket = server
+		.request(b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n")
+		.await?;
+	let own = socket.local_addr()?;
+	ensure!(response(socket).await?.ends_with(&own.to_string()));
+	server.stop().await
 }

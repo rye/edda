@@ -3,7 +3,7 @@ use crate::{assets::json, stopped};
 use anyhow::Result;
 use axum::{
 	body::{Body, Bytes},
-	extract::Request,
+	extract::{ConnectInfo, Request},
 	http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
 	response::Response,
 };
@@ -12,6 +12,7 @@ use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use reqwest::{Client, Url};
 use std::{
+	net::SocketAddr,
 	pin::Pin,
 	sync::{Mutex, PoisonError},
 	task::{Context, Poll},
@@ -20,6 +21,9 @@ use std::{
 use tokio::{sync::watch, time::timeout};
 
 const CONNECT: Duration = Duration::from_secs(5);
+const FORWARDED: HeaderName = HeaderName::from_static("x-forwarded-for");
+/// Below it, the API limits how much each caller may ask for.
+const PUBLIC: &str = "/v1/public/";
 /// Fields about one connection, or about the proxy chain, which end here.
 const DROPPED: [&str; 16] = [
 	"connection",
@@ -77,6 +81,11 @@ impl Proxy {
 	) -> Response {
 		let upgrade = is_websocket(request.headers());
 		let mut headers = upstream_headers(request.headers(), &url, identity);
+		if url.path().starts_with(PUBLIC)
+			&& let Some(callers) = callers(&request)
+		{
+			headers.insert(FORWARDED, callers);
+		}
 		if !upgrade {
 			let (parts, body) = request.into_parts();
 			let mut outgoing = self.client.request(parts.method, url).headers(headers);
@@ -212,6 +221,19 @@ fn upstream_headers(source: &HeaderMap, url: &Url, identity: Option<Identity>) -
 	headers
 }
 
+/// Adds who asked this server to the list that came along. The first ones can be made
+/// up, which the API knows: it believes only what proxies that it trusts have added.
+fn callers(request: &Request) -> Option<HeaderValue> {
+	let ConnectInfo(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>()?;
+	let mut callers = Vec::new();
+	for earlier in request.headers().get_all(FORWARDED) {
+		callers.extend_from_slice(earlier.as_bytes());
+		callers.extend_from_slice(b", ");
+	}
+	callers.extend_from_slice(peer.ip().to_canonical().to_string().as_bytes());
+	HeaderValue::from_bytes(&callers).ok()
+}
+
 /// A request body that can be shared between threads, as reqwest requires.
 struct Upload(Mutex<Body>);
 
@@ -270,5 +292,25 @@ mod tests {
 		assert!(!dashboard.contains_key("authorization"));
 		assert_eq!(dashboard["origin"], "https://api.example.test");
 		assert_eq!(dashboard["sec-fetch-site"], "cross-site");
+	}
+
+	#[test]
+	fn whoever_asks_is_the_last_of_the_callers() {
+		let ask = |forwarded: &[&'static str]| {
+			let mut request = Request::new(Body::empty());
+			let peer = SocketAddr::from(([192, 0, 2, 1], 4711));
+			request.extensions_mut().insert(ConnectInfo(peer));
+			for line in forwarded {
+				let line = HeaderValue::from_static(line);
+				request.headers_mut().append(FORWARDED, line);
+			}
+			callers(&request).unwrap()
+		};
+		assert_eq!(ask(&[]), "192.0.2.1");
+		assert_eq!(
+			ask(&["127.0.0.1", "203.0.113.9, ::1"]),
+			"127.0.0.1, 203.0.113.9, ::1, 192.0.2.1"
+		);
+		assert!(callers(&Request::new(Body::empty())).is_none());
 	}
 }

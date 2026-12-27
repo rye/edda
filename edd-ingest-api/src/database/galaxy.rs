@@ -126,6 +126,11 @@ impl GalaxyReader {
 		(self.pool.size() as usize).saturating_sub(self.pool.num_idle())
 	}
 
+	/// Whether the next one who needs a connection has to wait for it.
+	pub(crate) fn is_exhausted(&self) -> bool {
+		self.in_use() >= self.pool.options().get_max_connections() as usize
+	}
+
 	fn single_use(pool: PgPool) -> Self {
 		Self {
 			sessions: Sessions::SingleUse,

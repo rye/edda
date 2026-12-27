@@ -73,6 +73,14 @@ collector_id = "example-collector"
 # approvals = "path/to/approvals.json"
 # criteria = "path/to/criteria.json"
 # evidence = "path/to/book.json"
+# Proxies in front of the API, the dashboard server included. Without them everyone
+# behind one is the same caller and shares its limit.
+# trusted_proxies = ["127.0.0.1"]
+# [edd-ingest-api.public_search.limits]
+# caller_requests_per_minute = 30
+# all_requests_per_minute = 300
+# caller_search_ms_per_minute = 3000
+# all_search_ms_per_minute = 12000
 
 # Optional embedded capture. Initialize the spool before enabling the table.
 # The same keys work under [edd-galaxy-sync.eddn] for standalone listen.

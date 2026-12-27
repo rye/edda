@@ -17,6 +17,7 @@ has their limits and how to switch them on.
 | `galaxy_changes` | `changes` | What changed near me since my last visit? |
 | `galaxy_boxel_gaps` | `boxel-gaps` | Which systems are probably missing in the records? ([guide](BOXEL-GAPS.md)) |
 | – | `boxel-estimates` | How many systems are probably missing in each cube? ([guide](BOXEL-ESTIMATES.md)) |
+| `galaxy_route` | `route` | How does my ship get there in few jumps? ([guide](ROUTES.md)) |
 | `galaxy_read_systems` | `read-systems` | What is in these systems? |
 | `galaxy_read_station` | `read-station` | What does this station have? |
 | `galaxy_history` | `history` | How did population, influence or prices change? |

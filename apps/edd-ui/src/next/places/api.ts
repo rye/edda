@@ -21,7 +21,7 @@ export interface Signal { name: string; count?: Amount; ring?: Amount }
 /** A star, planet or moon. Barycenters are in the list too, because other bodies orbit them. */
 export interface Body {
 	body_id: number; parent_id?: Amount; name?: Text; kind?: Text; class?: Text; luminosity?: Text; landable?: boolean | null; arrival_ls?: Amount;
-	gravity_g?: Amount; temperature_k?: Amount; radius_km?: Amount; atmosphere?: Text; pressure_atm?: Amount; gas_helium_pct?: Amount; rotation_days?: Amount; volcanism?: Text; terraforming?: Text; reserve?: Text; value_cr?: Amount;
+	gravity_g?: Amount; temperature_k?: Amount; radius_km?: Amount; atmosphere?: Text; pressure_atm?: Amount; gas_helium_pct?: Amount; rotation_days?: Amount; tidally_locked?: boolean | null; volcanism?: Text; terraforming?: Text; reserve?: Text; value_cr?: Amount;
 	materials_percent?: Record<string, number> | null; rings?: Ring[] | null; signals?: Signal[] | null;
 	claims?: { discovered?: boolean | null; mapped?: boolean | null; footfall?: boolean | null; observed_at?: Text } | null; scanned_at?: Text;
 }
@@ -78,7 +78,7 @@ export function explain(error: unknown): string {
 }
 
 /** Reads once and keeps what it has when a later read fails. */
-function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { /** How many parts of `key` have to stay the same to show the previous answer until the next one arrives. */ keep?: number; every?: number }) {
+export function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { /** How many parts of `key` have to stay the same to show the previous answer until the next one arrives. */ keep?: number; every?: number }) {
 	const credentials = useContext(sessionContext);
 	const queryKey = ["place", credentials.revision, ...key];
 	const same = JSON.stringify(queryKey.slice(0, 2 + (options?.keep ?? 0)));
@@ -117,6 +117,9 @@ const minute = 60_000;
 export const useDepot = (id?: string) => usePlaceQuery(["depot", id], id === undefined ? undefined : (signal, credentials) => readConstruction<Depot>(`market_id=${id}`, signal, credentials), { every: minute });
 export const useDepotHistory = (id?: string) => usePlaceQuery(["depot-history", id], id === undefined ? undefined : (signal, credentials) =>
 	readConstruction<DepotHistory>(`market_id=${id}&view=history&changes_only=true&limit=100`, signal, credentials, urgency.more), { every: minute });
+/** Several depots at once, by station ID. */
+export const useDepots = (ids: readonly string[]) => usePlaceQuery(["depots-of", ids.join()], !ids.length ? undefined : async (signal, credentials) =>
+	new Map(await Promise.all(ids.map(async id => [id, await readConstruction<Depot>(`market_id=${id}`, signal, credentials)] as const))), { every: minute, keep: 1 });
 /** Every construction site that the commander has docked at, for a part of the page that shows them. */
 export const useSites = (shown: boolean) => usePlaceQuery(["depots"], !shown ? undefined : async (signal, credentials) => (await readConstruction<{ sites: Site[] }>("view=sites", signal, credentials))?.sites ?? [], { every: minute });
 
@@ -126,4 +129,4 @@ export function useCommanderPlace(): CommanderLocation | undefined {
 		readJson<CommanderContext>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"]))), { every: minute });
 	return useMemo(() => commanderLocation(data), [data]);
 }
-export const distance = ({ x, y, z }: CommanderLocation["position"], place: Place["position_ly"]) => Math.hypot(x - place[0], y - place[1], z - place[2]);
+export const distance = ({ x, y, z }: CommanderLocation["position"], place: Readonly<Place["position_ly"]>) => Math.hypot(x - place[0], y - place[1], z - place[2]);

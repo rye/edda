@@ -12,8 +12,7 @@ use tower::ServiceExt;
 pub(crate) struct Fixture(pub(crate) PathBuf);
 impl Fixture {
 	pub(crate) fn new() -> Self {
-		let root =
-			std::env::temp_dir().join(format!("edd-inspector-test-{}", uuid::Uuid::new_v4()));
+		let root = std::env::temp_dir().join(format!("edd-inspector-test-{}", Uuid::new_v4()));
 		fs::create_dir_all(root.join("queue")).unwrap();
 		Self(root)
 	}

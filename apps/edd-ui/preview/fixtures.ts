@@ -5,11 +5,14 @@ import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtur
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, withUnscanned, type Pyramid } from "../test/explorer-fixtures";
 import { comparisonFixture, feedFixtures } from "../test/next-fixtures";
 import { largeSystem, missingElements } from "../test/orrery-fixtures";
-import { expeditionsPath, type ExpeditionsFeed } from "../src/next/explorer/expedition/progress";
+import { expeditionsPath, type ExpeditionsFeed, type TrailFeed } from "../src/next/explorer/expedition/progress";
 import { systemsAnswer } from "../test/expedition-fixtures";
-import { activeExpedition, finishedExpedition, noExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
+import { activeExpedition, changedExpedition, changedTrail, finishedExpedition, noExpeditions, pastExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
+import type { Bookmark } from "../src/next/bookmarks/api";
+import { bookmarkServer, bookmarksNear, manyBookmarks, someBookmarks } from "./bookmarks";
+import { colony, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -153,7 +156,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
-	const body = request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
+	const body = request.method === "POST" || request.method === "PATCH" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
 	if (pathname === expeditionsPath) return reply(noExpeditions);
 	if (pathname.startsWith("/v1/galaxy/system/") && state === "down") return reply({ error: "unavailable" }, 503);
 	const known = orbits.get(pathname.slice("/v1/galaxy/system/".length));
@@ -167,7 +170,12 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.endsWith("/galaxy/systems") && Array.isArray(center) && (filter?.catalog || filter?.survey === "overview" || filter?.star_classes?.includes("B_supergiant"))) {
 		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
 	}
-	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(readUnscanned) });
+	if (pathname.startsWith("/v1/dashboard/bookmarks")) {
+		const kept = persona === "open" ? { status: 200, body: { kept: "browser", most: 1000 } }
+			: bookmarkServer(state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks, 1000, "p1")(pathname, request.method, body)!;
+		return reply(kept.body, kept.status);
+	}
+	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map((system, i) => system === colony.address ? colonyRecord : system === emptyColony.address ? emptyColonyRecord : readUnscanned(system, i)) });
 	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -254,17 +262,41 @@ const planTrip = (range = "", then = "") => `(async () => {
 	if (${JSON.stringify(then)} === "stops") await new Promise(done => setTimeout(done, 1500)), document.querySelector("ol[aria-label='Stops in order'] > li:nth-child(3)").scrollIntoView();
 })()`;
 
-/** The server keeps this trip, whose times are moved near today. */
-const following = (feed: ExpeditionsFeed) => {
-	const later = Date.now() - 3_600_000 - Date.parse("2026-01-01T00:30:50Z");
-	const moved = JSON.stringify(feed).replaceAll(/"20\d\d-\d\d-\d\dT[\d:]+Z"/g, time => JSON.stringify(new Date(Date.parse(JSON.parse(time)) + later).toISOString()));
-	return `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).startsWith(${JSON.stringify(expeditionsPath)}) ? Promise.resolve(Response.json(${moved})) : fetch(input, init); }`;
+/** The server keeps this trip, and where it went. The times are moved near today. */
+const following = (feed: ExpeditionsFeed, trail?: TrailFeed) => {
+	const later = Date.now() - 1_800_000 - Date.parse("2026-01-01T01:30:00Z");
+	const moved = (body: unknown) => JSON.stringify(body).replaceAll(/"20\d\d-\d\d-\d\dT[\d:]+Z"/g, time => JSON.stringify(new Date(Date.parse(JSON.parse(time)) + later).toISOString()));
+	return `{ const { fetch } = window; window.fetch = (input, init) => { const path = String(input?.url ?? input); return path.startsWith(${JSON.stringify(`${expeditionsPath}/trail`)}) ? Promise.resolve(${trail ? `Response.json(${moved(trail)})` : 'new Response(null, { status: 503 })'})
+		: path.startsWith(${JSON.stringify(expeditionsPath)}) ? Promise.resolve(Response.json(${moved(feed)})) : fetch(input, init); }; }`;
 };
+/** The same trip somewhere else. */
+const movedBy = (by: readonly number[], feeds: [ExpeditionsFeed, TrailFeed]): typeof feeds => JSON.parse(JSON.stringify(feeds, (key, value) =>
+	key === "position_ly" && value ? value.map((axis: number, index: number) => axis + by[index]) : value));
+/** Lists the stars without a scan in the middle, and folds the list again on a phone and moves them out from under the panels. */
+const openUnscanned = `(async () => {
+	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
+	const fold = await wait(() => document.querySelector(".explorer-nearest h2 button"));
+	if (fold.ariaExpanded === "false") fold.click();
+	if (!await wait(() => document.querySelector(".explorer-unscanned li"))) return ["lists stars without a scan"];
+	const field = document.querySelector(".explorer-nearest select"), rows = () => document.querySelector(".explorer-unscanned li")?.textContent, before = rows();
+	if (field.value !== "view") {
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, "view");
+		field.dispatchEvent(new Event("change", { bubbles: true }));
+		await wait(() => rows() && rows() !== before);
+	}
+	if (innerWidth >= 832) return;
+	fold.click();
+	for (let i = 0; i < 3; i++) document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+})()`;
+/** These bookmarks, wherever the page is. */
+const keeping = (bookmarks: readonly Bookmark[]) => `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).startsWith("/v1/dashboard/bookmarks")
+	? Promise.resolve(Response.json(${JSON.stringify({ kept: "account", account: "p1", most: 1000, bookmarks })})) : fetch(input, init); }`;
 /** Opens the panel of the trip, and what this finds in it. */
 const openTrip = (then = "") => `(async () => {
 	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
 	const panel = await wait(() => [...document.querySelectorAll(".explorer-panels section")].find(section => section.querySelector("h2")?.textContent === "Expedition"));
-	(await wait(() => panel.querySelector("[aria-expanded]"))).click();
+	const fold = await wait(() => panel.querySelector(".system-panel-header [aria-expanded]"));
+	if (fold.ariaExpanded === "false") fold.click();
 	await wait(() => panel.querySelector("ol")?.checkVisibility());
 	const button = text => [...panel.querySelectorAll("button")].find(button => button.textContent.startsWith(text));
 	${then}
@@ -328,16 +360,24 @@ export const pages: Page[] = [
 	{ name: "galaxy-expedition-none", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", before: estimates, act: planTrip("2") },
 	{ name: "galaxy-expedition-unread", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", before: estimates, state: "old", act: planTrip("20") },
 	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-trip-${mode}`, path: `/explorer?m=${mode}&t=45,0,20&d=200&yaw=20&pitch=50`, low: true, before: following(activeExpedition), act: openTrip(), quiet: 1000 })),
-	{ name: "galaxy-trip-folded", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), quiet: 1000 },
-	{ name: "galaxy-trip-stops", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), act: openTrip('panel.querySelectorAll("ol details").forEach(details => { details.open = true; }); panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
-	{ name: "galaxy-trip-reasons", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), act: openTrip('panel.querySelector("table").scrollIntoView();'), quiet: 1000 },
-	{ name: "galaxy-trip-map", path: "/explorer?m=3d&t=45,0,20&d=200&yaw=20&pitch=50", before: following(activeExpedition), act: openTrip('button("Show the trip").click();'), quiet: 1500 },
+	{ name: "galaxy-trip-folded", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(changedExpedition, changedTrail), quiet: 1000 },
+	{ name: "galaxy-trip-stops", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), act: openTrip('panel.querySelectorAll("ol details").forEach(details => { details.open = true; }); panel.querySelector("ol[aria-label^=Stops]").scrollIntoView();'), quiet: 1000 },
+	{ name: "galaxy-trip-reasons", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), act: openTrip('const table = panel.querySelector("table"); table.closest("details").open = true; table.scrollIntoView();'), quiet: 1000 },
+	{ name: "galaxy-trip-map", path: "/explorer?m=3d&t=45,0,20&d=200&yaw=20&pitch=50", before: following(changedExpedition, changedTrail), act: openTrip('button("Show the trip").click();'), quiet: 1500 },
+	...([["", ""], ["-aim", 'button("Change aim").click();'], ["-add", 'button("Add a stop").click();'],
+		["-trail", 'const back = await wait(() => button("Back the way")); back.click(); back.scrollIntoView();']] as const).map(([more, then]): Page =>
+		({ name: `galaxy-trip-changed${more}`, path: "/explorer?m=2d&t=30,0,30&d=110&trip=open", before: following(changedExpedition, changedTrail), act: openTrip(then), quiet: 1000 })),
+	{ name: "galaxy-trip-start", path: "/explorer?m=2d&t=45,0,20&d=200&trip=open", before: following(pastExpeditions), quiet: 1000 },
+	{ name: "commander-trip", path: "/commander?tab=travel", before: following(changedExpedition), quiet: 1000 },
 	{ name: "galaxy-trip-unchecked", path: "/explorer?m=2d&t=45,0,20&d=200", as: "user", before: following(uncheckedExpedition), act: openTrip(), quiet: 1000 },
 	{ name: "galaxy-trip-finished", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(finishedExpedition), act: openTrip('button("Delete").click();'), quiet: 1000 },
 	...[["whole", "m=2d"], ["whole-3d", "m=3d&d=70000&t=0,0,20000&yaw=20&pitch=45"], ["pockets", "m=2d&t=3000,0,9000&d=9000"], ["pockets-3d", "m=3d&t=3000,0,9000&d=9000&yaw=20&pitch=35"],
 		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3480,80,8720&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
 		.map(([part, view]): Page => ({ name: `galaxy-unscanned-${part}`, path: `/explorer?${view}&layer=potential`, quiet: 1500 })),
 	{ name: "galaxy-unscanned-list", path: "/explorer?m=2d&t=480,0,1960&d=500&layer=potential", at: [[390, 844]], press: ".explorer-nearest h2 button", quiet: 1000 },
+	// All marks at once, where the stars are not so close that their numbers would only cover the map.
+	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-marks-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=${mode === "2d" ? 60 : 80}&yaw=20&pitch=50&layer=potential`,
+		before: following(...movedBy([3450, 80, 8690], [changedExpedition, changedTrail])) + keeping(bookmarksNear([[3464, 80, 8734], [3498, 84, 8702], [3476, 80, 8722], [3508, 77, 8742]])), act: openUnscanned, quiet: 1500 })),
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
@@ -379,9 +419,23 @@ export const pages: Page[] = [
 	{ name: "orrery-body-wide", path: inside(showcase.address, "orrery&body=5"), at: [[1281, 800]] },
 	...searchPages,
 	...placePages,
+	{ name: "bookmarks", path: "/bookmarks" },
+	{ name: "bookmarks-empty", path: "/bookmarks", state: "empty" },
+	{ name: "bookmarks-browser", path: "/bookmarks", as: "open" },
+	{ name: "bookmarks-edit", path: "/bookmarks?edit=body-7207301546801-7" },
+	{ name: "bookmarks-select", path: "/bookmarks?tag=farm", act: 'document.querySelectorAll("article input[type=checkbox]").forEach(box => box.click())' },
+	{ name: "bookmarks-removed", path: "/bookmarks", act: 'document.querySelector("article [aria-pressed=true]").click()' },
+	{ name: "bookmarks-body", path: `/system/${showcase.address}?tab=bodies`, act: `(() => {
+		document.querySelector("details [aria-pressed]").click();
+		return document.querySelector("details[open]") ? ["opens the row of a body with its bookmark button"] : [];
+	})()` },
+	{ name: "bookmarks-map", path: "/explorer?m=3d&t=440,-38,1890&d=260&yaw=20&pitch=50" },
+	{ name: "bookmarks-map-many", path: "/explorer?m=2d&t=412,-38,1908&d=1400", state: "long" },
+	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },
 	{ name: "commander-ship", path: "/commander?tab=ships&ship=21" },
+	...([["small", 18], ["large", 12], ["other-slots", 4], ["unknown-type", 9]] as const).map(([name, id]): Page => ({ name: `commander-ship-${name}`, path: `/commander?tab=ships&ship=${id}` })),
 	{ name: "commander-stored-modules", path: "/commander?tab=ships&view=modules" },
 	{ name: "commander-materials", path: "/commander?tab=inventory" },
 	{ name: "commander-materials-list", path: "/commander?tab=inventory&look=list" },
@@ -404,6 +458,7 @@ export const pages: Page[] = [
 		tab && (state === "down" || state === "old") ? [] : [{ name: `commander-${state}${tab && `-${tab}`}`, path: `/commander${tab && `?tab=${tab}`}`, state }])),
 	...["", "ships", "ships&ship=21", "ships&view=modules", "inventory&view=cargo", "inventory&view=locker", "ranks", "ranks&view=reputation", "ranks&view=engineers", "missions", "missions&view=goals", "missions&view=history", "exploration", "travel"]
 		.map((tab): Page => ({ name: `commander-long${tab && `-${tab.replace(/&(?:view|ship)=/, "-")}`}`, path: `/commander${tab && `?tab=${tab}`}`, state: "long" })),
+	...colonyPages,
 	{ name: "commander-user", path: "/commander", as: "user", commanders: 2 },
 	{ name: "account", path: "/account" },
 	{ name: "account-user", path: "/account", as: "user" },

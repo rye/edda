@@ -8,6 +8,7 @@ The dashboard has these pages. `/` opens the first.
 | `/search` | [Searches](#search) for markets, stations and systems |
 | `/system/{address}` | [One system](#systems-and-stations): its factions and their influence, bodies and stations |
 | `/station/{id}` | [One station](#systems-and-stations): services, market, outfitting and shipyard, or the progress of a construction site |
+| `/bookmarks` | The places that a player [keeps](../../docs/BOOKMARKS.md), to find, sort and change |
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
 | `/backend` | Maintenance: coverage, imports and operational reports |
 | `/account` | The signed-in person's [account](../../docs/ACCOUNTS.md), if the server has accounts |
@@ -77,6 +78,12 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Missions | `?tab=missions` | Active missions, community goals and past missions |
 | Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit, the body at hand and pockets of [stars without a scan](../../docs/EXPLORATION-POTENTIAL.md#near-the-commander) nearby |
 | Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
+| Colonies | `?tab=colonies` | Plans for systems to colonize with their build order, bodies, economies and shopping list, and the construction sites from the journal. `&system=` with an address starts or opens a plan. See [the colony planner](../../docs/COLONY-PLANNER.md) |
+
+The game's list of a ship's modules has no empty slots. `ship-layouts.ts` has the slots of each type of ship, and `ship-slots.ts`
+puts the modules into them. [Owned ships](../../docs/OWNED-SHIPS.md#slots-of-each-ship) has the sources and what happens when the
+journal disagrees. Both load with the page of a ship. Add a new ship there when its slots are confirmed. Until then, its symbol
+goes on the list in `test/ship-slots.test.ts`, and its page shows only what is fitted.
 
 A section reads only what it shows, once a minute and after the game writes something
 that can change it. `changes.ts` has the reads that each event can change, and a test
@@ -130,8 +137,8 @@ hashes open their React routes.
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
 | `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report, or fill a series' `assumed`, a time without any. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
 | `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
-| `ShipArt` | A drawing of a ship. Related types share a hull, and an unknown type gets a plain one |
-| `Slot`, `Slots` | Modules on a ship, and empty places |
+| `ShipArt` | A wireframe of a ship in its own proportions. An unknown type gets a plain hull. See [Ship drawings](#ship-drawings) |
+| `Slot`, `Slots` | Modules on a ship, and empty places with what fits there |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
 | `Ago`, `CopyButton`, `SystemName` | "5 days ago" with the exact time on hover, and names that people paste into the game |
@@ -148,6 +155,28 @@ security policy allows, so set no `style` attribute in HTML text. React's `style
 
 General icons are from [Lucide](src/next/ui/icons/LICENSE-LUCIDE), and Eddington's own drawings are
 in `src/next/ui/icons/game.tsx`.
+
+#### Ship drawings
+
+`ShipArt` draws every ship from a handful of flat faces, always from the same angle. The shapes are in
+`src/next/ui/ship-shapes.ts`, and `ship-model.ts` turns one into lines: it leaves out what the hull hides, adds a line
+where two parts meet, and draws big ships smaller than they really are next to small ones. Only the pages that show ships load them.
+
+A shape has the ship's size in meters, its parts and its engines. Places are percentages of that size, from the nose,
+the middle and the keel, and every part is mirrored:
+
+| Part | Is |
+| --- | --- |
+| `body` | A hull on the axis, as cuts from the nose to the tail. `glass` is the same for a canopy that stands out |
+| `pods` | A hull on each side, such as an engine |
+| `plates` | A flat part on each side, such as a wing or a fin |
+| `lines`, `pane` | Markings and a flush canopy. They are only seen from above, and lie on the hull |
+
+To add a ship, give it an entry under the symbol that the journal writes. The cuts of one part have the same number of
+corners in the same order. The parts together go from 0 to 100 along the length and the height, and to 100 at the
+wing tips, so that the proportions are right. Look at pictures of the ship without added parts, keep what makes it
+recognizable, and leave out the rest. Shapes are drawn by hand: don't trace pictures, or copy game files, models or other
+people's drawings. `bun run preview components` shows all ships together, and until a ship has a shape it gets a plain hull.
 
 ### Preview
 
@@ -451,6 +480,14 @@ the explorer or the speaker button on other pages to stop it. After you
 mute from the dashboard header, the same button lets you resume the last
 mix until you leave that page. Hiding the tab suspends playback.
 Reloading starts with sound off.
+
+Choosing a system plays a short, soft chime, and so does landing there after a
+flight. Each system has its own: its address picks one to three notes and their
+order, spacing, brightness and place. If the class of the main star is known by
+then, cool stars sound warmer, and white dwarfs and neutron stars glassier.
+Choosing the same system again keeps the notes and varies only the touch. The
+notes are D, E, A and B, which fit every chord of the drone. They are in
+`src/next/explorer/audio/chime.ts`.
 
 Tidal adds a slow pulse and sustained harmony inside a system. As a body
 fills the view, its chord blends in. On the flat map, selecting a body
@@ -1093,6 +1130,7 @@ interpret sentences. It is in `src/next/find`, and all but the box loads when it
 
 | Category | Names from | A match opens |
 | --- | --- | --- |
+| [Bookmarks](../../docs/BOOKMARKS.md), by title, name and tag | The player's own list | The system on the map, or the page of the place |
 | Systems | `GET /v1/galaxy/systems` | The system, on the map or as a page |
 | Stations, with settlements and carriers by call sign | `POST /v1/dashboard/search/galaxy/names` | The station |
 | Bodies | The same route | The bodies of its system |
@@ -1252,9 +1290,12 @@ only know the stars without a dated visit, and the panel says so.
 **Plan expedition** orders the known survey targets of the area into a trip, for a start,
 a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
 a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
-**Start this expedition** hands the plan to the API, and the **Expedition** panel then follows it: the state of each stop,
-what the commander observed, and apart from that what is confirmed as added to the public records. An active one shows
-folded on every map, and **Fly to → Expedition** opens it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
+**Start this expedition** hands the plan to the API.
+
+The **Expedition** panel follows a trip, with or without a plan: the next stop, the aim and how to change it, what each leg
+brought, the trail, and apart from that what is confirmed as added to the public records. The map has the trail as a solid
+line and the plan as a broken one. An active trip shows folded on every map. The flag in the toolbar, **Fly to → Expedition**,
+the card on **Commander → Travel** and `?trip=open` open it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

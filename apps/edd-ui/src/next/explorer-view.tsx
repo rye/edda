@@ -8,6 +8,8 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import { sessionContext } from "./access";
+import { bookmarkMarks, drawBookmarks, nameBookmarks } from "./bookmarks/map";
+import { useBookmarks } from "./bookmarks/state";
 import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
@@ -59,7 +61,7 @@ import { MapTouch, tapSlack } from "./explorer/touch";
 import { keyZoom } from "./orrery/settings";
 import type { Engine } from "./orrery/engine";
 import { useOrrery, type Change } from "./orrery/use-orrery";
-import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
+import { decodeViewState, encodeViewSearch, maxCoordinate, validAddress, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
 export const commanderContextPath = "/v1/dashboard/commander/context";
 /** Viewport used until the stage has been measured (and in tests without layout). */
@@ -233,6 +235,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [layer, setLayer] = useState<Layer>(initial.layer);
 	const [age, setAge] = useState(initial.age);
 	const cues = useRef<MapCues | null>(null);
+	/** The class of a system's main star, if a search or its record has said so by now. */
+	const starClassOf = useRef<(address: string) => string | undefined>(() => undefined);
+	/** What the chime of a system depends on. */
+	const chosen = useCallback((address?: string) => address ? { address, starClass: starClassOf.current(address) } : undefined, []);
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
@@ -308,14 +314,14 @@ function Explorer({ coverage, explorer, credentials }: {
 			commit();
 		} else if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
 	}, [cancelFlight, cancelReplay, commit]);
-	const fly = useCallback((to: Camera, around?: string, ms = flyDurationMs) => {
+	const fly = useCallback((to: Camera, around?: string, ms = flyDurationMs, system = around) => {
 		cancelReplay();
 		cancelFlight();
 		const from = cameraRef.current;
 		const target = clampTarget(to);
 		if (reducedMotion()) {
 			moveCamera(target, true);
-			if (from.mode === target.mode) cues.current?.select();
+			if (from.mode === target.mode) cues.current?.select(chosen(system));
 			return;
 		}
 		if (from.mode !== target.mode) projectionGoal.current = target;
@@ -333,13 +339,13 @@ function Explorer({ coverage, explorer, credentials }: {
 			} else cameraRef.current = flyTo(from, target, elapsed / duration);
 			if (!arrived && elapsed >= duration) {
 				arrived = true;
-				cues.current?.arrive();
+				cues.current?.arrive(chosen(system));
 			}
 			setCameraState(cameraRef.current);
 			flight.current = around || elapsed < duration ? window.requestAnimationFrame(tick) : 0;
 		};
 		flight.current = window.requestAnimationFrame(tick);
-	}, [cancelFlight, cancelReplay, moveCamera]);
+	}, [cancelFlight, cancelReplay, moveCamera, chosen]);
 	useEffect(() => () => {
 		cancelFlight();
 		window.cancelAnimationFrame(commitFrame.current);
@@ -432,6 +438,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		}, signal, credentials)),
 		staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
 	});
+	starClassOf.current = wanted => (record.data?.address === wanted ? record.data.star_class : undefined)
+		?? (validAddress(wanted) ? nearby.data?.get(BigInt(wanted))?.starClass : undefined);
 	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
@@ -484,7 +492,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		const from = projectionGoal.current ?? cameraRef.current;
 		const around = autoOrbit && from.mode === "3d";
 		if (!travel && !around) {
-			cues.current?.select();
+			cues.current?.select(chosen(next));
 			return;
 		}
 		const state = sync.current;
@@ -493,8 +501,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		window.clearTimeout(state.settle);
 		state.settle = window.setTimeout(() => { state.open = false; }, (around ? orbitApproachMs : flyDurationMs) + 600);
 		const distance = around ? Math.min(systemDistance, from.distance * 0.6) : systemDistance;
-		fly(cameraAt(from, point, distance), around ? next : undefined);
-	}, [fly, orbitEnabled]);
+		fly(cameraAt(from, point, distance), around ? next : undefined, undefined, next);
+	}, [fly, orbitEnabled, chosen]);
 	const toggleOrbit = () => {
 		setOrbitEnabled(!orbitEnabled);
 		if (orbitEnabled && orbitAddress.current) cancelFlight();
@@ -592,7 +600,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		tuner: maintains && tuningOpen ? <SystemTuning settings={settings} /> : undefined,
 		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
 		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
-		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),
+		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms, address), [fly, address]),
 		starAt: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 24) ?? undefined : undefined, [source, frame, viewport]),
 		linked: useCallback((from: Camera) => {
 			const { age, layer } = viewRef.current, search = locationRef.current.search as Record<string, unknown>;
@@ -623,7 +631,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [planned, setPlanned] = useState<Route>();
 	/** The trip that the commander follows. Nobody asks for it on a first visit, so an active one shows by itself. */
 	const trips = useExpeditions(credentials);
-	const [tripAsked, setTripAsked] = useState<boolean>();
+	const [tripAsked, setTripAsked] = useState((location.search as Record<string, unknown>).trip === "open" ? true : undefined as boolean | undefined);
 	const tripShown = !expedition && (tripAsked ?? !!trips.feed?.selected);
 	const [followed, setFollowed] = useState<{ revision: Revision; route: Route }>();
 	const follow = useCallback((route?: Route) => setFollowed(route && { revision, route }), [revision]);
@@ -643,7 +651,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		[plan, potential.cubes, potential.waiting, cube]);
 	const paintUnder = useMemo(() => !route ? paintPotential : (ctx: CanvasRenderingContext2D, p: Projection) => {
 		paintPotential?.(ctx, p);
-		drawRoute(ctx, p, route);
+		return drawRoute(ctx, p, route);
 	}, [paintPotential, route]);
 	const centerPoint = selectedPosition ?? settled.target;
 	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
@@ -659,8 +667,12 @@ function Explorer({ coverage, explorer, credentials }: {
 	const numbered = showsPotential && !expedition && unscanned.length > 0 && settled.distance < 40 * spanOf(unscanned);
 	const listed = numbered ? unscanned : noStars;
 	const targetMarks = useMemo(() => [
-		...[...targets, ...listed].map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
+		...targets.map(({ position, address }, index) => ({ position, address, label: String(index + 1) })),
+		...listed.map(({ position, address }, index) => ({ position, address, label: String(index + 1), unscanned: true })), ...route?.marks ?? [],
 	], [targets, listed, route]);
+	const bookmarks = useBookmarks()?.bookmarks;
+	const bookmarksShown = useRemembered("bookmarks", true);
+	const kept = useMemo(() => bookmarksShown.on ? bookmarkMarks(bookmarks ?? []) : [], [bookmarks, bookmarksShown.on]);
 	const commanderAt = commander.location?.position;
 	const pressed = showsPotential && near === "spot" ? spot : undefined;
 	const marks = useMemo(() => [...landmarks, ...pressed ? [{ name: "Chosen spot", priority: true, position: pressed }] : [], ...commanderAt ? [{ name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : []],
@@ -738,13 +750,21 @@ function Explorer({ coverage, explorer, credentials }: {
 			}
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
-			spots.current = drawOverlay(context, {
-				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined), under: paintUnder,
+			const halo = token("--background", "#050403"), text = token("color", "#f6eee4");
+			let ribbons: ReturnType<typeof drawBookmarks> = [];
+			const others = drawOverlay(context, {
+				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+				under: (ctx, p) => {
+					const pressable = paintUnder?.(ctx, p);
+					if (kept.length) ribbons = drawBookmarks(ctx, p, viewport, kept, halo, dpr);
+					return pressable;
+				},
 				colors: {
-					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
+					text, halo, grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
 				},
 			});
+			spots.current = ribbons.length ? [...others, ...nameBookmarks(context, viewport, ribbons, others, { text, halo })] : others;
 		}
 		painted(camera, {
 			renderer: accelerated ? "WebGL2" : "CPU", draw: performance.now() - start,
@@ -758,7 +778,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			});
 		}
 	}, [frame, scene.dust, camera, viewport, dpr, moving, settled, tileFade, fadeView, landing, landed, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
-		marks, targetMarks, draft, box, region, paintUnder, cpuOnly, glUnavailable, painted]);
+		marks, targetMarks, kept, draft, box, region, paintUnder, cpuOnly, glUnavailable, painted]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -1053,12 +1073,12 @@ function Explorer({ coverage, explorer, credentials }: {
 			? unavailableText(error) : undefined);
 		if (!error) setCommanderNotice(flightText(location, false));
 		if (location.address && directory) selectAddress(location.address, location.position, true);
-		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, location.position));
+		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, location.position), undefined, undefined, location.address);
 	}, [commander.latest, directory, selectAddress, fly]);
 	/** Selects a target's system and flies to it; without the directory there is no inspector to open. */
 	const chooseTarget = useCallback((system: Pick<TargetSystem, "address" | "position">) => {
 		if (directory) selectAddress(system.address, system.position, true);
-		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, system.position));
+		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, system.position), undefined, undefined, system.address);
 	}, [directory, selectAddress, fly]);
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
@@ -1075,6 +1095,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	const hideTrip = () => {
 		setTripAsked(false);
+		const { trip, ...search } = locationRef.current.search as Record<string, unknown>;
+		if (trip !== undefined) setSearch(search, true);
 		canvasRef.current?.focus({ preventScroll: true });
 	};
 	const flyToPlace = (to: Vec3, distance = Math.min(cameraRef.current.distance, 400)) => fly(cameraAt(projectionGoal.current ?? cameraRef.current, to, distance));
@@ -1230,7 +1252,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		<h1 className="visually-hidden">Galaxy explorer</h1>
 		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
-			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
+			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }} bookmarks={bookmarks && bookmarksShown}
 			trip={isMissing(trips.error) ? undefined : { on: tripShown, toggle: () => {
 				if (tripShown) return hideTrip();
 				planTrip();
@@ -1306,7 +1328,8 @@ function Explorer({ coverage, explorer, credentials }: {
 					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
 				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} goals={goals} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setPlanned}
 					fly={flyToPlace} started={() => { planTrip(); setTripAsked(true); }} close={closeExpedition} />}
-				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={address} show={follow} fly={flyToPlace} close={hideTrip} />}
+				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={marker} show={follow} fly={flyToPlace}
+					choose={(address, at) => at ? chooseTarget({ address, position: at }) : setSearch({ ...locationRef.current.search, system: address }, false)} close={hideTrip} />}
 				{showsPotential && <div hidden={!!expedition}><UnscannedPanel tiles={source.kind === "tiles" ? { generation: source.feed.generation, manifest: source.manifest, cache: source.cache } : undefined}
 					places={{ spot, commander: commanderAt, view: settled.target }} near={near} setNear={setNear} credentials={credentials} covered={!!expedition} show={setUnscanned} fly={chooseTarget}
 					plan={stars => planTrip(areaOf(stars), stars)} estimates={estimates} /></div>}

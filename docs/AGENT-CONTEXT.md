@@ -31,11 +31,13 @@ ignored `.eddington/plans/`.
 | What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edd-commander-state` |
 | Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edd-galaxy-search`, `edd-files`, `edd-ingest-api` |
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edd-colonisation/SKILL.md); personal state in ignored `.eddington/plans/` | Research plus Eddington observations; no exact production simulator |
+| Colonies section of the dashboard, its rules and their sources | [colony planner](COLONY-PLANNER.md) | Estimates from community numbers; plans are kept only in the page |
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edd-catalog`, `edd-search`, `edd-sources` |
 | Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [what rolling dumps add](SPANSH-CONTRIBUTIONS.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
 | Orbits and positions of bodies, orrery | [orbits of a system](design/GALAXY-ORBITS.md) | `edd-galaxy-search`, `apps/edd-ui` |
 | Systems missing from the records | [boxel gaps](BOXEL-GAPS.md) | `edd-galaxy-search` |
+| Routes for a ship between two systems | [plot a route](ROUTES.md) | `edd-galaxy-search` |
 | Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |
 | How often searches answer in full | [search requests](SEARCH-REQUESTS.md) | `edd-galaxy-search`, `edd-ingest-api` |
 | Searches in the background and what is kept of them | [galaxy searches](GALAXY-SEARCH.md#search-in-the-background) | `edd-ingest-api`, `apps/edd-ui` |
@@ -45,8 +47,9 @@ ignored `.eddington/plans/`.
 | Stars without a scan on the map | [exploration potential](EXPLORATION-POTENTIAL.md) | `edd-galaxy`, `edd-galaxy-sync`, `apps/edd-ui` |
 | Estimates of missing systems, boxel by boxel | [boxel estimates](BOXEL-ESTIMATES.md), [on the map](EXPLORATION-POTENTIAL.md) | `edd-galaxy-search`, `apps/edd-ui` |
 | Trips through known survey targets | [expedition planner](EXPEDITION-PLANNER.md) | `apps/edd-ui` |
-| Progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |
+| Aims, trail and progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |
 | API/MCP behavior and authorization | [Several commanders](COMMANDERS.md), [in one database](COMMANDER-DATABASE.md), [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |
+| Bookmarks of a player | [bookmarks](BOOKMARKS.md) | `edd-accounts`, `edd-ingest-api`, `apps/edd-ui` |
 | Accounts, passkeys and sessions | [accounts](ACCOUNTS.md) | `edd-accounts`, `edd-ingest-api`, `edd-ui` |
 
 ## Two storage contexts

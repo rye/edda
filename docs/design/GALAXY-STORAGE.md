@@ -149,6 +149,7 @@ Indexes should stay below a quarter of the data.
 | System by name, with everything in it | Primary keys; name index for stored names |
 | Systems by the start of a name | Name index; then primary keys and map cells of the cubes that the text allows, or the region index |
 | Systems in an area of the map | Map cells, from the center of the area outward |
+| Routes | Map cells of `system` along the straight line, first a part of the systems of crowded ones |
 | Systems near a point by population, allegiance, government, economy, power or star class | Map cell of `system` |
 | Bodies near a point by class, landing, materials, atmosphere, volcanism or terraforming | Map cell, then `body` |
 | Valuable bodies near a point | Map cell of `body_value`, which has the position, then `body`; [an optional index](#the-most-valuable-bodies-of-a-wide-radius) by value for a wide radius |
@@ -270,6 +271,7 @@ second row for it, which does no harm.
 | Where population, influence or prices changed | `find_changes` |
 | How they changed in one place | `read_history` |
 | Numbers without a system in a boxel | `find_gaps` |
+| A [route](../ROUTES.md) with few jumps, several legs, or the jumps between some stops | `plot_route`, `plot_legs`, `count_jumps` |
 | One system, or the stops of a route, with everything in them | `read_systems` |
 | One station with its market and outfitting | `read_station` |
 | The values that a filter knows | `list_terms` |

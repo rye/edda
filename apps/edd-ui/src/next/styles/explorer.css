@@ -85,10 +85,11 @@
 	.explorer-names-list li button { min-width: 2.75rem; min-height: 2.75rem; }
 }
 .explorer-unscanned { margin: .5rem 0; padding: 0; list-style: none; }
-.explorer-unscanned li { display: grid; justify-items: start; gap: .15rem; padding-block: .4rem; border-top: 1px solid var(--line); }
-.explorer-unscanned li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; width: 100%; overflow-wrap: anywhere; }
-.explorer-unscanned li > div > :last-child { margin-inline-start: auto; }
-.explorer-unscanned small { color: var(--muted); }
+.explorer-unscanned li { padding-block: .4rem; border-top: 1px solid var(--line); }
+.explorer-unscanned li > div { display: flex; align-items: center; gap: 0 .3rem; overflow-wrap: anywhere; }
+.explorer-unscanned li > div > * { flex: none; }
+.explorer-unscanned li > div > strong { flex: 0 1 auto; min-width: 0; }
+.explorer-unscanned li > div > small { flex: 1; min-width: 0; color: var(--muted); }
 .explorer-unscanned-more { display: flex; align-items: center; gap: .5rem; margin-top: .7rem; }
 /* The whole box folds and opens it. What explains more lies above that. */
 .explorer-legend {

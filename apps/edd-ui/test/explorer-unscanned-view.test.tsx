@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { act } from "react";
+import { systemPlace } from "../src/next/bookmarks/api";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
+import { trailColor } from "../src/next/explorer/expedition/trail-draw";
+import { unscannedColor } from "../src/next/explorer/splat";
 import { unknownDay } from "../src/next/explorer/tile-format";
+import { changedExpedition, changedTrail } from "./expedition-progress-fixtures";
 import { buildPyramid, routeRow, type SyntheticSystem } from "./explorer-fixtures";
 import { explorer, today, type Explorer } from "./explorer-page";
 import { estimatesAnswer, neighborhood } from "./potential-fixtures";
@@ -212,5 +216,85 @@ test("without tiles or names the panel says so, and the map stays", async () => 
 		await page.waitFor(() => list(page).length === 10);
 		expect(page.get(".explorer-nearest")!.textContent).toContain("Their names could not be read now");
 		expect(page.all(".explorer-unscanned [aria-label^='Copy']")).toHaveLength(0);
+	});
+});
+
+/** Counts what the overlay draws in its last frame. */
+function recordOverlay({ all }: Page) {
+	const seen = { ribbons: 0, corners: 0, trail: 0, numbers: [] as string[] };
+	const context = new Proxy({
+		clearRect: () => Object.assign(seen, { ribbons: 0, corners: 0, trail: 0, numbers: [] }),
+		drawImage: () => seen.ribbons++,
+		stroke() { if (this.strokeStyle === unscannedColor) seen.corners++; if (this.strokeStyle === trailColor) seen.trail++; },
+		fillText: (text: string) => { if (/^\d+$/.test(text)) seen.numbers.push(text); },
+		measureText: (text: string) => ({ width: 7 * text.length }),
+	} as Record<string, unknown>, { get: (kept, name: string) => name in kept ? kept[name] : () => {} });
+	Object.defineProperty(all(".explorer-overlay").at(-1)!, "getContext", { value: () => context });
+	return seen;
+}
+
+test("bookmarks, the trail and the numbered stars have marks of their own, and hiding one leaves the others", async () => {
+	const bookmark = { ...systemPlace({ address: "2001", name: "Kept", position: [100, 0, 103] }), title: "Kept", note: "", color: "blue" as const, tags: [], added_at_unix: 1 };
+	await explorer(view, {
+		explorer: tiles(), readSystems: readSystems(), bookmarks: [bookmark], maintain: true,
+		expeditions: () => Response.json(changedExpedition), trail: () => Response.json(changedTrail),
+	}, async page => {
+		const { waitFor, click, key, all, get } = page, seen = recordOverlay(page);
+		await waitFor(() => list(page).length === 10);
+		await key("e");
+		const marks = () => ({ ribbons: seen.ribbons, corners: seen.corners, trail: seen.trail > 0 });
+		const everything = { ribbons: 1, corners: 10, trail: true };
+		await waitFor(() => Bun.deepEquals(marks(), everything));
+		expect(seen.numbers.toSorted((a, b) => Number(a) - Number(b))).toEqual(Array.from({ length: 10 }, (_, i) => String(i + 1)));
+		const press = async (name: string) => click(all(".explorer-toolbar button").find(button => (button.getAttribute("aria-label") ?? button.textContent!).startsWith(name))!);
+		// Folding a panel hides nothing.
+		await click(get(".explorer-nearest h2 button")!);
+		expect(marks()).toEqual(everything);
+		await click(get('[aria-label$="the expedition"][aria-expanded]')!);
+		expect(marks()).toEqual(everything);
+		await press("Expedition");
+		await waitFor(() => !seen.trail);
+		expect(marks()).toEqual({ ...everything, trail: false });
+		await press("Options");
+		await press("Bookmarks");
+		expect(marks()).toEqual({ ribbons: 0, corners: 10, trail: false });
+		await press("Expedition");
+		await waitFor(() => seen.trail);
+		expect(marks()).toEqual({ ...everything, ribbons: 0 });
+	});
+});
+
+test("a system of the trail can be pressed on the map, with bookmarks around it", async () => {
+	const { address, position_ly } = changedTrail.steps[4];
+	const bookmark = { ...systemPlace({ address: "2001", name: "Kept", position: [100, 0, 103] }), title: "Kept", note: "", color: "blue" as const, tags: [], added_at_unix: 1 };
+	await explorer(view, { explorer: tiles(), bookmarks: [bookmark], maintain: true, expeditions: () => Response.json(changedExpedition), trail: () => Response.json(changedTrail) }, async page => {
+		const { get, key, pointer, waitFor, search } = page, seen = recordOverlay(page);
+		await waitFor(() => get('[aria-label$="the expedition"][aria-expanded]'));
+		await key("e");
+		await waitFor(() => seen.trail && seen.ribbons);
+		const [x, y, z] = position_ly!, at = project(projection(camera, { width: 960, height: 640 }), { x, y, z })!;
+		await pointer(get(".explorer-map")!, "pointerdown", at.x + 4, at.y);
+		await pointer(get(".explorer-map")!, "pointerup", at.x + 4, at.y);
+		await waitFor(() => search().system === address);
+	});
+});
+
+test("a star of the list can be kept as a bookmark, and shows on the map at once", async () => {
+	await explorer(view, { explorer: tiles(), readSystems: readSystems(), bookmarks: [] }, async page => {
+		const { waitFor, click, all, key, window } = page, seen = recordOverlay(page);
+		await waitFor(() => list(page).length === 10);
+		await key("e");
+		const buttons = () => all(".explorer-unscanned [aria-label^=Bookmark]");
+		expect(buttons().map(button => button.getAttribute("aria-label"))).toEqual(names(page).map(name => name.replace(/^\d+\. /, "Bookmark ")));
+		expect(seen.ribbons).toBe(0);
+		await click(buttons()[1]);
+		await waitFor(() => buttons()[1].getAttribute("aria-pressed") === "true" && seen.ribbons === 1);
+		expect(JSON.parse(window.localStorage.getItem("eddington.bookmarks")!)).toMatchObject([{ place: "system-3002", name: "Synthuea 3002", system_address: "3002", position: [120, 0, 100] }]);
+		expect(seen.corners).toBe(10);
+	});
+	// Nobody who can't keep any sees a button.
+	await explorer(view, { explorer: tiles(), readSystems: readSystems() }, async page => {
+		await page.waitFor(() => list(page).length === 10);
+		expect(page.all(".explorer-unscanned [aria-label^=Bookmark]")).toHaveLength(0);
 	});
 });

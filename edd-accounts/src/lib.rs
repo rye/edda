@@ -1,5 +1,6 @@
 //! Accounts that sign in with passkeys, and the sessions that they start.
 //! [docs/ACCOUNTS.md](../../docs/ACCOUNTS.md) explains the setup.
+mod bookmarks;
 mod ceremony;
 mod cli;
 #[cfg(test)]
@@ -22,9 +23,10 @@ mod service;
 #[cfg(test)]
 mod tests;
 
+pub use bookmarks::{BookmarkChange, BookmarkRemoval, MOST_BOOKMARKS, NewBookmarks};
 pub use cli::run_cli;
 pub use config::Config;
-pub use database::install;
+pub use database::{bookmarks::Bookmark, install};
 pub use failure::Failure;
 pub use live::Guard;
 pub use permission::{Operation, Resource};

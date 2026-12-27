@@ -74,6 +74,9 @@ const longestFinish = 2_000;
 type Program = { use: () => void; at: (name: string) => WebGLUniformLocation | null };
 type Target = { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };
 
+/** As the shader numbers what volcanoes bring up. */
+const ways = { lava: 1, vents: 2, flow: 3, frost: 4 } as const;
+
 /** Undefined if the browser can't do it. */
 export function createRenderer(canvas: HTMLCanvasElement) {
 	const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
@@ -336,6 +339,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform4f(body.at("haze"), ...(sky?.haze ?? look.air), sky?.cover ?? 0);
 				gl.uniform4f(body.at("wisps"), ...(sky?.other ?? look.air), sky?.stir ?? 0);
 				gl.uniform1f(body.at("dense"), sky?.dense ?? 0.6);
+				const { fresh, heat } = look;
+				gl.uniform4f(body.at("fresh"), ...(fresh?.color ?? look.base), fresh?.much ?? 0);
+				gl.uniform1i(body.at("way"), fresh ? ways[fresh.kind] : 0);
+				gl.uniform4f(body.at("heat"), ...(heat?.color ?? look.base), heat?.much ?? 0);
+				gl.uniform1f(body.at("young"), look.young ?? 0);
 				gl.uniform3f(body.at("light"), ...light);
 				gl.uniform3f(body.at("shine"), ...shine);
 				gl.uniform3f(body.at("pole"), ...poleOf(index));

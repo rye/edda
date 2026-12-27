@@ -1,10 +1,11 @@
 /**
  * What a body looks like. The looks are made up: nobody reports colors, clouds or craters. They follow from what is
  * reported, which is the class, the temperature, the helium and the rotation of a giant, the kind, the pressure and the
- * temperature of the air of a world, and the class, the size and the mass of a ring. What is left is chance. Some bodies
+ * temperature of the air of a world, its volcanism, and the class, the size and the mass of a ring. What is left is chance. Some bodies
  * of Sol are after their pictures.
  */
 import { airOf, knownAirs } from "./airs";
+import { freshOf, heatOf, knownGrounds, type Fresh } from "./fires";
 import { cloudsOf, color, known } from "./giants";
 import { blend, giantStrip, shorten } from "./profiles";
 import type { Ring, SystemBody } from "./system";
@@ -32,6 +33,12 @@ export type Look = {
 	readonly clouds?: Clouds;
 	/** Over ground of rock or ice. */
 	readonly sky?: Air;
+	/** What volcanoes bring up, on the same ground. */
+	readonly fresh?: Fresh;
+	/** The light of ground that is hot. */
+	readonly heat?: { readonly color: Color; readonly much: number };
+	/** From 0 for ground that is as old as most to 1 for ground without craters. */
+	readonly young?: number;
 };
 export type Air = {
 	/** Its clouds or its haze, and the darker parts of them. */
@@ -125,6 +132,7 @@ export function seedOf(body: Pick<SystemBody, "body_id" | "name">) {
 	return ((hash ^ hash >>> 12) >>> 0) / 4_294_967_296;
 }
 
+const basalt = color(0x2a2523);
 /** The address of Sol, whose planets everybody knows. */
 const sol = "10477373803";
 
@@ -148,12 +156,19 @@ export function lookOf(body: SystemBody, address?: string): Look {
 	const shade = 0.88 + 0.24 * seed;
 	const warm = 1 + (seed * 7 % 1 - 0.5) * 0.14;
 	const tint = ([red, green, blue]: Color): Color => [red * shade * warm, green * shade, blue * shade / warm];
-	return { ...found, base: tint(found.base), second: tint(found.second), air: sky?.rim ?? found.air, sky, seed };
+	const fresh = bare ? freshOf(body) : undefined, dark = fresh?.kind === "lava" ? 0.45 + 0.35 * fresh.much : 0;
+	return {
+		// Lava turns into dark rock.
+		...found, base: blend(tint(found.base), basalt, dark), second: blend(tint(found.second), basalt, dark * 0.8), air: sky?.rim ?? found.air, sky, seed,
+		fresh, heat: bare ? heatOf(body.temperature_k) : undefined, young: fresh && (fresh.kind === "vents" ? 0.4 : 0.9) * (0.4 + 0.6 * fresh.much),
+		...bare && address === sol ? knownGrounds[body.body_id] : undefined,
+	};
 }
 
 /** The color of a body that is only a speck, which is bright enough to be found. */
-export function speckOf({ base, second, sky }: Pick<Look, "base" | "second" | "sky">): Color {
-	const ground = blend(base, second, 0.55), mixed = (sky ? blend(ground, sky.haze, sky.cover) : ground).map(part => part * 1.15);
+export function speckOf({ base, second, sky, fresh, heat }: Pick<Look, "base" | "second" | "sky" | "fresh" | "heat">): Color {
+	const cold = blend(base, second, 0.55), molten = fresh?.kind === "lava" ? blend(cold, color(0xff6a24), 0.3 + 0.3 * fresh.much) : cold;
+	const ground = heat ? blend(molten, heat.color.map(part => part ** 0.45) as unknown as Color, heat.much) : molten, mixed = (sky ? blend(ground, sky.haze, sky.cover) : ground).map(part => part * 1.15);
 	const by = Math.max(1, 0.75 / Math.max(0.05, ...mixed));
 	return mixed.map(part => part * by) as unknown as Color;
 }

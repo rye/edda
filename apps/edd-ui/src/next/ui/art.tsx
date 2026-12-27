@@ -52,6 +52,11 @@ const usual = (kind: string) => {
 	return known;
 };
 const white: Color = [1, 1, 1];
+/** Lava and what is fresh, as lines on a planet with a radius of 1, and vents by their place and size. */
+const veins = ["M-1-.25-.62-.3-.45-.02-.1-.08.08.24.45.2.62.5 1 .55M-.45-.02-.55.4-.3.62-.32 1M.08.24-.02.6", "M-.35-1-.2-.62.1-.55.22-.2.6-.28 1-.2M.22-.2.45.2M.1-.55.4-.9M-.62-.3-.75-.7M.45.2.85.1"] as const;
+const spots = [[-.35, -.3, .13], [.25, .1, .16], [-.1, .55, .1], [.5, -.4, .09]];
+/** As the eye sees light that is given as energy. */
+const lightOfHot = (light: Color) => light.map(part => Math.max(0, part) ** .45) as unknown as Color;
 
 /**
  * A planet at a place in a drawing, either by its kind or as the orrery shows it. `sun` is the direction of the
@@ -59,13 +64,15 @@ const white: Color = [1, 1, 1];
  */
 export function Planet({ kind, look, rings = [], radius, x = 0, y = 0, r, sun = 215 }: Partial<Picture> & { kind?: string | null; x?: number; y?: number; r: number; sun?: number }) {
 	const id = useId();
-	const { surface: ground, base, second, detail, air, clouds, sky, seed } = look ?? usual(kind ?? "").look;
+	const { surface: ground, base, second, detail, air, clouds, sky, fresh, heat, seed } = look ?? usual(kind ?? "").look;
 	const angle = sun * Math.PI / 180;
 	const [fx, fy] = [.5 + .36 * Math.cos(angle), .5 + .36 * Math.sin(angle)];
 	const wet = ground === surface.land || ground === surface.water, bare = wet ? blend(base, air, .3) : blend(base, second, .4), middle = sky ? blend(bare, sky.haze, sky.cover) : bare;
 	const spans = rings.map(ring => ({ ring, from: ring.from / radius!, to: ring.to / radius! })).filter(({ to }) => to < lostRing);
 	const by = Math.min(1, (widestRing - 1) / (Math.max(1, ...spans.map(({ to }) => to)) - 1)) || 1, strands = r < 12 ? 6 : 12;
 	const drawn = spans.map(({ ring, from, to }) => ({ from: r * (1 + (from - 1) * by), to: r * (1 + (to - 1) * by), colors: shorten(ringStrip(ring), strands) }));
+	// Air hides these too.
+	const shown = 1 - (sky?.cover ?? 0);
 	const flat = .25, half = (front: boolean) => drawn.length > 0 && <g transform="rotate(-18)" opacity={front ? 1 : .65}>{drawn.map(({ from, to }, ring) => {
 		const sweep = front ? 0 : 1;
 		return <path key={ring} fill={`url(#${id}ring${ring})`} d={`M${-to} 0A${to} ${to * flat} 0 0 ${sweep} ${to} 0H${from}A${from} ${from * flat} 0 0 ${1 - sweep} ${-from} 0Z`} />;
@@ -97,7 +104,12 @@ export function Planet({ kind, look, rings = [], radius, x = 0, y = 0, r, sun = 
 				<path key={y} d={`M${-r} ${y! * r}Q${-r * .3} ${(y! - .14) * r} 0 ${y! * r}T${r} ${y! * r}`} stroke={css(sky.other)} strokeWidth={wide! * r} opacity={(sky.stir * sky.cover * .4).toFixed(2)} />)}
 				<circle r={r} stroke={css(sky.rim)} strokeWidth={r * (.08 + .2 * sky.dense)} opacity={(.3 + .4 * sky.dense).toFixed(2)} /></g>}
 			{wet && <><ellipse cy={-r * .97} rx={r * .5} ry={r * .16} fill="#eef8ff" opacity=".85" /><ellipse cy={r * .98} rx={r * .42} ry={r * .13} fill="#eef8ff" opacity=".8" /></>}
+			{fresh && (fresh.kind === "flow" || fresh.kind === "frost") && <path transform={`scale(${r})`} fill="none" stroke={css(fresh.color)} strokeWidth={fresh.kind === "flow" ? .16 : .07} strokeLinecap="round" opacity={(.4 + .5 * fresh.much) * shown} d={veins[1]} />}
 			<circle r={r} fill={`url(#${id}night)`} />
+			{heat && <circle r={r} fill={css(lightOfHot(heat.color))} opacity={(heat.much ** .6 * .8 * Math.max(.5, shown)).toFixed(2)} />}
+			{fresh?.kind === "vents" && spots.map(([x, y, wide]) => <g key={x} transform={`translate(${x! * r} ${y! * r})`} opacity={shown}><circle r={wide! * r} fill="#1c1512" opacity=".8" /><circle r={wide! * r * .4} fill={css(lightOfHot(fresh.color))} /></g>)}
+			{fresh?.kind === "lava" && <g transform={`rotate(${Math.round(seed * 360)}) scale(${r})`} fill="none" stroke={css(lightOfHot(fresh.color))} strokeLinejoin="round" opacity={shown}>
+				<path d={veins[0]} strokeWidth={.045 + .03 * fresh.much} />{fresh.much > .5 && <path d={veins[1]} strokeWidth={.02 + .03 * fresh.much} />}</g>}
 		</g>}
 		{half(true)}
 	</g>;

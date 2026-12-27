@@ -367,7 +367,7 @@ const gravity = amount("gravity", "Gravity", row => row.gravity_g, { unit: " g",
 const life = (row: Row) => row.genera?.map(words).join(", ") || "Not reported yet";
 export const bodyColumns = (values: Values): Column[] => [
 	body, system,
-	...(values.kind === "value" ? [
+	...(values.kind === "value" || values.kind === "class" ? [
 		{ ...amount("value", "Mapped value", row => row.value_cr, { unit: " Cr" }), big: true },
 		text("terraform", "Terraforming", row => row.terraforming), landable,
 	] : []),

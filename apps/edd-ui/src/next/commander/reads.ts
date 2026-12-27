@@ -54,8 +54,11 @@ export interface Read<Data> {
 	retry: () => void;
 }
 
-/** One private read. `extra` goes on its address, as `&ship_id=7`. */
-export function useRead<Name extends ReadName>(name: Name, extra = "", enabled = true): Read<CommanderReads[Name]> {
+/**
+ * One private read. `extra` goes on its address, as `&ship_id=7`. With `quiet`, a refusal only leaves this read without
+ * an answer: something beside the page asked, and the page is not to give way to the sign-in for it.
+ */
+export function useRead<Name extends ReadName>(name: Name, extra = "", enabled = true, quiet = false): Read<CommanderReads[Name]> {
 	const session = useContext(sessionContext);
 	const { revision, commander, onRefused } = session;
 	const query = useQuery({
@@ -68,7 +71,7 @@ export function useRead<Name extends ReadName>(name: Name, extra = "", enabled =
 		refetchOnReconnect: ({ state }) => !(state.error instanceof ReaderRefused),
 	});
 	const refused = query.error instanceof ReaderRefused;
-	useEffect(() => { if (refused) onRefused?.(); }, [refused, onRefused]);
+	useEffect(() => { if (refused && !quiet) onRefused?.(); }, [refused, quiet, onRefused]);
 	return { data: query.data, error: query.error, at: query.dataUpdatedAt || undefined, retry: () => void query.refetch() };
 }
 

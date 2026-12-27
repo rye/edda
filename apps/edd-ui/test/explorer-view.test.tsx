@@ -1129,9 +1129,9 @@ test("the height grip glides, stops, resets and shares the URL height with Page 
 			await key("PageDown", grip);
 			expect(y()).toBe(10);
 			await key("End", grip);
-			await waitFor(() => search().t === "100,200000,200");
+			await waitFor(() => search().t === "100,5000,200");
 			await key("Home", grip);
-			await waitFor(() => search().t === "100,-200000,200");
+			await waitFor(() => search().t === "100,-5000,200");
 			await key("Enter", grip);
 			const send = (type: string, clientY: number, time: number, target = grip) => {
 				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 3, button: 0, pointerType: "touch", clientY });
@@ -1173,5 +1173,28 @@ test("the height grip glides, stops, resets and shares the URL height with Page 
 			expect(search()).toMatchObject({ yaw: 30, pitch: -45, d: 800 });
 			await key("2");
 			await waitFor(() => !get(".explorer-height"));
+		});
+});
+
+test("the height grip shares zoom keys, the wheel and a pinch with the map", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=800&yaw=30&pitch=45", { explorer: notBuilt, boxes: () => [0, 0, 960, 640] },
+		async ({ get, waitFor, window, search, key, dispatch }) => {
+			await waitFor(() => get(".explorer-height"));
+			const grip = get(".explorer-height")!, map = get(".explorer-map")!;
+			await key("+", grip);
+			await waitFor(() => search().d === 640);
+			await dispatch(grip, Object.assign(new window.MouseEvent("wheel", { bubbles: true, clientX: 820, clientY: 300 }), { deltaMode: 0, deltaY: -100 }));
+			await waitFor(() => Number(search().d) < 640);
+			const distance = Number(search().d);
+			const send = (target: Element, type: string, pointerId: number, clientX: number) =>
+				dispatch(target, new window.PointerEvent(type, { bubbles: true, pointerId, button: 0, pointerType: "touch", clientX, clientY: 300 }));
+			await send(grip, "pointerdown", 1, 820);
+			await send(map, "pointerdown", 2, 620);
+			expect(grip.hasAttribute("data-active")).toBe(false);
+			await send(map, "pointermove", 1, 880);
+			await send(map, "pointermove", 2, 560);
+			await send(map, "pointerup", 1, 880);
+			await send(map, "pointerup", 2, 560);
+			await waitFor(() => Number(search().d) < distance * .8);
 		});
 });

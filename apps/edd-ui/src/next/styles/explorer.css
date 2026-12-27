@@ -96,6 +96,7 @@
 	width: 44px; height: 88px; display: grid; place-items: center; touch-action: none;
 	cursor: ns-resize; user-select: none; -webkit-user-select: none; border-radius: 1rem;
 }
+.explorer-height small { font-size: .72rem; color: var(--accent); background: var(--sunken); padding-inline: .2rem; border-radius: var(--radius); }
 .explorer-height rect { fill: var(--sunken); stroke: var(--line-strong); }
 .explorer-height path { stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; fill: none; }
 .explorer-height:not([data-active]) path { transition: transform .15s ease-out; }

@@ -21,7 +21,7 @@ const touch: readonly (readonly [string, string])[] = [
 	["Tap", "Select a system or open a cell"],
 ];
 const keys: readonly (readonly [string, string])[] = [
-	["Page Up and Page Down", "Raise or lower the view in 3D. With the height grip focused, arrows also change height and Enter returns to the plane."],
+	["Page Up and Page Down", "Raise or lower the view in 3D. With the height grip focused, arrows change height, Home and End go to 5,000 ly below and above the plane, and Enter returns to the plane."],
 	["Arrows", "Pan"],
 	["+ and −", "Zoom"],
 	["Q and E", "Turn in 3D"],

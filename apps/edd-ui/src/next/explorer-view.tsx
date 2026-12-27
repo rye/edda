@@ -21,7 +21,7 @@ import { spectrum, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
-import { HeightGrip } from "./explorer/height-grip";
+import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
 import { ExplorerToolbar, MapButtons, useMapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
@@ -708,6 +708,7 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	// Pointer, wheel and touch input.
 	const [touch] = useState(() => new MapTouch());
+	const grip = useRef<GripContact | null>(null);
 	const touchFrame = useRef(0);
 	const touchOrigin = useRef({ left: 0, top: 0 });
 	const returning = useRef(new Map<number, { source: Element; clientX: number; clientY: number }>());
@@ -774,21 +775,29 @@ function Explorer({ coverage, explorer, credentials }: {
 		const rect = canvasRef.current!.getBoundingClientRect();
 		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 	};
+	const addContact = (event: ReactPointerEvent, select: boolean) => {
+		flushTouch();
+		const canvas = canvasRef.current!;
+		if (!touch.active) touchOrigin.current = canvas.getBoundingClientRect();
+		const held = grip.current?.take();
+		if (held) {
+			canvas.setPointerCapture?.(held.pointerId);
+			touch.down(held.pointerId, touchPixel(held), event.timeStamp, false);
+		}
+		canvas.setPointerCapture?.(event.pointerId);
+		touch.down(event.pointerId, touchPixel(event), event.timeStamp, select);
+	};
 	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (event.button !== 0 && event.button !== 2) return;
 		if (drawing && pointers.current.size) return;
 		const select = event.button === 0 && !gliding.current;
-		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
 		cancelReplay();
 		cancelFlight();
 		if (!drawing && (event.pointerType === "touch" || event.pointerType === "pen")) {
-			flushTouch();
-			// A loading notice may move the stage during this gesture.
-			if (!touch.active) touchOrigin.current = event.currentTarget.getBoundingClientRect();
-			touch.down(event.pointerId, touchPixel(event), event.timeStamp, select);
-			return;
+			return addContact(event, select);
 		}
+		event.currentTarget.setPointerCapture?.(event.pointerId);
 		pointers.current.set(event.pointerId, pixel);
 		if (pointers.current.size === 1) {
 			const plane = drawing ? unproject(projection(cameraRef.current, viewport), pixel) : undefined;
@@ -873,7 +882,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	useEffect(() => {
 		const canvas = canvasRef.current!;
+		const stage = stageRef.current!;
 		const wheel = (event: WheelEvent) => {
+			if (event.target !== canvas && !stage.querySelector(".explorer-height")?.contains(event.target as Node)) return;
 			event.preventDefault();
 			const rect = canvas.getBoundingClientRect();
 			const pixel = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -882,8 +893,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			// While the map turns between 2D and 3D, it zooms the view that it turns to.
 			if (projectionGoal.current || !zoomInto(amount, pixel)) moveCamera(zoomAt(projectionGoal.current ?? cameraRef.current, viewport, pixel, Math.exp(amount)));
 		};
-		canvas.addEventListener("wheel", wheel, { passive: false });
-		return () => canvas.removeEventListener("wheel", wheel);
+		stage.addEventListener("wheel", wheel, { passive: false });
+		return () => stage.removeEventListener("wheel", wheel);
 	}, [viewport, moveCamera, zoomInto]);
 
 	// Full screen, with the filled viewport as the fallback.
@@ -945,7 +956,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (mode !== from.mode) fly(toggleMode(from, mode));
 	};
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
-	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const handled = () => event.preventDefault();
 		if (event.key === "Escape") {
@@ -1126,8 +1137,14 @@ function Explorer({ coverage, explorer, credentials }: {
 				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
 				if (next) moveCamera(next, true);
 			}} />}
-			{camera.mode === "3d" && !orrery.covered && !orrery.moving && <HeightGrip camera={camera} viewport={viewport}
-				start={() => { cancelFlight(); return cameraRef.current; }} move={next => moveCamera(next, true)} glide={glide} />}
+			{camera.mode === "3d" && !orrery.covered && !orrery.moving && <HeightGrip ref={grip} camera={camera} viewport={viewport}
+				start={() => { cancelFlight(); return cameraRef.current; }} move={next => moveCamera(next, true)} glide={glide}
+				current={() => cameraRef.current} fly={fly} mapKey={onKeyDown} focusMap={() => canvasRef.current?.focus({ preventScroll: true })}
+				join={event => {
+					if (!touch.active && !grip.current?.active()) return false;
+					addContact(event, false);
+					return true;
+				}} />}
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
 					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>

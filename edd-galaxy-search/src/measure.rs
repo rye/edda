@@ -18,7 +18,7 @@ use std::{
 mod outline;
 mod shape;
 pub use outline::{Difference, Outline, Winner};
-pub use shape::{KINDS, Shape, is_public, kind};
+pub use shape::{KINDS, Shape, can_compare, kind};
 
 tokio::task_local! {
 	static METER: Meter;

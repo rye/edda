@@ -423,7 +423,11 @@ impl SearchMetrics {
 		Some(Request {
 			store,
 			meter: match origin {
-				Origin::Foreground if !self.comparisons.draw() => Meter::default(),
+				Origin::Foreground
+					if !self.comparisons.draw() || !measure::can_compare(kind, body) =>
+				{
+					Meter::default()
+				}
 				_ => Meter::with_outline(),
 			},
 			origin,

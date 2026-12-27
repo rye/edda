@@ -246,6 +246,18 @@ async fn too_many_searches_are_left_out_and_counted() -> anyhow::Result<()> {
 		..LIMITS
 	};
 	let metrics = fixture.compare(short);
+	for request in [
+		json!({}),
+		json!({"center": [0, 0, 0], "filter": {"hide_completed": true}}),
+	] {
+		let private = metrics
+			.start(Origin::Foreground, "bodies", request.to_string().as_bytes())
+			.unwrap();
+		assert!(
+			!private.meter().keeps_outline(),
+			"private results are never summarized"
+		);
+	}
 	for _ in 0..8 {
 		ask(&metrics, json!({})).await;
 	}

@@ -49,26 +49,27 @@ macro_rules! by_kind {
 }
 
 /// Whether a request for a search in [`KINDS`] can be answered without a commander's
-/// journal: it says where to look, and none of its filters read the journal.
+/// journal. This is only for comparisons that omit private enrichment. It grants
+/// no access to the original handler or its response.
 #[must_use]
-pub fn is_public(kind: &str, body: &[u8]) -> bool {
+pub fn can_compare(kind: &str, body: &[u8]) -> bool {
 	fn of<T: DeserializeOwned + Serialize + Default>(body: &[u8]) -> Option<bool> {
 		let request: Around<T> = serde_json::from_slice(body).ok()?;
-		let has_place = request.center.is_some() || request.near_system.is_some();
+		let has_place = request.center.is_some() != request.near_system.is_some();
 		let filter = serde_json::to_value(&request.filter).ok()?;
-		let default = serde_json::to_value(T::default()).ok()?;
-		Some(has_place && !has_private(&filter, &default))
+		Some(has_place && !has_private(&filter))
 	}
 	by_kind!(kind, Filter => of::<Filter>(body), None).unwrap_or(false)
 }
 
-fn has_private(filter: &Value, default: &Value) -> bool {
+fn has_private(filter: &Value) -> bool {
 	match filter {
-		Value::Object(fields) => fields.iter().any(|(field, value)| {
-			let usual = default.get(field).unwrap_or(&Value::Null);
-			value != usual && (is_private(field) || has_private(value, usual))
+		Value::Object(fields) => fields.iter().any(|(field, value)| match field.as_str() {
+			"hide_completed" => value != false,
+			name if is_private(name) => !value.is_null(),
+			_ => has_private(value),
 		}),
-		Value::Array(values) => values.iter().any(|value| has_private(value, &Value::Null)),
+		Value::Array(values) => values.iter().any(has_private),
 		_ => false,
 	}
 }
@@ -306,8 +307,8 @@ mod tests {
 	}
 
 	#[test]
-	fn only_requests_without_a_journal_are_public() {
-		let public = |kind: &str, request: Value| is_public(kind, request.to_string().as_bytes());
+	fn only_requests_without_a_journal_can_be_compared() {
+		let public = |kind: &str, request: Value| can_compare(kind, request.to_string().as_bytes());
 		for name in KINDS {
 			assert!(public(name, json!({"center": [0, 0, 0]})), "{name}");
 			assert!(public(name, json!({"near_system": "Sol"})), "{name}");
@@ -328,8 +329,14 @@ mod tests {
 		}
 		let inside = json!({"bodies": [{"like": {"hide_completed": true}}]});
 		assert!(!public("systems", near(inside)));
+		let ordinary = json!({"bodies": [{"like": {"landable": true}}]});
+		assert!(public("systems", near(ordinary)));
+		assert!(!public(
+			"systems",
+			json!({"center": [1, 2, 3], "near_system": "Sol"})
+		));
 		assert!(!public("terms", json!({"center": [0, 0, 0]})));
-		assert!(!is_public("systems", b"not json"));
+		assert!(!can_compare("systems", b"not json"));
 	}
 
 	#[test]

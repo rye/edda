@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SearchRequests } from "../src/next/backend/search-requests";
 import type { SearchRequestsFeed } from "../src/next/feeds";
-import { feedFixtures } from "./next-fixtures";
+import { comparisonFixture, feedFixtures } from "./next-fixtures";
 
 const fixture = () => feedFixtures()["search-requests"] as Required<SearchRequestsFeed>;
 const render = (data?: SearchRequestsFeed) => renderToStaticMarkup(<SearchRequests data={data} />);
@@ -32,26 +32,9 @@ test("comparisons are shown only if they are on, and a second cutoff is a lower 
 	expect(render(data)).not.toContain("with more time");
 	data.comparisons = { status: "disabled" };
 	expect(render(data)).not.toContain("with more time");
-	const times = (mean: number) => ({ samples: 2, mean, p50: mean, p90: mean, p99: mean, max: mean });
-	const tally = (mean: number) => ({ total: mean * 2, mean, max: mean });
-	const cost = (ms: number) => ({ time_ms: times(ms), statement_time_ms: times(ms), statements: tally(3), shells: tally(3) });
-	const completed = {
-		comparisons: 2, is_lower_bound: false,
-		best_result: { still_nothing: 0, same: 1, same_with_other_details: 0, appeared: 0, replaced: 1 },
-		listed_results: { new: tally(4), gone: tally(1), with_other_details: tally(0), more: tally(3), lists_at_the_limit: 2 },
-		all_matches: { counted: 0, missing_from_the_first: null },
-		searched_radius_share: { first: .25, again: 1 }, not_farther: 0,
-		cost: { first: cost(4000), again_from_the_start: cost(9000), beyond_the_first: cost(5000), not_slower: 0 },
-	};
-	data.comparisons = {
-		status: "available", since_unix: 1_790_000_000,
-		policy: { one_in: 20, first_time_ms: 4000, time_ms: 20_000, most_per_hour: 6, most_total: 100 },
-		sampling: { incomplete: 40, other_stop: 0, private: 5, not_drawn: 30, total_reached: 0, hour_full: 1, queue_full: 1, taken: 3, missed: 0 },
-		ended: { expired: 0, yielded: 1, canceled: 0, failed: 0, data_changed: 0, completed: 2, cut_off_again: 0 },
-		completed, cut_off_again: { ...completed, comparisons: 0, is_lower_bound: true },
-	};
+	data.comparisons = comparisonFixture(1_790_000_000);
 	const html = render(data);
-	for (const text of ["About one in 20", "no fair sample", "Finished with more time", "25%, 100%", "Not known", "Over a limit</dt><dd>2", "Gave way to a search</dt><dd>1"])
+	for (const text of ["About one in 20", "underrepresented", "Finished with more time", "25%, 100%", "Not known", "Over a limit</dt><dd>2", "Gave way to a search</dt><dd>1", "minutes", "Lists at the result limit"])
 		expect(html).toContain(text);
 	expect(html).not.toContain("lower bounds");
 	data.comparisons.cut_off_again!.comparisons = 1;

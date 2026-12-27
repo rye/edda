@@ -44,7 +44,7 @@ export function SearchRequests({ data, status }: { data?: SearchRequestsFeed; st
 						["API started", time(window.process_started_unix)],
 					]} />
 					<p className={reports.note}>Percentiles use the upper end of each time range. Query times include the network.
-						Rows and storage that the database read are not measured. Names, places and values of a search are never kept, and neither is a filter that reads a commander's journal.</p>
+						Rows and storage that the database read are not measured. These counts omit names, places, search values and journal filters.</p>
 				</div>
 			</Panel>
 		</>}

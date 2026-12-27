@@ -3,7 +3,7 @@ import { json } from "../src/http";
 import { outcomes } from "../test/eddn-fixtures";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
-import { feedFixtures } from "../test/next-fixtures";
+import { comparisonFixture, feedFixtures } from "../test/next-fixtures";
 import { largeSystem, missingElements } from "../test/orrery-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
@@ -58,6 +58,7 @@ const indexes = [["system", "system_pkey", 18_400, 91_250_000], ["system", "syst
 /** Every answer has a new sample time, as a running server gives. */
 const feeds = () => {
 	const all = feedFixtures();
+	all["search-requests"].comparisons = comparisonFixture(seconds(1));
 	const { store } = all.coverage.snapshots!;
 	store!.source = "Galaxy database";
 	Object.assign(store!.data, { systems: 162_400_000, populated: 21_300, people: "6804000000000" });

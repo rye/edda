@@ -468,7 +468,7 @@ impl Sampler {
 		) {
 			return Choice::OtherStop;
 		}
-		if !measure::is_public(request.kind, body) {
+		if !measure::can_compare(request.kind, body) {
 			return Choice::Private;
 		}
 		let Some(first) = request.meter.outline() else {

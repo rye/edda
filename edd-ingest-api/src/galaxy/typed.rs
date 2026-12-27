@@ -17,9 +17,10 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use edd_galaxy_search::{
-	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, DEFAULT_RADIUS,
-	DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, Near,
-	Refused, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
+	DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
+	MaterialSearch, Near, Refused, StationRead, StationSearch, SystemRead, SystemSearch,
+	TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -201,6 +202,7 @@ pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacl
 		"stations" => of::<StationSearch>(kind, body),
 		"markets" => of::<MarketSearch>(kind, body),
 		"carrier-materials" => of::<CarrierMaterialSearch>(kind, body),
+		"colonies" => of::<ColonySearch>(kind, body),
 		_ if measure::kind(kind).is_some() => Ok(Some(search::Obstacle::UnsupportedSearch)),
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
@@ -275,7 +277,7 @@ async fn search_for(
 		time: state.time,
 		center: None,
 	};
-	let found = tokio::time::timeout(DEADLINE, answer(asked, kind, body))
+	let found = tokio::time::timeout(DEADLINE, Box::pin(answer(asked, kind, body)))
 		.await
 		.map_err(|_elapsed| {
 			measure::deadline();
@@ -357,6 +359,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		),
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
+		"colonies" => around!(search::find_colonies),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
 		"boxel-estimates" => boxel_estimates(asked, body).await,
 		"read-systems" => {

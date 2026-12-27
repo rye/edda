@@ -309,7 +309,7 @@ const catalogText: Record<CatalogState, string> = {
 /** What a visit could add first. */
 const catalogStep: Record<CatalogState, string> = {
 	undated: "A honk gives a date and a total", no_total: "A honk gives the total", zero_total: "A honk can correct the total",
-	missing_bodies: "FSS scans identify bodies", count_matches: "No body is missing", inconsistent: "A honk can correct the total",
+	missing_bodies: "FSS scans identify bodies", count_matches: "Check for missing scan details", inconsistent: "A honk can correct the total",
 };
 const catalogColumns = (survey: boolean): Column[] => [
 	{
@@ -322,10 +322,11 @@ const catalogColumns = (survey: boolean): Column[] => [
 		...(survey ? [] : [amount("bodies", "Reported total", row => row.catalog?.reported_total)]),
 		{
 			...amount("cataloged", "Stars and planets known", row => row.catalog?.cataloged),
-			cell: ({ catalog }) => catalog && <>{digits(catalog.cataloged)}{catalog.cataloged > 0 && <small>{digits(catalog.stars)} stars, {digits(catalog.planets)} planets and moons</small>}</>,
+			cell: ({ catalog }) => catalog && <>{digits(catalog.cataloged)}{catalog.cataloged > 0 && <small> ({digits(catalog.stars)} {catalog.stars === 1 ? "star" : "stars"}, {digits(catalog.planets)} {catalog.planets === 1 ? "planet or moon" : "planets and moons"})</small>}</>,
 		},
 		amount("detail", "Known without details", row => row.catalog?.lacking_detail),
-		amount("kind", "Signals from an unidentified body", row => row.catalog?.unknown_kind),
+		amount("kind", "Bodies of unknown type", row => row.catalog?.unknown_kind),
+		amount("absent", "Minimum bodies without a record", row => row.catalog?.no_record_at_least),
 		seen("newest_scan", "Newest scan", row => row.catalog?.newest_scan_at),
 		seen("oldest_scan", "Oldest scan", row => row.catalog?.oldest_scan_at),
 		{ ...observed, label: "System last seen" },

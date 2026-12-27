@@ -76,9 +76,10 @@ two such lists, `hotspots` and `markets`, unless it asks for `sell_radius_ly`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
 which differs from a reported `none` or 0. Times such as `updated_at` and
-`market_at` say how old the facts are. A system without `updated_at` is known only
-from plotted routes. The reports come from players, so no match does not prove
-that there is nothing.
+`market_at` say how old the facts are. A system without `updated_at` has no
+dated visit evidence. Plotted routes and some carrier reports can name a
+system without establishing a visit. A search with no matches does not
+establish absence.
 
 ### Rings with a sell nearby
 
@@ -407,9 +408,9 @@ system or Stronghold and try a smaller radius.
 
 ## Gaps in the catalog
 
-Public reports leave gaps: a system that nobody has reported from, one without a
-number of bodies, or bodies that were counted and never identified. `catalog` finds
-them. To search in the dashboard, open **Search → Systems**, choose one or more
+Use `catalog` to find systems without dated visits, systems without a reported
+body count, or bodies that were counted but never identified. In the
+dashboard, open **Search → Systems**, choose one or more
 options under **Gaps in the catalog**, set the center and radius, and submit.
 
 ```json

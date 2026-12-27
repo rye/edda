@@ -660,10 +660,10 @@ test("gaps in the catalog keep known bodies apart from missing ones and never cl
 		expect(text("main")).not.toMatch(/unvisited|never visited|undiscovered/i);
 		expect(facts(page)).toMatchObject({
 			"Catalog": "Bodies missingFSS scans identify bodies", "Bodies not cataloged": "31", "Reported total": "37",
-			"Stars and planets known": "61 stars, 5 planets and moons", "Known without details": "2", "Signals from an unidentified body": "0",
+			"Stars and planets known": "6 (1 star, 5 planets and moons)", "Known without details": "2", "Bodies of unknown type": "0", "Minimum bodies without a record": "31",
 			"Newest scan": "9 days ago", "System last seen": "1 year ago", "Unmapped": "2", "First-footfall leads": "1", "Oldest claim report": "8 days ago",
 		});
-		expect(facts(page, 1)).toMatchObject({ "Bodies not cataloged": "2", "Stars and planets known": "11 stars, 0 planets and moons", "Signals from an unidentified body": "1" });
+		expect(facts(page, 1)).toMatchObject({ "Bodies not cataloged": "2", "Stars and planets known": "1 (1 star, 0 planets and moons)", "Bodies of unknown type": "1", "Minimum bodies without a record": "1" });
 		expect(facts(page, 2).Catalog).toBe("No body totalA honk gives the total");
 		expect(card(2)).toMatch(/Unknown: .*reported total/);
 		expect(facts(page, 3).Catalog).toBe("Known only from routesA honk gives a date and a total");
@@ -677,7 +677,7 @@ test("gaps in the catalog keep known bodies apart from missing ones and never cl
 		expect<(string | undefined)[][]>([0, 1, 2].map(at => [facts(page, at).Catalog, facts(page, at)["Reported total"], facts(page, at)["Bodies not cataloged"]])).toEqual([
 			["Reported as zeroA honk can correct the total", "0", undefined],
 			["More known than reportedA honk can correct the total", "1", undefined],
-			["Total matchesNo body is missing", "1", undefined],
+			["Total matchesCheck for missing scan details", "1", undefined],
 		]);
 
 		// Time that ran out is not an answer about the systems that were not reached.

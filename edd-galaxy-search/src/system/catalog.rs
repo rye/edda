@@ -79,8 +79,10 @@ pub(super) fn any_of(states: &[CatalogState], s: &str) -> String {
 	let cataloged = format!(
 		"(SELECT count(*) FROM galaxy.body AS k WHERE k.system_address = {s}.address AND k.kind IN (2, 3))"
 	);
-	let conditions: Vec<_> = states
+	// Bound the generated SQL even if a caller repeats a state.
+	let conditions: Vec<_> = CatalogState::ALL
 		.iter()
+		.filter(|state| states.contains(state))
 		.map(|state| state.condition(s, &cataloged))
 		.collect();
 	format!("({})", conditions.join(" OR "))
@@ -162,6 +164,7 @@ mod tests {
 			(CatalogState::MissingBodies, true),
 		] {
 			assert_eq!(any_of(&[state], "s").contains("galaxy.body"), counts);
+			assert_eq!(any_of(&[state; 100], "s"), any_of(&[state], "s"));
 		}
 	}
 }

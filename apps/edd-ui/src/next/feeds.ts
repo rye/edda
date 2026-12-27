@@ -424,7 +424,7 @@ export class ReaderRefused extends Error {
 }
 
 export class FeedHttpError extends Error {
-	constructor(readonly status: number, readonly code?: string) {
+	constructor(readonly status: number, readonly code?: string, /** All that the server said, for a refused change. */ readonly answer?: unknown) {
 		super("Feed unavailable.");
 	}
 }

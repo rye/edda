@@ -95,6 +95,8 @@ export interface TileSearch {
 	center: Vec3;
 	limit?: number;
 	tileBudget?: number;
+	/** The most tiles with single systems. The way down to them is short, and does not count. */
+	leafBudget?: number;
 	manifest: Manifest;
 	loadTile: (key: string) => Promise<Tile | "absent">;
 	box?: Box;
@@ -205,7 +207,7 @@ export async function searchStale({ months, ...search }: StaleSearch): Promise<S
 
 /**
  * Nearest matching systems to `center`, best-first over the quadtree. Loads
- * tiles one at a time, at most `tileBudget` per call. Children whose
+ * tiles one at a time, at most `tileBudget` per call, and `leafBudget` of them leaves. Children whose
  * quadrant of the parent's cells holds no match are pruned. When
  * the budget stops the walk, `frontier` resumes it and the next call
  * returns the following rows; `limit` counts rows across the whole chain.
@@ -213,7 +215,7 @@ export async function searchStale({ months, ...search }: StaleSearch): Promise<S
 export async function searchTiles(search: TileSearch, { quadrants, matches }: Finder): Promise<StaleResult> {
 	const { center, manifest, loadTile, box, reachLy = Infinity } = search;
 	const limit = search.limit ?? defaultStaleLimit;
-	const tileBudget = search.tileBudget ?? defaultStaleTileBudget;
+	const tileBudget = search.tileBudget ?? defaultStaleTileBudget, leafBudget = search.leafBudget ?? Infinity;
 	const root = { level: 0, x: 0, z: 0 };
 	const resumed = search.frontier;
 	const heap = new Heap(resumed ? resumed.queue : intersects(manifest, root, box) ? [{ ...root, bound: distanceToTile(manifest, center, root) }] : []);
@@ -222,7 +224,7 @@ export async function searchTiles(search: TileSearch, { quadrants, matches }: Fi
 	let lastDistance = resumed?.lastDistance ?? 0;
 	const rows: StaleRow[] = [];
 	const absent: string[] = [];
-	let tilesLoaded = 0;
+	let tilesLoaded = 0, leavesLoaded = 0;
 	let truncated = false;
 	const confirm = (radius: number) => {
 		let taken = 0;
@@ -238,7 +240,7 @@ export async function searchTiles(search: TileSearch, { quadrants, matches }: Fi
 		const next = heap.peek();
 		confirm(next.bound);
 		if (emitted >= limit || next.bound > cutoff()) break;
-		if (tilesLoaded >= tileBudget) {
+		if (tilesLoaded >= tileBudget || leavesLoaded >= leafBudget) {
 			return {
 				rows, complete: false, coveredRadiusLy: next.bound, tilesLoaded, absent, truncated,
 				frontier: { center, box, queue: [...heap.items], pending, emitted, lastDistance },
@@ -263,6 +265,7 @@ export async function searchTiles(search: TileSearch, { quadrants, matches }: Fi
 			}
 			continue;
 		}
+		leavesLoaded++;
 		truncated ||= tile.truncated;
 		const found: StaleRow[] = [];
 		for (let i = 0; i < tile.count; i++) {

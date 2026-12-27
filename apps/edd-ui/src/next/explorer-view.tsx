@@ -553,7 +553,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cubeAt = useRef<(pixel: ScreenPoint) => Potential | undefined>(() => undefined);
 	/** Where the list of the exploration potential begins. */
 	const [spot, setSpot] = useState<Vec3>();
-	const [near, setNear] = useState<Near>();
+	// A link to a star is about what is around that star, and not around the commander.
+	const [near, setNear] = useState<Near | undefined>(() => initial.layer === "potential" && initial.system ? "view" : undefined);
 	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse, names = true) => {
 		const system = systemAt(pixel, reach, names);
 		if (system) {

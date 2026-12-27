@@ -271,7 +271,7 @@ float cities(vec3 x, float many, float across) {
 		vec3 r = random3(cell + 90);
 		if (r.z > many) continue;
 		// One that is smaller than a pixel is as much darker as it is drawn larger.
-		float wide = 0.05 + 0.16 * r.x * r.x * r.x, seen = max(wide, 0.9 / across), d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.7) / seen;
+		float wide = 0.05 + 0.11 * r.x * r.x * r.x, seen = max(wide, 0.9 / across), d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.7) / seen;
 		sum += exp(-2.2 * d * d) * (0.5 + 0.8 * r.y) * wide * wide / (seen * seen);
 	}
 	return sum;

@@ -51,9 +51,10 @@ export function biology(signals: FoundBody["signals"] | undefined) {
 	};
 }
 
-/** When somebody reported what makes the body one of this kind. */
-export function reportedAt(kind: BodyKind, body: Partial<FoundBody>) {
+/** When somebody reported what makes the body one of this kind, or the hotspots in its rings. */
+export function reportedAt(kind: BodyKind | "hotspot", body: Partial<FoundBody>) {
 	if (kind === "first_footfall") return body.claims?.observed_at;
 	if (kind === "value") return body.scanned_at;
+	if (kind === "hotspot") return body.signals_at;
 	return [body.signals_at, body.genera_at].filter(time => time != null).sort().at(-1);
 }

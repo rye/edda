@@ -1000,6 +1000,60 @@ async fn one_rule_says_when_things_were_last_seen() -> Result<()> {
 	Ok(())
 }
 
+/// The game writes `SurfaceStation` for some stations in space too.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_station_in_space_never_lands() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let dock = |id: i64, day: u8, kind: &str| {
+		let fields = json!({"event": "Docked", "MarketID": id, "StationName": "Example", "StationType": kind,
+			"StationServices": ["dock"], "LandingPads": {"Small": 1, "Medium": 1, "Large": 1}});
+		eddn("journal/1", &format!("2026-01-{day:02}T00:00:00Z"), &fields)
+	};
+	let approach =
+		json!({"MarketID": 4, "Name": "Example", "BodyID": 2, "Latitude": 1.5, "Longitude": 2.5});
+	for message in [
+		// The other type is newer, or older and later here, or only at first.
+		dock(1, 1, "Dodec"),
+		dock(1, 2, "SurfaceStation"),
+		dock(2, 2, "SurfaceStation"),
+		dock(2, 1, "Dodec"),
+		dock(3, 1, "SurfaceStation"),
+		dock(3, 2, "Coriolis"),
+		// Somebody saw where on the ground it is.
+		dock(4, 1, "Outpost"),
+		eddn("approachsettlement/1", "2026-01-02T00:00:00Z", &approach),
+		dock(4, 3, "CraterOutpost"),
+		// Any other type is replaced by a newer one.
+		dock(5, 1, "SurfaceStation"),
+		dock(5, 2, "CraterPort"),
+		dock(6, 1, "Coriolis"),
+		dock(6, 2, "Orbis"),
+	] {
+		writer.messages(vec![message]).await?;
+	}
+	let kinds: Vec<(i64, i16, String)> = sqlx::query_as(
+		"SELECT id, kind, extract(day FROM docked_at AT TIME ZONE 'UTC')::text FROM galaxy.station ORDER BY id",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	let day = |day: &str| day.to_owned();
+	// The rest of a report still counts, and with it when it was made.
+	assert_eq!(
+		kinds,
+		[
+			(1, 4, day("2")),
+			(2, 4, day("2")),
+			(3, 1, day("2")),
+			(4, 11, day("3")),
+			(5, 10, day("2")),
+			(6, 2, day("2")),
+		]
+	);
+	Ok(())
+}
+
 /// The rows about messages that wait for a place: the reason, and whether the next
 /// merge takes it.
 async fn held(db: &mut PgConnection) -> Result<Vec<(String, bool)>> {

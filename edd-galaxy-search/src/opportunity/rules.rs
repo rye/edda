@@ -115,9 +115,8 @@ impl Sides {
 	/// faction of a superpower that they support.
 	fn stance(&self, faction: &Presence) -> Stance {
 		match (self.support.of(faction), self.oppose.of(faction)) {
-			(_, Some(party @ Party::Faction(_))) => Stance::Against(party),
+			(_, Some(party @ Party::Faction(_))) | (None, Some(party)) => Stance::Against(party),
 			(Some(party), _) => Stance::For(party),
-			(None, Some(party)) => Stance::Against(party),
 			(None, None) => Stance::Neither,
 		}
 	}

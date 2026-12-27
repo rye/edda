@@ -32,7 +32,7 @@ export function Results({ mode, values, rows, name }: { mode: Mode; values: Valu
 	const [columns] = useState(() => mode.columns(values, rows));
 	const { sort } = mode.order(values);
 	return <Table label={`${mode.label} results`} columns={columns} rows={rows} rowKey={rowKey} sort={sort && [sort.column, sort.descending]} remember={name}
-		card={mode.card ?? (mode.cards?.(values) ? row => <Card columns={columns} row={row} /> : undefined)} />;
+		card={mode.card ? row => mode.card!(row, values) : mode.cards?.(values) ? row => <Card columns={columns} row={row} /> : undefined} />;
 }
 
 export type Answer = {

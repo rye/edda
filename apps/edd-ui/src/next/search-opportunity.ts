@@ -99,7 +99,7 @@ export function task(found: Opportunity) {
 
 const level = (state: string) => state === "unoccupied" ? "no longer belongs to the power" : `drops to ${words(state)}`;
 const days = (won: number | null) => won === null ? "an unknown number of days" : won === 1 ? "1 day" : `${won} days`;
-const trend = (change: number | null) => change === null ? "" : Math.abs(change) < .05 ? ", the same as a week ago" : `, ${percent(Math.abs(change))} ${change > 0 ? "more" : "less"} than a week ago`;
+const trend = (change: number | null) => change === null ? "" : Math.abs(change) < .05 ? ", the same as a week ago" : `, ${Math.abs(change).toLocaleString("en-US", { maximumFractionDigits: 1 })} points ${change > 0 ? "more" : "less"} than a week ago`;
 
 /** Why now, in sentences with the numbers that somebody reported. */
 export function reasons(found: Opportunity): string[] {

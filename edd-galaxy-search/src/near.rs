@@ -8,7 +8,6 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
 use std::{
-	collections::HashSet,
 	pin::Pin,
 	time::{Duration, Instant},
 };
@@ -64,7 +63,7 @@ impl Near {
 }
 
 impl Shell {
-	fn new(center: [f64; 3], inner: f64, outer: f64) -> Self {
+	pub(crate) fn new(center: [f64; 3], inner: f64, outer: f64) -> Self {
 		let cell = |at: f64| (at / CELL).floor();
 		let range = |axis: usize| {
 			let (from, to) = (cell(center[axis] - outer), cell(center[axis] + outer));
@@ -118,16 +117,20 @@ impl Shell {
 		}
 	}
 
-	/// The part of the shell in some cells, or nothing if it has none of them.
-	pub(crate) fn within(&self, cells: &HashSet<i32>) -> Option<Self> {
-		let cells: Vec<_> = (self.cells.iter().copied())
-			.filter(|cell| cells.contains(cell))
-			.collect();
+	/// Some of the cells of the shell, and everything in them from its inner edge out
+	/// to this distance. Nothing if it has none of them.
+	pub(crate) fn in_cells(&self, outer: f64, wanted: impl Fn(&i32) -> bool) -> Option<Self> {
+		let cells: Vec<_> = self.cells.iter().copied().filter(wanted).collect();
 		(!cells.is_empty()).then_some(Self {
 			cells,
 			stations: None,
+			outer,
 			..*self
 		})
+	}
+
+	pub(crate) fn cells(&self) -> &[i32] {
+		&self.cells
 	}
 
 	/// The cells of everything that is not farther than this from some place in the
@@ -327,13 +330,21 @@ pub(crate) fn walk_or<'a>(
 	})
 }
 
-/// Rows with what decides their places, or nothing if the time was up.
-pub(crate) type Read<'a> =
-	Pin<Box<dyn Future<Output = Result<Option<Vec<resume::Ranked>>>> + Send + 'a>>;
+/// What was found in a shell.
+pub(crate) struct Part {
+	/// Rows with what decides their places.
+	pub rows: Vec<resume::Ranked>,
+	/// Everything up to here was looked at. It is less than the end of the shell if
+	/// the time was up before.
+	pub reached: f64,
+}
+
+/// A part of a shell, or nothing if the time was up before any of it was done.
+pub(crate) type Read<'a> = Pin<Box<dyn Future<Output = Result<Option<Part>>> + Send + 'a>>;
 
 /// Reads one shell of a walk after the other.
 pub(crate) trait Reader: Send {
-	/// About how many cells a shell may have. A shell counts only when it is done.
+	/// About how many cells a shell may have.
 	fn most_cells(&self) -> f64 {
 		MOST_CELLS
 	}
@@ -370,7 +381,10 @@ impl Reader for Statement<'_> {
 				};
 				Ok((rank, row.try_get("distance")?, row.try_get("row")?))
 			});
-			ranked.collect::<Result<_>>().map(Some)
+			Ok(Some(Part {
+				rows: ranked.collect::<Result<_>>()?,
+				reached: shell.outer,
+			}))
 		})
 	}
 }
@@ -414,13 +428,13 @@ pub(crate) async fn walk_shells(
 		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
 		let shell = Shell::new(near.center, searched, outer);
 		measure::shell();
-		let Some(found) = reader.read(db, &shell, left).await? else {
+		let Some(part) = reader.read(db, &shell, left).await? else {
 			break;
 		};
-		rows.extend(found);
+		rows.extend(part.rows);
 		rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
 		rows.truncate(near.limit);
-		searched = outer;
+		searched = part.reached;
 		complete =
 			searched >= near.radius_ly || (best == Best::Nearest && rows.len() == near.limit);
 	}

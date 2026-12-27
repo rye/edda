@@ -1,5 +1,6 @@
 use super::*;
 use Certainty::{Likely, Possible, Reported};
+use Kind::{Expansion, Retreat};
 
 /// A Wednesday, the last day of the cycle.
 fn now() -> DateTime<Utc> {
@@ -10,8 +11,8 @@ fn time(text: &str) -> DateTime<Utc> {
 	text.parse().expect("a time")
 }
 
-fn ago(hours: i64) -> Option<DateTime<Utc>> {
-	Some(now() - TimeDelta::hours(hours))
+fn ago(hours: i64) -> DateTime<Utc> {
+	now() - TimeDelta::hours(hours)
 }
 
 /// Supports power 1, faction 10 and the superpower 2, and opposes power 5, faction 20
@@ -46,7 +47,7 @@ fn powerplay_changes_on_thursdays_at_seven() {
 
 fn level(power: i16, state: i16, progress: f64, over: i32, under: i32) -> Vec<Chance> {
 	let powers = Powers {
-		at: ago(1),
+		at: Some(ago(1)),
 		controller: Some(power),
 		state: Some(state),
 		progress: Some(progress),
@@ -102,12 +103,12 @@ fn an_opposed_power_is_undermined_where_it_is_weakest() {
 	let found = level(5, 2, 0.05, 0, 0);
 	assert_eq!(levels(&found), [(Kind::UndermineSystem, 1, 32_500)]);
 	assert_eq!(found[0].hinders, [Party::Power(5)]);
-	assert!(found[0].helps.is_empty());
-	assert!(level(5, 2, 0.5, 0, 0).is_empty());
+	assert_eq!(found[0].helps, []);
+	assert_eq!(level(5, 2, 0.5, 0, 0), []);
 	let urgency = |progress| level(5, 1, progress, 0, 0)[0].urgency;
 	assert!(urgency(0.05) > urgency(0.2));
 	// Nobody asked about this one.
-	assert!(level(7, 1, 0.05, 0, 0).is_empty());
+	assert_eq!(level(7, 1, 0.05, 0, 0), []);
 }
 
 #[test]
@@ -139,18 +140,18 @@ fn what_nobody_reported_is_no_reason() {
 		progress: Some(-0.1),
 		..Powers::default()
 	};
-	assert!(of_powers(&powers, &[], &sides(), now()).is_empty());
-	powers.at = ago(1);
+	assert_eq!(of_powers(&powers, &[], &sides(), now()), []);
+	powers.at = Some(ago(1));
 	assert_eq!(of_powers(&powers, &[], &sides(), now()).len(), 1);
 	powers.progress = None;
-	assert!(of_powers(&powers, &[], &sides(), now()).is_empty());
-	assert!(of_factions(&Society::default(), &sides(), now()).is_empty());
+	assert_eq!(of_powers(&powers, &[], &sides(), now()), []);
+	assert_eq!(of_factions(&Society::default(), &sides(), now()), []);
 }
 
 #[test]
 fn a_report_from_before_the_change_is_outdated() {
 	let powers = |hours| Powers {
-		at: ago(hours),
+		at: Some(ago(hours)),
 		controller: Some(1),
 		state: Some(1),
 		progress: Some(-0.1),
@@ -168,13 +169,13 @@ fn anchor(power: i16, hours: i64) -> Anchor {
 		address: 9,
 		state: 3,
 		distance: 12.0,
-		at: ago(hours),
+		at: Some(ago(hours)),
 	}
 }
 
 fn acquisition(contenders: &[(i16, f64)], anchors: &[Anchor]) -> Vec<Chance> {
 	let powers = Powers {
-		at: ago(1),
+		at: Some(ago(1)),
 		contenders: contenders.to_vec(),
 		..Powers::default()
 	};
@@ -200,8 +201,8 @@ fn a_supported_power_can_win_what_it_reaches() {
 	assert_eq!(missing(&found[0]), (120_000.0, false));
 	assert_eq!(found[0].certainty, Likely);
 	// Out of reach there is nothing to do.
-	assert!(acquisition(&[], &[]).is_empty());
-	assert!(acquisition(&[(7, 0.4)], &[]).is_empty());
+	assert_eq!(acquisition(&[], &[]), []);
+	assert_eq!(acquisition(&[(7, 0.4)], &[]), []);
 	// It has begun, so something must reach it that nobody reported lately.
 	assert_eq!(acquisition(&[(1, 0.2)], &[])[0].certainty, Possible);
 	assert_eq!(acquisition(&[], &[anchor(1, 400)])[0].certainty, Possible);
@@ -214,7 +215,7 @@ fn a_supported_power_can_win_what_it_reaches() {
 	assert_eq!(missing(&behind[0]), (90_000.0, true));
 	assert!(behind[0].urgency < contested[0].urgency);
 	// It is won, unless somebody else is close.
-	assert!(acquisition(&[(1, 1.1), (7, 0.1)], &reach).is_empty());
+	assert_eq!(acquisition(&[(1, 1.1), (7, 0.1)], &reach), []);
 	assert_eq!(
 		missing(&acquisition(&[(1, 1.1), (7, 0.9)], &reach)[0]),
 		(0.0, true)
@@ -228,7 +229,7 @@ fn winning_a_system_hinders_an_opposed_power_that_leads() {
 	assert_eq!(leads[0].hinders, [Party::Power(5)]);
 	assert_eq!(leads[0].helps, [Party::Power(1)]);
 	let trails = acquisition(&[(5, 0.1), (1, 0.2)], &reach);
-	assert!(trails[0].hinders.is_empty());
+	assert_eq!(trails[0].hinders, []);
 	assert!(leads[0].urgency > trails[0].urgency);
 }
 
@@ -249,7 +250,7 @@ fn with(mut presence: Presence, active: &[i16], pending: &[i16]) -> Presence {
 
 fn society(controller: i32, present: &[Presence]) -> Society {
 	Society {
-		at: ago(3),
+		at: Some(ago(3)),
 		controller: Some(controller),
 		present: present.to_vec(),
 		conflicts: Vec::new(),
@@ -298,13 +299,13 @@ fn a_conflict_has_a_side_to_fight_for() {
 	assert_eq!(fought(&found[0]), (Some(10), Some(30), false));
 	assert_eq!(found[0].certainty, Reported);
 	assert_eq!(found[0].helps, [Party::Faction(10)]);
-	assert!(found[0].hinders.is_empty());
+	assert_eq!(found[0].hinders, []);
 
 	// Fight for the other side of an opposed one.
 	let found = war(faction(20, 1, 0.2), faction(30, 1, 0.2));
 	assert_eq!(fought(&found[0]), (Some(30), Some(20), false));
 	assert_eq!(found[0].hinders, [Party::Faction(20)]);
-	assert!(found[0].helps.is_empty());
+	assert_eq!(found[0].helps, []);
 
 	// Both matter, and through their superpowers too.
 	let found = war(faction(20, 1, 0.2), faction(31, 2, 0.2));
@@ -317,8 +318,8 @@ fn a_conflict_has_a_side_to_fight_for() {
 	assert_eq!(found[0].hinders, [Party::Faction(20)]);
 
 	// Two that are supported, or two that nobody named.
-	assert!(war(faction(10, 1, 0.2), faction(31, 2, 0.2)).is_empty());
-	assert!(war(faction(30, 1, 0.2), faction(31, 1, 0.2)).is_empty());
+	assert_eq!(war(faction(10, 1, 0.2), faction(31, 2, 0.2)), []);
+	assert_eq!(war(faction(30, 1, 0.2), faction(31, 1, 0.2)), []);
 }
 
 #[test]
@@ -327,7 +328,7 @@ fn a_conflict_that_is_decided_or_long_ago_is_over() {
 		let red = with(faction(10, 1, 0.3), &[9], &[]);
 		let blue = with(faction(30, 1, 0.3), &[9], &[]);
 		let mut found = society(10, &[red, blue]);
-		found.at = ago(hours);
+		found.at = Some(ago(hours));
 		found.conflicts = vec![conflict(3, status, [(10, days[0]), (30, days[1])])];
 		let mut found = of_factions(&found, &sides(), now());
 		found.retain(|one| one.kind == Kind::Conflict);
@@ -338,10 +339,10 @@ fn a_conflict_that_is_decided_or_long_ago_is_over() {
 	assert_eq!(active[0].actions, VOTE);
 	assert!(active[0].urgency > fighting(2, [3, 0], 3)[0].urgency);
 	assert!(active[0].urgency > fighting(1, [0, 0], 3)[0].urgency);
-	assert!(fighting(2, [4, 1], 3).is_empty());
+	assert_eq!(fighting(2, [4, 1], 3), []);
 	let old = fighting(2, [1, 1], 30);
 	assert_eq!((old[0].is_outdated, old[0].certainty), (true, Possible));
-	assert!(fighting(2, [1, 1], 9 * 24).is_empty());
+	assert_eq!(fighting(2, [1, 1], 9 * 24), []);
 }
 
 #[test]
@@ -369,7 +370,7 @@ fn a_state_alone_shows_a_conflict_without_its_opponent() {
 	));
 	// The state of the opponent says nothing about a side to take for a superpower.
 	let found = society(30, &[with(faction(31, 2, 0.3), &[25], &[])]);
-	assert!(of_factions(&found, &sides(), now()).is_empty());
+	assert_eq!(of_factions(&found, &sides(), now()), []);
 }
 
 #[test]
@@ -396,11 +397,11 @@ fn control_is_at_stake_between_near_equals() {
 	let against = found(faction(20, 1, 0.31), faction(30, 1, 0.30));
 	assert_eq!(sides_of(&against[0]), (30, 20));
 	assert_eq!(against[0].hinders, [Party::Faction(20)]);
-	assert!(found(faction(10, 1, 0.40), faction(30, 1, 0.30)).is_empty());
-	assert!(found(faction(10, 1, 0.06), faction(30, 1, 0.06)).is_empty());
+	assert_eq!(found(faction(10, 1, 0.40), faction(30, 1, 0.30)), []);
+	assert_eq!(found(faction(10, 1, 0.06), faction(30, 1, 0.06)), []);
 	// Influence stands still in a conflict.
 	let fights = with(faction(30, 1, 0.30), &[25], &[]);
-	assert!(found(faction(10, 1, 0.31), fights).is_empty());
+	assert_eq!(found(faction(10, 1, 0.31), fights), []);
 }
 
 #[test]
@@ -410,7 +411,6 @@ fn a_faction_retreats_and_expands_at_its_thresholds() {
 		let found = of_factions(&society(99, &[one]), &sides(), now());
 		(found.into_iter().next()).map(|one| (one.kind, one.certainty, one.hinders.is_empty()))
 	};
-	use Kind::{Expansion, Retreat};
 	assert_eq!(of(10, 0.05, &[20], &[]), Some((Retreat, Reported, true)));
 	assert_eq!(of(10, 0.02, &[], &[20]), Some((Retreat, Reported, true)));
 	assert_eq!(of(20, 0.02, &[], &[]), Some((Retreat, Likely, false)));

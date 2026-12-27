@@ -43,6 +43,14 @@ export interface ClaimStation {
 	system: Omit<Nearby, "distance_ly">;
 }
 
+/** Something that can be out of date. Each `kind` has to be one of `signs` below. */
+export interface Warning {
+	kind: string;
+	/** The name of a station or construction site. */
+	name: string | null;
+	seen_at: string | null;
+}
+
 /** A system that can be claimed, as `/v1/dashboard/search/galaxy/colonies` gives it. A planner starts from one of these. */
 export interface Colony {
 	address: string;
@@ -66,6 +74,8 @@ export interface Colony {
 	body_count?: number | null;
 	updated_at?: string | null;
 	scan?: { state: "complete" | "partial" | "unknown_total" | "none"; reported_total: number | null; known: number; scanned: number };
+	/** What can mean that it is claimed already, or that somebody lives there. */
+	warnings?: readonly Warning[];
 	bodies?: { stars: number; planets: number; landable: number; kinds: readonly { class: string; count: number; landable: number }[] };
 	/** The landable rocky world that is nearest to the star. */
 	refinery_world?: { body_id: number; name: string | null; arrival_ls: number | null } | null;
@@ -74,7 +84,8 @@ export interface Colony {
 	port_economies?: readonly { economy: string; bodies: number }[];
 }
 
-export const ly = (distance: number) => `${distance.toLocaleString("en-US", { maximumFractionDigits: 1 })} ly`;
+export const tenth = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
+export const ly = (distance: number) => `${tenth(distance)} ly`;
 
 const counted: Readonly<Record<string, readonly [one: string, many: string]>> = {
 	landable_rocky: ["landable rocky world", "landable rocky worlds"],
@@ -96,18 +107,19 @@ const counted: Readonly<Record<string, readonly [one: string, many: string]>> = 
 	neutron_stars: ["neutron star", "neutron stars"],
 	neighbors: ["inhabited system within 15 ly", "inhabited systems within 15 ly"],
 };
-const placed: Readonly<Record<string, (colony: Colony, distance: number) => string>> = {
+const placed: Readonly<Record<string, (colony: Colony, distance: number, hasHome: boolean) => string>> = {
 	// Without a home system the start of the search takes its place.
-	home: ({ distance_ly: away }, distance) => `${ly(distance)} from ${away === distance ? "the start" : "home"}`,
+	home: (_, distance, hasHome) => `${ly(distance)} from ${hasHome ? "home" : "the start"}`,
 	supply_hub: ({ supply_hub: hub }, distance) => `${ly(distance)} from supplies in ${hub?.name ?? "a large system"}`,
 	power_support: ({ power_support: support }) => support?.power ? `In reach of ${powerName(support.power)}` : "In reach of a power",
 };
 /** Every fact that has words. */
 export const knownFacts: readonly string[] = [...Object.keys(counted), ...Object.keys(placed)];
 
-export function reasonText(colony: Colony, { fact, count: amount = 1, distance_ly = 0 }: Reason) {
+/** `hasHome` says whether the search has a home or supply system. */
+export function reasonText(colony: Colony, { fact, count: amount = 1, distance_ly = 0 }: Reason, hasHome = false) {
 	if (Object.hasOwn(counted, fact)) return count(amount, ...counted[fact] as [string, string]);
-	return Object.hasOwn(placed, fact) ? placed[fact](colony, distance_ly) : words(fact);
+	return Object.hasOwn(placed, fact) ? placed[fact](colony, distance_ly, hasHome) : words(fact);
 }
 
 /** The reasons that count most, first. */
@@ -118,17 +130,33 @@ export function scanText({ scan }: Colony) {
 	if (!scan) return undefined;
 	const { state, reported_total: total, scanned } = scan;
 	switch (state) {
-		case "complete": return { tone: "ok", label: "Fully scanned", text: `All ${count(total ?? scanned, "body", "bodies")} are known.` } as const;
+		case "complete": return { tone: "ok", label: "Fully scanned", text: `All ${count(total ?? scanned, "body", "bodies")} are known. Life, hotspots and ring reserves can still be missing.` } as const;
 		case "partial": return { tone: "warn", label: `${scanned} of ${total} bodies scanned`, text: "The others can only add to its scores." } as const;
 		case "unknown_total": return { tone: "warn", label: `${count(scanned, "body", "bodies")} scanned`, text: "Nobody reported how many there are. Others can only add to its scores." } as const;
 		default: return { tone: "quiet", label: "Not scanned", text: "Nobody reported its bodies, so the low scores say nothing about them." } as const;
 	}
 }
 
+const signs: Readonly<Record<string, (name: string) => string>> = {
+	unknown_station: name => `${name} was reported here, and nobody said what it is. If it is a port, the system is taken.`,
+	construction_site: name => `${name} was here. Later reports still say that nobody lives here, so that claim has probably ended.`,
+	colonization_beacon: () => "A colonization beacon was reported here. It belongs to a claim, which may have ended since.",
+	unknown_population: () => "Nobody reported whether people live here.",
+};
+export const warningText = ({ kind, name }: Warning) => (Object.hasOwn(signs, kind) ? signs[kind] : () => `${words(kind)}.`)(name ?? "An unnamed station");
+/** Every warning that has words. */
+export const knownWarnings: readonly string[] = Object.keys(signs);
+
+/** How the total follows from the scores, with the weights of the search. */
+export function totalText({ total, scores }: Colony, weights: Readonly<Record<string, unknown>>) {
+	const each = aspects.map(aspect => [scores[aspect].score, Number(weights[aspect] ?? 5)] as const);
+	return `(${each.map(([score, weight]) => `${tenth(score)} × ${weight}`).join(" + ")}) ÷ ${each.reduce((sum, [, weight]) => sum + weight, 0)} = ${tenth(total)}`;
+}
+
 /** What to look at in the game first. Eddington cannot see any of it. */
 export function checks({ refinery_world: rocky, claim_station: claim, details_missing: isShort }: Colony) {
 	return [
-		"Nobody has claimed it yet. The colonization contact at the station shows that.",
+		"Nobody has claimed it yet, and it needs no permit. The colonization contact at the station and the galaxy map show that.",
 		"There is an orbital site for the first port, such as a Dodec or another T2 or T3 port with outfitting.",
 		...rocky ? [`${rocky.name ?? "The rocky world"}${rocky.arrival_ls == null ? "" : `, ${arrival(rocky.arrival_ls)} from the star,`} has a site for a Civilian surface port and room for a Refinery Hub.`] : [],
 		...claim ? [`${claim.name ?? "The station"} still has its colonization contact.`] : isShort ? [] : ["A station within 15 ly has a colonization contact. None is known."],

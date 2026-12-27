@@ -53,16 +53,9 @@ fn has_sent(query: &Value, arguments: &Value) -> bool {
 		.is_some_and(|arguments| arguments.iter().all(has_field))
 }
 
-#[tokio::test]
-async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> {
-	let app = Router::new().route("/v1/galaxy/search/{kind}", post(typed_search));
-	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-	let url = format!("http://{}", listener.local_addr()?);
-	let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-	let token = support::TemporaryToken::new(TOKEN)?;
-	let mut client = support::Client::start_at(&token.0, &url, None, &[]).await?;
-	let tools = client.request("tools/list", json!({})).await?;
-	for (tool, kind, arguments) in [
+/// Tools, the kinds of searches that they send, and arguments.
+fn searches() -> Vec<(&'static str, &'static str, Value)> {
+	vec![
 		("galaxy_systems", "systems", json!({"near_system": "Sol"})),
 		(
 			"galaxy_systems",
@@ -129,7 +122,19 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		("galaxy_read_station", "read-station", json!({"id": "7"})),
 		("galaxy_history", "history", json!({"system": "Sol"})),
 		("galaxy_terms", "terms", json!({"vocabulary": "economy"})),
-	] {
+	]
+}
+
+#[tokio::test]
+async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> {
+	let app = Router::new().route("/v1/galaxy/search/{kind}", post(typed_search));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+	let url = format!("http://{}", listener.local_addr()?);
+	let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+	let token = support::TemporaryToken::new(TOKEN)?;
+	let mut client = support::Client::start_at(&token.0, &url, None, &[]).await?;
+	let tools = client.request("tools/list", json!({})).await?;
+	for (tool, kind, arguments) in searches() {
 		let listed = tools["tools"]
 			.as_array()
 			.unwrap()

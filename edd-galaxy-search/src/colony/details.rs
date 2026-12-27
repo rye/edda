@@ -91,6 +91,16 @@ async fn read(
 	rows.collect::<Result<_>>().map(Some)
 }
 
+/// SQL for what can mean that a system `s` is claimed already: a station of an unknown
+/// type, a construction site, or the beacon that a claim starts with. No other station
+/// is in a system that the search offers, except for carriers and megaships.
+const SIGNS: &str = "SELECT CASE WHEN t.kind IS NULL THEN 'unknown_station' ELSE 'construction_site' END AS kind,
+		coalesce(t.given_name, t.name) AS name, t.updated_at AS seen_at
+	FROM galaxy.station AS t WHERE t.system_address = s.address
+		AND (t.kind NOT IN (7, 8, 9) OR t.kind IS NULL AND coalesce(t.name, '') !~ '^[A-Z0-9]{3}-[A-Z0-9]{3}$')
+	UNION ALL SELECT 'colonization_beacon', NULL, max(g.seen_at)
+	FROM galaxy.system_signal AS g WHERE g.system_address = s.address AND g.kind = 21 HAVING count(*) > 0";
+
 fn systems(addresses: Vec<i64>) -> QueryBuilder<Postgres> {
 	let mut query = QueryBuilder::new(format!(
 		"SELECT s.address, jsonb_build_object(
@@ -99,6 +109,8 @@ fn systems(addresses: Vec<i64>) -> QueryBuilder<Postgres> {
 			'star_class', {star_class},
 			'body_count', s.body_count,
 			'updated_at', s.updated_at,
+			'population', s.population,
+			'warnings', (SELECT jsonb_agg(to_jsonb(w) ORDER BY w.seen_at DESC) FROM ({SIGNS}) AS w),
 			'bodies', (SELECT jsonb_agg(jsonb_build_object(
 					'body_id', b.body_id, 'kind', b.kind, 'code', b.class, 'class', {class},
 					'name', coalesce(b.name, btrim(concat(n.name, ' ', b.designation))),
@@ -227,6 +239,11 @@ fn describe(row: &mut Value, system: &Value) {
 	] {
 		row[field] = system[field].clone();
 	}
+	let mut warnings: Vec<_> = list(system, "warnings").cloned().collect();
+	if system["population"].is_null() {
+		warnings.push(json!({"kind": "unknown_population", "name": null, "seen_at": null}));
+	}
+	row["warnings"] = json!(warnings);
 	row["scan"] =
 		json!({"state": state, "reported_total": total, "known": bodies.len(), "scanned": scanned});
 	row["bodies"] = json!({
@@ -340,6 +357,20 @@ mod tests {
 			let found: Vec<_> = favored(&body(1, code, false, &more)).into_iter().collect();
 			assert_eq!(found, expected, "{code} {more}");
 		}
+	}
+
+	#[test]
+	fn only_an_unknown_population_is_a_warning() {
+		let warnings = |population: Value| {
+			let mut row = json!({});
+			describe(&mut row, &json!({"population": population}));
+			row["warnings"].clone()
+		};
+		assert_eq!(warnings(json!(0)), json!([]));
+		assert_eq!(
+			warnings(json!(null)),
+			json!([{"kind": "unknown_population", "name": null, "seen_at": null}])
+		);
 	}
 
 	#[test]

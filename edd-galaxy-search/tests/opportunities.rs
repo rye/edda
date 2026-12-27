@@ -153,21 +153,21 @@ fn unoccupied(name: &str, x: f64, contenders: &[(&str, f64)]) -> Message {
 }
 
 fn fighting(name: &str, x: f64, kind: &str, status: &str) -> Message {
-	let states = if status == "active" {
+	let field = if status == "active" {
 		"ActiveStates"
 	} else {
 		"PendingStates"
 	};
-	let side = |name| {
-		let mut side = presence(name, 0.3);
-		side[states] = json!([{"State": kind}]);
-		side
+	let presence_of = |name| {
+		let mut presence = presence(name, 0.3);
+		presence[field] = json!([{"State": kind}]);
+		presence
 	};
 	jump(
 		name,
 		x,
 		2,
-		&json!({"SystemFaction": {"Name": "Red"}, "Factions": [side("Red"), side("Blue"), presence("Folk", 0.4)],
+		&json!({"SystemFaction": {"Name": "Red"}, "Factions": [presence_of("Red"), presence_of("Blue"), presence("Folk", 0.4)],
 			"Conflicts": [{"WarType": kind, "Status": status,
 				"Faction1": {"Name": "Blue", "Stake": "", "WonDays": 2},
 				"Faction2": {"Name": "Red", "Stake": "Red Dock", "WonDays": 1}}]}),

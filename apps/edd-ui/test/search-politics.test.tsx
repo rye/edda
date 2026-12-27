@@ -90,10 +90,10 @@ test("influence says how it changed, if anybody knows", () => {
 	expect(words({ ...common, kind: "retreat", why }).slice(1)).toEqual(["Raise the influence of Red so that it can stay.", "for Red", "It has 2%.", "Below 2.5% it starts to retreat."]);
 	const against = { ...common, helps: [], hinders: common.helps };
 	expect(words({ ...against, kind: "expansion", why: { ...why, influence_percent: 71, change_in_a_week: 3.5 } }).slice(1))
-		.toEqual(["Work for the others so that Red can’t expand.", "for the other factions", "It has 71%, 3.5% more than a week ago.", "From 75% on it expands to another system."]);
+		.toEqual(["Work for the others so that Red can’t expand.", "for the other factions", "It has 71%, 3.5 points more than a week ago.", "From 75% on it expands to another system."]);
 	const standing = (faction: string, influence_percent: number, change_in_a_week: number | null) => ({ faction, influence_percent, change_in_a_week });
 	expect(words({ ...common, kind: "control", why: { controller: standing("Green", 32, 0), challenger: standing("Red", 30, -2), work_for: "Red", against: "Green" } }).slice(1, 5))
-		.toEqual(["Work for Red against Green.", "for Red", "Green controls it with 32%, the same as a week ago.", "Red has 30%, 2% less than a week ago."]);
+		.toEqual(["Work for Red against Green.", "for Red", "Green controls it with 32%, the same as a week ago.", "Red has 30%, 2 points less than a week ago."]);
 });
 
 test("a faction gains from what is done with it, and a power from anywhere in the system", () => {

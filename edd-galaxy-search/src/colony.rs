@@ -5,10 +5,10 @@
 //! What is behind the points of the best is [read afterwards](details).
 use crate::{
 	Found, Near, locate, measure,
-	near::{Best, Read, Reader, Shell, run, walk_shells},
+	near::{Best, Part, Read, Reader, Shell, run, walk_shells},
 	refuse,
 	resume::Ranked,
-	system::{Claim, UNCLAIMED},
+	system::Claim,
 	terms::{codes, faction},
 };
 use anyhow::{Result, ensure};
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, QueryBuilder, Row, postgres::PgRow};
 use std::{
-	collections::HashMap,
+	collections::{HashMap, HashSet},
 	time::{Duration, Instant},
 };
 
@@ -117,7 +117,8 @@ pub struct ColonySearch {
 	pub claim_faction: Option<String>,
 	/// Allegiance of that same station, for example empire.
 	pub claim_allegiance: Option<String>,
-	/// This minor faction must control the system with that station.
+	/// This minor faction must control the system with that station, whoever owns
+	/// the station.
 	pub departure_faction: Option<String>,
 	/// This power must control the system with that station.
 	pub departure_power: Option<String>,
@@ -136,6 +137,12 @@ struct Politics {
 }
 
 impl Politics {
+	/// Whether the station from which to claim is named in some way. Without that an
+	/// inhabited system is enough, because many contacts are not reported.
+	fn needs_station(self) -> bool {
+		self.claim.required() || self.faction.is_some() || self.power.is_some()
+	}
+
 	async fn new(db: &mut PgConnection, search: &ColonySearch) -> Result<Self> {
 		let claim_faction = search.claim_faction.as_deref();
 		let allegiance = search.claim_allegiance.as_slice();
@@ -193,6 +200,9 @@ pub async fn find_colonies(
 		must_support: politics.support.is_some(),
 		inhabited: Inhabited::new(politics),
 		limit: near.limit,
+		radius_ly: near.radius_ly,
+		read: HashSet::new(),
+		waiting: Vec::new(),
 	};
 	let walking = time.saturating_sub(start.elapsed()).mul_f64(0.85);
 	let mut found = walk_shells(db, near, Best::Ranked, walking, &mut candidates).await?;
@@ -224,48 +234,70 @@ const BODIES: [(Fact, &str); 14] = [
 	(Fact::NeutronStars, "b.class = 60"),
 ];
 
-/// Those about rings and signals, each with a statement for the system of `b`.
+/// Those about rings and signals, each with a statement for the system `s`.
 const EXTRAS: [(Fact, &str); 3] = [
 	(
 		Fact::OreRings,
-		"SELECT count(*) FROM galaxy.ring AS r WHERE r.system_address = b.system_address
+		"SELECT count(*) FROM galaxy.ring AS r WHERE r.system_address = s.address
 			AND r.class IN (2, 3, 4)",
 	),
 	(
 		Fact::Life,
 		"SELECT count(DISTINCT g.body_id) FROM galaxy.body_signal AS g
-			WHERE g.system_address = b.system_address AND g.ring = 0
+			WHERE g.system_address = s.address AND g.ring = 0
 			AND (g.signal = 1 OR g.signal BETWEEN 101 AND 199)",
 	),
 	(
 		Fact::Hotspots,
 		"SELECT coalesce(sum(g.count), 0)::bigint FROM galaxy.body_signal AS g
-			WHERE g.system_address = b.system_address AND g.ring > 0",
+			WHERE g.system_address = s.address AND g.ring > 0",
 	),
 ];
 
-/// Counts of a list of systems, by primary key: how many bodies were scanned, and
-/// then the facts of [`BODIES`] and [`EXTRAS`]. A system without bodies has no row.
+/// SQL for a system `s` without a station of its own.
+///
+/// One of an unknown type can be a carrier that is gone, so it does not count here.
+/// Neither does a construction site if the system was reported without people more
+/// than five weeks later: a claim ends if its first port is not done in four. The rows
+/// [warn](details) of both.
+const FREE: &str = "NOT EXISTS (SELECT FROM galaxy.station AS h
+	WHERE h.system_address = s.address AND h.kind NOT IN (7, 8, 9)
+	AND NOT coalesce((h.kind IN (15, 16) OR 10 = ANY(h.services)) AND s.population = 0
+		AND s.society_at > h.updated_at + interval '35 days', false))";
+
+/// Counts for each of these systems that is [`FREE`], by primary key: how many bodies
+/// were scanned, and then the facts of [`BODIES`] and [`EXTRAS`].
 fn counts(addresses: Vec<i64>) -> QueryBuilder<sqlx::Postgres> {
 	let counts = std::iter::once(details::SCANNED)
 		.chain(BODIES.map(|(_, condition)| condition))
 		.map(|condition| format!("count(*) FILTER (WHERE {condition})"))
 		.chain(EXTRAS.map(|(_, statement)| format!("({statement})")));
 	let mut query = QueryBuilder::new(format!(
-		"SELECT b.system_address AS address, ARRAY[{}] AS counts
-		FROM galaxy.body AS b WHERE b.system_address = ANY(",
+		"SELECT s.address, c.counts FROM galaxy.system AS s CROSS JOIN LATERAL (
+			SELECT ARRAY[{}] AS counts FROM galaxy.body AS b WHERE b.system_address = s.address
+		) AS c WHERE {FREE} AND s.address = ANY(",
 		counts.collect::<Vec<_>>().join(", ")
 	));
-	query
-		.push_bind(addresses)
-		.push(") GROUP BY b.system_address");
+	query.push_bind(addresses).push(")");
 	query
 }
 
-/// Systems whose bodies are read at once.
-const BATCH: usize = 2_000;
+/// About how many systems are counted at once. If the time is up, what was counted
+/// before stays.
+const BATCH: usize = 500;
 
-/// A system that can be claimed.
+/// Where a batch ends that starts here. Systems at the same distance stay together,
+/// because a walk goes on behind the distance that it reached.
+fn batch_end(systems: &[(Candidate, Surroundings)], start: usize) -> usize {
+	let distance = |at: usize| systems[at].0.distance;
+	let mut end = (start + BATCH).min(systems.len());
+	while end < systems.len() && distance(end).total_cmp(&distance(end - 1)).is_eq() {
+		end += 1;
+	}
+	end
+}
+
+/// A system that nobody is known to live in.
 struct Candidate {
 	address: i64,
 	at: [f64; 3],
@@ -291,12 +323,19 @@ struct Candidates<'a> {
 	must_support: bool,
 	inhabited: Inhabited,
 	limit: usize,
+	radius_ly: f64,
+	/// Map cells that were read. Most are in several shells, and one that was not in
+	/// reach before can be later.
+	read: HashSet<i32>,
+	/// What was in those cells farther out than the walk has got, nearest first.
+	waiting: Vec<Candidate>,
 }
 
 impl Reader for Candidates<'_> {
-	/// A dense shell of this size takes about a second.
+	/// One statement reads all systems in the new cells of a shell, and what an
+	/// unfinished one has read is lost. In a dense place that is some thousand systems.
 	fn most_cells(&self) -> f64 {
-		250.0
+		64.0
 	}
 
 	fn read<'a>(
@@ -310,62 +349,95 @@ impl Reader for Candidates<'_> {
 }
 
 impl Candidates<'_> {
+	/// The cells of a shell that are in reach and not read yet, out to the radius.
+	fn unread(&self, shell: &Shell) -> Option<Shell> {
+		shell.in_cells(self.radius_ly, |cell| {
+			self.inhabited.can_reach(*cell) && !self.read.contains(cell)
+		})
+	}
+
+	/// Reads the systems in the cells of a shell that are not read yet. False if the
+	/// time was up.
+	async fn load(&mut self, db: &mut PgConnection, shell: &Shell, time: Duration) -> Result<bool> {
+		let Some(unread) = self.unread(shell) else {
+			return Ok(true);
+		};
+		let mut query = QueryBuilder::new("SELECT s.address, s.x, s.y, s.z, s.body_count, ");
+		unread.distance(&mut query, "s");
+		query.push(" AS distance FROM galaxy.system AS s WHERE ");
+		unread.bound(&mut query, "s");
+		query.push(" AND coalesce(s.population, 0) = 0");
+		let Some(rows) = run(db, query, time).await? else {
+			return Ok(false);
+		};
+		self.read.extend(unread.cells());
+		for row in &rows {
+			self.waiting.push(Candidate::read(row)?);
+		}
+		self.waiting
+			.sort_by(|a, b| (a.distance.total_cmp(&b.distance)).then(a.address.cmp(&b.address)));
+		Ok(true)
+	}
+
 	async fn read_shell(
 		&mut self,
 		db: &mut PgConnection,
 		shell: &Shell,
 		time: Duration,
-	) -> Result<Option<Vec<Ranked>>> {
+	) -> Result<Option<Part>> {
 		let start = Instant::now();
 		let left = || time.saturating_sub(start.elapsed());
-		if !self.inhabited.load(db, shell, time).await? {
+		if !self.inhabited.load(db, shell, time).await? || !self.load(db, shell, left()).await? {
 			return Ok(None);
 		}
-		let Some(shell) = self.inhabited.within_reach(shell) else {
-			return Ok(Some(Vec::new()));
-		};
-		let mut query = QueryBuilder::new("SELECT s.address, s.x, s.y, s.z, s.body_count, ");
-		shell.distance(&mut query, "s");
-		query.push(" AS distance FROM galaxy.system AS s WHERE ");
-		shell.bound(&mut query, "s");
-		query.push(" AND ").push(UNCLAIMED);
-		let Some(rows) = run(db, query, left()).await? else {
-			return Ok(None);
-		};
-		let mut systems = Vec::new();
-		for row in &rows {
-			let system = Candidate::read(row)?;
-			let around = self.inhabited.around(system.at);
-			if around.has_departure && (!self.must_support || around.support.is_some()) {
-				systems.push((system, around));
-			}
-		}
-		// Neighbors on the disk, and an order for systems with the same total.
-		systems.sort_by_key(|(system, _)| system.address);
+		let inside = (self.waiting).partition_point(|system| system.distance <= shell.outer);
+		let mut systems: Vec<_> = (self.waiting.drain(..inside))
+			.map(|system| {
+				let around = self.inhabited.around(system.at);
+				(system, around)
+			})
+			.filter(|(_, around)| {
+				around.has_departure && (!self.must_support || around.support.is_some())
+			})
+			.collect();
 		let mut best: Vec<Ranking<'_>> = Vec::new();
-		for batch in systems.chunks(BATCH) {
-			let addresses = batch.iter().map(|(system, _)| system.address).collect();
+		let mut done = 0;
+		while done < systems.len() {
+			let end = batch_end(&systems, done);
+			let batch = &systems[done..end];
+			let mut addresses: Vec<_> = batch.iter().map(|(system, _)| system.address).collect();
+			// Neighbors on the disk.
+			addresses.sort_unstable();
 			let Some(rows) = run(db, counts(addresses), left()).await? else {
-				return Ok(None);
+				break;
 			};
 			let mut known: HashMap<i64, Vec<i64>> = HashMap::with_capacity(rows.len());
 			for row in &rows {
 				known.insert(row.try_get("address")?, row.try_get("counts")?);
 			}
-			for (system, around) in batch {
-				let counts = known
-					.get(&system.address)
-					.map_or(&[] as &[_], Vec::as_slice);
-				best.extend(self.rank(system, around, counts));
-			}
+			best.extend(batch.iter().filter_map(|(system, around)| {
+				self.rank(system, around, known.get(&system.address)?)
+			}));
 			best.sort_by(|a, b| {
 				(b.total.total_cmp(&a.total))
 					.then(a.system.distance.total_cmp(&b.system.distance))
 					.then(a.system.address.cmp(&b.system.address))
 			});
 			best.truncate(self.limit);
+			done = end;
 		}
-		Ok(Some(best.iter().map(Ranking::row).collect()))
+		let rows = best.iter().map(Ranking::row).collect();
+		let reached = if done == systems.len() {
+			shell.outer
+		} else if done == 0 {
+			return Ok(None);
+		} else {
+			let reached = systems[done - 1].0.distance;
+			let rest = systems.drain(done..).map(|(system, _)| system);
+			self.waiting.splice(..0, rest);
+			reached
+		};
+		Ok(Some(Part { rows, reached }))
 	}
 
 	/// The place of a system in the order, or nothing if it lacks what it must have.
@@ -375,10 +447,7 @@ impl Candidates<'_> {
 		around: &'s Surroundings,
 		counts: &[i64],
 	) -> Option<Ranking<'s>> {
-		// Nobody has scanned a system without counts.
-		let (scanned, counts) = counts
-			.split_first()
-			.map_or((0, counts), |(&scanned, counts)| (scanned, counts));
+		let (&scanned, counts) = counts.split_first()?;
 		let mut facts = Facts::default();
 		let names = BODIES.iter().chain(&EXTRAS).map(|(fact, _)| *fact);
 		#[expect(clippy::cast_precision_loss, reason = "counts of bodies are small")]
@@ -455,5 +524,63 @@ impl Ranking<'_> {
 			"power_support": place(self.around.support),
 		});
 		(self.total, self.system.distance, row)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn system(address: i64, distance: f64) -> (Candidate, Surroundings) {
+		let system = Candidate {
+			address,
+			at: [distance, 0.0, 0.0],
+			distance,
+			body_count: None,
+		};
+		(system, Surroundings::default())
+	}
+
+	#[test]
+	fn systems_at_the_same_distance_are_in_the_same_batch() {
+		let distances = (0..BATCH + 20).map(|at| if at < BATCH - 5 { 1.0 } else { 2.0 });
+		let systems: Vec<_> = (0..)
+			.zip(distances)
+			.map(|(id, at)| system(id, at))
+			.collect();
+		assert_eq!(batch_end(&systems, 0), systems.len());
+		assert_eq!(batch_end(&systems[..BATCH], 0), BATCH);
+		assert_eq!(batch_end(&systems[..3], 1), 3);
+	}
+
+	/// Thin shells share most of their cells, and reading those again would take more
+	/// time than anything else.
+	#[test]
+	fn no_cell_is_read_twice() {
+		let search = ColonySearch::default();
+		let center = [3.0, -8.0, 20.0];
+		let mut candidates = Candidates {
+			search: &search,
+			home: center,
+			must_support: false,
+			inhabited: Inhabited::everywhere(center, 300.0),
+			limit: 10,
+			radius_ly: 300.0,
+			read: HashSet::new(),
+			waiting: Vec::new(),
+		};
+		let whole = Shell::new(center, 0.0, 300.0);
+		let mut read = Vec::new();
+		let mut inner = 0.0;
+		while inner < 300.0 {
+			let shell = Shell::new(center, inner, inner + 4.0);
+			if let Some(unread) = candidates.unread(&shell) {
+				read.extend_from_slice(unread.cells());
+				candidates.read.extend(unread.cells());
+			}
+			inner += 4.0;
+		}
+		read.sort_unstable();
+		assert_eq!(read, whole.cells());
 	}
 }

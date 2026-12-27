@@ -24,6 +24,15 @@ export interface Presence {
 }
 
 interface Neighbor {
+	controlling_faction?: string | null;
+	claim_station?: {
+		id: string;
+		name: string | null;
+		faction: string | null;
+		largest_pad: PadSize | null;
+		arrival_ls: number | null;
+		docked_at: string | null;
+	};
 	name: string | null;
 	address: string;
 	distance_ly: number;
@@ -85,6 +94,7 @@ export interface Row {
 	powers?: string[] | null;
 	survey?: Survey;
 	catalog?: Catalog;
+	departure?: Neighbor;
 	support?: Neighbor;
 	system_address: string;
 	system_name?: string | null;
@@ -213,7 +223,7 @@ export const places: Readonly<Record<string, Column["cell"]>> = {
 	station: row => named(<StationIcon type={row.station_type} size="2rem" />, <strong>{stationName({ name: row.station_name })}</strong>, stationType(row.station_type)),
 	body: row => named(<BodyArt body={row.body ?? { body_id: Number(row.body_id), name: row.body_name, kind: "planet", class: row.sub_type }} address={row.system_address} size="2rem" tight />,
 		<strong>{row.body_name ?? "Unnamed body"}</strong>, classWords({ class: row.sub_type })),
-	support: undefined,
+	claim_port: undefined, departure: undefined, support: undefined,
 };
 
 const distance = amount("distance", "Distance", row => row.distance_ly, { unit: " ly", most: 1, descending: false });
@@ -258,6 +268,24 @@ export const stationColumns = ({ services, module, ship }: Values): Column[] => 
 
 const states = (names?: string[] | null) => names?.map(words).join(", ");
 export const pocket: Column = { ...amount("pocket", "Leads within 30 ly", row => row.survey?.footfalls_within_30_ly), big: true };
+// Only older searches for systems ask for these. Colonization has cards.
+const claimColumns = inGroup("Claim from", [
+	{ ...text("claim_port", "Claim station", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
+		cell: row => row.departure?.claim_station && <StationLink station={row.departure.claim_station}>{stationName(row.departure.claim_station)}</StationLink> },
+	text("claim_owner", "Station owner", row => row.departure?.claim_station?.faction),
+	text("claim_pad", "Station’s largest pad", row => row.departure?.claim_station?.largest_pad && words(row.departure.claim_station.largest_pad)),
+	{ ...amount("claim_arrival", "Station arrival", row => row.departure?.claim_station?.arrival_ls, { descending: false }), cell: row => lightSeconds(row.departure?.claim_station?.arrival_ls) },
+	seen("claim_age", "Contact reported", row => row.departure?.claim_station?.docked_at),
+]);
+const departureColumns = inGroup("Depart from", [
+	{ ...text("departure", "Departure system", row => row.departure && (row.departure.name ?? "Unnamed system")),
+		cell: row => row.departure && <SystemName name={row.departure.name ?? "Unnamed system"} address={row.departure.address} /> },
+	amount("leg", "Jump from there", row => row.departure?.distance_ly, { unit: " ly", most: 2, descending: false }),
+	text("origin_owner", "In charge there", row => row.departure?.controlling_faction),
+	seen("control", "Leader reported", row => row.departure?.factions_at),
+	text("power", "Departure power", row => row.departure?.power && powerName(row.departure.power)),
+	seen("power_age", "Departure power reported", row => row.departure?.power_at),
+]);
 const influenceColumns: Column[] = [
 	{ ...percent("influence", "Influence", row => row.presence?.influence_percent), big: true },
 	text("active", "Faction state", row => states(row.presence?.active_states) || row.presence?.state && words(row.presence.state)),
@@ -332,6 +360,8 @@ const star: Column = {
 };
 export const systemColumns = (values: Values): Column[] => [
 	system, { ...distance, big: true },
+	...(values.claim_faction || values.claim_allegiance ? claimColumns : []),
+	...(values.departure_faction || values.departure_power || values.claim_faction || values.claim_allegiance ? departureColumns : []),
 	...(values.faction || values.power_states ? [text("target_owner", "In charge", row => row.controlling_faction)] : []),
 	...(values.faction ? influenceColumns : []),
 	...(values.power_states ? powerColumns : []),

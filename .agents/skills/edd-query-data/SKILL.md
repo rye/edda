@@ -22,8 +22,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 - Stations: `galaxy_stations` by services, modules (class and rating), ships,
   pads, economy or owner. `galaxy_terms` lists the values that a filter knows.
 - Systems worth claiming: `galaxy_colonies`, with `weights` for what the player cares
-  about. Say how completely each was scanned, and that claims and free building sites
-  are only visible in the game.
+  about. Say how completely each was scanned, repeat its `warnings` with their
+  dates, and say that claims, permits and free building sites are only visible in the game.
 - Systems missing from the records: `galaxy_boxel_gaps`. Call them unverified names
   to try in the game, within the bounds of their boxel, not known systems.
 - On-foot materials that fleet carriers trade: `galaxy_carrier_materials`. Report

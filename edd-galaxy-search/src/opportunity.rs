@@ -7,7 +7,7 @@
 use crate::{
 	Near,
 	measure::{self, Stop, Strategy},
-	near::{Best, MIN_SHELL_TIME, Read, Reader, Shell, walk_shells},
+	near::{Best, MIN_SHELL_TIME, Part, Read, Reader, Shell, walk_shells},
 	refuse,
 	terms::{codes, faction},
 };
@@ -234,13 +234,14 @@ pub async fn find_opportunities_at(
 	}
 	measure::finished(is_complete);
 	let cycle = cycle_start(now);
+	let best = finder.best_within(searched);
 	Ok(Opportunities {
 		looked_at: LookedAt {
 			systems: finder.seen.len(),
 			without_report: finder.without_report.len(),
 			outdated: finder.outdated.len(),
 		},
-		rows: answer::rows(db, finder.best, now, time.saturating_sub(start.elapsed())).await?,
+		rows: answer::rows(db, best, now, time.saturating_sub(start.elapsed())).await?,
 		search_complete: is_complete,
 		searched_radius_ly: searched,
 		powerplay_cycle: PowerplayCycle {
@@ -284,7 +285,7 @@ impl Ranked {
 /// Systems whose factions are read at once.
 const BATCH: usize = 2_000;
 
-/// Collects the best chances of all systems that were read so far.
+/// Collects the chances of all systems that were read so far.
 struct Finder<'a> {
 	search: &'a OpportunitySearch,
 	sides: Sides,
@@ -295,7 +296,7 @@ struct Finder<'a> {
 	anchors: Anchors,
 	/// Systems that were read for their reach before the walk came to them.
 	ahead: Vec<System>,
-	best: Vec<Ranked>,
+	found: Vec<Ranked>,
 	/// Those whose factions were compared. A named faction can be in a system that the
 	/// walk reaches too.
 	societies: HashSet<i64>,
@@ -326,7 +327,7 @@ impl<'a> Finder<'a> {
 			reads_superpowers,
 			anchors: Anchors::new(reaching),
 			ahead: Vec::new(),
-			best: Vec::new(),
+			found: Vec::new(),
 			societies: HashSet::new(),
 			seen: HashSet::new(),
 			without_report: HashSet::new(),
@@ -359,14 +360,19 @@ impl<'a> Finder<'a> {
 			if self.search.wants(chance.kind)
 				&& (self.search.include_outdated || !chance.is_outdated)
 			{
-				self.best.push(Ranked::new(chance, system));
+				self.found.push(Ranked::new(chance, system));
 			}
 		}
 	}
 
-	fn keep_the_best(&mut self) {
-		self.best.sort_by(Ranked::order);
-		self.best.truncate(self.limit);
+	/// The best ones that are not farther than what was searched. The walk and the
+	/// named factions can get to different distances.
+	fn best_within(&mut self, radius: f64) -> Vec<Ranked> {
+		let mut best = std::mem::take(&mut self.found);
+		best.retain(|one| one.distance <= radius);
+		best.sort_by(Ranked::order);
+		best.truncate(self.limit);
+		best
 	}
 
 	/// Compares the systems that the named factions are in, the nearest first. Answers
@@ -436,7 +442,6 @@ impl<'a> Finder<'a> {
 			let chances = rules::of_factions(&society, &self.sides, self.now);
 			self.add(chances, system);
 		}
-		self.keep_the_best();
 		Ok(true)
 	}
 
@@ -445,7 +450,7 @@ impl<'a> Finder<'a> {
 		db: &mut PgConnection,
 		shell: &Shell,
 		time: Duration,
-	) -> Result<Option<Vec<crate::resume::Ranked>>> {
+	) -> Result<Option<Part>> {
 		let start = Instant::now();
 		let left = || time.saturating_sub(start.elapsed());
 		let Some(found) = read::around(db, shell, &mut self.anchors, left()).await? else {
@@ -474,10 +479,12 @@ impl<'a> Finder<'a> {
 				let chances = rules::of_powers(&system.powers, &anchors, &self.sides, self.now);
 				self.add(chances, system);
 			}
-			self.keep_the_best();
 		}
 		// The rows are kept here, with more than what the walk needs to order them.
-		Ok(Some(Vec::new()))
+		Ok(Some(Part {
+			rows: Vec::new(),
+			reached: shell.outer,
+		}))
 	}
 }
 

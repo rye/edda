@@ -36,7 +36,7 @@ export interface Mode extends FieldSet {
 	/** Too many facts for a table. */
 	cards?: (values: Values) => boolean;
 	/** A card of its own for each result. The columns then only sort them. */
-	card?: (row: Row) => ReactNode;
+	card?: (row: Row, values: Values) => ReactNode;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
 	/** What to try when nothing in the whole area matches. */
@@ -229,6 +229,18 @@ const leadsNote = "Leads are landable bodies with no footfall reported in a scan
 const catalogNote = "A honk supplies the body total, and FSS scans identify the bodies. Mapping is a separate opportunity. The total counts stars, planets and moons, not belt clusters, barycenters or rings, and nobody recorded when it was reported. " +
 	"These are gaps in public reports: others may have been there without reporting it, and your own scans are on the Commander page.";
 
+/** Older links and saved searches can have these, which are in Colonization now. Whoever has none does not see them. */
+const earlier: readonly Field[] = [
+	{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false" },
+	{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128 },
+	{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
+		options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
+	{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128, hint: "It must control a system under 15 ly away." },
+	{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128, hint: "It must control the same system." },
+	{ key: "rocky", label: "Require a landable rocky world", kind: "toggle", initial: "false" },
+	{ key: "metal", label: "Require a high metal content world", kind: "toggle", initial: "false" },
+].map((field): Field => ({ ...field as Field, active: draft => (draft[field.key] ?? field.initial) !== field.initial && (!["rocky", "metal"].includes(field.key) || draft.survey !== "") }));
+
 const systems: Mode = {
 	id: "systems", label: "Systems", icon: "orbit", near: true, noun: ["system", "systems"],
 	about: "Find systems by name, faction, power or what is left to explore.",
@@ -272,11 +284,16 @@ const systems: Mode = {
 		limit,
 		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
 		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
+		...earlier,
 	],
 	// A search without a radius is one for a name at any distance, or within 100 ly.
-	request: ({ q, min_leads, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
 		...values,
-		...(min_leads !== undefined && { bodies: [{ like: { no_footfall: true }, min_count: min_leads }] }),
+		...((min_leads || metal || rocky) && { bodies: [
+			...(rocky ? [{ like: { classes: ["rocky"], landable: true } }] : []),
+			...(min_leads ? [{ like: { no_footfall: true }, min_count: min_leads }] : []),
+			...(metal ? [{ like: { classes: ["high_metal_content"] } }] : []),
+		] }),
 		...(q !== undefined && { name_prefix: q }),
 		...(min_age_days !== undefined && { min_age_hours: Math.floor(Number(min_age_days) * 24) }),
 		...(max_age_days !== undefined && { max_age_hours: daysToHours(max_age_days) }),

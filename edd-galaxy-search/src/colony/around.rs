@@ -119,7 +119,7 @@ impl Inhabited {
 			.iter()
 			.map(|row| self.neighbor(row))
 			.collect::<Result<_, _>>()?;
-		if self.politics.claim.required() {
+		if self.politics.needs_station() {
 			let departures: Vec<_> = found
 				.iter()
 				.filter(|one| one.is_departure)
@@ -165,7 +165,8 @@ impl Inhabited {
 		Ok(one)
 	}
 
-	/// Those of some systems with a colonization contact as the search asks.
+	/// Those of some systems that have a station with a colonization contact as the
+	/// search asks.
 	fn contacts(&self, systems: Vec<i64>) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new(
 			"SELECT DISTINCT t.system_address FROM galaxy.station AS t WHERE t.system_address = ANY(",
@@ -187,10 +188,18 @@ impl Inhabited {
 		self.cubes.entry(cube(one.at)).or_default().push(one);
 	}
 
-	/// The part of a shell in which a system can be claimed, or nothing if there is
-	/// none.
-	pub(super) fn within_reach(&self, shell: &Shell) -> Option<Shell> {
-		shell.within(&self.reachable)
+	/// So many of them that every cell within a radius is in reach.
+	#[cfg(test)]
+	pub(super) fn everywhere(center: [f64; 3], radius: f64) -> Self {
+		let mut all = Self::new(Politics::default());
+		all.reachable
+			.extend(Shell::new(center, 0.0, radius).cells());
+		all
+	}
+
+	/// Whether some place in a cell can be close enough to one of them.
+	pub(super) fn can_reach(&self, cell: i32) -> bool {
+		self.reachable.contains(&cell)
 	}
 
 	pub(super) fn around(&self, at: [f64; 3]) -> Surroundings {
@@ -281,7 +290,7 @@ mod tests {
 	fn cells_out_of_reach_are_not_read() {
 		let mut inhabited = Inhabited::new(Politics::default());
 		inhabited.add(neighbor(1, 30.0));
-		let has = |x: f64| inhabited.reachable.contains(&cell_at([x, 0.0, 0.0]));
+		let has = |x: f64| inhabited.can_reach(cell_at([x, 0.0, 0.0]));
 		assert!(has(16.0) && has(44.0));
 		assert!(!has(-1.0) && !has(65.0));
 	}

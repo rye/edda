@@ -7,6 +7,7 @@
 	--orr-second: var(--info, #56aefb);
 	--orr-text: var(--text, #f6eee4);
 	--orr-muted: var(--muted, #a8947c);
+	--orr-panel-width: min(21rem, max(34vw, 18rem));
 	--orr-link: color-mix(in srgb, var(--orr-accent) 55%, transparent);
 	/* The way into the system sets both. Until then nothing covers the galaxy map. */
 	--orr-detail: 0;
@@ -56,7 +57,11 @@
 .orr-title .orr-missing { font-size: .78rem; opacity: .85; }
 .orr .orr-back { white-space: nowrap; }
 .orr-back span { font-size: 1.15em; line-height: 0; }
-.orr-tools, .orr-options { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem .7rem; }
+/* In one line, because a second one would lie on the panel below. The title gets narrower instead. */
+.orr-tools { flex: none; }
+/* As wide as the panel, so that the title ends beside it. */
+@media (width > 760px) { .orr:has(.orr-facts) .orr-tools { min-width: var(--orr-panel-width); } }
+.orr-tools, .orr-options { display: flex; justify-content: flex-end; gap: .5rem .7rem; }
 .orr-segments, .orr-toggles { display: inline-flex; }
 .orr-toggles { gap: .3rem; }
 .orr-segments button { border-radius: 0; margin-inline-start: -1px; }
@@ -134,7 +139,7 @@
 
 .orr-disc { flex: none; overflow: visible; }
 
-.orr-side { position: absolute; z-index: 3; top: 5.6rem; right: 1.1rem; width: min(21rem, max(34vw, 18rem)); pointer-events: none; }
+.orr-side { position: absolute; z-index: 3; top: 5.6rem; right: 1.1rem; width: var(--orr-panel-width); pointer-events: none; }
 .orr-facts {
 	/* The time and the notes below it can take several lines. */
 	pointer-events: auto; max-height: min(100dvh - 21rem, var(--orr-height, 100dvh) - var(--orr-low, 0px) - 6.1rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
@@ -258,6 +263,8 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-page { position: absolute; inset: 0; container-type: size; }
 .orr[data-embedded] { --orr-detail: 1; --orr-backdrop: 1; --orr-away: 1; --orr-edge: max(var(--gutter), calc((100% - var(--page)) / 2)); }
 .orr[data-embedded] .orr-head { padding: 1.3rem var(--orr-edge) .4rem; }
+/* The page goes on below, so the menu of options has to end here. It starts below the first line. */
+.orr[data-embedded] .orr-more { --menu-room: calc(100cqh - 4.8rem); }
 .orr[data-embedded] .orr-side { top: 4.6rem; right: var(--orr-edge); }
 .orr[data-embedded] .orr-facts { max-height: calc(100cqh - 5.6rem); }
 .orr[data-embedded] .orr-measure { left: var(--orr-edge); bottom: 1rem; }
@@ -313,7 +320,6 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 
 /* All of the options in a row would push each other down onto the panel. */
 @media (max-width: 1280px) {
-	.orr-tools { flex: none; flex-wrap: nowrap; }
 	.orr .orr-more { display: block; }
 	.orr-options { display: none; }
 	.orr .orr-more > div button { min-height: 0; padding: 0; border: 0; background: none; }
@@ -357,6 +363,8 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 @media (max-width: 760px) {
 	.orr[data-embedded] .orr-head { padding-block-start: .9rem; }
 	.orr[data-embedded] .orr-title { flex: 1 0 100%; }
+	/* Here it starts below the title. */
+	.orr[data-embedded] .orr-more { --menu-room: calc(100cqh - var(--orr-high, 20rem) - .5rem); }
 	.orr[data-embedded] .orr-side { top: auto; left: .5rem; right: .5rem; bottom: .5rem; }
 	.orr[data-embedded] .orr-facts { max-height: 40cqh; }
 	.orr[data-embedded]:has(.orr-facts) .orr-measure { top: auto; bottom: calc(40cqh + 1rem); }
@@ -375,7 +383,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 		.orr-title h2 > button { flex: none; }
 		.orr-title p { overflow: hidden; text-overflow: ellipsis; font-size: .8rem; }
 		.orr-title :is(p:has(~ [data-failed]), .orr-missing + .orr-missing) { display: none; }
-		.orr-tools { flex: none; flex-wrap: nowrap; }
+		.orr-tools { flex: none; flex-wrap: nowrap; min-width: 0; }
 		.orr-side { top: var(--orr-high, 3.2rem); right: .5rem; bottom: .5rem; left: auto; width: var(--orr-aside); }
 		.orr-facts { max-height: 100%; padding: .7rem .8rem; }
 		.orr-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }

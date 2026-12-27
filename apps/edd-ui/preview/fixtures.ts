@@ -286,6 +286,10 @@ export const pages: Page[] = [
 	...[["", showcase.address], ["-body", `${showcase.address}?body=5`], ["-map", `${showcase.address}?view=map`], ["-one-star", lone.address], ["-large", largeSystem.address], ["-unplaced", unplaced.address], ["-none", "7207301546800"]]
 		.map(([more, where]): Page => ({ name: `system-view${more}`, path: `/system/${where}${where.includes("?") ? "&" : "?"}tab=map`, quiet: 2000 })),
 	{ name: "system-view-fold", path: `/system/${showcase.address}?tab=map`, quiet: 2000, fold: true }, { name: "system-view-body-fold", path: `/system/${showcase.address}?body=5&tab=map`, quiet: 2000, fold: true },
+	{ name: "system-view-options", path: `/system/${showcase.address}?tab=map`, quiet: 2000, press: ".orr-more > button", at: [[320, 568], [1000, 1000], [1240, 700]] },
+	{ name: "system-view-body-wide", path: `/system/${showcase.address}?body=5&tab=map`, quiet: 2000, at: [[961, 900], [1281, 800], [1920, 1080]] },
+	{ name: "system-view-body-buttons", path: `/system/${showcase.address}?body=5&tab=map`, quiet: 2000, before: mapButtons, at: [[961, 900], [1281, 800]] },
+	{ name: "orrery-body-wide", path: inside(showcase.address, "orrery&body=5"), at: [[1281, 800]] },
 	...searchPages,
 	...placePages,
 	{ name: "commander", path: "/commander" },

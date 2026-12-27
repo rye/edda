@@ -9,8 +9,8 @@
 .trigger > svg:last-child { width: 1rem; color: var(--muted); }
 .panel {
 	position: absolute; top: calc(100% + .4rem); left: 0; z-index: 5; display: grid; gap: .15rem; width: min(22rem, 100vw - 2rem);
-	/* From where it starts, which it measures when it opens, to the end of the window or the phone's navigation. */
-	max-height: max(8rem, 100dvh - var(--top, 14rem) - var(--bottom-bar) - .5rem); overflow-y: auto; overscroll-behavior: contain; padding: .4rem; background: var(--panel); border: 1px solid var(--line-strong);
+	/* From where it starts, which it measures when it opens, to the end of the window or the phone's navigation. What holds the menu can leave it less, with `--menu-room`. */
+	max-height: min(var(--menu-room, 100dvh), max(8rem, 100dvh - var(--top, 14rem) - var(--bottom-bar) - .5rem)); overflow-y: auto; overscroll-behavior: contain; padding: .4rem; background: var(--panel); border: 1px solid var(--line-strong);
 	border-radius: var(--radius-large); box-shadow: 0 .75rem 2rem var(--shadow);
 }
 .panel[hidden] { display: none; }

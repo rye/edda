@@ -30,6 +30,9 @@ export interface FoundBody {
 	radius_km: number | null;
 	rings: Ring[] | null;
 	atmosphere: string | null;
+	/** At the ground, in those of Earth. */
+	pressure_atm: number | null;
+	volcanism: string | null;
 	terraforming: string | null;
 	value_cr: number | null;
 	signals: Signal[] | null;

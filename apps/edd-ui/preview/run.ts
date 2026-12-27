@@ -6,7 +6,7 @@
  * Add --check-map-buttons to exercise all six controls after the galaxy-system screenshot.
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
  * logs an error, breaks the content security policy, is wider than the window, has text outside of its box, hides what has the focus, or has
- * things that overlap beside the galaxy map. `--serve` instead keeps the
+ * things that overlap beside the galaxy map or on the panel about a body. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
  */
 import { existsSync } from "node:fs";
@@ -178,10 +178,19 @@ const mapOverlaps = `async () => {
 	return found;
 }`;
 
+/** Runs in the page: names what lies on the panel about a body of the orrery. */
+const coveredFacts = `() => {
+	const facts = document.querySelector(".orr-facts")?.getBoundingClientRect();
+	return !facts ? [] : [...document.querySelectorAll(".orr-tools button, .orr-title, [data-map-controls]")].filter(element => {
+		const { left, right, top, bottom } = element.getBoundingClientRect();
+		return element.checkVisibility() && right > facts.left + 1 && left < facts.right - 1 && bottom > facts.top + 1 && top < facts.bottom - 1;
+	}).map(element => "covers the panel about a body: " + element.textContent.slice(0, 40));
+}`;
+
 /** Runs in the page: whether a finger reaches the last control of the menu that is open, after scrolling to it. */
-const coveredChoice = `() => {
-	const panel = document.getElementById(document.querySelector("[aria-expanded=true][aria-controls]")?.getAttribute("aria-controls"));
-	const last = [...panel?.querySelectorAll("button, input") ?? []].at(-1);
+const coveredChoice = `button => {
+	const panel = button.ariaExpanded === "true" && document.getElementById(button.getAttribute("aria-controls"));
+	const last = [...panel ? panel.querySelectorAll("button, input") : []].at(-1);
 	if (!last) return ["opened no menu"];
 	last.scrollIntoView({ block: "nearest" });
 	const { left, right, top, bottom } = last.getBoundingClientRect();
@@ -261,10 +270,10 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			if (Array.isArray(wrong)) problems.push(...wrong);
 			await evaluate("new Promise(done => setTimeout(done, 300))");
 		}
-		problems.push(...await evaluate(`(${mapOverlaps})()`));
+		problems.push(...await evaluate(`(${mapOverlaps})()`), ...await evaluate(`(${coveredFacts})()`));
 		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
 		await press();
-		if (page.press) problems.push(...await evaluate(`(${coveredChoice})()`));
+		if (page.press) problems.push(...await evaluate(`(${coveredChoice})(document.querySelector(${JSON.stringify(page.press)}))`));
 		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
 		if (wide > width) {
 			const widest = await evaluate(`[...document.querySelectorAll("main *, header *")].filter(element => element.getBoundingClientRect().right > ${width} + 1

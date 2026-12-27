@@ -904,8 +904,8 @@ test("system links offer sound without autoplay and reserve the in-system mixer 
 	}
 });
 
-test("one sound session survives navigation and can be muted from the dashboard", async () => {
-	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async ({ get, click, waitFor, router, window }) => {
+test("sound survives navigation and commander changes, and stops on mute or sign-out", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers, maintain: true }, async ({ get, click, waitFor, router, window, client, setSelect }) => {
 		const sound = await import("../src/next/explorer/audio/soundscape");
 		const fades: boolean[] = [];
 		let updates = 0, closed = 0;
@@ -919,8 +919,10 @@ test("one sound session survives navigation and can be muted from the dashboard"
 			async resume() {}
 			async close() { closed++; }
 		} });
+		let signedOut = false;
 		const request = globalThis.fetch;
 		globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) =>
+			signedOut && String(args[0]) === "/v1/account" ? new Response(null, { status: 401 }) :
 			String(args[0]).startsWith("/next/audio/") ? new Response("sample") : request(...args), request);
 		try {
 			const button = (action: string) => get(`[aria-label="${action} map sound"]`);
@@ -930,6 +932,12 @@ test("one sound session survives navigation and can be muted from the dashboard"
 			const leave = () => act(async () => { await router.navigate({ to: "/search" }); });
 			await leave();
 			await waitFor(() => !get(".explorer") && button("Mute"));
+			await act(async () => {
+				client.setQueriesData({ queryKey: ["commanders"] }, ["A", "B"].map(id => ({ id, name: id, is_available: true })));
+			});
+			await waitFor(() => get(".commander-select select"));
+			await setSelect(get<HTMLSelectElement>(".commander-select select")!, "B");
+			expect(window.localStorage.getItem("eddington.commander")).toBe("B");
 			const before = updates;
 			await waitFor(() => updates > before);
 			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
@@ -941,6 +949,16 @@ test("one sound session survives navigation and can be muted from the dashboard"
 			await click(button("Mute")!);
 			await waitFor(() => closed === 1);
 			expect(fades).toEqual([true, false]);
+			expect(button("Mute")).toBeNull();
+
+			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+			await waitFor(() => button("Play"));
+			await click(button("Play")!);
+			await waitFor(() => button("Mute"));
+			signedOut = true;
+			await act(async () => { await client.refetchQueries({ queryKey: ["account"] }); });
+			await waitFor(() => closed === 2);
+			expect(fades).toEqual([true, false, true, false]);
 			expect(button("Mute")).toBeNull();
 		} finally {
 			graph.mockRestore();

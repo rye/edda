@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, lazyRouteComponent, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { firstSection, movedSections } from "../backend-paths";
 import { DashboardAccess, useAccessMode } from "./access";
 import { AccountView, ConfirmView, EnrollView } from "./account";
@@ -48,7 +48,9 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 	</nav>;
 }
 
-function DashboardPages({ slot, explorer }: { slot: HTMLDivElement | null; explorer: boolean }) {
+// Keep the outlet element stable when only playback controls change.
+// Access loss unmounts the session. Navigation and commander changes do not.
+function DashboardPages({ slot, explorer, children }: { slot: HTMLDivElement | null; explorer: boolean; children: ReactNode }) {
 	const listening = useListening();
 	const { audio } = listening;
 	const active = audio.state === "on" || audio.state === "loading";
@@ -59,8 +61,7 @@ function DashboardPages({ slot, explorer }: { slot: HTMLDivElement | null; explo
 				<Icon name="volume-2" />
 			</button>}
 		</>, slot)}
-		{/* The collector stream stays open on every page: voice and Commander depend on it. */}
-		<EventsSession><Outlet /></EventsSession>
+		{children}
 	</Listening.Provider>;
 }
 
@@ -79,7 +80,10 @@ function Dashboard() {
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
 		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
-			<DashboardPages slot={searchSlot} explorer={explorer} />
+			<DashboardPages slot={searchSlot} explorer={explorer}>
+				{/* The collector stream stays open on every page: voice and Commander depend on it. */}
+				<EventsSession><Outlet /></EventsSession>
+			</DashboardPages>
 		</SystemDirectory></CommanderAccess></DashboardAccess>}</main>
 	</>;
 }

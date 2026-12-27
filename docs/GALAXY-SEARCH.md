@@ -22,8 +22,9 @@ has their limits and how to switch them on.
 | `galaxy_history` | `history` | How did population, influence or prices change? |
 | `galaxy_terms` | `terms` | Which values does a filter know? |
 
-The dashboard has the same routes under `/v1/dashboard/search/galaxy/`. All are
-`POST` with a JSON body of at most 4096 bytes and need the reader credential.
+The dashboard has the same routes under `/v1/dashboard/search/galaxy/`, and one more there
+for [names](#stations-and-bodies-by-name). All are `POST` with a JSON body of at most 4096
+bytes and need the reader credential.
 
 ## Searches near a point
 
@@ -51,6 +52,11 @@ where the table says *every*. A value that nobody reported satisfies no filter.
 Names of values ignore case, spaces and punctuation, so `high_tech` and
 `High Tech` are the same. A name that does not exist is refused, and the answer
 lists those that do.
+
+`side` is what the player does. With `buy`, which it is if left out, stations count
+that sell the goods, and with `sell` those that want them. For how an assistant
+gets from a question to a search, see
+[Answer a player's question](MCP-BRIDGE.md#answer-a-players-question).
 
 | Search | Filters |
 | --- | --- |
@@ -555,6 +561,28 @@ those cubes, and then reads that part of the map. Names in regions such as
 `Col 285 Sector` need the index `system_region` of migration 0077, which
 `eddington galaxy-store install` builds beside running work. Until then, a search for the
 name of a region can end without them.
+
+## Stations and bodies by name
+
+`POST /v1/dashboard/search/galaxy/names` is behind the
+[search bar](../apps/edd-ui/README.md#search-bar) of the dashboard. It is not an MCP tool, and
+`/v1/galaxy/search/` does not have it.
+
+```json
+{"prefix": "jameson", "limit": 5}
+```
+
+`prefix` is the start of a name in any letter case, from 2 characters to 256 bytes, and
+`limit` is 1 to 20 of each kind, or 8 if left out. The answer has `stations`, with their `id`,
+`name`, `type`, `system` and `updated_at`, and `bodies`, with their `body_id`, `class`, `name` and
+`system`, both in the order of their names. A carrier's name is its call sign.
+
+Bodies are found by a name of their own, and by their designation after the full name of
+their system, as in `Sol 3 a`. The lookup reads only indexes, takes no center, and has a second.
+`search_complete: false` means that more match, or that the time was up. A body of the request
+has at most 1024 bytes. The route has two request slots of its own, so that typing
+does not keep a search from running. It answers with public facts only, and needs the same
+credential as the other searches.
 
 ## One system, or many
 

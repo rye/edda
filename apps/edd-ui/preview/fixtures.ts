@@ -145,7 +145,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		const read = commanderAnswer(new URL(request.url), state);
 		return read && reply(read.body, read.status);
 	}
-	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system], search_complete: true }) : reply({ error: "missing_query" }, 400);
+	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system].filter(({ name }) => name.toLowerCase().startsWith((searchParams.get("q") ?? "").toLowerCase())), search_complete: true }) : reply({ error: "missing_query" }, 400);
 	if (pathname === "/v1/dashboard/galaxy/explorer") return reply({
 		status: "available", generation: "7", format: 1, started_at: ago(.6), completed_at: ago(.5), manifest: galaxy().manifestJson,
 	});

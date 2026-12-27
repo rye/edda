@@ -238,7 +238,7 @@ async fn add_analyses(
 	Ok(Some(coverage))
 }
 
-fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
 	serde_json::from_slice(body).map_err(|error| refused(&error.to_string()))
 }
 
@@ -251,7 +251,7 @@ fn refused(detail: &str) -> Error {
 	)
 }
 
-fn failure(failure: &anyhow::Error) -> Error {
+pub(super) fn failure(failure: &anyhow::Error) -> Error {
 	match failure.downcast_ref::<Refused>() {
 		Some(Refused(detail)) => refused(detail),
 		None => query_failure(failure),

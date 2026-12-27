@@ -9,7 +9,7 @@ import { runSearch, SearchFailure } from "./search-api";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
 import { SearchForm, useCenter, type Problems } from "./search-form";
 import { modes, type Mode } from "./search-modes";
-import { Limitations, QueryStatus, Results, type Answer } from "./search-results";
+import { Limitations, QueryStatus, Recovery, Results, type Answer } from "./search-results";
 import type { DirectorySystem } from "./system-directory";
 import { Button, Empty, Hero, Icon, Loading, Panel, useScrollingRow } from "./ui";
 import { classes } from "./ui/classes";
@@ -62,6 +62,7 @@ export function SearchView() {
 	const searching = query.fetchStatus !== "idle";
 	const asked = useRef(false);
 	const status = useRef<HTMLDivElement>(null);
+	const section = useRef<HTMLElement>(null);
 	const formId = useId();
 	const row = useScrollingRow(mode);
 	useEffect(() => {
@@ -109,6 +110,9 @@ export function SearchView() {
 			return;
 		}
 		asked.current = true;
+		// "Search again" goes away with the search that it starts, and would take the focus with it.
+		const { submitter } = event.nativeEvent as SubmitEvent;
+		if (submitter && !element.contains(submitter)) section.current?.focus({ preventScroll: true });
 		const search = encodeSearch(mode, form);
 		if (request && JSON.stringify(search) === JSON.stringify(encodeSearch(mode, submitted))) void query.refetch();
 		else {
@@ -116,6 +120,11 @@ export function SearchView() {
 			client.removeQueries({ queryKey: ["search", revision, mode.request(next, formCenter?.position)], exact: true });
 			void router.navigate({ to: "/search", search, resetScroll: false });
 		}
+	}
+
+	function retry() {
+		section.current?.focus({ preventScroll: true });
+		if (!searching) void query.refetch();
 	}
 
 	// A failed refresh keeps the earlier results.
@@ -134,7 +143,7 @@ export function SearchView() {
 			}}><Icon name={item.icon} />{item.label}</a>;
 		})}</nav>} />
 		<SearchForm id={formId} mode={mode} draft={form} problems={problems} center={formCenter} edit={edit} fill={fill} pick={pick} submit={submit} />
-		<section className="search-found" aria-label="Results" aria-busy={searching || undefined}>
+		<section ref={section} tabIndex={-1} className="search-found" aria-label="Results" aria-busy={searching || undefined}>
 			{/* One live region that outlives each search, so every change of state is announced. */}
 			<div ref={status} className="search-status" role="status">
 				{request ? <QueryStatus mode={mode} values={values} center={center} query={query} /> :
@@ -143,6 +152,7 @@ export function SearchView() {
 				{outdated && <div className="search-outdated"><Icon name="warning" /><p>The form has changed. These results are for the previous search.</p>
 					<Button type="submit" form={formId}>Search again</Button></div>}
 			</div>
+			{answered && <Recovery mode={mode} values={values} answer={query.data as Answer} form={form} submitted={submitted} fill={fill} retry={query.error ? undefined : retry} />}
 			{request && searching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}
 			{answered && mode.extra?.(query.data)}

@@ -11,7 +11,8 @@ import { EventsSession } from "./events";
 import { Listening, useListening, type MapAudio } from "./explorer/audio/controls";
 import { ExplorerRoute } from "./explorer-view";
 import styles from "./shell.module.css";
-import { SystemDirectory, SystemSearch } from "./system-directory";
+import { FindBar } from "./find/find-bar";
+import { SystemDirectory } from "./system-directory";
 import { Icon, type IconName } from "./ui/icon";
 import { ErrorNotice } from "./ui/states";
 
@@ -69,7 +70,7 @@ function DashboardPages({ slot, path, children }: { slot: HTMLDivElement | null;
 	const { audio } = listening;
 	const explorer = path === "/explorer";
 	return <Listening.Provider value={listening}>
-		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}</>, slot)}
+		{slot && createPortal(<><CommanderSelect />{!explorer && <FindBar />}</>, slot)}
 		{slot && !explorer && <PageSound key={path} audio={audio} slot={slot} />}
 		{children}
 	</Listening.Provider>;
@@ -141,7 +142,7 @@ export function dashboardRouter(history?: RouterHistory) {
 			const system = raw.get("system");
 			if (system !== null) parsed.system = system;
 			// Unquoted search text such as "1e3" or a long address is not a number.
-			for (const key of ["commodity", "q"]) {
+			for (const key of ["commodity", "q", "name"]) {
 				const [text, ...others] = raw.getAll(key);
 				if (text !== undefined && !others.length && typeof parsed[key] !== "string") parsed[key] = text;
 			}

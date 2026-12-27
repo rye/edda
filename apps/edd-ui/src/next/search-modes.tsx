@@ -7,7 +7,7 @@ import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
 import { colonyPresets, commodityPresets, stationPresets, type Preset } from "./search-presets";
-import { serviceLook } from "./places/names";
+import { planetClasses, serviceLook } from "./places/names";
 import { Panel, SystemName, type IconName } from "./ui";
 import { words } from "./words";
 
@@ -32,8 +32,14 @@ export interface Mode extends FieldSet {
 	cards?: (values: Values) => boolean;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
-	/** What to try when nothing matches. */
+	/** What to try when nothing in the whole area matches. */
 	widen: string;
+	/** Which matches the data cannot show. */
+	unknown?: string;
+	/** How far a request looks, if not the radius of the form. Undefined is without a limit. */
+	reach?: (values: Values) => number | undefined;
+	/** What to fill in for the nearest first, if the search can rank by something else. */
+	nearest?: (draft: Draft) => Draft;
 	/** More of the answer, shown below the table. */
 	extra?: (payload: unknown) => ReactNode;
 }
@@ -173,6 +179,7 @@ const commodities: Mode = {
 	columns: marketColumns,
 	order: ({ side, buy_order, sell_order }) => (buy_order ?? sell_order) !== "price" ? nearest :
 		{ text: side === "sell" ? "Highest price first." : "Lowest price first.", sort: { column: "price", descending: side === "sell" } },
+	nearest: (draft): Draft => buying(draft) ? { buy_order: "distance" } : { sell_order: "distance" },
 	widen: "Try a larger radius and looser limits.",
 };
 
@@ -182,6 +189,8 @@ const stations: Mode = {
 	presets: { label: "Quick picks", items: stationPresets },
 	fields: [
 		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
+		{ key: "name", label: "Name contains", hint: "Finds carriers too, by call sign or name.", kind: "text", maxBytes: 128, initial: "" },
+		{ key: "material_trader", label: "Material trader", kind: "choice", initial: "", options: [["", "Any station"], ["raw", "Raw"], ["manufactured", "Manufactured"], ["encoded", "Encoded"]] },
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
 		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
 		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
@@ -191,7 +200,9 @@ const stations: Mode = {
 		carriers("false"), limit,
 	],
 	request: (values, center) => nearRequest("stations", values, center, {
+		...(values.name !== undefined && { name: values.name }),
 		...(values.services !== undefined && { services: values.services }),
+		...(values.material_trader !== undefined && { material_trader: values.material_trader }),
 		...(values.module !== undefined && { modules: [{
 			name: values.module,
 			...(values.module_class !== undefined && { class: Number(values.module_class) }),
@@ -311,7 +322,9 @@ const systems: Mode = {
 		text: values.survey === "footfall" ? "Most leads first among the nearest matches." : "Nearest first.",
 		note: [...(values.catalog ? [catalogNote] : []), ...(values.survey ? [leadsNote] : [])].join(" "),
 	} : nearest,
-	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match a cutoff.",
+	reach: ({ radius_ly, q }) => radius_ly as number | undefined ?? (q === undefined ? 100 : undefined),
+	widen: "Try looser cutoffs or a larger radius.",
+	unknown: "Most systems have no known star class, body count or population, and unknown values never match a cutoff.",
 };
 
 const kind = (wanted: string) => (draft: Readonly<Record<string, string>>) => draft.kind === wanted;
@@ -349,12 +362,13 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 
 const exploration: Mode = {
 	id: "exploration", label: "Exploration", icon: "telescope", near: true, noun: ["body", "bodies"],
-	about: "Find bodies to be the first on, to scan, or to look for life on.",
+	about: "Find bodies to be the first on, to scan, or to look for life on, or a type of planet.",
 	fields: [
 		{
 			key: "kind", label: "Look for", main: true, kind: "choice", initial: "first_footfall",
-			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"]],
+			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"], ["class", "A type of planet", "globe"]],
 		},
+		{ key: "body_class", label: "Type of planet", main: true, kind: "choice", options: Object.entries(planetClasses), initial: "earth_like", active: kind("class") },
 		{ key: "genus", label: "Genus", main: true, kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
 		{
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
@@ -367,7 +381,7 @@ const exploration: Mode = {
 			key: "min_value", label: "Minimum mapped value (Cr)", hint: "An estimate that assumes others scanned and mapped the body first.",
 			kind: "number", min: 0, max: most, integer: true, initial: "", active: kind("value"),
 		},
-		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: kind("value") },
+		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: draft => draft.kind === "value" || draft.kind === "class" },
 		{
 			key: "landable_only", label: "Landable only", hint: "Leaves out bodies not known to be landable.", kind: "toggle", initial: "false",
 			active: draft => draft.kind !== "first_footfall",
@@ -376,7 +390,7 @@ const exploration: Mode = {
 		maxAge, radius, limit,
 	],
 	request: (values, center) => nearRequest("bodies", values, center, {
-		...kindFilters[values.kind as BodyKind],
+		...(values.kind === "class" ? { classes: [values.body_class] } : kindFilters[values.kind as BodyKind]),
 		...(values.kind === "biology" && { signals: biologyFilter(values) }),
 		...(values.min_value !== undefined && { min_value_cr: values.min_value }),
 		...(values.sort !== undefined && { order: values.sort }),
@@ -386,12 +400,14 @@ const exploration: Mode = {
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind as BodyKind), "rows"),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind), "rows"),
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
 		values.kind === "first_footfall" ? { ...nearest, note: "A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
-	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
+	nearest: () => ({ sort: "distance" }),
+	widen: "Try a larger radius or looser cutoffs.",
+	unknown: "Only bodies from public scans are known, and unknown values never match.",
 };
 
 // MATERIALS in edd-galaxy-model/src/report.rs; a test compares them.
@@ -477,7 +493,9 @@ const farming: Mode = {
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :
 		{ text: "Best ranked first, and each says why. The share of drops is an estimate." },
-	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
+	nearest: () => ({ farming_order: "distance" }),
+	widen: "Try a larger radius or looser cutoffs.",
+	unknown: "Only bodies from public scans are known, and unknown values never match.",
 	extra: payload => <FarmingNotes payload={payload} />,
 };
 

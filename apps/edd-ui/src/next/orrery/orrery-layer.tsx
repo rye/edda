@@ -75,12 +75,15 @@ export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, nam
 	const selected = body === undefined ? -1 : model?.orrery.indexOf.get(body) ?? -1;
 
 	// What the engine calls is always the latest.
-	const latest = useRef({ model, setBody, zoomOut, onEngine });
-	latest.current = { model, setBody, zoomOut, onEngine };
+	const latest = useRef({ model, body, view, setBody, zoomOut, onEngine });
+	latest.current = { model, body, view, setBody, zoomOut, onEngine };
 	const select = useCallback((index: number) => {
-		const chosen = latest.current.model?.entries[index]?.body.body_id;
-		latest.current.setBody(chosen);
-	}, []);
+		const { model, body, view, setBody } = latest.current;
+		const chosen = model?.entries[index]?.body.body_id;
+		// Nothing changes for one that is selected already, but it can be out of sight by now.
+		if (chosen !== undefined && chosen === body && view === "orrery") engine.current?.visit(index);
+		setBody(chosen);
+	}, [engine]);
 	const listeners = useRef(new Set<(report: Report) => void>());
 	const listen = useCallback<Listen>(listener => {
 		listeners.current.add(listener);

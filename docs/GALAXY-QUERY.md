@@ -29,8 +29,9 @@ most two requests can occupy the routes at once. Responses use
 [Search page](../apps/edd-ui/README.md#search). These routes take the same JSON
 bodies and return the same responses as `/v1/galaxy/search/…`, with the same
 4 KiB body cap, five-second read deadline and seven-second total deadline. They
-share two request slots, separate from the API routes' slots. Both sets share the
-galaxy pool's two connections.
+share two request slots, separate from the API routes' slots. The lookup of
+[names](GALAXY-SEARCH.md#stations-and-bodies-by-name) has two more, and a body cap of 1 KiB. All
+share the galaxy pool's two connections.
 
 They authorize like the other dashboard feeds. In token mode they require the
 reader credential. In trusted-device mode, credentials are ignored and a request

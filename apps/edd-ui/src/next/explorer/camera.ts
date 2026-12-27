@@ -187,15 +187,31 @@ export function zoomAt(camera: Camera, viewport: Viewport, pixel: ScreenPoint | 
 	};
 }
 
-/** Drags the target plane so the point under `from` ends under `to`. */
-export function panPixels(camera: Camera, viewport: Viewport, from: ScreenPoint, to: ScreenPoint): Camera {
+/** World point that a drag holds at a pixel. Ease the sample row toward a
+ * safe distance from the horizon. Carry the remaining motion at target
+ * scale. Both position and speed match at the join, and the ray never gets
+ * parallel to the plane. */
+export function ground(camera: Camera, viewport: Viewport, pixel: ScreenPoint) {
 	const p = projection(camera, viewport);
-	const a = unproject(p, from);
-	const b = unproject(p, to);
-	// Near the horizon a ray hits the plane far away; fall back to the target scale.
-	const limit = 4 * Math.max(p.width, p.height) / p.scale;
-	if (!a || !b || Math.hypot(a.x - b.x, a.z - b.z) > limit) return panBy(camera, viewport, to.x - from.x, to.y - from.y);
-	return { ...camera, target: { x: camera.target.x + a.x - b.x, y: camera.target.y, z: camera.target.z + a.z - b.z } };
+	if (camera.mode === "2d") return unproject(p, pixel)!;
+	const sine = Math.abs(p.forward.y);
+	const cosine = p.up.y;
+	const margin = Math.min(sine, 0.18);
+	const side = Math.sign(camera.pitch);
+	const edge = p.cy - side * p.focal * (sine - margin) / cosine;
+	const offset = side * (pixel.y - edge);
+	if (offset >= 0) return unproject(p, pixel)!;
+	const width = p.focal * margin * 0.3;
+	const y = edge + side * width * Math.expm1(offset / width);
+	const target = unproject(p, { x: pixel.x, y })!;
+	return panBy({ ...camera, target }, viewport, 0, y - pixel.y).target;
+}
+
+/** Drags the target plane so the point under `from` ends under `to`. Near the horizon it goes on at a limited speed. */
+export function panPixels(camera: Camera, viewport: Viewport, from: ScreenPoint, to: ScreenPoint): Camera {
+	const a = ground(camera, viewport, from), b = ground(camera, viewport, to);
+	const { x, y, z } = camera.target;
+	return { ...camera, target: { x: x + a.x - b.x, y, z: z + a.z - b.z } };
 }
 
 /** Moves the view by a screen delta at the target's scale, along the ground plane. */

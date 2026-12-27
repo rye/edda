@@ -78,7 +78,7 @@ export function explain(error: unknown): string {
 }
 
 /** Reads once and keeps what it has when a later read fails. */
-function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { /** How many parts of `key` have to stay the same to show the previous answer until the next one arrives. */ keep?: number; every?: number }) {
+export function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { /** How many parts of `key` have to stay the same to show the previous answer until the next one arrives. */ keep?: number; every?: number }) {
 	const credentials = useContext(sessionContext);
 	const queryKey = ["place", credentials.revision, ...key];
 	const same = JSON.stringify(queryKey.slice(0, 2 + (options?.keep ?? 0)));
@@ -117,6 +117,9 @@ const minute = 60_000;
 export const useDepot = (id?: string) => usePlaceQuery(["depot", id], id === undefined ? undefined : (signal, credentials) => readConstruction<Depot>(`market_id=${id}`, signal, credentials), { every: minute });
 export const useDepotHistory = (id?: string) => usePlaceQuery(["depot-history", id], id === undefined ? undefined : (signal, credentials) =>
 	readConstruction<DepotHistory>(`market_id=${id}&view=history&changes_only=true&limit=100`, signal, credentials, urgency.more), { every: minute });
+/** Several depots at once, by station ID. */
+export const useDepots = (ids: readonly string[]) => usePlaceQuery(["depots-of", ids.join()], !ids.length ? undefined : async (signal, credentials) =>
+	new Map(await Promise.all(ids.map(async id => [id, await readConstruction<Depot>(`market_id=${id}`, signal, credentials)] as const))), { every: minute, keep: 1 });
 /** Every construction site that the commander has docked at, for a part of the page that shows them. */
 export const useSites = (shown: boolean) => usePlaceQuery(["depots"], !shown ? undefined : async (signal, credentials) => (await readConstruction<{ sites: Site[] }>("view=sites", signal, credentials))?.sites ?? [], { every: minute });
 

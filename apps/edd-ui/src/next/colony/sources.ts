@@ -29,7 +29,7 @@ export const sources: readonly Source[] = [
 		gives: "A second set of numbers with readings from the game, the rising price of ports, and the totals of materials.",
 	},
 	{
-		name: "Colonisation wiki by herzbube", url: "https://wiki.herzbube.ch", date: "2026-10-12", license: "CC BY-SA 4.0",
+		name: "EDColonisation wiki by herzbube", url: "https://wiki.herzbube.ch/wiki/EDColonisation", date: "2026-10-12", license: "CC BY-SA 4.0",
 		gives: "A check on which economy sells which goods.",
 	},
 ];

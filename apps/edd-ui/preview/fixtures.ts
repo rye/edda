@@ -10,6 +10,7 @@ import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, finishedExpedition, noExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
+import { colony, colonyPages, colonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -153,7 +154,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.endsWith("/galaxy/systems") && Array.isArray(center) && (filter?.catalog || filter?.survey === "overview" || filter?.star_classes?.includes("B_supergiant"))) {
 		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
 	}
-	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(() => null) });
+	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(system => system === colony.address ? colonyRecord : null) });
 	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -384,6 +385,7 @@ export const pages: Page[] = [
 		tab && (state === "down" || state === "old") ? [] : [{ name: `commander-${state}${tab && `-${tab}`}`, path: `/commander${tab && `?tab=${tab}`}`, state }])),
 	...["", "ships", "ships&ship=21", "ships&view=modules", "inventory&view=cargo", "inventory&view=locker", "ranks", "ranks&view=reputation", "ranks&view=engineers", "missions", "missions&view=goals", "missions&view=history", "exploration", "travel"]
 		.map((tab): Page => ({ name: `commander-long${tab && `-${tab.replace(/&(?:view|ship)=/, "-")}`}`, path: `/commander${tab && `?tab=${tab}`}`, state: "long" })),
+	...colonyPages,
 	{ name: "commander-user", path: "/commander", as: "user", commanders: 2 },
 	{ name: "account", path: "/account" },
 	{ name: "account-user", path: "/account", as: "user" },

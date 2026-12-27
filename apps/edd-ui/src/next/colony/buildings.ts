@@ -152,7 +152,7 @@ export const buildings: readonly Building[] = [
 		["resort_large", "Tourist Settlement: Large", 2, "tourism", [-2, 0, 5, 0, 0], few, "Fufluns 2/0/2", "Adds tourism and wealth, and gives two tier 3 points.", { needs: "satellite", three: 2, unsure: "Some sources say that it lowers security by 1 only." }],
 	]),
 	...rows("hub", "surface", [
-		["refinery_hub", "Refinery Hub", 2, "refinery", [-1, 3, 5, -2, 7], few, "Silenus", "The only building that adds refining by itself: steel, titanium, aluminum, CMM composites. Put it on the body of your refinery port."],
+		["refinery_hub", "Refinery Hub", 2, "refinery", [-1, 3, 5, -2, 7], few, "Silenus", "The only building that adds refining by itself: steel, titanium and CMM composites. Put it on the body of your refinery port."],
 		["industrial_hub", "Industrial Hub", 2, "industrial", [0, 3, 5, -4, 3], few, "Eunostus, Molae, Tellus", "Adds a lot of industry to the port it links to, and brings shipyards to outposts on the ground.", { needs: "mining_installation" }],
 		["extraction_hub", "Extraction Hub", 2, "extraction", [0, 0, 10, -4, 3], few, "Tartarus", "The best building for wealth. It adds a lot of extraction to the port it links to.", { needs: "mine" }],
 		["high_tech_hub", "High Tech Hub", 2, "high_tech", [-2, 10, 3, 0, 0], few, "Janus", "Raises technology a lot and brings outfitting to small ports."],
@@ -172,7 +172,6 @@ export const isPort = ({ kind }: Building) => kind === "starport" || kind === "o
 export const canBeFirst = (building: Building) => isPort(building) && building.place === "orbit";
 
 const sizes = ["small", "medium", "large"] as const;
-export const largestPad = ({ pads }: Layout) => sizes.findLast((_, size) => pads[size]! > 0);
 /** The largest pad that any of its layouts has. */
 export const bestPad = ({ layouts }: Building) => sizes.findLast((_, size) => layouts.some(({ pads }) => pads[size]! > 0));
 /** Which of these buildings, by id, are what `need` asks for. */

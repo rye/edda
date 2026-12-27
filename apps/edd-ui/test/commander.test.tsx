@@ -23,7 +23,7 @@ const open = async (search = "", change?: (reads: CommanderReads) => void) => {
 };
 const empty = (reads: CommanderReads) => void Object.assign(reads, structuredClone(emptyCommander));
 const notices = (page: CommanderPage) => page.all('[role="alert"], [role="status"]').map(({ textContent }) => textContent).filter(Boolean).join(" ");
-const sections = ["Overview", "Ships", "Materials", "Ranks & reputation", "Missions", "Exploration", "Travel"];
+const sections = ["Overview", "Ships", "Materials", "Ranks & reputation", "Missions", "Exploration", "Travel", "Colonies"];
 const everywhere = ["", "?tab=ships", "?tab=ships&ship=7", "?tab=ships&view=modules", "?tab=inventory", "?tab=inventory&look=list", "?tab=inventory&view=cargo", "?tab=inventory&view=locker", "?tab=ranks", "?tab=ranks&view=reputation",
 	"?tab=ranks&view=engineers", "?tab=ranks&view=milestones", "?tab=missions", "?tab=missions&view=goals", "?tab=missions&view=history", "?tab=exploration", "?tab=travel", "?tab=travel&view=routes", "?tab=travel&view=live"];
 

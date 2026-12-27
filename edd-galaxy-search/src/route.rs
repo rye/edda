@@ -7,14 +7,18 @@
 //!
 //! A search reads the map cells near the straight line and looks for a route in them.
 //! It reads more cells around those only while that can help.
-use crate::{Place, measure, refuse};
+use crate::{Place, measure, near, refuse};
 use anyhow::{Result, ensure};
-use atlas::{Atlas, Corridor, Read};
-use graph::{ENDLESS, Graph, Path, Star, Task};
+use atlas::{Atlas, Cell, Cells, Corridor, MOST_CELLS, Read};
+use graph::{Deadline, ENDLESS, Graph, Path, Star, Task};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use std::{
-	collections::{HashMap, HashSet},
+	collections::HashMap,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::{Duration, Instant},
 };
 
@@ -29,12 +33,21 @@ pub const MOST_LEG_LY: f64 = 5_000.0;
 pub const MOST_ROUTE_STOPS: usize = 64;
 /// The most jumps that a leg may need at least.
 const MOST_JUMPS: usize = 300;
-/// The most systems to read from one map cell, which is 32 light-years wide. More of
-/// them hardly ever save a jump, except with boosts, because those need rare stars.
-const PER_CELL: usize = 96;
-const PER_CELL_WITH_BOOSTS: usize = 256;
-/// For a table, which looks at the same systems once for every stop.
-const PER_CELL_OF_TABLE: usize = 48;
+/// About the most systems to hold at once. A table looks at all of them once for each
+/// stop, so it has fewer.
+const MOST_SYSTEMS: usize = 300_000;
+const MOST_SYSTEMS_OF_TABLE: usize = 120_000;
+/// How many systems of a map cell are read first at least. More of them hardly ever save
+/// a long jump, except with boosts, because those need rare stars.
+const DEPTH: usize = 96;
+const DEPTH_WITH_BOOSTS: usize = 256;
+const DEPTH_OF_TABLE: usize = 48;
+/// How many systems should be within one jump, for which short jumps need more of a cell.
+const CHOICES: f64 = 200.0;
+/// So much is read for a table first, between the stops that are near each other. Their
+/// numbers are there then, also if there is not enough time to count with more.
+const FIRST_SYSTEMS_OF_TABLE: usize = 50_000;
+const FIRST_CELLS_OF_TABLE: usize = 10_000;
 /// So few systems are read at once, so looking for a better route is not a burden.
 const FEW_SYSTEMS: usize = 20_000;
 /// The radius of the first corridor, and how fast it grows.
@@ -110,6 +123,25 @@ impl RouteRules {
 		self.neutron_boost || self.white_dwarf_boost
 	}
 
+	/// Whether each route can be flown in the other direction as well.
+	fn is_same_back(&self) -> bool {
+		self.scoopable_every.is_none() && !self.has_boosts()
+	}
+
+	/// How many systems of each of some cells to read first. A short jump needs more of
+	/// them to choose from.
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "ranges are bounded"
+	)]
+	fn depth(&self, least: usize, most_systems: usize, cells: usize) -> usize {
+		let around = 4.0 / 3.0 * std::f64::consts::PI * self.jump_range_ly.powi(3);
+		let enough = (CHOICES * near::CELL.powi(3) / around).ceil() as usize;
+		// The rest is for a second look or a wider one.
+		enough.min(most_systems / 3 / cells.max(1)).max(least)
+	}
+
 	/// The longest jump from any star.
 	fn longest(&self) -> f64 {
 		let boost = if self.neutron_boost {
@@ -143,12 +175,13 @@ pub struct RouteSearch {
 pub enum RouteStatus {
 	/// There is a route.
 	Found,
-	/// None goes through the systems that were read, which are those within
-	/// `corridor_ly` of the straight line. Others can still connect the two.
+	/// None goes through the systems that were read. Those are all that are reported
+	/// within `corridor_ly` of the straight line, except in crowded cells. Others can
+	/// still connect the two.
 	NotFoundInCorridor,
 	/// The time was up before there was one.
 	OutOfTime,
-	/// There were too many systems to read before there was one.
+	/// There were too many systems or map cells to read before there was one.
 	ReadLimit,
 }
 
@@ -217,11 +250,14 @@ pub struct NearestReached {
 /// How much of the catalog a search has seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Searched {
-	/// Every map cell within so many light-years of the straight line was read.
+	/// Every map cell within so many light-years of the straight line was read. For a
+	/// table, of the lines between the stops that still had no number then.
 	pub corridor_ly: f64,
-	/// Systems that were read for the whole request so far.
+	/// Systems that were read for the whole request so far, counted again if they were
+	/// read again.
 	pub systems: usize,
-	/// Map cells with so many systems that only a part of them was read.
+	/// Map cells there with so many systems that only a part of them was read. A route
+	/// can go through the others.
 	pub crowded_cells: usize,
 }
 
@@ -238,7 +274,8 @@ pub struct RouteLegs {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct JumpTable {
 	/// `jumps[from][to]`, in the order of the stops. There is a route with so many
-	/// jumps, and perhaps one with fewer. Null means that none was found.
+	/// jumps, and perhaps one with fewer. Null means that none was found. If a limit
+	/// ends the search, those between stops that are near each other are there first.
 	pub jumps: Vec<Vec<Option<u16>>>,
 	/// [`RouteStatus::Found`] if no number is missing.
 	pub status: RouteStatus,
@@ -275,12 +312,8 @@ pub async fn plot_legs(
 	rules: &RouteRules,
 	time: Duration,
 ) -> Result<RouteLegs> {
-	let per_cell = if rules.has_boosts() {
-		PER_CELL_WITH_BOOSTS
-	} else {
-		PER_CELL
-	};
-	let (mut plotter, stops) = Plotter::new(db, stops, rules, per_cell, time).await?;
+	let atlas = Atlas::new(MOST_SYSTEMS, true);
+	let (mut plotter, stops) = Plotter::new(db, stops, rules, atlas, time).await?;
 	let mut legs: Vec<Leg> = stops
 		.windows(2)
 		.enumerate()
@@ -302,8 +335,9 @@ pub async fn plot_legs(
 	let mut used = 0;
 	for (rest, mut leg) in (1..=u32::try_from(legs.len())?).rev().zip(legs.drain(..)) {
 		leg.used = used;
-		// Most legs need little, so one that needs more can have it.
-		let share = plotter.left() / rest.min(4);
+		// This is for a better route than the first, so that every leg gets the same.
+		// Without a route the trip ends, so there is nothing to save.
+		let share = plotter.left() / rest;
 		let plot = plotter.plot(&leg, share).await?;
 		let end = plot.path.as_ref().map(|path| path.used);
 		plots.push((leg, plot));
@@ -340,7 +374,8 @@ pub async fn count_jumps(
 	rules: &RouteRules,
 	time: Duration,
 ) -> Result<JumpTable> {
-	let (mut plotter, stops) = Plotter::new(db, stops, rules, PER_CELL_OF_TABLE, time).await?;
+	let atlas = Atlas::new(FIRST_SYSTEMS_OF_TABLE, false);
+	let (mut plotter, stops) = Plotter::new(db, stops, rules, atlas, time).await?;
 	plotter.count(&stops).await
 }
 
@@ -436,6 +471,26 @@ impl Leg {
 		}
 	}
 
+	/// The route of a leg that has nothing on its way, if the tank allows it.
+	fn direct(&self, rules: &RouteRules) -> Option<Path> {
+		let stars = match self.fewest(rules) {
+			0 => vec![self.from],
+			1 => vec![self.from, self.to],
+			_ => return None,
+		};
+		let tank = rules.tank();
+		let path = Path::direct(stars, self.used, tank);
+		(path.used < tank || (path.used == tank && !self.goes_on)).then_some(path)
+	}
+
+	/// Orders cells by their distance from the start.
+	fn far_from_start(&self, cell: &Cell) -> i64 {
+		let from = atlas::cell_of(&self.from);
+		(0..3)
+			.map(|axis| i64::from(cell[axis] - from[axis]).pow(2))
+			.sum()
+	}
+
 	/// How far from the straight line a route with so many jumps can go.
 	fn widest(&self, rules: &RouteRules, jumps: usize) -> f64 {
 		let reach = self.reach(rules, jumps);
@@ -461,6 +516,15 @@ struct Plot {
 	searched: Searched,
 }
 
+/// What a look can see.
+struct Seen {
+	corridor: Corridor,
+	/// Those of the corridor, as far as they were read.
+	cells: Vec<Cell>,
+	/// Whether every system of the corridor was read.
+	is_whole: bool,
+}
+
 /// What one look at the systems of a corridor gave.
 struct Look {
 	path: Option<Path>,
@@ -469,11 +533,21 @@ struct Look {
 	nearest: Option<(Star, usize)>,
 }
 
+/// Tells the threads that search for a request when it ends, also if the caller left.
+struct Asked(Arc<AtomicBool>);
+
+impl Drop for Asked {
+	fn drop(&mut self) {
+		self.0.store(true, Ordering::Relaxed);
+	}
+}
+
 struct Plotter<'a> {
 	db: &'a mut PgConnection,
 	rules: &'a RouteRules,
 	atlas: Atlas,
 	end: Instant,
+	asked: Asked,
 }
 
 impl<'a> Plotter<'a> {
@@ -482,7 +556,7 @@ impl<'a> Plotter<'a> {
 		db: &'a mut PgConnection,
 		stops: &[Place],
 		rules: &'a RouteRules,
-		per_cell: usize,
+		atlas: Atlas,
 		time: Duration,
 	) -> Result<(Self, Vec<Star>)> {
 		// The names of the stops are read after the search.
@@ -520,8 +594,9 @@ impl<'a> Plotter<'a> {
 			Self {
 				db,
 				rules,
-				atlas: Atlas::new(per_cell),
+				atlas,
 				end,
+				asked: Asked(Arc::default()),
 			},
 			stops,
 		))
@@ -531,105 +606,128 @@ impl<'a> Plotter<'a> {
 		self.end.saturating_duration_since(Instant::now())
 	}
 
-	fn searched(&self, corridor_ly: f64) -> Searched {
-		Searched {
-			corridor_ly,
-			systems: self.atlas.stars.len(),
-			crowded_cells: self.atlas.crowded,
+	fn deadline(&self, end: Instant) -> Deadline {
+		Deadline {
+			end,
+			is_given_up: Arc::clone(&self.asked.0),
 		}
 	}
 
-	async fn plot(&mut self, leg: &Leg, time: Duration) -> Result<Plot> {
+	/// Runs something long with the atlas on a thread where nobody else waits.
+	async fn work<T: Send + 'static>(
+		&mut self,
+		work: impl FnOnce(&Atlas) -> T + Send + 'static,
+	) -> Result<T> {
+		let atlas = std::mem::replace(&mut self.atlas, Atlas::new(0, false));
+		let task = tokio::task::spawn_blocking(move || {
+			let done = work(&atlas);
+			(atlas, done)
+		});
+		let (atlas, done) = task.await?;
+		self.atlas = atlas;
+		Ok(done)
+	}
+
+	/// Looks for the route of a leg. It has a share of the time to make a route better,
+	/// and all that is left to find one.
+	async fn plot(&mut self, leg: &Leg, share: Duration) -> Result<Plot> {
 		let start = Instant::now();
 		let (straight, fewest) = (leg.straight(), leg.fewest(self.rules));
-		let mut plot = Plot {
-			status: RouteStatus::NotFoundInCorridor,
-			path: None,
-			is_fewest: false,
-			cut_off: None,
-			nearest: None,
-			searched: self.searched(0.0),
-		};
-		if fewest <= 1 {
-			// Nothing is on the way.
-			let ends = if fewest == 0 {
-				vec![leg.from]
-			} else {
-				vec![leg.from, leg.to]
-			};
-			let tank = self.rules.tank();
-			let path = Path::direct(ends, leg.used, tank);
-			if path.used < tank || (path.used == tank && !leg.goes_on) {
-				return Ok(Plot {
-					status: RouteStatus::Found,
-					path: Some(path),
-					is_fewest: true,
-					..plot
-				});
-			}
+		let mut plot = Plot::direct(leg, self.rules);
+		plot.searched.systems = self.atlas.read;
+		if plot.path.is_some() {
+			return Ok(plot);
 		}
 		// Beyond this the space between two places is not a way from one to the other.
 		let widest = straight.max(4.0 * self.rules.longest()).min(1_000.0);
 		let mut reach = FIRST_REACH;
+		let mut depth = None;
+		let mut is_deeper = false;
 		loop {
 			let radius = (reach - PADDING).min(widest);
 			let corridor = leg.corridor(radius);
+			let has_route = plot.path.is_some();
+			let mut cells = Cells::default();
+			if !cells.add(&corridor, MOST_CELLS) {
+				if !has_route {
+					plot.status = RouteStatus::ReadLimit;
+				}
+				break;
+			}
+			let mut cells = cells.list;
+			// If not all of it can be read, then what is near the start.
+			cells.sort_by_cached_key(|cell| leg.far_from_start(cell));
+			let least = if self.rules.has_boosts() {
+				DEPTH_WITH_BOOSTS
+			} else {
+				DEPTH
+			};
+			let now =
+				*depth.get_or_insert_with(|| self.rules.depth(least, MOST_SYSTEMS, cells.len()));
 			// A route is there already, so finding a better one gets less of the time.
-			let time = if plot.path.is_some() { time / 2 } else { time };
-			let end = start + time;
-			let extra = plot.path.is_some();
+			let end = if has_route {
+				start + share / 2
+			} else {
+				self.end
+			};
+			let left = end.saturating_duration_since(Instant::now());
+			// The rest is for looking at it.
+			let end_of_read = Instant::now() + left.mul_f64(0.8);
 			let read = self
 				.atlas
-				.read(self.db, corridor.cells(), extra, end)
+				.read(self.db, &cells, now, has_route, end_of_read)
 				.await?;
-			if read != Read::Done {
-				if plot.path.is_none() {
-					plot.status = match read {
-						Read::OutOfTime => RouteStatus::OutOfTime,
-						Read::TooMany => RouteStatus::ReadLimit,
-						Read::TooWide | Read::Done => RouteStatus::NotFoundInCorridor,
-					};
-				}
+			if has_route && read != Read::Done {
 				break;
 			}
+			let crowded = self.atlas.crowded(&cells);
+			let is_whole = read == Read::Done && crowded == 0;
 			let most_jumps = plot.path.as_ref().map(|path| path.jumps() - 1);
-			let look = self.look(leg, corridor, most_jumps, end).await?;
-			plot.searched = self.searched(radius);
-			let is_better = look.path.is_some();
-			if is_better {
-				plot.path = look.path;
-				plot.status = RouteStatus::Found;
-				(plot.nearest, plot.cut_off) = (None, None);
-			} else if look.is_late {
-				if plot.path.is_none() {
-					plot.status = RouteStatus::OutOfTime;
-					plot.nearest = look.nearest.or(plot.nearest);
-				}
-				break;
-			} else if plot.path.is_none() {
-				plot.nearest = look.nearest;
-				plot.cut_off = look.cut_off;
+			let seen = Seen {
+				corridor,
+				cells,
+				is_whole,
+			};
+			let (look, cells) = self.look(leg, seen, most_jumps, end).await?;
+			if read == Read::Done {
+				plot.searched.corridor_ly = radius;
 			}
+			plot.searched.crowded_cells = crowded;
+			let (is_better, is_late) = (look.path.is_some(), look.is_late);
+			plot.take(look, read);
 			if let Some(path) = &plot.path {
-				// A better route would have been in what was read.
-				let is_all =
-					self.atlas.crowded == 0 && radius >= leg.widest(self.rules, path.jumps() - 1);
+				// A better route would have been in what was read, and was looked for.
+				let is_all = is_whole
+					&& (is_better || !is_late)
+					&& radius >= leg.widest(self.rules, path.jumps() - 1);
 				plot.is_fewest = path.jumps() <= fewest || is_all;
 				// More width seldom helps a route that is nearly straight, or one that
-				// the last step did not make better.
-				let is_good =
-					!is_better || (!self.rules.has_boosts() && path.jumps() * 20 <= fewest * 21);
-				let is_costly = self.atlas.stars.len() > FEW_SYSTEMS || start.elapsed() > time / 4;
-				if plot.is_fewest || (is_good && is_costly) || start.elapsed() > time / 2 {
+				// the last step did not make better. After more of the crowded cells did
+				// not help, more width still can.
+				let is_good = (!is_better && !is_deeper)
+					|| (!self.rules.has_boosts() && path.jumps() * 20 <= fewest * 21);
+				let took = start.elapsed();
+				let is_costly = self.atlas.read > FEW_SYSTEMS || took > share / 4;
+				if plot.is_fewest || (is_good && is_costly) || took > share / 2 {
 					break;
 				}
 			}
-			if radius >= widest || plot.cut_off.is_some() {
+			if is_late || read != Read::Done || plot.cut_off.is_some() {
 				break;
 			}
-			reach *= GROWTH;
+			// First the rest of the crowded cells, because they are on the way.
+			let is_in_vain = is_deeper && !is_better && plot.path.is_some();
+			let deeper = self.atlas.deeper(&cells, now).filter(|_| !is_in_vain);
+			is_deeper = deeper.is_some();
+			if is_deeper {
+				depth = deeper;
+			} else if radius < widest {
+				reach *= GROWTH;
+			} else {
+				break;
+			}
 		}
-		plot.searched.systems = self.atlas.stars.len();
+		plot.searched.systems = self.atlas.read;
 		Ok(plot)
 	}
 
@@ -637,11 +735,10 @@ impl<'a> Plotter<'a> {
 	async fn look(
 		&mut self,
 		leg: &Leg,
-		corridor: Corridor,
+		seen: Seen,
 		most_jumps: Option<usize>,
 		end: Instant,
-	) -> Result<Look> {
-		let atlas = std::mem::take(&mut self.atlas);
+	) -> Result<(Look, Vec<Cell>)> {
 		let rules = self.rules.clone();
 		let task = Task {
 			from: 0,
@@ -653,42 +750,26 @@ impl<'a> Plotter<'a> {
 			most_jumps: most_jumps
 				.and_then(|jumps| u16::try_from(jumps).ok())
 				.unwrap_or(u16::MAX),
-			end,
+			deadline: self.deadline(end),
 		};
 		let stops = [leg.from, leg.to];
-		let work = tokio::task::spawn_blocking(move || {
+		self.work(move |atlas| {
+			let corridor = seen.corridor;
 			let axis = std::array::from_fn(|axis| corridor.to[axis] - corridor.from[axis]);
 			// Cells reach out of the corridor. What is in them can help as well.
-			let reach = corridor.radius + 2.0 * PADDING;
-			let near = atlas.stars.iter().copied();
-			let near = near.filter(|star| corridor.distance(star.at.map(f64::from)) <= reach);
-			let graph = Graph::new(&stops, near, &rules, axis);
-			let is_whole = atlas.crowded == 0;
-			let look = look(
-				&graph,
-				&rules,
-				&task,
-				corridor,
-				is_whole,
-				most_jumps.is_none(),
-			);
-			(atlas, look)
-		});
-		let (atlas, look) = work.await?;
-		self.atlas = atlas;
-		Ok(look)
+			let graph = Graph::new(&stops, atlas.stars_in(&seen.cells), &rules, axis);
+			let is_first = most_jumps.is_none();
+			let look = look(&graph, &rules, &task, corridor, seen.is_whole, is_first);
+			(look, seen.cells)
+		})
+		.await
 	}
 
 	async fn count(&mut self, stops: &[Star]) -> Result<JumpTable> {
 		let start = Instant::now();
 		let time = self.left();
-		let pairs: Vec<(usize, usize)> = (0..stops.len())
-			.flat_map(|from| (from + 1..stops.len()).map(move |to| (from, to)))
-			.collect();
-		let farthest = pairs
-			.iter()
-			.map(|&(from, to)| stops[from].distance(&stops[to]))
-			.fold(0.0, f64::max);
+		let mut pairs = Pair::all(stops, self.rules);
+		let farthest = pairs.last().map_or(0.0, |pair| pair.straight);
 		ensure!(
 			farthest <= MOST_LEG_LY,
 			refuse(format!(
@@ -698,86 +779,216 @@ impl<'a> Plotter<'a> {
 		let mut table = JumpTable {
 			jumps: vec![vec![None; stops.len()]; stops.len()],
 			status: RouteStatus::NotFoundInCorridor,
-			searched: self.searched(0.0),
+			searched: Searched::default(),
 		};
-		let widest = farthest.max(4.0 * self.rules.longest()).min(1_000.0);
-		let mut reach = FIRST_REACH;
+		for (from, row) in table.jumps.iter_mut().enumerate() {
+			for (to, jumps) in row.iter_mut().enumerate() {
+				if stops[from].address == stops[to].address {
+					*jumps = Some(0);
+				} else if stops[from].distance(&stops[to])
+					<= self.rules.jump_range_ly * stops[from].boost(self.rules)
+				{
+					// Every tank lasts for one jump.
+					*jumps = Some(1);
+				}
+			}
+		}
+		let (mut reach, mut depth) = (FIRST_REACH, None);
+		let mut is_first_step = true;
+		// The width at which the last system was found.
+		let mut last_found = 0.0;
 		loop {
-			let radius = (reach - PADDING).min(widest);
-			let cells = pairs
-				.iter()
-				.filter(|&&(from, to)| {
-					let is_missing = |from: usize, to: usize| table.jumps[from][to].is_none();
-					// Nothing is needed on the way of a single jump.
-					stops[from].distance(&stops[to]) > self.rules.jump_range_ly
-						&& (is_missing(from, to) || is_missing(to, from))
-				})
-				.flat_map(|&(from, to)| {
-					Corridor {
-						from: stops[from].at.map(f64::from),
-						to: stops[to].at.map(f64::from),
-						radius,
-					}
-					.cells()
-				})
-				.collect::<HashSet<_>>();
+			let is_first = reach <= FIRST_REACH;
+			pairs.retain(|pair| pair.is_missing(&table) || (is_first && pair.is_poor(&table)));
+			if pairs.is_empty() {
+				break;
+			}
 			// Counting takes the rest.
 			let end = start + time.mul_f64(0.6);
-			match self.atlas.read(self.db, cells, false, end).await? {
-				Read::Done => {}
-				// What was read may be enough for some of them.
-				Read::OutOfTime => table.status = RouteStatus::OutOfTime,
-				Read::TooMany => table.status = RouteStatus::ReadLimit,
-				Read::TooWide => break,
-			}
-			let is_whole = table.status == RouteStatus::NotFoundInCorridor;
+			let radius = reach - PADDING;
+			let most = if is_first_step {
+				FIRST_CELLS_OF_TABLE
+			} else {
+				MOST_CELLS
+			};
+			let (cells, is_all) = self.cells_between(&pairs, radius, most, end).await?;
+			let now = *depth.get_or_insert_with(|| {
+				let depth = (DEPTH_OF_TABLE, MOST_SYSTEMS_OF_TABLE);
+				self.rules.depth(depth.0, depth.1, cells.len())
+			});
+			let before = self.atlas.read;
+			let read = self.atlas.read(self.db, &cells, now, false, end).await?;
+			table.searched.crowded_cells = self.atlas.crowded(&cells);
+			let is_whole = is_all && read == Read::Done;
+			let is_late_to_read = read == Read::OutOfTime || Instant::now() >= end;
 			if is_whole {
 				table.searched.corridor_ly = radius;
 			}
-			let is_late = self.fill(stops, &mut table).await?;
-			if table.jumps.iter().flatten().all(Option::is_some) {
-				table.status = RouteStatus::Found;
+			let mut is_same = self.atlas.read == before;
+			let mut is_late = false;
+			if !is_same {
+				last_found = radius;
+				(is_same, is_late) = self.fill(stops, &pairs, &mut table).await?;
+			}
+			let has_all = !pairs.iter().any(|pair| pair.is_missing(&table));
+			table.status = if has_all {
+				RouteStatus::Found
+			} else if is_late || is_late_to_read {
+				RouteStatus::OutOfTime
+			} else if is_whole {
+				RouteStatus::NotFoundInCorridor
+			} else {
+				RouteStatus::ReadLimit
+			};
+			if is_late
+				|| is_late_to_read
+				|| (!is_whole && !is_first_step)
+				|| (has_all && (is_same || start.elapsed() > time / 4))
+			{
 				break;
 			}
-			if is_late {
-				table.status = RouteStatus::OutOfTime;
+			if !is_whole {
+				is_first_step = false;
+				self.atlas.most_systems = MOST_SYSTEMS_OF_TABLE;
+			} else if let Some(deeper) = self.atlas.deeper(&cells, now) {
+				depth = Some(deeper);
+			} else if has_all
+				|| pairs.iter().all(|pair| radius >= pair.widest)
+				// Nothing is around what was looked at, farther than any jump goes.
+				|| radius - last_found >= self.rules.longest()
+			{
 				break;
+			} else {
+				reach *= GROWTH;
 			}
-			if !is_whole || radius >= widest {
-				break;
-			}
-			reach *= GROWTH;
 		}
-		table.searched = self.searched(table.searched.corridor_ly);
+		if table.jumps.iter().flatten().all(Option::is_some) {
+			table.status = RouteStatus::Found;
+		}
+		table.searched.systems = self.atlas.read;
 		Ok(table)
 	}
 
-	/// Counts jumps through everything that was read. Answers whether the time was up.
-	async fn fill(&mut self, stops: &[Star], table: &mut JumpTable) -> Result<bool> {
-		let atlas = std::mem::take(&mut self.atlas);
-		let (rules, stops, end) = (self.rules.clone(), stops.to_vec(), self.end);
-		// Somebody can name a system twice.
-		let all = (0..stops.len()).flat_map(|from| (0..stops.len()).map(move |to| (from, to)));
-		let same: Vec<_> = all
-			.filter(|&(from, to)| stops[from].address == stops[to].address)
-			.collect();
-		let work = tokio::task::spawn_blocking(move || {
-			let graph = Graph::new(&stops, atlas.stars.iter().copied(), &rules, [0.0; 3]);
-			let counted = count(&graph, &rules, end);
-			(atlas, counted)
-		});
-		let (atlas, (rows, is_late)) = work.await?;
-		self.atlas = atlas;
+	/// The cells between some pairs, the nearest first, as many as `most` allows. Also
+	/// answers whether these are all.
+	async fn cells_between(
+		&mut self,
+		pairs: &[Pair],
+		radius: f64,
+		most: usize,
+		end: Instant,
+	) -> Result<(Vec<Cell>, bool)> {
+		let corridors: Vec<Corridor> = pairs.iter().map(|pair| pair.corridor(radius)).collect();
+		let deadline = self.deadline(end);
+		self.work(move |_| {
+			let mut cells = Cells::default();
+			let mut corridors = corridors.iter();
+			let is_all = corridors.all(|corridor| !deadline.is_over() && cells.add(corridor, most));
+			(cells.list, is_all)
+		})
+		.await
+	}
+
+	/// Counts jumps through everything that was read. Answers whether no number got
+	/// better, and whether the time was up.
+	async fn fill(
+		&mut self,
+		stops: &[Star],
+		pairs: &[Pair],
+		table: &mut JumpTable,
+	) -> Result<(bool, bool)> {
+		let mut is_wanted = vec![false; stops.len()];
+		for pair in pairs {
+			is_wanted[pair.from] = true;
+			is_wanted[pair.to] |= !self.rules.is_same_back();
+		}
+		let (rules, stops) = (self.rules.clone(), stops.to_vec());
+		let deadline = self.deadline(self.end);
+		let (rows, is_late) = self
+			.work(move |atlas| {
+				let graph = Graph::new(&stops, atlas.stars(), &rules, [0.0; 3]);
+				count(&graph, &rules, &is_wanted, &deadline)
+			})
+			.await?;
+		let mut is_same = true;
 		for (row, counted) in table.jumps.iter_mut().zip(rows) {
 			for (jumps, counted) in row.iter_mut().zip(counted) {
-				// More systems never make a route longer.
-				*jumps = counted.or(*jumps);
+				if let Some(counted) = counted
+					&& jumps.is_none_or(|jumps| counted < jumps)
+				{
+					*jumps = Some(counted);
+					is_same = false;
+				}
 			}
 		}
-		for (from, to) in same {
-			table.jumps[from][to] = Some(0);
+		Ok((is_same, is_late))
+	}
+}
+
+/// Two stops of a table, the first of which is before the other.
+struct Pair {
+	from: usize,
+	to: usize,
+	line: [Star; 2],
+	straight: f64,
+	/// The fewest jumps that the straight line allows in the better direction.
+	fewest: usize,
+	/// Beyond this the space between them is not a way from one to the other.
+	widest: f64,
+}
+
+impl Pair {
+	/// All pairs of some stops, the nearest first.
+	fn all(stops: &[Star], rules: &RouteRules) -> Vec<Self> {
+		let mut pairs: Vec<Self> = (0..stops.len())
+			.flat_map(|from| (from + 1..stops.len()).map(move |to| (from, to)))
+			.map(|(from, to)| {
+				let line = [stops[from], stops[to]];
+				let straight = line[0].distance(&line[1]);
+				let fewest = |from: Star, to: Star| {
+					let leg = Leg {
+						from,
+						to,
+						used: 0,
+						first_range: rules.jump_range_ly,
+						goes_on: false,
+					};
+					leg.fewest(rules)
+				};
+				Self {
+					from,
+					to,
+					line,
+					straight,
+					fewest: fewest(line[0], line[1]).min(fewest(line[1], line[0])),
+					widest: straight.max(4.0 * rules.longest()).min(1_000.0),
+				}
+			})
+			.collect();
+		pairs.sort_by(|a, b| a.straight.total_cmp(&b.straight));
+		pairs
+	}
+
+	fn is_missing(&self, table: &JumpTable) -> bool {
+		table.jumps[self.from][self.to].is_none() || table.jumps[self.to][self.from].is_none()
+	}
+
+	/// Whether a number is far above what the straight line allows.
+	fn is_poor(&self, table: &JumpTable) -> bool {
+		let most = u16::try_from(self.fewest + self.fewest / 10 + 1).unwrap_or(u16::MAX);
+		let jumps = [
+			table.jumps[self.from][self.to],
+			table.jumps[self.to][self.from],
+		];
+		jumps.into_iter().flatten().any(|jumps| jumps > most)
+	}
+
+	fn corridor(&self, radius: f64) -> Corridor {
+		Corridor {
+			from: self.line[0].at.map(f64::from),
+			to: self.line[1].at.map(f64::from),
+			radius: radius.min(self.widest),
 		}
-		Ok(is_late)
 	}
 }
 
@@ -819,7 +1030,7 @@ fn look(
 			goes_on: false,
 			first_range: rules.jump_range_ly,
 			most_jumps: u16::MAX,
-			end: task.end,
+			deadline: task.deadline.clone(),
 		};
 		let reached = graph.search(&back);
 		if !reached.is_late
@@ -833,14 +1044,22 @@ fn look(
 	look
 }
 
-/// The jumps from each stop of a graph to each other one, and whether the time was up.
-fn count(graph: &Graph, rules: &RouteRules, end: Instant) -> (Vec<Vec<Option<u16>>>, bool) {
+/// The jumps from some stops of a graph to each other one, and whether the time was up.
+fn count(
+	graph: &Graph,
+	rules: &RouteRules,
+	is_wanted: &[bool],
+	deadline: &Deadline,
+) -> (Vec<Vec<Option<u16>>>, bool) {
 	let stops = graph.stops();
 	let mut table = vec![vec![None; stops]; stops];
 	// Then the way back has as many jumps.
-	let is_same_back = rules.scoopable_every.is_none() && !rules.has_boosts();
+	let is_same_back = rules.is_same_back();
 	for from in 0..stops {
 		table[from][from] = Some(0);
+		if !is_wanted[from] {
+			continue;
+		}
 		let first = if is_same_back { from + 1 } else { 0 };
 		if first == stops {
 			break;
@@ -853,7 +1072,7 @@ fn count(graph: &Graph, rules: &RouteRules, end: Instant) -> (Vec<Vec<Option<u16
 			goes_on: false,
 			first_range: rules.jump_range_ly,
 			most_jumps: u16::MAX,
-			end,
+			deadline: deadline.clone(),
 		});
 		for (to, jumps) in (first..stops).zip(reached.jumps) {
 			if to != from {
@@ -871,6 +1090,41 @@ fn count(graph: &Graph, rules: &RouteRules, end: Instant) -> (Vec<Vec<Option<u16
 }
 
 impl Plot {
+	/// What can be said about a leg before anything is read.
+	fn direct(leg: &Leg, rules: &RouteRules) -> Self {
+		let path = leg.direct(rules);
+		Self {
+			status: if path.is_some() {
+				RouteStatus::Found
+			} else {
+				RouteStatus::NotFoundInCorridor
+			},
+			is_fewest: path.is_some(),
+			path,
+			cut_off: None,
+			nearest: None,
+			searched: Searched::default(),
+		}
+	}
+
+	/// Adds what a look gave after some reading.
+	fn take(&mut self, look: Look, read: Read) {
+		if look.path.is_some() {
+			self.path = look.path;
+			self.status = RouteStatus::Found;
+			(self.nearest, self.cut_off) = (None, None);
+		} else if self.path.is_none() {
+			self.nearest = look.nearest;
+			self.cut_off = look.cut_off;
+			self.status = match read {
+				_ if look.is_late => RouteStatus::OutOfTime,
+				Read::Done => RouteStatus::NotFoundInCorridor,
+				Read::OutOfTime => RouteStatus::OutOfTime,
+				Read::TooMuch => RouteStatus::ReadLimit,
+			};
+		}
+	}
+
 	fn answer(self, leg: &Leg, rules: &RouteRules, facts: &HashMap<i64, Facts>) -> Route {
 		let mut stops = Vec::new();
 		let stars = self.path.as_ref().map_or(&[][..], |path| &path.stars);

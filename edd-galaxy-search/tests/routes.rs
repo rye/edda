@@ -225,19 +225,30 @@ async fn a_crowded_cell_and_a_locked_table_are_admitted() -> Result<()> {
 	let from = add(&mut db, place(1, [0.0; 3]), Some(G)).await?;
 	let to = add(&mut db, place(2, [200.0, 0.0, 0.0]), Some(G)).await?;
 	let base = place(1000, [40.0, 5.0, 5.0]).address;
+	let fill = "INSERT INTO galaxy.system (address, x, y, z)
+		SELECT $1 + (number << 23), 33 + number % 30, 2, 2 FROM generate_series($2, $3) AS number";
 	// Two thousand systems in one cell, and nothing beyond it.
-	sqlx::query(
-		"INSERT INTO galaxy.system (address, x, y, z)
-		SELECT $1 + (number << 23), 33 + number % 30, 2, 2 FROM generate_series(1::bigint, 2000) AS number",
-	)
-	.bind(base)
-	.execute(&mut db)
-	.await?;
-	let route = plot_route(&mut db, from, to, &RouteRules::new(40.0), TIME).await?;
-	assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
-	assert_eq!(route.searched.crowded_cells, 1);
-	assert!(route.searched.systems <= 260, "{:?}", route.searched);
-	assert_eq!(route.cut_off, None, "not every system was read");
+	let rules = RouteRules::new(40.0);
+	for (first, last) in [(1_i64, 2_000_i64), (2_001, 400_000)] {
+		sqlx::query(fill)
+			.bind(base)
+			.bind(first)
+			.bind(last)
+			.execute(&mut db)
+			.await?;
+		let route = plot_route(&mut db, from, to, &rules, TIME).await?;
+		if last == 2_000 {
+			// It reads them all before it calls that certain.
+			assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
+			assert_eq!(route.searched.crowded_cells, 0);
+			assert_eq!(route.cut_off, Some(RouteEnd::Start));
+		} else {
+			assert_eq!(route.searched.crowded_cells, 1, "{:?}", route.searched);
+			assert!(route.searched.systems < 500_000, "{:?}", route.searched);
+			assert_eq!(route.cut_off, None, "not every system was read");
+			assert_ne!(route.status, RouteStatus::Found);
+		}
+	}
 	// The end has its name from its address, if the sector is known.
 	assert!(locate(&mut db, &to.address.to_string()).await?.is_some());
 
@@ -249,9 +260,242 @@ async fn a_crowded_cell_and_a_locked_table_are_admitted() -> Result<()> {
 	let route = plot_route(&mut db, from, to, &RouteRules::new(80.0), TIME).await?;
 	assert_eq!(
 		route.status,
-		RouteStatus::NotFoundInCorridor,
-		"it reads only systems"
+		RouteStatus::ReadLimit,
+		"it reads only systems, but not all of them"
 	);
+	Ok(())
+}
+
+/// Fills a box with systems without a class, the same each time.
+async fn fill(db: &mut PgConnection, count: i32, low: [f64; 3], high: [f64; 3]) -> Result<()> {
+	sqlx::raw_sql("SELECT setseed(0.5)")
+		.execute(&mut *db)
+		.await?;
+	sqlx::query(
+		"INSERT INTO galaxy.system (address, x, y, z)
+		SELECT 1000000 + number, $2 + random() * $5, $3 + random() * $6, $4 + random() * $7
+		FROM generate_series(1, $1) AS number",
+	)
+	.bind(count)
+	.bind(low[0])
+	.bind(low[1])
+	.bind(low[2])
+	.bind(high[0] - low[0])
+	.bind(high[1] - low[1])
+	.bind(high[2] - low[2])
+	.execute(&mut *db)
+	.await?;
+	sqlx::raw_sql("ANALYZE galaxy.system").execute(db).await?;
+	Ok(())
+}
+
+/// The fewest jumps through all systems, by looking at each of them from each.
+fn fewest(all: &[[f64; 3]], from: [f64; 3], to: [f64; 3], range: f64) -> Option<usize> {
+	let is_near = |a: &[f64; 3], b: &[f64; 3]| {
+		let square: f64 = (0..3).map(|axis| (a[axis] - b[axis]).powi(2)).sum();
+		square <= range * range
+	};
+	let mut left = all.to_vec();
+	let mut layer = vec![from];
+	for jumps in 1.. {
+		if layer.iter().any(|at| is_near(at, &to)) {
+			return Some(jumps);
+		}
+		layer.sort_by(|a, b| a[0].total_cmp(&b[0]));
+		let (next, rest) = left.into_iter().partition(|at| {
+			let first = layer.partition_point(|from| from[0] < at[0] - range);
+			let last = layer.partition_point(|from| from[0] <= at[0] + range);
+			layer[first..last].iter().any(|from| is_near(from, at))
+		});
+		(layer, left) = (next, rest);
+		if layer.is_empty() {
+			break;
+		}
+	}
+	None
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn short_jumps_go_through_all_of_a_crowded_cell() -> Result<()> {
+	let (_server, _database, mut db) = start().await?;
+	let ends = [[-40.0, -40.0, -40.0], [240.0, 40.0, 40.0]];
+	// 230 for a cell, as near Sol.
+	fill(&mut db, 12_600, ends[0], ends[1]).await?;
+	let all: Vec<(f32, f32, f32)> = sqlx::query_as("SELECT x, y, z FROM galaxy.system")
+		.fetch_all(&mut db)
+		.await?;
+	let all: Vec<[f64; 3]> = all
+		.into_iter()
+		.map(|(x, y, z)| [x, y, z].map(f64::from))
+		.collect();
+	let (from, to) = (place(1, [0.0; 3]), place(2, [200.0, 0.0, 0.0]));
+	for range in [5.5, 6.0, 10.0, 20.0] {
+		let best = fewest(&all, from.position_ly, to.position_ly, range).unwrap();
+		let rules = RouteRules::new(range);
+		let route = plot_route(&mut db, from, to, &rules, TIME).await?;
+		assert_eq!(
+			route.status,
+			RouteStatus::Found,
+			"{range} {:?}",
+			route.searched
+		);
+		let jumps = route.jumps.unwrap();
+		assert!(
+			jumps >= best && jumps * 20 <= best * 21,
+			"{range}: {jumps}, {best}"
+		);
+		assert!(!route.is_fewest || jumps == best);
+		let table = count_jumps(&mut db, &[from, to], &rules, TIME).await?;
+		let jumps = usize::from(table.jumps[0][1].unwrap());
+		assert!(
+			jumps >= best && jumps * 10 <= best * 11,
+			"{range}: {jumps}, {best}"
+		);
+	}
+	// Jumps that are too short even with all of them.
+	let rules = RouteRules::new(3.0);
+	let route = plot_route(&mut db, from, to, &rules, TIME).await?;
+	assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
+	assert_eq!(route.searched.crowded_cells, 0);
+	assert!(route.cut_off.is_some());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_table_of_far_stops_has_what_is_near() -> Result<()> {
+	let (_server, _database, mut db) = start().await?;
+	let limit = edd_galaxy_search::DEFAULT_TIME;
+	let rules = RouteRules::new(20.0);
+	// Pairs of stops across 3,200 light-years, with one system between most pairs.
+	let mut stops = Vec::new();
+	for number in 0..32_u32 {
+		let part = |step: f64| (f64::from(number) * step).fract();
+		let at = [
+			part(0.754_877) * 3_200.0,
+			(part(0.569_84) - 0.5) * 2_000.0,
+			part(0.438_579) * 3_200.0,
+		];
+		let apart = if number < 4 { 10.0 } else { 30.0 };
+		let first = u64::from(number) * 3 + 10;
+		stops.push(place(first, at));
+		stops.push(place(first + 1, [at[0] + apart, at[1], at[2]]));
+		add(
+			&mut db,
+			place(first + 2, [at[0] + 15.0, at[1], at[2]]),
+			None,
+		)
+		.await?;
+	}
+	let start = Instant::now();
+	let table = count_jumps(&mut db, &stops, &rules, limit).await?;
+	assert!(start.elapsed() < limit + Duration::from_secs(1));
+	assert_ne!(
+		table.status,
+		RouteStatus::NotFoundInCorridor,
+		"not all was read"
+	);
+	assert_ne!(table.status, RouteStatus::Found);
+	for (from, row) in table.jumps.iter().enumerate() {
+		let near = from ^ 1;
+		assert_eq!(row[from], Some(0));
+		let jumps = if from < 8 { 1 } else { 2 };
+		assert_eq!(row[near], Some(jumps), "{from}");
+		assert_eq!(row.iter().flatten().count(), 2, "{from}");
+	}
+
+	// Nothing is between two groups. Finding that out does not take all the time.
+	let groups: Vec<Place> = (0..64_u32)
+		.map(|number| {
+			let group = f64::from(number / 32) * 1_000.0;
+			let at = [group, 5_000.0 + f64::from(number % 32) * 6.0, 9_000.0];
+			place(u64::from(number) + 500, at)
+		})
+		.collect();
+	let start = Instant::now();
+	let table = count_jumps(&mut db, &groups, &rules, limit).await?;
+	assert!(start.elapsed() < limit / 2, "{:?}", start.elapsed());
+	assert_eq!(table.status, RouteStatus::NotFoundInCorridor);
+	assert_eq!(table.jumps[0][3], Some(1));
+	assert_eq!(table.jumps[0][32], None);
+	let route = plot_route(&mut db, groups[0], groups[32], &rules, limit).await?;
+	assert_eq!(route.cut_off, Some(RouteEnd::Start));
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn each_leg_of_a_trip_can_read_as_much_as_a_route() -> Result<()> {
+	let (_server, _database, mut db) = start().await?;
+	let rules = RouteRules::new(110.0);
+	// Legs of 400 light-years one after the other, each with a way far around.
+	let mut stops = vec![place(1, [0.0; 3])];
+	for leg in 0..20_u32 {
+		let start = f64::from(leg) * 400.0;
+		let around = [
+			(0.0, 100.0),
+			(0.0, 200.0),
+			(100.0, 240.0),
+			(200.0, 240.0),
+			(300.0, 240.0),
+			(400.0, 200.0),
+			(400.0, 100.0),
+		];
+		for (number, (x, y)) in (0..).zip(around) {
+			let number = u64::from(leg) * 10 + number + 10;
+			add(&mut db, place(number, [start + x, y, 0.0]), None).await?;
+		}
+		stops.push(place(u64::from(leg) + 1_000, [start + 400.0, 0.0, 0.0]));
+	}
+	let trip = plot_legs(&mut db, &stops, &rules, TIME).await?;
+	let jumps: Vec<_> = trip.legs.iter().map(|leg| leg.jumps).collect();
+	assert_eq!(jumps, [Some(8); 20]);
+	assert!(trip.is_complete);
+	let last = plot_route(&mut db, stops[19], stops[20], &rules, TIME).await?;
+	assert_eq!(last.stops, trip.legs[19].stops);
+
+	// Two ways that end far off the line, farther than can be looked at.
+	let (from, to) = (
+		place(1, [0.0, 0.0, 9_000.0]),
+		place(2, [2_500.0, 0.0, 9_000.0]),
+	);
+	for number in 1..=9_u32 {
+		let off = f64::from(number) * 100.0;
+		let number = u64::from(number) * 2 + 2_000;
+		add(&mut db, place(number, [0.0, off, 9_000.0]), None).await?;
+		add(&mut db, place(number + 1, [2_500.0, -off, 9_000.0]), None).await?;
+	}
+	let route = plot_route(&mut db, from, to, &rules, TIME).await?;
+	assert_eq!(route.status, RouteStatus::ReadLimit, "{:?}", route.searched);
+	assert!(route.searched.corridor_ly > 200.0);
+	assert!(route.nearest_reached.is_some());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_slow_disk_leaves_what_was_read() -> Result<()> {
+	let (_server, _database, mut db) = start().await?;
+	for number in 0..200_u32 {
+		let at = [f64::from(number) * 15.0, 0.0, 0.0];
+		add(&mut db, place(u64::from(number) + 1, at), None).await?;
+	}
+	// Each system takes a while, as if it came from a disk.
+	sqlx::raw_sql(
+		"ALTER TABLE galaxy.system RENAME TO system_on_disk;
+		CREATE VIEW galaxy.system AS SELECT * FROM galaxy.system_on_disk
+			WHERE pg_sleep(0.03) IS NOT NULL",
+	)
+	.execute(&mut db)
+	.await?;
+	let (from, to) = (place(1, [0.0; 3]), place(200, [2_985.0, 0.0, 0.0]));
+	let rules = RouteRules::new(16.0);
+	let route = plot_route(&mut db, from, to, &rules, Duration::from_secs(4)).await?;
+	assert_eq!(route.status, RouteStatus::OutOfTime);
+	assert!(route.searched.systems > 20, "{:?}", route.searched);
+	assert!(route.nearest_reached.unwrap().jumps > 10);
+	assert_eq!(route.searched.corridor_ly, 0.0, "it is not all of any");
 	Ok(())
 }
 
@@ -309,6 +553,8 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 		(5000.0, "50 ly", plain.clone()),
 		(2000.0, "20 ly", RouteRules::new(20.0)),
 		(5000.0, "80 ly", RouteRules::new(80.0)),
+		(200.0, "6 ly", RouteRules::new(6.0)),
+		(1000.0, "10 ly", RouteRules::new(10.0)),
 		(
 			2000.0,
 			"50 ly, fuel 4",
@@ -368,7 +614,7 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 async fn measure_tables(name: &str, wide: f64, db: &mut PgConnection) -> Result<()> {
 	let plain = RouteRules::new(50.0);
 	let limit = edd_galaxy_search::DEFAULT_TIME;
-	for (stops, spread) in [(16_u32, 300.0), (64, 300.0), (64, 1000.0)] {
+	for (stops, spread) in [(16_u32, 300.0), (64, 300.0), (64, 1000.0), (64, 3200.0)] {
 		let stops: Vec<Place> = (0..stops)
 			.map(|number| {
 				let part = |step: f64| (f64::from(number) * step).fract();
@@ -412,8 +658,18 @@ async fn measure_tables(name: &str, wide: f64, db: &mut PgConnection) -> Result<
 				.filter(|jumps| jumps.is_none())
 				.count();
 			let most = table.jumps.iter().flatten().flatten().max();
+			// How far the nearest stops without a number are apart.
+			let pairs = table.jumps.iter().zip(&stops).flat_map(|(row, from)| {
+				let ends = row.iter().zip(&stops).filter(|(jumps, _)| jumps.is_none());
+				ends.map(move |(_, to)| {
+					let parts = from.position_ly.iter().zip(to.position_ly);
+					let square: f64 = parts.map(|(a, b)| (a - b).powi(2)).sum();
+					square.sqrt()
+				})
+			});
+			let nearest = pairs.fold(f64::INFINITY, f64::min);
 			println!(
-				"{name:8} {} stops in {spread} ly {what:8} {:5} ms {:?} missing {missing} most {most:?} corridor {:.0} systems {} crowded {}",
+				"{name:8} {} stops in {spread} ly {what:8} {:5} ms {:?} missing {missing} from {nearest:.0} ly most {most:?} corridor {:.0} systems {} crowded {}",
 				stops.len(),
 				start.elapsed().as_millis(),
 				table.status,

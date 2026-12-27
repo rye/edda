@@ -19,6 +19,7 @@ use std::time::Duration;
 
 mod batch;
 mod directory;
+mod names;
 #[cfg(test)]
 mod test_routes;
 mod typed;
@@ -90,11 +91,21 @@ pub(crate) fn search_router(
 		commanders.reader,
 		4096,
 	);
-	metrics.watch(search).with_state(Galaxy {
-		commanders: commanders.clone(),
-		reader,
-		metrics,
-	})
+	metrics
+		.watch(search)
+		// Names have their own slots. Typing neither occupies a search slot nor counts as a spatial search.
+		.merge(crate::http_boundary::protect_with_body_limit(
+			Router::new()
+				.route("/v1/dashboard/search/galaxy/names", post(names::names))
+				.layer(DefaultBodyLimit::max(1024)),
+			commanders.reader,
+			1024,
+		))
+		.with_state(Galaxy {
+			commanders: commanders.clone(),
+			reader,
+			metrics,
+		})
 }
 
 /// System directory reads. The dashboard mounts these with its own reader

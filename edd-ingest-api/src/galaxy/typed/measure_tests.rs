@@ -61,6 +61,12 @@ async fn requests_that_find_no_place_are_reported_too() {
 	)
 	.await;
 	call(&router, &format!("{API}/secrets"), &query).await;
+	call(
+		&router,
+		&format!("{DASHBOARD}/names"),
+		&json!({"prefix": "Sol"}),
+	)
+	.await;
 	let report = report(&router).await;
 	assert_eq!(report["samples"]["turned_away"], 1);
 	assert_eq!(report["foreground"]["totals"]["requests"], 1);

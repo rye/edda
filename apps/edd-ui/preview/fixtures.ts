@@ -362,6 +362,7 @@ export const pages: Page[] = [
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },
 	{ name: "commander-ship", path: "/commander?tab=ships&ship=21" },
+	...([["small", 18], ["large", 12], ["other-slots", 4], ["unknown-type", 9]] as const).map(([name, id]): Page => ({ name: `commander-ship-${name}`, path: `/commander?tab=ships&ship=${id}` })),
 	{ name: "commander-stored-modules", path: "/commander?tab=ships&view=modules" },
 	{ name: "commander-materials", path: "/commander?tab=inventory" },
 	{ name: "commander-materials-list", path: "/commander?tab=inventory&look=list" },

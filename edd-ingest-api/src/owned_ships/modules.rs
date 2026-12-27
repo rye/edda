@@ -50,15 +50,15 @@ pub(super) fn stored(stated: StoredModule) -> Stored {
 
 /// The kind of a slot, and its size where the name gives it.
 fn slot(name: &str) -> (&'static str, Option<u8>) {
-	for (start, kind, size) in [
-		("TinyHardpoint", "utility", 0),
-		("SmallHardpoint", "hardpoint", 1),
-		("MediumHardpoint", "hardpoint", 2),
-		("LargeHardpoint", "hardpoint", 3),
-		("HugeHardpoint", "hardpoint", 4),
-	] {
-		if name.starts_with(start) {
-			return (kind, Some(size));
+	if let Some((size, _)) = name.split_once("Hardpoint") {
+		// The Type-11 has slots such as `LargeMiningHardpoint1`.
+		match size.strip_suffix("Mining").unwrap_or(size) {
+			"Tiny" => return ("utility", Some(0)),
+			"Small" => return ("hardpoint", Some(1)),
+			"Medium" => return ("hardpoint", Some(2)),
+			"Large" => return ("hardpoint", Some(3)),
+			"Huge" => return ("hardpoint", Some(4)),
+			_ => {}
 		}
 	}
 	match name {
@@ -68,6 +68,13 @@ fn slot(name: &str) -> (&'static str, Option<u8>) {
 		_ if name.starts_with("Slot") => {
 			let size = name.split_once("_Size").map(|(_, size)| size.parse().ok());
 			("optional", size.flatten())
+		}
+		// Slots for some modules alone, such as `Cargo01`. `CargoHatch` is not one.
+		_ if ["Cargo0", "Passenger0", "LimpetController0", "FighterBay0"]
+			.iter()
+			.any(|start| name.starts_with(start)) =>
+		{
+			("optional", None)
 		}
 		// Paint, decals and the parts that every ship has.
 		_ => ("other", None),
@@ -176,6 +183,12 @@ mod tests {
 			("Military01", ("military", None)),
 			("HugeHardpoint1", ("hardpoint", Some(4))),
 			("TinyHardpoint4", ("utility", Some(0))),
+			("MediumMiningHardpoint2", ("hardpoint", Some(2))),
+			("Cargo01", ("optional", None)),
+			("Passenger03", ("optional", None)),
+			("LimpetController01", ("optional", None)),
+			("FighterBay01", ("optional", None)),
+			("CargoHatch", ("other", None)),
 			("FrameShiftDrive", ("core", None)),
 			("PlanetaryApproachSuite", ("other", None)),
 			("PaintJob", ("other", None)),

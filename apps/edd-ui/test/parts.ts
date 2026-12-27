@@ -1,6 +1,7 @@
 /** Loads what the pages get with `import()` before the first test, so that no test waits for it. */
 import "../src/next/backend/backend-view";
 import "../src/next/commander/page";
+import "../src/next/commander/ship";
 import "../src/next/find/find-panel";
 import "../src/next/orrery/engine";
 import "../src/next/orrery/orrery-layer";

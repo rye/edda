@@ -11,25 +11,28 @@ from the catalog altogether.
 
 ## What counts as a star without a scan
 
-A system with a position counts if both are true:
+A system with a position counts if all of these are true:
 
 - Nobody reported how many bodies it has, so no honk is on file (`body_count` is null).
 - The catalog has no star or planet of it. Anything that names one counts as a scan, even without details.
+- Nobody is known to live there (`population` is null or 0). A populated system is no discovery, even if no scan is on file.
 
-A barycenter, or a body of which only signals are known, is no scan. This is the same as
+A barycenter, or a body of which only signals are known, is no scan. Except for the population, this is the same as
 `reported_total` null and `cataloged` 0 under [gaps in the catalog](GALAXY-SEARCH.md#gaps-in-the-catalog).
 The state `no_total` there is wider, because it includes systems with known bodies and no total.
 
-Two kinds are in the number:
+The light, the totals and the list use the same rule. Three kinds are in the number, and the list tells them apart:
 
-- **Known only from a plotted route.** The system was a waypoint of somebody's route, and no report has a time
-  at which anybody was there.
-- **Visited without a scan.** Somebody was there and shared no scan.
+- **Known only from a plotted route.** The system was a waypoint of somebody's route, and nothing else names it
+  (`route_only` in the search).
+- **No dated visit.** Something else names it too, for example a carrier, but no report has a time at which
+  anybody was there.
+- **Visited.** Somebody was there and shared no scan.
 
-The map is as old as its tiles. The list asks the catalog again, and leaves out what has a scan by now.
+The map is as old as its tiles. The list asks the catalog again by the same rule, and leaves out what has a scan by now.
 
-A build with `--unscanned-check totals` skips the second condition. The map then also has systems whose bodies
-were scanned before anybody reported a total, and the panel says so.
+A build with `--unscanned-check totals` skips the second condition. The light then also has systems whose bodies
+were scanned before anybody reported a total. The list leaves them out, and the panel says so.
 
 ## Read the map
 
@@ -40,25 +43,29 @@ were scanned before anybody reported a total, and the panel says so.
 So a crowded region where nearly all stars are scanned stays dark, and so does a busy route. In 3D the light
 fills the measured heights, and the height range works as in the other readings.
 
-A map whose tiles are from before [format 3](design/GALAXY-EXPLORER.md#tile-format-3) knows only the stars from
-plotted routes. The panel says that the map was not updated for this yet.
+A map whose tiles are from before [format 3](design/GALAXY-EXPLORER.md#tile-format-3) knows only the stars without a
+dated visit. The panel says that the map was not updated for this yet.
 
 ## Use the list
 
-The panel lists the ten nearest stars without a scan, with distance, star class, and whether only a plotted route
-names the star. The list begins at your last confirmed position, or in the middle of the view if that is unknown.
+The panel lists the ten nearest stars without a scan, with distance, star class, and what is known of a visit. The list begins at your last confirmed position, or in the middle of the view if that is unknown.
 Press a spot on the map to look there, or choose under **Near**.
 
-In a crowd where all are scanned, the nearest one can be far away. The panel then says how far it looked, and
-**Look farther** goes on.
+In a crowd where all are scanned, the nearest one can be far away. If the list is short, the panel says how far it
+looked, and **Look farther** goes on. It says that there are none only if the map has no more. If a part of the map
+could not be read, it says that instead.
+
+The panel looks again when the view has been still for 0.7 seconds, and not while it is folded.
 
 **Fly there** selects the star on the map. **Plan expedition to these** gives the list to the
 [planner](EXPEDITION-PLANNER.md) as targets.
 
 ## The API behind it
 
-Places come from the map's tiles. One request to `POST /v1/galaxy/search/read-systems` for at most 25 addresses gives
-their names, star classes and newer scans. If it fails, the list stays, without names.
+Places come from the map's tiles. `POST /v1/galaxy/search/read-systems` gives their names, star
+classes, first bodies and newer facts: for 25 addresses at first, and for up to 100 more at a time if so many have
+a scan by now that fewer than ten are left. It ends at 225, and **Look farther** goes on. If the first request fails,
+the list stays, without names.
 
 ## Estimate unlisted systems
 

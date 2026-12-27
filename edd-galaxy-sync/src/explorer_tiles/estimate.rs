@@ -2,6 +2,8 @@
 use super::{
 	builder::{Builder, Outcome},
 	format::Format,
+	options::check_name,
+	pacing::Ranges,
 	scan::{FLUSH_BYTES, Read, classify, read_range},
 	scratch::{self, dedupe},
 	writing::WRITE_BATCH_BYTES,
@@ -136,23 +138,29 @@ impl Builder<'_> {
 		let codec = self.codec()?;
 		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
 		let midnight = stored::today(&mut self.db).await?;
-		let total_ranges = blocks.div_ceil(self.options.range_blocks);
+		let range_blocks = self.options.blocks();
+		let total_ranges = blocks.div_ceil(range_blocks);
 		let wanted = self.options.limit_ranges.unwrap_or(64).min(total_ranges);
 		let mut systems = Vec::new();
 		let mut missing = 0u64;
 		let (mut rows, mut outside, mut invalid, mut read_blocks) = (0u64, 0, 0, 0);
 		let started = Instant::now();
-		let mut reading = Duration::ZERO;
+		let (mut reading, mut resting) = (Duration::ZERO, Duration::ZERO);
+		let timeout = Duration::from_secs(self.options.statement_timeout_seconds);
+		let mut ranges = Ranges::new(range_blocks, None);
+		let mut unscanned = 0u64;
 		for i in 0..wanted {
 			if self.stopped() {
 				break;
 			}
-			let start = i * total_ranges / wanted * self.options.range_blocks;
-			let end = (start + self.options.range_blocks).min(blocks);
+			let start = i * total_ranges / wanted * range_blocks;
+			let asked = (start + ranges.blocks()).min(blocks);
 			let read = Instant::now();
 			let (batch, end) =
-				read_range(&mut self.db, start, end, codec, self.options, self.stop).await?;
-			reading += read.elapsed();
+				read_range(&mut self.db, start, asked, codec, self.options, self.stop).await?;
+			let read = read.elapsed();
+			reading += read;
+			ranges.note(asked - start, end - start, read, timeout);
 			read_blocks += end - start;
 			self.ranges += 1;
 			for row in &batch {
@@ -164,10 +172,13 @@ impl Builder<'_> {
 					Read::InvalidKey => invalid += 1,
 				}
 			}
-			self.delay().await;
+			resting += self.rest_after(read).await;
 		}
 		let read = systems.len();
 		let duplicates = dedupe(&mut systems);
+		for system in &systems {
+			unscanned += u64::from(system.unscanned());
+		}
 		let mut pyramid = Pyramid::new(AgeEdges::new(midnight)?);
 		pyramid.leaf_cap = self.options.leaf_cap;
 		let sample = Sample::measure(codec, &pyramid, &systems)?;
@@ -185,16 +196,20 @@ impl Builder<'_> {
 			let projected_systems = (fraction > 0.).then(|| systems.len() as f64 / fraction);
 			let mut report = json!({
 				"dry_run": true,"format":codec.number,"without_coordinates":missing, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
-				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": self.options.range_blocks,
+				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": range_blocks, "reduced_range_blocks": ranges.reduced(),
 				"blocks_read": read_blocks, "bytes_read": read_blocks * block_size, "read_seconds": seconds,
 				"elapsed_seconds": started.elapsed().as_secs_f64(),
 				"read_bytes_per_second": rate, "rows_per_second": (seconds > 0.).then(|| rows as f64 / seconds),
 				"rows": rows, "placed": read, "duplicates": duplicates, "outside": outside,
 				"invalid_keys": invalid,
 				"projected_rows": projected_rows, "projected_systems": projected_systems,
-				"projected_scan_seconds": rate.map(|rate| (blocks * block_size) as f64 / rate),
+				"projected_scan_seconds": (fraction > 0.).then(|| (reading + resting).as_secs_f64() / fraction),
 				"note":"Sample density, memory and database/WAL overhead vary. Budget headroom before building."
 			});
+			if let Some(check) = codec.unscanned_check() {
+				report["unscanned_check"] = json!(check_name(check));
+				report["unscanned"] = json!(unscanned);
+			}
 			if fraction > 0. || blocks == 0 {
 				sample.project(
 					&mut report,
@@ -203,7 +218,7 @@ impl Builder<'_> {
 					Budget {
 						scale: if blocks == 0 { 1. } else { 1. / fraction },
 						read,
-						range_bytes: self.options.range_blocks * block_size,
+						range_bytes: range_blocks * block_size,
 						existing: u64::try_from(existing)?,
 						reserve: self.reserve,
 					},

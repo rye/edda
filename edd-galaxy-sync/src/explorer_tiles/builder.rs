@@ -2,6 +2,7 @@
 use super::{
 	format::Format,
 	options::BuildOptions,
+	pacing,
 	progress::Progress,
 	scratch::{self, read_summary},
 	state::{
@@ -13,7 +14,7 @@ use crate::{
 	database::{self, Connection, tiles as stored},
 	explorer_coverage,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use edd_eddn::storage::{contended, lock};
 use edd_galaxy::explorer::{
 	self, AgeEdges, CellSum, FORMAT, Pyramid, Summary, TileCounts, v3::UnscannedCheck,
@@ -24,7 +25,7 @@ use std::{
 	fs,
 	path::{Path, PathBuf},
 	sync::atomic::{AtomicBool, Ordering},
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 /// One build invocation.
@@ -63,21 +64,24 @@ impl Builder<'_> {
 			tokio::time::sleep(Duration::from_millis(self.options.delay_ms)).await;
 		}
 	}
-	/// Deletes a generation's tiles in batches, then its row. Returns false if stopped.
-	pub(super) async fn delete_generation(&mut self, generation: i64) -> Result<bool> {
-		loop {
-			if self.stopped() {
-				return Ok(false);
-			}
-			let deleted = stored::delete_some(&mut self.db, generation).await?;
-			if deleted == 0 {
-				break;
-			}
-			self.delay().await;
+	/// Rests after a range read of that length. Returns how long.
+	pub(super) async fn rest_after(&self, read: Duration) -> Duration {
+		let least = Duration::from_millis(self.options.delay_ms);
+		let rest = pacing::rest(least, self.options.rest_percent, read);
+		let started = Instant::now();
+		// In steps, so that a signal does not wait for a long rest.
+		while let Some(left) = rest.checked_sub(started.elapsed())
+			&& !left.is_zero()
+			&& !self.stopped()
+		{
+			tokio::time::sleep(left.min(Duration::from_millis(250))).await;
 		}
-		stored::delete_generation(&mut self.db, generation).await?;
-		eprintln!("Deleted explorer generation {generation}");
-		Ok(true)
+		started.elapsed()
+	}
+	/// Deletes a generation. Returns false if stopped.
+	pub(super) async fn delete_generation(&mut self, generation: i64) -> Result<bool> {
+		let delay = Duration::from_millis(self.options.delay_ms);
+		delete_generation(&mut self.db, generation, delay, self.stop).await
 	}
 	pub(super) fn clear_scratch(&self) -> Result<()> {
 		for dir in ["raw", "sorted", "summary"] {
@@ -106,10 +110,19 @@ impl Builder<'_> {
 	}
 	/// A checkpoint resumes only its own generation, in the status its phase implies.
 	async fn verify_resume(&mut self, state: &mut State) -> Result<()> {
-		ensure!(
-			state.codec == self.codec()? && state.leaf_cap == self.options.leaf_cap,
-			Stop::unusable("checkpoint format or leaf cap mismatch")
-		);
+		let mut mismatch = state.codec.mismatch(self.codec()?);
+		if mismatch.is_none() && state.leaf_cap != self.options.leaf_cap {
+			mismatch = Some(format!(
+				"it has --leaf-cap {}, and this command --leaf-cap {}",
+				state.leaf_cap, self.options.leaf_cap
+			));
+		}
+		if let Some(setting) = mismatch {
+			bail!(Stop::unusable(format!(
+				"build {} in this scratch directory cannot go on: {setting}. Rerun with its settings, or pass --restart to discard it",
+				state.generation
+			)));
+		}
 		let found = stored::newest(&mut self.db, &state.stored())
 			.await?
 			.context(Stop::unusable("generation does not match checkpoint"))?;
@@ -130,6 +143,21 @@ impl Builder<'_> {
 		}
 		Ok(())
 	}
+	/// A lower format than the active one takes something from the map, such as the systems
+	/// without a scan. That must not happen because somebody left out `--format`.
+	async fn verify_format(&mut self) -> Result<()> {
+		let asked = self.options.format;
+		if let Some(active) = stored::active_format(&mut self.db).await?
+			&& asked < active
+			&& !self.options.allow_lower_format
+		{
+			bail!(
+				"the active generation has format {active}, and this build would replace it with format {asked}. \
+				Add --format {active} to keep what the map shows, or --allow-lower-format to go back"
+			);
+		}
+		Ok(())
+	}
 	/// Loads the checkpoint, or starts a generation. `None` if stopped while discarding.
 	async fn start(&mut self) -> Result<Option<State>> {
 		let path = self.scratch.join(STATE);
@@ -143,13 +171,28 @@ impl Builder<'_> {
 		};
 		if let Some(generation) = self.options.publish_generation {
 			ensure!(
-				self.options.confirm_compatible_reader
-					&& self.options.format != FORMAT
-					&& active.as_ref().is_some_and(|s| s.generation == generation
-						&& matches!(s.phase, Phase::Publish | Phase::Prune)),
-				"publication requires the named staged generation of its format and compatible reader confirmation"
+				self.options.confirm_compatible_reader,
+				"publishing a staged generation needs --confirm-compatible-reader"
+			);
+			let Some(state) = &active else {
+				bail!(
+					"no unfinished build in {}; name the --scratch directory of generation {generation}",
+					self.scratch.display()
+				);
+			};
+			ensure!(
+				state.generation == generation,
+				"{} holds generation {}, not {generation}",
+				self.scratch.display(),
+				state.generation
+			);
+			ensure!(
+				matches!(state.phase, Phase::Publish | Phase::Prune),
+				"generation {generation} is not complete yet; rerun without --publish-generation"
 			);
 		}
+		// The builder's lock keeps the active generation as it is until this ends.
+		self.verify_format().await?;
 		if self.options.restart {
 			if !self.discard().await? {
 				return Ok(None);
@@ -195,6 +238,7 @@ impl Builder<'_> {
 			outside: 0,
 			invalid_keys: 0,
 			scan_seconds: 0.,
+			range_blocks: None,
 			partitions: BTreeMap::new(),
 			top_tiles: TileCounts::default(),
 			top_digest: [0; 32],
@@ -290,6 +334,27 @@ impl Builder<'_> {
 			report,
 		})
 	}
+}
+
+/// Deletes a generation's tiles in batches, then its row. Returns false if stopped.
+pub(super) async fn delete_generation(
+	db: &mut Connection,
+	generation: i64,
+	delay: Duration,
+	stop: &AtomicBool,
+) -> Result<bool> {
+	loop {
+		if stop.load(Ordering::Relaxed) {
+			return Ok(false);
+		}
+		if stored::delete_some(db, generation).await? == 0 {
+			break;
+		}
+		tokio::time::sleep(delay).await;
+	}
+	stored::delete_generation(db, generation).await?;
+	eprintln!("Deleted explorer generation {generation}");
+	Ok(true)
 }
 
 pub(super) async fn preflight(db: &mut Connection) -> Result<()> {

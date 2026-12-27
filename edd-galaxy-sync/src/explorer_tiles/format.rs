@@ -1,5 +1,5 @@
 //! One codec for a whole generation, from scratch records to the manifest.
-use super::state::STATE_VERSION;
+use super::{options::check_name, state::STATE_VERSION};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use edd_galaxy::explorer::{
@@ -37,6 +37,26 @@ impl Format {
 	pub(super) fn is_current(self) -> Result<bool> {
 		let check = self.unscanned_check.unwrap_or(UnscannedCheck::Bodies);
 		Ok(self == Self::new(self.number, check)?)
+	}
+
+	/// The first setting in which the format of a build differs from the one asked for.
+	pub(super) fn mismatch(self, asked: Self) -> Option<String> {
+		if self.number != asked.number {
+			return Some(format!(
+				"it has --format {}, and this command --format {}",
+				self.number, asked.number
+			));
+		}
+		if let (Some(this), Some(asked)) = (self.unscanned_check, asked.unscanned_check)
+			&& this != asked
+		{
+			return Some(format!(
+				"it has --unscanned-check {}, and this command --unscanned-check {}",
+				check_name(this),
+				check_name(asked)
+			));
+		}
+		(self != asked).then(|| "its height bands are those of another release".into())
 	}
 
 	/// What the scan has to find out, if it looks for systems without a scan.

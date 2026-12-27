@@ -116,7 +116,7 @@ pub(crate) fn checkpoint(scratch: &Path) -> Option<Checkpoint> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Estimate {
 	pub(crate) systems: u64,
-	/// To read the systems. The rest takes much less.
+	/// To read the systems, with the rests between the reads. The other steps take much less.
 	pub(crate) read_seconds: u64,
 	pub(crate) scratch_bytes: u64,
 	/// The tiles and the log of their changes.
@@ -162,10 +162,9 @@ pub(crate) async fn estimate(
 		reason = "rough, positive and far below the limit"
 	)]
 	let number = |name: &str| report[name].as_f64().unwrap_or(0.) as u64;
-	let ranges = number("heap_blocks").div_ceil(options.range_blocks);
 	Ok(Some(Estimate {
 		systems: number("projected_systems"),
-		read_seconds: number("projected_scan_seconds") + ranges * options.delay_ms / 1000,
+		read_seconds: number("projected_scan_seconds"),
 		scratch_bytes: number("projected_scratch_bytes"),
 		database_bytes: number("projected_database_growth_bytes") + number("projected_wal_bytes"),
 		memory_bytes: number("projected_peak_memory_bytes"),
@@ -219,7 +218,12 @@ impl Place {
 	/// Starts a build, or goes on with the one in the scratch directory, until it is ready to
 	/// be published or stopped.
 	pub(crate) async fn build(&self, check: UnscannedCheck, stop: &AtomicBool) -> Result<()> {
-		self.run(&BuildOptions::service(check), stop).await?;
+		let mut options = BuildOptions::service(check);
+		// The command line may have begun one in format 2.
+		if let Some(unfinished) = checkpoint(&scratch(&self.root)).and_then(|found| found.build) {
+			options.format = unfinished.format;
+		}
+		self.run(&options, stop).await?;
 		Ok(())
 	}
 

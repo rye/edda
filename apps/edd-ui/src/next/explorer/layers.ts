@@ -168,7 +168,7 @@ export const unknownCount = (layer: CellLayer, i: number) =>
 const unscannedTotals = new WeakMap<CellLayer, Counts>();
 /**
  * Systems without a scan on file, by record. Tiles before format 3 and snapshots do not know
- * them all, only those that nobody ever dated, because they are known from plotted routes alone.
+ * them all, only those that nobody ever dated. Most of them are known from plotted routes alone.
  */
 export function unscannedCounts(layer: CellLayer) {
 	let totals = unscannedTotals.get(layer);

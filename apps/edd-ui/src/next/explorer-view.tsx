@@ -53,8 +53,8 @@ import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleR
 import { slowTileMs, tileNotice } from "./explorer/tile-notice";
 import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
-import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
-import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
+import { readExplorerFeed, tileFetcher } from "./explorer/tile-fetch";
+import { type ExplorerFeed, type Manifest } from "./explorer/tile-format";
 import { MapTouch, tapSlack } from "./explorer/touch";
 import { keyZoom } from "./orrery/settings";
 import type { Engine } from "./orrery/engine";
@@ -92,9 +92,10 @@ export function ExplorerRoute() {
 }
 
 function useExplorerFeed({ token, revision, onRefused }: Credentials) {
+	const last = useRef<{ revision: Revision; feed: Available }>(undefined);
 	const query = useQuery({
 		queryKey: ["explorer-manifest", revision],
-		queryFn: async ({ signal }) => parseExplorerFeed(await readJson<unknown>(explorerFeedPath, signal, token)),
+		queryFn: ({ signal }) => readExplorerFeed(signal, token, last.current?.revision === revision ? last.current.feed.format : undefined),
 		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 30_000,
 		retry: false,
 	});
@@ -104,7 +105,6 @@ function useExplorerFeed({ token, revision, onRefused }: Credentials) {
 	}, [refused, onRefused]);
 	// A transient "unavailable" keeps the published generation and its tile cache;
 	// a definite state (not built, migration required, a newer generation) replaces it.
-	const last = useRef<{ revision: Revision; feed: Available }>(undefined);
 	const data = query.data;
 	if (data?.status === "available") last.current = { revision, feed: data };
 	else if (data && data.status !== "unavailable") last.current = undefined;
@@ -1307,7 +1307,7 @@ function Explorer({ coverage, explorer, credentials }: {
 					fly={flyToPlace} started={() => { planTrip(); setTripAsked(true); }} close={closeExpedition} />}
 				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={address} show={follow} fly={flyToPlace} close={hideTrip} />}
 				{showsPotential && <div hidden={!!expedition}><UnscannedPanel tiles={source.kind === "tiles" ? { generation: source.feed.generation, manifest: source.manifest, cache: source.cache } : undefined}
-					places={{ spot, commander: commanderAt, view: settled.target }} near={near} setNear={setNear} credentials={credentials} show={setUnscanned} fly={chooseTarget}
+					places={{ spot, commander: commanderAt, view: settled.target }} near={near} setNear={setNear} credentials={credentials} covered={!!expedition} show={setUnscanned} fly={chooseTarget}
 					plan={stars => planTrip(areaOf(stars), stars)} estimates={estimates} /></div>}
 				{showsPotential && estimates.on && <div hidden={!!expedition}><PotentialPanel plan={plan} reading={potential} credentials={credentials} region={{ ...regionControl, planTrip: plan && (() => planTrip(plan)) }} choice={sizeClass} choose={setSizeClass}
 					selected={cube} select={found => setCubeId(found?.id)} mapSource={source.kind === "tiles" ? `generation ${source.feed.generation} of ${source.feed.startedAt.slice(0, 10)}` : "a coarse snapshot"}

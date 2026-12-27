@@ -225,6 +225,17 @@ pub(crate) struct Listed {
 	pub(crate) manifest: Value,
 }
 
+/// The format of the generation that the newest readers see.
+pub(crate) async fn active_format(db: &mut Connection) -> Result<Option<i16>> {
+	Ok(sqlx::query_scalar(
+		"SELECT format FROM edda_galaxy.explorer_generation
+		WHERE status = 'ready' AND NOT (manifest @> '{\"withdrawn\":true}')
+		ORDER BY generation DESC LIMIT 1",
+	)
+	.fetch_optional(db)
+	.await?)
+}
+
 /// Every generation, oldest first.
 pub(crate) async fn list(db: &mut Connection) -> Result<Vec<Listed>> {
 	Ok(sqlx::query_as(
@@ -402,6 +413,19 @@ pub(crate) async fn delete_generation(db: &mut Connection, generation: i64) -> R
 	Ok(())
 }
 
+/// Hides a ready generation from new readers. Pages that loaded it keep finding its tiles.
+/// Returns whether there is such a generation.
+pub(crate) async fn withdraw(db: &mut Connection, generation: i64) -> Result<bool> {
+	let withdrawn = sqlx::query(
+		"UPDATE edda_galaxy.explorer_generation SET manifest=manifest || '{\"withdrawn\":true}'::jsonb
+		WHERE generation=$1 AND status='ready'",
+	)
+	.bind(generation)
+	.execute(db)
+	.await?;
+	Ok(withdrawn.rows_affected() == 1)
+}
+
 /// The two newest generations that readers see: generation, format, matching snapshot
 /// id and whether the selections agree.
 /// Call under both the builder lock and the store snapshot lock.
@@ -429,7 +453,7 @@ async fn active_snapshots(db: &mut Connection) -> Result<Vec<(i64, i16, i64, boo
 fn rollback_pair(active: &[(i64, i16, i64, bool)]) -> Option<(i64, i64, i64)> {
 	match active {
 		&[
-			(current, v2::FORMAT | v3::FORMAT, snapshot, true),
+			(current, FORMAT | v2::FORMAT | v3::FORMAT, snapshot, true),
 			(previous, FORMAT | v2::FORMAT | v3::FORMAT, _, true),
 		] => Some((current, previous, snapshot)),
 		_ => None,
@@ -474,15 +498,8 @@ pub(crate) async fn rollback(db: &mut Connection, from: i64, to: i64) -> Result<
 			.bind(id)
 			.execute(&mut *tx)
 			.await?;
-	let withdrawn = sqlx::query(
-		"UPDATE edda_galaxy.explorer_generation SET manifest=manifest || '{\"withdrawn\":true}'::jsonb
-		WHERE generation=$1 AND status='ready'",
-	)
-	.bind(from)
-	.execute(&mut *tx)
-	.await?;
 	ensure!(
-		deleted.rows_affected() == 1 && withdrawn.rows_affected() == 1,
+		withdraw(&mut tx, from).await? && deleted.rows_affected() == 1,
 		"rollback pair changed"
 	);
 	tx.commit().await?;

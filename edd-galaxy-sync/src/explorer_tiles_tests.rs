@@ -3,8 +3,8 @@ use super::{
 	estimate,
 	format::Format,
 	nodes::NodeCounts,
-	options::{Action, Args, BuildOptions},
-	publication, run,
+	options::{Action, Args, BuildOptions, check_name},
+	publication, publish_command, removal, run,
 	scan::{Read, place_row},
 	scratch::{self, dedupe, partition_file, read_records, read_summary},
 	state::{
@@ -86,6 +86,7 @@ fn initial_state() -> State {
 		outside: 0,
 		invalid_keys: 0,
 		scan_seconds: 0.,
+		range_blocks: None,
 		partitions: BTreeMap::new(),
 		top_tiles: TileCounts::default(),
 		top_payload_bytes: 0,
@@ -329,7 +330,9 @@ fn options() -> BuildOptions {
 		publish_generation: None,
 		stop_before: None,
 		scratch: None,
-		range_blocks: 8,
+		allow_lower_format: false,
+		range_blocks: Some(8),
+		rest_percent: 0,
 		delay_ms: 0,
 		limit_ranges: None,
 		dry_run: false,
@@ -1018,8 +1021,13 @@ async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
 	slow.statement_timeout_seconds = 1;
 	build(Some(&url), &slow, volume, &scratch, Some(volume), 0, &stop).await?;
 	release.await??;
-	let split = state(&scratch)?.next_block;
+	let halved = state(&scratch)?;
+	let split = halved.next_block;
 	ensure!((9..16).contains(&split), "next block {split}");
+	// The next run asks for as much as the disk could give.
+	ensure!(halved.range_blocks == Some(split - 8));
+	build(Some(&url), &first, volume, &scratch, Some(volume), 0, &stop).await?;
+	ensure!(state(&scratch)?.next_block == split + split - 8);
 	let outcome = build(
 		Some(&url),
 		&options(),
@@ -1366,7 +1374,7 @@ pub(crate) async fn report_bodies(
 				.bind(total)
 				.execute(&mut *db)
 				.await?;
-		} else {
+		} else if !system.populated() {
 			by_totals.insert(system.address);
 			if !matches!(kind, Some(2 | 3)) {
 				by_bodies.insert(system.address);
@@ -1460,7 +1468,17 @@ async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
 			unscanned_check: check,
 			..options()
 		};
-		ensure!(!fixture_build(&url, dir, &staged).await?.complete);
+		let report = fixture_build(&url, dir, &staged).await?;
+		ensure!(!report.complete && report.report["phase"] == "publish");
+		let found = expected[usize::from(check == UnscannedCheck::Totals)].len();
+		ensure!(report.report["unscanned_check"] == check_name(check));
+		ensure!(report.report["unscanned"] == json!(found));
+		ensure!(
+			report.report["unscanned_percent"]
+				.as_f64()
+				.is_some_and(|n| n > 0. && n < 100.)
+		);
+		ensure!(report.report["unscanned_warning"].is_null());
 		ensure!(newest_ready(&mut db).await? == Some(generation - 1));
 		let publish = |check| BuildOptions {
 			unscanned_check: check,
@@ -1472,7 +1490,13 @@ async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
 			UnscannedCheck::Bodies => UnscannedCheck::Totals,
 			UnscannedCheck::Totals => UnscannedCheck::Bodies,
 		};
-		ensure!(fixture_build(&url, dir, &publish(other)).await.is_err());
+		let error = refused(&url, dir, &publish(other)).await?;
+		ensure!(
+			error.contains(&format!("--unscanned-check {}, and", check_name(check))),
+			"{error}"
+		);
+		let format_1 = refused(&url, dir, &options()).await?;
+		ensure!(format_1.contains("--format"), "{format_1}");
 		ensure!(fixture_build(&url, dir, &publish(check)).await?.complete);
 		ensure!(newest_ready(&mut db).await? == Some(generation));
 		let expected = &expected[usize::from(check == UnscannedCheck::Totals)];
@@ -1489,10 +1513,78 @@ async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
 		verify_coverage(&mut db, generation, &store).await?;
 	}
 	ensure!(expected[0].contains(&route));
+	let populated = |(i, s): (usize, &System)| i % 8 > 1 && s.populated();
+	ensure!(
+		store.systems.iter().enumerate().any(populated),
+		"no populated system lacks a total"
+	);
+	lower_format_only_when_asked(&url, dir, &mut db).await?;
+	remove_only_what_nobody_needs(&mut db).await?;
 	stored::rollback(&mut db, 3, 2).await?;
 	ensure!(newest_ready(&mut db).await? == Some(2));
 	drop(db);
 	pg.stop().await
+}
+
+/// With generation 3 active, in format 3: a build of format 1 replaces it only if that was
+/// asked for, and a rollback brings it back.
+async fn lower_format_only_when_asked(url: &str, dir: &Path, db: &mut PgConnection) -> Result<()> {
+	let error = refused(url, dir, &options()).await?;
+	ensure!(
+		error.contains("Add --format 3") && error.contains("--allow-lower-format"),
+		"{error}"
+	);
+	ensure!(generations(db).await?.len() == 3, "refused after it began");
+	let lower = BuildOptions {
+		allow_lower_format: true,
+		..options()
+	};
+	ensure!(fixture_build(url, dir, &lower).await?.complete);
+	ensure!(newest_ready(db).await? == Some(4));
+	stored::rollback(db, 4, 3).await?;
+	ensure!(newest_ready(db).await? == Some(3));
+	Ok(())
+}
+
+/// With generation 3 active, 2 before it, 1 older and 4 withdrawn.
+async fn remove_only_what_nobody_needs(db: &mut PgConnection) -> Result<()> {
+	let no_delay = Duration::ZERO;
+	let go = AtomicBool::new(false);
+	let plan = removal::plan(&stored::list(db).await?);
+	ensure!(
+		plan["removable"].as_array().map(Vec::len) == Some(1),
+		"{plan}"
+	);
+	ensure!(plan["removable"][0]["generation"] == "1", "{plan}");
+	ensure!(plan["removable_payload_bytes"] == plan["removable"][0]["payload_bytes"]);
+	for needed in [2, 3, 4, 9] {
+		let wanted = BTreeSet::from([1, needed]);
+		ensure!(removal::remove(db, &wanted, no_delay, &go).await.is_err());
+		stored::unlock(db).await?;
+	}
+	ensure!(
+		!tiles(db, 1).await?.is_empty(),
+		"removed in spite of a refusal"
+	);
+	// A stop halfway leaves it hidden, and the next run removes the rest.
+	let wanted = BTreeSet::from([1]);
+	let stopped = AtomicBool::new(true);
+	ensure!(
+		removal::remove(db, &wanted, no_delay, &stopped)
+			.await?
+			.is_empty()
+	);
+	ensure!(stored::list(db).await?[0].manifest["withdrawn"] == true);
+	ensure!(removal::remove(db, &wanted, no_delay, &go).await? == ["1"]);
+	ensure!(tiles(db, 1).await?.is_empty() && generations(db).await?.len() == 3);
+	ensure!(newest_ready(db).await? == Some(3));
+	Ok(())
+}
+
+/// Why a build was refused.
+async fn refused(url: &str, dir: &Path, options: &BuildOptions) -> Result<String> {
+	let error = fixture_build(url, dir, options).await.err();
+	Ok(format!("{:#}", error.context("built")?))
 }
 
 async fn fixture_build(url: &str, dir: &Path, options: &BuildOptions) -> Result<Outcome> {
@@ -1710,6 +1802,23 @@ fn default_format_and_explicit_release_arguments() -> Result<()> {
 	parse(&["--format", "3", "--unscanned-check", "totals"])?;
 	assert!(parse(&["--format", "3", "--unscanned-check", "guess"]).is_err());
 	assert!(parse(&["--format", "4"]).is_err());
+	// A range with lookups is smaller, unless somebody says how large.
+	let blocks = |args: &[&str]| -> Result<u64> {
+		let crate::cli::Command::ExplorerTiles(Args {
+			action: Action::Build(options),
+		}) = parse(args)?.command
+		else {
+			bail!("expected build")
+		};
+		Ok(options.blocks())
+	};
+	assert_eq!(blocks(&[])?, 1024);
+	assert_eq!(blocks(&["--format", "3"])?, 128);
+	assert_eq!(
+		blocks(&["--format", "3", "--unscanned-check", "totals"])?,
+		1024
+	);
+	assert_eq!(blocks(&["--format", "3", "--range-blocks", "512"])?, 512);
 	assert!(parse(&["--format", "2", "--publish-generation", "2"]).is_err());
 	assert!(parse(&["--format", "2", "--confirm-compatible-reader"]).is_err());
 	parse(&[
@@ -1719,6 +1828,65 @@ fn default_format_and_explicit_release_arguments() -> Result<()> {
 		"2",
 		"--confirm-compatible-reader",
 	])?;
+	Ok(())
+}
+
+#[test]
+fn a_staged_build_names_the_command_that_publishes_it() {
+	let guard = ResourceGuard {
+		root: "/sync".into(),
+		database_volume: Some("/data base".into()),
+		reserve: 7,
+		reporting: crate::reporting::Config::default(),
+		fence: None,
+		hosted: false,
+	};
+	let options = BuildOptions {
+		format: v3::FORMAT,
+		unscanned_check: UnscannedCheck::Totals,
+		..options()
+	};
+	assert_eq!(
+		publish_command(
+			&options,
+			Path::new("/sync"),
+			Path::new("/it's"),
+			&guard,
+			"12"
+		),
+		"eddington galaxy --root '/sync' --database-volume '/data base' --disk-reserve-bytes 7 \
+		explorer-tiles build --format 3 --unscanned-check totals --scratch '/it'\\''s' \
+		--publish-generation 12 --confirm-compatible-reader"
+	);
+}
+
+#[test]
+fn a_count_that_no_galaxy_has_is_called_out() -> Result<()> {
+	let mut state = initial_state();
+	let report = |state: &State| state.report();
+	assert!(report(&state).get("unscanned").is_none());
+	state.codec = Format::new(v3::FORMAT, UnscannedCheck::Bodies)?;
+	let mut with = |phase, unscanned| {
+		state.phase = phase;
+		let counts = PartitionState {
+			systems: Some(8),
+			unscanned,
+			..PartitionState::default()
+		};
+		state.partitions.insert(3, counts);
+		report(&state)
+	};
+	assert!(with(Phase::Scan, 0).get("unscanned_warning").is_none());
+	let staged = with(Phase::Publish, 2);
+	assert_eq!(staged["format"], 3);
+	assert_eq!(staged["unscanned_check"], "bodies");
+	assert_eq!(staged["unscanned"], 2);
+	assert_eq!(staged["unscanned_percent"], 25.);
+	assert!(staged["unscanned_warning"].is_null());
+	for (unscanned, word) in [(0, "No system"), (8, "Every system")] {
+		let warning = with(Phase::Publish, unscanned)["unscanned_warning"].clone();
+		assert!(warning.as_str().is_some_and(|text| text.starts_with(word)));
+	}
 	Ok(())
 }
 

@@ -33,7 +33,7 @@ function ramp({ mode, step, steps, camera }: Reading) {
 		return { title: "Known systems", stops: diskStops, opacity: 0.5 + hazeOpacity / 2, ends: [perArea(haze / toneRange), `${perArea(haze)} or more`] };
 	}
 	if (mode === "density") return { title: "Known systems", stops: densityStops, ends: [perArea(brightDensity / toneRange), `${perArea(brightDensity)} or more`] };
-	if (mode === "stale" && step) return { title: `Share not seen in ${step.label}`, stops: ageStops, ends: ["None", "All"] };
+	if (mode === "stale" && step) return { title: `Share not seen in ${step.label}`, stops: ageStops, ends: ["None stale", "All stale"] };
 	const oldest = steps.at(-1);
 	return { title: "Last seen", stops: ageStops, ends: ["Recently", oldest ? `${oldest.label} ago or more` : "Long ago"] };
 }
@@ -58,7 +58,7 @@ export function LegendBox({ folded, help, ...reading }: Reading & { folded: Togg
 			<Ends ends={ends} />
 			{(aged || reading.points) && <p className="readout explorer-legend-keys">
 				{aged && <span><Swatch color={unknownColor} />Never dated</span>}
-				{reading.points && <span><Swatch point color={aged ? ageStops.at(-1)! : starColor} />One system</span>}
+				{reading.points && <span><Swatch point color={aged ? ageStops[0] : starColor} />One system</span>}
 				{reading.points && !aged && <span><Swatch point color={populatedColor} />Populated</span>}
 			</p>}
 			{reading.classified > 0 && <Classes />}
@@ -80,7 +80,7 @@ export function Legend(reading: Reading) {
 		<p className="readout">{mode === "realistic" ? `The haze is systems too many to tell apart, per square light year of the view.${specks ? " Fine specks sample the cloud." : ""}`
 			: mode === "density" ? "Brightness is systems per square light year of the view, on the same scale at every zoom."
 				: "Brighter means more systems per square light year, on the same scale at every zoom."}</p>
-		<p className="readout explorer-legend-key"><Swatch point color={aged ? ageStops.at(-1)! : starColor} />A point is one system where stars resolve. Zoom in to separate them.</p>
+		<p className="readout explorer-legend-key"><Swatch point color={aged ? ageStops[0] : starColor} />A point is one system where stars resolve. Zoom in to separate them.</p>
 		{!aged && <p className="readout explorer-legend-key"><Swatch point color={populatedColor} />{classified ? "Populated, no class tint." : "A populated system."}</p>}
 		{classified > 0 && <>
 			<Classes />

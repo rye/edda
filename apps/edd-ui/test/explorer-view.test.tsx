@@ -469,11 +469,22 @@ test("the color buttons choose what the hue shows, and the legend says what it m
 		expect([pressed(), search().age]).toEqual(["Last seen", undefined]);
 		expect(legend()).toContain("Last seenRecently3 years ago or more");
 		expect(legend()).toContain("Never dated");
+		// The ramp runs from yellow to purple like its labels. A point is a system seen recently; gray has no date.
+		const background = (selector: string) => all(selector).map(element => (element as HTMLElement).style.background);
+		const ageLegend = () => {
+			expect(background(".explorer-legend .density-ramp")).toEqual([expect.stringMatching(/^linear-gradient\(to right, #fbd46d, .*, #4b3a9e\)$/)]);
+			expect(background(".explorer-legend .explorer-swatch")).toEqual(["#6b7785"]);
+			expect(background(".explorer-help-legend .explorer-swatch")).toEqual(["#6b7785", "#fbd46d"]);
+		};
+		ageLegend();
+		expect(noteOf(lastSeen)).toContain("from yellow for recently to purple for long ago");
 		// The stale share needs a threshold: it starts at a year and the slider changes it.
 		await click(stale);
 		await waitFor(() => search().age === 12);
 		expect(pressed()).toBe("Stale share");
-		expect(legend()).toContain("Share not seen in 1 yearNoneAll");
+		expect(legend()).toContain("Share not seen in 1 yearNone staleAll stale");
+		ageLegend();
+		expect(noteOf(stale)).toContain("from yellow for none to purple for all");
 		expect(get(".explorer-age output")!.textContent).toBe("1 year");
 		// Leaving the stale share turns the threshold off and remembers it for next time.
 		await click(density);

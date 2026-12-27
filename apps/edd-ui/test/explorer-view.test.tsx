@@ -1088,10 +1088,13 @@ test("a finger beside a landmark or on its name selects it, a second tap goes in
 		});
 });
 
-test("on a phone, a second tap goes in although the panel is there by then, and a later one presses the panel", async () => {
+for (const control of [false, true]) test(`a second tap opens the system when the ${control ? "camera controls move" : "panel moves"} under it`, async () => {
 	for (const late of [false, true]) await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
-		async ({ get, all, waitFor, window, search, key }) => {
+		async ({ get, all, waitFor, window, search, key, click }) => {
 			await waitFor(() => get(".explorer-notice"));
+			if (control) {
+				for (const label of ["Options", "Map buttons"]) await click(all(".explorer-toolbar button").find(b => b.textContent === label)!);
+			}
 			const canvas = get(".explorer-map")!;
 			const context = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
 				get: (target, name: string) => target[name] ?? (() => {}), set: () => true,
@@ -1109,9 +1112,10 @@ test("on a phone, a second tap goes in although the panel is there by then, and 
 			await send(canvas, "pointerdown", 100);
 			await send(canvas, "pointerup", 140);
 			await waitFor(() => search().system === "10477373803" && get(".explorer-panels button"));
+			const target = get(control ? '.explorer-stage button[aria-label="Turn left"]' : ".explorer-panels button")!;
 			let pressed = 0;
-			get(".explorer-panels button")!.addEventListener("click", event => { pressed++; event.stopPropagation(); });
-			await send(get(".explorer-panels button")!, "click", late ? 900 : 300);
+			target.addEventListener("click", event => { pressed++; event.stopPropagation(); });
+			await send(target, "click", late ? 900 : 300);
 			expect(pressed).toBe(late ? 1 : 0);
 			if (!late) await waitFor(() => search().view === "orrery");
 			else expect(search().view).toBeUndefined();

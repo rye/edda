@@ -1021,7 +1021,9 @@ tilt and other gestures. At the closest view, spread two fingers over the
 selected star to enter its system. Pinch back out to return to the galaxy.
 Turn on **Map buttons** in
 **Options** to show zoom in either view and turn and tilt in 3D.
-Hold a button to repeat. The browser remembers this choice.
+The same switch is in the orrery options and next to Names on the flat map.
+Hold a button to repeat. Zoom out past the system to return to the galaxy.
+The browser remembers the choice. On small screens, close the facts panel to make room for the buttons.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,

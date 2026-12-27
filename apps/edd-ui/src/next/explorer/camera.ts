@@ -223,7 +223,7 @@ export function orbit(camera: Camera, dYaw: number, dPitch: number): Camera {
 }
 
 export const orbitPixels = (camera: Camera, dx: number, dy: number, degreesPerPixel = 0.25) =>
-	orbit(camera, -dx * degreesPerPixel, dy * degreesPerPixel);
+	orbit(camera, dx * degreesPerPixel, dy * degreesPerPixel);
 
 /** Switches 2D/3D keeping the target at the screen center and the scale at the target distance. */
 export function toggleMode(camera: Camera, mode: Mode = camera.mode === "2d" ? "3d" : "2d"): Camera {

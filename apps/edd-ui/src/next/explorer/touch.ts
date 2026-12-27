@@ -1,8 +1,8 @@
 // Touch and pen input in canvas CSS pixels. Sample the pair together each
 // frame: browsers report each finger separately, even on a parallel swipe.
 // One contact pans. A parallel vertical swipe with level fingers tilts in
-// 3D. Otherwise the midpoint pans, span controls zoom and a sustained
-// change in the finger line turns the map, independent of earlier travel.
+// 3D. Otherwise midpoint, span and angle independently pan, zoom and turn.
+// Keep the choice until the set of contacts changes.
 import { clampDistance, orbit, panBy, projection, unproject, type Camera, type ScreenPoint, type Viewport } from "./camera";
 
 const gap = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -51,23 +51,8 @@ function bearing(camera: Camera, viewport: Viewport, points: ScreenPoint[]) {
 	return Math.atan2(b.z - a.z, b.x - a.x);
 }
 
-type Pair = ReturnType<typeof pair>;
-
-// The line between the fingers can rotate briefly when one finger leads.
-// Accept a clear twist immediately, including a twist about a still thumb.
-// For a slower turn, compare a short stretch of travel with the total angle.
-// A delayed finger catching up undoes the initial angle instead of adding to it.
-function startsTurn(first: Pair, prev: Pair, now: Pair, ref: Pair, trailing: number, thumb: boolean, waiting: boolean) {
-	const threshold = Math.max(slop, now.span * 0.07);
-	const arc = (from: Pair) => Math.sin(now.angle - from.angle) * now.span;
-	const clear = (from: Pair) => Math.abs(arc(from)) > Math.max(threshold, gap(now.mid, from.mid) * 3, Math.abs(now.span - from.span));
-	if (!waiting && (clear(prev) || clear(first))) return true;
-	if (Math.abs(arc(first)) <= threshold) return false;
-	if (thumb && (!waiting || Math.abs(now.span - first.span) < 1.5
-		&& Math.abs(now.mid.x - first.mid.x) > 1.5 && Math.abs(now.mid.y - first.mid.y) > 2)) return true;
-	if (waiting || trailing <= slop || arc(ref) * arc(first) <= 0) return false;
-	return Math.abs(arc(ref)) > Math.max(slop, gap(now.mid, ref.mid) * 0.3, Math.abs(now.span - ref.span) * 0.85);
-}
+// CSS pixels along the circle with the finger line as its diameter.
+const turnArc = 20;
 
 type Sample = { point: ScreenPoint; time: number };
 
@@ -77,15 +62,13 @@ export class MapTouch {
 	private previous: ScreenPoint[] = [];
 	private mode?: "tilt" | "transform";
 	private turning = false;
-	private turnStart?: ScreenPoint[];
+	private minSpan = Infinity;
 	private scaling = false;
 	private tap?: ScreenPoint;
 	private samples: Sample[] = [];
 	private time = 0;
 	private began?: number;
 	private glideAfter = 0;
-	private transition: ScreenPoint[] = [];
-	private transitionTime = 0;
 
 	has(id: number) { return this.points.has(id); }
 
@@ -94,9 +77,7 @@ export class MapTouch {
 		this.mode = undefined;
 		this.time = time;
 		this.began = undefined;
-		this.transition = this.start;
-		this.transitionTime = time;
-		this.turnStart = undefined;
+		this.minSpan = Infinity;
 		this.turning = this.scaling = false;
 		this.samples = this.start.length === 1 ? [{ point: this.start[0], time }] : [];
 	}
@@ -129,76 +110,44 @@ export class MapTouch {
 			return anchor(camera, camera, viewport, before[0], points[0]);
 		}
 		if (points.length !== 2) return;
-		let first = pair(this.start);
-		let prev = pair(before);
+		const first = pair(this.start);
+		const prev = pair(before);
 		const now = pair(points);
 		const flat = camera.mode === "2d";
-		const travel = points.map((p, i) => gap(p, this.start[i]));
-		if (Math.max(...travel) > 2) this.began ??= this.time;
-		// A rest before the first significant movement consumes none of the grace period.
-		const waiting = this.time - (this.began ?? this.time) < 65 && Math.min(...travel) < 3;
-		const thumb = Math.min(...travel) < 3 && Math.abs(now.span - first.span) < slop;
-		const ref = this.turnStart ?? this.start;
-		const steps = points.map((p, i) => gap(ref[i], p));
-		if (waiting || Math.min(...travel) < slop || Math.max(...steps) >= 32) this.turnStart = points;
-		if (!flat && !this.turning && now.span > 12 && prev.span > 12) {
-			this.turning = startsTurn(first, prev, now, pair(ref), Math.min(...steps), thumb, waiting);
-		}
+		this.minSpan = Math.min(this.minSpan, first.span, now.span);
 		if (!this.mode) {
 			const [a, b] = this.start;
-			const dy = now.mid.y - first.mid.y;
+			const travel = points.map((p, i) => gap(p, this.start[i]));
 			const left = points[0].y - a.y, right = points[1].y - b.y;
-			const sideways = Math.max(Math.abs(points[0].x - a.x), Math.abs(points[1].x - b.x));
-			const across = Math.abs((points[1].x - b.x) - (points[0].x - a.x));
+			const dx = points[0].x - a.x, otherDx = points[1].x - b.x;
 			const level = Math.abs(a.y - b.y) < first.span * 0.5;
-			// A vertical lead can be either a tilt or a turn about a thumb.
-			// Wait for the other contact unless the path already bends away.
-			if (!flat && level && waiting && sideways < Math.max(3, Math.abs(dy) * (thumb ? 0.22 : 0.45))) {
-				this.previous = points;
-				this.turning = false;
-				return;
-			}
-			const spread = Math.abs(now.span - first.span);
-			if (!flat && level && left * right > 0 && Math.min(Math.abs(left), Math.abs(right)) >= 2
-				&& Math.abs(dy) >= slop && sideways < Math.abs(dy) * 0.45 && across < Math.max(2, Math.abs(dy) * 0.55)) {
-				this.mode = "tilt";
-				prev = first;
-			} else if (flat || Math.abs(left - right) >= slop || spread >= slop || Math.max(...travel) >= 6) {
-				this.mode = "transform";
-			} else return;
-			this.transition = points;
-			this.transitionTime = this.time;
-		} else if (!flat) {
-			// Compare displacements over a short path, independent of frame rate.
-			const [a, b] = this.transition;
-			const segment = pair(this.transition);
-			const dy = now.mid.y - segment.mid.y;
-			const skew = (points[1].y - b.y) - (points[0].y - a.y);
-			const across = Math.abs((points[1].x - b.x) - (points[0].x - a.x));
-			const distance = gap(a, points[0]) + gap(b, points[1]);
-			if (distance >= 24 && this.time - this.transitionTime >= 24) {
-				const tilt = (!this.turning || Math.abs(Math.sin(now.angle - segment.angle)) < 0.025) && Math.abs(a.y - b.y) < segment.span * 0.5 && Math.abs(dy) > 6
-					&& Math.abs(now.mid.x - segment.mid.x) < Math.abs(dy) * 0.5
-					&& Math.abs(skew) < Math.abs(dy) && across < Math.abs(dy) * 0.45;
-				const transform = this.turning || across > Math.max(6, Math.abs(dy) * 0.65) || Math.abs(skew) > Math.max(8, Math.abs(dy) * 2.2);
-				if (this.mode === "tilt" ? transform : tilt) {
-					this.mode = this.mode === "tilt" ? "transform" : "tilt";
-					if (this.mode === "tilt") this.turning = false;
-					this.start = before;
-					first = prev;
-					this.scaling = false;
+			const single = Math.min(...travel) < 3;
+			const sideways = Math.max(Math.abs(dx), Math.abs(otherDx));
+			const vertical = single ? sideways < Math.max(3, Math.max(Math.abs(left), Math.abs(right)) * 0.22)
+				: sideways < Math.abs(now.mid.y - first.mid.y) * 0.45;
+			if (!flat && level && vertical) {
+				// A rest before the first movement consumes none of the wait.
+				if (Math.max(...travel) < 3) return;
+				this.began ??= this.time;
+				if (single && this.time - this.began < 65) {
+					this.previous = points;
+					return;
 				}
-				this.transition = points;
-				this.transitionTime = this.time;
+				const dy = Math.abs(now.mid.y - first.mid.y);
+				if (left * right > 0 && Math.min(Math.abs(left), Math.abs(right)) >= 2
+					&& Math.abs(dx - otherDx) < Math.max(2, dy * 0.55)) this.mode = "tilt";
 			}
+			this.mode ??= "transform";
 		}
 		this.previous = points;
-		const side = Math.sign(camera.pitch);
-		if (this.mode === "tilt") return orbit(camera, 0, side * (now.mid.y - prev.mid.y) * 0.25);
+		if (this.mode === "tilt") return orbit(camera, 0, Math.sign(camera.pitch) * (now.mid.y - prev.mid.y) * 0.25);
 
-		// Independent dead zones keep a slightly uneven pinch from turning
-		// the map. Ignore direction when fingertips are nearly coincident.
+		// Use the smallest radius so spreading alone cannot amplify jitter.
+		// Once active, apply only the current frame, never the wait.
+		const delta = now.angle - first.angle;
+		const angle = Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
 		const separated = prev.span > 12 && now.span > 12;
+		if (separated && angle * this.minSpan / 2 >= turnArc) this.turning = true;
 		// Compare both ground bearings at the new midpoint so translation
 		// alone cannot change heading under perspective.
 		const shifted = before.map(p => ({ x: p.x + now.mid.x - prev.mid.x, y: p.y + now.mid.y - prev.mid.y }));

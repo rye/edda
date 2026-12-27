@@ -160,7 +160,7 @@ test("a clockwise twist turns the map clockwise above and below the plane", () =
 		const center = point(695, 417);
 		const fingers = [point(625, 417), point(765, 417)];
 		const points = fingers.map(p => unproject(projection(pose, view), p)!);
-		for (const angle of [0.2, -0.2]) {
+		for (const angle of [0.35, -0.35]) {
 			const input = start(...fingers);
 			const moved = [-70, 70].map(r => point(center.x + r * Math.cos(angle), center.y + r * Math.sin(angle)));
 			moved.forEach((p, id) => input.move(id, p, 24));

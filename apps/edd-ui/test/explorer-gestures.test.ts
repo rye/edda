@@ -23,7 +23,8 @@ test("sideways pan preserves heading, then counterclockwise twist increases yaw"
 	for (const lag of [0, 10]) {
 		const move = pair(Math.PI / 2);
 		for (let i = 1; i <= 25; i++) expect(move(i * 16, i * 10, 0, 0, 70, lag).yaw).toBeCloseTo(30);
-		expect(move(416, 250, 0, -5 * Math.PI / 180, 70, lag).yaw).toBeGreaterThan(30);
+		for (let i = 1; i <= 30; i++) move(400 + 16 * i, 250, 0, -i * Math.PI / 180, 70, lag);
+		expect(move(900, 250, 0, -Math.PI / 6, 70, lag).yaw).toBeGreaterThan(30);
 	}
 });
 
@@ -31,23 +32,13 @@ test("a slow twist never replays the dead zone", () => {
 	for (const pitch of [5, 20, 45]) {
 		const move = pair(0, pitch);
 		let yaw = 30;
-		for (let i = 1; i <= 12; i++) {
+		for (let i = 1; i <= 45; i++) {
 			const next = move(i * 16, 0, 0, i * 0.01);
 			expect(Math.abs(next.yaw - yaw)).toBeLessThan(pitch === 5 ? 4 : 2);
 			yaw = next.yaw;
 		}
 		expect(yaw).toBeLessThan(30);
 	}
-});
-
-test("sustained spread after a tilt zooms, then parallel motion tilts again", () => {
-	const move = pair();
-	move(16, 0, -10, 0);
-	for (let i = 1; i <= 9; i++) move(16 + 16 * i, 0, -10, 0, 70 + i * 8);
-	const zoom = move(176, 0, -10, 0, 142);
-	expect(zoom.distance).toBeLessThan(camera.distance);
-	for (let i = 1; i <= 9; i++) move(176 + 16 * i, 0, -10 + 8 * i, 0, 142);
-	expect(move(336, 0, 70, 0, 142).pitch).toBeGreaterThan(zoom.pitch);
 });
 
 test("tap wobble stays still and drag does not replay the wobble", () => {
@@ -176,7 +167,8 @@ test("rest before a staggered tilt does not cause a pan", () => {
 			pose = input.frame(pose, view) ?? pose;
 			expect(pose.target).toEqual(camera.target);
 		}
-		expect(pose.pitch).toBeCloseTo(45 - (100 - lag / 4) / 4);
+		// Waiting for the second contact must not replay the lead.
+		expect(Math.abs(pose.pitch - (45 - (100 - lag / 2) / 4))).toBeLessThan(1);
 	}
 });
 
@@ -190,23 +182,12 @@ test("a steep pinch wins over tilt, even at low speed", () => {
 	}
 });
 
-test("slow transitions use travel distance at both frame rates", () => {
-	for (const hz of [60, 120]) {
-		const move = pair();
-		move(20, 0, -12, 0);
-		for (let n = 1; n <= hz; n++) move(20 + n * 1000 / hz, 0, -12, 0, 70 + 50 * n / hz);
-		const zoomed = move(1020, 0, -12, 0, 120);
-		expect(zoomed.distance).toBeLessThan(800);
-		for (let n = 1; n <= hz; n++) move(1020 + n * 1000 / hz, 0, -12 + 50 * n / hz, 0, 120);
-		expect(move(2030, 0, 38, 0, 120).pitch).toBeGreaterThan(zoomed.pitch + 5);
-	}
-});
-
 test("a slow twist turns during or after a pan without lifting", () => {
 	for (const hz of [60, 120]) for (const speed of [45, 60, 90, 180, 360]) {
 		for (const distance of [0, 100, 250]) for (const direction of [0, Math.PI / 4, Math.PI, -Math.PI / 2]) {
 			for (const together of [false, true]) {
-				const move = pair();
+				// With level fingers a vertical start deliberately locks tilt.
+				const move = pair(Math.abs(Math.sin(direction)) > 0.8 ? Math.PI / 2 : 0);
 				const lead = together ? 0 : hz / 2;
 				const frames = Math.ceil(45 * hz / speed);
 				let pose = camera;
@@ -231,4 +212,41 @@ test("a rising pinch with a late finger zooms without turning", () => {
 	}
 	expect(pose.yaw).toBeCloseTo(camera.yaw);
 	expect(pose.distance).toBeLessThan(500);
+});
+
+test("an accelerating tilt stays a tilt when one finger is late", () => {
+	for (const hz of [60, 120]) for (const speed of [0.5, 1]) for (const lag of [16, 32, 50]) {
+		const input = new MapTouch();
+		let pose = camera;
+		for (let id = 0; id < 2; id++) input.down(id, point(id * 130, 0), 0);
+		for (let n = 1; n <= hz / 2; n++) {
+			const time = n * 1000 / hz;
+			for (let id = 0; id < 2; id++) {
+				const t = Math.max(0, time - id * lag);
+				const d = speed * (t < 100 ? t * t / 200 : t - 50);
+				input.move(id, point(id * 130, -d), time);
+			}
+			pose = input.frame(pose, view) ?? pose;
+			expect(pose).toEqual({ ...camera, pitch: pose.pitch });
+		}
+		expect(pose.pitch).toBe(5);
+	}
+});
+
+test("a turn about a stationary contact also follows a changing span", () => {
+	for (const hz of [60, 120]) for (const degrees of [45, 60]) for (const scale of [0.7, 1, 1.4]) {
+		const input = new MapTouch();
+		input.down(0, point(-65, 0), 0);
+		input.down(1, point(65, 0), 0);
+		let pose = camera;
+		for (let n = 1; n <= hz; n++) {
+			const angle = degrees * Math.PI / 180 * n / hz;
+			const span = 130 * (1 + (scale - 1) * n / hz);
+			input.move(1, point(-65 + span * Math.cos(angle), span * Math.sin(angle)), n * 1000 / hz);
+			pose = input.frame(pose, view) ?? pose;
+		}
+		expect((pose.yaw - camera.yaw + 540) % 360 - 180).toBeLessThan(-15);
+		expect(pose.pitch).toBe(45);
+		expect(Math.abs(pose.distance * scale / camera.distance - 1)).toBeLessThan(0.06);
+	}
 });

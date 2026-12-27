@@ -903,7 +903,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			<p id={help} className="visually-hidden">
 				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
-				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
+				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Lift before switching between tilt and other gestures. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.

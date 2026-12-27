@@ -4,7 +4,7 @@ import { Engine, type Report } from "../src/next/orrery/engine";
 import { usualOptions, type Scale } from "../src/next/orrery/settings";
 import { readSystem, type OrreryRecord } from "../src/next/orrery/system";
 import { largeSystem } from "./orrery-fixtures";
-import { apart, binary, compact, scanned, showcase, wide } from "./orrery-showcase";
+import { apart, binary, compact, scanned, showcase, triple, wide } from "./orrery-showcase";
 
 /** What a browser gives the engine. Nothing asks for a picture by itself: the tests do. */
 const browser = { orreryHeld: { time: Date.parse(scanned) }, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout: () => 0, clearTimeout() {} };
@@ -243,5 +243,41 @@ test("listening follows the framed body, not a pending selection or a distant sy
 		expect(engine.listeningFocus()?.entry?.body.body_id).toBe(1);
 		engine.setApproach({ share: 0 });
 		expect(engine.listeningFocus()).toBeUndefined();
+	}
+});
+
+test("a selected pair never gives the barycenter or a hidden member a voice", () => {
+	for (const scale of ["true", "larger"] as const) {
+		const { engine, scene, at, settle } = open(triple, large, scale);
+		engine.select(at(1));
+		for (const [rate, resolved] of [[2_592_000, true], [315_360_000, false]] as const) {
+			engine.setClock({ rate, playing: true });
+			settle();
+			expect(scene.resolved(at(1))).toBe(resolved);
+			const focus = engine.listeningFocus()!;
+			expect(focus.amount).toBeGreaterThanOrEqual(0);
+			expect(focus.amount).toBeLessThanOrEqual(1);
+			if (focus.entry) {
+				expect(focus.entry.kind).not.toBe("barycenter");
+				expect(scene.shown.visible[focus.entry.index]).toBeGreaterThanOrEqual(.9);
+			}
+		}
+	}
+});
+
+test("the voice of a framed planet releases when it moves too fast to show", () => {
+	for (const scale of ["true", "larger"] as const) {
+		const { engine, at, settle } = open(showcase, large, scale);
+		const planet = at(3);
+		engine.select(planet);
+		engine.visit(planet, true);
+		settle();
+		// Keep the same framing, but stop following the orbit so it can be hidden.
+		engine["focusOn"](at(0));
+		settle();
+		expect(engine.listeningFocus()?.entry?.index).toBe(planet);
+		engine.setClock({ rate: 315_360_000, playing: true });
+		expect(settle().visible[planet]).toBe(0);
+		expect(engine.listeningFocus()?.amount).toBe(0);
 	}
 });

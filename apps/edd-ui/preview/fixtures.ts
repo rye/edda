@@ -5,7 +5,7 @@ import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtur
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
 import { largeSystem, missingElements } from "../test/orrery-fixtures";
-import { binary, scanned, showcase, wide } from "../test/orrery-showcase";
+import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -24,7 +24,7 @@ const unplaced = { ...missingElements, bodies: missingElements.bodies.map(({ bod
 const lone = { address: "7207301546790", name: "Cinder Post", body_count: 1, bodies: [{ body_id: 0, name: "Cinder Post", kind: "star" as const, class: "M", subclass: 5, luminosity: "V", radius_km: 251_000, arrival_ls: 0, scanned_at: scanned }] };
 /** Somebody was there, and nobody has reported what they found. */
 const unseen = { address: "7207301546999", name: "Hollow Meridian", bodies: null };
-const orbits = new Map([wide, showcase, binary, largeSystem, unplaced, lone, unseen].map(record =>
+const orbits = new Map([wide, showcase, binary, triple, eccentric, quadruple, largeSystem, unplaced, lone, unseen].map(record =>
 	[record.address, { ...JSON.parse(JSON.stringify(record).replaceAll(scanned, ago(5))) as object, position_ly: system.position_ly, updated_at: ago(5) }]));
 
 const person = (admin: boolean) => ({
@@ -208,10 +208,21 @@ export const pages: Page[] = [
 	{ name: "orrery-none", path: inside(unseen.address, "orrery") },
 	{ name: "orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1240 },
 	{ name: "orrery-stars", path: inside(binary.address, "orrery") },
+	{ name: "orrery-pair", path: inside(triple.address, "orrery&body=1"), low: true },
+	// Long after the scans, when all places are estimates and the time bar says so.
+	{ name: "orrery-moving", path: inside(triple.address, "orrery"), low: true, act: `(() => {
+		const speed = document.querySelector(".orr-time select");
+		speed.value = "315360000";
+		speed.dispatchEvent(new Event("change", { bubbles: true }));
+	})()` },
+	{ name: "orrery-pair-moving", path: inside(quadruple.address, "orrery&body=0"), act: 'document.querySelector(".orr-passing button").click()', low: true },
+	{ name: "orrery-long-orbits", path: inside(eccentric.address, "orrery") },
 	{ name: "orrery-large", path: inside(largeSystem.address, "orrery") },
 	{ name: "orrery-map", path: inside(showcase.address, "map") },
 	{ name: "orrery-map-body", path: inside(showcase.address, "map&body=3"), low: true },
 	{ name: "orrery-map-stars", path: inside(binary.address, "map") },
+	{ name: "orrery-map-pair", path: inside(triple.address, "map&body=1") },
+	{ name: "orrery-map-pairs", path: inside(quadruple.address, "map") },
 	{ name: "orrery-map-unplaced", path: inside(missingElements.address, "orrery") },
 	...[["", showcase.address], ["-body", `${showcase.address}?body=5`], ["-map", `${showcase.address}?view=map`], ["-one-star", lone.address], ["-large", largeSystem.address], ["-unplaced", unplaced.address], ["-none", "7207301546800"]]
 		.map(([more, where]): Page => ({ name: `system-view${more}`, path: `/system/${where}${where.includes("?") ? "&" : "?"}tab=map`, quiet: 2000 })),

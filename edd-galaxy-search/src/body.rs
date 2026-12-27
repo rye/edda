@@ -2,8 +2,7 @@
 use crate::{
 	Found, Near,
 	analyzed::AnalyzedGenera,
-	measure,
-	near::{Best, Otherwise, Shell, walk, walk_or},
+	near::{Best, MIN_SHELL_TIME, Otherwise, Shell, run, walk, walk_or},
 	refuse,
 	terms::{codes, name_of},
 };
@@ -16,7 +15,11 @@ use edd_galaxy_model::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
-use std::{fmt::Write, sync::Arc, time::Duration};
+use std::{
+	fmt::Write,
+	sync::Arc,
+	time::{Duration, Instant},
+};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -166,9 +169,18 @@ pub(crate) async fn find_ordered(
 		Order::Distance => Best::Nearest,
 		_ => Best::Ranked,
 	};
-	let best_first =
-		search.order == Order::Value && near.radius_ly >= WIDE && has_value_index(db).await?;
-	let whole = best_first.then(|| Otherwise::Whole(filter.best_values(limit, near)));
+	let (time, whole) =
+		if search.order == Order::Value && near.radius_ly >= WIDE && time >= MIN_SHELL_TIME {
+			near.check()?;
+			let start = Instant::now();
+			let ready = has_value_index(db, (time / 4).min(Duration::from_millis(100))).await?;
+			let remaining = time.saturating_sub(start.elapsed());
+			let whole = (ready && remaining >= MIN_SHELL_TIME)
+				.then(|| Otherwise::Whole(filter.best_values(limit, near)));
+			(remaining, whole)
+		} else {
+			(time, None)
+		};
 	walk_or(db, near, best, time, whole, |shell| {
 		filter.statement(&rank, limit, shell, false)
 	})
@@ -184,14 +196,21 @@ const WIDE: f64 = 500.0;
 
 /// Whether the index `body_value_best` is there and can be used. Without it a
 /// statement for the whole radius would read and sort every value.
-async fn has_value_index(db: &mut PgConnection) -> Result<bool> {
-	let _measured = measure::statement();
-	Ok(sqlx::query_scalar(
-		"SELECT EXISTS (SELECT FROM pg_catalog.pg_index
-			WHERE indexrelid = to_regclass('galaxy.body_value_best') AND indisvalid AND indisready)",
-	)
-	.fetch_one(db)
-	.await?)
+async fn has_value_index(db: &mut PgConnection, time: Duration) -> Result<bool> {
+	// An interrupted concurrent build can leave an invalid index. Also reject
+	// same-named indexes on another table, a partial index or a different key.
+	let query = QueryBuilder::new(
+		"SELECT 1 FROM pg_catalog.pg_index i
+		 JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+		 JOIN pg_catalog.pg_am a ON a.oid = c.relam
+		 JOIN pg_catalog.pg_attribute k ON k.attrelid = i.indrelid AND k.attnum = i.indkey[0]
+		 WHERE i.indexrelid = to_regclass('galaxy.body_value_best')
+		   AND i.indrelid = 'galaxy.body_value'::regclass AND i.indisvalid AND i.indisready
+		   AND i.indpred IS NULL AND a.amname = 'btree' AND k.attname = 'value_cr'",
+	);
+	Ok(run(db, query, time)
+		.await?
+		.is_some_and(|rows| !rows.is_empty()))
 }
 
 /// Finds bodies with a ring hotspot of the first signal, the body with the best

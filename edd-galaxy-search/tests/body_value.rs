@@ -208,13 +208,13 @@ fn strategies(work: &Work) -> Vec<Strategy> {
 	work.strategies.iter().copied().collect()
 }
 
-/// Lets the searches use the index of the values, or hides it from them.
-async fn use_index(db: &mut PgConnection, is_valid: bool) -> Result<()> {
-	sqlx::query(
-		"UPDATE pg_catalog.pg_index SET indisvalid = $1
-		WHERE indexrelid = 'galaxy.body_value_best'::regclass",
-	)
-	.bind(is_valid)
+/// Change only the disposable fixture's own index.
+async fn use_index(db: &mut PgConnection, enabled: bool) -> Result<()> {
+	sqlx::raw_sql(if enabled {
+		VALUE_INDEX
+	} else {
+		"DROP INDEX IF EXISTS galaxy.body_value_best"
+	})
 	.execute(db)
 	.await?;
 	Ok(())
@@ -244,6 +244,7 @@ async fn compare(seed: u64, bodies: &[Body], centers: u32) -> Result<()> {
 	sqlx::raw_sql(VALUE_INDEX).execute(&mut db).await?;
 	let mut random = Random(seed);
 	let (mut some, mut none) = (0, 0);
+	let mut comparisons = Vec::new();
 	for round in 0..240 {
 		let search = random.search();
 		let near = Near {
@@ -269,12 +270,7 @@ async fn compare(seed: u64, bodies: &[Body], centers: u32) -> Result<()> {
 		}) += 1;
 		// The way without the index, which takes long for the widest.
 		if round % 4 == 0 && near.radius_ly < 2_000.0 {
-			use_index(&mut db, false).await?;
-			let (walked, work) = measured(&mut db, &search, &near, LONG).await?;
-			assert_eq!(strategies(&work), [Strategy::Walk]);
-			assert!(walked.search_complete);
-			assert_eq!(walked.rows, found.rows, "{search:?} {near:?}");
-			use_index(&mut db, true).await?;
+			comparisons.push((search, near, found.rows));
 		}
 	}
 	assert!(some > 60 && none > 20, "{some} with rows, {none} without");
@@ -287,6 +283,13 @@ async fn compare(seed: u64, bodies: &[Body], centers: u32) -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	assert!(scans > 100, "the index was used only {scans} times");
+	use_index(&mut db, false).await?;
+	for (search, near, rows) in comparisons {
+		let (walked, work) = measured(&mut db, &search, &near, LONG).await?;
+		assert_eq!(strategies(&work), [Strategy::Walk]);
+		assert!(walked.search_complete);
+		assert_eq!(walked.rows, rows, "{search:?} {near:?}");
+	}
 	Ok(())
 }
 
@@ -371,17 +374,39 @@ async fn only_wide_searches_by_value_with_the_index_change() -> Result<()> {
 	let wide = near(600.0, 5);
 	let rows = expected(&bodies, &by_value(), &wide);
 
-	// Nobody has created the index, or its build was interrupted.
-	for is_there in [false, true] {
-		if is_there {
-			sqlx::raw_sql(VALUE_INDEX).execute(&mut db).await?;
-			use_index(&mut db, false).await?;
+	// Missing, unrelated, wrong key, partial, then an actual failed build.
+	for definition in [
+		"",
+		"ON galaxy.system (address)",
+		"ON galaxy.body_value (x)",
+		"ON galaxy.body_value (value_cr) WHERE value_cr > 800000",
+		"UNIQUE",
+	] {
+		if definition == "UNIQUE" {
+			let error = sqlx::raw_sql(
+				"CREATE UNIQUE INDEX CONCURRENTLY body_value_best ON galaxy.body_value (value_cr)",
+			)
+			.execute(&mut db)
+			.await
+			.unwrap_err();
+			assert!(
+				error
+					.as_database_error()
+					.is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+			);
+		} else if !definition.is_empty() {
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+				"CREATE INDEX body_value_best {definition}"
+			)))
+			.execute(&mut db)
+			.await?;
 		}
 		let (found, work) = measured(&mut db, &by_value(), &wide, LONG).await?;
 		assert_eq!(strategies(&work), [Strategy::Walk]);
 		assert_eq!(work.statements, work.shells + 1, "one looks for the index");
 		assert!(found.search_complete);
 		assert_eq!(ids(&found), rows);
+		use_index(&mut db, false).await?;
 	}
 	use_index(&mut db, true).await?;
 	let (found, work) = measured(&mut db, &by_value(), &wide, LONG).await?;
@@ -410,16 +435,16 @@ async fn only_wide_searches_by_value_with_the_index_change() -> Result<()> {
 	Ok(())
 }
 
-/// Puts a view in place of the values. Whoever reads a value in a statement without
+/// Puts a view in place of systems. Whoever reads a system in a statement without
 /// map cells, or one farther than `test.far` along the x axis, sleeps.
-const SLOW_VALUES: &str = "ALTER TABLE galaxy.body_value RENAME TO stored_value;
+const SLOW_VALUES: &str = "ALTER TABLE galaxy.system RENAME TO stored_system;
 	CREATE FUNCTION galaxy.wait(x real) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
 		IF current_query() NOT LIKE '%galaxy.cell(%' OR x > current_setting('test.far')::real THEN
 			PERFORM pg_sleep(600);
 		END IF;
 		RETURN true;
 	END $$;
-	CREATE VIEW galaxy.body_value AS SELECT * FROM galaxy.stored_value WHERE galaxy.wait(x)";
+	CREATE VIEW galaxy.system AS SELECT * FROM galaxy.stored_system WHERE galaxy.wait(x)";
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
@@ -467,7 +492,8 @@ async fn a_cut_off_ranking_claims_nothing() -> Result<()> {
 	assert_eq!(ids(&found), expected(&bodies, &by_value(), &seen));
 
 	// No time for anything.
-	let (found, _) = measured(&mut db, &by_value(), &wide, Duration::ZERO).await?;
+	let (found, work) = measured(&mut db, &by_value(), &wide, Duration::ZERO).await?;
+	assert_eq!(work.statements, 0);
 	assert!(!found.search_complete && found.rows.is_empty());
 	assert!(found.searched_radius_ly.abs() < f64::EPSILON);
 	Ok(())

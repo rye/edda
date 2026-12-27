@@ -336,6 +336,7 @@ export const pages: Page[] = [
 	...[["whole", "m=2d"], ["whole-3d", "m=3d&d=70000&t=0,0,20000&yaw=20&pitch=45"], ["pockets", "m=2d&t=3000,0,9000&d=9000"], ["pockets-3d", "m=3d&t=3000,0,9000&d=9000&yaw=20&pitch=35"],
 		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3480,80,8720&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
 		.map(([part, view]): Page => ({ name: `galaxy-unscanned-${part}`, path: `/explorer?${view}&layer=potential`, quiet: 1500 })),
+	{ name: "galaxy-unscanned-list", path: "/explorer?m=2d&t=480,0,1960&d=500&layer=potential", at: [[390, 844]], press: ".explorer-nearest h2 button", quiet: 1000 },
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },

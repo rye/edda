@@ -86,6 +86,14 @@ test("the list begins at the commander, flies to a star and takes the list to th
 	});
 });
 
+test("a link to a star lists what is around it, also if the commander is elsewhere", async () => {
+	const commander = () => ({ confirmed_location: { system_name: "Synthuea Start", system_address: "1", star_pos_ly: [225, 0, 100], observation: { observed_at: "2026-12-01T00:00:00Z" } } });
+	await explorer(`${view}&system=3001`, { explorer: tiles(), readSystems: readSystems(), commander }, async page => {
+		await page.waitFor(() => list(page).length === 10 && page.all(".explorer-nearest option").length === 2);
+		expect([status(page), names(page)[0]]).toEqual(["The 10 nearest to the middle of the view", "1. Synthuea 3001"]);
+	});
+});
+
 test("the estimates of unlisted systems open when asked for, and the browser remembers it", async () => {
 	await explorer(view, { explorer: tiles(), readSystems: readSystems(), potential: (_, body) => Response.json(estimatesAnswer(body, neighborhood)) }, async page => {
 		await page.waitFor(() => list(page).length === 10);

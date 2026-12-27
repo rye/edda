@@ -1,12 +1,13 @@
 # Bookmarks
 
-A bookmark is a place that a player keeps: a system, a star, planet or moon, or a station.
+A bookmark is a place that a player keeps: a system, a star, planet or moon, or a port, in space or on the ground.
 It has a title, a note, one of six colors, and tags that the player makes up.
 
 The bookmark button is beside the name of a place on its page, on the map's system card, in its
-list of stars without a scan, in the rows of a system's bodies and in search results. One press adds the place, and another takes
-it out, with **Undo** for ten seconds. If an Undo fails, the page keeps what it was to put back,
-and **Try again** stays until it worked. **Bookmarks** in the navigation lists them all.
+list of stars without a scan, among its nearest targets, in the rows of a system's bodies and in search
+results. One press adds the place, and another takes it out, with **Undo** for ten seconds. If an
+Undo fails, the page keeps what it was to put back, and **Try again** stays until it worked.
+**Bookmarks** in the navigation lists them all.
 
 On the galaxy map, each system with a bookmark has a small mark in its color, and the title where there is room.
 **Options → Bookmarks** hides them. The [search bar](../apps/edd-ui/README.md#search-bar)
@@ -29,7 +30,7 @@ The table is `edd_account.bookmark`. The key is the account and the place:
 | --- | --- |
 | System | `system-<address>` |
 | Star, planet or moon | `body-<address>-<body ID>` |
-| Station | `station-<market ID>`, because a carrier moves |
+| Port | `station-<market ID>`, because a carrier moves |
 
 The name, the system and its position are stored as they were when the bookmark was made. So it
 still shows if the catalog has no record of the place, and the list needs no search. A carrier's

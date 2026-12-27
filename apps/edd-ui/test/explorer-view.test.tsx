@@ -564,13 +564,13 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		expect(text).toContain("Try a smaller radius or a different center.");
 		expect(text).toContain("Measured from your last confirmed position, Fixture Home (age unknown).");
 		expect(all(".explorer-target-list strong").map(node => node.textContent)).toEqual(["1. Fixture Reach", "2. System 18446744073709551615"]);
-		expect(all(".explorer-target-list li:first-child small").map(node => node.textContent)).toEqual([
+		expect(all(".explorer-target-list > li:first-child small").map(node => node.textContent)).toEqual([
 			"12.5 ly away · 2 bodies",
 			"3 · Rocky body · 412 ls · No footfall reported · scanned 3 days ago",
 			"7 · Rocky body · 412 ls · No footfall reported · scanned 3 days ago",
 		]);
 		// A row selects the system by its exact address and flies there.
-		await click(all(".explorer-target-list button")[1]);
+		await click(all(".explorer-target-list li > button")[1]);
 		await waitFor(() => search().system === "18446744073709551615");
 		await waitFor(() => search().t === "400,20,600" && search().d === 60);
 		expect(all(".explorer-target-list button").length).toBe(2);
@@ -590,7 +590,7 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		answer = () => Response.json({ rows: [], search_complete: true, searched_radius_ly: 2000 });
 		await click(button("Search again"));
 		await waitFor(() => get(".explorer-targets [role=status]")!.textContent === "No matches. Try a wider radius.");
-		expect(asked[1]).toEqual({ filter: { min_value_cr: 0 }, radius_ly: 2000, limit: 50, center: [400, 20, 600] });
+		expect(asked[1]).toEqual({ filter: { min_value_cr: 0, order: "distance" }, radius_ly: 2000, limit: 50, center: [400, 20, 600] });
 		expect(panel()!.textContent).toContain("Measured from the view center (X 400, Y 20, Z 600).");
 		// A refusal says what to do here, and the same search can be tried again.
 		answer = () => Response.json({ error: "center_unavailable_no_confirmed_location" }, { status: 409 });
@@ -622,6 +622,57 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 			await click(all(".explorer-targets button").find(candidate => candidate.textContent === "Find targets")!);
 			await waitFor(() => asked.length === 1);
 			expect(asked[0].center).toEqual([50, 0, -70]);
+		});
+});
+
+test("the targets panel also finds services and farms, and opens the same search on the Search page", async () => {
+	const asked: [string, Record<string, unknown>][] = [];
+	const seen = new Date(Date.now() - 3 * 86_400_000).toISOString(), system = { address: "1001", name: "Fixture Reach", position_ly: [100, 10, 200] };
+	const farm = { material: "tin", system: "Fixture Deep", body: "Fixture Deep 2 a", coordinates: [-12.6, 88.1], landmark: null, headings: null, method: "Brain tree patch", also_drops: [], reported_yield: null,
+		source: { title: "A field guide", url: "https://example.test/guide", published: "2025-03-14", game_version: null } };
+	const answers: Record<string, () => unknown> = {
+		stations: () => ({ search_complete: true, rows: [{ id: "3700000001", name: "Fixture Port", type: "coriolis", system, distance_ly: 12.5, arrival_ls: 412, pads: { small: 1, medium: 1, large: 1 }, largest_pad: "large", updated_at: seen, docked_at: seen }] }),
+		materials: () => ({ search_complete: true, rows: [], documented_farms: [
+			{ evidence: "documented_farm", system_address: "1002", position_ly: [140, -5, 230], distance_ly: 80, farm }, { evidence: "documented_farm", system_address: null, position_ly: null, distance_ly: null, farm: { ...farm, body: "Fixture Lost 1", system: "Fixture Lost" } },
+		] }),
+	};
+	await explorer("/explorer?m=2d&t=50,0,-70&d=9000&yaw=0&pitch=45", { explorer: notBuilt, searches: (kind, body) => (asked.push([kind, body]), Response.json(answers[kind]())) },
+		async ({ get, all, click, key, waitFor, setSelect, search }) => {
+			await waitFor(() => get(".explorer-notice"));
+			await key("t");
+			const find = () => get<HTMLSelectElement>(".explorer-targets select")!;
+			const run = () => click(all(".explorer-targets .controls button")[0]);
+			const status = () => get(".explorer-targets [role=status]")!.textContent;
+			const lines = () => all(".explorer-target-list ul small").map(line => line.textContent);
+			expect([...find().querySelectorAll("optgroup")].map(group => group.label)).toEqual(["Explore", "Sell discoveries", "Materials", "Services", "Mining"]);
+			await setSelect(find(), "genomics");
+			await setSelect(get<HTMLSelectElement>(".explorer-targets [name=min_pad]")!, "medium");
+			await run();
+			await waitFor(() => all(".explorer-target-list > li").length === 1);
+			expect(asked[0]).toEqual(["stations", { filter: { services: ["Vista Genomics"], min_pad: "medium", include_carriers: false }, radius_ly: 500, limit: 50, center: [50, 0, -70] }]);
+			expect(status()).toBe("1 port in 1 system, nearest first");
+			expect(lines()).toEqual(["Fixture Port · Coriolis starport · 412 ls · large pad · services reported 3 days ago"]);
+			expect(get(".explorer-target-list ul a")!.getAttribute("href")).toBe("/station/3700000001");
+			const link = () => get(".explorer-targets .controls a")!.getAttribute("href");
+			expect(link()).toBe("/search?mode=stations&services=Vista+Genomics&radius_ly=500&min_pad=medium&limit=50");
+			await click(get(".explorer-target-list li > button")!);
+			await waitFor(() => search().system === "1001");
+			await setSelect(all(".explorer-targets select").at(-2) as HTMLSelectElement, "selected");
+			expect(link()).toContain("&system=1001");
+			// A farm has its source, and one that is nowhere on the map is still named.
+			await setSelect(find(), "farm");
+			expect(get(".explorer-targets [name=min_pad]")).toBeNull();
+			await setSelect(get<HTMLSelectElement>(".explorer-targets [name=material]")!, "tin");
+			await run();
+			await waitFor(() => status() === "1 reported farm in 1 system, farms first and then the nearest");
+			expect(asked[1]).toEqual(["materials", { filter: { materials: [{ name: "tin" }], farming: true, farming_order: "distance" }, radius_ly: 500, limit: 50, center: [100, 10, 200] }]);
+			expect(lines()).toEqual(["2 a · Farm that players reported: Brain tree patch at -12.6, 88.1 (A field guide, 2025-03-14)"]);
+			expect(get(".explorer-target-list ul a")!.getAttribute("href")).toBe("https://example.test/guide");
+			expect(get(".explorer-targets")!.textContent).toContain("Also reported, but Eddington does not know where it is: Fixture Lost 1.");
+			answers.materials = () => ({ search_complete: true, rows: [], documented_farms: [] });
+			await run();
+			await waitFor(() => status() === "No matches. Try a wider radius.");
+			expect(get(".explorer-targets")!.textContent).toContain("No player has reported a farm of tin in this area that Eddington knows of.");
 		});
 });
 

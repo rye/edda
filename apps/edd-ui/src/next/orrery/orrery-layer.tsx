@@ -119,7 +119,7 @@ export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, nam
 			}
 			await made.prepare();
 			if (gone) return made.dispose();
-			if (!made.working) return;
+			if (!made.working) return tell("no-graphics");
 			engine.current = made;
 			tell("ready");
 		}, () => { if (!gone) tell("no-script"); });

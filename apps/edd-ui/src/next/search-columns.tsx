@@ -5,6 +5,7 @@ import { bodyPlace, stationPlace, systemPlace } from "./bookmarks/api";
 import { BookmarkButton } from "./bookmarks/button";
 import type { Body } from "./places/api";
 import { BodyArt } from "./places/bodies";
+import { hotspots } from "./places/body-tree";
 import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
 import { StationLink } from "./places/stations";
 import type { Colony } from "./search-colony";
@@ -390,8 +391,17 @@ const landable: Column = {
 };
 const gravity = amount("gravity", "Gravity", row => row.gravity_g, { unit: " g", most: 2, descending: false });
 const life = (row: Row) => row.genera?.map(words).join(", ") || "Not reported yet";
+const ringsWith = (mineral: string): Column => {
+	const rings = (row: Row) => row.body ? hotspots(row.body, mineral) : [];
+	return {
+		id: "hotspots", label: `${words(mineral)} hotspots`, big: true, end: true, descending: true,
+		value: row => rings(row).reduce<number | null>((sum, { count }) => count === null ? sum : (sum ?? 0) + count, null),
+		cell: row => rings(row).length ? rings(row).map(({ ring, type, count }) => <div key={ring}>{count ?? "Unknown number"} in {ring}{type && <small>{words(type)}</small>}</div>) : undefined,
+	};
+};
 export const bodyColumns = (values: Values): Column[] => [
 	body, system,
+	...(values.kind === "hotspot" ? [ringsWith(String(values.mineral))] : []),
 	...(values.kind === "value" || values.kind === "class" ? [
 		{ ...amount("value", "Mapped value", row => row.value_cr, { unit: " Cr" }), big: true },
 		text("terraform", "Terraforming", row => row.terraforming), landable,
@@ -405,7 +415,7 @@ export const bodyColumns = (values: Values): Column[] => [
 ];
 
 const geologyRank = { reported: 0, unknown: 1, none_reported: 2 } as const;
-const geologyText = { reported: "Reported", unknown: "Nobody has looked", none_reported: "None reported" } as const;
+const geologyText = { reported: "Reported", unknown: "No report", none_reported: "None reported" } as const;
 export const farmingColumns = (): Column[] => [
 	body, system,
 	{ ...percent("surface", "On the surface", row => row.farming?.surface_percent), big: true },

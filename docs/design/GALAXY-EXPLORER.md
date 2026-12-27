@@ -205,7 +205,7 @@ let the browser view each column as a typed array without copying.
 ### Tile format 2
 
 The [Rust codec](../../edd-galaxy/src/explorer/v2.rs) supports a second
-generation format. The browser supports both formats.
+generation format. The browser supports formats 1 to 3.
 Select the decoder by the generation's `format` and require matching magic
 on **every** tile. Format 2 uses `EGT2` at offset 0. The rest of the header,
 the entire leaf body, and all aggregate columns through the age counts use
@@ -307,6 +307,41 @@ For the streaming builder, use `v2::FORMAT`, `v2::Manifest::new` and
 versioned scratch storage. Restore both with `from_parts`. Format 1
 summaries alone cannot reconstruct the counts. Verify stored tiles with
 `v2::decode(&decompress(payload)?)`.
+
+### Tile format 3
+
+Format 3 adds the systems without a scan to format 2. [What counts](../EXPLORATION-POTENTIAL.md#what-counts-as-a-star-without-a-scan)
+is decided by the builder, so the format only has the result. The magic is `EGT3`.
+Everything that this section does not name is as in format 2.
+
+- **Leaf.** Flag bit 2 (value 4) of a record says that the system has no scan. Bits 3–7 are zero.
+- **Aggregate.** After the height profile of all systems, each cell has a second profile of the same layout for its
+  systems without a scan. Its run count is 0 if there are none, so it takes 1–99 bytes. No band may have more
+  systems without a scan than systems. The two profiles of a cell are next to each other.
+- **Manifest.** `unscanned` is the number of such systems as a decimal string, and `unscanned_check` is `bodies`
+  or `totals`. Both are required, next to `height_edges_ly`.
+
+The [shared fixtures](../../fixtures/explorer) have golden and rejection cases for it, as for the other formats.
+
+#### Why one set of tiles
+
+A second set in the present format, built only from systems without a scan, could be drawn nearly as it is. The
+measured sizes are from a release build of 2 million made-up systems:
+
+| Systems without a scan | Format 2 | Format 3 | Second set beside format 2 |
+| ---: | ---: | ---: | ---: |
+| 10% | 53.9 MB | 54.9 MB (+2%) | +5.6 MB (+10%) |
+| 35% | 53.8 MB | 55.9 MB (+4%) | +19.4 MB (+36%) |
+| 60% | 53.5 MB | 55.8 MB (+4%) | +30.6 MB (+57%) |
+
+Format 3 also needs less elsewhere:
+
+- The share of the known stars needs both counts for the same cell. With two sets the browser would load both and
+  match cells of tiles that are divided differently, because leaves end at different depths.
+- Changing the color of the map loads nothing, as with the other readings.
+- One generation is staged, published and rolled back. Two sets could be from different scans.
+
+The cost is on every reader: a root tile was 8.2–8.6 KB instead of 5.9 KB. A reader that only wants another reading loads the few percent more.
 
 ### Age buckets
 
@@ -668,17 +703,21 @@ states when the scan started and completed, and the explorer shows it.
   retry after 15 seconds. A refused read hides the location and stops polling.
   Animation eases over 600 ms and is skipped under
   `prefers-reduced-motion`.
-- **Nearest targets.** **Targets** and the `T` key open a panel that asks
-  `POST /v1/dashboard/search/galaxy/bodies` for the nearest bodies of one kind:
-  no footfall reported, biological signals, or valuable to map. The
-  [API runs the search](../GALAXY-SEARCH.md); the
-  explorer adds no query of its own. Distances are measured from the
-  commander's last confirmed position, the selected system or the view center,
-  within 100 to 20,000 ly. The panel asks for 50 bodies and lists them by
-  system, nearest first, each with the age of the report it relies on. It says
-  where the search was measured from, and how far it is complete when the
-  time was up. The map numbers each listed system, and a
-  row selects its system and flies there. A search runs only when asked for.
+- **Nearest targets.** **Targets** and the `T` key open a panel that finds the
+  nearest places to explore, sell discoveries, farm or trade materials, repair or
+  mine. Each kind of target is a search of the Search page with its form filled
+  in, so the explorer adds no request of its own, and a link opens the same
+  search there. The [API runs the searches](../GALAXY-SEARCH.md). Distances are
+  measured from the commander's last confirmed position, the selected system or
+  the view center, within 100 to 20,000 ly. The panel asks for 50 results and
+  lists them by system, nearest first, each with the age of the report it relies
+  on and a bookmark button. Farms that players reported come before the other
+  bodies with a material, because a report of collecting it there says more than
+  a scan. The panel says where the search was measured from, and how far it is
+  complete when the time was up. The map numbers each listed system, and the
+  name of a system selects it and flies there. A search runs only when asked
+  for. The panel loads when it is first opened, because it brings the forms of
+  all searches along.
 - **Selection and inspector.** The selected system shows a ring, a name label
   and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows
   coordinates, last-seen day and age. Leaf tiles carry no names, so hover names
@@ -752,10 +791,22 @@ and what a point is. The URL keeps `layer` and `age` as before; a threshold
 means the stale share whichever layer is named. All three are a client-side
 recoloring of loaded tiles: changing them issues no request.
 
-**Exploration potential** is different. It draws cubes with estimates from the Rust
-API over the realistic view, so it neither recolors tiles nor uses their ages. The
-points and haze keep their own meaning, and the search for estimates runs only while
-this reading is chosen. [Exploration potential](../EXPLORATION-POTENTIAL.md) explains its colors.
+**Exploration potential** also recolors loaded tiles, but its brightness is the number of systems
+[without a scan](../EXPLORATION-POTENTIAL.md), not of all systems. Scanned ones give 3% as much light, enough to see where
+they are. The hue is the share without a scan, on a ramp of its own from dark blue to yellow. Two choices keep crowded places from
+looking attractive:
+
+- The low end of the ramp is dark. With equally bright colors the bubble around Sol was the brightest place
+  on the map, although nearly all of its systems are scanned.
+- Brightness does not follow the share alone, or a single star far out would look like a large pocket.
+
+In 3D it is drawn as a volume with the measured height bands, and with the point budgets and tile
+fades of the realistic reading. On formats 1 and 2 it takes the systems of unknown age instead, which are those
+known only from plotted routes, and says so. Its nearest systems come from the same best-first tile search as the
+stale ones, and one read of the catalog adds names and drops what was scanned since the build.
+
+**Estimate unlisted systems** draws cubes with estimates from the Rust API over that. The search for them
+runs only while they are switched on.
 
 Its panel opens the [expedition planner](../EXPEDITION-PLANNER.md), which fixes the area, so
 flying to a stop asks for no new estimates. The trip lies below the marks of the overlay:
@@ -961,8 +1012,8 @@ Native Bun feeds, authorized like the existing `/v1/dashboard/galaxy/*` feeds
 | `GET /v1/dashboard/galaxy/explorer` | JSON: `status` (`available`, `not_built`, `migration_required`, `not_configured`, `unavailable`), and for `available` the generation as a decimal string, `format`, `started_at`, `completed_at` and the manifest | One indexed read of the newest compatible, unwithdrawn `ready` generation; 750 ms statement timeout; 2 s response deadline; result cached in the server for 5 s; `Cache-Control: no-store` |
 | `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout and a 2 s response deadline. 404 when the tile is absent or its generation is absent or not `ready`. At most 16 reads outstanding; beyond that, and on a timeout, 503 with `Retry-After: 1`. |
 
-The manifest endpoint defaults to format 1. Both updated readers request
-`?formats=1,2`. Accept `1`, `2`, `1,2` or `2,1` once and cache by format set.
+The manifest endpoint defaults to format 1. The readers request
+`?formats=1,2,3`. Accept any set of these once, in any order, and cache by format set.
 Choose the highest numeric generation in that set with status `ready` and
 without JSONB `{"withdrawn":true}` in its manifest. Return `not_built` if
 none qualifies. Withdrawal takes effect on the next uncached manifest read

@@ -3,6 +3,7 @@
 // selected system's ring, label and stalk. Ordinary 2D canvas calls over the
 // splat image.
 import { project, projection, type Camera, type Projection, type ScreenPoint, type Vec3, type Viewport } from "./camera";
+import { unscannedColor } from "./splat";
 import type { Box } from "./stale";
 
 export interface OverlayLandmark { priority?: boolean; name: string; position: Vec3; address?: string }
@@ -11,8 +12,8 @@ export interface OverlayInput {
 	viewport: Viewport;
 	dpr: number;
 	landmarks: readonly OverlayLandmark[];
-	/** Systems a search found, each with its number in the list. */
-	targets?: readonly { position: Vec3; label: string; address?: string }[];
+	/** Systems of a list, each with its number there. Corners stand for a star without a scan, and a diamond for anything else. */
+	targets?: readonly { position: Vec3; label: string; address?: string; unscanned?: boolean }[];
 	selected?: { position: Vec3; label: string; address?: string };
 	box?: Box;
 	/** Draws something of a color reading or a trip below all of this, and returns the systems of it that somebody can press. */
@@ -202,16 +203,25 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 		const point = at(target.position);
 		if (!point || !inside(point)) continue;
 		ctx.beginPath();
-		ctx.moveTo(point.x, point.y - 6);
-		ctx.lineTo(point.x + 6, point.y);
-		ctx.lineTo(point.x, point.y + 6);
-		ctx.lineTo(point.x - 6, point.y);
-		ctx.closePath();
+		if (target.unscanned) {
+			// With room for the mark of a bookmark or a stop in the middle.
+			for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+				ctx.moveTo(point.x + 3 * x, point.y + 7.5 * y);
+				ctx.lineTo(point.x + 7.5 * x, point.y + 7.5 * y);
+				ctx.lineTo(point.x + 7.5 * x, point.y + 3 * y);
+			}
+		} else {
+			ctx.moveTo(point.x, point.y - 6);
+			ctx.lineTo(point.x + 6, point.y);
+			ctx.lineTo(point.x, point.y + 6);
+			ctx.lineTo(point.x - 6, point.y);
+			ctx.closePath();
+		}
 		ctx.lineWidth = 4;
 		ctx.strokeStyle = colors.halo;
 		ctx.stroke();
 		ctx.lineWidth = 1.5;
-		ctx.strokeStyle = colors.box;
+		ctx.strokeStyle = target.unscanned ? unscannedColor : colors.box;
 		ctx.stroke();
 		const spot = marked(target.address, target.position, point);
 		if (camera.mode === "3d") label(target.label, point.x + 2, point.y, spot);

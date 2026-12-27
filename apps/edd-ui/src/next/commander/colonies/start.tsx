@@ -3,22 +3,21 @@ import { useMemo, useState } from "react";
 import { settingOf, type Setting } from "../../colony/bodies";
 import { buildingOf, isPort } from "../../colony/buildings";
 import { goals, suggest, type Suggestion } from "../../colony/goals";
-import { limits, newPlan, newStep, type GoalId, type Step } from "../../colony/plan";
+import { limits, newPlan, newStep, type GoalId, type Plan, type Step } from "../../colony/plan";
 import { inLikelyOrder, outsideOf, portLike, standingIn, standingStep, type Standing } from "../../colony/standing";
 import { explain, useSites } from "../../places/api";
 import { Button, Empty, ErrorNotice, Grid, Hero, Loading, Notice, Panel, SystemName } from "../../ui";
 import { count, plural } from "../words";
 import styles from "./colonies.module.css";
 import { useColonySystem, useGo, type ColonySystem } from "./data";
-import { Back, BodySelect, bodyWords, BuildingOptions, NotKept, standingWords } from "./parts";
-import type { Plans } from "./store";
+import { Back, BodySelect, bodyWords, BuildingOptions, standingWords } from "./parts";
 
 /** What the player says about something that stands. An empty building leaves it out of the plan. */
 type Answers = Readonly<Record<string, { building?: string; body?: number | null }>>;
 
 const these = ({ length }: Suggestion["steps"]) => length === 1 ? "this one" : `these ${length}`;
 
-export function Start({ address, save }: { address: string; save: Plans["save"] }) {
+export function Start({ address, add }: { address: string; add: (plan: Plan) => void }) {
 	const system = useColonySystem(address), record = system.data, sites = useSites(true), go = useGo();
 	const setting = useMemo(() => record && settingOf(record), [record]);
 	const known = useMemo(() => record ? standingIn({ address, name: record.name }, record.stations ?? [], sites.data ?? []) : [], [address, record, sites.data]);
@@ -38,7 +37,7 @@ export function Start({ address, save }: { address: string; save: Plans["save"] 
 	const added = (steps: Suggestion["steps"]) => steps.map(({ building, body }) => newStep(building, body));
 	const begin = (goal: GoalId | null, steps: Step[]) => {
 		const plan = { ...newPlan({ address, name: record!.name }, goal), steps: [...standing, ...steps] };
-		void save(plan);
+		add(plan);
 		void go({ plan: plan.id }, true);
 	};
 	return <>
@@ -47,7 +46,6 @@ export function Start({ address, save }: { address: string; save: Plans["save"] 
 		{(system.isPending || record && sites.isPending) && <Panel><Loading label="Loading the system" lines={6} /></Panel>}
 		{record === null && <Panel><Empty title="Nobody reported this system" icon="telescope">Eddington knows neither its name nor its bodies. Visit it once with your collector running, then come back.</Empty></Panel>}
 		{record && offers && !sites.isPending && <>
-			<NotKept />
 			{Boolean(sites.error) && !sites.data && <ErrorNotice retry={() => void sites.refetch()}>Your construction sites could not be loaded, so one that you have here may be missing. {explain(sites.error)}</ErrorNotice>}
 			{Number(record.population ?? 0) > 0 && <Notice>{count(record.population)} people live here already, so nobody can claim it. You can still plan what comes next if the colony is yours.</Notice>}
 			{!setting!.grounds.size && <Notice tone="warn">Nobody reported the bodies of this system. Scan it first, and the suggestions know where to build.</Notice>}

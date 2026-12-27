@@ -227,6 +227,15 @@ async fn hotspot_rings_come_with_the_best_sell_in_range() -> Result<()> {
 	);
 	assert_eq!(answer["markets"]["rows"][0]["name"], "Example Rich");
 
+	// A ring has a time of its own. The body's is about its surface, which nobody scanned here.
+	let search = json!({"center": [0, 0, 0], "radius_ly": 100, "limit": 20,
+		"filter": {"signals": [{"name": "platinum"}]}});
+	let answer = access.ask("bodies", &search).await?;
+	let body = &answer["rows"][0];
+	assert_eq!(body["name"], "Example Single 2");
+	assert_eq!(body["rings"][0]["signals_at"], "2026-12-20T18:00:00+00:00");
+	assert!(body["signals_at"].is_null());
+
 	let absurd = json!({"sell_radius_ly": 1001});
 	access
 		.refused("hotspots", &request(&absurd, 20), "sell_radius_ly")

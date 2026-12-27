@@ -1,6 +1,6 @@
 /** Small parts that several pages about colonies share. */
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { bodyEconomies, type Ground, type Setting } from "../../colony/bodies";
 import { buildings, economyNames, effectNames, type Building, type Effects, type Points } from "../../colony/buildings";
 import type { Obstacle } from "../../colony/check";
@@ -14,46 +14,23 @@ import { bodyTree, isBody, type Orbiting } from "../../places/body-tree";
 import { Badge, Button, classes, Icon, Notice, Panel } from "../../ui";
 import styles from "./colonies.module.css";
 import { toColonies } from "./data";
-import { storage } from "./store";
 
 /** What every view of a plan gets. */
-export interface PlanView { plan: Plan; overview: Overview; record?: SystemRecord; /** Works on the plan as it is by then, so that two quick changes both count. False if it could not be kept. */ change: (next: (plan: Plan) => Plan) => Promise<boolean> }
-
-/** Shown as long as plans are only kept in the page. */
-export const NotKept = () => storage.current.lasting ? null : <Notice tone="warn">Plans aren't saved yet. They stay until you close or reload this page, so copy what you want to keep.</Notice>;
+export interface PlanView {
+	plan: Plan; overview: Overview; record?: SystemRecord;
+	/** Works on the plan as it is by then, so that two quick changes both count. What is `typing` is saved a moment after the last key. */
+	change: (next: (plan: Plan) => Plan, typing?: boolean) => void;
+	/** Saves at once what was typed. */
+	settle: () => void;
+}
 export const Back = () => <Link className={styles.back} {...toColonies()}><Icon name="arrow-left" />All colonies</Link>;
 
-/**
- * Text that is kept a moment after the last key, and when the player leaves the field or the page.
- * If it can't be kept it stays in the field, and `failed` says so. `fit` makes it fit to be kept.
- */
-export function useDraft(value: string, fit: (text: string) => string, keep: (text: string) => Promise<boolean>) {
-	const [text, setText] = useState(value), [failed, setFailed] = useState(false);
-	const now = useRef({ text: value, kept: value, fit, keep }), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-	Object.assign(now.current, { fit, keep });
-	const done = useCallback(async () => {
-		clearTimeout(timer.current);
-		const draft = now.current, next = draft.fit(draft.text), before = draft.kept;
-		if (next === before) return;
-		draft.kept = next;
-		const kept = await draft.keep(next);
-		if (!kept && draft.kept === next) draft.kept = before;
-		setFailed(!kept);
-	}, []);
-	useEffect(() => {
-		window.addEventListener("pagehide", done);
-		return () => { window.removeEventListener("pagehide", done); void done(); };
-	}, [done]);
-	const set = (text: string) => {
-		setText(text);
-		now.current.text = text;
-		clearTimeout(timer.current);
-		timer.current = setTimeout(done, 600);
-	};
-	return { text, set, done, failed };
+/** A text of the plan. The field shows what is typed, and the plan gets it as `fit` makes it. */
+export function useText(value: string, fit: (text: string) => string, keep: (text: string) => void) {
+	const [typed, setTyped] = useState(value);
+	// The plan can get another text from elsewhere.
+	return { value: fit(typed) === value ? typed : value, onChange: ({ target }: { target: { value: string } }) => { setTyped(target.value); keep(fit(target.value)); } };
 }
-/** Below a field whose text could not be kept. */
-export const NotDone = ({ again }: { again: () => void }) => <span className={styles.notDone} role="alert">This isn't kept yet. <Button look="quiet" onClick={again}>Try again</Button></span>;
 
 const icons = { never: "x", later: "clock", note: "info" } as const;
 /** What speaks against a building, one line each. */

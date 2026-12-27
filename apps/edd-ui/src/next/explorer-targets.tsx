@@ -1,29 +1,43 @@
-// The explorer's "Nearest targets" panel: asks the API for the nearest
-// exploration targets and lists them by system. The map marks each system.
+// The explorer's "Nearest targets" panel: runs a search of the Search page from
+// the map and lists what it finds by system. The map marks each system.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { BookmarkButton } from "./bookmarks/button";
 import { number, type Credentials } from "./feeds";
+import { StationLink } from "./places/stations";
 import { failures, roundDown, runSearch, SearchFailure, type SearchRequest } from "./search-api";
+import { encodeSearch, type Draft } from "./search-fields";
+import { sourceText, type Farm } from "./search-modes";
+import { Icon } from "./ui";
 import { ageText } from "./ui/time";
-import type { BodyKind } from "./bodies";
 import type { Vec3 } from "./explorer/camera";
 import {
-	defaultTargetRadius, parseTargets, targetKinds, targetRadii, targetRequest, type TargetAnswer, type TargetBody, type TargetSystem,
+	defaultTargetRadius, parseTargets, targetDraft, targetKinds, targetRadii, targetRequest, type TargetAnswer, type TargetKind, type TargetPlace, type TargetSystem,
 } from "./explorer/targets";
 
 type Near = "commander" | "selected" | "view";
-type Submitted = { request: SearchRequest; kind: BodyKind; radius: number; form: string; from: string };
+type Submitted = { request: SearchRequest; kind: TargetKind; draft: Draft; radius: number; form: string; from: string };
 
-/** Bodies listed under one system before the rest are counted. */
-const bodiesShown = 4;
+/** Places listed under one system before the rest are counted. */
+const placesShown = 4;
 const ly = (value: number) => `${number(Math.round(value * 10) / 10, 1)} ly`;
+const several = (value: number, [one, many]: readonly [string, string]) => `${number(value)} ${value === 1 ? one : many}`;
+const groups = [...Map.groupBy(targetKinds, ({ group }) => group)];
 
-function bodyLine(body: TargetBody, now: number) {
-	const age = ageText(body.observedAt, now);
-	return [
-		body.name ?? `Body ${body.id}`, body.subType, body.arrivalLs !== undefined && `${number(Math.round(body.arrivalLs))} ls`,
-		body.fact, age ? `scanned ${age}` : "scan age unknown",
-	].filter(Boolean).join(" · ");
+const farmText = ({ method, coordinates, landmark }: Farm["farm"]) =>
+	`${method}${coordinates ? ` at ${coordinates[0]}, ${coordinates[1]}` : ""}${landmark ? `, near ${landmark}` : ""}`;
+
+function PlaceLine({ place: { place, name, station, facts, seen, observedAt, farm }, now }: { place: TargetPlace; now: number }) {
+	const age = ageText(observedAt, now);
+	return <li>
+		<small>{station ? <StationLink station={{ id: station }}>{name}</StationLink> : <b>{name}</b>}
+			{farm && <> · Farm that players reported: {farmText(farm)} ({sourceText(farm.source)})</>}
+			{facts.map(fact => ` · ${fact}`)}
+			{/* A farm whose body is not among the results has no scan here. */}
+			{(!farm || facts.length > 0) && ` · ${age ? `${seen} ${age}` : seen === "scanned" ? "scan age unknown" : "age of the report unknown"}`}</small>
+		<BookmarkButton place={place} />
+	</li>;
 }
 
 /** Says where the distances were measured from. */
@@ -47,7 +61,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	credentials: Credentials;
 	/** Whether the commander feed reports a confirmed location. */
 	commanderKnown: boolean;
-	selected?: { label: string; position: Vec3 };
+	selected?: { label: string; address: string; position: Vec3 };
 	/** The view's target when the search starts. */
 	viewCenter: () => Vec3;
 	/** Receives the systems to mark on the map; an empty list clears them. */
@@ -58,13 +72,17 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	const { token, commander, revision, onRefused } = credentials;
 	const client = useQueryClient();
 	const heading = useId();
-	const [kind, setKind] = useState<BodyKind>("first_footfall");
+	const [kindId, setKind] = useState(targetKinds[0].id);
+	const kind = targetKinds.find(({ id }) => id === kindId)!;
+	/** What the kinds ask for, such as the material. The ones that ask for the same share it. */
+	const [choices, setChoices] = useState<Draft>({});
 	const [radius, setRadius] = useState<number>(defaultTargetRadius);
 	// Until chosen, measure from the commander when a position is known.
 	const [chosenNear, setNear] = useState<Near>();
 	const near: Near = chosenNear === "selected" && !selected ? "view" : chosenNear ?? (commanderKnown ? "commander" : "view");
 	const [submitted, setSubmitted] = useState<Submitted>();
-	const form = JSON.stringify([kind, radius, near, near === "selected" ? selected?.position : undefined]);
+	const draft = targetDraft(kind, radius, choices, near === "selected" ? selected?.address : undefined);
+	const form = JSON.stringify([kindId, draft, near]);
 
 	const query = useQuery({
 		queryKey: ["explorer-targets", revision, submitted?.request],
@@ -78,16 +96,23 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	useEffect(() => {
 		if (unauthorized) onRefused?.();
 	}, [unauthorized, onRefused]);
-	const answer = useMemo(() => submitted && query.isSuccess ? parseTargets(query.data, submitted.kind) : undefined, [submitted, query.isSuccess, query.data]);
+	const answer = useMemo(() => submitted && query.isSuccess ? parseTargets(query.data, submitted.kind, submitted.draft) : undefined, [submitted, query.isSuccess, query.data]);
 	useEffect(() => onTargets(answer?.systems ?? []), [answer, onTargets]);
 	useEffect(() => () => onTargets([]), [onTargets]);
+
+	const statusLine = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		// On a phone the form fills what there is of the panel, so its results come into view.
+		const line = statusLine.current;
+		if (answer && line && line.closest(".explorer-panels")!.clientHeight < 480) line.scrollIntoView?.({ block: "start" });
+	}, [answer]);
 
 	const run = () => {
 		const view = viewCenter();
 		const center = near === "commander" ? undefined : near === "selected" ? selected!.position : view;
 		const from = near === "selected" ? selected!.label
 			: `the view center (X ${number(Math.round(view.x))}, Y ${number(Math.round(view.y))}, Z ${number(Math.round(view.z))})`;
-		const next: Submitted = { request: targetRequest(kind, radius, center), kind, radius, form, from };
+		const next: Submitted = { request: targetRequest(kind, draft, center), kind, draft, radius, form, from };
 		if (submitted && JSON.stringify(next.request) === JSON.stringify(submitted.request)) {
 			setSubmitted(next);
 			void query.refetch();
@@ -99,7 +124,6 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 
 	const now = Date.now();
 	const changed = submitted !== undefined && submitted.form !== form;
-	const note = targetKinds.find(([candidate]) => candidate === kind)![2];
 	const covered = roundDown(answer?.searchedRadiusLy ?? 0);
 	const coverage = answer && !answer.complete && submitted
 		? covered > 0 ? `Searched only ${number(covered, 20)} of ${number(submitted.radius)} ly. ` : "Coverage was not established. "
@@ -107,16 +131,25 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	const status = query.isFetching ? "Searching…"
 		: query.error ? failureText(query.error)
 		: !answer ? "Search for the nearest targets."
-		: answer.bodies === 0 ? answer.complete ? "No matches. Try a wider radius."
+		: answer.systems.length === 0 ? answer.complete ? "No matches. Try a wider radius."
 			: `${coverage}No targets returned before time ran out.${changed ? " · options changed" : ""}`
-		: `${coverage}${number(answer.bodies)} ${answer.bodies === 1 ? "body" : "bodies"} in ${number(answer.systems.length)} ${answer.systems.length === 1 ? "system" : "systems"}, nearest first${changed ? " · options changed" : ""}`;
+		: `${coverage}${[answer.farms && several(answer.farms, ["reported farm", "reported farms"]), answer.found && several(answer.found, submitted!.kind.noun)].filter(Boolean).join(" and ")} in ${several(answer.systems.length, ["system", "systems"])}, ${answer.farms ? "farms first and then the nearest" : "nearest first"}${changed ? " · options changed" : ""}`;
+	const material = submitted?.draft.material;
 	return <section className="panel explorer-targets" aria-labelledby={heading}>
 		<div className="system-panel-header"><h2 id={heading}>Nearest targets</h2>
 			<button type="button" onClick={close} aria-label="Close nearest targets">×</button></div>
 		<div className="controls">
-			<label>Find <select value={kind} onChange={event => setKind(event.target.value as BodyKind)}>
-				{targetKinds.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+			<label>Find <select value={kindId} onChange={event => setKind(event.target.value)}>
+				{groups.map(([group, kinds]) => <optgroup key={group} label={group}>
+					{kinds.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+				</optgroup>)}
 			</select></label>
+			{kind.asks.map(key => {
+				const field = kind.mode.fields.find(field => field.key === key)!;
+				return <label key={key}>{field.label} <select name={key} value={draft[key]} onChange={event => setChoices({ ...choices, [key]: event.target.value })}>
+					{field.kind === "choice" && field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+				</select></label>;
+			})}
 			<label>Near <select value={near} onChange={event => setNear(event.target.value as Near)}>
 				<option value="commander">My position</option>
 				{selected && <option value="selected">Selected system</option>}
@@ -126,21 +159,27 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 				{targetRadii.map(value => <option key={value} value={value}>{number(value)} ly</option>)}
 			</select></label>
 		</div>
-		<p className="readout">{note}</p>
+		<p className="readout">{kind.note}</p>
 		<div className="controls">
 			<button type="button" disabled={query.isFetching} onClick={run}>{submitted ? "Search again" : "Find targets"}</button>
+			<Link to="/search" search={encodeSearch(kind.mode, draft) as never}><Icon name="search" /> Open on the Search page</Link>
 		</div>
-		<p className="caption" role="status">{status}</p>
+		{near === "view" && <p className="readout">The Search page measures from your position, not from the view center.</p>}
+		<p ref={statusLine} className="caption" role="status">{status}</p>
 		{answer && !query.isFetching && <>
 			{!answer.complete && <p className="readout">Try a smaller radius or a different center.</p>}
 			<p className="readout">{originText(answer, submitted!.from)}</p>
+			{material && !answer.farmsComplete && <p className="readout">Looking up the reported farms took too long, so some may be missing.</p>}
+			{material && answer.farmsComplete && answer.farms + answer.unplaced.length === 0 && <p className="readout">No player has reported a farm of {material} in this area that Eddington knows of.</p>}
+			{answer.farms > 0 && <p className="readout">Eddington has not checked the farms that players reported.</p>}
+			{answer.unplaced.map(farm => <p key={farm.body} className="readout">Also reported, but Eddington does not know where it is: {farm.body}. {farmText(farm)} ({sourceText(farm.source)}).</p>)}
 			{answer.systems.length > 0 && <ol className="system-results explorer-target-list">{answer.systems.map((system, index) => <li key={system.address}>
 				<button type="button" onClick={() => choose(system)}>
 					<strong>{index + 1}. {system.name ?? `System ${system.address}`}</strong>
-					<small>{system.distanceLy !== undefined ? `${ly(system.distanceLy)} away` : "Distance unknown"} · {system.bodies.length === 1 ? "1 body" : `${number(system.bodies.length)} bodies`}</small>
-					{system.bodies.slice(0, bodiesShown).map(body => <small key={body.id}>{bodyLine(body, now)}</small>)}
-					{system.bodies.length > bodiesShown && <small>and {number(system.bodies.length - bodiesShown)} more</small>}
+					<small>{system.distanceLy !== undefined ? `${ly(system.distanceLy)} away` : "Distance unknown"}{system.places.length > 1 && ` · ${several(system.places.length, submitted!.kind.noun)}`}</small>
 				</button>
+				<ul>{system.places.slice(0, placesShown).map(place => <PlaceLine key={place.farm?.body ?? place.place.place} place={place} now={now} />)}</ul>
+				{system.places.length > placesShown && <small>and {number(system.places.length - placesShown)} more</small>}
 			</li>)}</ol>}
 		</>}
 	</section>;

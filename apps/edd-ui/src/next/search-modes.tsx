@@ -1,7 +1,7 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
-import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
+import { biology, hotspotsReportedAt, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
@@ -74,6 +74,11 @@ export const atmospheres = [
 	"thin argon-rich", "thin carbon dioxide", "thin carbon dioxide-rich", "thin helium", "thin methane",
 	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulfur dioxide",
 	"thin water", "thin water-rich",
+] as const;
+// The minerals that ships mine in hotspots, 20 to 32 in BODY_SIGNAL there; a test compares them.
+export const minerals = [
+	"alexandrite", "benitoite", "bromellite", "grandidierite", "low_temperature_diamond", "monazite", "musgravite", "painite", "platinum",
+	"rhodplumsite", "serendibite", "tritium", "void_opal",
 ] as const;
 
 // Fields shared by modes. Switching modes keeps the values of the ones both declare.
@@ -330,7 +335,7 @@ const biologyFilter = ({ genus, include_unconfirmed, min_bio_count }: Values) =>
 		[{ ...kindFilters.biology.signals[0], ...(min_bio_count !== undefined && { min_count: min_bio_count }) }]),
 ];
 
-function bodyRow(found: FoundBody, kind: BodyKind): Row {
+function bodyRow(found: FoundBody, { kind, mineral }: Values): Row {
 	const { count, genera } = biology(found.signals);
 	return {
 		system_address: found.system.address,
@@ -349,19 +354,20 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 		genera,
 		gravity_g: found.gravity_g,
 		atmosphere: found.atmosphere && words(found.atmosphere),
-		observed: reportedAt(kind, found),
+		observed: kind === "hotspot" ? hotspotsReportedAt(String(mineral), found) : reportedAt(kind === "class" ? "value" : kind as BodyKind, found),
 	};
 }
 
 const exploration: Mode = {
 	id: "exploration", label: "Exploration", icon: "telescope", near: true, noun: ["body", "bodies"],
-	about: "Find bodies to be the first on, to scan, or to look for life on, or a type of planet.",
+	about: "Find bodies to be the first on, to scan or to look for life on, a type of planet, or a ring to mine.",
 	fields: [
 		{
 			key: "kind", label: "Look for", main: true, kind: "choice", initial: "first_footfall",
-			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"], ["class", "A type of planet", "globe"]],
+			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"], ["class", "A type of planet", "globe"], ["hotspot", "Mining hotspot", "gem"]],
 		},
 		{ key: "body_class", label: "Type of planet", main: true, kind: "choice", options: Object.entries(planetClasses), initial: "earth_like", active: kind("class") },
+		{ key: "mineral", label: "Mineral", main: true, kind: "choice", options: minerals.map(name => [name, words(name)] as const), initial: "platinum", active: kind("hotspot") },
 		{ key: "genus", label: "Genus", main: true, kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
 		{
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
@@ -377,13 +383,13 @@ const exploration: Mode = {
 		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: draft => draft.kind === "value" || draft.kind === "class" },
 		{
 			key: "landable_only", label: "Landable only", hint: "Leaves out bodies not known to be landable.", kind: "toggle", initial: "false",
-			active: draft => draft.kind !== "first_footfall",
+			active: draft => draft.kind !== "first_footfall" && draft.kind !== "hotspot",
 		},
 		{ key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
 		maxAge, radius, limit,
 	],
 	request: (values, center) => nearRequest("bodies", values, center, {
-		...(values.kind === "class" ? { classes: [values.body_class] } : kindFilters[values.kind as BodyKind]),
+		...(values.kind === "class" ? { classes: [values.body_class] } : values.kind === "hotspot" ? { signals: [{ name: values.mineral }] } : kindFilters[values.kind as BodyKind]),
 		...(values.kind === "biology" && { signals: biologyFilter(values) }),
 		...(values.min_value !== undefined && { min_value_cr: values.min_value }),
 		...(values.sort !== undefined && { order: values.sort }),
@@ -393,11 +399,12 @@ const exploration: Mode = {
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind)),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values)),
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
-		values.kind === "first_footfall" ? { ...nearest, note: "A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
+		values.kind === "first_footfall" ? { ...nearest, note: "A public scan reported no footfall at the time shown; someone may have landed since." } :
+		values.kind === "hotspot" ? { ...nearest, note: "A hotspot is where a ring has more of the mineral. It does not say how much there is to mine." } : nearest,
 	nearest: () => ({ sort: "distance" }),
 	widen: "Try a larger radius or looser cutoffs.",
 	unknown: "Only bodies from public scans are known, and unknown values never match.",
@@ -410,10 +417,11 @@ export const rawMaterials = [
 	"tungsten", "vanadium", "yttrium", "zinc", "zirconium",
 ] as const;
 
-interface Source { title: string; url: string; published: string; game_version: string | null }
-interface Farm {
+export interface Source { title: string; url: string; published: string; game_version: string | null }
+export interface Farm {
 	evidence: "documented_farm";
 	system_address: string | null;
+	position_ly?: Position | null;
 	distance_ly: number | null;
 	farm: {
 		material: string; system: string; body: string; coordinates: readonly [number, number] | null; landmark: string | null;
@@ -423,9 +431,9 @@ interface Farm {
 interface Method {
 	name: string; found_at: string; rule: string; sources: readonly Source[]; caveats: readonly string[];
 }
-interface FarmingAnswer { farm_lookup_complete?: boolean; ranking?: string; method?: Method | null; documented_farms?: readonly Farm[] }
+export interface FarmingAnswer { farm_lookup_complete?: boolean; ranking?: string; method?: Method | null; documented_farms?: readonly Farm[] }
 
-const sourceText = (source: Source) => <><a href={source.url} rel="noreferrer noopener" target="_blank">{source.title}</a>
+export const sourceText = (source: Source) => <><a href={source.url} rel="noreferrer noopener" target="_blank">{source.title}</a>
 	{`, ${source.published}${source.game_version ? `, game version ${source.game_version}` : ""}`}</>;
 
 function FarmingNotes({ payload }: { payload: unknown }) {
@@ -481,7 +489,7 @@ const farming: Mode = {
 		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 	}),
-	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming, signals_at: found.signals_at })),
+	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, { kind: "value" }), farming: found.farming, signals_at: found.signals_at })),
 	limit: values => Number(values.limit),
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :

@@ -695,6 +695,9 @@ Every system is in exactly one state. `catalog` accepts any of those it lists:
 | `inconsistent` | More stars and planets are cataloged than the reported total. | A honk can correct it |
 | `count_matches` | The total equals the number of cataloged stars and planets. | See `lacking_detail` |
 
+The [exploration potential](EXPLORATION-POTENTIAL.md#what-counts-as-a-star-without-a-scan) on the galaxy map shows the
+systems with `reported_total` null and `cataloged` 0. Those are the `undated` and `no_total` ones without a known star or planet.
+
 Mapping is a separate opportunity, whatever the state. A gap doesn't mean that
 nobody has been there: people explore without sending reports. So neither an
 undated system nor a missing body promises a discovery.
@@ -755,6 +758,8 @@ current system is private, and has [its own answer](SYSTEM-SURVEY.md).
   `updated_at` is the newest report of any kind, also from a distance.
   `max_age_hours` goes by `updated_at`, and by the clocks of the services, modules
   and ships that the search asks for.
+- **Clocks of a body.** `scanned_at` belongs to the scan, `signals_at` to the signals on the surface and
+  `genera_at` to the genera. Each entry of `rings` has a `signals_at` of its own for its hotspots.
 - **Material traders.** No source says what a trader exchanges. The search goes
   by the economy of the station.
 - **Names of systems.** If at most 1,000 systems have a name that starts with

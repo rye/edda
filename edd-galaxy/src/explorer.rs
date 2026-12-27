@@ -1,6 +1,6 @@
-//! Explorer tile formats 1 and 2, quadtree geometry and an in-memory pyramid builder
-//! (docs/design/GALAXY-EXPLORER.md, "Tile pyramid", "Tile format 1", "Tile format 2", "Age
-//! buckets" and "Manifest"). Pure except for gzip: no database access.
+//! Explorer tile formats 1 to 3, quadtree geometry and an in-memory pyramid builder
+//! (docs/design/GALAXY-EXPLORER.md, "Tile pyramid", "Tile format 1", "Tile format 2",
+//! "Tile format 3", "Age buckets" and "Manifest"). Pure except for gzip: no database access.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Months, NaiveDate};
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 pub mod v2;
+pub mod v3;
 
 pub const FORMAT: i16 = 1;
 pub const HEADER_BYTES: usize = 32;
@@ -40,6 +41,8 @@ pub const MAX_RAW_BYTES: usize = HEADER_BYTES + LEAF_RECORD_BYTES * MAX_LEAF_REC
 /// One gzip member with headroom for DEFLATE overhead on incompressible leaves.
 pub const MAX_PAYLOAD_BYTES: usize = MAX_RAW_BYTES + 65_536;
 const MAGIC: &[u8; 4] = b"EGT1";
+/// The leaf flags of formats 1 and 2.
+const POPULATION_FLAGS: u8 = 3;
 
 /// Tile `(level, x, z)` of the X/Z quadtree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -155,7 +158,8 @@ pub struct System {
 	pub z: f32,
 	/// Whole days from 2014-01-01, or `UNKNOWN_DAY`.
 	pub day: u16,
-	/// Bit 0 population known, bit 1 population ≥ 1.
+	/// Bit 0 population known, bit 1 population ≥ 1. Bit 2 is only in format 3: nobody's
+	/// scan of the system is on file.
 	pub flags: u8,
 }
 
@@ -173,6 +177,11 @@ impl System {
 	#[must_use]
 	pub fn population_known(&self) -> bool {
 		self.flags & 1 != 0
+	}
+
+	#[must_use]
+	pub fn unscanned(&self) -> bool {
+		self.flags & v3::UNSCANNED != 0
 	}
 
 	/// Row-wise scratch encoding, `LEAF_RECORD_BYTES` long.
@@ -447,7 +456,7 @@ fn header(
 	Ok(())
 }
 
-fn validate_leaf(id: TileId, systems: u64, records: &[System]) -> Result<()> {
+fn validate_leaf(id: TileId, systems: u64, records: &[System], flags: u8) -> Result<()> {
 	let n = records.len();
 	ensure!(n <= MAX_LEAF_RECORDS, "leaf has {n} records");
 	ensure!(
@@ -463,9 +472,10 @@ fn validate_leaf(id: TileId, systems: u64, records: &[System]) -> Result<()> {
 		"leaf addresses are not strictly ascending"
 	);
 	ensure!(
-		records
-			.iter()
-			.all(|r| r.x.is_finite() && r.y.is_finite() && r.z.is_finite() && r.flags & !3 == 0),
+		records.iter().all(|r| r.x.is_finite()
+			&& r.y.is_finite()
+			&& r.z.is_finite()
+			&& r.flags & !flags == 0),
 		"leaf record has a non-finite coordinate or reserved flag bits"
 	);
 	Ok(())
@@ -479,7 +489,11 @@ fn validate_leaf(id: TileId, systems: u64, records: &[System]) -> Result<()> {
 /// the record limit, carry a non-finite coordinate or reserved flag bits, or
 /// if `systems` is below the record count. Only an empty root may have no records.
 pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u8>> {
-	validate_leaf(id, systems, records)?;
+	encode_leaf_as(id, systems, records, POPULATION_FLAGS)
+}
+
+fn encode_leaf_as(id: TileId, systems: u64, records: &[System], flags: u8) -> Result<Vec<u8>> {
+	validate_leaf(id, systems, records, flags)?;
 	let n = records.len();
 	let mut out = Vec::with_capacity(HEADER_BYTES + LEAF_RECORD_BYTES * n);
 	header(
@@ -619,7 +633,7 @@ impl Kind {
 /// A decoded format-1 tile.
 pub type Tile = Decoded<Cell>;
 
-/// Both versions have identical leaves and different aggregate cell types.
+/// All versions have the same leaf layout and different aggregate cell types.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decoded<C> {
 	Leaf {
@@ -691,12 +705,13 @@ impl Reader<'_> {
 /// # Errors
 /// Returns an error for any malformed input.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {
-	decode_as(bytes, *MAGIC, 0..=0, |cell, _| Ok(cell))
+	decode_as(bytes, *MAGIC, POPULATION_FLAGS, 0..=0, |cell, _| Ok(cell))
 }
 
 fn decode_as<C>(
 	bytes: &[u8],
 	magic: [u8; 4],
+	leaf_flags: u8,
 	extra_per_cell: std::ops::RangeInclusive<usize>,
 	read_cell: impl Fn(Cell, &mut &[u8]) -> Result<C>,
 ) -> Result<Decoded<C>> {
@@ -742,7 +757,7 @@ fn decode_as<C>(
 				"leaf system count disagrees with its records"
 			);
 			let records = r.records(n);
-			validate_leaf(id, systems, &records)?;
+			validate_leaf(id, systems, &records, leaf_flags)?;
 			Ok(Decoded::Leaf {
 				id,
 				systems,

@@ -2,10 +2,10 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
 import { gridExtent, type geometry } from "./density-map";
 import { TileCache } from "./explorer/tile-cache";
-import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
-import { cellEdge, parseExplorerFeed, type Manifest } from "./explorer/tile-format";
+import { readExplorerFeed, tileFetcher } from "./explorer/tile-fetch";
+import { cellEdge, type Manifest } from "./explorer/tile-format";
 import { loadGrid, type CellBox } from "./explorer/tile-grid";
-import { readJson, ReaderRefused, type DensityGrid, type Revision } from "./feeds";
+import { ReaderRefused, type DensityGrid, type Revision } from "./feeds";
 
 export const maxFineCells = 256;
 export const minFineCellLy = 1;
@@ -78,7 +78,7 @@ export function useFineDensity(g: ReturnType<typeof geometry>, map: DensityGrid,
 		const { signal } = controller;
 		let timer: ReturnType<typeof setTimeout>;
 		async function read() {
-			const feed = parseExplorerFeed(await readJson<unknown>(explorerFeedPath, signal, token));
+			const feed = await readExplorerFeed(signal, token, tiles.current?.cache.format);
 			signal.throwIfAborted();
 			const wanted = feed.status === "available" && tileBox(feed.manifest, JSON.parse(key!));
 			if (feed.status !== "available" || !wanted) return;

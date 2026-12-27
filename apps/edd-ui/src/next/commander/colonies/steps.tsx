@@ -9,7 +9,7 @@ import { useSites } from "../../places/api";
 import { Badge, Button, Empty, Field, Icon, type Tone } from "../../ui";
 import styles from "./colonies.module.css";
 import { about, tons } from "./data";
-import { BodySelect, bodyWords, BuildingOptions, economyText, effectText, NotDone, Obstacles, Price, useDraft, type PlanView } from "./parts";
+import { BodySelect, bodyWords, BuildingOptions, economyText, effectText, Obstacles, Price, useText, type PlanView } from "./parts";
 
 const stateWords: Record<State, [text: string, tone: Tone]> = { planned: ["Planned", "quiet"], building: ["Under construction", "info"], built: ["Built", "ok"] };
 
@@ -93,7 +93,7 @@ function Row({ planned, index, move, ...shared }: PlanView & { planned: Planned;
 function Details({ step, good, facts, index, move, state, failed, ...shared }: PlanView & { step: Step; good: string; facts: (string | false | undefined)[]; index: number; move: (to: number) => void; state: State; failed: boolean }) {
 	const { plan, overview, change, record } = shared, building = buildingOf(step.building)!;
 	const sites = useSites(true);
-	const set = (next: Partial<Step>) => change(plan => ({ ...plan, steps: plan.steps.map(one => one.id === step.id ? { ...one, ...next } : one) }));
+	const set = (next: Partial<Step>, typing?: boolean) => change(plan => ({ ...plan, steps: plan.steps.map(one => one.id === step.id ? { ...one, ...next } : one) }), typing);
 	const taken = new Set(plan.steps.filter(({ id }) => id !== step.id).flatMap(({ market }) => market ?? []));
 	const here = (sites.data ?? []).filter(site => isIn(site, plan.system) && !taken.has(site.market_id));
 	return <div className={styles.details}>
@@ -102,7 +102,7 @@ function Details({ step, good, facts, index, move, state, failed, ...shared }: P
 		<div className={styles.fields}>
 			{state !== "planned" && <Field label="Building" hint="Choose another one if this is wrong."><select value={building.id} onChange={({ target }) => set({ building: target.value, layout: null })}><BuildingOptions /></select></Field>}
 			<Field label="Body"><BodySelect value={step.body} onChange={body => set({ body })} record={record} setting={overview.setting} system={plan.system.name} any="Not chosen yet" /></Field>
-			<Field label="Name" hint="As you like. The game lets you name it, too."><Named value={step.name} onChange={name => set({ name })} placeholder={building.name} /></Field>
+			<Field label="Name" hint="As you like. The game lets you name it, too."><Named value={step.name} onChange={name => set({ name }, true)} onBlur={shared.settle} placeholder={building.name} /></Field>
 			{building.layouts.length > 1 && <Field label="Layout"><select value={step.layout ?? ""} onChange={({ target }) => set({ layout: target.value || null })}>
 				<option value="">Any</option>{building.layouts.map(({ name, pads: [small, medium, large] }) => <option key={name} value={name}>{name}{small + medium + large > 0 && `: ${[[small, "small"], [medium, "medium"], [large, "large"]].filter(([amount]) => amount).map(([amount, size]) => `${amount} ${size}`).join(", ")} pads`}</option>)}</select></Field>}
 			<Field label="State" hint={failed ? "Your journal says that the construction failed." : state !== step.state ? `Your journal says: ${stateWords[state][0].toLowerCase()}.` : undefined}><select value={step.state} onChange={({ target }) => set({ state: target.value as State })}>{states.map(id => <option key={id} value={id}>{stateWords[id][0]}</option>)}</select></Field>
@@ -117,7 +117,6 @@ function Details({ step, good, facts, index, move, state, failed, ...shared }: P
 }
 
 /** The name of a step. */
-function Named({ value, onChange, ...rest }: { value: string; onChange: (value: string) => Promise<boolean>; placeholder: string }) {
-	const { text, set, done, failed } = useDraft(value, text => clean(text, limits.name), onChange);
-	return <><input type="text" maxLength={limits.name} value={text} onChange={({ target }) => set(target.value)} onBlur={() => void done()} onKeyDown={event => { if (event.key === "Enter") void done(); }} {...rest} />{failed && <NotDone again={() => void done()} />}</>;
+function Named({ value, onChange, ...rest }: { value: string; onChange: (value: string) => void; onBlur: () => void; placeholder: string }) {
+	return <input type="text" maxLength={limits.name} {...useText(value, text => clean(text, limits.name), onChange)} {...rest} />;
 }

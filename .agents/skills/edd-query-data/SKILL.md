@@ -21,6 +21,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   `max_arrival_ls` in `station`.
 - Stations: `galaxy_stations` by services, modules (class and rating), ships,
   pads, economy or owner. `galaxy_terms` lists the values that a filter knows.
+- Systems missing from the records: `galaxy_boxel_gaps`. Call them unverified names
+  to try in the game, within the bounds of their boxel, not known systems.
 - On-foot materials that fleet carriers trade: `galaxy_carrier_materials`. Report
   `placed_at` with the place, because the carrier may have left.
 - Engineering materials: `galaxy_materials` and `search_bodies` for where to

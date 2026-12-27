@@ -1,5 +1,7 @@
 .title { display: inline; }
-.title > button { font-size: 1.25rem; margin-inline-start: .4rem; width: 2.5rem; height: 2.5rem; }
+.title > button { font-size: 1.25rem; margin-inline-start: .4rem; }
+/* A finger already gets a larger one. */
+@media not (pointer: coarse) { .title > button { width: 2.5rem; height: 2.5rem; } }
 .room { position: absolute; top: 0; left: 0; width: 1px; pointer-events: none; visibility: hidden; }
 .section { display: grid; gap: .9rem; }
 .section > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }

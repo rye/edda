@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
-import { createRenderer } from "../src/next/orrery/renderer";
+import { expect, spyOn, test } from "bun:test";
+import { createRenderer, longestPreparation } from "../src/next/orrery/renderer";
 import { fitDistance } from "../src/next/orrery/camera";
 import { giantStrip, ringStrip, stripLength } from "../src/next/orrery/profiles";
 import { Scene } from "../src/next/orrery/scene";
-import { sample } from "../src/next/orrery/engine";
+import { Engine, sample } from "../src/next/orrery/engine";
 import { bodyFragments, drawnBy } from "../src/next/orrery/shaders";
 import { readSystem } from "../src/next/orrery/system";
 import { singleStar } from "./orrery-fixtures";
@@ -72,7 +72,7 @@ function compiler(right: boolean) {
 test("nothing asks for the programs before the browser has completed them", async () => {
 	const { state, canvas } = compiler(true), renderer = createRenderer(canvas)!;
 	let done: boolean | undefined;
-	const compiled = renderer.compiled().then(right => { done = right; });
+	const compiled = renderer.compiled(performance.now() + 10_000).then(right => { done = right; });
 	await Bun.sleep(30);
 	expect(done).toBeUndefined();
 	// That would hold up the page until they are there.
@@ -87,10 +87,27 @@ test("a renderer with a program that is wrong says so, and draws nothing", async
 	const { state, canvas } = compiler(false), renderer = createRenderer(canvas)!, { warn } = console;
 	state.ready = true;
 	console.warn = () => {};
-	try { expect(await renderer.compiled()).toBe(false); } finally { console.warn = warn; }
+	try { expect(await renderer.compiled(performance.now() + 10_000)).toBe(false); } finally { console.warn = warn; }
 	expect(renderer.draw({} as Parameters<typeof renderer.draw>[0])).toBe(false);
 });
 
 test("what gets the graphics card ready has a body for each program", () => {
 	expect(new Set<number>(readSystem(sample).entries.map(({ look }) => drawnBy(look.surface)))).toEqual(new Set<number>(bodyFragments.keys()));
+});
+
+/** The programs that get drawn before the orrery opens, if the graphics card takes so many milliseconds for each. */
+async function prepared(each: number) {
+	let now = 1_000;
+	const drawn: (number | undefined)[] = [], clock = spyOn(performance, "now").mockImplementation(() => now);
+	const renderer = {
+		compiled: async () => true, draw: ({ only }: { only?: number }) => { drawn.push(only); return true; }, dispose() {},
+		finish: async (until: number) => { now = Math.min(now + each, until + 1); },
+	};
+	const engine = { renderer, home: 0, camera: { focus: 0, offset: [0, 0, 0], distance: 1, yaw: 0, pitch: 35 } };
+	try { await Engine.prototype.prepare.call(engine as unknown as Engine); } finally { clock.mockRestore(); }
+	return { drawn, took: now - 1_000 };
+}
+test("slow graphics hold up the opening of the orrery once, not again for each program", async () => {
+	expect(await prepared(20)).toEqual({ drawn: [-1, 0, 1, 2], took: 80 });
+	expect(await prepared(1_500)).toEqual({ drawn: [-1, 0], took: longestPreparation + 1 });
 });

@@ -88,7 +88,8 @@ pub struct SystemSearch {
 	/// `compromised_nav_beacon`, `conflict_zone_high`, `tourist_beacon` or titan.
 	pub signals: Vec<String>,
 	/// Only uninhabited systems within reach of an inhabited one, 15 light-years,
-	/// that could be claimed for colonization.
+	/// that could be claimed for colonization. A system with a construction site or
+	/// with a station of an unknown type does not count.
 	pub colonizable: bool,
 	/// Adds survey evidence and counts of leads within 30 ly among returned systems.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -452,11 +453,15 @@ pub(crate) fn neighboring_cells(support: bool) -> String {
 }
 
 /// SQL for a station `t` that stays in its system and has a System Colonisation contact.
-pub(crate) const CONTACT: &str = "t.kind NOT IN (7,8,9) AND 40 = ANY(t.services)";
+/// Carriers have no such contact, so one of an unknown type is no carrier.
+pub(crate) const CONTACT: &str =
+	"(t.kind IS NULL OR t.kind NOT IN (7,8,9)) AND 40 = ANY(t.services)";
 
-/// SQL for a system `s` that nobody lives in and that has no station of its own.
-pub(crate) const UNCLAIMED: &str = "coalesce(s.population, 0) = 0 AND NOT EXISTS (
-	SELECT FROM galaxy.station AS h WHERE h.system_address = s.address AND h.kind NOT IN (7, 8, 9))";
+/// SQL for a system `s` that nobody lives in and that has no station of its own, nor
+/// one of an unknown type.
+const UNCLAIMED: &str = "coalesce(s.population, 0) = 0 AND NOT EXISTS (
+	SELECT FROM galaxy.station AS h WHERE h.system_address = s.address
+		AND (h.kind IS NULL OR h.kind NOT IN (7, 8, 9)))";
 
 /// Match the owner and service on a single fixed station. The claim
 /// station and the system it orbits can have different controllers.

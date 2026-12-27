@@ -57,7 +57,7 @@ const COSTS: [(&str, u32, [u32; 3]); 19] = [
 	("materials", 1, [56, 54, 11]),
 	("carrier-materials", 1, [3, 0, 1]),
 	("changes", 1, [7, 5, 1]),
-	("colonies", 1, [19, 5, 1]),
+	("colonies", 1, [22, 6, 1]),
 ];
 
 fn costs(record: &Record) -> [u32; 3] {

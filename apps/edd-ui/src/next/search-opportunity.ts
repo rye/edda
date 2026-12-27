@@ -109,11 +109,14 @@ export function reasons(found: Opportunity): string[] {
 		case "undermine_system": {
 			const { state, next_state: next, control_points: left, is_below: isBelow, reinforcement, undermining } = found.why;
 			return [
-				isBelow ? `It is ${points(left)} below ${words(state)}. If that stays so until the week ends, it ${level(next)}.` : `It has ${points(left)} left before it ${level(next)}.${found.kind === "hold_system" ? " At the pace of this week that happens before the week ends." : ""}`,
+				isBelow ? `It is ${points(left)} below ${words(state)}. If that stays so until the week ends, it ${level(next)}.` : `It has ${points(left)} left before it ${level(next)}.${found.kind === "hold_system" ? " At the pace of this week it comes to that, or close to it, before the week ends." : ""}`,
 				...undermining !== null && reinforcement !== null ? [`This week it was undermined by ${undermining.toLocaleString("en-US")} and reinforced by ${reinforcement.toLocaleString("en-US")}.`] : [],
 			];
 		}
-		case "raise_system": return [`${capital(points(found.why.control_points))} more and it is ${words(found.why.next_state)}.`];
+		case "raise_system": return [
+			`${capital(points(found.why.control_points))} more and it is ${words(found.why.next_state)}.`,
+			...found.why.reinforcement ? [`This week it was reinforced by ${found.why.reinforcement.toLocaleString("en-US")}.`] : [],
+		];
 		case "acquire_system": {
 			const { power: own, progress_percent: progress, control_points: left, contenders, supported_from: from, is_contested: isContested } = found.why;
 			const rival = contenders.find(contender => contender.power !== own && contender.progress_percent > 0);

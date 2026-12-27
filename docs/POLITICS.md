@@ -32,14 +32,14 @@ dashboard doesn't suggest the name, and says so if you type it.
 
 | `kind` | For those you support | Against those you oppose |
 | --- | --- | --- |
-| `hold_system` | A power's system is below its level, or drops this week if it is undermined and reinforced as much as until now | – |
-| `raise_system` | A power's system is close to the next level | – |
+| `hold_system` | A power's system is below its level, or drops this week if it loses points up to twice as fast as until now | – |
+| `raise_system` | A power's system is close to the next level, or gets close this week at the pace so far | – |
 | `acquire_system` | The system is reported as unoccupied or contested, and a supported power reaches it | Also names an opposed power that is ahead there |
-| `undermine_system` | – | A power's system is close to dropping, or a little below its level |
+| `undermine_system` | – | A power's system is close to dropping, gets close this week at the pace so far, or is a little below its level |
 | `conflict` | A war, civil war or election, pending or active | The same, for the other side |
 | `control` | The faction that has the system is only just ahead of the strongest other one | The same, for its rival |
 | `retreat` | The game reports that a faction is about to leave | The same: keep it low |
-| `expansion` | A faction is close to expanding | The same: pull it down, also above the threshold. Not if it is the only faction there |
+| `expansion` | A faction is close to expanding, and has not begun | The same: pull it down, also above the threshold. Not if it is the only faction there |
 
 Each row has:
 
@@ -75,7 +75,8 @@ update of the game.
 
 - A controlled system is Exploited, Fortified or a Stronghold. The levels are 350,000, 650,000 and
   1,000,000 control points wide (*measured*) [[1]][[7]]. Another guide says about 333,333 for each
-  [[9]]. The search uses the first ones. Below the bottom of its level at the end of the week a system
+  [[9]]. The search uses the first ones: only with them do the reports give whole hundreds of points for
+  the start of a week. Below the bottom of its level at the end of the week a system
   drops one level, and above the top it rises one.
 - 120,000 control points win a system that nobody controls (*measured*) [[1]][[3]]. Two powers with
   enough of that are in conflict, which opens Powerplay conflict zones. The sources differ on how
@@ -84,18 +85,25 @@ update of the game.
   search only offers systems whose report has a Powerplay state.
 - A power reaches systems within 20 light-years of its Fortified systems and 30 of its
   Strongholds [[3]].
-- Control also decays each week, but decay alone never drops a level [[4]]. A headquarters can't be
-  undermined or reinforced [[2]]. The search needs no list of them: they are Strongholds far above the
-  bottom of their level, so they are never close to dropping, and nothing is above a Stronghold.
+- Control also decays each week, but decay alone never drops a level [[4]]. A system loses a share of
+  the points that it has above a quarter of its level: 2/24 if Exploited, 4.1/24 if Fortified and
+  5/24 if a Stronghold (*measured* in the reports of about a thousand systems, where it fits all).
+  The game counts them as undermining, all at once when the week starts. So `undermining` has them
+  too, but the pace of the week leaves them out. A headquarters can't be undermined or reinforced
+  [[2]]. The search needs no list of them: they are Strongholds far above the bottom of their level,
+  so they are never close to dropping, and nothing is above a Stronghold.
 - An Exploited system depends on a Fortified system or Stronghold in reach, and can be lost without
   one [[2]]. The search doesn't look for that.
 - Merits only count for the power that a player is pledged to. To hinder a power, undermine it for
   your own.
-- "Close" means within 10% of the width of the level: 35,000, 65,000 or 100,000 control points.
-  That is a judgment.
-- Reinforcement less undermining of this week, carried on to its end, is the pace. A system to hold
-  that is still above the bottom of its level is only shown if it drops at that pace. For the others
-  the pace moves them up or down the list. The first day of a week counts as a whole one.
+- "Close" means within 10,000 control points, at every level. That is a judgment. A control point is
+  about four merits [[1]][[9]], so it is work for one player or a few. Of the Exploited systems 99 in
+  100 are undermined by less than that in a week.
+- Reinforcement less undermining of this week, carried on to its end, is the pace. It makes a change
+  of level closer or less close, so a system with 60,000 points to go is shown if others are on the
+  way to do 50,000 of them. A system to hold that is still above the bottom of its level is only shown
+  if it loses points, and drops at twice that pace or less. The first day of a week counts as a whole
+  one.
 - Some actions have limits. Exploration data has to be from more than 20 light-years away [[1]]. What you
   deliver or sell to win a system has to be from one that the power reaches it from [[3]]. In a
   Stronghold cheap goods and donations don't count while a Stronghold Carrier is there [[4]]. The
@@ -115,9 +123,10 @@ update of the game.
 - From 75% a faction starts to expand. That then can't be stopped, and costs it 15% influence
   at the end (*measured*) [[6]].
 - The search shows control as at stake while the faction that has it leads by at most 5 points, and
-  an expansion from 65%. Those are judgments, to leave time to act. A faction can also overtake
-  another one without a conflict [[8]]. Where one is already ahead of the faction in control nothing
-  is shown, because more influence for it would lead away from a conflict.
+  an expansion from 65%. Those are judgments, to leave time to act. Expanding is a state of the whole
+  faction, so once its newest report within the radius shows it, no system is listed for it. A faction
+  can also overtake another one without a conflict [[8]]. Where one is already ahead of the faction in
+  control nothing is shown, because more influence for it would lead away from a conflict.
 
 [1]: https://heatmap.sotl.org.uk/powers/refcard
 [2]: https://edfieldmanual.com/wiki/Powerplay

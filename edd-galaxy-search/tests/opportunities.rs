@@ -199,8 +199,8 @@ fn systems() -> Vec<Message> {
 			"Fortified",
 			(4_294_967_296.0 - 6_500.0) / 650_000.0,
 		),
-		level("Rising", 50.0, 1, HERS, "Exploited", 0.95),
-		level("Weak", 60.0, 1, HIS, "Exploited", 0.05),
+		level("Rising", 50.0, 1, HERS, "Exploited", 0.98),
+		level("Weak", 60.0, 1, HIS, "Exploited", 0.02),
 		level("Firm", 65.0, 1, HIS, "Exploited", 0.9),
 		// Eight days ago, in the cycle before.
 		level("Old", 70.0, 192, HERS, "Exploited", -0.1),
@@ -306,7 +306,7 @@ async fn a_power_is_helped_and_another_hindered() -> Result<()> {
 		json!([{"type": "power", "name": "archon_delaine"}])
 	);
 	assert_eq!(weak["why"]["next_state"], "unoccupied");
-	assert_eq!(weak["why"]["control_points"], 17_500.0);
+	assert_eq!(weak["why"]["control_points"], 7_000.0);
 
 	let open = row(&answer, "Open");
 	assert_eq!(open["hinders"], weak["hinders"], "it leads there");
@@ -427,6 +427,43 @@ async fn a_faction_is_helped_and_another_hindered() -> Result<()> {
 	assert_eq!(answer.searched_radius_ly, 100_000.0);
 	assert_eq!(row(&answer, "Vote")["why"]["status"], "pending");
 	assert_eq!(row(&answer, "Vote")["actions"][0], "election_missions");
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_faction_that_expands_already_needs_no_help_for_it() -> Result<()> {
+	let mut galaxy = Galaxy::new().await?;
+	let search = OpportunitySearch {
+		support: minor(&["Blue"]),
+		kinds: vec![OpportunityKind::Expansion],
+		..OpportunitySearch::default()
+	};
+	let answer = galaxy.find(&search).await?;
+	assert_eq!(found(&answer), [("Growing", "expansion")]);
+
+	// The state is one of the whole faction. A newer report from anywhere shows it.
+	let elsewhere = |name, x, hours, states: Value| {
+		let mut blue = presence("Blue", 0.4);
+		blue["PendingStates"] = states;
+		let fields =
+			json!({"SystemFaction": {"Name": "Green"}, "Factions": [presence("Green", 0.6), blue]});
+		jump(name, x, hours, &fields)
+	};
+	let mut writer = Writer::new(galaxy.database.connect().await?).await?;
+	let begun = json!([{"State": "Expansion", "Trend": 0}]);
+	writer
+		.messages(vec![elsewhere("Begun", 90.0, 1, begun)])
+		.await?;
+	assert_eq!(found(&galaxy.find(&search).await?), []);
+	// And a still newer one shows that it is over.
+	writer
+		.messages(vec![elsewhere("Over", 95.0, 0, json!([]))])
+		.await?;
+	assert_eq!(
+		found(&galaxy.find(&search).await?),
+		[("Growing", "expansion")]
+	);
 	Ok(())
 }
 

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgConnection;
 use std::{
-	collections::HashSet,
+	collections::{HashMap, HashSet},
 	time::{Duration, Instant},
 };
 
@@ -27,7 +27,7 @@ mod read;
 mod rules;
 
 use read::{Anchors, System};
-use rules::{Chance, Side, Sides, Society, cycle_start};
+use rules::{Chance, Facts, Side, Sides, Society, cycle_start};
 
 /// Powers, minor factions and superpowers. Any of them can be left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -352,6 +352,9 @@ struct Finder<'a> {
 	/// Systems that the walk came to.
 	passed: Vec<System>,
 	found: Vec<Ranked>,
+	/// When a named faction was last reported, and whether it expands. The state is one of
+	/// the whole faction, but older reports from other systems lack it.
+	expands: HashMap<i32, (DateTime<Utc>, bool)>,
 	seen: HashSet<i64>,
 	without_report: HashSet<i64>,
 	outdated: HashSet<i64>,
@@ -393,6 +396,7 @@ impl<'a> Finder<'a> {
 			ahead: Vec::new(),
 			passed: Vec::new(),
 			found: Vec::new(),
+			expands: HashMap::new(),
 			seen: HashSet::new(),
 			without_report: HashSet::new(),
 			outdated: HashSet::new(),
@@ -422,7 +426,13 @@ impl<'a> Finder<'a> {
 	/// The best ones that are not farther than what was searched for their part.
 	fn best_within(&mut self, radii: Radii) -> Vec<Ranked> {
 		let mut best = std::mem::take(&mut self.found);
-		best.retain(|one| one.distance <= radii.of(one.chance.kind));
+		best.retain(|one| {
+			// What a faction has begun can't be stopped and needs no help.
+			let is_begun = matches!(one.chance.facts, Facts::Influence { faction, .. }
+				if one.chance.kind == Kind::Expansion
+					&& self.expands.get(&faction).is_some_and(|(_, expands)| *expands));
+			!is_begun && one.distance <= radii.of(one.chance.kind)
+		});
 		best.sort_by(Ranked::order);
 		best.truncate(self.limit);
 		best
@@ -471,6 +481,14 @@ impl<'a> Finder<'a> {
 			society.at.filter(|_| !society.present.is_empty()),
 			rules::is_daily_outdated(society.at.unwrap_or(self.now), self.now),
 		);
+		if let Some(at) = society.at.filter(|at| !rules::is_over(*at, self.now)) {
+			for presence in &society.present {
+				if self.named.contains(&presence.faction) {
+					let last = self.expands.entry(presence.faction).or_insert((at, false));
+					*last = (*last).max((at, presence.expands()));
+				}
+			}
+		}
 		let chances = rules::of_factions(&society, &self.sides, self.now);
 		self.add(chances, system);
 	}

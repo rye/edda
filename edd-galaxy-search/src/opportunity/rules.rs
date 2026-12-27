@@ -15,9 +15,14 @@ const LEVELS: [f64; 3] = [350_000.0, 650_000.0, 1_000_000.0];
 pub(super) const ACQUIRED: f64 = 120_000.0;
 /// From this progress of two powers on, they are in conflict over a system.
 const CONFLICT: f64 = 0.3;
-/// A change of level counts as close within this share of the level. This is a judgment
-/// and no rule of the game.
-const CLOSE: f64 = 0.1;
+/// A change of level counts as close within so many control points, which is 40,000 merits.
+/// Few systems move by more in a week. This is a judgment and no rule of the game.
+const CLOSE: f64 = 10_000.0;
+/// The share of a level that decay leaves alone.
+const KEPT: f64 = 0.25;
+/// What a system loses each week of the points above that, in the order of the levels, as
+/// measured in reports.
+const DECAY: [f64; 3] = [2.0 / 24.0, 4.1 / 24.0, 5.0 / 24.0];
 /// The states of a system that takes part in Powerplay and that no power controls:
 /// unoccupied and contested.
 const OPEN: [i16; 2] = [0, 4];
@@ -44,7 +49,7 @@ pub(super) fn is_daily_outdated(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
 
 /// A conflict takes at most a day to start and seven to end, and a retreat takes one
 /// and six. What was reported before that is over.
-fn is_over(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+pub(super) fn is_over(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
 	now - at > TimeDelta::days(8)
 }
 
@@ -174,6 +179,11 @@ pub(super) struct Presence {
 }
 
 impl Presence {
+	/// Whether its report says that it expands, now or next.
+	pub(super) fn expands(&self) -> bool {
+		self.active.contains(&EXPANDING) || self.pending.contains(&EXPANDING)
+	}
+
 	fn fights(&self) -> bool {
 		let mut states = self.active.iter().chain(&self.pending);
 		states.any(|state| FIGHTING.contains(state))
@@ -369,8 +379,8 @@ pub(super) fn of_powers(
 
 fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Option<Chance> {
 	let state = powers.state?;
-	let level = LEVELS.get(usize::try_from(state).ok()?.checked_sub(1)?)?;
-	let progress = signed(powers.progress?, *level);
+	let level = size(state)?;
+	let progress = signed(powers.progress?, level);
 	let left = progress * level;
 	let chance = |kind, next, points: f64, urgency, certainty| Chance {
 		kind,
@@ -404,24 +414,24 @@ fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Op
 			REINFORCE
 		},
 	};
-	let close = CLOSE * level;
-	let gain = coming(powers, at);
-	// How much of a close change, up or down, is still to come at the pace of this week.
-	let falls = (-gain / close).clamp(0.0, 1.0);
-	let rises = (gain / close).clamp(0.0, 1.0);
+	let gain = coming(gained(powers, state, left), at);
 	if sides.oppose.powers.contains(&power) {
 		// One that has fallen far below is lost to it without anybody's help.
-		if left.abs() > close {
+		if left < -CLOSE {
 			return None;
 		}
 		let (urgency, certainty) = if left >= 0.0 {
-			let urgency = 75.0 - 25.0 * left / close - 30.0 * rises + 5.0 * falls;
-			(urgency, Certainty::Possible)
+			// What others still do until the week ends makes it closer, or less close.
+			let reach = CLOSE - gain;
+			if left > reach {
+				return None;
+			}
+			(75.0 - 25.0 * left / reach.max(1.0), Certainty::Possible)
 		} else if left + gain > 0.0 {
 			// It would be back above in time.
 			(70.0, Certainty::Likely)
 		} else {
-			(50.0 + 20.0 * left / close, Certainty::Likely)
+			(50.0 + 20.0 * left / CLOSE, Certainty::Likely)
 		};
 		return Some(chance(
 			Kind::UndermineSystem,
@@ -435,7 +445,7 @@ fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Op
 		return None;
 	}
 	if left < 0.0 {
-		let urgency = 90.0 - 50.0 * (-left / (3.0 * close)).min(1.0);
+		let urgency = 90.0 - 50.0 * (-left / (3.0 * CLOSE)).min(1.0);
 		return Some(chance(
 			Kind::HoldSystem,
 			state - 1,
@@ -444,40 +454,61 @@ fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Op
 			Certainty::Likely,
 		));
 	}
-	if gain < 0.0 && left + gain < 0.0 {
-		let urgency = 60.0 + 20.0 * (1.0 - (left / close).min(1.0));
+	// The pace is a guess, so one that would only drop at up to twice of it counts too.
+	if gain < 0.0 && left + 2.0 * gain < 0.0 {
 		return Some(chance(
 			Kind::HoldSystem,
 			state - 1,
 			left,
-			urgency,
+			80.0 - 20.0 * left / -gain,
 			Certainty::Possible,
 		));
 	}
 	// A Stronghold is the highest level, and what has reached the next one is done.
 	let missing = level - left;
-	(state < 3 && missing > 0.0 && missing <= close).then(|| {
-		let urgency = 70.0 - 30.0 * missing / close - 30.0 * falls;
+	let reach = CLOSE + gain;
+	(state < 3 && missing > 0.0 && missing <= reach).then(|| {
 		chance(
 			Kind::RaiseSystem,
 			state + 1,
 			missing,
-			urgency,
+			70.0 - 30.0 * missing / reach,
 			Certainty::Possible,
 		)
 	})
 }
 
-/// The control points that a system would still gain until the week ends, or lose if
-/// below zero, if everybody goes on as they did until the report. Its progress has the
-/// points of this week until then already.
-fn coming(powers: &Powers, at: DateTime<Utc>) -> f64 {
+/// The control points between the bottom and the top of a level.
+fn size(state: i16) -> Option<f64> {
+	(LEVELS.get(usize::try_from(state).ok()?.checked_sub(1)?)).copied()
+}
+
+/// The control points that a system loses by itself when a week starts, of those that it
+/// had until then.
+fn decay(state: i16, before: f64) -> f64 {
+	let share = usize::try_from(state - 1).ok().and_then(|at| DECAY.get(at));
+	share
+		.zip(size(state))
+		.map_or(0.0, |(share, size)| share * (before - KEPT * size).max(0.0))
+}
+
+/// The control points that players won for a system in this week, or lost it if below zero.
+fn gained(powers: &Powers, state: i16, left: f64) -> f64 {
 	let Some((over, under)) = powers.reinforcement.zip(powers.undermining) else {
 		return 0.0;
 	};
+	let (over, under) = (f64::from(over), f64::from(under));
+	// The game counts the decay as undermining, all at the start of the week.
+	over - (under - decay(state, left - over + under)).max(0.0)
+}
+
+/// The control points that a system would still gain until the week ends, or lose if
+/// below zero, if everybody goes on as they did until the report. It has what it gained in
+/// this week until then already.
+fn coming(gained: f64, at: DateTime<Utc>) -> f64 {
 	let gone = (at - cycle_start(at)).as_seconds_f64() / 86_400.0;
 	// The first hours of a week say little about the rest of it.
-	(f64::from(over) - f64::from(under)) * (7.0 - gone) / gone.max(1.0)
+	gained * (7.0 - gone) / gone.max(1.0)
 }
 
 fn of_acquisition(

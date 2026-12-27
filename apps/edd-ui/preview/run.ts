@@ -160,8 +160,7 @@ const coveredChoice = `() => {
 	return hit === last ? [] : ["covers the last choice of its menu: " + (last.textContent || last.type)];
 }`;
 
-// Pan away from the selected system first. Zooming a centered selection
-// would never move its marker across the old button placement thresholds.
+// Pan off center so zooming moves the selected marker while the buttons stay put.
 const stationaryButtons = `async () => {
 	const canvas = document.querySelector(".explorer-map");
 	const group = () => document.querySelector('[aria-label="Move the map"]');

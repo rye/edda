@@ -201,3 +201,34 @@ test("slow transitions use travel distance at both frame rates", () => {
 		expect(move(2030, 0, 38, 0, 120).pitch).toBeGreaterThan(zoomed.pitch + 5);
 	}
 });
+
+test("a slow twist turns during or after a pan without lifting", () => {
+	for (const hz of [60, 120]) for (const speed of [45, 60, 90, 180, 360]) {
+		for (const distance of [0, 100, 250]) for (const direction of [0, Math.PI / 4, Math.PI, -Math.PI / 2]) {
+			for (const together of [false, true]) {
+				const move = pair();
+				const lead = together ? 0 : hz / 2;
+				const frames = Math.ceil(45 * hz / speed);
+				let pose = camera;
+				for (let i = 1; i <= lead + frames; i++) {
+					const turn = Math.max(0, i - lead) / frames;
+					const pan = distance * (lead ? Math.min(1, i / lead) : turn);
+					pose = move(i * 1000 / hz, pan * Math.cos(direction), pan * Math.sin(direction), turn * Math.PI / 4);
+				}
+				expect((pose.yaw - camera.yaw + 540) % 360 - 180).toBeLessThan(-10);
+			}
+		}
+	}
+});
+
+test("a rising pinch with a late finger zooms without turning", () => {
+	const move = pair();
+	let pose = camera;
+	for (let i = 1; i <= 14; i++) {
+		const left = Math.min(140, i * 14), right = Math.max(0, Math.min(140, (i - 3) * 14));
+		const spread = (left + right) / 2, rise = (left - right) * 0.375;
+		pose = move(i * 16, (right - left) / 2, -spread * 0.75, Math.atan2(rise, 70 + spread), Math.hypot(70 + spread, rise));
+	}
+	expect(pose.yaw).toBeCloseTo(camera.yaw);
+	expect(pose.distance).toBeLessThan(500);
+});

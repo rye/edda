@@ -51,14 +51,14 @@ function CameraButton({ label, icon, step, disabled }: {
 			window.removeEventListener("blur", stop);
 		};
 	}, []);
-	return <Button disabled={disabled} aria-label={label} title={label} onPointerDown={event => {
-		if (event.button !== 0 || !event.isPrimary) return;
+	return <Button aria-disabled={disabled} aria-label={label} title={label} onPointerDown={event => {
+		if (disabled || event.button !== 0 || !event.isPrimary) return;
 		stop();
 		suppress.current = null;
 		const button = event.currentTarget;
 		button.setPointerCapture?.(event.pointerId);
 		const repeat = () => {
-			if (!button.isConnected || button.disabled) return;
+			if (!button.isConnected || button.getAttribute("aria-disabled") === "true") return;
 			suppress.current = event.pointerId;
 			step();
 			timer.current = window.setTimeout(repeat, 160);
@@ -76,7 +76,7 @@ function CameraButton({ label, icon, step, disabled }: {
 			// A keyboard or assistive click may have detail 1 without a pointer.
 			const id = suppress.current;
 			suppress.current = null;
-			if (id === null || (event.nativeEvent as PointerEvent).pointerId !== id) step();
+			if (!disabled && (id === null || (event.nativeEvent as PointerEvent).pointerId !== id)) step();
 		}}>
 		{icon === "left" || icon === "right"
 			? <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"

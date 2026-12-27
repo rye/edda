@@ -1,5 +1,8 @@
 // Touch and pen input in canvas CSS pixels. Sample the pair together each
 // frame: browsers report each finger separately, even on a parallel swipe.
+// One contact pans. A parallel vertical swipe with level fingers tilts in
+// 3D. Otherwise the midpoint pans, span controls zoom and a sustained
+// change in the finger line turns the map, independent of earlier travel.
 import { clampDistance, orbit, panBy, projection, unproject, type Camera, type ScreenPoint, type Viewport } from "./camera";
 
 const gap = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -48,10 +51,22 @@ function bearing(camera: Camera, viewport: Viewport, points: ScreenPoint[]) {
 	return Math.atan2(b.z - a.z, b.x - a.x);
 }
 
-// Negative when the two fingers travel in opposing directions.
-function alignment(from: ScreenPoint[], to: ScreenPoint[]) {
-	return (to[0].x - from[0].x) * (to[1].x - from[1].x)
-		+ (to[0].y - from[0].y) * (to[1].y - from[1].y);
+type Pair = ReturnType<typeof pair>;
+
+// The line between the fingers can rotate briefly when one finger leads.
+// Accept a clear twist immediately, including a twist about a still thumb.
+// For a slower turn, compare a short stretch of travel with the total angle.
+// A delayed finger catching up undoes the initial angle instead of adding to it.
+function startsTurn(first: Pair, prev: Pair, now: Pair, ref: Pair, trailing: number, thumb: boolean, waiting: boolean) {
+	const threshold = Math.max(slop, now.span * 0.07);
+	const arc = (from: Pair) => Math.sin(now.angle - from.angle) * now.span;
+	const clear = (from: Pair) => Math.abs(arc(from)) > Math.max(threshold, gap(now.mid, from.mid) * 3, Math.abs(now.span - from.span));
+	if (!waiting && (clear(prev) || clear(first))) return true;
+	if (Math.abs(arc(first)) <= threshold) return false;
+	if (thumb && (!waiting || Math.abs(now.span - first.span) < 1.5
+		&& Math.abs(now.mid.x - first.mid.x) > 1.5 && Math.abs(now.mid.y - first.mid.y) > 2)) return true;
+	if (waiting || trailing <= slop || arc(ref) * arc(first) <= 0) return false;
+	return Math.abs(arc(ref)) > Math.max(slop, gap(now.mid, ref.mid) * 0.3, Math.abs(now.span - ref.span) * 0.85);
 }
 
 type Sample = { point: ScreenPoint; time: number };
@@ -62,6 +77,7 @@ export class MapTouch {
 	private previous: ScreenPoint[] = [];
 	private mode?: "tilt" | "transform";
 	private turning = false;
+	private turnStart?: ScreenPoint[];
 	private scaling = false;
 	private tap?: ScreenPoint;
 	private samples: Sample[] = [];
@@ -80,6 +96,7 @@ export class MapTouch {
 		this.began = undefined;
 		this.transition = this.start;
 		this.transitionTime = time;
+		this.turnStart = undefined;
 		this.turning = this.scaling = false;
 		this.samples = this.start.length === 1 ? [{ point: this.start[0], time }] : [];
 	}
@@ -121,6 +138,12 @@ export class MapTouch {
 		// A rest before the first significant movement consumes none of the grace period.
 		const waiting = this.time - (this.began ?? this.time) < 65 && Math.min(...travel) < 3;
 		const thumb = Math.min(...travel) < 3 && Math.abs(now.span - first.span) < slop;
+		const ref = this.turnStart ?? this.start;
+		const steps = points.map((p, i) => gap(ref[i], p));
+		if (waiting || Math.min(...travel) < slop || Math.max(...steps) >= 32) this.turnStart = points;
+		if (!flat && !this.turning && now.span > 12 && prev.span > 12) {
+			this.turning = startsTurn(first, prev, now, pair(ref), Math.min(...steps), thumb, waiting);
+		}
 		if (!this.mode) {
 			const [a, b] = this.start;
 			const dy = now.mid.y - first.mid.y;
@@ -132,6 +155,7 @@ export class MapTouch {
 			// Wait for the other contact unless the path already bends away.
 			if (!flat && level && waiting && sideways < Math.max(3, Math.abs(dy) * (thumb ? 0.22 : 0.45))) {
 				this.previous = points;
+				this.turning = false;
 				return;
 			}
 			const spread = Math.abs(now.span - first.span);
@@ -153,15 +177,16 @@ export class MapTouch {
 			const across = Math.abs((points[1].x - b.x) - (points[0].x - a.x));
 			const distance = gap(a, points[0]) + gap(b, points[1]);
 			if (distance >= 24 && this.time - this.transitionTime >= 24) {
-				const tilt = Math.abs(a.y - b.y) < segment.span * 0.5 && Math.abs(dy) > 6
+				const tilt = (!this.turning || Math.abs(Math.sin(now.angle - segment.angle)) < 0.025) && Math.abs(a.y - b.y) < segment.span * 0.5 && Math.abs(dy) > 6
 					&& Math.abs(now.mid.x - segment.mid.x) < Math.abs(dy) * 0.5
 					&& Math.abs(skew) < Math.abs(dy) && across < Math.abs(dy) * 0.45;
-				const transform = across > Math.max(6, Math.abs(dy) * 0.65) || Math.abs(skew) > Math.max(8, Math.abs(dy) * 2.2);
+				const transform = this.turning || across > Math.max(6, Math.abs(dy) * 0.65) || Math.abs(skew) > Math.max(8, Math.abs(dy) * 2.2);
 				if (this.mode === "tilt" ? transform : tilt) {
-					this.mode = tilt ? "tilt" : "transform";
+					this.mode = this.mode === "tilt" ? "transform" : "tilt";
+					if (this.mode === "tilt") this.turning = false;
 					this.start = before;
 					first = prev;
-					this.turning = this.scaling = false;
+					this.scaling = false;
 				}
 				this.transition = points;
 				this.transitionTime = this.time;
@@ -173,25 +198,10 @@ export class MapTouch {
 
 		// Independent dead zones keep a slightly uneven pinch from turning
 		// the map. Ignore direction when fingertips are nearly coincident.
-		const delta = now.angle - first.angle;
 		const separated = prev.span > 12 && now.span > 12;
-		// Translation alone changes ground bearing under perspective. Compare
-		// both lines at the new midpoint and count only this frame's turn.
+		// Compare both ground bearings at the new midpoint so translation
+		// alone cannot change heading under perspective.
 		const shifted = before.map(p => ({ x: p.x + now.mid.x - prev.mid.x, y: p.y + now.mid.y - prev.mid.y }));
-		const angle = Math.max(Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))), Math.abs(Math.sin(now.angle - prev.angle)));
-		// Parallel travel can look like a turn when one contact lags.
-		// Compare relative motion with translation over the same frame.
-		const rotation = Math.abs(Math.sin(now.angle - prev.angle)) * now.span;
-		const pan = gap(now.mid, prev.mid);
-		const pivot = thumb && (!waiting || Math.abs(now.mid.x - first.mid.x) > 1.5 && Math.abs(now.mid.y - first.mid.y) > 2);
-		const opposed = alignment(this.start, points) < 0 || alignment(before, points) <= 0 && rotation > Math.max(slop, 3 * pan);
-		// Small angular errors accumulate on an uneven pinch. A clear new
-		// turn can still take over even after a large change of scale.
-		const twisting = rotation > slop && rotation > 2 * Math.abs(now.span - prev.span)
-			|| angle * now.span > Math.abs(now.span - first.span) * 0.4;
-		if (twisting && separated && angle > 0.07 && angle * now.span > slop && (pivot || !waiting && opposed)) {
-			this.turning = true;
-		}
 		if (Math.abs(now.span - first.span) >= slop) this.scaling = true;
 		const turn = !flat && this.turning && separated
 			? (bearing(camera, viewport, points) - bearing(camera, viewport, shifted)) * 180 / Math.PI : 0;

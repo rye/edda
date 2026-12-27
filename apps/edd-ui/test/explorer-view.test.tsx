@@ -1221,14 +1221,17 @@ for (const sign of [-1, 1]) test(`map buttons describe their destination and dis
 		await waitFor(() => all(".explorer-notice").length);
 		for (const label of ["Options", "Map buttons"]) await click(all(".explorer-toolbar button").find(b => b.textContent === label)!);
 		const [zoom, , left, , overhead, horizon] = all('.explorer-stage [aria-label="Move the map"] button') as HTMLButtonElement[];
-		expect(zoom.disabled).toBe(true);
-		expect(horizon.disabled).toBe(true);
+		expect(isOff(zoom)).toBe(true);
+		expect(isOff(horizon)).toBe(true);
 		await click(overhead);
 		await waitFor(() => search().pitch === 15 * sign);
 		await click(horizon);
 		await waitFor(() => search().pitch === 5 * sign);
+		overhead.focus();
 		for (let i = 0; i < 9; i++) await click(overhead);
-		expect(overhead.disabled).toBe(true);
+		expect(overhead.disabled).toBe(false);
+		expect(overhead.ownerDocument.activeElement).toBe(overhead);
+		expect(isOff(overhead)).toBe(true);
 		// Capture delivers moves and the click even outside the button.
 		for (const type of ["pointerdown", "pointermove", "pointerup", "click"]) {
 			await act(async () => {

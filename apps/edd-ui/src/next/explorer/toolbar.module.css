@@ -49,13 +49,17 @@
 	background: var(--sunken); box-shadow: 0 .3rem 1rem var(--shadow);
 }
 .camera button { width: 44px; height: 44px; padding: 0; border: 0; color: var(--accent); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
-.camera button[disabled] { color: var(--muted); opacity: .55; cursor: default; }
+.camera button[aria-disabled=true] { color: var(--muted); opacity: .55; cursor: default; }
 .camera button:focus-visible { outline-offset: -3px; }
 @media (width >= 52rem) {
 	[class~=explorer-panels]:not(:empty) ~ .camera { right: 24.5rem; }
 }
-@media (width < 52rem) {
+@media (width < 52rem) and (height > 30rem) {
 	/* Leave the center ring visible above the inspector. */
 	[class~=explorer-panels]:not(:empty):has(~ .camera) { max-height: calc(50% - 4rem); }
 	[class~=explorer-panels]:not(:empty) ~ .camera { bottom: calc(50% + 2rem); }
+}
+@media (height <= 30rem) {
+	.camera { grid-template-columns: none; grid-auto-flow: column; }
+	[class~=explorer-panels]:not(:empty) ~ .camera { display: none; }
 }

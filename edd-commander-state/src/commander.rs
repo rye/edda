@@ -12,6 +12,7 @@ use crate::ranks::Ranks;
 use crate::route_journal::RouteJournal;
 use crate::technology_brokers::TechnologyBrokers;
 use crate::unsold_data::UnsoldData;
+use crate::vouchers::Vouchers;
 use crate::{Disposition, Progress, Situation, StoredRecord};
 use serde_json::Value;
 
@@ -28,6 +29,7 @@ pub struct Commander {
 	unsold_data: UnsoldData,
 	ships: OwnedShips,
 	missions: Missions,
+	vouchers: Vouchers,
 	ranks: Ranks,
 	faction_reputation: FactionReputation,
 	engineers: Engineers,
@@ -55,6 +57,7 @@ impl Commander {
 			self.unsold_data.apply(event, sequence);
 			self.ships.apply(event, sequence);
 			self.missions.apply(event, sequence);
+			self.vouchers.apply(event, sequence);
 			self.ranks.apply(event, sequence);
 			self.faction_reputation.apply(event, sequence);
 			self.engineers.apply(event, sequence);
@@ -68,6 +71,7 @@ impl Commander {
 			self.unsold_data.unreadable_line();
 			self.ships.unreadable_line(sequence);
 			self.missions.unreadable_line(sequence);
+			self.vouchers.unreadable_line();
 			self.ranks.unreadable_line(sequence);
 			self.faction_reputation.unreadable_line();
 			self.engineers.unreadable_line(sequence);
@@ -119,6 +123,12 @@ impl Commander {
 	#[must_use]
 	pub fn missions(&self) -> &Missions {
 		&self.missions
+	}
+
+	/// Bounty vouchers and combat bonds they hold or lost.
+	#[must_use]
+	pub fn vouchers(&self) -> &Vouchers {
+		&self.vouchers
 	}
 
 	/// Their ranks and their reputation with each superpower.
@@ -188,6 +198,7 @@ mod tests {
 			unsold_data: _,
 			ships: _,
 			missions: _,
+			vouchers: _,
 			ranks: _,
 			faction_reputation: _,
 			engineers: _,

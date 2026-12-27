@@ -5,6 +5,7 @@ use super::{FileRoute, Route, baselines, coverage, current, timeline};
 use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
 use edd_commander::route_journal::RouteJournal;
+use edd_journal_protocol::expeditions::BeforePlot;
 use edd_journal_protocol::route_history::{
 	CheckedSystem, KnownSystem, RouteBaseline, RouteBaselines, RouteCheck, RouteSnapshotHistory,
 };
@@ -136,6 +137,52 @@ fn classify(plotted_at: i64, check: &RouteCheck, system: &CheckedSystem) -> Verd
 
 fn time(at: i64) -> Option<String> {
 	Some(DateTime::<Utc>::from_timestamp(at, 0)?.to_rfc3339_opts(SecondsFormat::Secs, true))
+}
+
+/// A captured route, with what the catalog had about its systems before it.
+pub(crate) struct Plot {
+	pub(crate) plotted_at: i64,
+	/// In the order of the route, which starts where the commander was. None if the
+	/// catalog was not read for the system.
+	pub(crate) systems: Vec<(u64, Option<BeforePlot>)>,
+}
+
+/// Every retained route, the oldest first.
+pub(crate) fn plots(history: &RouteSnapshotHistory, stored: &RouteBaselines) -> Vec<Plot> {
+	let text = |value: Value| value.as_str().unwrap_or_default().to_owned();
+	let plot = |route: &FileRoute<'_>| {
+		let baseline = baselines::find(stored, &route.id());
+		let before = |address: u64| {
+			let baseline = baseline?;
+			let system = baseline.systems.get(&address)?;
+			let check = baseline.checks.get(system.check)?;
+			let (class, doubt) = classify(baseline.plotted_at, check, system);
+			Some(BeforePlot {
+				plotted_at: baseline.plotted_at,
+				class: text(json!(class)),
+				uncertain_because: doubt.map(|doubt| text(json!(doubt))),
+			})
+		};
+		let addresses = route
+			.waypoints
+			.iter()
+			.filter_map(|waypoint| waypoint.system_address.parse().ok());
+		Plot {
+			plotted_at: baselines::plotted_at(route),
+			systems: addresses
+				.map(|address| (address, before(address)))
+				.collect(),
+		}
+	};
+	let mut plots: Vec<_> = history
+		.observations
+		.iter()
+		.filter_map(FileRoute::parse)
+		.filter(|route| !route.waypoints.is_empty())
+		.map(|route| plot(&route))
+		.collect();
+	plots.sort_by_key(|plot| plot.plotted_at);
+	plots
 }
 
 /// A route with what is known about its systems.

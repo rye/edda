@@ -199,3 +199,24 @@
 @media (prefers-reduced-motion: reduce) {
 	.explorer-height:not([data-active]) path { transition: none; }
 }
+
+/* Without the toolbar, its button is in the top right corner. */
+@media (width >= 52rem) { .explorer[data-clear] .explorer-panels { top: calc(4.25rem + env(safe-area-inset-top, 0px)); } }
+.explorer[data-clear] .explorer-height { top: max(112px, min(30%, calc(100% - 252px))); }
+@media (width < 52rem) {
+	.explorer[data-clear] .explorer-corner { max-width: calc(100% - 4.75rem); }
+	.explorer[data-clear] .explorer-panels:not(:empty) ~ .explorer-height { top: max(112px, 22%); }
+}
+.explorer-toolbar-notice { display: flex; align-items: center; gap: .25rem; padding-block: .15rem; padding-inline-end: .15rem; }
+.explorer-toolbar-notice button { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-color: transparent; background: none; color: var(--accent); pointer-events: auto; }
+@media (hover: none) { .explorer-key { display: none; } }
+/* The search over the map. Its results open below the field, outside the box. */
+.explorer-search {
+	width: min(34rem, 100vw - 2rem); max-width: none; margin: max(1rem, 12dvh) auto auto; padding: 0; overflow: visible; border: 0; background: none; color: inherit;
+}
+.explorer-search::backdrop { background: rgb(5 4 3 / 45%); }
+.explorer-search .find > .system-search-field input { min-height: 3.25rem; padding-inline: 1rem; border-color: var(--accent); font-size: 1.125rem; box-shadow: 0 .75rem 2rem var(--shadow); }
+.explorer-search .find > .system-search-field kbd { display: none; }
+.explorer-search .find-filters { width: 3.25rem; background: var(--sunken); }
+.explorer-search .find > .system-search-popover { inset-inline: 0; width: auto; }
+.explorer-search .find-panel { max-height: calc(88dvh - 5rem); }

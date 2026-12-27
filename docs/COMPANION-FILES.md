@@ -224,7 +224,7 @@ their systems that are there now are `uncertain`.
 
 Baselines are in `companion/.route-baselines`, for the routes in the retained history and up
 to 8 MiB. The oldest go first. Nothing of a private route is written to the
-public catalog.
+public catalog. An [expedition](EXPEDITION-PROGRESS.md) keeps its own copy in `companion/.expeditions`.
 
 #### What a plot proves
 

@@ -88,7 +88,7 @@ fn systems() -> Vec<Value> {
 
 struct Galaxy {
 	database: IsolatedDatabase,
-	_server: IsolatedPostgres,
+	server: IsolatedPostgres,
 	db: PgConnection,
 }
 
@@ -117,7 +117,7 @@ impl Galaxy {
 		}
 		Ok(Self {
 			database,
-			_server: server,
+			server,
 			db,
 		})
 	}
@@ -310,5 +310,16 @@ async fn every_commit_gives_the_data_another_version() -> Result<()> {
 		.execute(&mut other)
 		.await?;
 	assert_ne!(data_version(db).await?, second);
+	// Even an unrelated write in a different database invalidates a checkpoint.
+	let unrelated = galaxy.server.create_database().await?;
+	let mut writer = unrelated.connect().await?;
+	sqlx::query("CREATE TABLE public.unrelated (id integer)")
+		.execute(&mut writer)
+		.await?;
+	let before = data_version(db).await?;
+	sqlx::query("INSERT INTO public.unrelated VALUES (1)")
+		.execute(&mut writer)
+		.await?;
+	assert_ne!(data_version(db).await?, before);
 	Ok(())
 }

@@ -194,6 +194,43 @@ pub async fn read_catalog(
 	}))
 }
 
+/// A star, planet or moon that the catalog has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct CatalogBody {
+	pub body_id: i64,
+	/// Without a class or a complete scan.
+	pub lacks_detail: bool,
+	/// The game's time of the newest scan that somebody reported.
+	pub scanned_at: Option<DateTime<Utc>>,
+}
+
+/// Reads the bodies that [`CatalogEntry::cataloged`] counts, by system. A system
+/// without any is missing. The answer is `None` if it would be larger than
+/// `most_bytes`.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn read_catalog_bodies(
+	db: &mut PgConnection,
+	addresses: &[i64],
+	most_bytes: usize,
+) -> Result<Option<HashMap<i64, Vec<CatalogBody>>>> {
+	let statement = "SELECT b.system_address, jsonb_build_object('body_id', b.body_id,
+			'lacks_detail', b.class IS NULL OR b.scanned_at IS NULL, 'scanned_at', b.scanned_at)
+		FROM galaxy.body AS b WHERE b.system_address = ANY($1) AND b.kind IN (2, 3)
+		ORDER BY b.system_address, b.body_id";
+	let mut budget = most_bytes;
+	let Some(rows) = read(db, statement, addresses, &mut budget).await? else {
+		return Ok(None);
+	};
+	let mut systems: HashMap<i64, Vec<CatalogBody>> = HashMap::new();
+	for (address, row) in rows {
+		let bodies = systems.entry(address).or_default();
+		bodies.push(serde_json::from_value(row)?);
+	}
+	Ok(Some(systems))
+}
+
 fn catalog(mark: Option<&CatalogMark>) -> String {
 	// A row has the lower 32 bits of its transaction, which is less than 2^32 before
 	// the next one. If a row is older than that, it only looks newer than it is.

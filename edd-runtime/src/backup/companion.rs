@@ -3,6 +3,7 @@ use super::{
 	BackupLimits, Context, Deserialize, Path, Read, Result, Serialize, Value, digest, ensure,
 	files, fs, malformed,
 };
+use edd_journal_protocol::expeditions::{EXPEDITIONS_FILE, Expeditions, MAX_EXPEDITIONS_BYTES};
 use edd_journal_protocol::route_history::{
 	MAX_ROUTE_BASELINES_BYTES, MAX_ROUTE_HISTORY_BYTES, ROUTE_BASELINES_FILE, ROUTE_HISTORY_FILE,
 	RouteBaselines, RouteSnapshotHistory,
@@ -24,6 +25,8 @@ pub(super) struct Snapshot {
 	pub route_history_bytes: Option<u64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub route_baselines_bytes: Option<u64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub expeditions_bytes: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +44,7 @@ impl Snapshot {
 				&& u64::from(self.files)
 					+ u64::from(self.route_history_bytes.is_some())
 					+ u64::from(self.route_baselines_bytes.is_some())
+					+ u64::from(self.expeditions_bytes.is_some())
 					+ self
 						.market_history
 						.as_ref()
@@ -52,6 +56,9 @@ impl Snapshot {
 				)
 				&& self.route_baselines_bytes.is_none_or(
 					|bytes| bytes <= self.bytes && bytes <= MAX_ROUTE_BASELINES_BYTES as u64
+				)
+				&& self.expeditions_bytes.is_none_or(
+					|bytes| bytes <= self.bytes && bytes <= MAX_EXPEDITIONS_BYTES as u64
 				)
 				&& digest(&self.sha256),
 			"invalid bounded companion authority summary"
@@ -246,6 +253,21 @@ fn route_baselines(path: &Path, limits: &BackupLimits, hash: &mut Sha256) -> Res
 	absorb(hash, ROUTE_BASELINES_FILE, &bytes);
 	Ok(Some(bytes.len() as u64))
 }
+fn expeditions(path: &Path, limits: &BackupLimits, hash: &mut Sha256) -> Result<Option<u64>> {
+	let path = path.join(EXPEDITIONS_FILE);
+	if files::absent(&path)? {
+		return Ok(None);
+	}
+	let bytes = read(
+		&path,
+		limits.max_file_bytes.min(MAX_EXPEDITIONS_BYTES as u64),
+	)?;
+	let expeditions: Expeditions = serde_json::from_slice(&bytes)
+		.map_err(|error| malformed("invalid retained expeditions", error))?;
+	ensure!(expeditions.valid(), "invalid retained expeditions");
+	absorb(hash, EXPEDITIONS_FILE, &bytes);
+	Ok(Some(bytes.len() as u64))
+}
 
 pub(super) fn snapshot(
 	root: &Path,
@@ -272,7 +294,14 @@ pub(super) fn snapshot(
 			.file_name()
 			.into_string()
 			.map_err(|_not_utf8| anyhow::anyhow!("invalid companion filename"))?;
-		if name == "market-history" || name == ROUTE_HISTORY_FILE || name == ROUTE_BASELINES_FILE {
+		if [
+			"market-history",
+			ROUTE_HISTORY_FILE,
+			ROUTE_BASELINES_FILE,
+			EXPEDITIONS_FILE,
+		]
+		.contains(&name.as_str())
+		{
 			continue;
 		}
 		ensure!(
@@ -324,9 +353,11 @@ pub(super) fn snapshot(
 	}
 	let route_history_bytes = route_history(&path, &enrollment.collector_id, limits, &mut hash)?;
 	let route_baselines_bytes = route_baselines(&path, limits, &mut hash)?;
+	let expeditions_bytes = expeditions(&path, limits, &mut hash)?;
 	total = total
 		.checked_add(route_history_bytes.unwrap_or_default())
 		.and_then(|total| total.checked_add(route_baselines_bytes.unwrap_or_default()))
+		.and_then(|total| total.checked_add(expeditions_bytes.unwrap_or_default()))
 		.context("companion byte overflow")?;
 	let snapshot = Snapshot {
 		version: 1,
@@ -337,6 +368,7 @@ pub(super) fn snapshot(
 		market_history,
 		route_history_bytes,
 		route_baselines_bytes,
+		expeditions_bytes,
 	};
 	snapshot.validate(limits)?;
 	Ok(Some(snapshot))

@@ -53,6 +53,8 @@ export const fallbackViewport: Viewport = { width: 960, height: 640 };
 export const galaxyRoot = { x0: -45_000, z0: -20_000, edgeLy: 90_000 };
 const maxPixelRatio = 2;
 const urlThrottleMs = 250;
+/** Two presses within this time belong together. */
+const doublePressMs = 400;
 const clickRadius = 4;
 const orbitApproachMs = 1200;
 const orbitDegreesPerSecond = 3;
@@ -509,15 +511,17 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [frame, openCell, cellSource, observedAt]);
 	/** Where the overlay last drew its marks. */
 	const spots = useRef<Mark[]>([]);
+	const pickedAt = useRef(-Infinity);
 	const systemAt = useCallback((pixel: ScreenPoint, reach: number, names = true) => {
 		const star = source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, reach) : undefined;
 		const marks = names ? spots.current : spots.current.map(({ name: _, ...mark }) => mark);
-		return pickMark(marks, pixel, reach, star?.distancePx) ?? star;
+		return pickMark(marks, pixel, reach, star?.distancePx, performance.now() - pickedAt.current < doublePressMs) ?? star;
 	}, [source, frame, viewport]);
 	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse, names = true) => {
 		const system = systemAt(pixel, reach, names);
 		if (system) {
 			selectAddress(system.address, system.position, false);
+			pickedAt.current = performance.now();
 			return system;
 		}
 		const hit = pickCell(frame, cameraRef.current, viewport, pixel);
@@ -659,7 +663,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
 			spots.current = drawOverlay(context, {
-				camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
 				colors: {
 					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
@@ -847,7 +851,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			return;
 		}
 	};
-	const lastTap = useRef<{ address: string; time: number }>(undefined);
+	/** The last tap that selected, in case a second one follows it. */
+	const lastTap = useRef<{ address: string; position: Vec3; time: number; x: number; y: number }>(undefined);
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (touch.has(event.pointerId)) {
 			flushTouch();
@@ -855,8 +860,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			if (tap) {
 				canvasRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
 				const system = activate(tap, pressReach.finger);
-				const again = system && lastTap.current?.address === system.address && event.timeStamp - lastTap.current.time < 350;
-				lastTap.current = system && !again ? { address: system.address, time: event.timeStamp } : undefined;
+				const again = system && lastTap.current?.address === system.address && event.timeStamp - lastTap.current.time < doublePressMs;
+				lastTap.current = system && !again ? { address: system.address, position: system.position, time: event.timeStamp, x: event.clientX, y: event.clientY } : undefined;
 				if (again && directory) openOrrery("orrery", system.position);
 			}
 			if (coast && !orrery.moving) {
@@ -1033,6 +1038,16 @@ function Explorer({ coverage, explorer, credentials }: {
 		onPointerMoveCapture={event => {
 			const contact = returning.current.get(event.pointerId);
 			if (contact) Object.assign(contact, { clientX: event.clientX, clientY: event.clientY });
+		}}
+		onClickCapture={event => {
+			// On a phone, the panel that a tap opened is where the second tap lands.
+			const tap = lastTap.current;
+			if (!tap || event.timeStamp - tap.time > doublePressMs || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 2 * pressReach.finger
+				|| !(event.target as Element).closest(".explorer-panels")) return;
+			lastTap.current = undefined;
+			event.preventDefault();
+			event.stopPropagation();
+			if (directory) openOrrery("orrery", tap.position);
 		}}
 		onPointerUpCapture={event => returning.current.delete(event.pointerId)}
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}

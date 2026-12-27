@@ -15,6 +15,8 @@ export interface OverlayInput {
 	targets?: readonly { position: Vec3; label: string; address?: string }[];
 	selected?: { position: Vec3; label: string; address?: string };
 	box?: Box;
+	/** What the last drawing returned, so that names stay on their side while the map turns. */
+	before?: readonly Mark[];
 	colors: { text: string; halo: string; grid: string; marker: string; box: string };
 }
 
@@ -31,6 +33,8 @@ export interface Mark {
 	x: number;
 	y: number;
 	name?: { left: number; right: number; baseline: number };
+	/** This name belongs to the selection. */
+	selected?: boolean;
 }
 /** How far from a system a press can be and still select it, in CSS pixels. */
 export const pressReach = { mouse: 10, finger: 22 };
@@ -44,8 +48,11 @@ const onMark = 6;
  * A mark stands out from the stars around it, so the nearest of those, at a distance of
  * `star`, only wins if it is less than half as far away, and the mark is not within half
  * the reach. A star that is this close to a mark takes a closer view.
+ *
+ * The long name of a selection must not hide the stars under it: a press on one means the
+ * star, unless it comes `again` right after the one that selected.
  */
-export function pickMark(marks: readonly Mark[], { x, y }: ScreenPoint, reach: number, star = Infinity): Mark | undefined {
+export function pickMark(marks: readonly Mark[], { x, y }: ScreenPoint, reach: number, star = Infinity, again = false): Mark | undefined {
 	const near = (limit: number) => {
 		let best: Mark | undefined;
 		for (const mark of marks) {
@@ -55,7 +62,7 @@ export function pickMark(marks: readonly Mark[], { x, y }: ScreenPoint, reach: n
 		return best;
 	};
 	// Later names are drawn over earlier ones.
-	const named = (pad: number) => marks.findLast(({ name }) => name
+	const named = (pad: number) => marks.findLast(({ name, selected }) => name && (again || !selected || star > onMark)
 		&& x >= name.left - 2 - pad && x <= name.right + 2 + pad && y >= name.baseline - 13 - pad && y <= name.baseline + 5 + pad);
 	return near(onMark) ?? named(0) ?? near(Math.min(reach, Math.max(reach / 2, 2 * star)))
 		?? (star > onMark ? named(Math.max(0, reach - pressReach.mouse)) : undefined);
@@ -76,6 +83,27 @@ export function scaleBar(pxPerLy: number, maxPx = 120) {
 	const base = 10 ** Math.floor(Math.log10(raw));
 	const ly = [5, 2, 1].map(k => k * base).find(value => value <= raw) ?? base;
 	return { ly, px: ly * pxPerLy };
+}
+
+/**
+ * Which of a few names go to the left of their marks: as few as possible cover each other,
+ * and then as few as possible change sides. So a name that has moved stays there until it
+ * is in the way again, and does not flicker between the two. Later names move first.
+ */
+export function sides(names: readonly { x: number; baseline: number; width: number; wasLeft: boolean }[]) {
+	let best: boolean[] = [], least = Infinity;
+	for (let choice = 0; choice < 2 ** names.length; choice++) {
+		const left = names.map((_, i) => !!(choice >> names.length - 1 - i & 1));
+		if (names.some(({ x, width }, i) => left[i] && x - width - 7 < 2)) continue;
+		const starts = names.map(({ x, width }, i) => left[i] ? x - width - 7 : x + 7);
+		let cost = names.filter(({ wasLeft }, i) => wasLeft !== left[i]).length;
+		for (let i = 0; i < names.length; i++) for (let k = 0; k < i; k++) {
+			if (Math.abs(names[i]!.baseline - names[k]!.baseline) < 18 && starts[i]! < starts[k]! + names[k]!.width + 6
+				&& starts[k]! < starts[i]! + names[i]!.width + 6) cost += 100;
+		}
+		if (cost < least) [best, least] = [left, cost];
+	}
+	return best;
 }
 
 /** Draws the overlay, and says where the systems are that it marks. */
@@ -131,25 +159,16 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 		drawn.push(mark);
 		return mark;
 	};
-	type Name = NonNullable<Mark["name"]>;
-	const covers = (a: Name, b: Name) => Math.abs(a.baseline - b.baseline) < 18 && a.left < b.right + 6 && b.left < a.right + 6;
-	const label = (text: string, x: number, y: number, mark?: Mark, others: readonly Name[] = []) => {
+	const label = (text: string, x: number, y: number, mark?: Mark, toLeft = false) => {
 		const width = ctx.measureText(text).width;
 		const top = y < 18 ? y + 16 : y - 6;
-		const box = (from: number): Name => {
-			const left = Math.max(2, Math.min(from, viewport.width - width - 4));
-			return { left, right: left + width, baseline: top };
-		};
-		const right = box(x + 7), other = box(x - width - 7);
-		const name = others.some(b => covers(right, b)) && other.right < x && !others.some(b => covers(other, b)) ? other : right;
-		const { left } = name;
+		const left = Math.max(2, Math.min(toLeft ? x - width - 7 : x + 7, viewport.width - width - 4));
 		ctx.lineWidth = 3;
 		ctx.strokeStyle = colors.halo;
 		ctx.strokeText(text, left, top);
 		ctx.fillStyle = colors.text;
 		ctx.fillText(text, left, top);
-		if (mark) mark.name = name;
-		return name;
+		if (mark) mark.name = { left, right: left + width, baseline: top };
 	};
 	// Lay text out after the markers. Reserve the selection and commander
 	// first, then fit the nearest target numbers and ordinary landmarks.
@@ -158,7 +177,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 	const chosen = input.selected?.position;
 	/** At the selected system, so that the two names would cover each other in 3D as well. */
 	const collocated = ({ position: { x, y, z } }: OverlayLandmark) => chosen && Math.hypot(x - chosen.x, y - chosen.y, z - chosen.z) < 0.1;
-	const names: Name[] = [];
+	const names: { text: string; x: number; y: number; mark?: Mark }[] = [];
 	for (const mark of input.landmarks) {
 		const point = at(mark.position);
 		if (!point || !inside(point)) continue;
@@ -166,10 +185,15 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
 		const spot = marked(mark.address, mark.position, point);
 		if (collocated(mark) && mark.name === input.selected?.label) continue;
-		// Two names that would cover each other go to both sides.
-		if (camera.mode === "3d" && !collocated(mark)) names.push(label(mark.name, point.x, point.y, spot, names));
+		if (camera.mode === "3d" && !collocated(mark)) names.push({ text: mark.name, ...point, mark: spot });
 		else labels.push({ text: mark.name, x: point.x, y: point.y, priority: mark.priority ? 2 : 0, mark: spot });
 	}
+	const toLeft = sides(names.map(({ text, x, y, mark }) => {
+		const width = ctx.measureText(text).width;
+		const old = mark && input.before?.find(({ address, name, selected }) => address === mark.address && name && !selected);
+		return { x, baseline: y < 18 ? y + 16 : y - 6, width, wasLeft: !!old && old.name!.right < old.x };
+	}));
+	names.forEach(({ text, x, y, mark }, i) => label(text, x, y, mark, toLeft[i]));
 	// Later targets are drawn first, so the nearest stay on top where they overlap.
 	for (const target of [...input.targets ?? []].reverse()) {
 		const point = at(target.position);
@@ -210,11 +234,12 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 			ctx.strokeStyle = colors.marker;
 			ctx.stroke();
 			const spot = marked(input.selected.address, position, point);
+			if (spot) spot.selected = true;
 			if (camera.mode === "3d" && !input.landmarks.some(collocated)) label(input.selected.label, point.x + 6, point.y - 4, spot);
 			else labels.push({ text: input.selected.label, x: point.x + 6, y: point.y - 4, priority: 3, mark: spot });
 		}
 	}
-	const occupied: Name[] = [];
+	const occupied: { left: number; right: number; baseline: number }[] = [];
 	const maxWidth = Math.max(1, viewport.width - 8);
 	for (const { text, x, y, priority, mark } of labels.reverse().sort((a, b) => b.priority - a.priority)) {
 		const width = Math.min(maxWidth, ctx.measureText(text).width);

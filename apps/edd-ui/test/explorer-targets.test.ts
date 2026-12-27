@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { bodiesPath } from "../src/next/bodies";
 import { homeCamera } from "../src/next/explorer/camera";
-import { drawOverlay, landmarks, pickMark, pressReach } from "../src/next/explorer/overlay";
+import { drawOverlay, landmarks, pickMark, pressReach, sides } from "../src/next/explorer/overlay";
 import { parseTargets, shortBodyName, targetLimit, targetRequest } from "../src/next/explorer/targets";
 
 const at = (address: unknown, name: string | null, position_ly: unknown) => ({ address, name, position_ly });
@@ -212,7 +212,9 @@ test.each(["2d", "3d"] as const)("a press on a landmark or its name selects it i
 	// The name of the selection means that system as well, so a second press finds it again.
 	const selected = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors, selected: { position: landmarks[0]!.position, address: "10477373803", label: "Sol" } });
 	const { left, right, baseline } = selected.findLast(({ name }) => name)!.name!;
-	expect(pickMark(selected, { x: (left + right) / 2, y: baseline - 4 }, mouse, 1)?.address).toBe("10477373803");
+	// Later, a star under that long name can be selected.
+	const onName = (star: number, again: boolean) => pickMark(selected, { x: (left + right) / 2, y: baseline - 4 }, mouse, star, again)?.address;
+	expect([onName(1, true), onName(1, false), onName(8, false)]).toEqual(["10477373803", undefined, "10477373803"]);
 });
 
 test("a press on a mark means that mark, even under the name of another", () => {
@@ -220,6 +222,18 @@ test("a press on a mark means that mark, even under the name of another", () => 
 	const marks = [at("1", 100, { left: 107, right: 180, baseline: 104 }), at("2", 140)];
 	expect(pickMark(marks, { x: 143, y: 102 }, pressReach.finger)?.address).toBe("2");
 	expect(pickMark(marks, { x: 160, y: 100 }, pressReach.finger)?.address).toBe("1");
+});
+
+test("names take the side where they cover nothing, and stay there", () => {
+	const name = (x: number, wasLeft = false, width = 60) => ({ x, baseline: 100, width, wasLeft });
+	expect(sides([name(200), name(210)])).toEqual([true, false]);
+	expect(sides([name(200, true), name(210)])).toEqual([true, false]);
+	expect(sides([name(200, false), name(210, true)])).toEqual([true, false]);
+	expect(sides([name(200, true), name(400)])).toEqual([true, false]);
+	// No room to the left of the first.
+	expect(sides([name(40), name(120)])).toEqual([false, false]);
+	expect(sides([name(40), name(90)])).toEqual([false, false]);
+	expect(sides([])).toEqual([]);
 });
 
 test("in 3D the names of the commander and of a landmark close by go to both sides", () => {

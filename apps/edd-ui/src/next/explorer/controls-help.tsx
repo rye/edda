@@ -17,6 +17,7 @@ const touch: readonly (readonly [string, string])[] = [
 	["Pinch", "Zoom around the midpoint and, at the closest view, go into a system"],
 	["Twist", "Turn around the midpoint in 3D"],
 	["Tap", "Select a system, also by its name, or open a cell"],
+	["Double-tap", "Go into a system"],
 ];
 const keys: readonly (readonly [string, string])[] = [
 	["Arrows", "Pan"],

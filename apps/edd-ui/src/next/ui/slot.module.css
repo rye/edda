@@ -9,7 +9,7 @@
 .facts dt { color: var(--muted); }
 .facts dd { font-variant-numeric: tabular-nums; }
 .note { color: var(--info); font-size: var(--text-small); }
-.empty { border-color: var(--line); }
-.empty .size { border-color: var(--line); color: var(--muted); }
-.empty .body { justify-items: center; color: var(--muted); font-size: .875rem; }
+.empty { min-height: 2.5rem; border-color: var(--line); }
+.empty .size { align-content: center; padding-top: 0; border-color: var(--line); color: var(--muted); }
+.empty .body { padding-block: .35rem; text-align: center; justify-items: center; color: var(--muted); font-size: .875rem; }
 .slots { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }

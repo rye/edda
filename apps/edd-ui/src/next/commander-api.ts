@@ -358,7 +358,7 @@ export interface CatalogModule {
 	rating: string | null;
 	mount: "fixed" | "gimballed" | "turreted" | null;
 }
-/** Empty slots are not listed. */
+/** Empty slots are not listed. `shipSlots` in `commander/ship-slots.ts` adds them. */
 export interface FittedModule {
 	slot: string;
 	slot_kind: "core" | "optional" | "military" | "hardpoint" | "utility" | "other";

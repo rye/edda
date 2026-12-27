@@ -16,14 +16,74 @@ standing one in orbit in the build order. As long as any port is known there, no
 planned port is free or asks for the materials of a claim, even if the player leaves
 the standing one out. A goal suggests only what is still missing.
 
-Plans are only kept until the page is closed or reloaded. The pages say so. They only
-know `PlanStore` in `src/next/commander/colonies/store.ts`, and `colony/plan.ts` says
-what a stored plan looks like: format version 1, at most 200 buildings and notes about
-250 bodies, names of 80 and notes of 4,000 characters, with system addresses and station
-IDs as decimal strings. A plan that is full in every way still fits in the 128 KiB that a
-stored plan can have. `readPlan` refuses everything else, and `clean` makes typed text
-fit before it gets that far. A text that couldn't be kept stays in its field with "Try
-again".
+## Who sees a plan, and where it is kept
+
+With [accounts](ACCOUNTS.md), the server keeps plans in `edd_account.colony_plan`. Only the account that
+made a plan can read or change it, administrators included (`Resource::ColonyPlans` in
+`edd-accounts/src/permission.rs`). Plans go when the account is deleted.
+
+Without accounts, the server can't tell people apart, so it keeps none. The browser keeps them in its local
+storage under `eddington.colony-plans`, and the page says so. It does the same while the server is older than the page.
+
+Once somebody signs in, plans that were made in that browser without an account are listed under
+**Plans in this browser**. They stay there until the player presses **Move them to your account**. They don't
+move by themselves, because several people can use one browser. Each plan leaves the browser only after
+the account has it. If the account already has another version of one, it arrives as a second plan.
+
+| | At most |
+| --- | --- |
+| Plans of one account, or of a browser | 100 |
+| One plan | 128 KiB. One that is full in every way below still fits |
+| Buildings | 200 |
+| Bodies with something that the player entered | 250 |
+| Building sites of a body, in orbit or on the surface | 50 |
+| Points that the player already has, of each kind | 1,000 |
+| A name | 80 characters, as JavaScript counts them |
+| Notes | 4,000 characters |
+
+A hundred plans are far more colonies than anybody builds at once. Even if all of them had their full size,
+one account would only take up 13 MB, and the page can load all of them together.
+
+`colony/plan.ts` says what a stored plan looks like, with format version 1. System addresses and station IDs are
+decimal strings. `readPlan` in the page and `edd-accounts/src/colony_plans.rs` on the server both refuse
+everything else. The server knows the shape and the limits, and the page also knows the buildings and goals. A plan that a newer page
+made is named, and stays as it is. `clean` makes typed text fit before it gets that far.
+
+## Two tabs or devices
+
+Each change gives a plan a new revision, which the page makes up. The change names the revision that it is based
+on. If something else is there, nothing changes, and the page shows what the two versions have different. The player
+keeps both as two plans, or one of them. If the plan was deleted meanwhile, they put it back or let it go.
+
+If the answer to a change is lost, the page finds its own revision there, and goes on from it.
+
+A change shows at once. What isn't saved stays on the page with the reason, **Try again** and
+**Undo my changes**, and typed text stays in its field. Changes to one plan are sent one after another. Text is sent
+when the player stops typing or leaves the field. The page asks before it is closed while something isn't saved.
+
+## Requests
+
+All need a session of the account, and changes also need the dashboard's own
+[origin](ACCOUNTS.md#what-a-request-needs). As with [bookmarks](BOOKMARKS.md#requests), a change names the `account` from
+the list, and is refused if another tab has signed in as somebody else.
+
+| Request | Does |
+| --- | --- |
+| `GET /v1/dashboard/colony-plans` | Lists all as `{kept, account, most, plans}`, each plan as `{revision, plan}`. `kept` is `browser` without accounts, and there is then no account and no list. |
+| `PUT /v1/dashboard/colony-plans` with `{account, was, revision, plan}` | Keeps a plan in place of the revision `was`, or as a new one if that is null. The same request again changes nothing. |
+| `POST /v1/dashboard/colony-plans/remove` with `{account, id, was}` | Removes a plan. One that is gone already is no error. |
+
+| Refused with | Because |
+| --- | --- |
+| `400 invalid_request` | Something doesn't fit the format or the limits |
+| `409 too_many_colony_plans` | There is no room for another plan |
+| `409 changed_elsewhere` with `now` | Something else than `was` is there: `{revision, plan}`, or null if it was deleted |
+| `409 other_account` | The session belongs to another account |
+| `429` | The server is busy |
+
+The key of the table is the account and the ID of the plan. So a request with the ID of somebody else's plan finds
+nothing, and doesn't tell that there is one. PostgreSQL logs a whole row if a check of the table refuses
+it, so the table has none for the content, and the API checks everything before it writes.
 
 ## Where the parts are
 
@@ -45,6 +105,11 @@ The rules are in `apps/edd-ui/src/next/colony/`. They have no React and ask no s
 | `goals.ts` | The first buildings for steel, outfitting or food |
 | `overview.ts` | All of this for one plan |
 | `sources.ts` | The sources, and what is uncertain, as the pages show them |
+| `plan.ts` | What a stored plan looks like, and its limits |
+| `compare.ts` | What two versions of a plan have different, in words |
+
+The pages are in `apps/edd-ui/src/next/commander/colonies/`. `keep.ts` reads and writes plans, in the account or
+the browser. `store.ts` has what isn't saved yet, for each account separately.
 
 ## What is certain
 

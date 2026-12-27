@@ -31,7 +31,7 @@ ignored `.eddington/plans/`.
 | What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edd-commander-state` |
 | Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edd-galaxy-search`, `edd-files`, `edd-ingest-api` |
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edd-colonisation/SKILL.md); personal state in ignored `.eddington/plans/` | Research plus Eddington observations; no exact production simulator |
-| Colonies section of the dashboard, its rules and their sources | [colony planner](COLONY-PLANNER.md) | Estimates from community numbers; plans are kept only in the page |
+| Colonies section of the dashboard, its rules and their sources | [colony planner](COLONY-PLANNER.md) | Estimates from community numbers; plans belong to one account, or stay in the browser without accounts |
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edd-catalog`, `edd-search`, `edd-sources` |
 | Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [what rolling dumps add](SPANSH-CONTRIBUTIONS.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
@@ -48,6 +48,7 @@ ignored `.eddington/plans/`.
 | Aims, trail and progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |
 | API/MCP behavior and authorization | [Several commanders](COMMANDERS.md), [in one database](COMMANDER-DATABASE.md), [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |
 | Bookmarks of a player | [bookmarks](BOOKMARKS.md) | `edd-accounts`, `edd-ingest-api`, `apps/edd-ui` |
+| Saved colony plans | [colony planner](COLONY-PLANNER.md#who-sees-a-plan-and-where-it-is-kept) | `edd-accounts`, `edd-ingest-api`, `apps/edd-ui` |
 | Accounts, passkeys and sessions | [accounts](ACCOUNTS.md) | `edd-accounts`, `edd-ingest-api`, `edd-ui` |
 
 ## Two storage contexts

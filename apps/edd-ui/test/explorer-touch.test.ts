@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { maxPitch, minPitch, project, projection, unproject, type Camera, type ScreenPoint } from "../src/next/explorer/camera";
+import { maxPitch, minPitch, panHeight, project, projection, unproject, type Camera, type ScreenPoint } from "../src/next/explorer/camera";
 import { MapTouch } from "../src/next/explorer/touch";
 
 const view = { width: 1194, height: 834 };
@@ -242,4 +242,26 @@ test("covering the map drops pending touches, and a returning pinch resumes with
 	input.move(2, point(481, 400), 40);
 	input.move(3, point(519, 400), 40);
 	expect(input.frame(camera, view)!.distance).toBeCloseTo(camera.distance * 40 / 38);
+});
+
+test("height drags project the center in the drag direction above and below the plane", () => {
+	for (const pitch of [5, 45, -5, -45, 65, -65]) for (const dy of [-50, 50]) {
+		const before = { ...camera, pitch };
+		const after = panHeight(before, view, dy);
+		const screen = project(projection(after, view), before.target)!;
+		expect(screen.x).toBeCloseTo(view.width / 2);
+		expect(screen.y).toBeCloseTo(view.height / 2 + dy);
+		expect(after.target.x).toBe(camera.target.x);
+		expect(after.target.z).toBe(camera.target.z);
+		expect(Math.sign(after.target.y - camera.target.y)).toBe(Math.sign(dy));
+	}
+	for (const pitch of [89.9, -89.9]) {
+		let last = -Infinity;
+		for (let dy = -1000; dy <= 1000; dy += 10) {
+			const next = panHeight({ ...camera, pitch }, view, dy);
+			expect(Number.isFinite(next.target.y)).toBe(true);
+			expect(next.target.y).toBeGreaterThan(last);
+			last = next.target.y;
+		}
+	}
 });

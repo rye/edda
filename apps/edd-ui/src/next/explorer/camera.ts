@@ -229,6 +229,13 @@ export function panHeight(camera: Camera, viewport: Viewport, dy: number): Camer
 	return { ...camera, target: { ...camera.target, y } };
 }
 
+/** Keyboard steps are symmetric, so the opposite key undoes a step. */
+export function stepHeight(camera: Camera, viewport: Viewport, direction: number): Camera {
+	const p = projection(camera, viewport);
+	const y = camera.target.y + direction * panStep / (p.scale * Math.max(0.25, p.up.y));
+	return { ...camera, target: { ...camera.target, y } };
+}
+
 /** Rotates about the target in degrees. Pitch stays on its side of the plane. */
 export function orbit(camera: Camera, dYaw: number, dPitch: number): Camera {
 	const side = camera.pitch < 0 ? -1 : 1;
@@ -260,8 +267,8 @@ export const pitchStep = 10;
 /** Camera after a navigation key, or undefined if the key is not a camera key. */
 export function keyStep(camera: Camera, viewport: Viewport, key: string, home: Camera): Camera | undefined {
 	switch (key) {
-		case "PageUp": return panHeight(camera, viewport, panStep);
-		case "PageDown": return panHeight(camera, viewport, -panStep);
+		case "PageUp": return camera.mode === "3d" ? stepHeight(camera, viewport, 1) : undefined;
+		case "PageDown": return camera.mode === "3d" ? stepHeight(camera, viewport, -1) : undefined;
 		case "ArrowLeft": return panBy(camera, viewport, panStep, 0);
 		case "ArrowRight": return panBy(camera, viewport, -panStep, 0);
 		case "ArrowUp": return panBy(camera, viewport, 0, panStep);

@@ -1116,3 +1116,62 @@ for (const sign of [-1, 1]) test(`map buttons describe their destination and dis
 		await waitFor(() => search().yaw === 15);
 	});
 });
+
+test("the height grip glides, stops, resets and shares the URL height with Page Up and Page Down", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=800&yaw=30&pitch=-45", { explorer: notBuilt, boxes: () => [0, 0, 960, 640] },
+		async ({ get, waitFor, window, search, key, dispatch }) => {
+			await waitFor(() => get(".explorer-height"));
+			const grip = get(".explorer-height")!;
+			const y = () => Number(grip.getAttribute("aria-valuenow"));
+			expect(y()).toBe(10);
+			await key("PageUp");
+			expect(y()).toBeGreaterThan(10);
+			await key("PageDown", grip);
+			expect(y()).toBe(10);
+			await key("End", grip);
+			await waitFor(() => search().t === "100,200000,200");
+			await key("Home", grip);
+			await waitFor(() => search().t === "100,-200000,200");
+			await key("Enter", grip);
+			const send = (type: string, clientY: number, time: number, target = grip) => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 3, button: 0, pointerType: "touch", clientY });
+				Object.defineProperty(event, "timeStamp", { value: time });
+				return dispatch(target, event);
+			};
+			const frames = new Map<number, FrameRequestCallback>();
+			let id = 0;
+			const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+			Object.defineProperty(window, "requestAnimationFrame", { configurable: true, writable: true, value: (callback: FrameRequestCallback) => { frames.set(++id, callback); return id; } });
+			Object.defineProperty(window, "cancelAnimationFrame", { configurable: true, writable: true, value: (n: number) => frames.delete(n) });
+			const now = performance.now();
+			await send("pointerdown", 200, now);
+			await send("pointermove", 180, now + 20);
+			await send("pointermove", 165, now + 40);
+			await send("pointerup", 165, now + 41);
+			const release = y();
+			expect(release).toBeLessThan(0);
+			await act(async () => {
+				const pending = [...frames.values()];
+				frames.clear();
+				for (const frame of pending) frame(now + 100);
+			});
+			expect(y()).toBeLessThan(release);
+			expect(frames.size).toBeGreaterThan(0);
+			const map = get(".explorer-map")!;
+			await send("pointerdown", 180, now + 140, map);
+			const stopped = y();
+			await send("pointerup", 180, now + 160, map);
+			expect(frames.size).toBe(0);
+			window.requestAnimationFrame = request;
+			window.cancelAnimationFrame = cancel;
+			expect(y()).toBe(stopped);
+			for (const time of [300, 500]) {
+				await send("pointerdown", 200, now + time);
+				await send("pointerup", 200, now + time + 40);
+			}
+			await waitFor(() => search().t === "100,0,200");
+			expect(search()).toMatchObject({ yaw: 30, pitch: -45, d: 800 });
+			await key("2");
+			await waitFor(() => !get(".explorer-height"));
+		});
+});

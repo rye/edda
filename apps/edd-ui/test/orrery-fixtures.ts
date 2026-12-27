@@ -38,7 +38,7 @@ const star = (body_id: number, name: string, rest: Partial<OrreryBody> = {}): Or
 	body_id, name, kind: "star", class: "K", subclass: 4, luminosity: "V", radius_km: 540_000, axial_tilt_deg: 0, scanned_at: epoch, ...rest,
 });
 const planet = (body_id: number, parent_id: number, name: string, elements: Orbit, rest: Partial<OrreryBody> = {}): OrreryBody => ({
-	body_id, parent_id, name, kind: "planet", class: "Rocky body", radius_km: 2_400, landable: true, axial_tilt_deg: 8,
+	body_id, parent_id, name, kind: "planet", class: "Rocky body", radius_km: 2_400, landable: !/giant|water|earth/i.test(rest.class ?? ""), axial_tilt_deg: 8,
 	scanned_at: epoch, ...orbit(elements), ...rest,
 });
 const barycenter = (body_id: number, parent_id?: number, elements?: Orbit): OrreryBody => ({

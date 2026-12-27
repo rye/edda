@@ -200,3 +200,46 @@ test("two pixels of wobble near the end of a closing pinch do not rotate the map
 	}
 	expect(pose.distance).toBeGreaterThan(camera.distance * 10);
 });
+
+test("only a pinch offers the current frame to the system, and a consumed frame never moves the map", () => {
+	const offered: number[] = [];
+	const zoom = (amount: number, mid: ScreenPoint) => {
+		offered.push(amount);
+		expect(mid).toEqual(point(510, 410));
+		return true;
+	};
+	const input = start(point(450, 400), point(550, 400));
+	input.move(0, point(449, 400), 10);
+	input.move(1, point(551, 400), 10);
+	input.frame(camera, view, zoom);
+	expect(offered).toHaveLength(0);
+	input.move(0, point(450, 365), 20);
+	input.move(1, point(570, 455), 20);
+	expect(input.frame(camera, view, zoom)).toBeUndefined();
+	expect(offered).toEqual([Math.log(150 / 102)]);
+	input.move(0, point(462, 374), 30);
+	input.move(1, point(558, 446), 30);
+	expect(input.frame(camera, view, zoom)).toBeUndefined();
+	expect(offered[1]).toBeCloseTo(Math.log(120 / 150));
+	for (const [a, b] of [[point(450, 350), point(550, 350)], [point(470, 360), point(530, 440)]]) {
+		const pair = start(point(450, 400), point(550, 400));
+		pair.move(0, a, 10);
+		pair.move(1, b, 10);
+		pair.frame(camera, view, zoom);
+	}
+	expect(offered).toHaveLength(2);
+});
+
+test("covering the map drops pending touches, and a returning pinch resumes without a second dead zone", () => {
+	const input = start(point(450, 400), point(550, 400));
+	input.move(0, point(400, 400), 10);
+	input.clear();
+	input.move(1, point(580, 400), 20);
+	expect(input.frame(camera, view)).toBeUndefined();
+	expect(input.has(0)).toBe(false);
+	input.resumePinch(new Map([[2, point(480, 400)], [3, point(520, 400)]]), 30);
+	expect(input.frame(camera, view)).toBeUndefined();
+	input.move(2, point(481, 400), 40);
+	input.move(3, point(519, 400), 40);
+	expect(input.frame(camera, view)!.distance).toBeCloseTo(camera.distance * 40 / 38);
+});

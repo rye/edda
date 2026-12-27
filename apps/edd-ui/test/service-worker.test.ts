@@ -13,7 +13,7 @@ let network: (request: Request) => Promise<unknown>;
 
 beforeEach(() => {
 	listeners = new Map();
-	stored = new Map([[`${origin}/`, "cached shell"], [`${origin}/next/app.js`, "cached app"]]);
+	stored = new Map([[`${origin}/`, "cached shell"], [`${origin}/next/app.js`, "cached app"], [`${origin}/next/orrery.js`, "cached orrery"]]);
 	deleted = [];
 	added = [];
 	network = () => Promise.reject(new TypeError("offline"));
@@ -61,23 +61,25 @@ test("installs only paths that answer without a redirect and drops earlier shell
 	await lifecycle("install");
 	expect(added).toContain("/");
 	expect(added).toContain("/next/app.js");
+	expect(added).toContain("/next/orrery.js");
 	for (const path of ["/backfill", "/events", "/ingest", "/storage", "/backend"]) expect(added).not.toContain(path);
 	await lifecycle("activate");
 	expect(deleted).toEqual(["edd-react-shell-v2", "edd-react-shell-v3"]);
 });
 
 test("serves the cached shell offline for every page, earlier paths and queries", async () => {
-	for (const path of ["/", "/galaxy?system=1", "/explorer", "/commander", "/backend", "/backend/", "/backend/events", "/backend/ingest/",
+	for (const path of ["/", "/galaxy?system=1", "/explorer", "/commander", "/system/1?tab=bodies", "/station/18446744073709551615", "/backend", "/backend/", "/backend/events", "/backend/ingest/",
 		"/backend/later-section?x=1", "/events", "/backfill", "/ingest?x=1", "/storage"]) {
 		expect([path, await get(path)]).toEqual([path, "cached shell"]);
 	}
 	expect(await get("/next/app.js", "cors")).toBe("cached app");
+	expect(await get("/next/orrery.js", "cors")).toBe("cached orrery");
 	stored.clear();
 	expect(get("/backend/events")).rejects.toThrow("offline");
 });
 
 test("leaves private reads, the legacy dashboard and writes to the network", () => {
-	for (const path of ["/v1/dashboard/events", "/v1/dashboard/eddn?scope=all", "/v1/galaxy/systems", "/health", "/dashboard", "/dashboard/session"]) {
+	for (const path of ["/v1/dashboard/events", "/v1/dashboard/eddn?scope=all", "/v1/galaxy/systems", "/health", "/dashboard", "/dashboard/session", "/system/sol", "/station/"]) {
 		for (const mode of ["cors", "navigate"]) expect(get(path, mode)).toBeUndefined();
 	}
 	expect(get("/backend/events", "cors")).toBeUndefined();

@@ -5,7 +5,7 @@ import { blueprintName, moduleClass, moduleName, mountName } from "../names/modu
 import { shipName } from "../names/ships";
 import { Ago, Badge, Empty, Hero, Icon, Panel, ShipArt, Slot, Slots, Stat, StatStrip, type Fact } from "../ui";
 import styles from "./commander.module.css";
-import { Loaded, Trust } from "./parts";
+import { Loaded, PlaceLink, Trust } from "./parts";
 import { useRead } from "./reads";
 import { count, credits, decimal, percent, place, shipTitle, short } from "./words";
 
@@ -59,7 +59,7 @@ export function Ship({ id, moved }: { id: string; /** Someone just came here fro
 		<Hero size="small" seed={ship?.ship_type ?? "hangar"} art={ship && <span className={styles.hangar}><ShipArt type={ship.ship_type} /></span>}
 			eyebrow={<Link to="/commander" search={{ tab: "ships" } as never} className={styles.back}><Icon name="chevron-right" />All ships</Link>}
 			title={<span ref={title} tabIndex={-1}>{ship ? shipTitle(ship) : unknown ? "No such ship" : "Ship"}</span>}
-			lede={ship && <>{[ship.name && type, ship.ident].filter(Boolean).join(" · ")}{(ship.name || ship.ident) && <br />}{ship.active ? "You are flying it" : ship.place.kind === "in_transit" ? "On its way" : "Stored"}{where && <> {ship.place.kind === "in_transit" ? "to" : ship.active ? "in" : "at"} {where}</>}.{ship.possibly_lost && <><br /><Badge tone="warn" icon="warning">May be lost</Badge> You died, and the game has not said yet what became of it.</>}</>}
+			lede={ship && <>{[ship.name && type, ship.ident].filter(Boolean).join(" · ")}{(ship.name || ship.ident) && <br />}{ship.active ? "You are flying it" : ship.place.kind === "in_transit" ? "On its way" : "Stored"}{where && <> {ship.place.kind === "in_transit" ? "to" : ship.active ? "in" : "at"} <PlaceLink at={ship.place} /></>}.{ship.possibly_lost && <><br /><Badge tone="warn" icon="warning">May be lost</Badge> You died, and the game has not said yet what became of it.</>}</>}
 			strip={ship && <StatStrip>
 				<Stat label="Jump range" value={decimal(loadout?.max_jump_range_ly)} unit="ly" note={changed || "at most, as fitted"} />
 				<Stat label="Cargo space" value={count(loadout?.cargo_capacity)} unit="t" note={changed} />

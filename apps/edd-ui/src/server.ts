@@ -1,13 +1,13 @@
 import { dashboardAccess } from "./access";
 import { movedSections, sectionSlug } from "./backend-paths";
-import { bundle } from "./bundle";
+import { bundle, bundleOrrery } from "./bundle";
 import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
 import { dashboardAsset, json, originRefused, secured } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
-// The Rust server (edd-ui) compiles in the same two files.
+// The Rust server (edd-ui) compiles in the same files.
 const manifest = await Bun.file(`${import.meta.dir}/next/manifest.json`).text();
 const nextPage = await Bun.file(`${import.meta.dir}/next/page.html`).text();
 
@@ -16,6 +16,9 @@ const aliases = new Map([
 	["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backend/backfill"], ["/next/galaxy", "/galaxy"], ["/backend/", "/backend"],
 	...movedSections.map((id): [string, string] => [`/${id}`, `/backend/${id}`]),
 ]);
+
+/** The page of one system or station. */
+const isPlace = (path: string) => /^\/(?:system|station)\/\d{1,20}$/.test(path);
 
 /** The client names unknown sections, so any well-formed one gets the shell. */
 function isSection(path: string) {
@@ -26,6 +29,7 @@ function isSection(path: string) {
 export async function start(config: Config, explorer?: ExplorerReader) {
 	const access = await dashboardAccess(config);
 	const { script, styles } = await bundle();
+	const orrery = await bundleOrrery();
 	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs, explorer);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
@@ -62,13 +66,16 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			if (read && path === "/next/app.js") {
 				return secured(head ? null : script, 200, { "content-type": "text/javascript; charset=utf-8" });
 			}
+			if (read && path === "/next/orrery.js") {
+				return secured(head ? null : orrery, 200, { "content-type": "text/javascript; charset=utf-8" });
+			}
 			if (read && path === "/next/legacy-bridge.js") {
 				return secured(head ? null : Bun.file(`${import.meta.dir}/next/legacy-bridge.js`), 200,
 					{ "content-type": "text/javascript; charset=utf-8" });
 			}
 			const alias = aliases.get(path) ?? (path.endsWith("/") && isSection(path.slice(0, -1)) ? path.slice(0, -1) : undefined);
 			if (read && alias) return secured(null, 302, { location: alias + incoming.search });
-			if (read && (reactRoutes.has(path) || isSection(path))) {
+			if (read && (reactRoutes.has(path) || isSection(path) || isPlace(path))) {
 				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
 			}
 

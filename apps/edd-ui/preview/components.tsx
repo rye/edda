@@ -4,9 +4,10 @@ import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import shell from "../src/next/shell.module.css";
 import {
-	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Choice, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu, MenuItem, Meter,
-	Notice, Panel, Planet, Rank, Ring, Scale, ShipArt, Slot, Slots, Star, Stat, StatStrip, SystemArt, SystemName, Table, Tabs, Tile, careers, materialGrades, materialKinds, planetLooks, starColors, useTab, Verdict,
-	type Career, type Column, type Grade, type IconName, type Kind, type PlanetKind, type StarClass, type Tab,
+	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Chips, Choice, Choices, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu,
+	MenuItem, Meter, Notice, Panel, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Slots, Star, Stat, StatStrip, StationArt, StationIcon, SystemArt, SystemName, Table, Tabs, Tile, Verdict, careers, materialGrades,
+	materialKinds, planetLooks, starColors, useTab,
+	type Career, type Column, type Grade, type IconName, type Kind, type Option, type PlanetKind, type StarClass, type Tab,
 } from "../src/next/ui";
 import { LineChart, toggled, type Series } from "../src/next/ui/chart";
 import { lucide } from "../src/next/ui/icons/lucide";
@@ -47,6 +48,9 @@ const many = Array.from({ length: 10 }, (_, index) => wave(`${index}`, `Line ${i
 const percent = (value: number) => `${value.toFixed(1)}%`;
 const wealth = [wave("balance", "Balance", 4, 5.2e8, 4.1e7)];
 
+const spans: Option<number | "all">[] = [{ id: 30, label: "30 days" }, { id: 90, label: "90 days" }, { id: "all", label: "All", count: 7 }];
+const stationTypes = ["coriolis", "orbis", "ocellus", "dodec", "asteroid_base", "outpost", "planetary_port", "settlement", "mega_ship", "fleet_carrier", "space_construction_depot", "unknown"];
+
 const Sheet = ({ children, label }: { children: ReactNode; label: string }) => <figure style={{ display: "grid", justifyItems: "center", gap: ".4rem", textAlign: "center" }}>
 	{children}<figcaption style={{ font: "500 .75rem/1.3 var(--font)", color: "var(--muted)" }}>{label}</figcaption></figure>;
 const Row = ({ children, min = "6rem", align = "end" }: { children: ReactNode; min?: string; align?: "start" | "end" }) =>
@@ -56,7 +60,7 @@ const pilots = ["Harmless", "Mostly harmless", "Novice", "Competent", "Expert", 
 
 function Components() {
 	const [choices, setChoices] = useState<ReadonlySet<string>>(new Set(["small"]));
-	const [side, setSide] = useState("sell");
+	const [side, setSide] = useState("sell"), [aim, setAim] = useState("value");
 	const part = useTab(parts), section = useTab(sections, "section");
 	return <main className={shell.main}>
 		<Hero eyebrow={<><Badge tone="accent" icon="map-pin">You are here</Badge><span>2,014 ly from Sol</span></>} title="Velloran Reach"
@@ -134,6 +138,8 @@ function Components() {
 					<Field label="Near" problem="No system has this name."><input type="text" defaultValue="Vellora Raech" /></Field>
 					<Field label="Landing pad"><select><option>Large</option><option>Any</option></select></Field>
 				</Grid>
+				<Segments label="Look for" name="aim" options={[["footfall", "No footfall", "flag"], ["value", "High value", "coins"], ["life", "Life", "dna"]]} value={aim} onChange={setAim} />
+				<Choices choices={spans} label="Time to show" name="days" />
 				<Chips label="I want to">{["buy", "sell"].map(value => <Chip key={value} pressed={side === value} onClick={() => setSide(value)}>{value}</Chip>)}</Chips>
 				<div style={{ display: "flex", flexWrap: "wrap", gap: ".6rem" }}><Button look="primary" icon="search">Search</Button><ButtonLink to="/" icon="map-pin">A link</ButtonLink><Button disabled>Not now</Button><Button icon="x" aria-label="Clear" /><CopyButton text="Velloran Reach" />
 					<Menu icon="sliders-horizontal" label="A menu"><MenuItem icon="info" note="What it does." onClick={() => {}}>A choice</MenuItem></Menu></div>
@@ -172,6 +178,9 @@ function Components() {
 				{(Object.keys(starColors) as StarClass[]).map(type => <Sheet key={type} label={`Class ${type}`}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Star type={type} r={18} glow={2.7} /></svg></Sheet>)}
 				{(Object.keys(planetLooks) as PlanetKind[]).map(kind => <Sheet key={kind} label={kind.replaceAll("_", " ")}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Planet kind={kind} r={"ring" in planetLooks[kind] ? 23 : 38} /></svg></Sheet>)}
 			</Row>
+		</Panel>
+		<Panel title="Stations" note="An icon and a drawing for each type. A site is drawn as far as it is built.">
+			<Row min="9rem" align="start">{stationTypes.map(type => <Sheet key={type} label={type.replaceAll("_", " ")}><span style={{ display: "block", width: "9rem", height: "7rem" }}><StationArt type={type} built={type === "space_construction_depot" ? .6 : 1} /></span><StationIcon type={type} size="1.75rem" /></Sheet>)}</Row>
 		</Panel>
 		<Panel title="Ships" note="Types that are built alike share a hull. The last one is for a type that nobody has drawn yet.">
 			<Row min="10rem" align="start">{[...shipSymbols, "a_new_ship"].map(type => <Sheet key={type} label={shipName(type)}><ShipArt type={type} /></Sheet>)}</Row>

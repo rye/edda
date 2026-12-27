@@ -17,7 +17,12 @@
 [aria-sort=descending] > .sort svg { transform: scaleY(-1); }
 .more { display: grid; justify-items: center; padding-top: 1rem; }
 .unknown { color: var(--muted); }
-.order { display: none; }
+.order:not(.always) { display: none; }
+
+.always { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .9rem; }
+.always label { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .9375rem; }
+.own { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: var(--gap); align-items: start; margin: 0; padding: 0; list-style: none; }
+.own > li { min-width: 0; }
 
 /* A phone gets one block for each row, with the labels that its header had. */
 @media (width < 48rem) {
@@ -25,12 +30,14 @@
 	.cards :is(table, tbody, th, td) { display: block; }
 	/* Not only out of sight: nobody may tab to its buttons. */
 	.cards thead { display: none; }
-	.order { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .5rem; }
+	.order.order { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .5rem; }
 	.order label { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .875rem; }
 	.cards tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem 1rem; padding: .9rem 0; border-bottom: 1px solid var(--line); }
 	.cards tbody tr:last-child { border-bottom: 0; }
 	.cards tbody tr:hover { background: none; }
 	.cards .table tbody :is(th, td) { padding: 0; border: 0; text-align: start; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
 	.cards tbody th { grid-column: 1 / -1; font-size: 1.0625rem; }
+	/* Tall enough for a finger. */
+	.cards :is(td, th) a { display: inline-block; padding-block: .3rem; }
 	.cards td::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--text-small); font-weight: 400; }
 }

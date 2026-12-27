@@ -17,25 +17,31 @@ fn main() {
 	);
 	let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets this"));
 	// The server asks for these names. See apps/edd-ui/src/bundle.ts.
-	let files = ["app.js", "app.css"].map(|name| output.join(name));
-	for file in &files {
-		// Cargo keeps the last build's files, which must not pass for this one's.
-		let _ = std::fs::remove_file(file);
-	}
-	let status = Command::new("bun")
-		.current_dir(&app)
-		.env("NODE_ENV", "production")
-		.args(["--no-env-file", "build", "src/next.tsx"])
-		.args(["--target=browser", "--minify", "--env=disable"])
-		.args(["--define", "process.env.NODE_ENV=\"production\""])
-		.args(["--entry-naming=app.[ext]", "--outdir"])
-		.arg(&output)
-		.status()
-		.unwrap_or_else(|error| {
-			panic!("cannot run Bun ({error}): install the version in mise.toml")
-		});
-	assert!(status.success(), "Bun cannot bundle the dashboard: {setup}");
-	for file in &files {
-		assert!(file.is_file(), "Bun wrote no {}", file.display());
+	for (entry, name, files) in [
+		("src/next.tsx", "app", &["app.js", "app.css"][..]),
+		("src/next/orrery/engine.ts", "orrery", &["orrery.js"][..]),
+	] {
+		let files: Vec<_> = files.iter().map(|file| output.join(file)).collect();
+		for file in &files {
+			// Cargo keeps the last build's files, which must not pass for this one's.
+			let _ = std::fs::remove_file(file);
+		}
+		let status = Command::new("bun")
+			.current_dir(&app)
+			.env("NODE_ENV", "production")
+			.args(["--no-env-file", "build", entry])
+			.args(["--target=browser", "--minify", "--env=disable"])
+			.args(["--define", "process.env.NODE_ENV=\"production\""])
+			.arg(format!("--entry-naming={name}.[ext]"))
+			.arg("--outdir")
+			.arg(&output)
+			.status()
+			.unwrap_or_else(|error| {
+				panic!("cannot run Bun ({error}): install the version in mise.toml")
+			});
+		assert!(status.success(), "Bun cannot bundle the dashboard: {setup}");
+		for file in &files {
+			assert!(file.is_file(), "Bun wrote no {}", file.display());
+		}
 	}
 }

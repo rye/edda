@@ -34,6 +34,7 @@ fn app(scratch: &Scratch) -> App {
 		json!({"event":"Materials","Raw":[{"Name":"Iron","Count":0}],"Encoded":[]}),
 		json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":u64::MAX,"BodyName":"Synthetic 1","Landable":true}),
 		json!({"event":"SAASignalsFound","SystemAddress":u64::MAX,"BodyID":u64::MAX,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":1}]}),
+		json!({"event":"ColonisationConstructionDepot","MarketID":u64::MAX,"ConstructionProgress":0.5,"ConstructionComplete":false,"ConstructionFailed":false,"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5}]}),
 		json!({"event":"ApproachBody","SystemAddress":u64::MAX,"BodyID":u64::MAX}),
 		json!({"event":"SyntheticUnsupportedEvent"}),
 	]
@@ -149,9 +150,19 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 			"/current_body/identity/body_id",
 			json!(u64::MAX.to_string()),
 		),
+		(
+			"construction?view=sites",
+			"/sites/0/construction_progress",
+			json!(0.5),
+		),
+		(
+			"construction?market_id=18446744073709551615",
+			"/snapshot/resources/0/remaining",
+			json!(5),
+		),
 	]
 	.into_iter()
-	.chain(ALIASES.map(|(route, pointer)| (route, pointer, json!("6"))))
+	.chain(ALIASES.map(|(route, pointer)| (route, pointer, json!("7"))))
 	{
 		let reader_path = format!("/v1/commander/{route}");
 		let dashboard_path = format!("/v1/dashboard/commander/{route}");

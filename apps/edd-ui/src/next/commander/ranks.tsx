@@ -5,7 +5,7 @@ import {
 	Ago, Badge, careers, Empty, Facts, Field, Grid, Hero, Medal, Meter, Panel, Rank, Scale, Table, Tabs, useTab, type Career, type Column, type IconName, type MedalTier, type Tone,
 } from "../ui";
 import styles from "./commander.module.css";
-import { Dated, Loaded, Rest, Trust } from "./parts";
+import { Dated, Loaded, Rest, SystemLink, Trust } from "./parts";
 import { useList, useRead } from "./reads";
 import { careerOf, careerShare, count, doubt, isLastRank, plural, sentence, short, span } from "./words";
 
@@ -67,7 +67,7 @@ function Power({ data: { status, pledge, gains } }: { data: CommanderReads["powe
 		<div className={styles.named}><strong>{pledge.power}</strong>{pledge.rank && <span>Rank {count(pledge.rank.value)}</span>}</div>
 		<Facts min="7rem" facts={[["Merits", count(pledge.merits?.value)], ["Pledged for", pledge.time_pledged_seconds && span(pledge.time_pledged_seconds.value)]]} />
 		{gains.length > 0 && <ul className={styles.log}>{gains.slice(0, 5).map(gain => <li key={gain.source.sequence}>
-			<strong>{gain.merits_gained === null ? "Some merits" : `+${count(gain.merits_gained)} merits`}</strong><span>{gain.system?.name && `in ${gain.system.name}`}</span><Ago time={gain.source.observed_at} /></li>)}</ul>}
+			<strong>{gain.merits_gained === null ? "Some merits" : `+${count(gain.merits_gained)} merits`}</strong><span>{gain.system?.name && <>in <SystemLink name={gain.system.name} address={gain.system.system_address} /></>}</span><Ago time={gain.source.observed_at} /></li>)}</ul>}
 	</div>;
 }
 

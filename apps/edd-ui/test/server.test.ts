@@ -16,7 +16,7 @@ const wsPath = "/v1/dashboard/announcements/ws";
 const auth = { authorization: `Bearer ${token}` };
 const bridgeTag = '<script src="/next/legacy-bridge.js" defer></script>';
 const fixtureShell = "<html><head><title>Legacy fixture</title></head><body></body></html>";
-const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
+const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/system/18446744073709551615", "/station/3700000001", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
 let directory: string;
 let stub: ReturnType<typeof Bun.serve>;
 let tokenUi: Awaited<ReturnType<typeof start>>;
@@ -149,6 +149,11 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		expect(await page.text()).toContain('src="/next/app.js"');
 	}
 	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write speed");
+	// The orrery is a file of its own, which the page loads when somebody opens a system.
+	const orrery = await fetch(new URL("/next/orrery.js", url));
+	expect([orrery.status, orrery.headers.get("content-type")]).toEqual([200, expect.stringContaining("text/javascript")]);
+	expect(await orrery.text()).toContain("uniform float glare");
+	expect(await (await fetch(new URL("/next/app.js", url))).text()).not.toContain("uniform float glare");
 	const css = await fetch(new URL("/next/app.css", url));
 	expect(css.headers.get("content-type")).toStartWith("text/css");
 	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");
@@ -190,8 +195,8 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.start_url).toBe("/");
 	// The styles of components come last, so that they win over the ones for plain elements and shared classes.
 	const firstModule = css.search(/\.(?:badge|banner|button|chart|hero|panel|slot|table|tabs)_[\w-]{6}\b/);
-	expect(firstModule).toBeGreaterThan(Math.max(...["button:disabled", ".panel,", ".explorer-stage", ".search-modes"].map(rule => css.lastIndexOf(rule))));
-	for (const rule of ["button:disabled", ".panel,", ".explorer-stage", ".search-modes"]) expect(css).toContain(rule);
+	expect(firstModule).toBeGreaterThan(Math.max(...["button:disabled", ".panel,", ".explorer-stage", ".search-results"].map(rule => css.lastIndexOf(rule))));
+	for (const rule of ["button:disabled", ".panel,", ".explorer-stage", ".search-results"]) expect(css).toContain(rule);
 	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+)/)?.[1]).toBe(manifest.theme_color);
 	for (const route of shellPaths) {
 		const html = await (await fetch(new URL(route, url))).text();

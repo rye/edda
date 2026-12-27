@@ -70,6 +70,22 @@ export class MapTouch {
 	private began?: number;
 	private glideAfter = 0;
 
+	get single() { return this.points.size === 1; }
+
+	// An outward pinch already crossed the zoom threshold in the system.
+	resumePinch(contacts: Map<number, ScreenPoint>, time: number) {
+		this.clear();
+		for (const [id, point] of contacts) this.down(id, point, time, false);
+		this.mode = "transform";
+		this.scaling = true;
+	}
+
+	clear() {
+		this.points.clear();
+		this.tap = undefined;
+		this.rebase(0);
+	}
+
 	has(id: number) { return this.points.has(id); }
 
 	private rebase(time: number) {
@@ -101,7 +117,7 @@ export class MapTouch {
 		}
 	}
 
-	frame(camera: Camera, viewport: Viewport) {
+	frame(camera: Camera, viewport: Viewport, zoomInto?: (amount: number, midpoint: ScreenPoint) => boolean) {
 		const points = [...this.points.values()];
 		const before = this.previous;
 		if (points.every((point, i) => point === before[i])) return;
@@ -126,9 +142,8 @@ export class MapTouch {
 			const vertical = sideways < Math.max(single ? 3 : 0, Math.max(Math.abs(left), Math.abs(right)) * 0.5);
 			if (!flat && level && vertical) {
 				// A rest before the first movement consumes none of the wait.
-				if (Math.max(...travel) < 3) return;
-				this.began ??= this.time;
-				if (single && this.time - this.began < 65) {
+				if (Math.max(...travel) >= 3) this.began ??= this.time;
+				if (single && (this.began === undefined || this.time - this.began < 65)) {
 					this.previous = points;
 					return;
 				}
@@ -147,13 +162,15 @@ export class MapTouch {
 		const angle = Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
 		const separated = prev.span > 12 && now.span > 12;
 		if (separated && angle * this.minSpan / 2 >= turnArc) this.turning = true;
+		if (Math.abs(now.span - first.span) >= slop) this.scaling = true;
+		const factor = this.scaling ? now.span / prev.span : 1;
+		// A consumed pinch still advances the pair's baseline for reversal.
+		if (factor !== 1 && zoomInto?.(Math.log(factor), now.mid)) return;
 		// Compare both ground bearings at the new midpoint so translation
 		// alone cannot change heading under perspective.
 		const shifted = before.map(p => ({ x: p.x + now.mid.x - prev.mid.x, y: p.y + now.mid.y - prev.mid.y }));
-		if (Math.abs(now.span - first.span) >= slop) this.scaling = true;
 		const turn = !flat && this.turning && separated
 			? (bearing(camera, viewport, points) - bearing(camera, viewport, shifted)) * 180 / Math.PI : 0;
-		const factor = this.scaling ? now.span / prev.span : 1;
 		const next = orbit(camera, turn, 0);
 		next.distance = clampDistance(camera.distance / factor);
 		return anchor(camera, next, viewport, prev.mid, now.mid);

@@ -976,6 +976,25 @@ async fn changes_compare_before_with_now() -> Result<()> {
 		.collect();
 	assert_eq!(population, [5000, 6000], "with the one from before");
 	assert_eq!(found["influence"].as_array().map(Vec::len), Some(2));
+	let red = &found["influence"][1];
+	assert_eq!(red["faction"], "Red");
+	assert_eq!(red["changes"][0]["influence_percent"], 60.0);
+	assert_eq!(red["changes"][1]["influence_percent"], 50.0);
+	assert_eq!(
+		found["influence_since"], red["changes"][0]["at"],
+		"the first change that is stored"
+	);
+	assert_eq!(
+		found["factions_at"], red["changes"][1]["at"],
+		"the last report"
+	);
+	let history = HistorySearch {
+		system: Some("Beta".into()),
+		..HistorySearch::default()
+	};
+	let found = read_history(db, &history).await?.context("a system")?;
+	assert_eq!(found["influence"], Value::Null, "nothing changed");
+	assert_eq!(found["influence_since"], Value::Null);
 	let history = HistorySearch {
 		station_id: Some("1000".into()),
 		commodity: Some("platinum".into()),

@@ -5,4 +5,5 @@
 @import "./density.css";
 @import "./system.css";
 @import "./explorer.css";
+@import "../orrery/orrery.css";
 @import "./search.css";

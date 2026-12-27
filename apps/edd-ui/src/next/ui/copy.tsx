@@ -27,7 +27,7 @@ export function CopyButton({ text, label = `Copy ${text}` }: { text: string; lab
 	</button>;
 }
 
-/** A system that opens on the map, if its address is known, and that people can copy. */
+/** A system that opens on its own page, if its address is known, and that people can copy. */
 export const SystemName = ({ name, address }: { name: string; address?: string | null }) => <span className={styles.system}>
-	{address ? <Link to="/explorer" search={{ system: address } as never}>{name}</Link> : name}<CopyButton text={name} />
+	{address ? <Link to="/system/$address" params={{ address }}>{name}</Link> : name}<CopyButton text={name} />
 </span>;

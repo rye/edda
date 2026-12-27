@@ -56,7 +56,7 @@
 }
 @media (width < 52rem) and (height > 30rem) {
 	/* Leave the center ring visible above the inspector. */
-	[class~=explorer-panels]:not(:empty):has(~ .camera) { max-height: calc(50% - 4rem); }
+	[class~=explorer-panels]:not(:empty):not(:has(> [class~=system-panel])):has(~ .camera) { max-height: calc(50% - 4rem); }
 	[class~=explorer-panels]:not(:empty) ~ .camera { bottom: calc(50% + 2rem); }
 }
 @media (height <= 30rem) {

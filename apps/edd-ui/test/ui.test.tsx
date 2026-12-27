@@ -6,7 +6,9 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Facts, Planet, Star, planetLook, planetLooks, starClass, SystemArt, FillBox, MaterialGrade, Medal, Menu, Meter, Rank, Ring, Scale, ShipArt, Slot, Stat, Table, Tabs, careers, relativeTime, useTab, type Career, type Column, type Grade, type Tab,
+	Ago, Choices, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Star, Stat, StationArt, StationIcon, SystemArt, Table, Tabs, careers, planetLook, planetLooks,
+	relativeTime, starClass, useChoice, useTab,
+	type Career, type Column, type Grade, type Option, type Segment, type Tab,
 } from "../src/next/ui";
 import { LineChart, spread, valueAt, type Series } from "../src/next/ui/chart";
 import { shipSymbols } from "../src/next/names/ships";
@@ -281,4 +283,63 @@ test("an unknown value is a gap and not zero, a lone value is a dot, and a line 
 	expect([isolated.dots, isolated.tags]).toEqual([1, []]);
 	expect((await show([[0, 5], [day, 6]], { color: 9 })).html).toContain('stroke-dasharray="7 4"');
 	expect((await show([[0, 5], [day, 6]], { color: 9 })).html).not.toContain("--series-9");
+});
+
+test("a choice is in the address, except the one that needs none", async () => {
+	const choices: Option<number | "all">[] = [{ id: 30, label: "30 days" }, { id: "all", label: "All", count: 7 }];
+	const { mount, router, click } = await open(function Parts() {
+		return <><Choices choices={choices} label="Time" name="days" initial="all" /><p>{useChoice(choices, "days", "all")}</p></>;
+	}, "/?tab=bodies&days=30");
+	const state = () => [mount.querySelector("p")!.textContent, [...mount.querySelectorAll("[aria-current]")].map(link => link.textContent), router.state.location.search as unknown];
+	expect(state()).toEqual(["30", ["30 days"], { tab: "bodies", days: 30 }]);
+	await click(mount.querySelectorAll("a")[1]);
+	expect(state()).toEqual(["all", ["All7"], { tab: "bodies" }]);
+	await act(async () => router.navigate({ to: ".", search: { days: "no such span" } as never }));
+	expect(state().slice(0, 2)).toEqual(["all", ["All7"]]);
+});
+
+test("segments are radio buttons with a name, and say what is wrong", async () => {
+	const options: Segment[] = [["buy", "Buy", "store"], ["sell", "Sell"]];
+	const chosen: string[] = [];
+	const { mount, click } = await open(() => <Segments label="I want to" name="side" options={options} value="buy" onChange={value => chosen.push(value)} problem="Choose one." />);
+	const buttons = [...mount.querySelectorAll("input")];
+	expect(mount.querySelector("legend")!.textContent).toBe("I want to");
+	expect(buttons.map(({ type, name, value, checked }) => [type, name, value, checked])).toEqual([["radio", "side", "buy", true], ["radio", "side", "sell", false]]);
+	expect(buttons[0].getAttribute("aria-invalid")).toBe("true");
+	expect(mount.querySelector(`[id="${mount.querySelector("fieldset")!.getAttribute("aria-describedby")}"]`)!.textContent).toBe("Choose one.");
+	await click(buttons[1]);
+	expect(chosen).toEqual(["sell"]);
+});
+
+test("a table can keep its sort while people are away, and can draw its rows as cards", async () => {
+	const names = (mount: HTMLElement) => [...mount.querySelectorAll("li")].map(card => card.textContent);
+	const show = (remember: string) => open(() => <Table label="Ports" columns={columns} rows={ports} rowKey={port => port.name} remember={remember} card={port => <b>{port.name}</b>} />);
+	const first = await show("one search");
+	expect(names(first.mount)).toEqual(["Dock 10", "Dock 9", "Alpha"]);
+	const select = first.mount.querySelector("select")!;
+	await act(async () => {
+		select.value = "price";
+		select.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("change", { bubbles: true }));
+	});
+	expect(names(first.mount)).toEqual(["Alpha", "Dock 10", "Dock 9"]);
+	cleanUp();
+	expect(names((await show("one search")).mount)).toEqual(["Alpha", "Dock 10", "Dock 9"]);
+	cleanUp();
+	expect(names((await show("another search")).mount)).toEqual(["Dock 10", "Dock 9", "Alpha"]);
+});
+
+test("another part of the page can be the legend of a chart, and what is only assumed has dots", async () => {
+	const two = [chart([[0, 1], [day, 2], [2 * day, 2]]), chart([[0, 3], [day, 4], [2 * day, 4]], { id: "two", label: "Two", color: 2 })];
+	const strokes = (mount: HTMLElement) => [...mount.querySelectorAll("path")].filter(path => path.getAttribute("stroke")?.startsWith("var(--series"));
+	const { mount } = await open(() => <LineChart label="Shares" series={two} until={day} hidden={new Set(["two"])} emphasis="one" />);
+	expect(mount.querySelector('[role="group"]')).toBeNull();
+	expect(strokes(mount).map(path => [path.getAttribute("stroke"), path.getAttribute("stroke-dasharray")])).toEqual([["var(--series-1)", null], ["var(--series-1)", "1.5 5"]]);
+	expect(tags(mount)).toEqual(["2"]);
+});
+
+test("every type of station has an icon and a drawing, and an unknown one does not break the page", () => {
+	for (const type of ["orbis", "outpost", "fleet_carrier", "settlement", "space_construction_depot", "something new", null]) {
+		expect(renderToStaticMarkup(<StationIcon type={type} />)).toMatch(/<(?:path|circle|rect)/);
+		expect(renderToStaticMarkup(<StationArt type={type} built={.5} />)).not.toMatch(/NaN|undefined/);
+	}
 });

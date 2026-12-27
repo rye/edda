@@ -20,6 +20,10 @@ pub(super) fn router(app: App) -> Router {
 			get(routes::dashboard_unsold_totals),
 		)
 		.route(
+			"/v1/dashboard/commander/construction",
+			get(routes::construction),
+		)
+		.route(
 			"/v1/dashboard/commander/profile",
 			get(routes::commander_profile),
 		)

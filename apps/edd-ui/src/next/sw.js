@@ -2,16 +2,16 @@
 
 // Bump the version when changing the shell. Leave unrelated origin caches alone.
 const CACHE_PREFIX = "edd-react-shell-";
-const CACHE_NAME = CACHE_PREFIX + "v5";
+const CACHE_NAME = CACHE_PREFIX + "v6";
 const SHELL_PATHS = [
-	"/", "/next/app.js", "/next/app.css",
+	"/", "/next/app.js", "/next/app.css", "/next/orrery.js",
 	"/manifest.webmanifest", "/dashboard/icons/icon.svg",
 	"/dashboard/icons/icon-192.png", "/dashboard/icons/icon-512.png",
 ];
 
 // Every page is the same document, so "/" answers for them offline and the client
 // router opens the path. The last four are earlier paths that the server redirects.
-const PAGES = /^\/(?:galaxy|explorer|search|commander|account|backend(?:\/.*)?|backfill|events|ingest|storage)?\/?$/;
+const PAGES = /^\/(?:galaxy|explorer|search|commander|account|backend(?:\/.*)?|system\/\d+|station\/\d+|backfill|events|ingest|storage)?\/?$/;
 
 self.addEventListener("install", event => {
 	event.waitUntil((async () => {

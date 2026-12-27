@@ -166,6 +166,13 @@ fn is_section(path: &str) -> bool {
 	})
 }
 
+/// Pages about one place, by its address or ID.
+fn is_place(path: &str) -> bool {
+	path.strip_prefix("/system/")
+		.or_else(|| path.strip_prefix("/station/"))
+		.is_some_and(|id| (1..=20).contains(&id.len()) && id.bytes().all(|ch| ch.is_ascii_digit()))
+}
+
 fn redirect(path: &str) -> Option<&str> {
 	Some(match path {
 		"/next" | "/next/" => "/",
@@ -187,6 +194,7 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 		"/sw.js" => typed(SCRIPT, assets::SERVICE_WORKER),
 		"/next/app.js" => typed(SCRIPT, assets::APP_JS),
 		"/next/app.css" => typed("text/css; charset=utf-8", assets::APP_CSS),
+		"/next/orrery.js" => typed(SCRIPT, assets::ORRERY_JS),
 		"/next/legacy-bridge.js" => typed(SCRIPT, assets::LEGACY_BRIDGE),
 		"/dashboard/session" => {
 			let trusted = matches!(app.access, Access::Open { .. });
@@ -198,7 +206,7 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 		}
 		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" | "/account"
 		| "/enroll" | "/confirm" | "/pair" => typed(assets::HTML, assets::PAGE),
-		_ if is_section(path) => typed(assets::HTML, assets::PAGE),
+		_ if is_section(path) || is_place(path) => typed(assets::HTML, assets::PAGE),
 		_ if path == "/dashboard" || path.starts_with("/dashboard/") => {
 			assets::legacy(app.dashboard_dir.as_deref(), path).await
 		}

@@ -1,0 +1,169 @@
+/**
+ * A system as the orrery and the map show it: the record of
+ * `/v1/galaxy/system/{address}` in the order of its orbits, with short names, and
+ * with the stations and moons of each body.
+ */
+import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
+
+export type Ring = {
+	/** Belts of a star have ordinals from 101. */
+	ordinal: number;
+	name?: string | null;
+	class?: string | null;
+	inner_radius_km?: number | null;
+	outer_radius_km?: number | null;
+};
+export type Signal = { name: string; count?: number | null; ring?: number | null };
+export type SystemBody = OrbitBody & {
+	name?: string | null;
+	class?: string | null;
+	subclass?: number | null;
+	luminosity?: string | null;
+	radius_km?: number | null;
+	arrival_ls?: number | null;
+	gravity_g?: number | null;
+	temperature_k?: number | null;
+	atmosphere?: string | null;
+	volcanism?: string | null;
+	terraforming?: string | null;
+	landable?: boolean | null;
+	scanned_at?: string | null;
+	rings?: readonly Ring[] | null;
+	signals?: readonly Signal[] | null;
+};
+export type SystemStation = {
+	id: string;
+	name?: string | null;
+	type?: string | null;
+	arrival_ls?: number | null;
+	body_id?: number | null;
+};
+export type OrreryRecord = {
+	address: string;
+	name: string;
+	body_count?: number | null;
+	bodies?: readonly SystemBody[] | null;
+	stations?: readonly SystemStation[] | null;
+	/** How many stations there are, if the list has only the first ones. */
+	known_stations?: number | null;
+};
+
+export type Entry = {
+	readonly index: number;
+	readonly body: SystemBody;
+	/** Without the name of the system, such as `3 a`. The full name if it has its own. */
+	readonly name: string;
+	readonly fullName: string;
+	readonly kind: "star" | "planet" | "barycenter" | "unknown";
+	/** Around a planet, however far down. */
+	readonly moon: boolean;
+	/** What orbits it directly, nearest first. */
+	readonly children: readonly number[];
+	readonly stations: readonly SystemStation[];
+	/** Rings, without the belts of a star. */
+	readonly rings: readonly Ring[];
+	readonly belts: readonly Ring[];
+};
+
+export type SystemModel = {
+	readonly name: string;
+	readonly address: string;
+	readonly orrery: Orrery<SystemBody>;
+	/** One for every node of `orrery`, at the same place. */
+	readonly entries: readonly Entry[];
+	/** Places of the stars, planets and moons in the order of a tour: outward, with the moons after their planet. */
+	readonly order: readonly number[];
+	/** Stations of which nobody reported the body. */
+	readonly freeStations: readonly SystemStation[];
+	/** Whether any orbit is known well enough to draw. */
+	readonly drawable: boolean;
+	/** How many stars, planets and moons have no orbit to draw. */
+	readonly withoutOrbit: number;
+	/** How many have an orbit, but an unknown place on it. */
+	readonly withoutPlace: number;
+};
+
+const firstBelt = 101;
+
+const kindOf = (body: SystemBody): Entry["kind"] =>
+	body.kind === "star" || body.kind === "planet" || body.kind === "barycenter" ? body.kind : "unknown";
+
+/** The name of a body without that of its system. The main star of a system often has the same name. */
+export function shortName(name: string, system: string) {
+	if (name.length > system.length + 1 && name.toLowerCase().startsWith(`${system.toLowerCase()} `)) return name.slice(system.length + 1);
+	return name;
+}
+
+export function readSystem(record: OrreryRecord): SystemModel {
+	const orrery = buildOrrery(record.bodies ?? []);
+	const { nodes, indexOf } = orrery;
+	const children: number[][] = nodes.map(() => []);
+	for (const [index, node] of nodes.entries()) if (node.parent >= 0) children[node.parent]!.push(index);
+	const reach = (index: number) => {
+		const { semiMajorAxis, body } = nodes[index]!;
+		return Number.isFinite(semiMajorAxis) ? semiMajorAxis : (body.arrival_ls ?? Infinity) / lightSecondsPerAu;
+	};
+	for (const list of children) list.sort((a, b) => reach(a) - reach(b) || nodes[a]!.body.body_id - nodes[b]!.body.body_id);
+	const stations = new Map<number, SystemStation[]>();
+	const freeStations: SystemStation[] = [];
+	for (const station of record.stations ?? []) {
+		const at = station.body_id == null ? undefined : indexOf.get(station.body_id);
+		if (at === undefined) freeStations.push(station);
+		else stations.set(at, [...stations.get(at) ?? [], station]);
+	}
+	const entries: Entry[] = [];
+	for (const [index, node] of nodes.entries()) {
+		const { body } = node;
+		const kind = kindOf(body);
+		const parent = entries[node.parent];
+		const fullName = body.name ?? (kind === "barycenter" ? "Barycenter" : `Body ${body.body_id}`);
+		const rings = (body.rings ?? []).filter(ring => ring.inner_radius_km && ring.outer_radius_km && ring.outer_radius_km > ring.inner_radius_km);
+		entries.push({
+			index, body, kind, fullName, name: shortName(fullName, record.name),
+			// A pair of planets has a barycenter in between, and is not a moon for that.
+			moon: !!parent && (parent.kind === "planet" || parent.kind === "unknown" || parent.moon),
+			children: children[index]!, stations: stations.get(index) ?? [],
+			rings: rings.filter(ring => ring.ordinal < firstBelt), belts: rings.filter(ring => ring.ordinal >= firstBelt),
+		});
+	}
+	const order: number[] = [];
+	const visit = (index: number) => {
+		if (entries[index]!.kind !== "barycenter") order.push(index);
+		children[index]!.forEach(visit);
+	};
+	// The main star first, wherever it is among the others.
+	nodes.forEach((node, index) => { if (node.parent < 0) visit(index); });
+	const visible = order.filter(index => index !== orrery.root);
+	return {
+		name: record.name, address: record.address, orrery, entries, order, freeStations,
+		drawable: nodes.some(node => node.orbit !== "unknown" && (node.parent < 0 || nodes[node.parent]!.place !== "unknown")),
+		withoutOrbit: visible.filter(index => nodes[index]!.orbit === "unknown").length,
+		withoutPlace: visible.filter(index => nodes[index]!.orbit !== "unknown" && nodes[index]!.place === "unknown").length,
+	};
+}
+
+/** The planet at the top of a system of moons, or the body itself. */
+export function hostOf(model: SystemModel, index: number): number {
+	let at = index;
+	while (model.entries[at]!.moon) at = model.orrery.nodes[at]!.parent;
+	return at;
+}
+
+/**
+ * How many days a time is from the scans that the places of the bodies come from, if
+ * that is so long that all of them are only approximate.
+ */
+export function oldPlaces({ orrery: { nodes } }: SystemModel, time: number): number | undefined {
+	let most = 0;
+	for (const node of nodes) if (node.place !== "unknown") most = Math.max(most, ageAt(node, time));
+	return most > KNOWN_DAYS ? most : undefined;
+}
+
+export const kmPerAu = 149_597_870.7;
+export const lightSecondsPerAu = 499.004_784;
+
+/** Whether a star is among what orbits here, however far down. */
+export const hasStar = (model: SystemModel, index: number): boolean => {
+	const entry = model.entries[index]!;
+	return entry.kind === "star" || entry.kind === "barycenter" && entry.children.some(child => hasStar(model, child));
+};

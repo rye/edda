@@ -49,7 +49,10 @@ fn recent(table: &str, key: &str) -> String {
 }
 
 /// Reads how population and influence, or prices, changed. Each value holds from
-/// its time until the next one. What never changed has no rows.
+/// its time until the next one. What never changed has no rows. A faction that left
+/// has influence 0. `influence_since` is the first change stored for any faction of
+/// the system, whatever `days` says, and `factions_at` when the factions were last
+/// reported.
 ///
 /// # Errors
 /// Returns [`crate::Refused`] if the request makes no sense, and other errors if
@@ -68,6 +71,9 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 				"SELECT jsonb_build_object(
 					'system', jsonb_build_object('address', s.address::text,
 						'name', galaxy.system_name(s.address, s.region, s.name)),
+					'factions_at', s.factions_at,
+					'influence_since', (SELECT min(h.changed_at) FROM galaxy.influence_history AS h
+						WHERE h.system_address = $1),
 					'population', (SELECT jsonb_agg(jsonb_build_object('at', h.changed_at, 'population', h.population)
 							ORDER BY h.changed_at)
 						FROM galaxy.population_history AS h WHERE h.system_address = $1 AND {population}),

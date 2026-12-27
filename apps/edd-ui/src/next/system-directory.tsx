@@ -6,6 +6,8 @@ import {
 import { sessionContext } from "./access";
 import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import { whenBusy } from "./private-reads";
+import type { Body, Station, SystemRecord } from "./places/api";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
 
@@ -22,21 +24,6 @@ type DirectoryAnswer = {
 	systems: DirectorySystem[];
 	/** False if more systems match, or the server ran out of time before it had looked everywhere. */
 	search_complete: boolean;
-};
-
-type Station = { id: string; name?: string | null; type?: string | null; updated_at?: string | null };
-/** A star, planet or moon. Barycenters are in the list too, because other bodies orbit them. */
-type Body = { body_id: number; name?: string; kind?: string; class?: string; scanned_at?: string };
-/** A system with everything that was reported about it. Null is what nobody reported. */
-type SystemRecord = DirectorySystem & {
-	population?: number | null;
-	allegiance?: string | null;
-	/** How many stars, planets and moons the game counts. */
-	body_count?: number | null;
-	/** How many stations there are. The list ends after the first 1,000. */
-	known_stations?: number | null;
-	stations?: Station[] | null;
-	bodies?: Body[] | null;
 };
 
 export type MapCell = {
@@ -60,13 +47,14 @@ const DirectoryContext = createContext<{
 	remember: (row: DirectorySystem) => void;
 }>({ available: false, remember: () => {} });
 
-function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>) {
+function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>, patient = false) {
 	const { revision, token, onRefused } = useContext(sessionContext);
 	const query = useQuery({
 		queryKey: ["system-directory", revision, path],
 		enabled: path !== undefined,
 		queryFn: ({ signal }) => read(signal, token),
-		retry: false,
+		// The map and the page of a system share one answer, and whoever comes back finds it there.
+		...patient ? { ...whenBusy, staleTime: 300_000, gcTime: 300_000 } : { retry: false },
 	});
 	const refused = query.error instanceof ReaderRefused;
 	useEffect(() => {
@@ -104,14 +92,11 @@ export function useSystemSelection() {
 	const raw = new URLSearchParams(location.searchStr).get("system");
 	const address = validAddress(raw);
 	const { available, selection, remember } = useContext(DirectoryContext);
-	// The map keeps its own view and selects in place. Elsewhere a selection opens the map.
-	const to = "/explorer";
+	// The map keeps its own view and selects in place. Elsewhere a selection opens the system's page.
 	function select(row?: DirectorySystem) {
 		if (row) remember(row);
-		void router.navigate({
-			to,
-			search: { ...(location.pathname === to ? location.search : {}), system: row?.address },
-		});
+		if (row && location.pathname !== "/explorer") void router.navigate({ to: "/system/$address", params: { address: row.address } });
+		else void router.navigate({ to: "/explorer", search: { ...location.search, system: row?.address } });
 	}
 	const selected = selection?.row.address === address ? selection : undefined;
 	return { available, address, invalid: raw !== null && !address, summary: selected?.row, revision: selected?.revision, select };
@@ -119,7 +104,7 @@ export function useSystemSelection() {
 
 export function useSystemRecord(address?: string) {
 	const path = address ? `/v1/galaxy/system/${address}` : undefined;
-	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token));
+	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token), true);
 }
 
 type Position3 = { x?: number; y?: number; z?: number };
@@ -254,7 +239,7 @@ function Stations({ stations, total }: { stations?: Station[] | null; total?: nu
 		<summary>Stations · {!stations?.length ? "Unknown" : total != null && stations.length < total ?
 			`${number(stations.length)} of ${number(total)}` : number(stations.length)}</summary>
 		{stations?.length ? <ul className="system-parts">{stations.map(station => <li key={station.id}>
-			{station.name ?? "Unnamed"}<small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
+			<Link to="/station/$id" params={{ id: station.id }}>{station.name ?? "Unnamed"}</Link><small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
 		</li>)}</ul> : <p className="caption">Nobody has reported a station.</p>}
 	</details>;
 }
@@ -274,21 +259,25 @@ function Bodies({ bodies, total }: { bodies: Body[]; total?: number | null }) {
 	</details>;
 }
 
-export function SystemInspector({ address, summary, record, close }: {
+export function SystemInspector({ address, summary, record, close, open }: {
 	address?: string;
 	summary?: DirectorySystem;
 	record: ReturnType<typeof useSystemRecord>;
 	close: () => void;
+	/** Goes into the system, where the page can do that. */
+	open?: () => void;
 }) {
 	const data = record.data;
 	const observed = data?.updated_at ?? summary?.updated_at;
 	const panel = useRef<HTMLElement>(null);
-	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [address]);
+	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
 		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
+			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}
 			{validSearchCenter(address) && <p className="controls">
+				<Link to="/system/$address" params={{ address }}>Open system page</Link>
 				<Link to="/search" search={{ mode: "stations", system: address }}>Find stations nearby</Link>
 				<Link to="/search" search={{ system: address }}>Search markets nearby</Link>
 			</p>}
@@ -319,7 +308,7 @@ export function CellSystems({ cell, select, close }: {
 	})}`;
 	const results = useDirectoryQuery(path, (signal, token) => readJson<DirectoryAnswer>(path, signal, token));
 	const panel = useRef<HTMLElement>(null);
-	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [path]);
+	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [path]);
 	return <section ref={panel} className="panel system-panel" aria-label="Systems in cell">
 		<div className="system-panel-header"><h2>Systems in cell</h2>
 			<button type="button" onClick={close} aria-label="Close cell results">×</button></div>

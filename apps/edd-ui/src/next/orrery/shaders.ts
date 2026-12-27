@@ -250,7 +250,7 @@ float cities(vec3 x, float many, float across) {
 		vec3 r = random3(cell + 90);
 		if (r.z > many) continue;
 		// One that is smaller than a pixel is as much darker as it is drawn larger.
-		float wide = 0.05 + 0.2 * r.x * r.x * r.x, seen = max(wide, 0.9 / across), d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.7) / seen;
+		float wide = 0.05 + 0.16 * r.x * r.x * r.x, seen = max(wide, 0.9 / across), d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.7) / seen;
 		sum += exp(-2.2 * d * d) * (0.5 + 0.8 * r.y) * wide * wide / (seen * seen);
 	}
 	return sum;
@@ -380,7 +380,7 @@ void main() {
 		}
 		gloss = (1. - land) * (1. - ice);
 		// People live where it is green, and most of them near a coast.
-		home = land * (1. - ice) * (0.35 + 0.65 * smoothstep(0.26, 0.03, inland)) * (1. - 0.85 * smoothstep(0.1, 0.5, arid)) * (1. - 0.7 * smoothstep(-0.25, 0., cold));
+		home = land * (1. - ice) * (0.35 + 0.65 * smoothstep(0.26, 0.03, inland)) * (1. - smoothstep(0.02, 0.34, arid)) * (1. - 0.7 * smoothstep(-0.25, 0., cold));
 		if (world.w > 0.) {
 			// Winds along the parallels, and storms that turn the other way on the other half of the world.
 			vec3 drift = s;
@@ -502,18 +502,19 @@ void main() {
 		float lamps = 0.;
 		if (spread > 0. && home > 0.) {
 			// More people live in more and larger towns, with villages and roads between them.
-			float busy = home * smoothstep(0.5 - 0.85 * spread, 0.8 - 0.7 * spread, noise(q * 3.7 + 60.) + 0.6 * noise(q * 9. + 20.) + 0.12);
+			float busy = smoothstep(0.05, 0.7, home) * smoothstep(0.5 - 0.85 * spread, 0.8 - 0.7 * spread, noise(q * 3.7 + 60.) + 0.6 * noise(q * 9. + 20.) + 0.12);
 			float dense = busy * smoothstep(-0.25, 0.5, noise(q * 21.) + 0.5 * noise(q * 47.));
 			lamps = 1.1 * cities(q * 23., 0.5 * busy, pixels / 23.) + cities(q * 53., 0.9 * dense, pixels / 53.) + 1.4 * cities(q * 110., 1.5 * dense, pixels / 110.);
-			lamps = (lamps + 0.16 * dense * dense) * (0.15 + 1.25 * spread * spread * spread);
+			lamps = (lamps + (0.05 + 0.1 * smoothstep(-0.2, 0.4, noise(q * 90.))) * dense * dense) * (0.05 + 1.9 * pow(spread, 4.));
 		}
+		vec3 eye = vec3(dot(ray, prime), dot(ray, side), dot(ray, pole));
 		for (int i = 0; i < townCount; i++) {
-			float wide = max(towns[i].w, 1.6 * aa), d = length(s - towns[i].xyz) / wide;
-			if (d > 2.6) continue;
-			// Streets that reach out from the middle, and blocks between them.
-			float frayed = d * (1. + 0.7 * noise(s * 1.3 / towns[i].w + float(i)) + 0.4 * noise(s * 4. / towns[i].w));
-			float blocks = mix(1., 0.35 + 1.5 * smoothstep(-0.1, 0.35, noise(s * 9. / towns[i].w)), smoothstep(4., 14., pixels * towns[i].w));
-			lamps += (0.9 * exp(-7. * frayed * frayed) + 0.42 * exp(-1.5 * frayed * frayed) * blocks) * towns[i].w * towns[i].w / (wide * wide);
+			// As far as the eye sees it, so that a port near the edge is no thinner than a pixel. One that is smaller fades.
+			vec3 aside = s - towns[i].xyz;
+			aside -= eye * dot(aside, eye);
+			float wide = max(towns[i].w, 0.9 * aa), d2 = dot(aside, aside) / (wide * wide);
+			if (d2 > 30. || dot(s, towns[i].xyz) < 0.) continue;
+			lamps += (2.2 * exp(-1.4 * d2) + 0.09 * exp(-0.2 * d2)) * towns[i].w * towns[i].w / (wide * wide) * (0.6 + 100. * towns[i].w);
 		}
 		c += lamps * night * (1. - 0.97 * veil) * (1. - haze.a) * mix(vec3(1., 0.42, 0.1), vec3(1., 0.72, 0.36), min(lamps, 1.)) * 0.9 * (0.4 + 0.6 * facing);
 	}

@@ -149,7 +149,7 @@ Indexes should stay below a quarter of the data.
 | System by name, with everything in it | Primary keys; name index for stored names |
 | Systems by the start of a name | Name index; then primary keys and map cells of the cubes that the text allows, or the region index |
 | Systems in an area of the map | Map cells, from the center of the area outward |
-| Routes | Map cells of `system` along the straight line, at most 256 systems of each |
+| Routes | Map cells of `system` along the straight line, first a part of the systems of crowded ones |
 | Systems near a point by population, allegiance, government, economy, power or star class | Map cell of `system` |
 | Bodies near a point by class, landing, materials, atmosphere, volcanism or terraforming | Map cell, then `body` |
 | Valuable bodies near a point | Map cell of `body_value`, which has the position, then `body`; [an optional index](#the-most-valuable-bodies-of-a-wide-radius) by value for a wide radius |

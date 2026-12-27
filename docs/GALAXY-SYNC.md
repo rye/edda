@@ -1390,8 +1390,14 @@ heap (64 unless `--limit-ranges` says otherwise), builds their tiles in
 memory and writes nothing: no scratch, no tiles, no generation.
 
 ```sh
-"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles build --dry-run --limit-ranges 64
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles build --format 3 --dry-run --limit-ranges 64
 ```
+
+The map's [stars without a scan](EXPLORATION-POTENTIAL.md) need tiles of format 3, and
+a volume in 3D needs at least format 2. Name `--format 3` in every build: without it, the
+build makes format 1. A build of a lower format than the active one is refused before it reads
+anything, unless `--allow-lower-format` says that the map may lose what the higher format has.
+[Build and publish by format](plans/EXPLORER-HEIGHT-BUILD.md) has the steps, the time and the space.
 
 It prints the heap size, bytes and rows read, the measured read rate, the
 projected rows, systems, scan time and scratch bytes, and the
@@ -1408,21 +1414,25 @@ mount that stores PostgreSQL data, then build:
 
 ```sh
 "$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
-  explorer-tiles build --delay-ms 25
+  explorer-tiles build --format 3
 "$EDDINGTON" galaxy --root "$ROOT" explorer-tiles status
 ```
+
+Formats 2 and 3 stop before they are published. The report then has the format, how the build
+looked for scans, and how many systems have none, with a warning if that is none or all of them.
+Check it, and run the command that the build prints, which publishes the generation.
 
 The build runs these phases and records each in `state.json` in the scratch
 directory (`--scratch`, default `$ROOT/explorer-tiles`):
 
 | Phase | Work |
 | --- | --- |
-| `scan` | Read the table in block ranges (`--range-blocks`, default 1,024 blocks, 8 MiB) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). A range that reaches the timeout is halved, down to one block, before the ordinary retries. Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
+| `scan` | Read the table in block ranges (`--range-blocks`, default 128 blocks, 1 MiB, if the build looks up bodies for format 3, and 1,024 otherwise) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). A range that reaches the timeout is halved, down to one block, before the ordinary retries. The ranges after it keep the reduced size, also after a resume, and it doubles after 64 quick reads in a row. Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
 | `dedupe` | Sort each partition by address and keep the last read of each address, which is the newest version of its row. Write a level-5 cell summary per partition. |
 | `partitions` | Encode and insert each partition's subtree, in batches of up to 256 tiles or 16 MiB, unless an ancestor above level 6 holds at most 4,096 systems. |
 | `top` | Encode levels 0–5 from the summaries. A small node becomes a leaf from its partitions' records. |
 | `publish` | Sum the population and find the landmarks, then mark the generation `ready` with its manifest and store the coverage snapshot in one transaction. |
-| `prune` | Delete every generation except the new one and the newest older ready one, 2,000 tile rows per transaction, then delete the scratch partitions. |
+| `prune` | Of each format, delete all but the two newest active generations and the newest withdrawn one, 2,000 tile rows per transaction, then delete the scratch partitions. |
 
 The end of the heap is fixed when the generation starts. A row updated during
 the scan can move to a block already passed and be missed until the next
@@ -1438,8 +1448,10 @@ times, tile rows, systems and payload bytes.
 
 ### Pacing, space and interruption
 
-`--delay-ms` (default 25) pauses after each range and each write batch and
-holds no transaction open. `--limit-ranges N` stops after N ranges with the
+The build rests after each range for a share of the time that the read took
+(`--rest-percent`, default 50), so that searches get longer breaks when the disk is slow.
+`--delay-ms` (default 25) is the least rest after a range, and the pause after each write
+batch. No transaction is open meanwhile. `--limit-ranges N` stops after N ranges with the
 checkpoint saved, for a bounded first pass. The build checks free space on the
 scratch volume before each checkpoint and on `--database-volume` before each
 write batch, against `--disk-reserve-bytes` (default 10 GiB). Below the reserve
@@ -1460,15 +1472,36 @@ generation is kept until the next build publishes, so a page that loaded it
 keeps finding its tiles for at least one build. The explorer rereads the
 manifest every 30 seconds while it is visible and moves to the new generation.
 
+### Remove old generations
+
+A build removes old generations of its own accord only as in `prune` above. Two of each format
+stay, so after a change of the format the old ones stay for good. `remove-old` lists
+what else can go, with its size, and removes nothing:
+
+```sh
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles remove-old
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles remove-old --generations 3,4
+```
+
+The second command removes exactly the named generations. It removes nothing if one of them has to stay: the
+active generation, the one that a rollback goes back to, an unfinished build, and the newest number, because
+browsers keep tiles by number and the next build would use it again. Interrupted, it can be run again.
+
+`last_of_format` marks the last generation that a page from before a newer format can read. Without it, such a
+page has no map until it is loaded again. PostgreSQL uses the freed space for later tiles; the files get smaller
+only with `VACUUM FULL edda_galaxy.explorer_tile`, which keeps readers out while it runs.
+
 ### Recovery
 
 | Situation | Action |
 | --- | --- |
 | Interrupted, killed, or stopped at the reserve | Free space if needed, then rerun the same command. Tile inserts are idempotent per tile key. |
 | `unfinished explorer generation(s) … exist` | Another scratch directory owns a building generation. Resume from it with `--scratch`, or pass `--restart` to delete that generation's tiles and row. |
+| `the active generation has format …` | The build would replace it with a lower format. Add the `--format` that the message names. |
+| `… in this scratch directory cannot go on` | The message names the setting that differs. Rerun with the setting of the build, or pass `--restart` to discard it. |
 | `scratch checkpoint version 1 is not 2` | An earlier release left an unfinished build. Pass `--restart`. A finished one is ignored. |
 | `scratch data was lost` or `not a matching … generation` | The scratch no longer matches the database, for example after a system crash or a `--restart` elsewhere. Pass `--restart`. |
-| A bad generation was published | Rerun `build`. The new generation replaces it for readers; the following build prunes it. |
+| A bad generation was published | [Roll it back](plans/EXPLORER-HEIGHT-BUILD.md#roll-back-one-publication), or rerun `build`: the new generation replaces it for readers, and a later build prunes it. |
 | Tiles must be removed entirely | Delete from `edda_galaxy.explorer_tile` in batches by generation, then the generation rows. The explorer falls back to the coverage snapshot. |
 
 Scratch partition files are not synced one by one. The checkpoint, which is

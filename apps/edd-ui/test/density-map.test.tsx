@@ -471,10 +471,10 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				let available = true;
 				globalThis.fetch = Object.assign(async (input: URL | string | Request) => {
 					const { pathname, search } = new URL(String(input), "http://fixture.test");
-					if (pathname + search === explorerFeedPath) return Response.json(available ? {
+					if (pathname + search === `${explorerFeedPath}?formats=1,2,3`) return Response.json(available ? {
 						status: "available", generation: "4", format: 1, started_at: "2026-12-13T01:00:00Z", completed_at: null, manifest: pyramid.manifestJson,
 					} : { status: "unavailable" });
-					expect(pathname).toStartWith(`${explorerFeedPath.split("?")[0]}/tiles/4/`);
+					expect(pathname).toStartWith(`${explorerFeedPath}/tiles/4/`);
 					const bytes = pyramid.bytes.get(pathname.split("/").slice(-3).join("/"));
 					return new Response(bytes ?? null, { status: bytes ? 200 : 404 });
 				}, { preconnect: originalFetch.preconnect });

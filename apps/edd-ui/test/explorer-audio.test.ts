@@ -59,8 +59,9 @@ test("equal drags at different scales drive equal wind and different layers from
 
 test("only a completed approach chimes once, including an orbit with many frames", () => {
 	const events: string[] = [];
+	const chimed: (string | undefined)[] = [];
 	const cues = navigation({
-		depart: () => events.push("departure"), silence: () => events.push("fade"), chime: () => events.push("arrival"),
+		depart: () => events.push("departure"), silence: () => events.push("fade"), chime: chosen => { events.push("arrival"); chimed.push(chosen?.address); },
 	});
 	cues.cancel();
 	cues.arrive();
@@ -72,10 +73,11 @@ test("only a completed approach chimes once, including an orbit with many frames
 	expect(events.at(-1)).toBe("fade");
 	expect(events).not.toContain("arrival");
 	cues.depart();
-	cues.arrive();
-	cues.arrive();
+	cues.arrive({ address: "1001" });
+	cues.arrive({ address: "1001" });
 	expect(cues.flying).toBe(false);
-	cues.select();
+	cues.select({ address: "1002" });
+	expect(chimed).toEqual(["1001", "1002"]);
 	expect(events.filter(e => e !== "fade")).toEqual(["departure", "departure", "arrival", "arrival"]);
 });
 

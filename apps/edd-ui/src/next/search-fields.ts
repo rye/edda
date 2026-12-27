@@ -29,6 +29,8 @@ export type Field = {
 		kind: "number"; min: number; max?: number; integer?: boolean;
 		/** A value below this other number field's value can match nothing. */
 		notBelow?: { key: string; problem: string };
+		/** Set with a slider. It needs a `max` and an `initial` value. */
+		slider?: boolean;
 	}
 	| { kind: "choice"; options: readonly Segment[] }
 	| { kind: "toggle" }

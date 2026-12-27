@@ -8,16 +8,16 @@ import { commanderPlace, unavailableText, type CommanderLocation } from "./comma
 import type { MapAudio } from "./audio/controls";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
-import type { MapReading } from "./legend";
+import type { FrameMode } from "./splat";
 import styles from "./toolbar.module.css";
 
 /** What the hue can show, with what each one means. */
-const colorModes: readonly (readonly [MapReading, string, string])[] = [
+const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
 	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
-	["potential", "Exploration potential", "Estimated systems missing from this catalog. Yellow means many, purple means few and gray means too little evidence."],
+	["potential", "Exploration potential", "Stars that nobody has shared a scan of. Brightness shows how many there are, and yellow that most of the known stars there have none."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }
@@ -115,12 +115,12 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, tour, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, tour, bookmarks, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
-	color: MapReading;
-	setColor: (mode: MapReading) => void;
+	color: FrameMode;
+	setColor: (mode: FrameMode) => void;
 	/** The ages that the map can compare with, and the chosen one. */
 	steps: readonly AgeStep[];
 	step?: AgeStep;
@@ -134,6 +134,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	trip?: Toggle;
 	/** The planner of a Grand Tour. */
 	tour: Toggle;
+	/** The marks of the player's bookmarks. Undefined for those who can't keep any. */
+	bookmarks?: Toggle;
 	orbit: Toggle;
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
@@ -204,12 +206,13 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 				<MenuFold icon="layers" label="Color by" value={shortColor}>{colors}</MenuFold>
 				<MenuFold icon="compass" label="Fly to">{places}</MenuFold>
 				<h3>Other pages</h3>
-				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
+				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="bookmark" to="/bookmarks">Bookmarks</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
 				<h3>Map</h3>
 				<div className={styles.wide}><MenuItem pressed={legend.on} hotkey="H" onClick={legend.toggle}>Legend and scale</MenuItem></div>
 			</>}
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
 				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
+			{bookmarks && <MenuItem icon="bookmark" pressed={bookmarks.on} onClick={bookmarks.toggle} note="Show them on the map.">Bookmarks</MenuItem>}
 			{/* Narrow windows have no room for the button beside this menu, nor for the legend. */}
 			<div className={styles.narrow}><MenuItem pressed={legend.on} onClick={legend.toggle} note="Show them at the bottom of the map.">Scale and position</MenuItem>
 				<MenuItem icon="layers" pressed={explain.on} onClick={explain.toggle} note="What the colors and points mean.">Legend</MenuItem></div>

@@ -56,8 +56,9 @@ export function CommanderAccess({ children }: { children: ReactNode }) {
 		},
 	}), [commanders, chosen]);
 	// Naming the commander in the revision keeps what is loaded for one from showing for another.
-	const credentials = useMemo(() => ({ ...session, commander: chosen, revision: chosen === undefined ? revision : `${revision} ${chosen}` }),
-		[session, chosen, revision]);
+	const isWithoutCommander = commanders?.length === 0;
+	const credentials = useMemo(() => ({ ...session, commander: chosen, isWithoutCommander, revision: chosen === undefined ? revision : `${revision} ${chosen}` }),
+		[session, chosen, isWithoutCommander, revision]);
 	// Most pages work without the list, so its failure must not hide them. A retry resets the error, but not this count.
 	if (!commanders && !query.errorUpdateCount) return <p role="status">Loading commanders…</p>;
 	return <choiceContext.Provider value={choice}>

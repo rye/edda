@@ -207,12 +207,13 @@ pub enum Obstacle {
 }
 
 /// The searches in [`measure::KINDS`] that are one walk from the inside out.
-pub const RESUMABLE_KINDS: [&str; 5] = [
+pub const RESUMABLE_KINDS: [&str; 6] = [
 	"systems",
 	"bodies",
 	"stations",
 	"markets",
 	"carrier-materials",
+	"colonies",
 ];
 
 /// Why a search of this kind with this filter can't go on, or nothing if it can.

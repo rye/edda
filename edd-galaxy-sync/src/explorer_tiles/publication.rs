@@ -7,7 +7,7 @@ use super::{
 use crate::database::{tiles as stored, tiles::StoredTile};
 use anyhow::{Context, Result, ensure};
 use edd_galaxy::{
-	explorer::{self, Decoded, Encoded, FORMAT, Kind, TileCounts, TileId, decompress, v2},
+	explorer::{self, Decoded, Encoded, FORMAT, Kind, TileCounts, TileId, decompress, v2, v3},
 	storage_limit::check_space,
 };
 use serde_json::json;
@@ -53,7 +53,7 @@ impl Builder<'_> {
 		let mut counts = TileCounts::default();
 		let (mut root, mut leaves, mut bytes) = (None, 0u64, 0u64);
 		let stop = self.stop;
-		let format = state.codec.format;
+		let format = state.codec.number;
 		stored::each(&mut self.db, state.generation, |tile| {
 			if stop.load(Ordering::Relaxed) {
 				return Ok(ControlFlow::Break(()));
@@ -65,10 +65,10 @@ impl Builder<'_> {
 				payload,
 			} = tile;
 			let raw = decompress(payload)?;
-			if format == FORMAT {
-				validate(&explorer::decode(&raw)?, id, systems, kind)?;
-			} else {
-				validate(&v2::decode(&raw)?, id, systems, kind)?;
+			match format {
+				FORMAT => validate(&explorer::decode(&raw)?, id, systems, kind)?,
+				v2::FORMAT => validate(&v2::decode(&raw)?, id, systems, kind)?,
+				_ => validate(&v3::decode(&raw)?, id, systems, kind)?,
 			}
 			hashes.entry(id.partition()).or_default().update(payload);
 			bytes += payload.len() as u64;
@@ -114,7 +114,7 @@ impl Builder<'_> {
 
 	pub(super) async fn publish(&mut self, state: &mut State) -> Result<()> {
 		ensure!(
-			state.codec.format == FORMAT
+			state.codec.number == FORMAT
 				|| (self.options.confirm_compatible_reader
 					&& self.options.publish_generation == Some(state.generation)),
 			"compatible reader confirmation required"
@@ -123,7 +123,7 @@ impl Builder<'_> {
 		if self.stopped() {
 			return Ok(());
 		}
-		let manifest = state.codec.manifest(state.manifest()?, state.midnight)?;
+		let manifest = state.stored_manifest()?;
 		let coverage = self.coverage(state).await?;
 		ensure!(
 			coverage["systems"] == state.systems()

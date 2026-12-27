@@ -48,6 +48,11 @@ const SHARED: &[&str] = &[
 	"/health/reader",
 	"/health/ready",
 	"/v1/commanders",
+	// These belong to an account, whatever commander it looks at.
+	"/v1/dashboard/bookmarks",
+	"/v1/dashboard/bookmarks/remove",
+	"/v1/dashboard/colony-plans",
+	"/v1/dashboard/colony-plans/remove",
 	"/v1/dashboard/commanders",
 	"/v1/dashboard/database",
 	// These belong to an account. A request for a new one may name a commander.

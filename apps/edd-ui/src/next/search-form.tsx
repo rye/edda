@@ -58,6 +58,12 @@ export function FieldControl({ field, value, problem, change }: { field: Field; 
 					{field.options.map(([option, label]) => <option key={option} value={option}>{label}</option>)}</select>
 			</Labeled>;
 		default: {
+			if (field.kind === "number" && field.slider) return <div className="search-slider">
+				<Labeled label={field.label} hint={field.hint} problem={wrong}>
+					<input name={field.key} type="range" min={field.min} max={field.max} step={1} value={value} onChange={event => change(event.target.value)} />
+				</Labeled>
+				<output aria-hidden="true">{value} of {field.max}</output>
+			</div>;
 			const suggest = field.kind === "text" ? field.suggest : undefined;
 			return <>
 				{/* Numbers stay text so that an unusable value is still visible next to its problem. */}
@@ -157,6 +163,8 @@ export function SearchForm({ mode, draft, problems, place, edit, fill, submit, i
 	return <Panel className="search-panel">
 		<form id={id} className="search-form" noValidate onSubmit={submit} aria-label={`Search ${mode.label.toLowerCase()}`}>
 			{mode.presets && <Chips label={mode.presets.label}>{mode.presets.items.map(preset => <Chip key={preset.label} pressed={preset.alone ? undefined : filled(preset, draft)}
+				// On a phone they are in a row that scrolls, and a browser leaves one alone of which only the edge can be seen.
+				onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
 				onClick={() => fill(preset.fields, preset.alone)}>{preset.label}</Chip>)}</Chips>}
 			<div className="search-main">
 				{first}

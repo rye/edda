@@ -1,15 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { shipValue, type OwnedShips, type ShipRow, type StoredModule } from "../commander-api";
 import { blueprintName, moduleClass, moduleName } from "../names/modules";
 import { shipName } from "../names/ships";
 import { usePageLocation } from "../page-location";
-import { Ago, Badge, Empty, Field, Hero, Icon, ShipArt, Stat, StatStrip, Table, Tabs, useTab, type Column } from "../ui";
+import { Ago, Badge, Button, Empty, Field, Hero, Icon, Loading, ShipArt, Stat, StatStrip, Table, Tabs, useTab, type Column } from "../ui";
 import styles from "./commander.module.css";
 import { Loaded, PlaceLink, StationLink, Trust } from "./parts";
 import { useRead } from "./reads";
-import { Ship } from "./ship";
 import { count, credits, place, plural, shipTitle, short, span } from "./words";
+
+type ShipPage = typeof import("./ship").Ship;
+/** With the slots of all types of ships, which nothing else needs. */
+const Ship = lazy<ShipPage>(() => import("./ship").then(({ Ship }) => ({ default: Ship }), () => ({
+	default: () => <Empty title="This ship cannot be shown" icon="warning" action={<Button icon="refresh-cw" onClick={() => location.reload()}>Reload the page</Button>}>A part of the page did not load.</Empty>,
+})));
 
 const orders = { value: "Most valuable first", name: "By name", place: "By place" } as const;
 type Order = keyof typeof orders;
@@ -29,7 +34,7 @@ export function Ships() {
 		if (!id && opened.current) document.getElementById(`ship-${opened.current}`)?.focus({ preventScroll: true });
 		opened.current = id;
 	}, [id]);
-	return id ? <Ship key={id} id={id} moved={opened.current !== id} /> : <Fleet />;
+	return id ? <Suspense fallback={<Loading lines={12} />}><Ship key={id} id={id} moved={opened.current !== id} /></Suspense> : <Fleet />;
 }
 
 function Fleet() {

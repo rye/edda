@@ -19,7 +19,7 @@ pub const BANDS: usize = HEIGHT_EDGES_LY.len() + 1;
 pub type Heights = [u32; BANDS];
 // Each extra run needs at least one intervening zero, saving four count
 // bytes at a cost of two run header bytes. One full run is the largest.
-const MAX_PROFILE_BYTES: usize = 3 + 4 * BANDS;
+pub(super) const MAX_PROFILE_BYTES: usize = 3 + 4 * BANDS;
 pub const MAX_AGGREGATE_BYTES: usize =
 	super::HEADER_BYTES + GRID_CELLS * (2 + super::AGGREGATE_RECORD_BYTES + MAX_PROFILE_BYTES);
 
@@ -71,7 +71,7 @@ pub fn band(y: f32) -> Option<usize> {
 		.then(|| HEIGHT_EDGES_LY.partition_point(|&edge| f32::from(edge) <= y))
 }
 
-fn check_total(heights: &Heights, systems: u32) -> Result<()> {
+pub(super) fn check_total(heights: &Heights, systems: u32) -> Result<()> {
 	ensure!(
 		heights.iter().copied().map(u64::from).sum::<u64>() == u64::from(systems),
 		"height counts do not sum to cell systems"
@@ -178,31 +178,37 @@ pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Ve
 	out[..4].copy_from_slice(MAGIC);
 	for cell in cells {
 		check_total(&cell.heights, cell.base.systems)?;
-		let runs = out.len();
-		out.push(0);
-		let mut i = 0;
-		while i < BANDS {
-			if cell.heights[i] == 0 {
-				i += 1;
-				continue;
-			}
-			out[runs] += 1;
-			let start = i;
-			while i < BANDS && cell.heights[i] != 0 {
-				i += 1;
-			}
-			out.extend([u8::try_from(start)?, u8::try_from(i - start)?]);
-			for count in &cell.heights[start..i] {
-				out.extend(count.to_le_bytes());
-			}
-		}
+		write_profile(&mut out, &cell.heights)?;
 	}
 	Ok(out)
 }
 
-fn read_cell(base: super::Cell, extra: &mut &[u8]) -> Result<Cell> {
+/// Append the runs of occupied bands.
+pub(super) fn write_profile(out: &mut Vec<u8>, heights: &Heights) -> Result<()> {
+	let runs = out.len();
+	out.push(0);
+	let mut i = 0;
+	while i < BANDS {
+		if heights[i] == 0 {
+			i += 1;
+			continue;
+		}
+		out[runs] += 1;
+		let start = i;
+		while i < BANDS && heights[i] != 0 {
+			i += 1;
+		}
+		out.extend([u8::try_from(start)?, u8::try_from(i - start)?]);
+		for count in &heights[start..i] {
+			out.extend(count.to_le_bytes());
+		}
+	}
+	Ok(())
+}
+
+pub(super) fn read_profile(extra: &mut &[u8]) -> Result<Heights> {
 	let runs = usize::from(*extra.split_off_first().context("missing run count")?);
-	ensure!((1..=BANDS.div_ceil(2)).contains(&runs), "invalid run count");
+	ensure!(runs <= BANDS.div_ceil(2), "invalid run count");
 	let mut heights = [0; BANDS];
 	let mut next = 0;
 	for _ in 0..runs {
@@ -225,6 +231,12 @@ fn read_cell(base: super::Cell, extra: &mut &[u8]) -> Result<Cell> {
 		}
 		next = end + 1;
 	}
+	Ok(heights)
+}
+
+/// No cell is empty, so a profile without runs fails the total.
+pub(super) fn read_cell(base: super::Cell, extra: &mut &[u8]) -> Result<Cell> {
+	let heights = read_profile(extra)?;
 	check_total(&heights, base.systems)?;
 	Ok(Cell { base, heights })
 }
@@ -232,7 +244,13 @@ fn read_cell(base: super::Cell, extra: &mut &[u8]) -> Result<Cell> {
 /// # Errors
 /// Rejects other versions, invalid columns and noncanonical or inconsistent runs.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {
-	super::decode_as(bytes, *MAGIC, 7..=MAX_PROFILE_BYTES, read_cell)
+	super::decode_as(
+		bytes,
+		*MAGIC,
+		super::POPULATION_FLAGS,
+		7..=MAX_PROFILE_BYTES,
+		read_cell,
+	)
 }
 
 impl Pyramid {

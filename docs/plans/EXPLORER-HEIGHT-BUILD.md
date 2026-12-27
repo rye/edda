@@ -1,9 +1,12 @@
 # Build and publish height-aware Explorer generations
 
 The [builder](../../edd-galaxy-sync/src/explorer_tiles.rs) defaults to format 1
-and publishes it automatically as before. Format 2 is opt-in. It measures the
+and publishes it automatically, unless a higher format is active: then it refuses, and `--allow-lower-format`
+overrides that. Format 2 is opt-in. It measures the
 [height bands](../design/GALAXY-EXPLORER.md#tile-format-2) from a new scan of
-`galaxy.system`. Format 1 moments cannot recover those counts. Both formats
+`galaxy.system`. Format 3 is opt-in too, and adds the
+[systems without a scan](../design/GALAXY-EXPLORER.md#tile-format-3). It is built, verified, published and rolled back like
+format 2, with `--format 3` in each command below. [What differs](#format-3) is at the end. Format 1 moments cannot recover those counts. Both formats
 use the [existing tables](../../migrations/0085_galaxy_operations.sql).
 
 A live scan, publication with pruning, or rollback requires a separate operator
@@ -32,7 +35,7 @@ both tree depth and compression. Repeat with a larger sample when uncertain.
 - `projected_payload_bytes` combines gzip leaf and aggregate bytes.
   `projected_scratch_bytes` includes overlapping 23-byte scan and spatial
   records, temporary sorting space, summaries and a 16 MiB checkpoint allowance.
-  Each occupied level-5 cell costs 144 bytes in format 1 or 240 in format 2,
+  Each occupied level-5 cell costs 144 bytes in format 1, 240 in format 2 or 336 in format 3,
   plus a header per partition. The projection caps occupancy at 4,194,304 cells.
 - `projected_peak_memory_bytes` estimates the largest of scan buffers, an
   address bucket and a recursive partition build including buffered tiles,
@@ -57,9 +60,11 @@ both tree depth and compression. Repeat with a larger sample when uncertain.
 "$EDDINGTON" galaxy --root "$ROOT" explorer-tiles status --scratch "$SCRATCH"
 ```
 
-Repeat to resume. The range limit bounds scan reads only. Reaching the end
+Repeat to resume. A build that got a smaller range from a slow disk keeps it, also when resumed. The range limit bounds scan reads only. Reaching the end
 continues through tile writes, then stops at `phase=publish`, `complete=false`.
-The database row stays `building`. SIGINT or SIGTERM requests a checkpoint.
+The database row stays `building`, and the build prints the command that publishes it.
+In format 3 the report has `unscanned_check`, `unscanned` and `unscanned_percent`. `unscanned_warning` is set if
+no system or every system is without a scan: then something is missing in the store, so do not publish. SIGINT or SIGTERM requests a checkpoint.
 On resume use the same format, leaf cap and scratch. Checkpoint version 3
 binds the codec and exact edges to the generation, start time and UTC day.
 An unfinished older checkpoint requires an explicit `--restart` after review.
@@ -71,7 +76,7 @@ last read per address before distributing rows to level-6 spatial partitions,
 including addresses that moved across boundaries. A moving heap can still
 miss updates. Treat the scan start as a freshness bound. The summarize phase
 sorts each partition and saves full-precision statistics plus all 24 counts
-for format 2. Every summary has a version, format, partition and applicable
+for format 2 and later. Every summary has a version, format, partition and applicable
 edges, with a digest in the checkpoint. Subtrees and upper tiles count all
 deduplicated systems before limiting maximum-depth leaves to 262,144 records.
 
@@ -116,7 +121,7 @@ without inserting another snapshot.
 
 Check the following before and after release or rollback. The first row must
 match the active generation. For a rollback, both rows must match, and the
-first must have format 2. A legacy reader may still select a retained format 1
+either can have any format. A legacy reader may still select a retained format 1
 manifest while the global store snapshot follows the newest active generation.
 
 ```sql
@@ -156,8 +161,38 @@ seconds for the manifest cache and the client's next refresh, then recheck the
 pair and both root URLs. Later builds allocate IDs above withdrawn generations.
 After publication pruning retains the newest two active generations per format
 and the newest withdrawn generation, deleting obsolete tiles in batches of
-2,000. Store snapshots retain their separate three-entry history. Rollback
+2,000. [`remove-old`](../GALAXY-SYNC.md#remove-old-generations) removes those of a format that is no longer built. Store snapshots retain their separate three-entry history. Rollback
 requires the immediate predecessor and its snapshot to still be present.
+
+## Format 3
+
+Whether a system has a scan is decided while the heap is read. `--unscanned-check` chooses how:
+
+- `bodies` (default) looks for a star or planet in `galaxy.body`, by primary key, and only for systems without a reported total or a population.
+- `totals` skips that. It costs nothing more than format 2, and also counts systems whose bodies were scanned
+  before anybody reported a total.
+
+Resume with the same choice. The manifest keeps it as `unscanned_check`.
+
+The lookups are what the build takes longer for. With 1 million made-up systems of which 45% had no total,
+everything in memory, a scan took about 0.1 s with `totals` and 1 s with `bodies`: about 2 µs for each lookup. Neighbors
+in the heap rarely are neighbors in the index, so on a large store most lookups read from the disk:
+
+| Lookups | In memory | One read each, at 0.1 ms | One read each, at 0.3–0.8 ms |
+| ---: | ---: | ---: | ---: |
+| 90 million | 3 min | 2.5 h | 8–20 h |
+
+These are estimates. They are reading time only: by default the build also rests for half of it, which adds half to them.
+`projected_scan_seconds` of the dry run includes the rests. Run the dry run with each choice on the target before the
+build. With `bodies`, a range has 128 blocks, so that one statement has at most about 10,000 lookups. `--rest-percent`
+and `--delay-ms` leave room for searches and live capture, and SIGINT stops at a checkpoint.
+
+A format 3 generation is about 2–4% larger than one of format 2, or 0.5–1.1 bytes for each system.
+
+Update the readers first. A reader from before format 3 asks for formats 1 and 2 only and keeps its generation. A new reader with
+an old generation shows the systems from plotted routes and says that the map was not updated yet. Publishing the
+first format 3 generation keeps the newest two of the other formats. Later builds have to name `--format 3` again.
+Without it they are refused, because the map would lose the counts.
 
 ## Portable checks
 

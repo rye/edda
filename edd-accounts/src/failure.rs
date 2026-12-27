@@ -35,6 +35,14 @@ pub enum Failure {
 	CollectorRefused,
 	/// A collector reports more commanders than one PC has.
 	TooManyCommanders,
+	/// The account would have more bookmarks than one may keep.
+	TooManyBookmarks,
+	/// The account would have more colony plans than one may keep.
+	TooManyColonyPlans,
+	/// Somebody else has signed in since the page was loaded.
+	OtherAccount,
+	/// The value that a change starts from is not there anymore.
+	ChangedElsewhere,
 	NotFound,
 	Invalid,
 	WrongOrigin,
@@ -59,6 +67,10 @@ impl Failure {
 			Self::CodeInvalid => (StatusCode::NOT_FOUND, "code_invalid"),
 			Self::CollectorRefused => (StatusCode::UNAUTHORIZED, "collector_refused"),
 			Self::TooManyCommanders => (StatusCode::CONFLICT, "too_many_commanders"),
+			Self::TooManyBookmarks => (StatusCode::CONFLICT, "too_many_bookmarks"),
+			Self::TooManyColonyPlans => (StatusCode::CONFLICT, "too_many_colony_plans"),
+			Self::OtherAccount => (StatusCode::CONFLICT, "other_account"),
+			Self::ChangedElsewhere => (StatusCode::CONFLICT, "changed_elsewhere"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
 			Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
 			Self::WrongOrigin => (StatusCode::FORBIDDEN, "wrong_origin"),

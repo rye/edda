@@ -15,6 +15,7 @@ has their limits and how to switch them on.
 | `galaxy_materials` | `materials` | Where do I collect a raw material, and where is the next trader? |
 | `galaxy_carrier_materials` | `carrier-materials` | Which fleet carrier sells or buys this on-foot material? |
 | `galaxy_changes` | `changes` | What changed near me since my last visit? |
+| `galaxy_colonies` | `colonies` | Which system is worth claiming? ([scores](#systems-to-colonize)) |
 | `galaxy_boxel_gaps` | `boxel-gaps` | Which systems are probably missing in the records? ([guide](BOXEL-GAPS.md)) |
 | – | `boxel-estimates` | How many systems are probably missing in each cube? ([guide](BOXEL-ESTIMATES.md)) |
 | `galaxy_route` | `route` | How does my ship get there in few jumps? ([guide](ROUTES.md)) |
@@ -71,6 +72,7 @@ gets from a question to a search, see
 | `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station`, `farming`, `farming_order` (`rank`, `distance`; see [material farming](#material-farming)) |
 | `carrier-materials` | `material`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_age_hours`, `order` (`price`, `distance`) |
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
+| `colonies` | `weights`, `must_have` (*every*), `min_landable`, `home_system`, `claim_faction`, `claim_allegiance`, `departure_faction`, `departure_power`, `acquisition_power` (see [systems to colonize](#systems-to-colonize)) |
 
 The answer has `rows`, nearest first unless the search ranks them. With
 `search_complete: false` the time was up: nothing is missing nearer than
@@ -122,8 +124,8 @@ also those that have nothing to do with the search. **While reports are being im
 most searches therefore can't go on.** The center, the filters, the radius and the limit
 stay those of the first request, also if the commander has moved since.
 
-**What can go on.** `systems`, `bodies`, `stations`, `markets` and `carrier-materials`.
-Otherwise `continuation` is `{"unavailable": "…"}` with a reason:
+**What can go on.** `systems`, `bodies`, `stations`, `markets`, `carrier-materials` and
+`colonies`. Otherwise `continuation` is `{"unavailable": "…"}` with a reason:
 
 | Reason | Meaning |
 | --- | --- |
@@ -495,27 +497,127 @@ in Odyssey. Treat the share as a historical comparison of reported composition.
 It cannot establish node density, current drop probability, drops per hour or
 guaranteed yield. The brain-tree reports have their own coordinates and sources.
 
-## Exploration pockets and potential colonies
+## Systems to colonize
 
-Under **Search → Systems**, choose a preset, adjust the fields and submit.
-Presets retain the center and radius, using 200 ly for a blank radius.
-If a search runs out of time, center it on the relevant claim station's
-system or Stronghold and try a smaller radius.
+`colonies` ranks every system within the radius that could be claimed: nobody is known to
+live there, it has no known station, and an inhabited system is within 15 light-years. In
+the dashboard it is **Search → Colonization**.
+
+```json
+{"near_system": "Sol", "radius_ly": 150, "filter": {
+	"weights": {"supplies": 10, "room": 5, "special": 1, "location": 3},
+	"must_have": ["landable_rocky"], "claim_faction": "East India Company"}}
+```
+
+| Filter | Meaning |
+| --- | --- |
+| `weights` | How much each of the four scores counts, 0 to 10. 5 if left out. |
+| `must_have` | *Every* one of `landable_rocky`, `landable_metal`, `earth_like`, `water_world`, `terraformable`, `life`, `pristine_rings`, `black_hole_or_neutron_star`, `full_scan` |
+| `min_landable` | Least number of landable planets and moons |
+| `home_system` | A home or supply system. The location then counts the distance to it, not to the start. |
+| `claim_faction`, `claim_allegiance` | Who owns the station with the System Colonisation contact, within 15 light-years |
+| `departure_faction`, `departure_power` | Who controls the system with that station. The contact must have been reported there. |
+| `acquisition_power` | The power that must reach the system: a Fortified system within 20 light-years or a Stronghold within 30 |
+
+### How the scores work
+
+Each score is a sum of points, at most 100. The total is the mean of the four by their
+weights. Points are only added for what somebody reported, so a scan can raise a score and
+never lower it. The table is in `edd-galaxy-search/src/colony/points.rs`.
+
+| Score | What counts | First | Each more | Most |
+| --- | --- | --- | --- | --- |
+| `supplies` | Landable rocky worlds | 45 | 5 | 65 |
+| | One of them within 2,000 ls of the star | 10 | | 10 |
+| | A landable rocky ice world | 10 | | 10 |
+| | Landable high metal content or metal-rich worlds | 14 | 2 | 20 |
+| | A metallic, metal-rich or rocky ring or belt | 5 | | 5 |
+| `room` | Landable planets and moons | 5 | 5 | 60 |
+| | Those within 5,000 ls of the star | 4 | 2 | 20 |
+| | All planets and moons | 1 | 1 | 20 |
+| `special` | Earth-like worlds | 40 | 10 | 60 |
+| | Water worlds | 20 | 5 | 30 |
+| | An ammonia world | 10 | | 10 |
+| | Terraformable worlds | 5 | 2 | 15 |
+| | Worlds with life | 4 | 2 | 10 |
+| | Worlds with pristine rings | 5 | 5 | 15 |
+| | Hotspots | 2 | 2 | 10 |
+| | Black holes | 25 | 5 | 30 |
+| | Neutron stars | 15 | 5 | 20 |
+| `location` | Distance to the home system, or else to the start | 40 at 0 ly, 0 at 100 ly | | 40 |
+| | Distance to a system with a million people and a refinery, extraction or industrial economy | 30 at 0 ly, 0 at 30 ly | | 30 |
+| | Inhabited systems within 15 light-years | 2 | 2 | 10 |
+| | A power that reaches the system | 20 | | 20 |
+
+These points are a judgment, not a rule of the game. Change the weights to rank by what
+matters to you. In the dashboard the presets **Self-sufficient**, **Sprawling**, **Showpiece**
+and **Frontline** each set the four weights. The others fill in who owns the claim station and
+which power is near, and leave the weights as they are.
+
+### What a row says
+
+- `total`, and `scores` with the `score` of each aspect and its `reasons`: the `fact`, how
+  many (`count`) or how far (`distance_ly`), and its `points`.
+- `scan` with a `state`: `complete`, `partial`, `unknown_total` if nobody reported how many
+  bodies there are, or `none`. A low score of a system without a complete scan says little.
+  Even a complete one can lack life, hotspots and ring reserves, which other scans report.
+- `bodies` with the number of stars, planets and landable ones, and of each class. `rings`
+  with their class, the reserves and the hotspots. `refinery_world` is the landable rocky
+  world nearest to the star.
+- `port_economies`: which economies the bodies give a port, by the
+  [notes of the game](COLONISATION.md#economies-by-body), and how many bodies each. How
+  strong they get is player research.
+- `claim_station`: the nearest station with the contact that fits the filters, its owner
+  and when it was last seen (`docked_at`). Null means that nobody reported one.
+- `nearest_inhabited`, `supply_hub` and `power_support` with their distance.
+- `distance_ly` from the start, and `home_distance_ly` from the home system.
+- `warnings`: what can mean that the system is taken after all, each with its `kind`, the
+  `name` of a station and when it was last reported (`seen_at`).
+
+| Warning | Meaning |
+| --- | --- |
+| `unknown_population` | Nobody reported whether people live there. |
+| `unknown_station` | A station was reported there without its type. It can be a port, or a carrier that is gone. |
+| `construction_site` | A construction site was there, and its claim has probably ended. |
+| `colonization_beacon` | Somebody saw a colonization beacon, or the place to deploy one. It belongs to a claim, which may have ended since. |
+
+A claim ends if its first port is not finished in four weeks. A system with a construction
+site is therefore left out, unless a complete report of the system says that nobody lives
+there more than five weeks after the site was last reported. Without such a report an ended
+claim still hides its system.
+
+If the time ends before the facts of the best systems are read, those rows have
+`details_missing: true`. Their scores are complete.
+
+**What no report shows.** Claims by others, permits that a system needs, free building
+sites, an orbital site for the first port and what a port will produce are only visible in
+the game.
+
+**How it reads.** It walks outward like the other searches, but reads each map cell only
+once. It compares inhabited systems in memory and counts the bodies of about 500 systems at
+a time, nearest first. If the time is up, it says how far it got, everything that was
+counted by then is in the answer, and it can [go on](#continue-a-partial-search). How far it
+gets depends on how many systems are known there and how much of them is in the memory of
+the server.
+
+## Exploration pockets and influence
+
+Under **Search → Systems**, choose a preset or fill in the fields, and submit.
+Presets keep the center and radius, using 200 ly for a blank radius.
 
 - **EIC influence** uses `faction` on populated targets. Compare the faction's
   reported influence, active and pending states with the system controller.
   A pending expansion doesn't establish which system it will reach.
-- **EIC colonies** requires `claim_faction` East India Company. **Imperial
-  colonies in Arissa’s reach** uses `claim_allegiance` empire and independent
-  Powerplay support. Both look for zero population, a potential colony and
-  a landable rocky world. `survey: "overview"` shows known planets even with
-  missing or positive footfall reports. Add a minimum lead count to narrow it.
 - **Arissa acquisition targets** combines `min_population: 1`,
   `power_states: ["unoccupied"]` and `acquisition_power: "arissa_lavigny_duval"`.
   Check the dates of both Powerplay reports and confirm available actions
   in the current [Powerplay cycle](https://newp.io/powerplay).
-- **Fill EIC + Arissa colony search** applies the stricter combined conditions
-  in this `galaxy_systems` request from the last confirmed location.
+
+Older links from Systems with `colonizable` open Colonization, which names the filters that
+it doesn't have. Other links stay in Systems. The API still has all of the filters for
+`systems`, for example to find pockets of first-footfall leads that can be claimed. There
+`colonizable` leaves out every system with a construction site or a station of an unknown
+type, because its rows have no warnings:
 
 ```json
 {
@@ -564,7 +666,7 @@ system or Stronghold and try a smaller radius.
   Power while retaining the EIC requirement. Independent `support` checks
   [Powerplay acquisition range](https://edfieldmanual.com/wiki/PP2) from
   a Fortified system within 20 ly or Stronghold within 30 ly.
-- Check claims, available orbital and surface sites, the colonisation
+- Check claims, available orbital and surface sites, the System Colonisation
   contact and Powerplay eligibility in game. A rocky world is a lead for a
   [surface Refinery market](COLONISATION.md#economy-mixture-and-construction-supply).
   A System Architect still needs to plan for outfitting, verify local supply
@@ -591,6 +693,9 @@ Every system is in exactly one state. `catalog` accepts any of those it lists:
 | `zero_total` | The reported total is 0, and nothing is cataloged. Every system has a star at which ships arrive, so doubt the total. | A honk can correct it |
 | `inconsistent` | More stars and planets are cataloged than the reported total. | A honk can correct it |
 | `count_matches` | The total equals the number of cataloged stars and planets. | See `lacking_detail` |
+
+The [exploration potential](EXPLORATION-POTENTIAL.md#what-counts-as-a-star-without-a-scan) on the galaxy map shows the
+systems with `reported_total` null and `cataloged` 0. Those are the `undated` and `no_total` ones without a known star or planet.
 
 Mapping is a separate opportunity, whatever the state. A gap doesn't mean that
 nobody has been there: people explore without sending reports. So neither an

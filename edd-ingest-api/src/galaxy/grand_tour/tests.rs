@@ -1,6 +1,6 @@
 use crate::{
+	database::GalaxyReader,
 	galaxy::test_routes::{READER, call, json_body, request, routes},
-	galaxy_connection::GalaxyReader,
 	tests::{Temp, query_test_app, record_journal},
 };
 use axum::http::StatusCode;
@@ -73,7 +73,19 @@ fn reports() -> [Value; 2] {
 async fn a_tour_starts_where_the_commander_is_and_leaves_out_what_they_did() -> anyhow::Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
-	install(&mut database.connect().await?).await?;
+	let mut db = database.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	install(&mut db).await?;
+	sqlx::raw_sql("CREATE ROLE tour_reader LOGIN")
+		.execute(&mut db)
+		.await?;
+	edd_galaxy::grant_reader(&mut db, "tour_reader").await?;
+	sqlx::raw_sql(
+		"GRANT USAGE ON SCHEMA galaxy TO tour_reader;
+		GRANT SELECT ON ALL TABLES IN SCHEMA galaxy TO tour_reader",
+	)
+	.execute(&mut db)
+	.await?;
 	let mut writer = Writer::new(database.connect().await?).await?;
 	let reports = reports().map(|report| spansh::read(report.to_string().as_bytes()));
 	writer
@@ -82,7 +94,8 @@ async fn a_tour_starts_where_the_commander_is_and_leaves_out_what_they_did() -> 
 	let options = database.options().options([("lock_timeout", "0")]);
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
-	let router = routes(&app, Some(GalaxyReader::with_options(options, false)));
+	let reader = GalaxyReader::with_options(options.username("tour_reader"), false);
+	let router = routes(&app, Some(reader));
 	let sol = json!({"timestamp": "2026-02-01T10:00:00Z", "event": "Location", "StarSystem": "Sol",
 		"SystemAddress": 10_477_373_803_u64, "StarPos": [0, 0, 0]});
 	record_journal(&app, std::slice::from_ref(&sol))?;

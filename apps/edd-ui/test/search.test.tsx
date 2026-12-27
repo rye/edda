@@ -6,7 +6,7 @@ import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
 import { patience } from "../src/next/private-reads";
-import { roundDown } from "../src/next/search-results";
+import { roundDown } from "../src/next/search-api";
 import { atmospheres, catalogStates, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
 import { starClasses } from "../src/next/explorer/stellar";
 import { dashboardRouter } from "../src/next/shell";
@@ -635,6 +635,8 @@ const recovery = ".search-recovery";
 const chips = ({ all }: Page) => all(`${recovery} [aria-pressed]`).map(chip => [chip.textContent, chip.getAttribute("aria-pressed")]);
 
 test("a covered radius is never rounded up", () => {
+	expect(roundDown(0)).toBe(0);
+	expect(roundDown(0.29999999999999993)).toBeLessThanOrEqual(0.29999999999999993);
 	expect([482, 481.96, 482.04, 99.99, 1, 0.999, 0.046, 0.0000001].map(roundDown)).toEqual([482, 481.9, 482, 99.9, 1, 0.99, 0.046, 0.0000001]);
 });
 

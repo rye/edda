@@ -1,7 +1,7 @@
 // The results of a search: a table, or cards if there are too many facts for one.
 import { useState, type ReactNode } from "react";
 import type { Center } from "./search-form";
-import { failures, SearchFailure } from "./search-api";
+import { failures, roundDown, SearchFailure } from "./search-api";
 import type { Column, Row } from "./search-columns";
 import type { Draft, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
@@ -46,11 +46,6 @@ export type Answer = {
 	};
 };
 
-/** Rounded down to a tenth, or to two digits below 1, because nothing is known beyond the exact radius. */
-export function roundDown(radius: number) {
-	const scale = 10 ** Math.max(1, 1 - Math.floor(Math.log10(radius)));
-	return Math.floor(radius * scale) / scale;
-}
 const plain = (radius: number) => radius.toLocaleString("en-US", { maximumFractionDigits: 20 });
 const ly = (radius: number) => `${plain(radius)} ly`;
 
@@ -145,7 +140,7 @@ export function Recovery({ mode, values, answer, form, submitted, fill, retry }:
 			return <Chip key={label} pressed={pressed} onClick={() => fill(pressed ? Object.fromEntries(Object.keys(fields).map(key => [key, submitted[key]])) : fields)}>{label}</Chip>;
 		})}</Chips>}
 		{!stopped.radius && retry && <Button icon="refresh-cw" onClick={retry}>Try the same search again</Button>}
-		<p>{choices.length > 0 && "A change fills in the form and keeps the center and the other filters. It runs when you choose Search again. "}Stricter filters can help a search get farther.</p>
+		{choices.length > 0 && <p>A change fills in the form and keeps the center and the other filters. It runs when you choose Search again.</p>}
 	</div>;
 }
 

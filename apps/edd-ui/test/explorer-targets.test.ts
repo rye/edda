@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { bodiesPath } from "../src/next/bodies";
 import { homeCamera, project, projection } from "../src/next/explorer/camera";
 import { drawOverlay, landmarks, pickMark, pressReach, sides } from "../src/next/explorer/overlay";
-import { parseTargets, shortBodyName, targetLimit, targetRequest } from "../src/next/explorer/targets";
+import { parseTargets, shortBodyName, targetDraft, targetKinds, targetLimit, targetRequest } from "../src/next/explorer/targets";
+import { decodeSearch, encodeSearch } from "../src/next/search-fields";
+import { modes } from "../src/next/search-modes";
 
 const at = (address: unknown, name: string | null, position_ly: unknown) => ({ address, name, position_ly });
 const row = (fields: Record<string, unknown>) => ({
@@ -11,14 +13,48 @@ const row = (fields: Record<string, unknown>) => ({
 	signals_at: "2026-12-07T00:00:00Z", genera_at: "2026-12-08T00:00:00Z", ...fields,
 });
 
-test("a request asks for one kind within a radius, and names a center only when one is chosen", () => {
-	expect(targetRequest("first_footfall", 500)).toEqual({ path: bodiesPath, body: { filter: { no_footfall: true }, radius_ly: 500, limit: targetLimit } });
-	expect(targetRequest("biology", 500).body!.filter).toEqual({ signals: [{ name: "biological" }] });
-	expect(targetRequest("value", 100, { x: 1.5, y: -2, z: 3 }).body).toEqual({ filter: { min_value_cr: 0 }, radius_ly: 100, limit: targetLimit, center: [1.5, -2, 3] });
+const kind = (id: string) => targetKinds.find(kind => kind.id === id)!;
+const request = (id: string, choices = {}, center?: { x: number; y: number; z: number }) => targetRequest(kind(id), targetDraft(kind(id), 500, choices), center);
+const parsed = (payload: unknown, id: string, choices = {}) => parseTargets(payload, kind(id), targetDraft(kind(id), 500, choices));
+const near = { radius_ly: 500, limit: targetLimit };
+
+test("every kind of target is a search of the Search page, and names a center only when one is chosen", () => {
+	expect(request("first_footfall")).toEqual({ path: bodiesPath, body: { filter: { no_footfall: true }, ...near } });
+	expect(request("biology").body!.filter).toEqual({ signals: [{ name: "biological" }] });
+	expect(request("value", {}, { x: 1.5, y: -2, z: 3 }).body).toEqual({ filter: { min_value_cr: 0, order: "distance" }, ...near, center: [1.5, -2, 3] });
+	expect(request("hotspot").body!.filter).toEqual({ signals: [{ name: "platinum" }] });
+	expect(request("hotspot", { mineral: "painite", material: "tin" }).body!.filter).toEqual({ signals: [{ name: "painite" }] });
+	expect(request("farm", { material: "tellurium" })).toEqual({
+		path: "/v1/dashboard/search/galaxy/materials", body: { ...near, filter: { materials: [{ name: "tellurium" }], farming: true, farming_order: "distance" } },
+	});
+	const station = (id: string, choices?: object) => {
+		const { path, body } = request(id, choices);
+		expect(path).toBe("/v1/dashboard/search/galaxy/stations");
+		return body!.filter as object;
+	};
+	const services = (...services: string[]) => ({ services, include_carriers: false });
+	expect(station("cartographics")).toEqual(services("Universal Cartographics"));
+	expect(station("genomics")).toEqual(services("Vista Genomics"));
+	expect(station("broker", { min_pad: "medium" })).toEqual({ ...services("Technology Broker"), min_pad: "medium" });
+	expect(station("factors")).toEqual(services("Interstellar Factors"));
+	for (const material of ["raw", "manufactured", "encoded"]) expect(station(`trader-${material}`)).toEqual({ material_trader: material, include_carriers: false });
+	// Whatever pad another kind was asked for, this one is about large ones.
+	expect(station("repair", { min_pad: "small" })).toEqual({ ...services("Refuel", "Repair"), min_pad: "large" });
+});
+
+test("the link to the Search page opens the same search", () => {
+	for (const kind of targetKinds) {
+		const draft = targetDraft(kind, 2000, { min_pad: "medium", material: "tin", mineral: "tritium" }, "1001");
+		const { mode, draft: opened, invalid } = decodeSearch(modes, encodeSearch(kind.mode, draft));
+		expect([mode.id, invalid]).toEqual([kind.mode.id, {}]);
+		expect(opened).toEqual(draft);
+		for (const key of kind.asks) expect(mode.fields.find(field => field.key === key)?.kind).toBe("choice");
+	}
+	expect(new Set(targetKinds.map(({ id }) => id)).size).toBe(targetKinds.length);
 });
 
 test("bodies are grouped under their system in the order the API returned them", () => {
-	const answer = parseTargets({
+	const answer = parsed({
 		rows: [
 			row({}),
 			row({ system: at("1002", null, [40, 0, 50]), body_id: 1, name: null, distance_ly: 30 }),
@@ -26,24 +62,25 @@ test("bodies are grouped under their system in the order the API returned them",
 		],
 		search_complete: true, searched_radius_ly: 500,
 	}, "first_footfall");
-	expect(answer.systems).toEqual([
+	expect(answer.systems.map(({ places, ...system }) => ({ ...system, places: places.map(({ name, place, facts, observedAt }) => [name, place.place, facts.join(" · "), observedAt]) }))).toEqual([
 		{
-			address: "1001", name: "Fixture Reach", position: { x: 10, y: -2, z: 30 }, distanceLy: 12.5, bodies: [
-				{ id: "3", name: "3", subType: "Rocky body", arrivalLs: 412.4, observedAt: "2026-12-10T00:00:00Z", fact: "No footfall reported" },
-				{ id: "7", name: "7 a", subType: "Rocky body", arrivalLs: undefined, observedAt: undefined, fact: "No footfall reported" },
+			address: "1001", name: "Fixture Reach", position: { x: 10, y: -2, z: 30 }, distanceLy: 12.5, places: [
+				["3", "body-1001-3", "Rocky body · 412 ls · No footfall reported", "2026-12-10T00:00:00Z"],
+				["7 a", "body-1001-7", "Rocky body · No footfall reported", undefined],
 			],
 		},
 		{
-			address: "1002", name: undefined, position: { x: 40, y: 0, z: 50 }, distanceLy: 30, bodies: [
-				{ id: "1", name: undefined, subType: "Rocky body", arrivalLs: 412.4, observedAt: "2026-12-10T00:00:00Z", fact: "No footfall reported" },
-			],
+			address: "1002", name: undefined, position: { x: 40, y: 0, z: 50 }, distanceLy: 30, places: [["Body 1", "body-1002-1", "Rocky body · 412 ls · No footfall reported", "2026-12-10T00:00:00Z"]],
 		},
 	]);
-	expect([answer.bodies, answer.complete, answer.searchedRadiusLy, answer.commander]).toEqual([3, true, 500, undefined]);
+	expect([answer.found, answer.farms, answer.complete, answer.searchedRadiusLy, answer.commander]).toEqual([3, 0, true, 500, undefined]);
 });
 
 test("each kind says what makes a body a match, and when that was reported", () => {
-	const body = (kind: Parameters<typeof parseTargets>[1], fields: Record<string, unknown>) => parseTargets({ rows: [row(fields)] }, kind).systems[0].bodies[0];
+	const body = (kind: string, fields: Record<string, unknown>) => {
+		const { facts, observedAt } = parsed({ rows: [row({ class: null, arrival_ls: null, ...fields })] }, kind).systems[0].places[0];
+		return { fact: facts.join(" · "), observedAt };
+	};
 	const signal = (name: string, count: number | null = null, ring: number | null = null) => ({ name, count, ring });
 	expect(body("value", { value_cr: 1_234_567, terraforming: "terraformable" }).fact).toBe("About 1,234,567 cr mapped · Terraformable");
 	expect(body("value", { value_cr: 400_000, terraforming: "none" }).fact).toBe("About 400,000 cr mapped");
@@ -52,28 +89,71 @@ test("each kind says what makes a body a match, and when that was reported", () 
 		.toBe("3 biological signals · Brain trees, Bacterium");
 	expect(body("biology", { signals: [signal("biological", 1)] }).fact).toBe("1 biological signal · genera not reported");
 	expect(body("biology", { signals: null }).fact).toBe("Biological signals · genera not reported");
-	expect((["first_footfall", "value", "biology"] as const).map(kind => body(kind, {}).observedAt))
-		.toEqual(["2026-12-10T00:00:00Z", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z"]);
+	expect(body("hotspot", {
+		rings: [{ ordinal: 1, name: "Fixture Reach 3 A Ring", class: "metallic" }], signals: [signal("platinum", 2, 1), signal("painite", 3, 1), signal("platinum", 1, 2), signal("platinum", null, 3)],
+	}).fact).toBe("2 platinum hotspots in A Ring (metallic) · 1 platinum hotspot in B Ring · Platinum hotspots in C Ring");
+	const farming = (fields: object) => body("farm", { farming: { surface_percent: 4.44, geological_sites: "reported", ...fields } }).fact;
+	expect(farming({})).toBe("4.4% selenium · geological sites reported");
+	expect(farming({ surface_percent: null, geological_sites: "unknown" })).toBe("Share of selenium unknown · no report about geological sites");
+	expect(farming({ geological_sites: "none_reported" })).toBe("4.4% selenium · no geological sites reported");
+	expect(["first_footfall", "value", "biology", "farm"].map(kind => body(kind, {}).observedAt))
+		.toEqual(["2026-12-10T00:00:00Z", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z"]);
+	// The body's own time is about its surface. The older of two rings counts, and one without a time leaves it unknown.
+	const mined = (...times: (string | undefined)[]) => body("hotspot", {
+		signals_at: "2026-12-07T00:00:00Z", rings: times.map((signals_at, index) => ({ ordinal: index + 1, signals_at })), signals: [...times.map((_, index) => signal("platinum", 1, index + 1)), signal("painite", 1, 9)],
+	}).observedAt;
+	expect([mined("2026-12-02T00:00:00Z"), mined("2026-12-02T00:00:00Z", "2026-11-02T00:00:00Z"), mined("2026-12-02T00:00:00Z", undefined)]).toEqual(["2026-12-02T00:00:00Z", "2026-11-02T00:00:00Z", undefined]);
 	expect(body("biology", { genera_at: null }).observedAt).toBe("2026-12-07T00:00:00Z");
+});
+
+test("a station keeps what is unknown about it apart from what it lacks", () => {
+	const station = (fields: object) => parsed({ rows: [{
+		id: "3700000001", name: "Fixture Port", type: "coriolis", system: at("1001", "Fixture Reach", [10, -2, 30]), distance_ly: 12.5, arrival_ls: 412.4,
+		pads: { small: 4, medium: 6, large: 8 }, largest_pad: "large", updated_at: "2026-12-10T00:00:00Z", docked_at: "2026-12-06T00:00:00Z", ...fields,
+	}] }, "trader-raw").systems[0].places[0];
+	expect(station({})).toEqual({
+		place: { place: "station-3700000001", name: "Fixture Port", system_address: "1001", system_name: "Fixture Reach", position: [10, -2, 30] },
+		name: "Fixture Port", station: "3700000001", facts: ["Coriolis starport", "412 ls", "large pad"], seen: "services reported", observedAt: "2026-12-06T00:00:00Z",
+	});
+	expect(station({ pads: { small: null, medium: null, large: null } }).facts.at(-1)).toBe("large pad, going by its type");
+	expect(station({ type: null, arrival_ls: null, pads: { small: null, medium: null, large: null }, largest_pad: null, docked_at: null }))
+		.toMatchObject({ facts: ["Station", "distance from the star unknown", "pads unknown"], observedAt: undefined });
+});
+
+test("farms that players reported come first, and one in the results is one place with both reports", () => {
+	const farm = (system: string, body: string, address: string | null, position_ly: number[] | null) => ({
+		evidence: "documented_farm", system_address: address, position_ly, distance_ly: address && 80, farm: { material: "selenium", system, body, method: "Brain tree patch", coordinates: null, source: {} },
+	});
+	const answer = parsed({
+		rows: [row({ farming: { surface_percent: 4, geological_sites: "reported" } }), row({ system: at("1003", "Fixture Far", [0, 0, 80]), distance_ly: 80, body_id: 9, name: "Fixture Far 9" })],
+		documented_farms: [farm("Fixture Deep", "Fixture Deep 2 a", "1002", [0, 80, 0]), farm("Fixture Far", "Fixture Far 9", "1003", [0, 0, 80]), farm("Fixture Lost", "Fixture Lost 1", null, null)],
+	}, "farm");
+	expect(answer.systems.map(({ name, places }) => [name, places.map(({ name, place, farm, observedAt }) => [name, place.place, farm?.method, observedAt])])).toEqual([
+		// Nobody says which body ID a farm has, so only its system can be kept until a scan tells.
+		["Fixture Deep", [["2 a", "system-1002", "Brain tree patch", undefined]]],
+		["Fixture Far", [["9", "body-1003-9", "Brain tree patch", "2026-12-09T00:00:00Z"]]],
+		["Fixture Reach", [["3", "body-1001-3", undefined, "2026-12-09T00:00:00Z"]]],
+	]);
+	expect([answer.farms, answer.found, answer.unplaced.map(({ body }) => body), answer.farmsComplete]).toEqual([2, 2, ["Fixture Lost 1"], true]);
+	expect(parsed({ rows: [], documented_farms: [], farm_lookup_complete: false }, "farm").farmsComplete).toBe(false);
 });
 
 test("rows that cannot be placed are dropped, and 64-bit addresses stay exact", () => {
 	const place = (address: unknown, position: unknown) => ({ system: at(address, null, position), body_id: 1 });
-	const answer = parseTargets({
+	const answer = parsed({
 		rows: [
 			{ ...place("18446744073709551615", [1, 2, 3]), distance_ly: 4 },
 			place("0", [1, 2, 3]), place("12", [1, 2]), place("13", [1, null, 3]), place("14", [1, 2, 300_000]), place(15, [1, 2, 3]), place("16", [1, 2, 3]),
-			{ body_id: 1 }, "junk",
 		],
 		search_complete: false, searched_radius_ly: null,
 	}, "value");
 	expect(answer.systems.map(system => system.address)).toEqual(["18446744073709551615", "16"]);
-	expect([answer.bodies, answer.complete, answer.searchedRadiusLy]).toEqual([2, false, undefined]);
-	for (const junk of [undefined, null, [], "text", { rows: "none" }]) expect(parseTargets(junk, "value").systems).toEqual([]);
+	expect([answer.found, answer.complete, answer.searchedRadiusLy]).toEqual([2, false, undefined]);
+	for (const junk of [undefined, null, [], "text", { rows: "none" }]) expect(parsed(junk, "value").systems).toEqual([]);
 });
 
 test("an answer measured from the commander says where that was", () => {
-	const context = (fields: Record<string, unknown>) => parseTargets({ rows: [], center_context: fields }, "value").commander;
+	const context = (fields: Record<string, unknown>) => parsed({ rows: [], center_context: fields }, "value").commander;
 	expect(context({ kind: "last_confirmed_commander", transport_gap: true, location: { system_name: "Fixture Deep", observation: { observed_at: "2026-12-12T00:00:00Z" } } }))
 		.toEqual({ system: "Fixture Deep", observedAt: "2026-12-12T00:00:00Z", gap: true });
 	expect(context({ kind: "last_confirmed_commander" })).toEqual({ system: undefined, observedAt: undefined, gap: false });

@@ -703,17 +703,21 @@ states when the scan started and completed, and the explorer shows it.
   retry after 15 seconds. A refused read hides the location and stops polling.
   Animation eases over 600 ms and is skipped under
   `prefers-reduced-motion`.
-- **Nearest targets.** **Targets** and the `T` key open a panel that asks
-  `POST /v1/dashboard/search/galaxy/bodies` for the nearest bodies of one kind:
-  no footfall reported, biological signals, or valuable to map. The
-  [API runs the search](../GALAXY-SEARCH.md); the
-  explorer adds no query of its own. Distances are measured from the
-  commander's last confirmed position, the selected system or the view center,
-  within 100 to 20,000 ly. The panel asks for 50 bodies and lists them by
-  system, nearest first, each with the age of the report it relies on. It says
-  where the search was measured from, and how far it is complete when the
-  time was up. The map numbers each listed system, and a
-  row selects its system and flies there. A search runs only when asked for.
+- **Nearest targets.** **Targets** and the `T` key open a panel that finds the
+  nearest places to explore, sell discoveries, farm or trade materials, repair or
+  mine. Each kind of target is a search of the Search page with its form filled
+  in, so the explorer adds no request of its own, and a link opens the same
+  search there. The [API runs the searches](../GALAXY-SEARCH.md). Distances are
+  measured from the commander's last confirmed position, the selected system or
+  the view center, within 100 to 20,000 ly. The panel asks for 50 results and
+  lists them by system, nearest first, each with the age of the report it relies
+  on and a bookmark button. Farms that players reported come before the other
+  bodies with a material, because a report of collecting it there says more than
+  a scan. The panel says where the search was measured from, and how far it is
+  complete when the time was up. The map numbers each listed system, and the
+  name of a system selects it and flies there. A search runs only when asked
+  for. The panel loads when it is first opened, because it brings the forms of
+  all searches along.
 - **Selection and inspector.** The selected system shows a ring, a name label
   and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows
   coordinates, last-seen day and age. Leaf tiles carry no names, so hover names

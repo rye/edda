@@ -758,6 +758,8 @@ current system is private, and has [its own answer](SYSTEM-SURVEY.md).
   `updated_at` is the newest report of any kind, also from a distance.
   `max_age_hours` goes by `updated_at`, and by the clocks of the services, modules
   and ships that the search asks for.
+- **Clocks of a body.** `scanned_at` belongs to the scan, `signals_at` to the signals on the surface and
+  `genera_at` to the genera. Each entry of `rings` has a `signals_at` of its own for its hotspots.
 - **Material traders.** No source says what a trader exchanges. The search goes
   by the economy of the station.
 - **Names of systems.** If at most 1,000 systems have a name that starts with

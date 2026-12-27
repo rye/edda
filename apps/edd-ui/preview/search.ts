@@ -61,11 +61,11 @@ const opportunity = (index: number) => {
 	const some = [
 		{ kind: "conflict", helps: [ours], hinders: [theirs], certainty: "reported", actions: ["conflict_zones", "combat_missions", "combat_bonds"], why: { conflict: "civil_war", status: "active", is_about_control: true, work_for: { faction: ours.name, days_won: 2, stake: "Merrin Hub" }, against: { faction: theirs.name, days_won: 3, stake: null } } },
 		{ kind: "hold_system", helps: [us], hinders: [], certainty: "likely", actions: actions.reinforce, power: us.name, why: { power: us.name, state: "fortified", next_state: "exploited", progress_percent: -1.4, control_points: 9_100, is_below: true, reinforcement: 4_120, undermining: 31_850 } },
-		{ kind: "undermine_system", helps: [], hinders: [them], certainty: "likely", actions: ["power_commodities", "cheap_goods", "support_missions", "holoscreens", "power_ships"], power: them.name, why: { power: them.name, state: "exploited", next_state: "unoccupied", progress_percent: 5, control_points: 17_500, is_below: false, reinforcement: null, undermining: null } },
-		{ kind: "raise_system", helps: [us], hinders: [], certainty: "likely", actions: actions.reinforce, power: us.name, why: { power: us.name, state: "exploited", next_state: "fortified", progress_percent: 93, control_points: 24_500, is_below: false, reinforcement: 18_000, undermining: 0 } },
+		{ kind: "undermine_system", helps: [], hinders: [them], certainty: "possible", actions: ["power_commodities", "cheap_goods", "support_missions", "holoscreens", "power_ships"], power: them.name, why: { power: them.name, state: "exploited", next_state: "unoccupied", progress_percent: 5, control_points: 17_500, is_below: false, reinforcement: null, undermining: null } },
+		{ kind: "raise_system", helps: [us], hinders: [], certainty: "possible", actions: actions.reinforce, power: us.name, why: { power: us.name, state: "exploited", next_state: "fortified", progress_percent: 93, control_points: 24_500, is_below: false, reinforcement: 18_000, undermining: 0 } },
 		{ kind: "acquire_system", helps: [us], hinders: [them], certainty: "likely", actions: ["power_conflict_zones", "bounties", "rare_goods", "trade_from_support", "support_missions"], why: { power: us.name, progress_percent: 35, control_points: 78_000, is_contested: true, contenders: [{ power: them.name, progress_percent: 50, control_points: 60_000 }, { power: us.name, progress_percent: 35, control_points: 42_000 }], supported_from: { address: "7207301546733", name: "Hiluwa", state: "fortified", distance_ly: 15.2 } } },
 		{ kind: "control", helps: [ours], hinders: [], certainty: "possible", actions: actions.work, why: { controller: standing("Osk Tarrin Crimson Drive", 31.4, -2.2), challenger: standing(ours.name, 28.9, 6.1), work_for: ours.name, against: "Osk Tarrin Crimson Drive" } },
-		{ kind: "retreat", helps: [ours], hinders: [], certainty: "possible", actions: actions.work, why: { ...standing(ours.name, 2.1, null), state: "pending" } },
+		{ kind: "retreat", helps: [ours], hinders: [], certainty: "reported", actions: actions.work, why: { ...standing(ours.name, 2.1, null), state: "pending" } },
 		{ kind: "expansion", helps: [], hinders: [theirs], certainty: "possible", actions: actions.work, why: { ...standing(theirs.name, 71.2, 3.4), state: null } },
 	][index]!;
 	const isOld = index > 5;
@@ -88,11 +88,15 @@ const vein = (index: number) => ({
 		reasons: index % 4 < 2 ? [`${3 + index} geological signals reported.`, "Few other materials come from the same source."] : ["Nobody has reported a signal scan, so there may be no sites."],
 	},
 });
+const mined = (index: number, mineral: string) => ({
+	...bodyRow(index), class: "gas_giant_class_1", landable: false, rings: [{ ordinal: 1, name: `${names[index]} ${labels[index]} A Ring`, class: "metallic", signals_at: ago(20 + 9 * index) }, { ordinal: 2, name: `${names[index]} ${labels[index]} B Ring`, class: "icy", signals_at: ago(400) }],
+	signals: [{ name: mineral, count: index === 3 ? null : 1 + index % 3, ring: 1 }, ...index % 2 ? [{ name: mineral, count: 1, ring: 2 }] : []],
+});
 const guide = { title: "A field guide to brain trees", url: "https://example.test/guide", published: "2025-03-14", game_version: "4.0" };
 const farming = {
 	ranking: "Bodies with reported geological signals come first, then those with the largest estimated share.",
 	method: { name: "Crystalline Fragments", found_at: "geological sites", rule: "Shoot the needle crystals and collect what falls.", caveats: ["The share is an estimate from the materials of the body."], sources: [guide] },
-	documented_farms: [{ evidence: "documented_farm", system_address: "7207301546734", distance_ly: 61.7, farm: {
+	documented_farms: [{ evidence: "documented_farm", system_address: "7207301546734", position_ly: [452, -20, 1950], distance_ly: 61.7, farm: {
 		material: "selenium", system: "Praxis 41", body: "Praxis 41 2 a", coordinates: [-12.6, 88.1], landmark: "a crater with a dark rim", headings: null, method: "Brain tree patch", also_drops: ["arsenic", "zinc"], reported_yield: "About 90 selenium in an hour", source: guide,
 	} }],
 };
@@ -113,14 +117,15 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0, Number(body.radius_ly) > 100 ? { search_complete: false, searched_radius_ly: Number(body.radius_ly) > 10_000 ? 0 : 482.96, continuation: { unavailable: "data_changed" } } : {}) :
 			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3, continuation: { token: "preview", expires_in_seconds: 600, requests_left: 14 } }) : ok(market);
 		case "continue": return ok(market);
-		case "stations": return ok(station);
-		case "systems": return filter.survey || filter.faction ? ok(claim, 6) : ok(system);
+		case "stations": return filter.min_pad === "large" ? ok(index => station([0, 2, 3, 6, 7][index]!), 5) : ok(station);
+		case "systems": return filter.survey || filter.faction || filter.claim_faction ? ok(claim, 6) : ok(system);
 		case "colonies": return Number(body.radius_ly) > 1_000 ? ok(colony, 3, { search_complete: false, searched_radius_ly: 211.7 }) : ok(colony, 6);
 		case "opportunities": {
 			const known = { looked_at: { systems: 412, without_report: 37, outdated: 58 }, powerplay_cycle: { started_at: ago(4.3), ends_at: ago(-2.7) } };
+			if (Number(body.radius_ly) > 1_000) return ok(opportunity, 5, { ...known, search_complete: false, searched_radius_ly: 41.3, powers_radius_ly: 482.9, factions_radius_ly: 41.3 });
 			return filter.support?.factions?.includes("Nobody") ? ok(opportunity, 0, known) : ok(opportunity, 8, known);
 		}
-		case "bodies": return ok(bodyRow);
+		case "bodies": return ok(filter.signals && filter.signals[0].name !== "biological" ? index => mined(index, filter.signals[0].name) : bodyRow);
 		case "materials": return ok(vein, 6, farming);
 		default: return undefined;
 	}
@@ -192,9 +197,11 @@ export const searchPages = [
 	{ name: "search-politics-form", path: "/search?mode=politics", act: press(".search-submit") },
 	{ name: "search-politics", path: "/search?mode=politics&support=Aisling+Duval;Velloran+Cooperative;&oppose=Archon+Delaine;Free+Haulers+of+Osk;" },
 	{ name: "search-politics-none", path: "/search?mode=politics&support=Nobody;" },
+	{ name: "search-politics-partial", path: "/search?mode=politics&support=Zachary+Hudson;Velloran+Cooperative;&oppose=Empire;&radius_ly=5000" },
 	{ name: "search-footfall", path: "/search?mode=exploration" },
 	{ name: "search-life", path: "/search?mode=exploration&kind=biology" },
 	{ name: "search-value", path: "/search?mode=exploration&kind=value" },
+	{ name: "search-hotspot", path: "/search?mode=exploration&kind=hotspot&mineral=painite" },
 	{ name: "search-farming", path: "/search?mode=farming" },
 	...([
 		{ name: "visitor-search", path: "/search" },

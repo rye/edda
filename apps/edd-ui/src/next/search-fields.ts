@@ -41,6 +41,8 @@ export type Field = {
 		kind: "names"; most: number; maxBytes: number;
 		/** Offers these while typing. Others are fine too. */
 		options?: readonly string[];
+		/** What a name was taken for, if the same name can mean several things. */
+		tell?: (name: string) => string;
 	}
 	| {
 		kind: "many"; options: readonly string[];

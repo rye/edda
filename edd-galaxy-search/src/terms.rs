@@ -73,6 +73,30 @@ pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32> {
 	.ok_or_else(|| refuse(format!("unknown minor faction {name:?}")))
 }
 
+/// The IDs of minor factions, in the order of their names.
+///
+/// # Errors
+/// Refuses the first name that no report had.
+pub(crate) async fn factions(db: &mut PgConnection, names: &[String]) -> Result<Vec<i32>> {
+	if names.is_empty() {
+		return Ok(Vec::new());
+	}
+	let names: Vec<_> = names.iter().map(|name| name.trim()).collect();
+	let _measured = measure::statement();
+	let ids: Vec<Option<i32>> = sqlx::query_scalar(
+		"SELECT (SELECT f.id FROM galaxy.faction AS f WHERE lower(f.name) = lower(n.name)
+			ORDER BY f.name = n.name DESC LIMIT 1)
+		FROM unnest($1::text[]) WITH ORDINALITY AS n (name, place) ORDER BY n.place",
+	)
+	.bind(&names)
+	.fetch_all(db)
+	.await?;
+	ids.into_iter()
+		.zip(names)
+		.map(|(id, name)| id.ok_or_else(|| refuse(format!("unknown minor faction {name:?}"))))
+		.collect()
+}
+
 /// The IDs of goods in a table of their own, such as `galaxy.commodity`, by name or
 /// symbol.
 ///

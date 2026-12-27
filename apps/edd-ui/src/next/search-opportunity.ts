@@ -108,7 +108,7 @@ export function reasons(found: Opportunity): string[] {
 		case "undermine_system": {
 			const { state, next_state: next, control_points: left, is_below: isBelow, reinforcement, undermining } = found.why;
 			return [
-				isBelow ? `It is ${points(left)} below ${words(state)}. If that stays so until the week ends, it ${level(next)}.` : `It has ${points(left)} left before it ${level(next)}.`,
+				isBelow ? `It is ${points(left)} below ${words(state)}. If that stays so until the week ends, it ${level(next)}.` : `It has ${points(left)} left before it ${level(next)}.${found.kind === "hold_system" ? " At the pace of this week that happens before the week ends." : ""}`,
 				...undermining !== null && reinforcement !== null ? [`This week it was undermined by ${undermining.toLocaleString("en-US")} and reinforced by ${reinforcement.toLocaleString("en-US")}.`] : [],
 			];
 		}
@@ -146,7 +146,7 @@ export function reasons(found: Opportunity): string[] {
 			const { influence_percent: own, state, change_in_a_week: change } = found.why;
 			return [
 				...own === null ? [] : [`It has ${percent(own)}${trend(change)}.`],
-				state ? `Its retreat ${state === "active" ? "has started" : "is about to start"}. It leaves if it has less than 2.5% on the last day.` : "Below 2.5% it starts to retreat.",
+				`Its retreat ${state === "active" ? "has started" : "is about to start"}. It leaves if it has less than 2.5% on the last day.`,
 			];
 		}
 		case "expansion": {
@@ -182,11 +182,16 @@ const atFactions: Readonly<Record<string, readonly [one: string, others: string]
 	trade: ["at its stations", "at their stations"], missions: ["for it", "for them"],
 };
 export function actionText(found: Opportunity, code: string) {
+	if (isAboutPower(found) && code === "exploration_data") return "Sell exploration data from more than 20 ly away";
+	if (found.kind === "acquire_system" && code === "power_commodities") return "Deliver Powerplay commodities from a system from which the power reaches it";
 	const text = Object.hasOwn(actionWords, code) ? actionWords[code] : words(code);
 	if (isAboutPower(found) || !Object.hasOwn(atFactions, code)) return text;
 	const isForOthers = (found.kind === "retreat" || found.kind === "expansion") && !found.helps.length;
 	return `${text} ${atFactions[code][isForOthers ? 1 : 0]}`;
 }
+
+/** When the actions count for nothing, though the search can't know whether it is so. */
+export const caution = ({ kind, why }: Opportunity) => kind === "undermine_system" && why.state === "stronghold" ? "Cheap goods and donations don’t count while a Stronghold Carrier of the power is there." : undefined;
 
 export const certainties = {
 	reported: { label: "Reported by the game", tone: "ok" }, likely: { label: "Likely", tone: "info" }, possible: { label: "Possible", tone: "quiet" },

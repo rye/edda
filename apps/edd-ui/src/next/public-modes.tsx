@@ -2,7 +2,7 @@
 import { places, type Row } from "./search-columns";
 import type { Fields, Offer, PublicRequest } from "./public-search-api";
 import type { Field, Values } from "./search-fields";
-import { modes, type Mode } from "./search-modes";
+import { minerals, modes, type Mode } from "./search-modes";
 import { words } from "./words";
 
 /** The names to choose from while typing need an account. */
@@ -33,15 +33,16 @@ export function publicRequest(mode: Mode, values: Values, center: PublicRequest[
 }
 
 const isSet = (value: unknown) => value !== null && value !== undefined && value !== false && !(Array.isArray(value) && !value.length);
+const hotspotOf = ({ signals }: Fields) => Array.isArray(signals) ? minerals.find(mineral => signals.some(signal => signal?.name === mineral)) : undefined;
 const bodyKind = (filter: Fields) => isSet(filter.classes) ? "class" : filter.no_footfall ? "first_footfall" :
-	Array.isArray(filter.signals) && filter.signals.some(signal => signal?.name === "biological") ? "biology" : "value";
+	Array.isArray(filter.signals) && filter.signals.some(signal => signal?.name === "biological") ? "biology" : hotspotOf(filter) ? "hotspot" : "value";
 
 /** The values of the form that are nearest to a request on offer. They choose the columns, and nothing is sent of them. */
 function valuesOf(kind: string, { filter, radius_ly, limit }: PublicRequest): Values {
 	const shared = { radius_ly, limit: String(limit) };
 	const order = filter.order;
 	const own: Fields = kind === "markets" ? { ...filter, ...(filter.side === "sell" ? { sell_order: order } : { buy_order: order }) } :
-		kind === "bodies" ? { kind: bodyKind(filter), sort: order } :
+		kind === "bodies" ? { kind: bodyKind(filter), mineral: hotspotOf(filter), sort: order } :
 		kind === "materials" ? filter.farming ? { farming_order: filter.farming_order ?? "rank" } : { kind: "value" } :
 		kind === "stations" ? { ...filter, module: (filter.modules as Fields[] | undefined)?.[0]?.name, ship: (filter.ships as string[] | undefined)?.[0] } : { ...filter, q: filter.name_prefix };
 	return Object.fromEntries(Object.entries({ ...own, ...shared }).filter(([, value]) => isSet(value))) as Values;

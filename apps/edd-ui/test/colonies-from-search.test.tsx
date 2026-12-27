@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { emptyColony, emptyColonyRecord } from "../preview/colonies";
 import { answerSearch } from "../preview/search";
-import { browserKey, type Kept } from "../src/next/commander/colonies/keep";
+import { leftInBrowser } from "../src/next/commander/colonies/keep";
 import { openCommander } from "./commander-page";
 
 let page: Awaited<ReturnType<typeof openCommander>> | undefined;
@@ -13,8 +13,6 @@ afterEach(async () => { await page?.close(); page = undefined; });
 const address = "9223372036854775801";
 const others = (name: string | null, commanders?: object[]) => (path: string): object | undefined => {
 	if (path === "/v1/dashboard/commanders") return commanders && { commanders };
-	// The server has no accounts, so the browser keeps the plans.
-	if (path === "/v1/dashboard/colony-plans") return { kept: "browser", most: 100 };
 	if (path.endsWith("/read-systems")) return { systems: [{ ...emptyColonyRecord, address, name }] };
 	if (path.endsWith("/galaxy/colonies")) {
 		const answer = answerSearch(path, { radius_ly: 100 })!.body as { rows: object[] };
@@ -22,7 +20,8 @@ const others = (name: string | null, commanders?: object[]) => (path: string): o
 	}
 	return undefined;
 };
-const plans = () => (JSON.parse(localStorage.getItem(browserKey) ?? "[]") as Kept[]).map(({ plan }) => plan);
+/** The first plan. A server without accounts leaves them to the browser. */
+const planned = () => leftInBrowser().plans[0]?.plan;
 const text = () => page!.text().replace(/\s+/g, " ");
 const link = () => page!.all<HTMLAnchorElement>(".search-card a").find(({ textContent }) => textContent === "Plan this colony");
 async function follow() {
@@ -39,17 +38,14 @@ test("a found system opens in the planner, and its plan begins there", async () 
 	expect(text()).toContain(`What do you want from ${emptyColony.name}`);
 	expect(page.sent.some(body => JSON.parse(body).systems?.[0] === address)).toBeTrue();
 	await page.click(page.find("main button", "Start with these 3, Steel"));
-	await page.until(() => plans().length === 1);
-	const [plan] = plans();
-	expect([plan!.system.address, plan!.steps.length]).toEqual([address, 3]);
+	expect([planned()?.system.address, planned()?.steps.length]).toEqual([address, 3]);
 });
 
 test("a system that nobody named can be planned too", async () => {
 	page = await openCommander("/search?mode=colonies", undefined, undefined, others(null));
 	await follow();
 	await page.click(page.find("main button", "Start with these 3, Steel"));
-	await page.until(() => plans().length === 1);
-	expect(plans()[0]!.system).toEqual({ address, name: `System ${address}` });
+	expect(planned()!.system).toEqual({ address, name: `System ${address}` });
 });
 
 test("without a commander a plan begins as well, and nothing seems to be broken", async () => {
@@ -65,8 +61,7 @@ test("without a commander a plan begins as well, and nothing seems to be broken"
 	expect(asked.some(path => path.includes("/construction?"))).toBeTrue();
 	expect(text()).not.toContain("could not be loaded");
 	await page.click(page.find("main button", "Start with these 3, Steel"));
-	await page.until(() => plans().length === 1);
-	expect(plans()[0]!.system.address).toBe(address);
+	expect(planned()!.system.address).toBe(address);
 });
 
 test("if the list of commanders could not be read, the plan says what may be missing", async () => {

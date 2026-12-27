@@ -73,34 +73,45 @@ impl System {
 	}
 }
 
-/// The systems that any of these factions is in within the radius, the nearest first.
-/// Nothing if the time was up.
+/// Systems of named factions that are looked up one by one. With more the cells around
+/// the start are quicker.
+const FEW: usize = 2_000;
+
+/// The systems within the radius that any of these factions is in. Nothing if they are
+/// in many, or if the time was up.
 pub(super) async fn with_factions(
 	db: &mut PgConnection,
-	factions: Vec<i32>,
+	factions: &[i32],
 	near: &Near,
 	time: Duration,
 ) -> Result<Option<Vec<System>>> {
-	let mut query = QueryBuilder::new(SYSTEM);
-	query.push(
-		"s.address = ANY(ARRAY(SELECT DISTINCT p.system_address
-			FROM galaxy.system_faction AS p WHERE p.faction_id = ANY(",
+	let start = Instant::now();
+	let mut query = QueryBuilder::new(
+		"SELECT system_address FROM galaxy.system_faction WHERE faction_id = ANY(",
 	);
-	query.push_bind(factions).push("))) AND ");
-	Shell::whole(near).bound(&mut query, "s");
+	query.push_bind(factions.to_vec());
+	query.push(format!(") LIMIT {}", FEW + 1));
 	let Some(rows) = run(db, query, time).await? else {
 		return Ok(None);
 	};
-	let mut systems = rows
+	if rows.len() > FEW {
+		return Ok(None);
+	}
+	let addresses = rows
 		.iter()
-		.map(|row| System::read(row, near.center))
-		.collect::<Result<Vec<_>, _>>()?;
-	systems.sort_by(|a, b| {
-		a.distance
-			.total_cmp(&b.distance)
-			.then(a.address.cmp(&b.address))
-	});
-	Ok(Some(systems))
+		.map(|row| row.try_get("system_address"))
+		.collect::<Result<Vec<i64>, _>>()?;
+	let mut query = QueryBuilder::new(SYSTEM);
+	query
+		.push("s.address = ANY(")
+		.push_bind(addresses)
+		.push(") AND ");
+	Shell::whole(near).bound(&mut query, "s");
+	let Some(rows) = run(db, query, time.saturating_sub(start.elapsed())).await? else {
+		return Ok(None);
+	};
+	let systems = rows.iter().map(|row| System::read(row, near.center));
+	Ok(Some(systems.collect::<Result<_, _>>()?))
 }
 
 /// The inhabited systems in the cells of a shell that were not read yet, and of those
@@ -195,11 +206,12 @@ impl Anchors {
 	}
 }
 
-/// The factions of some systems and their conflicts, by address. Nothing if the time
-/// was up.
+/// The factions of some systems and their conflicts, by address. If `named` has any, only
+/// of the systems that one of these is in. Nothing if the time was up.
 pub(super) async fn societies(
 	db: &mut PgConnection,
 	addresses: Vec<i64>,
+	named: Option<&[i32]>,
 	time: Duration,
 ) -> Result<Option<HashMap<i64, Society>>> {
 	let mut found = HashMap::<i64, Society>::with_capacity(addresses.len());
@@ -213,7 +225,17 @@ pub(super) async fn societies(
 		FROM galaxy.system_faction AS p JOIN galaxy.faction AS f ON f.id = p.faction_id
 		WHERE p.system_address = ANY(",
 	);
-	query.push_bind(addresses.clone()).push(")");
+	if let Some(named) = named {
+		query.push(
+			"ARRAY(SELECT DISTINCT n.system_address FROM galaxy.system_faction AS n
+				WHERE n.system_address = ANY(",
+		);
+		query.push_bind(addresses.clone());
+		query.push(") AND n.faction_id = ANY(");
+		query.push_bind(named.to_vec()).push(")))");
+	} else {
+		query.push_bind(addresses.clone()).push(")");
+	}
 	let Some(rows) = run(db, query, time).await? else {
 		return Ok(None);
 	};
@@ -239,6 +261,11 @@ pub(super) async fn societies(
 			kind, status, first_stake, second_stake
 		FROM galaxy.system_conflict WHERE system_address = ANY(",
 	);
+	let addresses = if named.is_some() {
+		found.keys().copied().collect()
+	} else {
+		addresses
+	};
 	query.push_bind(addresses).push(")");
 	let Some(rows) = run(db, query, time.saturating_sub(start.elapsed())).await? else {
 		return Ok(None);

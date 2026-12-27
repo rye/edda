@@ -1188,6 +1188,9 @@ few, gray without enough evidence. Its panel covers the view or a drawn box, and
 in it can suggest names to search for in the game.
 [How to read it and check a name](../../docs/EXPLORATION-POTENTIAL.md). It needs
 `boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is chosen.
+**Plan expedition** in that panel orders the known survey targets of the area into a trip, for a start,
+a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
+a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

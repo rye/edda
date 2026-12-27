@@ -25,7 +25,9 @@ import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
 import { Legend, LegendBox, type MapReading, type Reading } from "./explorer/legend";
 import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
-import { drawPotential, pickCube, planCubes, type Potential, type SizeClass } from "./explorer/potential";
+import { drawRoute, type Route } from "./explorer/expedition/draw";
+import { ExpeditionPanel } from "./explorer/expedition/panel";
+import { drawPotential, pickCube, planCubes, type Plan, type Potential, type SizeClass } from "./explorer/potential";
 import { cubeText, PotentialPanel, usePotential } from "./explorer/potential-panel";
 import { RegionChoice, type RegionControl } from "./explorer/region-choice";
 import { holdSelection } from "./explorer/hold-selection";
@@ -593,17 +595,25 @@ function Explorer({ coverage, explorer, credentials }: {
 	const searchBox = useMemo(() => region === "box" && box ? box : viewBox(settled, viewport), [region, box, settled, viewport]);
 	const [sizeClass, setSizeClass] = useState<SizeClass>();
 	const covered = orrery.covered || orrery.moving;
+	/** The area of the expedition that somebody plans, which stays the same wherever the map goes, and the trip through it. */
+	const [expedition, setExpedition] = useState<Plan>();
+	const [route, setRoute] = useState<Route>();
 	const plan = useMemo(() => {
 		if (!showsPotential || covered) return;
+		if (expedition) return expedition;
 		const drawn = region === "box" && box;
 		return planCubes(searchBox, settled.target.y, drawn ? { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 } : settled.target, sizeClass);
-	}, [showsPotential, covered, searchBox, region, box, settled, sizeClass]);
+	}, [showsPotential, covered, searchBox, region, box, settled, sizeClass, expedition]);
 	const potential = usePotential(plan, credentials);
 	const cube = potential.cubes.find(({ id }) => id === cubeId);
 	cubeAt.current = pixel => pickCube(potential.cubes, projection(cameraRef.current, viewport), pixel);
 	const paintPotential = useMemo(() => !plan ? undefined : (ctx: CanvasRenderingContext2D, p: Projection) =>
 		drawPotential(ctx, p, p.mode, { cubes: potential.cubes, plan, selected: cube, waiting: potential.waiting }),
 		[plan, potential.cubes, potential.waiting, cube]);
+	const paintUnder = useMemo(() => !route ? paintPotential : (ctx: CanvasRenderingContext2D, p: Projection) => {
+		paintPotential?.(ctx, p);
+		drawRoute(ctx, p, route);
+	}, [paintPotential, route]);
 	const centerPoint = selectedPosition ?? settled.target;
 	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
 
@@ -614,7 +624,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Nearest targets: the panel owns the search; the map marks what it found.
 	const [targetsOpen, setTargetsOpen] = useState(false);
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
-	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), [targets]);
+	const targetMarks = useMemo(() => [
+		...targets.map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
+	], [targets, route]);
 	const commanderAt = commander.location?.position;
 	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z, commander.location?.address]);
@@ -692,7 +704,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
 			spots.current = drawOverlay(context, {
-				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined), under: paintPotential,
+				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined), under: paintUnder,
 				colors: {
 					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
@@ -711,7 +723,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			});
 		}
 	}, [frame, scene.dust, camera, viewport, dpr, moving, settled, tileFade, fadeView, landing, landed, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
-		marks, targetMarks, draft, box, region, paintPotential, cpuOnly, glUnavailable, painted]);
+		marks, targetMarks, draft, box, region, paintUnder, cpuOnly, glUnavailable, painted]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -1012,6 +1024,13 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [directory, selectAddress, fly]);
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
+	const closeExpedition = () => {
+		setExpedition(undefined);
+		window.requestAnimationFrame(() => {
+			const opener = stageRef.current?.querySelector<HTMLElement>("[data-plan-trip]");
+			(opener?.checkVisibility() ? opener : canvasRef.current)?.focus({ preventScroll: opener === null });
+		});
+	};
 	/** The part of the help that was asked for. */
 	const [help, setHelp] = useState<"controls" | "legend">();
 	const explain = { on: help === "legend", toggle: () => setHelp(open => open === "legend" ? undefined : "legend") };
@@ -1042,6 +1061,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			else if (cell) setCell(undefined);
 			else if (cube) setCubeId(undefined);
 			else if (targetsOpen) setTargetsOpen(false);
+			else if (expedition) closeExpedition();
 			else if (fullscreen === "filled") setFullscreen("none");
 			else return;
 			return handled();
@@ -1208,7 +1228,9 @@ function Explorer({ coverage, explorer, credentials }: {
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
 				{targetsOpen && <TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
 					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
-				{showsPotential && <PotentialPanel plan={plan} reading={potential} credentials={credentials} region={regionControl} choice={sizeClass} choose={setSizeClass}
+				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setRoute}
+					fly={(to, distance = Math.min(cameraRef.current.distance, 400)) => fly(cameraAt(projectionGoal.current ?? cameraRef.current, to, distance))} close={closeExpedition} />}
+				{showsPotential && <div hidden={!!expedition}><PotentialPanel plan={plan} reading={potential} credentials={credentials} region={{ ...regionControl, planTrip: plan && (() => setExpedition(plan)) }} choice={sizeClass} choose={setSizeClass}
 					selected={cube} select={found => setCubeId(found?.id)} mapSource={source.kind === "tiles" ? `generation ${source.feed.generation} of ${source.feed.startedAt.slice(0, 10)}` : "a coarse snapshot"}
 					changeHeight={by => {
 						const from = projectionGoal.current ?? cameraRef.current;
@@ -1218,7 +1240,7 @@ function Explorer({ coverage, explorer, credentials }: {
 						const from = projectionGoal.current ?? cameraRef.current;
 						const middle = (axis: 0 | 1 | 2) => (low[axis] + high[axis]) / 2;
 						fly(cameraAt(from, { x: middle(0), y: middle(1), z: middle(2) }, Math.min(from.distance, 8 * (high[0] - low[0]))));
-					}} />}
+					}} /></div>}
 				{step && <StalePanel source={source} step={step} control={regionControl} box={box} searchBox={searchBox}
 					center={center} centerLabel={selectedPosition ? "the selected system" : "the view center"}
 					selectRow={row => selectAddress(row.address, { x: row.x, y: row.y, z: row.z }, true)}

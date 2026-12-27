@@ -751,6 +751,10 @@ API over the realistic view, so it neither recolors tiles nor uses their ages. T
 points and haze keep their own meaning, and the search for estimates runs only while
 this reading is chosen. [Exploration potential](../EXPLORATION-POTENTIAL.md) explains its colors.
 
+Its panel opens the [expedition planner](../EXPEDITION-PLANNER.md), which fixes the area, so
+flying to a stop asks for no new estimates. The trip lies below the marks of the overlay:
+a solid line for a leg of one jump, and a broken one where the way was not checked.
+
 ### List and search
 
 The stale list shows systems older than the threshold, nearest first, with

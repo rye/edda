@@ -278,8 +278,15 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.explorer:not([data-aimed]) .explorer-panels:has(> .system-panel) { max-height: calc(50% - 4.25rem); }
 }
 
+/* Keep the time and scale on one row even as the scale description changes. */
+@media (min-width: 761px) {
+	.orr[data-buttons] .orr-bar { flex-wrap: nowrap; }
+	.orr[data-buttons] .orr-scale { flex: 1; min-width: 0; flex-wrap: nowrap; justify-content: end; height: 3.75rem; }
+	.orr[data-buttons] .orr-scale p { max-height: 100%; overflow: auto; }
+}
+
 /* All of the options in a row would push each other down onto the panel. */
-@media (max-width: 1100px) {
+@media (max-width: 1280px) {
 	.orr-tools { flex: none; flex-wrap: nowrap; }
 	.orr .orr-more { display: block; }
 	.orr-options { display: none; }

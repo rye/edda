@@ -174,7 +174,8 @@ Zooming in on a star of the galaxy map goes on into its system, and zooming out 
 - `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
   scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
-  which loads when a system is selected.
+  which loads when a system is selected. After an update an open page gets the new one. Raise `engineVersion` in
+  `settings.ts` when a change needs both, and an older page then shows the flat map and asks to be reloaded.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody

@@ -1,6 +1,7 @@
 /** What is known about a body, in words. Whatever nobody reported is left out, and never shown as 0. */
 import { words } from "../words";
 import { classKey } from "./looks";
+import { KNOWN_DAYS, placeAt } from "./orbits";
 import { lightSeconds } from "./settings";
 import { kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
 
@@ -118,12 +119,13 @@ export function bodyFacts(model: SystemModel, index: number): Fact[] {
 }
 
 /** What to know about the place where a body is drawn, unless it is exact. */
-export function placeNote(model: SystemModel, index: number): string | undefined {
+export function placeNote(model: SystemModel, index: number, time = Date.now()): string | undefined {
 	const node = model.orrery.nodes[index]!;
 	if (node.parent < 0) return undefined;
 	if (node.orbit === "unknown") return "Nobody has reported its orbit, so it isn't in the orrery.";
 	if (node.place === "unknown") return "Nobody knows where on its orbit it is, so only the orbit is shown.";
-	return node.place === "approximate" ? "Its place on the orbit is a rough estimate." : undefined;
+	if (node.place === "approximate") return "Its place on the orbit is a rough estimate.";
+	return placeAt(node, time) === "approximate" ? `Its scan is more than ${KNOWN_DAYS} days from this time, so its place is an estimate.` : undefined;
 }
 
 export function scanAge(body: SystemBody, now = Date.now()): Fact | undefined {
@@ -147,7 +149,7 @@ export function gaps(model: SystemModel, { body_count: bodyCount, stations, know
 		...bodyCount && known < bodyCount ? [`${whole(bodyCount - known)} of ${count(bodyCount, "body", "bodies")} not reported yet`] : [],
 		...knownStations && stations && stations.length < knownStations ? [`only ${whole(stations.length)} of ${whole(knownStations)} stations listed`] : [],
 		...orbits && model.drawable && withoutOrbit ? [`${count(withoutOrbit, "body", "bodies")} without a known orbit`] : [],
-		...orbits && model.drawable && withoutPlace ? [`${count(withoutPlace, "orbit")} shown without the body, whose place is unknown`] : [],
+		...orbits && model.drawable && withoutPlace ? [`${count(withoutPlace, "dashed orbit")}: nobody has reported where ${withoutPlace === 1 ? "the body is on it" : "the bodies are on them"}`] : [],
 	];
 }
 

@@ -6,6 +6,7 @@ import { chartOf, groundText, namesOn, stepOn, type Chart } from "../src/next/or
 import { bringIn, farthest, firstView, wholeZoom, zoomAt } from "../src/next/orrery/map-view";
 import { readSystem, type OrreryRecord, type SystemStation } from "../src/next/orrery/system";
 import { SystemMap } from "../src/next/orrery/system-map";
+import { hiddenAt } from "../src/next/orrery/scene";
 import { closeBinary, largeSystem, missingElements, singleStar } from "./orrery-fixtures";
 import { binary, showcase } from "./orrery-showcase";
 
@@ -132,12 +133,37 @@ test("the count of what is on the surface is beside its mark, and in no other ro
 
 test("a system says what nobody reported, and shows no number for it", () => {
 	const model = readSystem(missingElements);
-	expect(gaps(model, { ...missingElements, body_count: 12 }).join("\n")).toMatch(/not reported yet[\s\S]*without a known orbit[\s\S]*whose place is unknown/);
-	expect(gaps(halcyon, showcase)).toEqual(["1 orbit shown without the body, whose place is unknown"]);
+	expect(gaps(model, { ...missingElements, body_count: 12 }).join("\n")).toMatch(/not reported yet[\s\S]*without a known orbit[\s\S]*nobody has reported where/);
+	expect(gaps(halcyon, showcase)).toEqual(["1 dashed orbit: nobody has reported where the body is on it"]);
 	expect(bodyFacts(model, at(model, "4"))).toEqual([]);
 	expect(placeNote(model, at(model, "4"))).toContain("Nobody has reported its orbit");
 	expect(placeNote(model, at(model, "2"))).toContain("only the orbit is shown");
 	expect(placeNote(halcyon, at(halcyon, "4"))).toBeUndefined();
 	const empty = readSystem({ address: "1", name: "Empty" });
 	expect([empty.drawable, empty.order.length, chartOf(empty, 800, 600).bodies.size]).toEqual([false, 0, 0]);
+});
+
+test("a body stands for all that is too close to it to show, however that is arranged", () => {
+	const body = (body_id: number, parent_id: number | undefined, kind: string, name: string) => ({ body_id, parent_id, kind, name });
+	const orbit = { semi_major_axis_au: 1, orbital_period_days: 300, eccentricity: 0, inclination_deg: 0, ascending_node_deg: 0, periapsis_deg: 0, mean_anomaly_deg: 0, mean_anomaly_at: "2026-03-01T00:00:00Z" };
+	const model = readSystem({ address: "1", name: "Hidden", bodies: [
+		body(0, undefined, "star", "Hidden"),
+		// Two planets around each other, one of which has a moon, and a planet with a pair of moons.
+		{ ...body(1, 0, "barycenter", "Hidden 1+2"), ...orbit }, { ...body(2, 1, "planet", "Hidden 1"), ...orbit }, { ...body(3, 1, "planet", "Hidden 2"), ...orbit, periapsis_deg: 180 }, { ...body(4, 2, "planet", "Hidden 1 a"), ...orbit },
+		{ ...body(5, 0, "planet", "Hidden 3"), ...orbit, semi_major_axis_au: 4 }, { ...body(6, 5, "barycenter", "Hidden 3 a+b"), ...orbit }, { ...body(7, 6, "planet", "Hidden 3 a"), ...orbit }, { ...body(8, 6, "planet", "Hidden 3 b"), ...orbit, periapsis_deg: 180 },
+	] });
+	const index = (id: number) => model.orrery.indexOf.get(id)!;
+	const hidden = (of: number, ...shown: number[]) => hiddenAt(model, model.entries.map(({ body }) => shown.includes(body.body_id) ? 1 : 0), index(of)).map(at => model.entries[at]!.body.body_id).toSorted((a, b) => a - b);
+	expect(hidden(0, 0, 5)).toEqual([2, 3]);
+	expect(hidden(0, 0, 2, 5)).toEqual([]);
+	expect(hidden(2, 0, 2, 5)).toEqual([3, 4]);
+	expect(hidden(5, 0, 5)).toEqual([7, 8]);
+	expect(hidden(5, 0, 5, 7)).toEqual([]);
+	expect(hidden(7, 0, 5, 7)).toEqual([8]);
+});
+
+test("the place of a body is called an estimate when its scan is far from the time that shows", () => {
+	const planet = at(halcyon, "4"), scan = halcyon.orrery.nodes[planet]!.earliest;
+	expect(placeNote(halcyon, planet, scan + 86_400_000)).toBeUndefined();
+	expect(placeNote(halcyon, planet, scan + 400 * 86_400_000)).toBe("Its scan is more than 45 days from this time, so its place is an estimate.");
 });

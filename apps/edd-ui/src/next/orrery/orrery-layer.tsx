@@ -48,6 +48,8 @@ const clickButton = (event: PointerEvent) => event.button === 0 || event.button 
 
 export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
+	/** The one to draw. A system of which nobody has reported anything has none. */
+	const drawable = model?.order.length ? model : undefined;
 	// Until the record arrives, the star is all there is to show.
 	const stand = useMemo(() => readSystem({ address: "", name: name ?? "System", bodies: [{ body_id: 0, kind: "star", name: name ?? "" }] }), [name]);
 	const gl = useRef<HTMLCanvasElement>(null);
@@ -97,6 +99,11 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 					root.current?.toggleAttribute("data-drawn", false);
 					tell("no-graphics");
 				},
+				restored: () => {
+					if (gone) return;
+					engine.current = made;
+					tell("ready");
+				},
 			});
 			if (!made.working) {
 				made.dispose();
@@ -116,8 +123,11 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	}, [engine]);
 
 	const noOrrery = state === "no-graphics" ? "This browser can't draw the orrery." : state === "no-script" ? "The orrery couldn't be loaded. Reload the page to try again."
-		: model && !model.drawable ? model.orrery.root < 0 && model.order.length ? "Nobody has reported what is in the middle of this system, so its orbits can't be placed." : record?.body_count === 1 ? "Nothing orbits this star, so there is no orrery." : "Nobody has reported an orbit here yet." : undefined;
+		: drawable && !drawable.drawable ? drawable.orrery.root < 0 ? "Nobody has reported what is in the middle of this system, so its orbits can't be placed." : record?.body_count === 1 ? "Nothing orbits this star, so there is no orrery." : "Nobody has reported an orbit here yet." : undefined;
 	const shown: View = noOrrery ? "map" : view;
+	/** Whether the flat map is there, for whoever comes with keys or a screen reader. */
+	const mapped = shown === "map" && !!drawable && !!frame;
+	const waits = !trouble && !model || shown === "orrery" && state === "loading" && !!drawable;
 
 	// Sizes first, so that the first picture of a system fits.
 	useLayoutEffect(() => {
@@ -154,13 +164,43 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const shownModel = useRef<unknown>(undefined);
 	useEffect(() => {
 		if (!engine.current) return;
-		engine.current.setSystem(model ?? stand, !!model, !!model && shownModel.current === stand);
-		shownModel.current = model ?? stand;
-	}, [engine, model, stand, state]);
+		engine.current.setSystem(drawable ?? stand, !!drawable, !!drawable && shownModel.current === stand);
+		shownModel.current = drawable ?? stand;
+	}, [engine, drawable, stand, state]);
 	useEffect(() => engine.current?.setOptions(options), [engine, options, state]);
 	useEffect(() => rememberOptions(options), [options]);
 	useEffect(() => engine.current?.setOpen(shown === "orrery"), [engine, shown, state]);
-	useEffect(() => { if (model) engine.current?.select(selected, selected >= 0); }, [engine, model, selected, state]);
+	// Newer facts about the same system leave the view where it is.
+	const visited = useRef<unknown[]>([]);
+	useEffect(() => {
+		if (!drawable || !engine.current) return;
+		const next = [engine.current, drawable.address, body];
+		const again = next.every((part, index) => part === visited.current[index]);
+		visited.current = next;
+		engine.current.select(selected, selected >= 0 && !again);
+	}, [engine, drawable, selected, state]);
+
+	// The keyboard stays with what it was at, when that goes away or gets another form.
+	const viaMap = useRef(false);
+	const spot = () => root.current?.querySelector<HTMLElement>(".orr-map [data-index][tabindex='0']");
+	useLayoutEffect(() => {
+		const has = document.activeElement;
+		if (mapped && has === ink.current) spot()?.focus({ preventScroll: true });
+		else if (!mapped && viaMap.current && (!has || has === document.body)) ink.current?.focus({ preventScroll: true });
+		viaMap.current = false;
+	}, [mapped]);
+	const back = useRef<number>(undefined);
+	const drop = () => {
+		if (side.current?.contains(document.activeElement)) back.current = selected;
+		setBody();
+	};
+	useEffect(() => {
+		const { current: index } = back;
+		if (index === undefined || selected >= 0) return;
+		back.current = undefined;
+		const button = foot.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
+		(mapped ? root.current?.querySelector<HTMLElement>(`.orr-map [data-index="${index}"]`) ?? spot() : button ?? ink.current)?.focus({ preventScroll: true });
+	}, [selected]);
 
 	const step = (by: 1 | -1) => {
 		if (!model?.order.length) return;
@@ -207,11 +247,16 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		if (key === "Escape") {
 			if (embedded && selected < 0) return;
 			handled();
-			return selected >= 0 ? setBody() : leave();
+			return selected >= 0 ? drop() : leave();
 		}
 		if (field) return;
 		if (key === "[" || key === "]") return handled(), step(key === "]" ? 1 : -1);
-		if (key === "m" || key === "M") return handled(), void (noOrrery || setView(shown === "map" ? "orrery" : "map"));
+		if (key === "m" || key === "M") {
+			handled();
+			if (noOrrery) return;
+			viaMap.current = !!target.closest(".orr-map");
+			return setView(shown === "map" ? "orrery" : "map");
+		}
 		if (shown === "map") return;
 		if (onCanvas && key === " ") {
 			handled();
@@ -224,18 +269,18 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const entry = model?.entries[selected];
 	const there = phase === "system";
 	const controls = <div ref={foot} className="orr-foot">
-		{shown === "orrery" && state === "ready" && engine.current && model && <div className="orr-bar">
+		{shown === "orrery" && state === "ready" && engine.current && drawable && <div className="orr-bar">
 			<TimeBar engine={engine.current} listen={listen} />
-			<ScaleNote model={model} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
+			<ScaleNote model={drawable} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
 		</div>}
-		{(shown === "orrery" || embedded) && model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
+		{(shown === "orrery" || embedded) && drawable && <BodyStrip model={drawable} selected={selected} select={select} />}
 	</div>;
 	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-embedded={embedded || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
-		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
+		{mapped && <SystemMap model={drawable} quiet={() => !!root.current?.hasAttribute("data-quiet")} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
 			frame={frame} names={mapNames} zoomOut={zoomOut} />}
 		<canvas ref={gl} className="orr-canvas" aria-hidden="true" />
-		<canvas ref={ink} className="orr-canvas orr-ink" tabIndex={shown === "orrery" ? 0 : -1} role="application" aria-roledescription="orrery"
+		<canvas ref={ink} className="orr-canvas orr-ink" tabIndex={shown === "orrery" ? 0 : -1} aria-hidden={mapped || undefined} role="application" aria-roledescription="orrery"
 			aria-label={`Orrery of ${name ?? "the system"}. The list of bodies below has the same bodies.`} aria-describedby="orr-help"
 			onPointerDown={event => {
 				if (!clickButton(event)) return;
@@ -255,28 +300,28 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			<div className="orr-title">
 				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}
-				{noOrrery && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
+				{noOrrery && (drawable || !model) && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
 				{model && trouble && <p className="orr-missing">This couldn't be refreshed. It shows what was loaded before.</p>}
 				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}
 			</div>
-			<div className="orr-tools">
+			{(model ? drawable : !trouble) && <div className="orr-tools">
 				<ViewSwitch view={shown} setView={setView} noOrrery={noOrrery} />
 				{shown === "orrery" && <ViewOptions options={options} setOptions={setOptions} />}
 				{shown === "map" && <div className="orr-toggles" role="group" aria-label="Show">
 					<button type="button" aria-pressed={mapNames} title="The names of everything, with more room for them" onClick={() => setMapNames(!mapNames)}>Names</button>
 					<button type="button" aria-pressed={legend} title="What the marks mean" onClick={() => setLegend(!legend)}>Legend</button>
 				</div>}
-			</div>
+			</div>}
 		</header>
 		{shown === "map" && legend && <MapLegend />}
-		<div className="orr-ring" data-on={!model && !trouble || undefined} aria-hidden="true" />
+		<div className="orr-ring" data-on={waits || undefined} aria-hidden="true" />
 		<div className="orr-wait" role="status">
-			{!model ? trouble ?? <span className="orr-loading">Loading the system…</span> : !model.order.length && "Nobody has reported a star or planet here yet."}
+			{waits ? <span className="orr-loading">Loading the system…</span> : !model ? trouble : !drawable && "Nobody has reported a star or planet here yet."}
 		</div>
 		<div ref={side} className="orr-side">
-			{model && entry && <FactsPanel model={model} index={selected} select={select} close={() => setBody()} orrery={shown === "orrery"} />}
+			{model && entry && <FactsPanel model={model} index={selected} select={select} close={drop} orrery={shown === "orrery"} listen={listen} />}
 		</div>
-		{shown === "orrery" && state === "ready" && <ScaleBar listen={listen} />}
+		{shown === "orrery" && state === "ready" && (drawable || !model) && <ScaleBar listen={listen} />}
 		{embedded ? embedded.controls && createPortal(<div className="orr orr-below" data-embedded>{controls}</div>, embedded.controls) : controls}
 		<p className="visually-hidden" aria-live="polite">{there && model && (entry ? `${entry.fullName}, ${className(entry.body)}` : `${model.name}: ${census(model)}`)}</p>
 	</div>;

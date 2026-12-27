@@ -21,14 +21,16 @@
 .orr-ground { position: absolute; inset: 0; background: var(--orr-ground); opacity: var(--orr-backdrop); }
 /* The canvas has a sky of its own, which is dark in finer steps. */
 .orr[data-phase=between][data-view=orrery][data-drawn] .orr-ground { opacity: 0; }
-.orr-canvas[aria-hidden] { pointer-events: none; }
-.orr:not([data-drawn]) .orr-canvas[aria-hidden] { visibility: hidden; }
+.orr-canvas:not(.orr-ink) { pointer-events: none; }
+.orr:not([data-drawn]) .orr-canvas:not(.orr-ink) { visibility: hidden; }
 .orr-ink { touch-action: none; cursor: grab; }
 .orr[data-view=map] .orr-ink { pointer-events: none; }
 .orr-ink:active { cursor: grabbing; }
 .orr-ink[data-over] { cursor: pointer; }
 .orr-ink:focus-visible { outline-offset: -3px; }
 .orr[data-quiet] .orr-ink { outline: none; }
+.orr[data-quiet] .orr-spot:focus-visible:not([aria-pressed=true])::before { border-color: transparent; }
+.orr[data-quiet] .orr-spot:focus-visible::before { outline: none; }
 .orr button, .orr select {
 	border: 1px solid var(--orr-line); border-radius: var(--radius, .19rem); padding: .32rem .75rem; background: var(--orr-panel); color: var(--orr-text); font-size: .86rem; cursor: pointer;
 }
@@ -191,6 +193,8 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-spot[data-named]:not([data-cut]) > .orr-spot-name, .orr-spot[aria-pressed=true] > .orr-spot-name, .orr-spot-station > .orr-spot-name { display: block; }
 .orr-spot[data-level="0"] > .orr-spot-name { color: var(--orr-text); font-size: 13px; }
 .orr-spot[aria-pressed=true] > .orr-spot-name { color: var(--orr-accent); }
+/* It stands on the glow of its star. */
+.orr-spot[data-kind=star] > .orr-spot-name { padding-inline: .3rem; border-radius: var(--radius); background: rgb(5 4 3 / 62%); }
 .orr-spot-station > .orr-spot-name { font-size: 11.5px; }
 .orr-spot-name[data-side=above] { --tx: -50%; --ty: 0; left: 50%; bottom: calc(50% + var(--hy) + 5px / var(--zoom)); transform-origin: 50% 100%; }
 .orr-spot-name[data-side=below] { --tx: -50%; --ty: 0; left: 50%; top: calc(50% + var(--hy) + 5px / var(--zoom)); transform-origin: 50% 0; }
@@ -263,6 +267,10 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.explorer[data-aimed] .system-panel > :not(.system-panel-header, .system-open, .controls) { display: none; }
 	.explorer[data-aimed] .explorer-panels { max-height: 34%; }
 }
+@media (width < 52rem) and (height > 32rem) {
+	/* The system is in the middle of the map, where two fingers can go into it. */
+	.explorer:not([data-aimed]) .explorer-panels:has(> .system-panel) { max-height: calc(50% - 4.25rem); }
+}
 
 /* All of the options in a row would push each other down onto the panel. */
 @media (max-width: 1100px) {
@@ -304,6 +312,29 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr[data-embedded]:has(.orr-facts) .orr-measure { top: auto; bottom: calc(40cqh + 1rem); }
 	/* The panel is not in its way here. */
 	.orr-below .orr-bar { display: flex !important; }
+}
+/* A window that is wide and low, such as a phone on its side: the panel gets all of the height, and the rest makes room beside it. */
+@media (max-height: 500px) and (min-width: 560px) {
+	.orr:not([data-embedded]) {
+		--orr-aside: min(21rem, 46vw);
+		.orr-head { flex-wrap: nowrap; align-items: center; gap: .7rem; padding: .45rem .7rem; }
+		.orr-title { flex: 1; display: flex; align-items: baseline; gap: .7rem; overflow: hidden; }
+		.orr-title > * { white-space: nowrap; text-wrap: nowrap; }
+		.orr-title h2 { flex: none; max-width: 100%; font-size: 1.2rem; overflow: hidden; text-overflow: ellipsis; }
+		.orr-title p { overflow: hidden; text-overflow: ellipsis; font-size: .8rem; }
+		.orr-title .orr-missing + .orr-missing { display: none; }
+		.orr-tools { flex: none; flex-wrap: nowrap; }
+		.orr-side { top: var(--orr-high, 3.2rem); right: .5rem; bottom: .5rem; left: auto; width: var(--orr-aside); }
+		.orr-facts { max-height: 100%; padding: .7rem .8rem; }
+		.orr-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		&:has(.orr-facts) .orr-bar { display: none; }
+		&:has(.orr-facts) .orr-foot { right: calc(var(--orr-aside) + .5rem); }
+		&:has(.orr-facts) :is(.orr-measure, .orr-missing) { display: none; }
+		.orr-measure { top: auto; bottom: calc(var(--orr-low, 7rem) + .4rem); }
+		.orr-legend { max-height: calc(100% - 4rem); overflow-y: auto; }
+	}
+	.orr .orr-more > div { max-height: calc(100dvh - 8rem); overflow-y: auto; }
+	.orr-strip button { grid-template-rows: 2.6rem auto auto; }
 }
 @media (prefers-reduced-motion: reduce) {
 	.orr-map-ground, .orr-map, .orr-ring[data-on] { animation: none; }

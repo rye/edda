@@ -3,6 +3,7 @@ import type { Window } from "happy-dom";
 import { act } from "react";
 import { Engine, type Approach } from "../src/next/orrery/engine";
 import { waitShare } from "../src/next/orrery/handoff";
+import { engineVersion } from "../src/next/orrery/settings";
 import { patience } from "../src/next/private-reads";
 import { buildPyramid } from "./explorer-fixtures";
 import { explorer, today, type Explorer, type Fetched } from "./explorer-page";
@@ -89,8 +90,8 @@ test("the bodies of a system are asked for with the press, before the map moves,
 		await doubleClick(fixture, middle);
 		await waitFor(() => search().view === "orrery");
 		await waitFor(() => text().includes("1 star, 9 planets, 7 moons"));
-		// The keyboard goes along both ways.
-		await waitFor(() => document.activeElement === get(".orr-ink"));
+		// The keyboard goes along both ways. Without graphics the flat map shows.
+		await waitFor(() => document.activeElement?.matches(".orr-map [data-index]"));
 		await click(get(".orr-back")!);
 		await waitFor(() => !("view" in search()));
 		await waitFor(() => document.activeElement === get("canvas.explorer-map"));
@@ -381,3 +382,172 @@ test("names lead to the pages of the system and its stations", async () => {
 		expect(all(".orr-stations a").map(link => link.getAttribute("href"))).toContain(`/station/${showcase.stations![0]!.id}`);
 	});
 }, 30_000);
+
+/** The first system from close by. Its place is known from the map. */
+const beside = "/explorer?m=2d&t=100,10,200&d=2&yaw=0&pitch=45";
+const button = (label: string) => [...document.querySelectorAll("button")].find(({ textContent }) => textContent === label)!;
+/** Does something in the middle of the way that something else starts, which React's `act` would only show in parts. */
+async function onTheWay(fixture: Fixture, start: () => unknown, then: () => unknown) {
+	const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+	react.IS_REACT_ACT_ENVIRONMENT = false;
+	try {
+		start();
+		const until = performance.now() + 3_000;
+		while (where(fixture).orrery !== "between" && performance.now() < until) await Bun.sleep(5);
+		await Bun.sleep(150);
+		expect(where(fixture).orrery).toBe("between");
+		then();
+		await Bun.sleep(50);
+		while (where(fixture).orrery === "between" && performance.now() < until) await Bun.sleep(20);
+	} finally {
+		react.IS_REACT_ACT_ENVIRONMENT = true;
+	}
+}
+const where = ({ get, search, router }: Fixture) => ({ orrery: get(".explorer")!.getAttribute("data-orrery") ?? "galaxy", view: search().view, system: search().system, entries: router.history.length });
+
+for (const mode of ["2D", "3D"]) test(`Back and Forward on the way in ${mode} turn it around, and add nothing to the history`, async () => {
+	const step = ({ router }: Fixture, by: 1 | -1) => act(async () => { router.history.go(by); });
+	/** Whether it stays there, too. */
+	const ends = async (fixture: Fixture, orrery: string, view: string | undefined, system: string | undefined, entries: number) => {
+		await fixture.waitFor(() => where(fixture).orrery === orrery);
+		await wait(fixture, 400);
+		expect(where(fixture)).toEqual({ orrery, view, system, entries });
+	};
+	await withGraphics(0, async () => {
+		await explorer(beside.replace("2d", mode.toLowerCase()), { explorer: tiles, boxes, directory: answers }, async fixture => {
+			const { waitFor, search, click, text, router } = fixture;
+			await drawn(fixture);
+			await press(fixture, middle);
+			await waitFor(() => search().system === "1001" && button("Look at the system"));
+			await wait(fixture, 400);
+			const entries = where(fixture).entries;
+			// Back on the way in takes the selection away.
+			await onTheWay(fixture, () => button("Look at the system").click(), () => router.history.back());
+			await ends(fixture, "galaxy", undefined, undefined, entries);
+			expect(text()).not.toContain("Loading the system");
+			// And in again, all the way.
+			await step(fixture, 1);
+			await waitFor(() => search().system === "1001" && button("Look at the system"));
+			await wait(fixture, 400);
+			await click(button("Look at the system"));
+			await waitFor(() => where(fixture).orrery === "open" && search().view === "orrery");
+			const all = where(fixture).entries;
+			// Forward into it, and Back on the way.
+			await step(fixture, -1);
+			await ends(fixture, "galaxy", undefined, "1001", all);
+			await onTheWay(fixture, () => router.history.forward(), () => router.history.back());
+			await ends(fixture, "galaxy", undefined, "1001", all);
+			// Out with Back, and Forward on the way.
+			await step(fixture, 1);
+			await ends(fixture, "open", "orrery", "1001", all);
+			await onTheWay(fixture, () => router.history.back(), () => router.history.forward());
+			await ends(fixture, "open", "orrery", "1001", all);
+			await step(fixture, -1);
+			await ends(fixture, "galaxy", undefined, "1001", all);
+		});
+	});
+}, 60_000);
+
+test("another system on the way in ends that way, and the map goes to the other one", async () => {
+	const other = (url: URL) => url.pathname.endsWith("/system/1003") ? Response.json({ ...record("1003"), position_ly: [100, 10, 900] }) : answers(url);
+	await withGraphics(0, () => explorer(beside, { explorer: tiles, boxes, directory: other }, async fixture => {
+		const { waitFor, search, click, router, text } = fixture;
+		await drawn(fixture);
+		await press(fixture, middle);
+		await waitFor(() => search().system === "1001" && button("Look at the system"));
+		await onTheWay(fixture, () => button("Look at the system").click(), () => router.navigate({ to: "/explorer", search: { ...search(), system: "1003" } as never }));
+		await waitFor(() => where(fixture).orrery === "galaxy" && String(search().t).endsWith(",900"));
+		await wait(fixture, 600);
+		expect(where(fixture)).toMatchObject({ orrery: "galaxy", view: undefined, system: "1003" });
+		expect(text()).toContain("System 1003");
+	}));
+}, 30_000);
+
+test("a system of which nobody has reported anything says so, on the way in and from a link", async () => {
+	const says = "Nobody has reported a star or planet here yet.";
+	for (const bodies of [[], null, undefined]) for (const [path, ready] of [[beside, true], [`${inside}&view=orrery`, true], [`${inside}&view=orrery`, false], [`${inside}&view=map`, true]] as const) {
+		const look = () => explorer(path, { explorer: tiles, boxes, directory: url => /system\/\d/.test(url.pathname) ? Response.json({ ...record("1001"), body_count: null, stations: null, bodies }) : answers(url) }, async fixture => {
+			const { waitFor, text, search, get, all } = fixture;
+			if (path === beside) {
+				await drawn(fixture);
+				await press(fixture, middle);
+				await doubleClick(fixture, middle);
+			}
+			await waitFor(() => text().includes(says) && search().view);
+			await wait(fixture, 150);
+			expect(get(".orr h2")!.textContent).toBe("System 1001");
+			expect(text()).not.toContain("This map shows what is known");
+			// There is nothing that these could change.
+			expect(all(".orr-tools, .orr-bar, .orr-strip, .orr-map")).toEqual([]);
+		});
+		await (ready ? withGraphics(0, look) : look());
+	}
+}, 60_000);
+
+test("newer facts about a system leave the view, the time and the selected body alone", async () => {
+	const { select } = Engine.prototype;
+	const visits: boolean[] = [];
+	Engine.prototype.select = function (index, visit) {
+		visits.push(!!visit);
+		Reflect.apply(select, this, [index, visit]);
+	};
+	let updated = 0;
+	try {
+		await withGraphics(0, () => explorer(`${inside}&view=orrery&body=5`, { explorer: tiles, boxes, directory: url => /system\/\d/.test(url.pathname) ? Response.json({ ...record("1001"), updated_at: `2026-12-0${++updated}T00:00:00Z` }) : answers(url) }, async fixture => {
+			const { waitFor, text, client } = fixture;
+			await waitFor(() => text().includes("Class I gas giant") && visits.length);
+			await wait(fixture, 100);
+			const before = visits.length;
+			await act(async () => { await client.refetchQueries(); });
+			await waitFor(() => updated > 1);
+			await wait(fixture, 100);
+			expect([visits.some(Boolean), visits.slice(before).some(Boolean), text().includes("Class I gas giant")]).toEqual([true, false, true]);
+		}));
+	} finally {
+		Engine.prototype.select = select;
+	}
+}, 30_000);
+
+test("the keyboard is on what shows, and stays near a body when its facts close", async () => {
+	const planet = "[data-index][aria-label*='Class I gas giant']";
+	await explorer(`${beside}&system=1001`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, waitFor, search, click, key } = fixture;
+		await waitFor(() => button("Look at the system"));
+		await click(button("Look at the system"));
+		// Without graphics that is the flat map.
+		await waitFor(() => search().view && document.activeElement?.matches(".orr-map [data-index]"));
+		expect([get(".orr-ink")!.getAttribute("aria-hidden"), (get(".orr-ink") as HTMLElement).tabIndex]).toEqual(["true", -1]);
+		await click(get(planet)!);
+		await waitFor(() => get(".orr-close"));
+		get<HTMLElement>(".orr-close")!.focus();
+		await click(get(".orr-close")!);
+		await waitFor(() => !get(".orr-close"));
+		expect(document.activeElement).toBe(get(planet));
+		await click(get(planet)!);
+		await waitFor(() => get(".orr-close"));
+		get<HTMLElement>(".orr-close")!.focus();
+		await key("Escape", get(".orr-close")!);
+		await waitFor(() => !get(".orr-close"));
+		expect(document.activeElement).toBe(get(planet));
+	});
+	await withGraphics(0, () => explorer(`${inside}&view=orrery&body=5`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, waitFor, click, key } = fixture;
+		await waitFor(() => get(".orr-close") && get(".orr-bar"));
+		get<HTMLElement>(".orr-close")!.focus();
+		await click(get(".orr-close")!);
+		await waitFor(() => !get(".orr-close"));
+		expect(document.activeElement!.closest(".orr-strip")).not.toBeNull();
+		// M takes the keyboard along to the other view.
+		get<HTMLElement>(".orr-ink")!.focus();
+		await key("m", get(".orr-ink")!);
+		await waitFor(() => document.activeElement?.matches(".orr-map [data-index]"));
+		await key("m", document.activeElement!);
+		await waitFor(() => document.activeElement === get(".orr-ink"));
+	}));
+}, 30_000);
+
+test("a page that is older than the orrery on the server shows the flat map and says what to do", async () => {
+	const script = await import("../src/next/orrery/load");
+	await expect(script.checked({ Engine, engineVersion: engineVersion + 1 })).rejects.toThrow("newer");
+	expect((await script.checked({ Engine, engineVersion })).Engine).toBe(Engine);
+});

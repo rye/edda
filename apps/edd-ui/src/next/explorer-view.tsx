@@ -324,6 +324,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		const current = locationRef.current.search as Record<string, unknown>;
 		if (sameCameraKeys(encoded, current, viewKeys)) {
+			// A write that still waits is from a view on the way here.
+			window.clearTimeout(state.timer);
 			state.written = encoded;
 			return;
 		}
@@ -517,6 +519,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
 		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),
 		starAt: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 24) ?? undefined : undefined, [source, frame, viewport]),
+		linked: useCallback((from: Camera) => {
+			const { age, layer } = viewRef.current, search = locationRef.current.search as Record<string, unknown>;
+			const same = !cameraKeys.some(key => search[key] !== undefined) || sameCameraKeys(encodeViewSearch({ camera: from, age, layer, system: null }), search, cameraKeys);
+			return same ? from : decodeViewState(search, { camera: from, age, layer, system: null }).state.camera;
+		}, []),
+		focusStar: () => { if (address && selectedPosition) focusSelection(address, selectedPosition, true); },
 		choose: useCallback(({ address, position }: { address: string; position: Vec3 }) => selectAddress(address, position, false, true), [selectAddress]),
 		focusMap: useCallback(() => canvasRef.current?.focus({ preventScroll: true }), []),
 	});

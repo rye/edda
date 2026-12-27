@@ -22,7 +22,8 @@ interface Size { width: number; height: number; name: string }
 const sizes: Size[] = widths.map(width => ({ width, height: width < 700 ? 844 : width < 1200 ? 1024 : 900, name: `${width}` }));
 /** Small phones, whose browser takes some of the height too. An open menu has to fit there. */
 const small: Size[] = asked ? [] : [[320, 568], [375, 667], [390, 664]].map(([width, height]) => ({ width, height, name: `${width}x${height}` }));
-const sizesOf = ({ press, widest = Infinity }: Page) => (press ? [...sizes, ...small] : sizes).filter(({ width }) => width <= widest);
+const flat: Size[] = asked ? [] : [[720, 450], [844, 390]].map(([width, height]) => ({ width, height, name: `${width}x${height}` }));
+const sizesOf = ({ press, low, widest = Infinity }: Page) => [...sizes, ...press ? small : [], ...low ? flat : []].filter(({ width }) => width <= widest);
 /** Pages that are longer are cut off. */
 const longest = 8000;
 const parallel = 5;

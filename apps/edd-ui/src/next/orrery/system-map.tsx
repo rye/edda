@@ -32,11 +32,15 @@ type Props = {
 	names: boolean;
 	/** Zooming out of the system, as the logarithm of the factor. */
 	zoomOut: (amount: number) => void;
+	/** Whether the focus came without a key, so that nothing marks it. */
+	quiet?: () => boolean;
 };
 type Pointed = { body: number } | { station: number } | { belt: number };
 
 const glideMs = 420;
 const panPixels = 60;
+/** How far beside a body a finger still means it. */
+const fingerReach = 22;
 const margin = { side: 26, end: 18 };
 const areaOf = ({ width, height, above, below, right, low }: Frame, covered = true): Area => ({
 	left: margin.side, top: above + margin.end, right: width - margin.side - (covered ? right : 0), bottom: height - (covered ? below : low) - margin.end,
@@ -146,7 +150,7 @@ function Card({ model, chart, pointed }: { model: SystemModel; chart: Chart; poi
 		{listed(entry.stations.map(({ name }) => name ?? "Unnamed station")).map((name, place) => <small key={place} className="orr-card-station">{name}</small>)}</>;
 }
 
-export function SystemMap({ model, selected, select, engine, drawn, frame, names, zoomOut }: Props) {
+export function SystemMap({ model, selected, select, engine, drawn, frame, names, zoomOut, quiet }: Props) {
 	const { width, height, above, below, low } = frame;
 	const chart = useMemo(() => {
 		const area = areaOf({ width, height, above, below: low, right: 0, low });
@@ -280,6 +284,13 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const { index, station, belt } = (target as HTMLElement | null)?.closest<HTMLElement>("[data-index], [data-station], [data-belt]")?.dataset ?? {};
 		return index !== undefined ? { body: Number(index) } : station !== undefined ? { station: Number(station) } : belt !== undefined ? { belt: Number(belt) } : undefined;
 	};
+	// The buttons are as small as what they are for, and a finger is not that exact.
+	const touched = useRef(false);
+	const closeTo = (pixel: { x: number; y: number }): Pointed | undefined => {
+		const { x, y, zoom } = at.current.view;
+		const [nearest] = [...chart.bodies.values()].map(body => ({ body: body.index, away: Math.hypot(body.x * zoom + x - pixel.x, body.y * zoom + y - pixel.y) - body.r * zoom })).sort((a, b) => a.away - b.away);
+		return nearest && nearest.away <= fingerReach ? { body: nearest.body } : undefined;
+	};
 	const pointAt = (next: Pointed | undefined) => setPointed(before => JSON.stringify(before) === JSON.stringify(next) ? before : next);
 	const onKeyDown = (event: KeyboardEvent) => {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -326,6 +337,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		</div>
 		<div ref={box} className="orr-map" role="group" aria-label="Flat map" aria-describedby="orr-map-help" onKeyDown={onKeyDown}
 			onPointerDown={event => {
+				touched.current = event.pointerType === "touch";
 				if (event.button !== 0 || (event.target as HTMLElement).closest(".orr-map-more")) return;
 				const pixel = pixelOf(event);
 				if (!pointers.current.size) drag.current = { moved: false, ...pixel };
@@ -338,7 +350,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				const spot = spotOf(event.target);
 				if (!spot || !("body" in spot)) return;
 				setFocused(spot.body);
-				if (event.target.matches(":focus-visible")) pointAt(spot);
+				if (event.target.matches(":focus-visible") && !quiet?.()) pointAt(spot);
 				// A press goes to what is already in sight.
 				if (pointers.current.size) return;
 				// At once, so that what has the focus is never out of sight.
@@ -350,7 +362,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 			onBlur={() => pointAt(undefined)}
 			onClickCapture={event => { if (drag.current.moved && event.detail) event.stopPropagation(); }}
 			onClick={event => {
-				const spot = spotOf(event.target);
+				const spot = spotOf(event.target) ?? (touched.current && event.detail ? closeTo(pixelOf(event)) : undefined);
 				const index = !spot ? -1 : "body" in spot ? spot.body : "station" in spot ? chart.stations[spot.station]!.host : chart.belts[spot.belt]!.star;
 				if (index >= 0 && model.entries[index]!.kind !== "barycenter") select(index);
 			}}
@@ -370,7 +382,10 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 export function MapLegend() {
 	const station = (type: string) => <StationIcon station={{ id: type, type }} />;
 	const drawing = (content: React.ReactNode) => <svg viewBox="0 0 32 20" aria-hidden="true">{content}</svg>;
-	return <section className="orr-legend" aria-label="What the marks mean">
+	const root = useRef<HTMLElement>(null);
+	// On a phone the end of a page can be below the screen.
+	useEffect(() => root.current?.scrollIntoView?.({ block: "nearest" }), []);
+	return <section ref={root} className="orr-legend" aria-label="What the marks mean">
 		<ul>
 			<li>{drawing(<g transform="translate(18 12)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /></g>)}Ships can land</li>
 			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g>)}Ships can land, with a port or settlement</li>

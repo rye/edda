@@ -22,7 +22,9 @@ const system = { address: "7207301546731", name: "Velloran Reach", position_ly: 
 /** Systems with orbits, all of them in the same place and as if scanned a few days ago. */
 const unplaced = { ...missingElements, bodies: missingElements.bodies.map(({ body_id, parent_id, name, kind, class: type }) => ({ body_id, parent_id, name, kind, class: type })) };
 const lone = { address: "7207301546790", name: "Cinder Post", body_count: 1, bodies: [{ body_id: 0, name: "Cinder Post", kind: "star" as const, class: "M", subclass: 5, luminosity: "V", radius_km: 251_000, arrival_ls: 0, scanned_at: scanned }] };
-const orbits = new Map([wide, showcase, binary, largeSystem, unplaced, lone].map(record =>
+/** Somebody was there, and nobody has reported what they found. */
+const unseen = { address: "7207301546999", name: "Hollow Meridian", bodies: null };
+const orbits = new Map([wide, showcase, binary, largeSystem, unplaced, lone, unseen].map(record =>
 	[record.address, { ...JSON.parse(JSON.stringify(record).replaceAll(scanned, ago(5))) as object, position_ly: system.position_ly, updated_at: ago(5) }]));
 
 const person = (admin: boolean) => ({
@@ -181,6 +183,8 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 	quiet?: number;
 	/** Wider windows have no such state. */
 	widest?: number;
+	/** Also in windows that are wide and low, such as those of a phone on its side. */
+	low?: boolean;
 	/** Shows only what is in the window without scrolling, and not the whole page. */
 	fold?: boolean;
 	/** Stops at this part of the way from the galaxy map, 0, into the selected system, 1. */
@@ -200,12 +204,13 @@ export const pages: Page[] = [
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "orrery-on-the-way", path: inside(wide.address, ""), share: 0.55 },
 	{ name: "orrery", path: inside(wide.address, "orrery") },
-	{ name: "orrery-body", path: inside(showcase.address, "orrery&body=5") },
+	{ name: "orrery-body", path: inside(showcase.address, "orrery&body=5"), low: true },
+	{ name: "orrery-none", path: inside(unseen.address, "orrery") },
 	{ name: "orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1100 },
 	{ name: "orrery-stars", path: inside(binary.address, "orrery") },
 	{ name: "orrery-large", path: inside(largeSystem.address, "orrery") },
 	{ name: "orrery-map", path: inside(showcase.address, "map") },
-	{ name: "orrery-map-body", path: inside(showcase.address, "map&body=3") },
+	{ name: "orrery-map-body", path: inside(showcase.address, "map&body=3"), low: true },
 	{ name: "orrery-map-stars", path: inside(binary.address, "map") },
 	{ name: "orrery-map-unplaced", path: inside(missingElements.address, "orrery") },
 	...[["", showcase.address], ["-body", `${showcase.address}?body=5`], ["-map", `${showcase.address}?view=map`], ["-one-star", lone.address], ["-large", largeSystem.address], ["-unplaced", unplaced.address], ["-none", "7207301546800"]]

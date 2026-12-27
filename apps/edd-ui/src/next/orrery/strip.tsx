@@ -62,11 +62,11 @@ export const BodyStrip = memo(function BodyStrip({ model, selected, select }: { 
 				const entry = entries[index]!;
 				const more = index === open ? 0 : moons.get(index) ?? 0;
 				return <li key={index} data-kind={entry.moon ? "moon" : entry.kind}>
-					<button type="button" aria-current={index === selected || undefined} title={`${entry.fullName}: ${className(entry.body)}`} onClick={() => select(index)}>
+					<button type="button" data-index={index} aria-current={index === selected || undefined} title={`${entry.fullName}: ${className(entry.body)}${entry.stations.length ? ". Has a station" : ""}`} onClick={() => select(index)}>
 						<Disc entry={entry} />
 						<span className="orr-strip-name">{entry.name}</span>
 						{more > 0 && <small>{more} {more === 1 ? "moon" : "moons"}</small>}
-						{entry.stations.length > 0 && <span className="orr-strip-station"><span className="visually-hidden">Has a station</span></span>}
+						{entry.stations.length > 0 && <span className="orr-strip-station" title="Has a station"><span className="visually-hidden">Has a station</span></span>}
 					</button>
 				</li>;
 			})}

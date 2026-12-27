@@ -191,10 +191,18 @@ uniform vec4 rings[4]; // from, to, how dense, seed
 uniform int ringCount;
 out vec4 color;
 
-vec3 bumped(vec3 n, vec3 p, float h, float by) {
-	vec3 px = dFdx(p), py = dFdy(p), a = cross(py, n), b = cross(n, px);
-	float det = dot(px, a);
-	return normalize(abs(det) * n - by * sign(det) * (dFdx(h) * a + dFdy(h) * b));
+/** Clouds without what is smaller than a few pixels, which would only be noise there. */
+float hills(vec3 x, float across) {
+	float sum = 0., size = 0.62;
+	for (int i = 0; i < 8; i++) {
+		float part = smoothstep(2.5, 6., across);
+		if (part <= 0.) break;
+		sum += part * size * noise(x);
+		x = x.yzx * 2.03 + 17.3;
+		size *= 0.52;
+		across /= 2.03;
+	}
+	return sum;
 }
 // Bowls with a rim, of which each cell of a lattice has at most one.
 float craters(vec3 x) {
@@ -209,6 +217,17 @@ float craters(vec3 x) {
 		h += wide * (d < 1. ? 1.15 * d*d - 0.85 : 0.3 * exp(-9. * (d - 1.) * (d - 1.)) * (1.7 - d) / 0.7);
 	}
 	return h;
+}
+/** The ground of a world of rock, ice or metal: wide and small hills, bowls, and the height of it all. */
+vec4 relief(vec3 q) {
+	float wide = hills(q * 1.7, pixels / 1.7), small = hills(q * 5.3 + 30., pixels / 5.3), pits = 0.;
+	for (int i = 0; i < 4; i++) {
+		float dense = i == 0 ? 2.3 : i == 1 ? 5.1 : i == 2 ? 11.7 : 27.;
+		float part = smoothstep(5., 16., pixels / dense);
+		if (part <= 0.) break;
+		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.));
+	}
+	return vec4(wide, small, pits, 0.35 * wide + 0.22 * small + pits * rough);
 }
 vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
 
@@ -242,6 +261,12 @@ void main() {
 	vec3 prime = normalize(cross(pole, abs(pole.x) < 0.9 ? vec3(1., 0., 0.) : vec3(0., 1., 0.)));
 	vec3 s = vec3(dot(n, prime), dot(n, cross(pole, prime)), dot(n, pole));
 	vec3 q = s + seed * 31.7;
+	// Two ways along the surface, to see how steep it is. A step is about a pixel.
+	vec3 east = normalize(cross(n, abs(n.x) < 0.7 ? vec3(1., 0., 0.) : vec3(0., 1., 0.))), north = cross(n, east);
+	vec3 side = cross(pole, prime);
+	float stride = 1.2 * aa;
+	vec3 qe = q + stride * vec3(dot(east, prime), dot(east, side), dot(east, pole)), qn = q + stride * vec3(dot(north, prime), dot(north, side), dot(north, pole));
+	vec2 slope = vec2(0.);
 	int octaves = pixels > 220. ? 7 : pixels > 70. ? 6 : pixels > 24. ? 4 : 2;
 
 	if (kind == ${surface.star}) {
@@ -262,7 +287,7 @@ void main() {
 		return;
 	}
 
-	vec3 normal = n, ground;
+	vec3 ground;
 	float gloss = 0., veil = 0., ember = 0.;
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (kind == ${surface.gas}) {
@@ -297,7 +322,7 @@ void main() {
 		ground *= 1. - land * (0.18 + 0.4 * smoothstep(shore + 0.1, shore + 0.5, high)) + 0.35 * land * noise(q * 17.);
 		float ice = smoothstep(0.8, 0.86, abs(s.z) + 0.13 * noise(q * 5.));
 		ground = mix(ground, vec3(0.93, 0.96, 1.), ice);
-		normal = bumped(n, n, high * land, 0.12);
+		if (pixels > 20.) slope = 0.12 * land * (vec2(hills(qe * 1.55, pixels / 1.55), hills(qn * 1.55, pixels / 1.55)) - hills(q * 1.55, pixels / 1.55));
 		vec3 drift = q * vec3(2., 2., 3.4) + 1.1 * vec3(noise(q * 2.1), noise(q * 2.3 + 7.), 0.);
 		drift += 0.35 * vec3(noise(drift * 2.7 + 3.), noise(drift * 2.9 + 8.), 0.);
 		veil = smoothstep(-0.02, 0.5, clouds(drift * 1.35, octaves) + (kind == ${surface.water} ? 0.12 : 0.05)) * 0.94;
@@ -306,29 +331,25 @@ void main() {
 		vec3 pull = vec3(noise(q * 1.7), noise(q * 1.9 + 9.), noise(q * 1.8 + 5.));
 		float a = clouds(q * vec3(2., 2., 3.) + 1.4 * pull, octaves);
 		ground = mix(mix(detail, base, smoothstep(-0.45, 0.05, a)), second, smoothstep(0., 0.45, a));
-		normal = bumped(n, n, a, 0.05);
+		vec3 wider = vec3(2., 2., 3.);
+		if (pixels > 20.) slope = 0.05 * (vec2(hills(qe * wider + 1.4 * pull, pixels / 2.), hills(qn * wider + 1.4 * pull, pixels / 2.)) - hills(q * wider + 1.4 * pull, pixels / 2.));
 	} else {
-		float wide = clouds(q * 1.7, octaves), small = clouds(q * 5.3 + 30., octaves);
+		vec4 here = relief(q);
+		float wide = here.x, small = here.y;
 		ground = mix(base, second, smoothstep(-0.22, 0.34, wide + 0.4 * small));
 		ground = mix(ground, detail, smoothstep(0.06, 0.42, small - 0.35 * wide) * 0.75);
-		float height = 0.35 * wide + 0.22 * small;
 		if (kind == ${surface.ice}) {
 			float crack = 1. - abs(clouds(q * 2.6 + 3. + 0.5 * wide, octaves)) * 3.4;
 			float hair = 1. - abs(noise(q * 9. + small)) * 5.;
 			ground = mix(ground, detail, clamp(max(pow(max(crack, 0.), 6.), 0.6 * pow(max(hair, 0.), 5.)), 0., 1.) * 0.75);
 			gloss = 0.25;
 		}
-		if (pixels > 14.) {
-			float pits = craters(q * 2.3);
-			if (pixels > 36.) pits += 0.8 * craters(q * 5.1 + 7.);
-			if (pixels > 90.) pits += 0.7 * craters(q * 11.7 + 3.);
-			if (pixels > 260.) pits += 0.6 * craters(q * 27. + 1.);
-			height += pits * rough;
-			ground *= 1. + 0.5 * clamp(pits * rough, -0.35, 0.4);
-		}
-		normal = bumped(n, n, height, 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing));
+		ground *= 1. + 0.5 * clamp(here.z * rough, -0.35, 0.4);
+		// One with fewer pixels has no room for shades.
+		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (vec2(relief(qe).w, relief(qn).w) - here.w);
 	}
 
+	vec3 normal = normalize(n - (slope.x * east + slope.y * north) / stride);
 	float sun = dot(normal, light), day = smoothstep(-0.06, 0.1, dot(n, light));
 	float lit = max(sun, 0.) * day;
 	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(-0.22, 1.05, dot(n, light)), 0.5);

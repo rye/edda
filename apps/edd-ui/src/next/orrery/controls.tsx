@@ -20,7 +20,7 @@ const scales = [
 	[true, "Compressed", "Moves everything closer together, so that you can see all of it."],
 ] as const;
 const marks = [
-	["names", "Names", "Names of the bodies."], ["grid", "Grid", "The plane of reference."], ["stalks", "Stalks", "How far above or below the plane each body is."],
+	["names", "Names", "Names of the bodies."], ["grid", "Grid", "The plane of reference."], ["stalks", "Height lines", "How far above or below the plane each body is."],
 ] as const;
 
 /** The options in a line, and in a menu where there is no room for that. */
@@ -46,7 +46,7 @@ export function ViewOptions({ options, setOptions }: { options: Options; setOpti
 	</>;
 }
 
-const dated = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const dated = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric" });
 /** Closer than this to the real time, it is the real time. */
 const nowMs = 3_000;
 

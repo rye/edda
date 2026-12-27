@@ -36,6 +36,10 @@ type Props = {
 	/** Moves the galaxy map at once, wherever to. */
 	setCamera: (camera: Camera) => void;
 	flyTo: (star: Vec3, ms?: number) => void;
+	/** The camera of the URL, or the same one as `from` if the URL has the same or none. */
+	linked: (from: Camera) => Camera;
+	/** Moves the galaxy map to the selected system, as after any selection. */
+	focusStar: () => void;
 	/** The system at a pixel of the galaxy map, or near it. */
 	starAt: (pixel: ScreenPoint) => { address: string; position: Vec3 } | undefined;
 	/** Selects a system that somebody zooms in on, which asks for its record. */
@@ -59,6 +63,7 @@ const nearStar = 110;
 export function useOrrery(props: Props) {
 	const { available, address, record, search, camera } = props;
 	const { view: asked, body } = readPlace(search);
+	const url = JSON.stringify(search);
 	const view = available ? asked : undefined;
 	const [phase, setPhase] = useState<"galaxy" | "between" | "system">(view && address ? "system" : "galaxy");
 	/** The system that zooming selected. */
@@ -71,6 +76,10 @@ export function useOrrery(props: Props) {
 	const way = useRef({
 		at: view && address ? inSystem : inGalaxy, base: camera, star: undefined as Vec3 | undefined, forced: undefined as 0 | 1 | undefined,
 		input: 0, last: 0, frame: 0, end: 0, ended: 0, rest: undefined as ScreenPoint | undefined, view: "orrery" as View, opening: 0,
+		/** The system at the end of the way, and the camera that the way gave to the galaxy map last. */
+		address, map: camera,
+		/** The end that the way itself is putting into the URL. */
+		writes: undefined as 0 | 1 | undefined,
 	});
 
 	const data = record.data?.address === address ? record.data : undefined;
@@ -116,7 +125,10 @@ export function useOrrery(props: Props) {
 			const rest = settle(center ? { x: center.x - left, y: center.y - top } : { x: viewport.width / 2, y: viewport.height / 2 });
 			if (share > 0 && share < 1) near = distance(engine.current?.end ?? usualEnd) / auPerLy;
 			map = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, near, viewport, rest);
-			if (share < 1) setCamera(map);
+			if (share < 1) {
+				current.map = map;
+				setCamera(map);
+			}
 			at = starPlace(map, viewport, star);
 			if (at) at = { x: at.x + left, y: at.y + top };
 		}
@@ -150,11 +162,17 @@ export function useOrrery(props: Props) {
 		if (next.share === 1 && current.star) {
 			current.forced = undefined;
 			const beside = besideStar(current.base, current.star);
-			if (readPlace(search).view) latest.current.setCamera(beside);
-			else commit({ view: current.view }, { camera: beside });
+			if (readPlace(search).view) latest.current.setCamera(latest.current.linked(beside));
+			else {
+				current.writes = 1;
+				commit({ view: current.view }, { camera: beside });
+			}
 		} else if (next.share === 0) {
 			current.forced = undefined;
-			if (readPlace(search).view) commit({}, { camera: current.base });
+			if (readPlace(search).view) {
+				current.writes = 0;
+				commit({}, { camera: current.base });
+			}
 		}
 	}, [show]);
 
@@ -185,7 +203,7 @@ export function useOrrery(props: Props) {
 		const { focusMap, stage } = latest.current, has = document.activeElement;
 		if (has && has !== document.body && !stage.current?.contains(has) && !root.current?.contains(has)) return;
 		(phase === "system" ? root : stage).current?.toggleAttribute("data-quiet", !keyed.current);
-		if (phase === "system") root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
+		if (phase === "system") root.current?.querySelector<HTMLElement>(root.current.querySelector(".orr-map") ? ".orr-map [data-index][tabindex='0']" : ".orr-ink")?.focus({ preventScroll: true });
 		else focusMap();
 	}, [phase]);
 
@@ -218,6 +236,8 @@ export function useOrrery(props: Props) {
 		const { current } = way;
 		current.star = star;
 		current.opening = 0;
+		current.address = latest.current.address;
+		current.map = latest.current.cameraRef.current;
 		if (current.at.share === 1) {
 			const { yaw, pitch } = engine.current?.direction ?? latest.current.cameraRef.current;
 			const from = latest.current.cameraRef.current;
@@ -229,6 +249,8 @@ export function useOrrery(props: Props) {
 	};
 	const push = (amount: number) => {
 		const { current } = way;
+		// Back can have taken the system away, and there is nothing to go into then.
+		if (!latest.current.address) return;
 		let next = zoomed(current.at, amount);
 		if (!readyRef.current && next.share > waitShare) next = { ...next, share: Math.max(Math.min(current.at.share, 0.999), waitShare) };
 		current.forced = undefined;
@@ -327,6 +349,45 @@ export function useOrrery(props: Props) {
 	// The URL: Back, forward and links.
 	const wanted = !!view && !!address;
 	const first = useRef(true);
+	const seen = useRef({ wanted, address });
+	useEffect(() => {
+		const { current } = way;
+		const { share } = current.at;
+		const { cameraRef, linked, star, focusStar } = latest.current;
+		if (!address) current.opening = 0;
+		const own = current.writes === (wanted ? 1 : 0);
+		const before = seen.current;
+		seen.current = { wanted, address };
+		current.writes = undefined;
+		if (own || !(share > 0 && share < 1)) return;
+		// The way was for a star of which only the place was known.
+		current.address ??= address;
+		const other = address !== undefined && address !== current.address;
+		if (!other && wanted === before.wanted && address === before.address && cameraRef.current === current.map) return;
+		if (other) {
+			// The way was to a system that is not the one of the URL any more.
+			window.cancelAnimationFrame(current.frame);
+			current.frame = 0;
+			current.forced = undefined;
+			current.address = address;
+			if (wanted) {
+				current.star = star;
+				current.view = view;
+				apply(inSystem);
+			} else {
+				current.base = linked(current.base);
+				apply(inGalaxy);
+				focusStar();
+			}
+			return;
+		}
+		// Back or forward on the way: it turns around, or goes on, from the very place where it is.
+		if (wanted) current.view = view;
+		else current.base = linked(current.base);
+		current.forced = wanted ? 1 : 0;
+		if (!stillMotion()) show(share);
+		run();
+	}, [url]);
 	useEffect(() => {
 		const { current } = way;
 		const opened = first.current;
@@ -374,7 +435,11 @@ export function useOrrery(props: Props) {
 		if (next !== currentBody.current) latest.current.commit({ view: currentView.current ?? "orrery", body: next }, { replace: step });
 	}, []);
 
-	const layer: ReactNode = mounted && <OrreryLayer root={root} engine={engine} phase={phase} name={props.name} record={data}
+	// Back can take the system out of the URL before the way out of it ends.
+	const kept = useRef({ name: props.name, data });
+	if (address || phase === "galaxy") kept.current = { name: props.name, data };
+
+	const layer: ReactNode = mounted && <OrreryLayer root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
 		trouble={error && (error instanceof FeedHttpError && error.status === 404 ? "Nobody has reported this system yet."
 			: <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>)}
 		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} />;

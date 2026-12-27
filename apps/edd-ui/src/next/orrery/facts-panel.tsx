@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import type { Listen } from "./controls";
 import { Disc } from "./disc";
 import { bodyFacts, className, onSurface, placeNote, ringFacts, scanAge, stationType, surfaceSignals } from "./facts";
 import { StationIcon } from "./station-icon";
@@ -11,15 +13,22 @@ export function StationList({ stations }: { stations: readonly SystemStation[] }
 	</li>)}</ul>;
 }
 
-export function FactsPanel({ model, index, select, close, orrery }: {
-	model: SystemModel; index: number; select: (index: number) => void; close: () => void; orrery: boolean;
+/** How sure the place of a body is depends on the time that the orrery shows. */
+function PlaceNote({ model, index, listen }: { model: SystemModel; index: number; listen: Listen }) {
+	const [time, setTime] = useState(Date.now);
+	const note = placeNote(model, index, time);
+	useEffect(() => listen(({ clock }) => setTime(before => placeNote(model, index, before) === placeNote(model, index, clock.time) ? before : clock.time)), [listen, model, index]);
+	return note && <p className="orr-note">{note}</p>;
+}
+
+export function FactsPanel({ model, index, select, close, orrery, listen }: {
+	model: SystemModel; index: number; select: (index: number) => void; close: () => void; orrery: boolean; listen: Listen;
 }) {
 	const entry = model.entries[index]!;
 	const { body, stations } = entry;
 	const { signals, genera } = surfaceSignals(body);
 	const rings = ringFacts(entry);
 	const age = scanAge(body);
-	const note = placeNote(model, index);
 	const { parent } = model.orrery.nodes[index]!;
 	const host = parent >= 0 && model.entries[parent]!.kind !== "barycenter" ? model.entries[parent] : undefined;
 	return <section className="orr-facts" aria-label={`About ${entry.fullName}`}>
@@ -32,7 +41,7 @@ export function FactsPanel({ model, index, select, close, orrery }: {
 			</div>
 			<button type="button" className="orr-close" aria-label="Close" onClick={close}>×</button>
 		</header>
-		{note && orrery && <p className="orr-note">{note}</p>}
+		{orrery && <PlaceNote model={model} index={index} listen={listen} />}
 		<dl>{bodyFacts(model, index).map(({ label, value, title }) => <div key={label}><dt>{label}</dt><dd title={title}>{value}</dd></div>)}</dl>
 		{(signals.length > 0 || genera.length > 0) && <section><h4>Signals</h4>
 			{signals.length > 0 && <p>{signals.join(", ")}</p>}

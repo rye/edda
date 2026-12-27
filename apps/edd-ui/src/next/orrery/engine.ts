@@ -10,11 +10,13 @@ import { add, flight, minus, none, pan, pointAt, refocus, tanHalf, times, turn, 
 import { held } from "./held";
 import { auPerLy, leaveFactor, mixAt, usualEnd } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
+import { placeAt } from "./orbits";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
 import type { Chart } from "./map-layout";
-import { Scene, type Spots } from "./scene";
+import { hiddenAt, Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, stillMotion, usualOptions, type Clock, type Options } from "./settings";
+export { engineVersion } from "./settings";
 import type { Frame } from "./sizes";
 import { hostOf, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
 
@@ -47,6 +49,8 @@ export type Events = {
 	drawn: () => void;
 	/** The browser took the graphics away. */
 	lost: () => void;
+	/** The browser gave them back. */
+	restored: () => void;
 };
 
 const clickReach = 5;
@@ -138,6 +142,7 @@ export class Engine {
 	private frame = 0;
 	private timer = 0;
 	private last = 0;
+	private started = false;
 	private reported = 0;
 	private labels: Label[] = [];
 	private readonly slots = new Map<number, number>();
@@ -198,10 +203,13 @@ export class Engine {
 	private readonly lost = (event: Event) => {
 		event.preventDefault();
 		this.renderer = undefined;
+		this.shown = false;
 		this.events.lost();
 	};
 	private readonly restored = () => {
 		this.renderer = createRenderer(this.canvas);
+		this.warmed = undefined;
+		if (this.renderer) this.events.restored();
 		this.draw();
 	};
 
@@ -209,6 +217,7 @@ export class Engine {
 
 	/** `known` is false for a system of which only the star's name is there, and `more` says that its star shows already. */
 	setSystem(model: SystemModel, known = true, more = false) {
+		if (known && this.known && this.scene?.model.address === model.address) return this.renew(model);
 		this.known = known;
 		const before = more && this.approach.share > 0 && this.view ? this.scene : undefined;
 		this.scene = new Scene(model);
@@ -232,6 +241,26 @@ export class Engine {
 		this.widths.clear();
 		this.appeared = stillMotion() ? appearMs : 0;
 		this.camera = { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole };
+		this.draw();
+	}
+
+	/** Newer facts about the same system, which leave the view, the time and what is selected as they are. */
+	private renew(model: SystemModel) {
+		const { nodes } = this.scene!.model.orrery;
+		const now = (index: number) => index < 0 ? -1 : model.orrery.indexOf.get(nodes[index]!.body.body_id) ?? -1;
+		if (this.flight) this.camera = this.flight.path.at(this.flight.path.duration);
+		const focus = now(this.camera.focus);
+		this.selected = now(this.selected);
+		this.hovered = now(this.hovered);
+		this.flight = this.arrival = undefined;
+		this.scene = new Scene(model);
+		this.scene.compress(this.squeeze);
+		this.scene.move(this.clock.time);
+		this.start = this.scene.frame(this.home, this.free);
+		this.camera = focus < 0 ? { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole } : { ...this.camera, focus };
+		this.labels = [];
+		this.slots.clear();
+		this.fades.clear();
 		this.draw();
 	}
 
@@ -611,6 +640,9 @@ export class Engine {
 		window.cancelAnimationFrame(this.frame);
 		this.frame = 0;
 		if (!renderer || this.disposed || !this.placed) return;
+		// Loading takes a while, and nothing counts it.
+		if (!this.started && !held()) this.clock.time = Date.now();
+		this.started = true;
 		const elapsed = this.last ? now - this.last : 0;
 		this.last = now;
 		let moving = false;
@@ -699,6 +731,7 @@ export class Engine {
 		});
 		if (!drawn) {
 			this.renderer = undefined;
+			this.shown = false;
 			this.events.lost();
 			return;
 		}
@@ -722,8 +755,9 @@ export class Engine {
 		const wide = this.approach.share === 1 && !this.flight && (focus === this.start.focus || focus === this.home) && distance > this.whole * 0.7;
 		return {
 			cell: gridCell(distance).ls * 10, clock: { ...this.clock },
-			bar: this.squeeze < 0.001 ? barOf(view.focal / distance) : undefined,
-			estimated: scene.model.order.some(index => scene.model.orrery.nodes[index]!.place === "approximate" && scene.shown.visible[index]! > 0.9),
+			// Beside the flat map, which is not to scale, there is none, nor while that turns into the orrery.
+			bar: this.squeeze < 0.001 && this.open.now === 1 ? barOf(view.focal / distance) : undefined,
+			estimated: scene.model.order.some(index => placeAt(scene.model.orrery.nodes[index]!, this.clock.time) === "approximate" && scene.shown.visible[index]! > 0.9),
 			real: scene.enlargement(focus) < 1.02,
 			outside: wide ? scene.outside({ left, top, right: this.viewport.width - right, bottom: this.viewport.height - bottom }) : 0,
 		};
@@ -778,25 +812,22 @@ export class Engine {
 		for (const index of order) {
 			const chosen = index === this.selected || index === this.hovered;
 			if (!entries[index]!.name || !(pixels[index]! > 0) || visible[index]! < 0.9 || !options.names && !chosen) continue;
-			const { body, kind, name, moon, children, stations } = entries[index]!;
+			const { body, kind, name, moon, stations } = entries[index]!;
 			const notes: string[] = [];
 			if (body.arrival_ls != null && body.arrival_ls > 0 && (!moon || chosen || pixels[index]! > 9)) notes.push(lightSeconds(body.arrival_ls));
-			// A star that stands for a pair also stands for what is too close to both.
-			const { parent, partner } = nodes[index]!;
-			const near = kind === "star" && partner >= 0 && visible[partner]! < 0.9 ? [...children, ...entries[partner]!.children, ...entries[parent]!.children] : children;
-			const hidden = near.filter(child => visible[child]! < 0.9 && nodes[child]!.place !== "unknown" && entries[child]!.kind !== "barycenter");
-			const stars = hidden.filter(child => entries[child]!.kind === "star").length, others = hidden.length - stars;
-			if (stars) notes.push(`+${stars} star${stars === 1 ? "" : "s"}`);
-			if (others) notes.push(`+${others} ${kind === "star" ? "planet" : "moon"}${others === 1 ? "" : "s"}`);
+			const hidden = hiddenAt(scene.model, visible, index);
+			for (const [one, count] of [["star", hidden.filter(at => entries[at]!.kind === "star").length], ["planet", hidden.filter(at => entries[at]!.kind !== "star" && !entries[at]!.moon).length], ["moon", hidden.filter(at => entries[at]!.moon).length]] as const) {
+				if (count) notes.push(`+${count} ${one}${count === 1 ? "" : "s"}`);
+			}
 			if (stations.length && pixels[index]! <= 26 && !chosen) notes.push(`${stations.length} ${stations.length === 1 ? "station" : "stations"}`);
 			const lines = notes.length ? [notes.join("  ")] : [];
 			if (pixels[index]! > 26 || chosen) lines.push(...stations.slice(0, 4).map(({ name }) => `◆ ${name ?? "Unnamed station"}`), ...(stations.length > 4 ? [`and ${stations.length - 4} more`] : []));
-			const shown = nodes[index]!.place === "approximate" ? `${name} ≈` : name;
+			const shown = placeAt(nodes[index]!, this.clock.time) === "approximate" ? `${name} ≈` : name;
 			texts.set(index, { name: shown, notes: lines });
 			requests.push({
 				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]! * (kind === "star" ? 1.4 : pixels[index]! > 3 ? scene.ringed(index) : 1),
 				width: Math.max(measure(shown, "name"), ...lines.map(line => measure(line, "note"))) + 4, height: 17,
-				below: lines.length * 14, together: kind === "star" && hidden.length > 0, nameWidth: measure(shown, "name") + 4,
+				below: lines.length * 14, together: hidden.length > 0 && (kind === "star" || index === this.selected), nameWidth: measure(shown, "name") + 4,
 				weight: (kind === "star" ? 200 : moon ? 0 : 100) + Math.min(90, pixels[index]!) + (index === this.hovered ? 500 : 0), always: index === this.selected,
 			});
 		}

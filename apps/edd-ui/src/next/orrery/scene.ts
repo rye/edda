@@ -45,6 +45,20 @@ export type Spots = {
 /** How much longer the lens of the flat map is, so that nothing at its edges is seen from the side. */
 const mapLens = 24;
 
+/** What a body on the screen stands for besides itself: whatever is too close to it to show, in the order of the entries. */
+export function hiddenAt({ entries, orrery: { nodes } }: SystemModel, visible: ArrayLike<number>, index: number): number[] {
+	const { parent, partner } = nodes[index]!;
+	const shows = (at: number): boolean => entries[at]!.kind === "barycenter" ? entries[at]!.children.some(shows) : visible[at]! >= 0.9;
+	// Of a pair that shows, one stands for the other.
+	const inside = (at: number): number[] => entries[at]!.kind !== "barycenter" ? [at] : shows(at) ? [] : entries[at]!.children.flatMap(inside);
+	const near = [...entries[index]!.children];
+	if (partner >= 0 && !shows(partner)) {
+		near.push(partner, ...entries[parent]!.children);
+		if (entries[index]!.kind === "star") near.push(...entries[partner]!.children);
+	}
+	return [...new Set(near.flatMap(inside))].filter(at => at !== index && !shows(at) && nodes[at]!.place !== "unknown").sort((a, b) => a - b);
+}
+
 export class Scene {
 	readonly count: number;
 	readonly real: Layout;

@@ -1,6 +1,7 @@
 import { lastCutoff, lostCount, lostDays, lostNames, parse, timeName } from "../coverage-days";
 import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment, type Verdict } from "../eddn-health";
 import { readOutcomes, summarize } from "../eddn-outcomes";
+import { tileAlerts, type TilesFeed } from "./tiles";
 import { statusLabel, time, type EddnWorker, type ImportFeed, type MaintenanceStatus } from "../feeds";
 import { buildTimeline } from "../timeline-data";
 
@@ -38,7 +39,7 @@ export const busyNote = "The report does not say when this step last advanced, s
 
 /** `text` is always one of this page's own templates, never text from a report. */
 export interface Command { text: string; steps: string[]; after?: string[] }
-export type AlertLink = "rejections" | "ingest" | "backfill" | "coverage";
+export type AlertLink = "rejections" | "ingest" | "backfill" | "coverage" | "tiles";
 export interface Alert {
 	id: string;
 	level: "urgent" | "warning" | "unknown";
@@ -246,9 +247,9 @@ export function reviewSpansh({ imports, importStatus, resumed, now }: SpanshInpu
 const order: Alert["level"][] = ["urgent", "warning", "unknown"];
 
 /** Everything to look at, the most pressing first, and one line that sums it up. */
-export function review({ result, ...spansh }: { result: Assessment } & SpanshInput): { headline: string; pending: boolean; alerts: Alert[] } {
+export function review({ result, tiles, ...spansh }: { result: Assessment; tiles?: TilesFeed } & SpanshInput): { headline: string; pending: boolean; alerts: Alert[] } {
 	const { checking, alerts: spanshAlerts } = reviewSpansh(spansh);
-	const alerts = [...feedAlerts(result), ...spanshAlerts].sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level));
+	const alerts = [...feedAlerts(result), ...spanshAlerts, ...tileAlerts(tiles?.job)].sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level));
 	const pending = Boolean(result.checking) || checking;
 	const maintenance = spansh.imports?.maintenance;
 	const known = alerts.filter(({ level }) => level !== "unknown").length;

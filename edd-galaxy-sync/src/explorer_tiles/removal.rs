@@ -1,26 +1,25 @@
 //! `remove-old`: delete generations that no build removes, because each build keeps two
 //! of every format. Without exact numbers it only lists them.
-use super::builder::delete_generation;
-use crate::database::{Connection, tiles as stored, tiles::Listed};
+use super::{builder::delete_generation, service::Standing, stop::Stop};
+use crate::database::{
+	Connection, tiles as stored,
+	tiles::{Brief, Listed},
+};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::atomic::AtomicBool, time::Duration};
 
-fn withdrawn(row: &Listed) -> bool {
-	row.manifest["withdrawn"] == true
-}
-
 /// Why each generation has to stay, or `None` if it can be removed. `rows` are all
 /// generations, oldest first.
-fn kept(rows: &[Listed]) -> Vec<Option<&'static str>> {
-	let shown = |row: &&Listed| row.status == "ready" && !withdrawn(row);
+fn kept(rows: &[Brief]) -> Vec<Option<&'static str>> {
+	let shown = |row: &&Brief| row.is_ready && !row.is_withdrawn;
 	let mut newest = rows.iter().rev().filter(shown).map(|row| row.generation);
 	let (active, previous) = (newest.next(), newest.next());
 	rows.iter()
 		.enumerate()
 		.map(|(i, row)| {
 			let this = Some(row.generation);
-			if row.status != "ready" {
+			if !row.is_ready {
 				Some("unfinished build; resume it, or discard it with build --restart")
 			} else if this == active {
 				Some("active")
@@ -36,27 +35,46 @@ fn kept(rows: &[Listed]) -> Vec<Option<&'static str>> {
 		.collect()
 }
 
+/// Whether a page from before the newer formats, which asks for the newest generation that
+/// it can read, would find no other one.
+fn is_last_of_format(rows: &[Brief], row: &Brief) -> bool {
+	!rows.iter().any(|other| {
+		other.format == row.format
+			&& other.generation != row.generation
+			&& other.is_ready
+			&& !other.is_withdrawn
+	})
+}
+
+/// How each of `rows` stands, which are all generations, oldest first.
+pub(super) fn standings(rows: &[Brief]) -> Vec<Standing> {
+	rows.iter()
+		.zip(kept(rows))
+		.map(|(row, reason)| Standing {
+			generation: row.generation,
+			is_withdrawn: row.is_withdrawn,
+			can_go: reason.is_none(),
+			last_of_format: is_last_of_format(rows, row),
+		})
+		.collect()
+}
+
 /// What can be removed and what stays, with sizes.
 pub(super) fn plan(rows: &[Listed]) -> Value {
 	let (mut removable, mut staying) = (Vec::new(), Vec::new());
 	let mut bytes = 0u64;
-	for (row, reason) in rows.iter().zip(kept(rows)) {
+	let briefs: Vec<_> = rows.iter().map(Listed::brief).collect();
+	for ((row, brief), reason) in rows.iter().zip(&briefs).zip(kept(&briefs)) {
 		let size = row.manifest["payload_bytes"].as_str();
 		let mut entry = json!({"generation": row.generation.to_string(), "format": row.format,
-			"withdrawn": withdrawn(row), "completed_at": row.completed_at, "tile_rows": row.tiles,
+			"withdrawn": brief.is_withdrawn, "completed_at": row.completed_at, "tile_rows": row.tiles,
 			"payload_bytes": size});
 		if let Some(reason) = reason {
 			entry["reason"] = json!(reason);
 			staying.push(entry);
 			continue;
 		}
-		// A page from before the newer formats asks for the newest one that it can read.
-		entry["last_of_format"] = json!(!rows.iter().any(|other| {
-			other.format == row.format
-				&& other.generation != row.generation
-				&& other.status == "ready"
-				&& !withdrawn(other)
-		}));
+		entry["last_of_format"] = json!(is_last_of_format(&briefs, brief));
 		bytes += size.and_then(|size| size.parse::<u64>().ok()).unwrap_or(0);
 		removable.push(entry);
 	}
@@ -73,9 +91,9 @@ pub(super) async fn remove(
 ) -> Result<Vec<String>> {
 	ensure!(
 		stored::lock(db).await?,
-		"another explorer tile build holds the database lock"
+		Stop::OtherBuild("another explorer tile build holds the database lock")
 	);
-	let rows = stored::list(db).await?;
+	let rows = stored::brief(db).await?;
 	let reasons = kept(&rows);
 	for generation in wanted {
 		let found = rows.iter().position(|row| row.generation == *generation);

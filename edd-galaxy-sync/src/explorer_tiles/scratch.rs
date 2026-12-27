@@ -4,6 +4,7 @@ use super::{
 	format::Cells,
 	nodes::NodeCounts,
 	state::{Phase, State, save_state},
+	stop::Stop,
 };
 use anyhow::{Context, Result, ensure};
 use edd_galaxy::{
@@ -41,7 +42,7 @@ pub(super) fn redistribute(
 			let file = OpenOptions::new().write(true).open(path)?;
 			ensure!(
 				file.metadata()?.len() >= saved,
-				"lost spatial partition {partition}"
+				Stop::unusable(format!("lost spatial partition {partition}"))
 			);
 			file.set_len(saved)?;
 		}
@@ -53,7 +54,7 @@ pub(super) fn redistribute(
 		check_space(scratch, reserve.saturating_add(length))?;
 		ensure!(
 			length.is_multiple_of(LEAF_RECORD_BYTES as u64),
-			"torn address bucket"
+			Stop::unusable("torn address bucket")
 		);
 		let mut rows = read_records(
 			&partition_file(scratch, "raw", index),
@@ -217,14 +218,16 @@ pub(super) fn partition_file(scratch: &Path, dir: &str, partition: u16) -> PathB
 fn read_scratch(path: &Path, expected: u64) -> Result<Vec<u8>> {
 	ensure!(
 		fs::metadata(path)?.len() == expected,
-		"unexpected scratch length, pass --restart"
+		Stop::unusable("unexpected scratch length, pass --restart")
 	);
 	let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
 	ensure!(
 		bytes.len() as u64 == expected,
-		"{} has {} bytes, not the {expected} its checkpoint records; scratch data was lost, pass --restart",
-		path.display(),
-		bytes.len()
+		Stop::unusable(format!(
+			"{} has {} bytes, not the {expected} its checkpoint records; scratch data was lost, pass --restart",
+			path.display(),
+			bytes.len()
+		))
 	);
 	Ok(bytes)
 }
@@ -255,7 +258,7 @@ pub(super) fn read_summary(scratch: &Path, state: &State, partition: u16) -> Res
 	)?;
 	ensure!(
 		<[u8; 32]>::from(Sha256::digest(&bytes)) == p.summary_digest,
-		"scratch summary changed"
+		Stop::unusable("scratch summary changed")
 	);
 	state.codec.restore(partition, &bytes)
 }

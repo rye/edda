@@ -3,6 +3,8 @@
 pub(crate) mod cycle;
 mod dumps;
 mod requests;
+pub(crate) mod tiles;
+mod turns;
 
 use crate::{
 	database::{self, Connection, Fence, Lost, TTL, maintenance as stored},
@@ -33,7 +35,9 @@ use std::{
 	path::{Path, PathBuf},
 	time::Duration,
 };
+use tiles::Tiles;
 use tokio::{runtime::Handle, time::MissedTickBehavior};
+use turns::Turns;
 
 const RETRY: Duration = Duration::from_secs(5);
 /// Often enough for the dashboard, whose feed repeats a sample for longer.
@@ -384,6 +388,7 @@ async fn run_with_messages(
 	let once = invocation.once();
 	let mut live = live::Intake::start(&config.root, url, guard, once);
 	let stopper = live.stopper();
+	let turns = Turns::new();
 	tokio::pin!(shutdown);
 	if once {
 		// Messages go first, as they do for a running service.
@@ -397,10 +402,15 @@ async fn run_with_messages(
 			result = live.ended() => result?,
 		}
 		return run_owned(
-			config, url, guard, invocation, archives, status_db, shutdown,
+			config, url, guard, invocation, archives, status_db, &turns, shutdown,
 		)
 		.await;
 	}
+	let fence = guard
+		.fence
+		.as_ref()
+		.expect("owned maintenance requires fencing");
+	let tiles = Tiles::start(&config.root, url, guard, fence, &turns);
 	let ends = async {
 		let result = tokio::select! {
 			signal = &mut shutdown => signal,
@@ -411,10 +421,18 @@ async fn run_with_messages(
 		stopper.send_replace(true);
 		result
 	};
-	let result = run_owned(config, url, guard, invocation, archives, status_db, ends).await;
-	requests::with_live(result, live.stop().await)
+	let result = run_owned(
+		config, url, guard, invocation, archives, status_db, &turns, ends,
+	)
+	.await;
+	let ((), live) = tokio::join!(tiles.stop(), live.stop());
+	requests::with_live(result, live)
 }
 
+#[expect(
+	clippy::too_many_arguments,
+	reason = "the parts of one service, each borrowed from its owner"
+)]
 async fn run_owned(
 	config: &Settings,
 	url: Option<&str>,
@@ -422,6 +440,7 @@ async fn run_owned(
 	invocation: Invocation,
 	archives: &gaps::Source,
 	status_db: &mut Connection,
+	turns: &Turns,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
 	let root = &config.root;
@@ -440,6 +459,10 @@ async fn run_owned(
 	let mut standing = Value::Null;
 	let mut scheduled = Utc::now();
 	loop {
+		// A build of the map's tiles stops first, and goes on after this pass.
+		let Some(busy) = turns.take_unless(&mut shutdown).await? else {
+			return Ok(());
+		};
 		let manual = requested.is_some();
 		let mut chain = published_chain(root, &intake)?;
 		if manual {
@@ -515,6 +538,7 @@ async fn run_owned(
 		if invocation.once() || stopped {
 			return Ok(());
 		}
+		drop(busy);
 		tokio::select! {
 			biased;
 			signal = &mut shutdown => return Ok(signal?),

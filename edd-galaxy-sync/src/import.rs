@@ -10,7 +10,7 @@ use crate::{
 	typed_import, write_timing,
 };
 use anyhow::{Result, ensure};
-use edd_eddn::storage::{atomic, lock};
+use edd_eddn::storage::atomic;
 use edd_galaxy::{
 	ArchiveNeeds,
 	storage_limit::StorageLimit,
@@ -206,7 +206,7 @@ async fn import_verified(
 		"unsupported artifact kind"
 	);
 	// Held until the coverage is published.
-	let _guard = lock(root, "import.lock")?;
+	let _guard = crate::work_lock::take(root, "import.lock")?;
 	let scope_hash = scope::Scope::load(root)?.intake();
 	let import = Import {
 		root,

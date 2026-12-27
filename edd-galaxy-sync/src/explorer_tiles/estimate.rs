@@ -1,6 +1,7 @@
 //! Sample-based planning numbers, not hard limits. See EXPLORER-HEIGHT-BUILD.md.
 use super::{
 	builder::{Builder, Outcome},
+	density::Density,
 	format::Format,
 	options::check_name,
 	pacing::Ranges,
@@ -11,34 +12,41 @@ use super::{
 use crate::database::tiles as stored;
 use anyhow::Result;
 use edd_galaxy::explorer::{
-	self, AgeEdges, Encoded, LEAF_RECORD_BYTES, PARTITION_LEVEL, PARTITIONS, Pyramid, System,
-	TileCounts, TileId,
+	self, AgeEdges, Encoded, LEAF_RECORD_BYTES, MAX_LEVEL, PARTITIONS, Pyramid, System, TileCounts,
+	TileId,
 };
 use serde_json::{Value, json};
-use std::{
-	collections::BTreeMap,
-	time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
+
+/// Of a cell of an aggregate tile, if the sample is too small to have one.
+const CELL_BYTES: f64 = 64.;
+/// For memory that the allocator keeps after lists have grown or are dropped. Builds of
+/// partitions with millions of systems peaked above the sum of what they hold at once.
+const ALLOCATOR_FACTOR: f64 = 1.35;
 
 #[derive(Default)]
 pub(super) struct Sample {
 	tiles: TileCounts,
 	leaf: u64,
 	aggregate: u64,
-	// The builder buffers either one subtree or all upper tiles.
-	buffered: BTreeMap<Option<u16>, u64>,
+	/// Payload of the aggregate tiles of each level.
+	levels: [u64; MAX_LEVEL as usize],
+	leaf_cap: usize,
 }
 
 impl Sample {
 	pub(super) fn measure(codec: Format, pyramid: &Pyramid, systems: &[System]) -> Result<Self> {
-		let mut sample = Self::default();
+		let mut sample = Self {
+			leaf_cap: pyramid.leaf_cap,
+			..Self::default()
+		};
 		let mut count = |tile: Encoded| {
 			let bytes = tile.payload.len() as u64;
-			*sample.buffered.entry(tile.id.partition()).or_default() += bytes;
 			match tile.kind {
 				explorer::Kind::Aggregate => {
 					sample.tiles.aggregate += 1;
 					sample.aggregate += bytes;
+					sample.levels[usize::from(tile.id.level)] += bytes;
 				}
 				explorer::Kind::Leaf => {
 					sample.tiles.leaf += 1;
@@ -88,17 +96,40 @@ impl Sample {
 			+ PARTITIONS as f64 * codec.header(0).len() as f64;
 		let scratch =
 			sorted + raw.max(summary + largest * LEAF_RECORD_BYTES as f64) + 16. * 1_048_576.;
-		let buffered = *self.buffered.values().max().unwrap_or(&0) as f64 * scale;
-		let copies = f64::from(explorer::MAX_LEVEL - PARTITION_LEVEL + 1);
-		let build = buffered
-			+ 2. * copies * largest * size_of::<System>() as f64
+		// Scaling the tiles of the sample would count upper ones that can't exist, since a
+		// tile has only so many cells, however many systems are in them.
+		let sampled = Density::new(systems, 1., self.leaf_cap);
+		let density = Density::new(systems, scale, self.leaf_cap);
+		let cell_bytes = self
+			.levels
+			.iter()
+			.zip(sampled.cells)
+			.filter(|&(_, cells)| cells > 0.)
+			.map(|(&bytes, cells)| bytes as f64 / cells)
+			.reduce(f64::max)
+			.unwrap_or(CELL_BYTES);
+		let system_bytes = self.leaf as f64 / systems.len().max(1) as f64;
+		// The builder holds the tiles of one partition or of all levels above, and with a
+		// partition its file, its systems and the lists of one path down to a leaf. A list
+		// that grows can have twice the space that it needs.
+		let build = density
+			.partitions
+			.iter()
+			.map(|partition| {
+				(partition.systems + 2. * partition.path) * size_of::<System>() as f64
+					+ partition.systems * (LEAF_RECORD_BYTES as f64 + system_bytes)
+					+ partition.cells * cell_bytes
+			})
+			.fold(density.upper_cells * cell_bytes, f64::max)
 			+ 2. * WRITE_BATCH_BYTES as f64;
 		let scan = 2. * FLUSH_BYTES as f64 + 4. * range_bytes as f64;
 		let memory = scan
-			.max(build)
+			.max(build * ALLOCATOR_FACTOR)
 			.max(bucket * 4. * size_of::<System>() as f64)
 			+ 64. * 1_048_576.;
-		let payload = (self.leaf + self.aggregate) as f64 * scale;
+		let aggregate =
+			(self.aggregate as f64 * scale).min(density.cells.iter().sum::<f64>() * cell_bytes);
+		let payload = self.leaf as f64 * scale + aggregate;
 		let database = 1.25 * payload
 			+ 512. * (self.tiles.aggregate + self.tiles.leaf) as f64 * scale
 			+ 4. * 1_048_576.;
@@ -107,7 +138,7 @@ impl Sample {
 		let fields = json!({
 			"sample_tiles":self.tiles,"sample_leaf_payload_bytes":self.leaf,"sample_aggregate_payload_bytes":self.aggregate,
 			"leaf_payload_bytes_per_system":per_system,"projected_leaf_payload_bytes":self.leaf as f64*scale,
-			"projected_aggregate_payload_bytes":self.aggregate as f64*scale,
+			"projected_aggregate_payload_bytes":aggregate,
 			"projected_payload_bytes":payload,"projected_scratch_bytes":scratch,
 			"projected_peak_memory_bytes":memory,"projected_database_growth_bytes":database,
 			"existing_tile_relation_bytes":existing,"projected_overlap_bytes":existing as f64+database,
@@ -156,8 +187,11 @@ impl Builder<'_> {
 			let start = i * total_ranges / wanted * range_blocks;
 			let asked = (start + ranges.blocks()).min(blocks);
 			let read = Instant::now();
-			let (batch, end) =
-				read_range(&mut self.db, start, asked, codec, self.options, self.stop).await?;
+			let Some((batch, end)) =
+				read_range(&mut self.db, start, asked, codec, self.options, self.stop).await?
+			else {
+				break;
+			};
 			let read = read.elapsed();
 			reading += read;
 			ranges.note(asked - start, end - start, read, timeout);

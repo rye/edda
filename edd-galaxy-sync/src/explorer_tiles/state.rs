@@ -1,5 +1,5 @@
 //! The checkpoint of one build, stored in the scratch directory.
-use super::{format::Format, options::check_name};
+use super::{format::Format, nodes::NodeCounts, options::check_name, stop::Stop};
 use crate::database::tiles as stored;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
@@ -14,7 +14,7 @@ pub(super) const STATE_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Phase {
+pub(crate) enum Phase {
 	Scan,
 	Dedupe,
 	Summarize,
@@ -154,6 +154,28 @@ impl State {
 		Ok(manifest)
 	}
 
+	/// How far this phase is, from 0 to 1, if it can be counted.
+	#[expect(clippy::cast_precision_loss, reason = "approximate progress")]
+	pub(super) fn part(&self) -> Option<f64> {
+		let (done, all) = match self.phase {
+			Phase::Scan => (self.next_block, self.end_block),
+			Phase::Dedupe => (u64::from(self.next_bucket), 256),
+			Phase::Summarize => (
+				self.partitions
+					.values()
+					.filter(|p| p.systems.is_some())
+					.count() as u64,
+				self.partitions.len() as u64,
+			),
+			Phase::Partitions => (
+				self.partitions.values().filter(|p| p.written).count() as u64,
+				NodeCounts::new(self).roots(self.leaf_cap).len() as u64,
+			),
+			Phase::Top | Phase::Publish | Phase::Prune | Phase::Done => return None,
+		};
+		(all > 0).then(|| (done as f64 / all as f64).min(1.))
+	}
+
 	pub(super) fn unscanned(&self) -> u64 {
 		self.partitions.values().map(|p| p.unscanned).sum()
 	}
@@ -231,10 +253,15 @@ pub(super) fn stored_state(path: &Path) -> Result<Option<Value>> {
 pub(super) fn current_state(stored: Value) -> Result<State> {
 	ensure!(
 		stored["version"] == json!(STATE_VERSION),
-		"scratch checkpoint version {} is not {STATE_VERSION}; pass --restart",
-		stored["version"]
+		Stop::unusable(format!(
+			"scratch checkpoint version {} is not {STATE_VERSION}; pass --restart",
+			stored["version"]
+		))
 	);
 	let state: State = serde_json::from_value(stored)?;
-	ensure!(state.codec.is_current()?, "scratch height edges changed");
+	ensure!(
+		state.codec.is_current()?,
+		Stop::unusable("scratch height edges changed")
+	);
 	Ok(state)
 }

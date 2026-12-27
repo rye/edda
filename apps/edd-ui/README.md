@@ -33,6 +33,7 @@ shows a message with the section links.
 | Section | Path | Shows |
 | --- | --- | --- |
 | Coverage & imports | `/backend/coverage` | [Which days are covered](#coverage--imports), the import of the latest dumps, and the [timeline](#coverage-timeline) of their sources |
+| Map tiles | `/backend/map-tiles` | [Which galaxy map is live](#map-tiles), and how to build, check and publish a new one or go back |
 | Status | `/backend/status` | [What needs attention](#maintenance-status) in live capture and Spansh updates, and links to the detailed reports |
 | Live capture | `/backend/ingest` | [Whether EDDN capture is healthy](#eddn-health), [what became of the messages](#eddn-message-outcomes), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
@@ -508,6 +509,58 @@ copy, or restore Parallax to return to the defaults. Open **Tidal** to
 adjust the pulse, harmony, body chords and focus fade. Enter a system
 with tuning enabled to adjust these controls below the map as you listen.
 
+### Map tiles
+
+`/backend/map-tiles` shows the live galaxy map and builds the next one. The dashboard only
+leaves a request in the database. The [maintenance service](../../docs/GALAXY-SYNC.md#requested-map-tiles)
+does the work, with its own login. It always builds format 3.
+
+- **Live map** has the age, the number of systems, the size and the format, and says what an
+  older format lacks. The map before it is kept, and **Go back to it** withdraws the live one.
+  Older maps are listed with their size, and **Remove** deletes one of them. Nothing removes
+  the last two maps of an older format otherwise.
+- **New map** estimates time, disk space and memory from a sample, then builds. It warns if the
+  server has less free memory than that. A build can
+  be stopped and continued. It is never published by itself, except by an automatic build
+  that finds nothing wrong.
+- The check before **Publish** compares the numbers with the live map. It warns if the new map
+  has over 1% fewer systems or over 5% fewer tiles, if the share of systems left out is over
+  one percentage point higher, and if no system or every system counts as unscanned.
+- **Automatic builds** are off at first. They publish themselves only if the live map has the
+  same format and the check finds nothing. Otherwise the new map waits, and **Status** says
+  so. After a change to **Never**, a build that is running goes on and then waits too. A build
+  that someone began on the command line is never published automatically.
+
+Publishing, discarding, removing and going back ask for a confirmation. All of it needs the
+permission to change `Resource::Maintenance`.
+
+#### Ask for map tiles
+
+Send one of these to the authenticated `POST /v1/dashboard/maintenance` of the Rust API:
+
+| Body | Effect |
+| --- | --- |
+| `{"tiles":"measure","unscanned_check":"bodies","apply":true}` | Estimate a build. `totals` is the quick check. |
+| `{"tiles":"build","unscanned_check":"bodies","apply":true}` | Build, or continue the unfinished build with its own check |
+| `{"tiles":"stop","apply":true}` | Stop at the next checkpoint. Also withdraws a request that waits. |
+| `{"tiles":"discard","generation":"13","apply":true}` | Delete the unfinished build |
+| `{"tiles":"publish","generation":"13","apply":true}` | Verify the finished build once more and publish it |
+| `{"tiles":"roll_back","generation":"12","apply":true}` | Withdraw this live map, so that the one before it is live |
+| `{"tiles":"remove","generation":"9","apply":true}` | Delete an old map that `removable` in the state of the service names |
+| `{"tiles":"schedule","every_days":14,"apply":true}` | Build when the map is 7, 14 or 28 days old, or never with 0 |
+
+`generation` is what the administrator saw. If it has changed, nothing is done. The answers
+are 202 `queued`, 409 `request_pending` while another request waits, 409
+`request_unavailable` if no service takes it, and 503 if nobody knows. After 202, read the
+feed: `is_waiting` ends when the service has dealt with the request, and `refusal` says why
+it was not carried out.
+
+`GET /v1/dashboard/galaxy/tiles` has `job` (the request, the setting, the estimate and the
+state of the service) and `maps` (every published map, the newest first, with `state` `live`,
+`kept`, `old` or `withdrawn`). The types and the words for each code are in
+[`tiles.ts`](src/next/backend/tiles.ts). Codes say nothing about the server. The log of the
+service has the errors.
+
 ### Add a Maintenance section
 
 1. Add a component file under `src/next/backend/`. It takes no props and
@@ -568,8 +621,9 @@ installed app can still open a cached legacy shell while offline.
 **Urgent** is a feed that is not capturing or a broken Spansh chain. **Warning**
 covers a feed that falls behind, further warnings on a healthy feed, rejected
 messages that are still kept, coverage gaps nobody accepted, a failed check,
-failed archive recovery, and a schedule that is stopped or was more than 10
-minutes overdue when the server read its status. **Unknown** names what cannot be
+failed archive recovery, a schedule that is stopped or was more than 10
+minutes overdue when the server read its status, and an [automatic map build](#map-tiles)
+that failed or waits for a check. **Unknown** names what cannot be
 checked, so a missing or old report never reads as a clean one. A report is old
 30 seconds after this browser last received it, whatever the server's clock says.
 A page that was hidden shows **Checking…** for up to 10 seconds first.

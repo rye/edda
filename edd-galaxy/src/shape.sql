@@ -1,14 +1,14 @@
 -- The columns, constraints and indexes of the operational tables. Autovacuum
 -- settings tune one store and do not change what it can hold. The table `shard_import`
--- is left over from an earlier importer. `spansh_request` came later, so the recorded
--- layouts are without it.
+-- is left over from an earlier importer. `spansh_request` and `tile_job` came later, so
+-- the recorded layouts are without them.
 WITH relation AS (
 	SELECT oid, relname,
 		(SELECT array_agg(o ORDER BY n) FROM unnest(reloptions) WITH ORDINALITY AS u(o, n)
 			WHERE o NOT LIKE 'autovacuum\_%') AS options
 	FROM pg_class
 	WHERE relnamespace = $1::regnamespace AND relkind IN ('r', 'p', 'v', 'm')
-		AND relname NOT IN ('migration', 'shard_import', 'spansh_request')
+		AND relname NOT IN ('migration', 'shard_import', 'spansh_request', 'tile_job')
 )
 SELECT jsonb_build_object(
 	'tables', (SELECT jsonb_agg(jsonb_build_array(relname, options) ORDER BY relname) FROM relation),

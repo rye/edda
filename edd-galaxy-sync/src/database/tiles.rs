@@ -1,7 +1,8 @@
 //! Generations of galaxy explorer tiles. One builder at a time holds [`lock`].
 use super::{Connection, coverage};
+use crate::explorer_tiles::Stop;
 use anyhow::{Context, Result, bail, ensure};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use edd_galaxy::explorer::{
 	Encoded, FORMAT, MAX_PAYLOAD_BYTES, TileId, v2,
 	v3::{self, UnscannedCheck},
@@ -39,6 +40,20 @@ pub(crate) async fn unlock(db: &mut Connection) -> Result<()> {
 		.execute(db)
 		.await?;
 	Ok(())
+}
+
+/// Whether any connection is the builder.
+pub(crate) async fn is_locked(db: &mut Connection) -> Result<bool> {
+	Ok(sqlx::query_scalar(
+		"SELECT EXISTS (SELECT FROM pg_locks,
+				hashtextextended('edda_galaxy.explorer_tiles', 0) AS key
+			WHERE locktype = 'advisory' AND granted AND objsubid = 1
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND classid::bigint = (key >> 32) & 4294967295
+				AND objid::bigint = key & 4294967295)",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 /// The blocks of the system table, and the bytes of one.
@@ -210,6 +225,37 @@ pub(crate) struct Listed {
 	pub(crate) manifest: Value,
 }
 
+/// A generation without a count of its tiles, which would take long.
+#[derive(Clone, Copy, sqlx::FromRow)]
+pub(crate) struct Brief {
+	pub(crate) generation: i64,
+	pub(crate) format: i16,
+	pub(crate) is_ready: bool,
+	pub(crate) is_withdrawn: bool,
+}
+
+impl Listed {
+	pub(crate) fn brief(&self) -> Brief {
+		Brief {
+			generation: self.generation,
+			format: self.format,
+			is_ready: self.status == "ready",
+			is_withdrawn: self.manifest["withdrawn"] == true,
+		}
+	}
+}
+
+/// Every generation, oldest first.
+pub(crate) async fn brief(db: &mut Connection) -> Result<Vec<Brief>> {
+	Ok(sqlx::query_as(
+		"SELECT generation, format, status = 'ready' AS is_ready,
+			manifest @> '{\"withdrawn\":true}' AS is_withdrawn
+		FROM edda_galaxy.explorer_generation ORDER BY generation",
+	)
+	.fetch_all(db)
+	.await?)
+}
+
 /// The format of the generation that the newest readers see.
 pub(crate) async fn active_format(db: &mut Connection) -> Result<Option<i16>> {
 	Ok(sqlx::query_scalar(
@@ -230,6 +276,17 @@ pub(crate) async fn list(db: &mut Connection) -> Result<Vec<Listed>> {
 			(SELECT count(*) FROM edda_galaxy.explorer_tile t WHERE t.generation = g.generation) AS tiles,
 			g.manifest
 		FROM edda_galaxy.explorer_generation g ORDER BY g.generation",
+	)
+	.fetch_all(db)
+	.await?)
+}
+
+/// The generations that readers see, newest first, without a count of their tiles.
+pub(crate) async fn visible(db: &mut Connection) -> Result<Vec<(i64, i16, DateTime<Utc>, Value)>> {
+	Ok(sqlx::query_as(
+		"SELECT generation, format, started_at, manifest FROM edda_galaxy.explorer_generation
+		WHERE status = 'ready' AND NOT (manifest @> '{\"withdrawn\":true}')
+		ORDER BY generation DESC LIMIT 2",
 	)
 	.fetch_all(db)
 	.await?)
@@ -423,6 +480,23 @@ async fn active_snapshots(db: &mut Connection) -> Result<Vec<(i64, i16, i64, boo
 	.await?)
 }
 
+/// The two generations that [`rollback`] takes, if it would go ahead.
+fn rollback_pair(active: &[(i64, i16, i64, bool)]) -> Option<(i64, i64, i64)> {
+	match active {
+		&[
+			(current, FORMAT | v2::FORMAT | v3::FORMAT, snapshot, true),
+			(previous, FORMAT | v2::FORMAT | v3::FORMAT, _, true),
+		] => Some((current, previous, snapshot)),
+		_ => None,
+	}
+}
+
+/// The generation that can be withdrawn now, and the one that readers see after that.
+pub(crate) async fn can_roll_back(db: &mut Connection) -> Result<Option<(i64, i64)>> {
+	let pair = rollback_pair(&active_snapshots(db).await?);
+	Ok(pair.map(|(from, to, _)| (from, to)))
+}
+
 /// One step only. Refuse stale requests, unpaired snapshots and unfinished builds.
 /// Never renumber a generation or mutate a tile, including the withdrawn tiles.
 pub(crate) async fn rollback(db: &mut Connection, from: i64, to: i64) -> Result<()> {
@@ -437,21 +511,17 @@ pub(crate) async fn rollback(db: &mut Connection, from: i64, to: i64) -> Result<
 	.await?;
 	ensure!(
 		locked,
-		"another explorer tile build holds the database lock"
+		Stop::OtherBuild("another explorer tile build holds the database lock")
 	);
 	coverage::lock(&mut tx).await?;
 	let pair = active_snapshots(&mut tx).await?;
-	let [
-		(current, FORMAT | v2::FORMAT | v3::FORMAT, id, true),
-		(previous, FORMAT | v2::FORMAT | v3::FORMAT, _, true),
-	] = pair.as_slice()
-	else {
+	let Some((current, previous, id)) = rollback_pair(&pair) else {
 		bail!(
 			"rollback requires two active generations with matching snapshots and no unfinished build"
 		);
 	};
 	ensure!(
-		(*current, *previous) == (from, to),
+		(current, previous) == (from, to),
 		"rollback generation pair changed"
 	);
 	let deleted =

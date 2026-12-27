@@ -76,6 +76,16 @@ back to an earlier API, delete the row that it does not know:
 DELETE FROM edda_galaxy.spansh_request WHERE tier = 'month';
 ```
 
+Migration 0099 adds the table `edda_galaxy.tile_job`, for
+[requested map tiles](#requested-map-tiles). Programs from before it run and start as before.
+Each login that may ask for Spansh dumps may then also ask for map tiles. To go back to a
+schema without it, stop the maintenance service first, then run:
+
+```sql
+DROP TABLE edda_galaxy.tile_job;
+DELETE FROM edda_galaxy.migration WHERE version = 99;
+```
+
 A database that still has the tables that `galaxy` replaced, such as
 `edda_galaxy.entity`, is refused. Revision 71796ebc is the last one that can fill
 `galaxy` from them and drop them.
@@ -1130,6 +1140,43 @@ the end of coverage. The status row lists the latest known dump of each length u
 `dumps` in `chain_state`, from `ROOT/spansh-dumps.json`. `queues_requests` beside it tells
 the dashboard that the worker keeps the queue.
 
+#### Requested map tiles
+
+An administrator can [build, publish and undo the map's tiles](../apps/edd-ui/README.md#map-tiles)
+from the dashboard. `maintain` looks for such requests every five seconds, unless it runs with
+`--once`. It uses the builder and the checkpoint of
+[`explorer-tiles`](#build-galaxy-explorer-tiles) in `ROOT/explorer-tiles`, so the command
+line can go on with its build, and the other way around. One of the two waits or refuses
+while the other builds.
+
+Only one heavy job runs at a time:
+
+- A check for dumps, an import and archive recovery go before a build. When one is due, the
+  build stops at its next checkpoint, usually within seconds, and goes on afterwards. A
+  build of many hours therefore never holds up the schedule.
+- A build waits until the running import or recovery has ended, while an
+  [import hold](#hold-an-import) is in force, and while the command line imports,
+  downloads or recovers in the same root.
+- Publishing, discarding and removing an old map take minutes, and are not stopped for an import that falls due.
+- Live messages are merged all the while. A build rests after each read for half the time that
+  the read took, and for at least 50 ms. The estimate of its time counts that.
+
+Each new build first reads a sample, and does not start if its files and tiles would not fit
+above `--disk-reserve-bytes`. `maintain` needs `--database-volume` for that. The service must
+be able to write to its root. If its login does not own the schema, it needs `SELECT` and
+`UPDATE` on `edda_galaxy.tile_job` and the [rights of a builder](#build-galaxy-explorer-tiles).
+
+A stop of the service saves a checkpoint, and the next start goes on. If the service ended
+three times in the middle, or a build failed three times, it is given up and waits for an
+administrator. A lack of memory can cause that, so the page compares the estimate with the
+memory that is available on the server (`MemAvailable` and the limits of the control groups on
+Linux). If the cleanup after a publication fails three times, the new map stays live, and the
+service tries again after six hours or when an administrator asks.
+
+An automatic build starts when the map, the last build or the last discarded one is as old as
+the setting says, and when no unfinished build is in the way. It publishes only what it began
+itself, and only while the setting is on.
+
 #### Status and signals
 
 The CLI and opt-in API maintenance share a lease and a status row in PostgreSQL. The lease identifies the host that owns the local
@@ -1398,6 +1445,7 @@ a volume in 3D needs at least format 2. Name `--format 3` in every build: withou
 build makes format 1. A build of a lower format than the active one is refused before it reads
 anything, unless `--allow-lower-format` says that the map may lose what the higher format has.
 [Build and publish by format](plans/EXPLORER-HEIGHT-BUILD.md) has the steps, the time and the space.
+The page [Map tiles](../apps/edd-ui/README.md#map-tiles) does the same with buttons, always in format 3.
 
 It prints the heap size, bytes and rows read, the measured read rate, the
 projected rows, systems, scan time and scratch bytes, and the
@@ -1524,7 +1572,7 @@ projections before a build.
 | Heap read | About 14 GB | About 75 bytes per system, and more with rewritten rows. `pg_relation_size` gives the real figure |
 | Scan | 4 minutes, plus 1 minute of default pacing | Heap bytes ÷ 70 MB/s; one 25 ms pause per 8 MiB range |
 | Scratch | 4.4 GB, 8.8 GB at peak | 23 bytes per system; the `dedupe` phase holds raw and sorted copies |
-| Builder memory | About 100 bytes per system in the largest partition | `dedupe` and `partitions` hold one level-6 partition (2,048 ly square) and its tiles; 5 million systems in one partition need about 0.5 GB |
+| Builder memory | About 220 bytes per system in the largest partition | `dedupe` and `partitions` hold one level-6 partition (2,048 ly square), copies of it while its tiles are made, and the tiles. Builds of generated catalogs with 5.6 million systems in one partition peaked at 0.8–1.2 GB. A dry run estimates it for the real catalog |
 | Tile rows | About 80,000 leaves and 26,000 aggregates | 2,400 systems per leaf; 0.33 aggregates per leaf |
 | Payload per generation | About 4.7 GB | 3.5 GB of leaves and up to 1.2 GB of aggregates, stored out of line in the tile table's TOAST |
 | Explorer tables on disk | 9.4 GB steady, 14 GB during a build | Current and previous generations, plus the one being built. Pruned rows become free space that autovacuum makes reusable for the next build; the files do not shrink |

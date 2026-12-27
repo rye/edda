@@ -1,0 +1,13 @@
+.tiles { display: grid; gap: 1.15rem; }
+.tiles > p { max-width: 70ch; color: var(--soft); }
+.quiet { color: var(--muted); font-size: .875rem; }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
+.ask { display: grid; gap: .9rem; padding: 1rem; border: 1px solid var(--line); border-inline-start: 3px solid var(--warn); }
+.ask p { max-width: 70ch; }
+.old { display: grid; margin: 0; padding: 0; list-style: none; }
+.old > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding-block: .5rem; border-top: 1px solid var(--line); }
+.kept { display: grid; gap: .75rem; border-top: 1px solid var(--line); padding-top: 1.15rem; }
+@media (width < 36rem) {
+	.go > button { width: 100%; }
+}
+.plain { margin: 0; padding: 0; border: 0; min-width: 0; }

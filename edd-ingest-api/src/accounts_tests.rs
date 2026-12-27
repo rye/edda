@@ -227,6 +227,7 @@ async fn only_administrators_read_how_the_installation_runs() -> Result<()> {
 			("/v1/dashboard/galaxy/imports", false),
 			("/v1/dashboard/galaxy/query-performance", false),
 			("/v1/dashboard/galaxy/search-requests", false),
+			("/v1/dashboard/galaxy/tiles", false),
 			("/v1/dashboard/galaxy/write-timing", false),
 			("/v1/dashboard/galaxy/density", true),
 			("/v1/dashboard/commanders", true),

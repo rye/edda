@@ -9,7 +9,9 @@ mod options;
 pub(crate) use commander::{CommanderDatabase, FenceRow, InterestRow, ScopedPool};
 #[cfg(test)]
 pub(crate) use dashboard::TABLES;
-pub(crate) use dashboard::{Command, DashboardDatabase, EddnWorker, Feed, Requested, Table};
+pub(crate) use dashboard::{
+	Command, DashboardDatabase, EddnWorker, Feed, Requested, Table, TileCommand,
+};
 pub(crate) use failure::Cause;
 #[cfg(test)]
 pub(crate) use galaxy::{COMPARISON, DEEP_SEARCH};

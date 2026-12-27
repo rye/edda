@@ -627,6 +627,7 @@ mod postgres {
 		let fence = long_lease(&mut fixture.db).await?;
 		let guard = ResourceGuard {
 			fence: Some(fence.clone()),
+			database_volume: None,
 			..fixture.guard.clone()
 		};
 		let archives = gaps::Source {
@@ -663,6 +664,15 @@ mod postgres {
 				WHERE r.tier = 'week'";
 			until(&mut fixture.db, idle).await?;
 			assert_eq!(fixture.population(9).await?, 1_100);
+			// Requests for map tiles are answered beside the passes. This host can't build.
+			sqlx::query(
+				"UPDATE edda_galaxy.tile_job SET command = 'build', commanded_at = clock_timestamp()",
+			)
+			.execute(&mut fixture.db)
+			.await?;
+			let refused = "SELECT refusal = 'no_volume' AND status->>'holder' = lease.holder::text
+				FROM edda_galaxy.tile_job, edda_galaxy.maintenance_lease lease";
+			until(&mut fixture.db, refused).await?;
 			let scheduled = schedule(&mut fixture.db).await?;
 			assert_eq!(scheduled.2, None);
 

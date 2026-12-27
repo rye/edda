@@ -12,7 +12,7 @@ use crate::{
 #[cfg(test)]
 use crate::{init, scope::configure_scope};
 use anyhow::{Result, ensure};
-use edd_eddn::storage::{self, atomic, load, lock};
+use edd_eddn::storage::{self, atomic, load};
 use serde_json::{Value, json};
 use std::{
 	fs,
@@ -75,7 +75,7 @@ pub(crate) async fn maintain_snapshot(
 	retirements: &mut Vec<retirement::Retirement>,
 	prepare: impl AsyncFnOnce(&mut Vec<retirement::Retirement>) -> Result<MaintenanceSnapshot>,
 ) -> Result<(Value, bool)> {
-	let _guard = lock(root, "reconcile.lock")?;
+	let _guard = crate::work_lock::take(root, "reconcile.lock")?;
 	let prepared = tokio::select! {
 		biased;
 		signal = &mut shutdown => {

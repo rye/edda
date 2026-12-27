@@ -17,7 +17,10 @@ use std::{
 	sync::Arc,
 	time::{Duration, Instant},
 };
+use tiles::{Request, TileRequest};
 use tokio::sync::{Mutex, Semaphore};
+
+mod tiles;
 
 #[derive(Clone)]
 struct Maintenance {
@@ -98,6 +101,25 @@ struct SpanshRequest {
 	apply: bool,
 }
 
+/// Answers a request that the maintenance service takes in its turn.
+async fn answer(
+	queued: Value,
+	unconfirmed: &'static str,
+	requested: impl Future<Output = anyhow::Result<Requested>>,
+) -> Response {
+	let refused = |code| secured((StatusCode::CONFLICT, Json(json!({"error":code}))));
+	match tokio::time::timeout(Duration::from_secs(5), requested).await {
+		Ok(Ok(Requested::Queued)) => secured((StatusCode::ACCEPTED, Json(queued))),
+		Ok(Ok(Requested::Pending)) => refused("request_pending"),
+		Ok(Ok(Requested::Unavailable)) => refused("request_unavailable"),
+		Ok(Err(error)) => {
+			crate::failure::log_cause(unconfirmed, error);
+			failure(unconfirmed)
+		}
+		Err(_) => failure(unconfirmed),
+	}
+}
+
 async fn maintenance(
 	State(state): State<Maintenance>,
 	headers: HeaderMap,
@@ -125,27 +147,33 @@ async fn maintenance(
 			Tier::Week => "week",
 			Tier::Month => "month",
 		};
-		return match tokio::time::timeout(Duration::from_secs(5), database.request_spansh(tier))
-			.await
-		{
-			Ok(Ok(Requested::Queued)) => secured((
-				StatusCode::ACCEPTED,
-				Json(json!({"status":"queued","tier":tier})),
-			)),
-			Ok(Ok(Requested::Pending)) => secured((
-				StatusCode::CONFLICT,
-				Json(json!({"error":"request_pending"})),
-			)),
-			Ok(Ok(Requested::Unavailable)) => secured((
-				StatusCode::CONFLICT,
-				Json(json!({"error":"request_unavailable"})),
-			)),
-			Ok(Err(error)) => {
-				crate::failure::log_cause("spansh_request_unconfirmed", error);
-				failure("spansh_request_unconfirmed")
-			}
-			Err(_) => failure("spansh_request_unconfirmed"),
+		let requested = database.request_spansh(tier);
+		return answer(
+			json!({"status":"queued","tier":tier}),
+			"spansh_request_unconfirmed",
+			requested,
+		)
+		.await;
+	}
+	if let Ok(request) = serde_json::from_slice::<TileRequest>(&body)
+		&& request.apply
+		&& let Some(request) = request.request()
+	{
+		let Some(database) = &state.database else {
+			return failure("database_not_configured");
 		};
+		let requested = async {
+			match request {
+				Request::Command(command) => database.ask_for_tiles(command).await,
+				Request::Schedule(every_days) => database.schedule_tiles(every_days).await,
+			}
+		};
+		return answer(
+			json!({"status":"queued"}),
+			"tile_request_unconfirmed",
+			requested,
+		)
+		.await;
 	}
 	let Ok(operation) = serde_json::from_slice::<Operation>(&body) else {
 		return secured((

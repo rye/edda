@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { MapSoundSection } from "./map-sound";
+import { MapTilesSection } from "./map-tiles";
 import { Overview } from "./overview";
 import { EventsView } from "../events";
 import { IngestSection } from "../ingest-view";
@@ -24,6 +25,7 @@ export interface Section {
 /** Sections in navigation order. `/backend` opens the first. */
 export const sections: Section[] = [
 	{ id: "coverage", label: "Coverage & imports", description: "What is covered, what is missing, and the imports that fill it.", component: CoverageSection },
+	{ id: "map-tiles", label: "Map tiles", description: "What the galaxy map shows, and how to build and publish a newer one.", component: MapTilesSection },
 	{ id: "status", label: "Status", description: "What needs attention now, and where to look closer.", component: Overview },
 	{ id: "ingest", label: "Live capture", description: "Whether live messages from EDDN are saved, what became of them, and the ones near your commander.", component: IngestSection },
 	{ id: "events", label: "Live events", description: "What your own collector sends as you play, and the voice announcements.", component: EventsView },

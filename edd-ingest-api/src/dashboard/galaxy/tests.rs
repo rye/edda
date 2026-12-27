@@ -54,6 +54,7 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 		"/v1/dashboard/galaxy/imports",
 		"/v1/dashboard/galaxy/density",
 		"/v1/dashboard/galaxy/coverage",
+		"/v1/dashboard/galaxy/tiles",
 		"/v1/dashboard/galaxy/write-timing",
 		"/v1/dashboard/galaxy/query-performance",
 		"/v1/dashboard/galaxy/query-performance?hours=336&limit=50&rule=slow_statement&query_id=-9223372036854775808",

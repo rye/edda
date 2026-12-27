@@ -1073,9 +1073,10 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 });
 
 test("hotspots say in which ring they are, and keep an unknown number apart from none", async () => {
+	// The body's own time is about its surface.
 	const body = (body_id: number, signals: object[]) => ({
-		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id, name: `Aster ${body_id}`, distance_ly: 3.74, class: "gas_giant_class_one", arrival_ls: 500, signals_at: days(5), scanned_at: days(1),
-		rings: [{ ordinal: 1, name: `Aster ${body_id} A Ring`, class: "metallic" }], signals,
+		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id, name: `Aster ${body_id}`, distance_ly: 3.74, class: "gas_giant_class_one", arrival_ls: 500, signals_at: days(1), scanned_at: days(1),
+		rings: [{ ordinal: 1, name: `Aster ${body_id} A Ring`, class: "metallic", signals_at: days(5) }, { ordinal: 2, signals_at: days(8) }], signals,
 	});
 	await page("/search?mode=exploration&kind=hotspot&mineral=painite", () => Response.json({ center_context: confirmed, search_complete: true, rows: [
 		body(3, [{ name: "painite", count: 2, ring: 1 }, { name: "platinum", count: 4, ring: 1 }, { name: "painite", count: 1, ring: 2 }]), body(4, [{ name: "painite", count: null, ring: 1 }]),
@@ -1083,7 +1084,7 @@ test("hotspots say in which ring they are, and keep an unknown number apart from
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(calls[0].body).toEqual({ filter: { signals: [{ name: "painite" }] }, radius_ly: 100, limit: 20 });
 		expect(all("tbody tr").map(row => [...row.children].slice(2).map(cell => cell.textContent))).toEqual([
-			["2 in A RingMetallic1 in B Ring", "3.7 ly", "500 ls", "5 days ago"], ["Unknown number in A RingMetallic", "3.7 ly", "500 ls", "5 days ago"],
+			["2 in A RingMetallic1 in B Ring", "3.7 ly", "500 ls", "8 days ago"], ["Unknown number in A RingMetallic", "3.7 ly", "500 ls", "5 days ago"],
 		]);
 		expect(text(status)).toContain("It does not say how much there is to mine.");
 	});
@@ -1287,7 +1288,7 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 			Collect: "Crystalline Fragmentsat geological sites", "Geological sites": "Reported3 signals", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%", Gravity: "0.2 g",
 		});
 		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Zinc, Chromium" });
-		expect(facts(page, 2)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 2)).toMatchObject({ "Geological sites": "No report" });
 		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
 		expect(all(".search-card > p").map(line => line.textContent)).toEqual(["Unknown: estimated pool share, collect, drops with it."]);
 		expect(all(".search-card details")[0].textContent).toContain("does not set the drop rate");
@@ -1318,7 +1319,7 @@ test("material farming asks for and shows what the API really answers", async ()
 		expect(facts(page)).toMatchObject({ Collect: "Crystalline Fragmentsat geological sites", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%" });
 		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Chromium, Zinc" });
 		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
-		expect(facts(page, 3)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 3)).toMatchObject({ "Geological sites": "No report" });
 		expect(facts(page, 4)).toMatchObject({ "Geological sites": "None reported" });
 		for (const [index, { farming: { reasons } }] of answer.rows.entries()) {
 			expect(page.all(".search-card details")[index].textContent).toContain(reasons.join(""));

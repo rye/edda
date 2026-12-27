@@ -94,10 +94,15 @@ test("each kind says what makes a body a match, and when that was reported", () 
 	}).fact).toBe("2 platinum hotspots in A Ring (metallic) · 1 platinum hotspot in B Ring · Platinum hotspots in C Ring");
 	const farming = (fields: object) => body("farm", { farming: { surface_percent: 4.44, geological_sites: "reported", ...fields } }).fact;
 	expect(farming({})).toBe("4.4% selenium · geological sites reported");
-	expect(farming({ surface_percent: null, geological_sites: "unknown" })).toBe("Share of selenium unknown · nobody has looked for geological sites");
+	expect(farming({ surface_percent: null, geological_sites: "unknown" })).toBe("Share of selenium unknown · no report about geological sites");
 	expect(farming({ geological_sites: "none_reported" })).toBe("4.4% selenium · no geological sites reported");
-	expect(["first_footfall", "value", "biology", "hotspot", "farm"].map(kind => body(kind, {}).observedAt))
-		.toEqual(["2026-12-10T00:00:00Z", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-09T00:00:00Z"]);
+	expect(["first_footfall", "value", "biology", "farm"].map(kind => body(kind, {}).observedAt))
+		.toEqual(["2026-12-10T00:00:00Z", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z"]);
+	// The body's own time is about its surface. The older of two rings counts, and one without a time leaves it unknown.
+	const mined = (...times: (string | undefined)[]) => body("hotspot", {
+		signals_at: "2026-12-07T00:00:00Z", rings: times.map((signals_at, index) => ({ ordinal: index + 1, signals_at })), signals: [...times.map((_, index) => signal("platinum", 1, index + 1)), signal("painite", 1, 9)],
+	}).observedAt;
+	expect([mined("2026-12-02T00:00:00Z"), mined("2026-12-02T00:00:00Z", "2026-11-02T00:00:00Z"), mined("2026-12-02T00:00:00Z", undefined)]).toEqual(["2026-12-02T00:00:00Z", "2026-11-02T00:00:00Z", undefined]);
 	expect(body("biology", { genera_at: null }).observedAt).toBe("2026-12-07T00:00:00Z");
 });
 

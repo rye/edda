@@ -1,7 +1,7 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
-import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
+import { biology, hotspotsReportedAt, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
@@ -342,7 +342,7 @@ const biologyFilter = ({ genus, include_unconfirmed, min_bio_count }: Values) =>
 		[{ ...kindFilters.biology.signals[0], ...(min_bio_count !== undefined && { min_count: min_bio_count }) }]),
 ];
 
-function bodyRow(found: FoundBody, kind: BodyKind | "hotspot"): Row {
+function bodyRow(found: FoundBody, { kind, mineral }: Values): Row {
 	const { count, genera } = biology(found.signals);
 	return {
 		system_address: found.system.address,
@@ -361,7 +361,7 @@ function bodyRow(found: FoundBody, kind: BodyKind | "hotspot"): Row {
 		genera,
 		gravity_g: found.gravity_g,
 		atmosphere: found.atmosphere && words(found.atmosphere),
-		observed: reportedAt(kind, found),
+		observed: kind === "hotspot" ? hotspotsReportedAt(String(mineral), found) : reportedAt(kind === "class" ? "value" : kind as BodyKind, found),
 	};
 }
 
@@ -406,7 +406,7 @@ const exploration: Mode = {
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind | "hotspot"), "rows"),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values), "rows"),
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
@@ -496,7 +496,7 @@ const farming: Mode = {
 		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 	}),
-	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming, signals_at: found.signals_at }), "rows"),
+	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, { kind: "value" }), farming: found.farming, signals_at: found.signals_at }), "rows"),
 	limit: values => Number(values.limit),
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :

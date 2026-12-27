@@ -48,11 +48,11 @@ export const realRings = apart(true), belts = apart(false);
 export const ringName = ({ name, ordinal }: Pick<Ring, "name" | "ordinal">, body?: string | null) =>
 	name ? name.startsWith(`${body} `) ? name.slice(body!.length + 1) : name : `${String.fromCharCode(65 + (ordinal - 1) % 100)} ${ordinal > 100 ? "Belt" : "Ring"}`;
 
-/** The rings of a body with hotspots of a mineral. Nobody counted them if `count` is null. */
+/** The rings of a body with hotspots of a mineral, and when somebody reported them. Nobody counted them if `count` is null. */
 export const hotspots = (body: Pick<Body, "name" | "rings" | "signals">, mineral: string) => (body.signals ?? []).flatMap(({ name, ring: ordinal, count = null }) => {
 	if (name !== mineral || ordinal == null) return [];
 	const ring = body.rings?.find(ring => ring.ordinal === ordinal);
-	return [{ ring: ringName({ name: ring?.name, ordinal }, body.name), type: ring?.class ?? undefined, count }];
+	return [{ ring: ringName({ name: ring?.name, ordinal }, body.name), type: ring?.class ?? undefined, count, at: ring?.signals_at ?? undefined }];
 });
 
 export const lifeWorlds = new Set(["earth_like", "water_world", "ammonia_world"]);

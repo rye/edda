@@ -3,6 +3,7 @@
 // look for the same three kinds.
 
 import type { Ring } from "./places/api";
+import { hotspots } from "./places/body-tree";
 
 export const bodiesPath = "/v1/dashboard/search/galaxy/bodies";
 export type BodyKind = "first_footfall" | "biology" | "value";
@@ -51,10 +52,15 @@ export function biology(signals: FoundBody["signals"] | undefined) {
 	};
 }
 
-/** When somebody reported what makes the body one of this kind, or the hotspots in its rings. */
-export function reportedAt(kind: BodyKind | "hotspot", body: Partial<FoundBody>) {
+/** When somebody reported what makes the body one of this kind. */
+export function reportedAt(kind: BodyKind, body: Partial<FoundBody>) {
 	if (kind === "first_footfall") return body.claims?.observed_at;
 	if (kind === "value") return body.scanned_at;
-	if (kind === "hotspot") return body.signals_at;
 	return [body.signals_at, body.genera_at].filter(time => time != null).sort().at(-1);
 }
+
+/** When somebody reported the hotspots of a mineral. Of several rings it is the oldest report, so that none looks newer than it is. */
+export const hotspotsReportedAt = (mineral: string, body: Pick<FoundBody, "name" | "rings" | "signals">) => {
+	const times = hotspots(body, mineral).map(({ at }) => at);
+	return times.includes(undefined) ? undefined : times.sort()[0];
+};

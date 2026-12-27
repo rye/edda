@@ -16,7 +16,8 @@ export interface Faction {
 }
 interface Side { faction: string; stake?: Text; days_won?: Amount }
 export interface Conflict { kind?: Text; status?: Text; first: Side; second: Side }
-export interface Ring { ordinal: number; name?: Text; class?: Text; mass_mt?: Amount; inner_radius_km?: Amount; outer_radius_km?: Amount }
+export interface Ring { ordinal: number; name?: Text; class?: Text; mass_mt?: Amount; inner_radius_km?: Amount; outer_radius_km?: Amount;
+	/** When somebody reported its hotspots. */ signals_at?: Text }
 export interface Signal { name: string; count?: Amount; ring?: Amount }
 /** A star, planet or moon. Barycenters are in the list too, because other bodies orbit them. */
 export interface Body {

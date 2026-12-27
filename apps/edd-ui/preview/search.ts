@@ -44,7 +44,7 @@ const vein = (index: number) => ({
 	},
 });
 const mined = (index: number, mineral: string) => ({
-	...bodyRow(index), class: "gas_giant_class_1", landable: false, rings: [{ ordinal: 1, name: `${names[index]} ${labels[index]} A Ring`, class: "metallic" }, { ordinal: 2, name: `${names[index]} ${labels[index]} B Ring`, class: "icy" }],
+	...bodyRow(index), class: "gas_giant_class_1", landable: false, rings: [{ ordinal: 1, name: `${names[index]} ${labels[index]} A Ring`, class: "metallic", signals_at: ago(20 + 9 * index) }, { ordinal: 2, name: `${names[index]} ${labels[index]} B Ring`, class: "icy", signals_at: ago(400) }],
 	signals: [{ name: mineral, count: index === 3 ? null : 1 + index % 3, ring: 1 }, ...index % 2 ? [{ name: mineral, count: 1, ring: 2 }] : []],
 });
 const guide = { title: "A field guide to brain trees", url: "https://example.test/guide", published: "2025-03-14", game_version: "4.0" };

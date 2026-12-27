@@ -407,7 +407,7 @@ export const bodyColumns = (values: Values): Column[] => [
 ];
 
 const geologyRank = { reported: 0, unknown: 1, none_reported: 2 } as const;
-const geologyText = { reported: "Reported", unknown: "Nobody has looked", none_reported: "None reported" } as const;
+const geologyText = { reported: "Reported", unknown: "No report", none_reported: "None reported" } as const;
 export const farmingColumns = (): Column[] => [
 	body, system,
 	{ ...percent("surface", "On the surface", row => row.farming?.surface_percent), big: true },

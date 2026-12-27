@@ -35,7 +35,7 @@ const kinds = (group: string, search: Mode, noun: TargetKind["noun"], entries: r
 const bodies = (group: string, search: Mode, ...entries: Entry[]) => kinds(group, search, ["body", "bodies"], entries);
 const stations = (group: string, ...entries: Entry[]) => kinds(group, mode("stations"), ["station", "stations"],
 	entries.map(([id, label, note, fields, asks = ["min_pad"]]) => [id, label, `${note} Fleet carriers are left out.`, fields, asks]));
-const trader = (material: string) => [`trader-${material}`, `${words(material)} material trader`, `Stations that trade ${material} materials for others of that kind.`, { material_trader: material }] as const;
+const trader = (material: string) => [`trader-${material}`, `${words(material)} material trader`, `Stations whose trader should exchange ${material} materials. Reports do not say what a trader takes, so this is a guess from the station’s economy.`, { material_trader: material }] as const;
 
 export const targetKinds: readonly TargetKind[] = [
 	...bodies("Explore", mode("exploration"),
@@ -118,7 +118,7 @@ const digits = (value: number, most = 0) => value.toLocaleString("en-US", { maxi
 const count = (value: number, unit: string) => `${digits(value)} ${unit}${value === 1 ? "" : "s"}`;
 const listed = (facts: readonly (string | false | undefined)[]) => facts.filter(fact => typeof fact === "string");
 
-const geology = { reported: "geological sites reported", unknown: "nobody has looked for geological sites", none_reported: "no geological sites reported" } as const;
+const geology = { reported: "geological sites reported", unknown: "no report about geological sites", none_reported: "no geological sites reported" } as const;
 /** What makes a body a match, in words. */
 function bodyFacts(row: Row, { kind, mineral, material }: Values): (string | false | undefined)[] {
 	if (material !== undefined) return [

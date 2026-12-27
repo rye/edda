@@ -40,9 +40,9 @@ const powerOptions = [["", "Any"], ...powers.map(name => [name, powerName(name)]
 /** Buttons for one system. Whoever may search may also open the Commander page, and a plan needs no commander. */
 const Actions = ({ colony, row }: { colony: Colony; row: Row }) => <div className={styles.actions}>
 	<ButtonLink {...toColonies({ system: colony.address })} icon="hard-hat">Plan this colony</ButtonLink>
+	<BookmarkButton place={systemPlace(inSystem(row))} />
 	<ButtonLink to="/system/$address" params={{ address: colony.address }} icon="orbit">Open system</ButtonLink>
 	<ButtonLink to="/explorer" search={explorerSearch(row) as never} icon="map-pin">On the map</ButtonLink>
-	<BookmarkButton place={systemPlace(inSystem(row))} />
 </div>;
 
 const economies = ({ economy, second_economy: second }: Pick<Nearby, "economy" | "second_economy">) =>

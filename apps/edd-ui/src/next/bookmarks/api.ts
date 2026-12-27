@@ -1,5 +1,6 @@
 // Bookmarks, and where they are kept: with the account, or in this browser if the server has no accounts.
-import { FeedHttpError, ReaderRefused, readJson } from "../feeds";
+import { FeedHttpError, readJson } from "../feeds";
+import { sendChange } from "../own-changes";
 import type { Position } from "../search-columns";
 
 export const colors = ["blue", "green", "yellow", "orange", "red", "purple"] as const;
@@ -159,15 +160,4 @@ export async function save({ kept, most, account }: Library, edit: Edit): Promis
 	return answers;
 }
 
-async function send(method: string, target: string, body: object): Promise<Bookmark[]> {
-	const response = await fetch(target, {
-		method, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
-		// The page's no-referrer policy would send `Origin: null`, which the API refuses.
-		referrerPolicy: "same-origin",
-		headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-	});
-	if (response.ok) return (await response.json() as { bookmarks: Bookmark[] }).bookmarks;
-	const problem = await response.json().catch(() => undefined) as { error?: string } | undefined;
-	if (response.status === 401) throw new ReaderRefused();
-	throw new FeedHttpError(response.status, problem?.error);
-}
+const send = async (method: string, target: string, body: object) => (await sendChange<{ bookmarks: Bookmark[] }>(method, target, body)).bookmarks;

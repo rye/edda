@@ -39,10 +39,12 @@ struct Inspector {
 }
 
 mod bookmarks;
+mod colony_plans;
 mod commander;
 mod eddn_status;
 mod galaxy;
 mod maintenance;
+mod own;
 mod pwa;
 mod search_requests;
 #[derive(Clone, Default)]
@@ -212,6 +214,7 @@ impl Dashboard {
 			))
 			.merge(deep_searches::router(reader, options.deep_searches.clone()))
 			.merge(bookmarks::router(reader, options.accounts.clone()))
+			.merge(colony_plans::router(reader, options.accounts.clone()))
 			.merge(maintenance::router(reader, database.clone()))
 			.merge(galaxy::router(commanders, root, database))
 			.route(
@@ -329,6 +332,8 @@ fn needs(method: &Method, path: &str, account: Uuid) -> (Operation, Resource) {
 		(operation, Resource::DeepSearches)
 	} else if is_below(bookmarks::PATH) {
 		(operation, Resource::Bookmarks(account))
+	} else if is_below(colony_plans::PATH) {
+		(operation, Resource::ColonyPlans(account))
 	} else if is_read || path.starts_with("/v1/dashboard/search/") {
 		(Operation::Read, Resource::Dashboard)
 	} else {

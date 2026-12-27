@@ -4,6 +4,7 @@ use crate::{
 	failure::Failure,
 	permission::{Operation, Resource},
 	service::{Accounts, Session},
+	text::{is_id, is_line, is_lines},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -111,11 +112,6 @@ pub struct BookmarkRemoval {
 	places: Vec<String>,
 }
 
-/// A number as the game's IDs are written, without a sign or leading zeros.
-fn is_id<T: std::str::FromStr + ToString>(text: &str) -> bool {
-	text.parse::<T>().is_ok_and(|id| id.to_string() == text)
-}
-
 fn is_place(place: &str, system: Option<&str>) -> bool {
 	let is_there = |address: &str| is_id::<u64>(address) && system.is_none_or(|own| own == address);
 	match place.split_once('-') {
@@ -146,10 +142,7 @@ fn is_invisible(ch: char) -> bool {
 
 fn line(text: &str, most: usize) -> Result<String, Failure> {
 	let text = text.trim();
-	if text.chars().all(is_invisible)
-		|| text.chars().count() > most
-		|| text.contains(char::is_control)
-	{
+	if text.chars().all(is_invisible) || text.chars().count() > most || !is_line(text) {
 		return Err(Failure::Invalid);
 	}
 	Ok(text.to_owned())
@@ -157,8 +150,7 @@ fn line(text: &str, most: usize) -> Result<String, Failure> {
 
 fn note(text: &str) -> Result<String, Failure> {
 	let text = text.trim().replace("\r\n", "\n");
-	let is_odd = |ch: char| ch.is_control() && ch != '\n';
-	if text.chars().count() > MAX_NOTE || text.contains(is_odd) {
+	if text.chars().count() > MAX_NOTE || !is_lines(&text) {
 		return Err(Failure::Invalid);
 	}
 	Ok(text)

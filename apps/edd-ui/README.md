@@ -76,7 +76,7 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Materials | `?tab=inventory` | Materials by grade or as a list, cargo (`view=cargo`) and the ship locker (`view=locker`) |
 | Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
 | Missions | `?tab=missions` | Active missions, community goals and past missions |
-| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
+| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit, the body at hand and pockets of [stars without a scan](../../docs/EXPLORATION-POTENTIAL.md#near-the-commander) nearby |
 | Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
 | Colonies | `?tab=colonies` | Plans for systems to colonize with their build order, bodies, economies and shopping list, and the construction sites from the journal. `&system=` with an address starts or opens a plan. See [the colony planner](../../docs/COLONY-PLANNER.md) |
 
@@ -1295,13 +1295,14 @@ ago systems were last seen, or the share not seen within the "Not seen in"
 threshold. In both age readings yellow means recent or none stale, purple means
 old or all stale, and gray means no known date. The legend names the current reading.
 
-**Exploration potential**, the last choice in the color menu, draws cubes over the map with
-an estimate of the systems that nobody reported: yellow for many, orange for some, purple for
-few, gray without enough evidence. Its panel covers the view or a drawn box, and a cube
-in it can suggest names to search for in the game.
-[How to read it and check a name](../../docs/EXPLORATION-POTENTIAL.md). It needs
-`boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is chosen.
-**Plan expedition** in that panel orders the known survey targets of the area into a trip, for a start,
+**Exploration potential**, the last choice in the color menu, shows the stars of which nobody shared a scan.
+Brightness shows how many there are, and the color their share of the known stars. Its panel lists the
+nearest ones to the commander or to a spot that somebody presses.
+[What counts and how to read it](../../docs/EXPLORATION-POTENTIAL.md). It needs tiles of format 3. Older ones
+only know the stars without a dated visit, and the panel says so.
+**Estimate unlisted systems** in that panel draws cubes with an estimate of the systems that nobody reported. It needs
+`boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is on.
+**Plan expedition** orders the known survey targets of the area into a trip, for a start,
 a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
 a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
 **Start this expedition** hands the plan to the API.
@@ -1335,7 +1336,7 @@ loaded data without a request.
 
 #### Realistic 3D and profiling
 
-**Auto** uses WebGL2 for all four color modes in 2D and 3D when
+**Auto** uses WebGL2 for all color modes in 2D and 3D when
 floating-point rendering is available. The CPU takes over if WebGL2
 fails. Use **Profile → Renderer** to force the CPU for any view.
 
@@ -1499,8 +1500,9 @@ available it returns the highest numeric compatible `ready` generation from
 `edda_galaxy.explorer_generation` with its decimal string ID, `format`,
 `started_at`, `completed_at` (RFC 3339 UTC) and stored manifest. Omit
 `formats` for format 1 only. Explorer and the fine density map request
-`?formats=1,2`. The endpoint also accepts `2,1`, `1` or `2`. Invalid or
-repeated parameters return 400. No matching generation yields `not_built`
+`?formats=1,2,3`. The endpoint accepts any set of these three, each once. Invalid or
+repeated parameters return 400 with `invalid_formats`. An older server answers so for a format that it does not
+know. A new page then asks for `1,2`, and then for `1`, but one that already has tiles of a newer format keeps them. No matching generation yields `not_built`
 and lets the viewer use its snapshot fallback.
 
 Setting the JSON boolean `withdrawn` to true in a ready generation's manifest

@@ -149,6 +149,7 @@ test("a planned trip can be started, changed, finished, resumed and deleted", as
 		maintain: true,
 		commander: () => ({ confirmed_location: { system_name: origin.name, system_address: origin.address, star_pos_ly: [0, 0, 0], observation: { observed_at: "2026-12-01T00:00:00Z" } } }),
 		stars: body => (body.filter as { star_classes?: string[] }).star_classes?.includes("neutron_star") ? Response.json({ rows: [] }) : Response.json(systemsAnswer(body)),
+		estimates: true,
 		potential: (kind, body) => Response.json(kind === "boxel-gaps" ? gapsAnswer(body, neighborhood) : estimatesAnswer(body, neighborhood)),
 		expeditions: (url, body) => {
 			if (body) {

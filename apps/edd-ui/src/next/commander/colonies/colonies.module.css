@@ -79,7 +79,19 @@
 .obstacles svg { translate: 0 .15em; color: var(--info); }
 .obstacles [data-kind=never] svg { color: var(--danger); }
 .obstacles [data-kind=later] svg { color: var(--warn); }
-.notDone { display: block; margin-top: .3rem; color: var(--danger); font-size: .9375rem; }
+/* It stays in sight below the two bars, because the field that it is about can be far down. */
+.unsaved { position: sticky; top: calc(var(--bar-height) + var(--sticky) + .5rem); z-index: 10; background: var(--background); border-radius: var(--radius); }
+/* What gets the focus stays below it. */
+:root:has(.unsaved) { scroll-padding-top: calc(var(--bar-height) + var(--sticky) + 13rem); }
+.moving { margin-bottom: 1rem; }
+.choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+.versions:focus { outline: none; }
+.both, .differences li { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem 1rem; }
+.both small { display: block; color: var(--muted); }
+.differences { margin: .8rem 0 1.2rem; padding: 0; list-style: none; }
+.differences li { padding: .7rem 0; border-top: 1px solid var(--line); }
+.differences h3 { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .875rem; }
+.differences p { margin: 0; max-height: 14rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .details { display: grid; gap: .8rem; padding: .4rem .6rem 1.2rem; }
 .verdict { margin-top: 1rem; color: var(--soft); }
 .totals { display: grid; gap: .45rem; }

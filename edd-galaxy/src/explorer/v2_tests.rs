@@ -71,7 +71,7 @@ fn equal_moments_decode_to_distinct_profiles() -> Result<()> {
 	Ok(())
 }
 
-fn fixture(file: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn fixture(file: &str, bytes: &[u8]) -> Result<()> {
 	let path = golden_dir().join(file);
 	let gzip = Path::new(file).extension() == Some("gz".as_ref());
 	if std::env::var_os("EDDINGTON_UPDATE_EXPLORER_GOLDEN").is_some() {
@@ -422,18 +422,24 @@ fn bounded_single_member_and_exact_lengths() -> Result<()> {
 // and decoded cell type, with 24 little-endian counts instead of runs.
 fn dense_decode(bytes: &[u8]) -> Result<v2::Tile> {
 	let width = 4 * v2::BANDS;
-	decode_as(bytes, *b"EGT2", width..=width, |base, extra| {
-		let data = extra.split_off(..width).context("short dense profile")?;
-		let mut heights = [0; v2::BANDS];
-		for (count, bytes) in heights.iter_mut().zip(data.as_chunks::<4>().0) {
-			*count = u32::from_le_bytes(*bytes);
-		}
-		ensure!(
-			heights.iter().copied().map(u64::from).sum::<u64>() == u64::from(base.systems),
-			"wrong total"
-		);
-		Ok(v2::Cell { base, heights })
-	})
+	decode_as(
+		bytes,
+		*b"EGT2",
+		POPULATION_FLAGS,
+		width..=width,
+		|base, extra| {
+			let data = extra.split_off(..width).context("short dense profile")?;
+			let mut heights = [0; v2::BANDS];
+			for (count, bytes) in heights.iter_mut().zip(data.as_chunks::<4>().0) {
+				*count = u32::from_le_bytes(*bytes);
+			}
+			ensure!(
+				heights.iter().copied().map(u64::from).sum::<u64>() == u64::from(base.systems),
+				"wrong total"
+			);
+			Ok(v2::Cell { base, heights })
+		},
+	)
 }
 
 fn measure<T>(name: &str, bytes: &[u8], decode: fn(&[u8]) -> Result<T>) -> Result<()> {

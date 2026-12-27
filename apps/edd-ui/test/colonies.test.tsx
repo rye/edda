@@ -1,9 +1,10 @@
 // The Colonies section of the Commander page, with a made-up system and construction site.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { colony, colonyDepot, colonyRecord, colonySite, emptyColony, emptyColonyRecord } from "../preview/colonies";
 import { newPlan, newStep, type Plan } from "../src/next/colony/plan";
-import { memoryStore, storage } from "../src/next/commander/colonies/store";
+import { browserKey } from "../src/next/commander/colonies/keep";
+import type { Kept } from "../src/next/commander/colonies/keep";
 import { openCommander } from "./commander-page";
 
 type Page = Awaited<ReturnType<typeof openCommander>>;
@@ -14,11 +15,11 @@ const emptyAnswers = (path: string) => path.endsWith("/read-systems") ? { system
 const start = `/commander?tab=colonies&system=${colony.address}`;
 const planned = (...steps: Plan["steps"]): Plan => ({ ...newPlan(colony), id: "one", steps });
 
-beforeEach(() => { storage.current = memoryStore(); });
 afterEach(async () => { await page?.close(); page = undefined; });
 async function open(address: string, plan?: Plan, others = answers) {
-	if (plan) storage.current = memoryStore([plan]);
-	return page = await openCommander(address, undefined, undefined, others);
+	// The server has no accounts, so the browser keeps the plans.
+	return page = await openCommander(address, undefined, undefined, path => path === "/v1/dashboard/colony-plans" ? { kept: "browser", most: 100 } : others(path),
+		{ before: window => { if (plan) window.localStorage.setItem(browserKey, JSON.stringify([{ revision: "first", plan }])); } });
 }
 const main = () => document.querySelector("main")!;
 const text = () => main().textContent!.replace(/\s+/g, " ");
@@ -41,7 +42,13 @@ async function choose(label: string, value: string) {
 	});
 }
 const order = () => all("ol > li summary strong").map(({ textContent }) => textContent);
-const kept = async () => (await storage.current.list("0"))[0];
+/** A browser that has no room, until the answer is called. */
+function noRoom() {
+	const { localStorage } = globalThis, set = (value: unknown) => { (globalThis as { localStorage: unknown }).localStorage = value; };
+	set({ getItem: (key: string) => localStorage.getItem(key), setItem: () => { throw new Error("full"); } });
+	return () => set(localStorage);
+}
+const kept = async () => (JSON.parse(localStorage.getItem(browserKey) ?? "[]") as Kept[])[0]?.plan;
 
 test("a link to a system offers goals, and one of them starts a plan that can be paid", async () => {
 	await open(`/commander?tab=colonies&system=${emptyColony.address}`, undefined, emptyAnswers);
@@ -53,7 +60,7 @@ test("a link to a system offers goals, and one of them starts a plan that can be
 	expect(order()).toEqual(["Civilian Outpost", "Civilian Planetary Outpost", "Refinery Hub"]);
 	expect(text()).toContain("Civilian Planetary Outpost will likely sell steel and CMM composites.");
 	expect(text()).not.toContain("can't be paid");
-	expect(text()).toContain("Plans aren't saved yet");
+	expect(await kept()).toMatchObject({ system: emptyColony, goal: "steel" });
 	expect(text()).toContain("First port, free");
 	// The same link opens the plan that is there now.
 	await act(async () => { await page!.router.navigate({ to: "/commander", search: { tab: "colonies", system: emptyColony.address } as never }); });
@@ -153,10 +160,8 @@ test("outfitting takes one large port, and more technology is an offer", async (
 });
 
 test("a text that can't be kept stays in its field, and can be tried again", async () => {
-	const store = memoryStore([planned(newStep("civilian_outpost", 5))]);
-	let broken = true;
-	storage.current = { ...store, save: (...all) => broken ? Promise.reject(new Error("offline")) : store.save(...all) };
-	await open("/commander?tab=colonies&plan=one");
+	await open("/commander?tab=colonies&plan=one", planned(newStep("civilian_outpost", 5)));
+	const makeRoom = noRoom();
 	await until(() => order().length === 1);
 	const notes = document.querySelector<HTMLTextAreaElement>("textarea")!;
 	await act(async () => {
@@ -164,11 +169,11 @@ test("a text that can't be kept stays in its field, and can be tried again", asy
 		notes.dispatchEvent(new (window as never as { Event: typeof Event }).Event("input", { bubbles: true }));
 	});
 	// Nobody left the field. It is kept a moment after the last key.
-	await until(() => text().includes("This isn't kept yet."));
+	await until(() => text().includes("The plan for Ossa Verge isn't saved. This browser's storage is full or turned off."));
 	expect(notes.value).toBe("Bring steel");
-	broken = false;
+	makeRoom();
 	await press("Try again");
-	await until(() => !text().includes("This isn't kept yet."));
+	await until(() => !text().includes("The plan for Ossa Verge isn't saved. This browser's storage is full or turned off."));
 	expect((await kept())!.notes).toBe("Bring steel");
 });
 
@@ -266,14 +271,17 @@ test("the list shows plans and construction sites, and a plan can be deleted", a
 	expect(text()).not.toContain("is deleted");
 });
 
-test("a plan stays usable without the system, and says when a change was not kept", async () => {
-	storage.current = { ...memoryStore([planned(newStep("civilian_outpost", 5))]), save: () => Promise.reject(new Error("full")) };
-	await open("/commander?tab=colonies&plan=one", undefined, path => path.endsWith("/read-systems") ? undefined : answers(path));
+test("a plan stays usable without the system, and a change that can't be saved can be taken back", async () => {
+	await open("/commander?tab=colonies&plan=one", planned(newStep("civilian_outpost", 5)), path => path.endsWith("/read-systems") ? undefined : answers(path));
 	await until(() => text().includes("could not be loaded, so the plan can't check what fits") && order().length === 1);
+	noRoom();
 	await press("Civilian Outpost");
 	await press("Remove from the plan");
-	await until(() => text().includes("Your last change could not be kept. The plan is as it was before."));
-	expect(order()).toHaveLength(1);
+	await until(() => text().includes("isn't saved."));
+	expect(order()).toHaveLength(0);
+	await press("Undo my changes");
+	await until(() => order().length === 1);
+	expect(text()).not.toContain("isn't saved");
 });
 
 test("two changes at the same moment both count", async () => {

@@ -325,6 +325,7 @@ fn bounds_mark_what_did_not_fit() {
 	let limits = Limits {
 		body_keys: 2,
 		systems: 2,
+		facts: 100,
 	};
 	let mut index = BodyScans::with_limits(limits);
 	run(
@@ -397,4 +398,237 @@ fn torn_late_scans_and_malformed_arrivals_have_different_scope() {
 	assert!(survey(&index).may_be_outdated);
 	assert!(survey(&index).nav_beacon.is_none());
 	assert!(!index.position_may_be_outdated());
+}
+
+/// 2026-01-01T00:00:00Z.
+const START: i64 = 1_767_225_600;
+
+/// The event this many seconds after the start.
+fn at(seconds: i64, mut event: Value) -> Value {
+	let time = chrono::DateTime::from_timestamp(START + seconds, 0).unwrap();
+	event["timestamp"] = json!(time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+	event
+}
+
+fn ongoing(after_sequence: u64) -> Span {
+	Span {
+		started_at: START,
+		after_sequence,
+		ended: None,
+	}
+}
+
+/// Applies the events as the records 1, 2, …
+fn journal(events: &[Value]) -> BodyScans {
+	let mut index = BodyScans::default();
+	for (event, sequence) in events.iter().zip(1..) {
+		index.apply(event, sequence);
+	}
+	index
+}
+
+fn scan(system: u64, body: u64, was_discovered: bool) -> Value {
+	let mut event = planet(system, body, "Detailed");
+	event["WasDiscovered"] = json!(was_discovered);
+	event["WasMapped"] = json!(false);
+	event
+}
+
+const PLOTTED: u64 = 70;
+
+fn synthetic_trip() -> Vec<Value> {
+	vec![
+		// Before the trip, in the system where it starts.
+		at(-900, jump(HOME)),
+		at(-800, scan(HOME, 9, true)),
+		// Plotting is not in the journal's survey facts, and is no visit.
+		at(5, json!({"event":"NavRoute"})),
+		at(5, json!({"event":"FSDTarget","SystemAddress":PLOTTED})),
+		at(60, jump(AWAY)),
+		at(62, star(AWAY, 0, "AutoScan")),
+		at(70, honk(AWAY, 3)),
+		at(90, scan(AWAY, 1, false)),
+		at(120, jump(8)),
+		// The game can write a scan of the last system after the jump.
+		at(121, scan(AWAY, 2, false)),
+		at(121, scan(AWAY, 2, true)),
+		at(150, honk(8, 1)),
+		at(155, star(8, 0, "Detailed")),
+		// A repeated jump into the first system, and the rest of its survey.
+		at(200, jump(AWAY)),
+		at(210, honk(AWAY, 3)),
+		at(220, all_found(AWAY, 3)),
+		at(300, mapped(AWAY, 1, "Synthetic A 1")),
+	]
+}
+
+#[test]
+fn a_trip_counts_each_system_and_body_once() {
+	let index = journal(&synthetic_trip());
+	let trip = index.trip(&[ongoing(2)]);
+	assert_eq!(
+		trip.systems.keys().copied().collect::<Vec<_>>(),
+		[AWAY, 8, HOME]
+	);
+	assert_eq!(trip.jumps, 3);
+	assert!(!trip.truncated && !trip.commander_reset && trip.lost_records == 0);
+	let home = &trip.systems[&HOME];
+	assert!(home.began_here && home.visited() && home.arrivals == 0);
+	// The scan from before the trip is not a part of it.
+	assert_eq!((home.survey.bodies_found, home.bodies.len()), (0, 0));
+	let away = &trip.systems[&AWAY];
+	assert_eq!((away.arrivals, away.began_here), (2, false));
+	assert_eq!(away.first_arrived_at, Some(START + 60));
+	assert_eq!(away.last_arrived_at, Some(START + 200));
+	assert_eq!(away.survey.body_count, Some(3));
+	assert_eq!(away.survey.bodies_found, 3);
+	assert_eq!((away.survey.stars, away.survey.planets), (1, 2));
+	assert_eq!(away.survey.planets_mapped, 1);
+	assert_eq!(away.survey.complete, Some(true));
+	assert_eq!(away.honked_at, [START + 70, START + 210].into());
+	let late = &away.bodies[&2];
+	assert_eq!(late.scanned_at, [START + 121].into());
+	// What the first scan of the trip said.
+	assert_eq!(late.was_discovered, Some(false));
+	assert!(away.bodies[&1].mapped && away.bodies[&1].counted);
+	assert_eq!(trip.systems[&8].survey.complete, Some(true));
+	assert_eq!(trip.systems[&8].survey.complete_by, Some(CompleteBy::Count));
+	assert!(!trip.systems.contains_key(&PLOTTED));
+	// Reading the same journal again, as after a restart, gives the same trip.
+	assert_eq!(journal(&synthetic_trip()).trip(&[ongoing(2)]), trip);
+	assert_eq!(index.trip(&[]), Trip::default());
+}
+
+#[test]
+fn a_finished_trip_keeps_its_end_and_a_resumed_one_skips_the_pause() {
+	let mut events = synthetic_trip();
+	let finished = Span {
+		ended: Some((START + 170, 13)),
+		..ongoing(2)
+	};
+	let before = journal(&events).trip(&[finished]);
+	assert_eq!(before.jumps, 2);
+	assert_eq!(before.systems[&AWAY].survey.complete, Some(true));
+	assert_eq!(before.systems[&AWAY].survey.planets_mapped, 0);
+	// A record of the trip that arrives after its end still counts.
+	events.push(at(160, scan(8, 5, false)));
+	let index = journal(&events);
+	assert_eq!(index.trip(&[finished]).systems[&8].survey.bodies_found, 2);
+	let resumed = Span {
+		started_at: START + 290,
+		after_sequence: 16,
+		ended: None,
+	};
+	let trip = index.trip(&[finished, resumed]);
+	let away = &trip.systems[&AWAY];
+	// The jump of the pause doesn't count, but the commander is there.
+	assert_eq!((trip.jumps, away.arrivals), (2, 1));
+	assert!(away.began_here);
+	assert_eq!(away.survey.planets_mapped, 1);
+	assert!(away.survey.all_bodies_found.is_none());
+}
+
+#[test]
+fn records_of_a_trip_are_told_by_their_time_too() {
+	let index = journal(&[
+		at(-900, jump(HOME)),
+		// Sent only after the trip had started.
+		at(-300, jump(AWAY)),
+		at(-200, scan(AWAY, 1, false)),
+		// The clock of the game may be a little slow.
+		at(-10, jump(8)),
+		// Without a time, the order decides.
+		star(8, 0, "AutoScan"),
+	]);
+	let trip = index.trip(&[ongoing(1)]);
+	assert_eq!(trip.jumps, 1);
+	assert!(!trip.systems.contains_key(&HOME));
+	let away = &trip.systems[&AWAY];
+	assert!(away.began_here && away.bodies.is_empty());
+	assert_eq!(trip.systems[&8].survey.bodies_found, 1);
+	assert!(trip.systems[&8].bodies[&0].scanned_at.is_empty());
+	let mut records = vec![at(-900, jump(HOME)), star(HOME, 0, "AutoScan")];
+	records[1]["timestamp"] = Value::Null;
+	let over = Span {
+		ended: Some((START + 10, 1)),
+		..ongoing(1)
+	};
+	assert!(
+		journal(&records).trip(&[over]).systems[&HOME]
+			.bodies
+			.is_empty()
+	);
+}
+
+#[test]
+fn a_late_scan_alone_is_no_visit() {
+	let trip = journal(&[
+		at(-900, jump(HOME)),
+		at(-800, jump(AWAY)),
+		at(3, scan(HOME, 1, false)),
+	])
+	.trip(&[ongoing(2)]);
+	assert!(!trip.systems[&HOME].visited());
+	assert_eq!(trip.systems[&HOME].survey.bodies_found, 1);
+	assert!(trip.systems[&AWAY].visited());
+}
+
+#[test]
+fn lost_records_and_a_new_commander_leave_the_trip_uncertain() {
+	let mut index = journal(&[at(-900, jump(HOME))]);
+	index.unreadable_line(2);
+	// The lost line may have been a jump.
+	assert!(index.trip(&[ongoing(2)]).systems.is_empty());
+	index.apply(&at(10, jump(AWAY)), 3);
+	index.unreadable_line(4);
+	index.apply(
+		&at(20, json!({"event":"SAAScanComplete","SystemAddress":8})),
+		5,
+	);
+	index.apply(&at(30, json!({"event":"FSDJump"})), 6);
+	index.apply(&at(31, json!({"event":"SAAScanComplete"})), 7);
+	index.apply(&at(40, jump(9)), 8);
+	let trip = index.trip(&[ongoing(2)]);
+	assert_eq!((trip.lost_records, trip.jumps), (4, 2));
+	for system in [AWAY, 8, 9] {
+		assert!(trip.systems[&system].survey.may_be_outdated, "{system}");
+	}
+	assert!(!trip.systems.contains_key(&0));
+	index.apply(&at(50, json!({"event":"NewCommander"})), 9);
+	index.apply(&at(60, jump(HOME)), 10);
+	let reset = index.trip(&[ongoing(2)]);
+	assert!(reset.commander_reset);
+	assert_eq!(reset.jumps, 2);
+	// The other commander's own trip has none of it.
+	let own = Span {
+		started_at: START + 55,
+		..ongoing(9)
+	};
+	let own = index.trip(&[own]);
+	assert!(!own.commander_reset);
+	assert_eq!(own.systems.keys().copied().collect::<Vec<_>>(), [HOME]);
+	let over = Span {
+		ended: Some((START + 45, 8)),
+		..ongoing(2)
+	};
+	assert!(!index.trip(&[over]).commander_reset);
+	let resumed = Span {
+		started_at: START + 55,
+		..ongoing(9)
+	};
+	let resumed = index.trip(&[over, resumed]);
+	assert!(resumed.commander_reset && !resumed.systems[&HOME].visited());
+}
+
+#[test]
+fn a_trip_that_is_longer_than_the_kept_facts_says_so() {
+	let mut index = BodyScans::with_limits(Limits { facts: 2, ..LIMITS });
+	for (event, sequence) in synthetic_trip().iter().zip(1..) {
+		index.apply(event, sequence);
+	}
+	assert!(index.trip(&[ongoing(2)]).truncated);
+	assert!(!index.trip(&[ongoing(15)]).truncated);
+	let mut none = BodyScans::with_limits(Limits { facts: 0, ..LIMITS });
+	none.apply(&jump(HOME), 1);
+	assert!(none.trip(&[ongoing(0)]).truncated);
 }

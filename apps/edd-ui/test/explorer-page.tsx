@@ -4,7 +4,9 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
+import { commandersPath } from "../src/next/commander-choice";
 import { commanderContextPath } from "../src/next/explorer-view";
+import { expeditionsPath } from "../src/next/explorer/expedition/progress";
 import type { CoverageFeed, DensityGrid } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
 import { dayOf, fixtureMidnight, type Pyramid } from "./explorer-fixtures";
@@ -43,7 +45,7 @@ export type Explorer = { status: "not_built" | "migration_required" | "unavailab
 export type Fetched = { path: string; signal: AbortSignal };
 export type TileTraffic = { inflight: number; max: number };
 
-export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response> },
+export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response>; /** Systems by address. */ readSystems?: (body: Record<string, unknown>) => Response; /** The trips of a commander. `body` is there for a change. */ expeditions?: (url: URL, body?: Record<string, unknown>) => Response | Promise<Response>; /** IDs of the commanders, if there are several. */ commanders?: readonly string[] },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -87,6 +89,8 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 				const answer = options.commander();
 				return answer instanceof Response ? answer : Response.json(answer);
 			}
+			if (url.pathname === expeditionsPath && options.expeditions) return options.expeditions(url, init.method === "POST" ? JSON.parse(String(init.body)) : undefined);
+			if (url.pathname === commandersPath && options.commanders) return Response.json({ commanders: options.commanders.map(id => ({ id, name: `Fixture ${id}`, is_available: true })) });
 			if (url.pathname === "/v1/dashboard/galaxy/explorer") {
 				const feed = options.explorer;
 				if (feed.status !== "available") return Response.json(feed);
@@ -114,6 +118,9 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 			}
 			if (url.pathname === "/v1/dashboard/search/galaxy/systems" && init.method === "POST" && options.stars) {
 				return options.stars(JSON.parse(String(init.body)));
+			}
+			if (url.pathname === "/v1/dashboard/search/galaxy/read-systems" && init.method === "POST" && options.readSystems) {
+				return options.readSystems(JSON.parse(String(init.body)));
 			}
 			if (url.pathname === "/v1/dashboard/search/galaxy/bodies" && init.method === "POST" && options.exploration) {
 				return options.exploration(JSON.parse(String(init.body)));

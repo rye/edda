@@ -216,6 +216,7 @@ pub(super) fn valid_path(value: &str) -> bool {
 			edd_journal_protocol::valid_companion_name(name)
 				|| name == edd_journal_protocol::route_history::ROUTE_HISTORY_FILE
 				|| name == edd_journal_protocol::route_history::ROUTE_BASELINES_FILE
+				|| name == edd_journal_protocol::expeditions::EXPEDITIONS_FILE
 				|| name
 					.strip_prefix("market-history/")
 					.is_some_and(super::companion::valid_market_name)

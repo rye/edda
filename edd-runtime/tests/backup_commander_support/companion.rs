@@ -129,6 +129,15 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 	let bytes = put(&f, path, &baselines)?;
 	let route_baselines_bytes = bytes.len();
 	expected.insert(path.into(), bytes);
+	let path = "companion/.expeditions";
+	let expeditions = serde_json::json!({"expeditions":[{
+		"id":"synthetic","parts":[{"started_at":100,"after_sequence":2}],
+		"stops":[{"kind":"lead","address":u64::MAX,"name":"Synthetic Reach","position_ly":[0.0,0.0,0.0]}],
+		"systems":{"18446744073709551615":{"baseline":{"at":101,"dump_loaded_at":90,"known":null},"absent_at":101}}
+	}]});
+	let bytes = put(&f, path, &expeditions)?;
+	let expeditions_bytes = bytes.len();
+	expected.insert(path.into(), bytes);
 	let raw = f.archive.hashes()?;
 	let before = f.metadata().await?;
 	let context = edd_commander::read_runtime_context(&mut f.db, &f.profile.checkpoint)
@@ -150,6 +159,7 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 			&& manifest["companion"]["collector_id"] == f.profile.collector_id.as_str()
 			&& manifest["companion"]["route_history_bytes"] == route_history_bytes
 			&& manifest["companion"]["route_baselines_bytes"] == route_baselines_bytes
+			&& manifest["companion"]["expeditions_bytes"] == expeditions_bytes
 			&& manifest["companion"]["files"] == 2
 			&& manifest["companion"]["market_history"]["files"] == 2
 	);
@@ -249,6 +259,11 @@ async fn invalid_companions_are_refused_without_discarding_source_data() -> Resu
 	f.refused("companion-baseline-without-its-check", &authorization)
 		.await?;
 	fs::remove_file(f.archive.path.join("companion/.route-baselines"))?;
+	let expeditions = serde_json::json!({"expeditions":[{"id":"synthetic","parts":[],"stops":[]}]});
+	put(&f, "companion/.expeditions", &expeditions)?;
+	f.refused("companion-expedition-without-a-start", &authorization)
+		.await?;
+	fs::remove_file(f.archive.path.join("companion/.expeditions"))?;
 	private::private_write(&f.archive.path.join("companion/.incoming"), b"unfinished")?;
 	f.refused("companion-publication-pending", &authorization)
 		.await?;

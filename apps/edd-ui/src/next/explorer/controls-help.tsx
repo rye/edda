@@ -37,6 +37,7 @@ const keys: readonly (readonly [string, string])[] = [
 	["O", "Go into the selected system"],
 	["[ and ]", "Change the age threshold"],
 	["H", "Hide or show the legend, scale and position"],
+	["Shift+H", "Hide or show the toolbar and the page's header. This works anywhere on the page except in text fields, lists of choices and the search over the map."],
 	["F", "Full screen"],
 	["?", "Show or hide this help"],
 ];

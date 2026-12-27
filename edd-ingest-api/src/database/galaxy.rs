@@ -1,12 +1,12 @@
 //! Reads of the typed `galaxy` tables through a login that cannot write.
 use super::{Connection, options};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
-	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog, measure,
-	read_catalog,
+	BatchRead, CatalogBody, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog,
+	measure, qualify::Environment, read_catalog, read_catalog_bodies,
 };
 use serde_json::{Map, Value};
 use sqlx::{
@@ -39,14 +39,47 @@ const MARKS: usize = 24 * 60;
 #[derive(Clone)]
 pub(crate) struct GalaxyReader {
 	pool: PgPool,
+	sessions: Sessions,
 	/// The oldest first. Another process may face another database, so they are only
 	/// in memory.
 	marks: Arc<Mutex<VecDeque<CatalogMark>>>,
 }
 
+/// What becomes of a connection after its use.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sessions {
+	Kept,
+	/// It is closed, also in the middle of a statement, which then ends soon.
+	SingleUse,
+}
+
+/// What the sessions of comparisons are called.
+pub(crate) const COMPARISON: &str = "edd-api-galaxy-comparison";
+/// How often the server looks whether anybody still waits for a comparison.
+const CHECK_CLIENT: (&str, &str) = ("client_connection_check_interval", "500");
+
 impl GalaxyReader {
 	/// None when no database is configured.
 	pub(crate) fn new(config: GalaxyConfig<'_>) -> Result<Option<Self>> {
+		Ok(Self::options(config)?
+			.map(|options| Self::with_options(options, config.allow_privileged_login)))
+	}
+
+	/// The same database for comparisons that nobody waits for, with connections of
+	/// their own. The login has to pass the audit.
+	pub(crate) fn for_comparisons(config: GalaxyConfig<'_>) -> Result<Self> {
+		anyhow::ensure!(
+			!config.allow_privileged_login,
+			"search comparisons need a galaxy login that can only read: remove galaxy_allow_privileged_login"
+		);
+		let options = Self::options(config)?
+			.context("search comparisons need galaxy_database and galaxy_user")?
+			.application_name(COMPARISON)
+			.options([CHECK_CLIENT]);
+		Ok(Self::single_use(audited_pool(options)))
+	}
+
+	fn options(config: GalaxyConfig<'_>) -> Result<Option<PgConnectOptions>> {
 		match (config.database, config.user) {
 			(None, None)
 				if config.host.is_none()
@@ -62,10 +95,8 @@ impl GalaxyReader {
 						&& !user.is_empty(),
 					"use a dedicated galaxy database and an existing login"
 				);
-				Ok(Some(Self::with_options(
-					options::connect_options("galaxy", database, user, config.host, config.port)?,
-					config.allow_privileged_login,
-				)))
+				options::connect_options("galaxy", database, user, config.host, config.port)
+					.map(Some)
 			}
 			_ => anyhow::bail!("galaxy database and reader user must be configured together"),
 		}
@@ -87,16 +118,25 @@ impl GalaxyReader {
 				]));
 			return Self::over(pool);
 		}
-		Self::over(edd_catalog::reader_scope::public_reader_pool(
-			options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
-			"galaxy reader capability audit refused",
-			Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
-		))
+		Self::over(audited_pool(options))
+	}
+
+	/// How many connections are in use or being opened.
+	pub(crate) fn in_use(&self) -> usize {
+		(self.pool.size() as usize).saturating_sub(self.pool.num_idle())
+	}
+
+	fn single_use(pool: PgPool) -> Self {
+		Self {
+			sessions: Sessions::SingleUse,
+			..Self::over(pool)
+		}
 	}
 
 	fn over(pool: PgPool) -> Self {
 		Self {
 			pool,
+			sessions: Sessions::Kept,
 			marks: Arc::default(),
 		}
 	}
@@ -104,13 +144,22 @@ impl GalaxyReader {
 	/// A connection that may lead to a database without the typed tables.
 	pub(crate) async fn acquire(&self) -> Result<Connection> {
 		let _waiting = measure::pool_wait();
-		Ok(self.pool.acquire().await?)
+		let mut db = self.pool.acquire().await?;
+		if self.sessions == Sessions::SingleUse {
+			db.close_on_drop();
+		}
+		Ok(db)
 	}
 
 	/// A connection to a database that has the typed tables, or None.
 	pub(crate) async fn connect(&self) -> Result<Option<Connection>> {
 		let mut db = self.acquire().await?;
 		Ok(is_ready(&mut db).await?.then_some(db))
+	}
+
+	/// What the database looks like to searches. It reads only catalogs.
+	pub(crate) async fn environment(&self, deployment: &str) -> Result<Environment> {
+		Environment::read(&mut *self.acquire().await?, deployment).await
 	}
 
 	/// Where each system is, in the order asked.
@@ -192,6 +241,38 @@ impl GalaxyReader {
 		tx.commit().await?;
 		read.ok_or_else(|| anyhow::anyhow!("the catalog's answer is too large"))
 	}
+
+	/// What the catalog has about the systems now, with each star and planet.
+	pub(crate) async fn catalog_with_bodies(
+		&self,
+		addresses: &[i64],
+		most_bytes: usize,
+	) -> Result<(CatalogRead, HashMap<i64, Vec<CatalogBody>>)> {
+		let mut db = self
+			.connect()
+			.await?
+			.ok_or_else(|| anyhow::anyhow!("the galaxy tables are not ready"))?;
+		let mut tx = db
+			.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+			.await?;
+		let read = read_catalog(&mut tx, addresses, None, most_bytes).await?;
+		let bodies = read_catalog_bodies(&mut tx, addresses, most_bytes).await?;
+		tx.commit().await?;
+		read.zip(bodies)
+			.ok_or_else(|| anyhow::anyhow!("the catalog's answer is too large"))
+	}
+}
+
+#[cfg(test)]
+impl GalaxyReader {
+	/// As [`Self::for_comparisons`], without the audit.
+	pub(crate) fn unaudited_for_comparisons(options: PgConnectOptions) -> Self {
+		let options = options
+			.application_name(COMPARISON)
+			.options([("default_transaction_read_only", "on"), CHECK_CLIENT]);
+		let pool = PgPoolOptions::new().max_connections(2);
+		Self::single_use(pool.connect_lazy_with(options))
+	}
 }
 
 #[cfg(test)]
@@ -199,6 +280,15 @@ impl From<PgPool> for GalaxyReader {
 	fn from(pool: PgPool) -> Self {
 		Self::over(pool)
 	}
+}
+
+/// A pool whose logins cannot do more than read the galaxy.
+fn audited_pool(options: PgConnectOptions) -> PgPool {
+	edd_catalog::reader_scope::public_reader_pool(
+		options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
+		"galaxy reader capability audit refused",
+		Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
+	)
 }
 
 async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<()> {

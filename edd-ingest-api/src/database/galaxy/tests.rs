@@ -220,3 +220,70 @@ async fn legacy_galaxy_uses_the_lazy_public_reader_baseline() {
 		"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
 	);
 }
+
+#[test]
+fn comparisons_refuse_a_login_that_can_write() {
+	let config = GalaxyConfig {
+		database: Some("fixture_galaxy"),
+		user: Some("fixture_reader"),
+		allow_privileged_login: true,
+		..GalaxyConfig::default()
+	};
+	let refused = GalaxyReader::for_comparisons(config).err().unwrap();
+	assert!(refused.to_string().contains("can only read"), "{refused}");
+	let nothing = GalaxyReader::for_comparisons(GalaxyConfig::default());
+	assert!(nothing.is_err(), "there is no galaxy to compare in");
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL required"]
+async fn a_comparison_only_reads_and_leaves_no_session() -> Result<()> {
+	let mut database = edd_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	let login = format!("{}_comparison", database.name());
+	database.register_role_cleanup(vec![login.clone()])?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
+		.execute(&mut db)
+		.await?;
+	edd_galaxy::grant_reader(&mut db, &login).await?;
+	let config = GalaxyConfig {
+		database: Some(database.name()),
+		user: Some(&login),
+		..GalaxyConfig::default()
+	};
+	let reader = GalaxyReader::for_comparisons(config)?;
+	let mut session = reader.acquire().await?;
+	let name: String = sqlx::query_scalar("SELECT current_setting('application_name')")
+		.fetch_one(&mut *session)
+		.await?;
+	assert_eq!(name, COMPARISON);
+	let refused = sqlx::query("CREATE TABLE public.written (id integer)")
+		.execute(&mut *session)
+		.await
+		.unwrap_err();
+	let code = refused
+		.as_database_error()
+		.and_then(sqlx::error::DatabaseError::code);
+	assert_eq!(code.as_deref(), Some("25006"), "the session only reads");
+	assert_eq!(reader.in_use(), 1);
+
+	// The server ends a statement whose answer nobody waits for.
+	let endless = sqlx::query("SELECT pg_sleep(4)").execute(&mut *session);
+	tokio::time::timeout(Duration::from_millis(200), endless)
+		.await
+		.unwrap_err();
+	drop(session);
+	let start = std::time::Instant::now();
+	while sqlx::query_scalar::<_, bool>(
+		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1)",
+	)
+	.bind(COMPARISON)
+	.fetch_one(&mut db)
+	.await?
+	{
+		assert!(start.elapsed() < Duration::from_secs(3), "it still runs");
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	}
+	Ok(())
+}

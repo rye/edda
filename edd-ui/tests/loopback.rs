@@ -47,6 +47,12 @@ async fn echo(headers: HeaderMap) -> String {
 		.join("|")
 }
 
+/// Answers with what it was asked, and with what the access rules depend on.
+async fn public_search(headers: HeaderMap, body: String) -> (StatusCode, String) {
+	let answer = format!("{}|{body}", echo(headers).await);
+	(StatusCode::FORBIDDEN, answer)
+}
+
 async fn events() -> Response {
 	let first = stream::iter([Ok::<_, Infallible>(Bytes::from_static(b"data: 1\n\n"))]);
 	(
@@ -122,6 +128,7 @@ async fn with_options(options: &[&str], api_has_accounts: bool) -> Fixture {
 		.route("/v1/dashboard/commander/unsold-data", get(echo))
 		.route("/v1/commander/unsold-data", get(echo))
 		.route("/v1/collector/events", post(|body: Bytes| async { body }))
+		.route("/v1/public/search/systems", post(public_search))
 		.route(
 			"/v1/galaxy/system/{address}",
 			get(|Path(address): Path<u64>| async move {
@@ -351,6 +358,34 @@ async fn accounts_need_a_session_that_the_api_confirms() {
 	assert_eq!(large.status(), 400);
 	fixture.stop.send(true).unwrap();
 	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn public_searches_are_answered_by_the_api_alone() {
+	for (options, api_has_accounts) in [
+		(&["--accounts"][..], true),
+		(&[], true),
+		(&[], false),
+		(&["--no-dashboard-trusted-devices"], false),
+	] {
+		let fixture = with_options(options, api_has_accounts).await;
+		// Nobody is asked for a session, and the server's own token stays here. The
+		// answer is the one that a direct request gets, a refusal too.
+		for server in [fixture.ui, fixture.api] {
+			let answer = client()
+				.post(format!("http://{server}/v1/public/search/systems"))
+				.body(r#"{"limit":1}"#)
+				.send()
+				.await
+				.unwrap();
+			assert_eq!(answer.status(), 403, "{options:?}");
+			let expected = format!("-|-|{}|{{\"limit\":1}}", fixture.api);
+			assert_eq!(answer.text().await.unwrap(), expected, "{options:?}");
+		}
+		assert_eq!(fixture.asked.load(Ordering::Relaxed), 0);
+		fixture.stop.send(true).unwrap();
+		fixture.ends().await;
+	}
 }
 
 #[tokio::test]

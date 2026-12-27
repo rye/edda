@@ -369,6 +369,7 @@ export interface SearchCost {
 export type SearchOutcomes = Record<"complete" | "partial_with_rows" | "partial_without_rows" | "failed" | "abandoned" | "refused", number>;
 export interface SearchSummary {
 	requests: number;
+	searched_radius_share?: Record<"complete" | "partial", Record<"none" | "under_25_percent" | "25_to_50_percent" | "50_to_75_percent" | "75_to_100_percent" | "all", number>>;
 	/** The denominator leaves out refused requests. */
 	completion: { complete: number; denominator: number; rate: number | null };
 	outcomes: SearchOutcomes;

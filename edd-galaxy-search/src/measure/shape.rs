@@ -128,6 +128,7 @@ fn category(field: &str) -> Option<&'static str> {
 		"bodies" => "bodies",
 		"colonizable" => "colonizable",
 		"survey" => "survey",
+		"catalog" => "catalog",
 		"max_age_hours" | "min_age_hours" | "max_market_age_hours" | "hours" => "age",
 		"classes" => "body_class",
 		"landable" | "atmospheres" | "volcanism" | "volcanic" | "terraforming" => "surface",
@@ -234,6 +235,16 @@ mod tests {
 			Some(shape),
 			"the place and the values don't matter"
 		);
+	}
+
+	#[test]
+	fn catalog_coverage_is_grouped_without_its_values() {
+		for state in ["undated", "no_total"] {
+			assert_eq!(
+				filters("systems", &json!({"catalog": [state]})),
+				["catalog"]
+			);
+		}
 	}
 
 	#[test]

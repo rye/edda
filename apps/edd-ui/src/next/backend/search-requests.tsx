@@ -28,7 +28,7 @@ export function SearchRequests({ data, status }: { data?: SearchRequestsFeed; st
 			remedy={data?.status === "disabled" ? "It is turned off with disable_galaxy_search_metrics in the API's settings." : undefined} />
 		{data && foreground && samples && window && <>
 			<Totals title="Searches by players and tools" summary={foreground.totals}
-				note={`Since ${time(window.from_unix)}, or later if the API restarted: the counts are only in its memory.`} />
+				note={`Since ${time(window.from_unix)}. Restarting the API clears the counts.`} />
 			<Kinds rows={foreground.kinds} />
 			<Groups rows={foreground.groups} omitted={foreground.groups_omitted} />
 			{background && background.totals.requests > 0 && <Totals title="Background comparisons" summary={background.totals}
@@ -41,7 +41,7 @@ export function SearchRequests({ data, status }: { data?: SearchRequestsFeed; st
 						["Counted without details", number(samples.without_shape)],
 						["API started", time(window.process_started_unix)],
 					]} />
-					<p className={reports.note}>Percentiles are estimates: the upper end of a time range. Query time is seen from the API, so it includes the network.
+					<p className={reports.note}>Percentiles use the upper end of each time range. Query times include the network.
 						Rows and storage that the database read are not measured. Names, places and values of a search are never kept, and neither is a filter that reads a commander's journal.</p>
 				</div>
 			</Panel>
@@ -51,6 +51,7 @@ export function SearchRequests({ data, status }: { data?: SearchRequestsFeed; st
 
 function Totals({ title, note, summary }: { title: string; note: string; summary: SearchSummary }) {
 	const { complete, denominator, rate } = summary.completion;
+	const partial = summary.searched_radius_share?.partial;
 	return <Panel title={title} note={note}>
 		<div className={reports.stack}>
 			<StatStrip>
@@ -58,8 +59,20 @@ function Totals({ title, note, summary }: { title: string; note: string; summary
 				<Stat label="Partial, with results" value={number(summary.outcomes.partial_with_rows)} />
 				<Stat label="Partial, without results" value={number(summary.outcomes.partial_without_rows)} />
 				<Stat label="Failed" value={number(summary.outcomes.failed)} />
-				<Stat label="9 of 10 took at most" value={duration(summary.cost.latency_ms?.p90)} note="estimated" />
+				<Stat label="90th percentile" value={duration(summary.cost.latency_ms?.p90)} note="estimated" />
 			</StatStrip>
+			{partial && (summary.outcomes.partial_with_rows > 0 || summary.outcomes.partial_without_rows > 0) && <details>
+				<summary>How far partial searches got</summary>
+				<p className={reports.note}>Counts by share of the requested radius searched. A search can reach the full radius and still run out of time on a follow-up lookup.</p>
+				<Facts min="12rem" facts={[
+					["No radius covered", number(partial.none)],
+					["Under 25%", number(partial.under_25_percent)],
+					["25% to under 50%", number(partial["25_to_50_percent"])],
+					["50% to under 75%", number(partial["50_to_75_percent"])],
+					["75% to under 100%", number(partial["75_to_100_percent"])],
+					["Full radius", number(partial.all)],
+				]} />
+			</details>}
 			{Object.keys(summary.stops).length > 0 && <details>
 				<summary>Why they ended</summary>
 				<Facts min="16rem" facts={Object.entries(summary.stops).map(([stop, count]): Fact => [stopLabel(stop), number(count)])} />
@@ -77,10 +90,10 @@ const kindColumns: Column<SearchSummary & { kind: string }>[] = [
 	amount("requests", "Requests", row => row.completion.denominator),
 	amount("rate", "Complete", row => row.completion.rate, percent),
 	amount("p50", "Median", row => row.cost.latency_ms?.p50, duration),
-	amount("p99", "99th percentile", row => row.cost.latency_ms?.p99, duration),
+	amount("p99", "P99", row => row.cost.latency_ms?.p99, duration),
 	amount("max", "Longest", row => row.cost.latency_ms?.max, duration),
-	amount("statements", "Queries each", row => row.cost.statements?.mean),
-	amount("shells", "Shells each", row => row.cost.shells?.mean),
+	amount("statements", "Avg queries", row => row.cost.statements?.mean),
+	amount("shells", "Avg shells", row => row.cost.shells?.mean),
 ];
 const Kinds = ({ rows }: { rows: (SearchSummary & { kind: string })[] }) => <Panel title="By kind of search">
 	<Table label="Kinds of searches" columns={kindColumns} rows={rows} rowKey={row => row.kind}
@@ -90,7 +103,7 @@ const Kinds = ({ rows }: { rows: (SearchSummary & { kind: string })[] }) => <Pan
 const shape = ({ shape }: SearchGroup) => typeof shape === "string" ? words(shape)
 	: `${shape.filters.length ? shape.filters.map(words).join(", ") : "no filters"} · by ${words(shape.order)} · ${shape.radius_ly} ly · ${shape.limit} results`;
 const groupColumns: Column<SearchGroup>[] = [
-	{ id: "group", label: "Search", value: row => `${row.kind} ${shape(row)}`, cell: row => <><strong>{words(row.kind).replaceAll("-", " ")}</strong><br /><small>{shape(row)}</small></>, name: row => `${row.kind} ${shape(row)}` },
+	{ id: "group", label: "Search", wrap: true, value: row => `${row.kind} ${shape(row)}`, cell: row => <><strong>{words(row.kind).replaceAll("-", " ")}</strong><br /><small>{shape(row)}</small></>, name: row => `${row.kind} ${shape(row)}` },
 	{ id: "stop", label: "Ended", value: row => stopLabel(row.stop), cell: row => <>{stopLabel(row.stop)}{row.strategies.length > 0 && <><br /><small>{row.strategies.map(words).join(", then ")}</small></>}</> },
 	amount("requests", "Requests", row => row.requests),
 	amount("p50", "Median", row => row.cost.latency_ms?.p50, duration),

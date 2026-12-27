@@ -95,6 +95,10 @@ export function feedFixtures(increment = 0) {
 	});
 	const outcomes = { complete: 6, partial_with_rows: 2, partial_without_rows: 1, failed: 1, abandoned: 0, refused: 2 };
 	const summary: SearchSummary = {
+		searched_radius_share: {
+			complete: { none: 0, under_25_percent: 1, "25_to_50_percent": 1, "50_to_75_percent": 2, "75_to_100_percent": 2, all: 0 },
+			partial: { none: 1, under_25_percent: 2, "25_to_50_percent": 0, "50_to_75_percent": 0, "75_to_100_percent": 0, all: 0 },
+		},
 		requests: 12, completion: { complete: 6, denominator: 10, rate: .6 }, outcomes,
 		stops: { enough_rows: 6, budget_exhausted: 3, pool_timeout: 1, refused: 2 }, cost: cost(400),
 	};

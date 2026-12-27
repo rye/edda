@@ -1,8 +1,10 @@
 /**
  * What a body looks like. The looks are made up: nobody reports colors, clouds or craters. They follow from what is
- * reported, which is the class, the temperature, the helium and the rotation of a giant, and the class, the size and
- * the mass of a ring. What is left is chance. The planets of Sol are after their pictures.
+ * reported, which is the class, the temperature, the helium and the rotation of a giant, the kind, the pressure and the
+ * temperature of the air of a world, and the class, the size and the mass of a ring. What is left is chance. Some bodies
+ * of Sol are after their pictures.
  */
+import { airOf, knownAirs } from "./airs";
 import { cloudsOf, color, known } from "./giants";
 import { blend, giantStrip, shorten } from "./profiles";
 import type { Ring, SystemBody } from "./system";
@@ -28,6 +30,21 @@ export type Look = {
 	readonly seed: number;
 	/** Of a giant. */
 	readonly clouds?: Clouds;
+	/** Over ground of rock or ice. */
+	readonly sky?: Air;
+};
+export type Air = {
+	/** Its clouds or its haze, and the darker parts of them. */
+	readonly haze: Color;
+	readonly other: Color;
+	/** How much of the ground it hides, from 0 for nothing to 1 for all. */
+	readonly cover: number;
+	/** How far up it reaches, from 0 to 1. That of Earth is 0.6. */
+	readonly dense: number;
+	/** How much its clouds differ from an even haze. */
+	readonly stir: number;
+	/** At the edge of the world. */
+	readonly rim: Color;
 };
 export type Clouds = {
 	/** From south to north. Each starts at a latitude in degrees, has a color, and is torn from 0 to 1. */
@@ -124,19 +141,19 @@ export function lookOf(body: SystemBody, address?: string): Look {
 		// The haze at its edge has its color.
 		return { ...look, glow, base, second: base, air: glow ? blend(base, [1, 0.5, 0.31], 0.5) : base };
 	}
-	const airless = !body.atmosphere || body.atmosphere === "none";
-	// A reported atmosphere shows as a thin haze, whatever the ground is.
-	const air = found.air !== black || airless ? found.air : color(0x9fb4c4).map(part => part * 0.6) as unknown as Color;
+	// Worlds of water, land and clouds have an air of their own.
+	const bare = found.surface === surface.rock || found.surface === surface.ice;
+	const sky = !bare ? undefined : address === sol && body.atmosphere && body.atmosphere !== "none" && knownAirs[body.body_id] || airOf(body, seed);
 	// The same class in a slightly different shade.
 	const shade = 0.88 + 0.24 * seed;
 	const warm = 1 + (seed * 7 % 1 - 0.5) * 0.14;
 	const tint = ([red, green, blue]: Color): Color => [red * shade * warm, green * shade, blue * shade / warm];
-	return { ...found, base: tint(found.base), second: tint(found.second), air, seed };
+	return { ...found, base: tint(found.base), second: tint(found.second), air: sky?.rim ?? found.air, sky, seed };
 }
 
 /** The color of a body that is only a speck, which is bright enough to be found. */
-export function speckOf({ base, second }: Pick<Look, "base" | "second">): Color {
-	const mixed = base.map((part, index) => (part + (second[index]! - part) * 0.55) * 1.15);
+export function speckOf({ base, second, sky }: Pick<Look, "base" | "second" | "sky">): Color {
+	const ground = blend(base, second, 0.55), mixed = (sky ? blend(ground, sky.haze, sky.cover) : ground).map(part => part * 1.15);
 	const by = Math.max(1, 0.75 / Math.max(0.05, ...mixed));
 	return mixed.map(part => part * by) as unknown as Color;
 }

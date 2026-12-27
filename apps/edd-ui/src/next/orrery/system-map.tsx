@@ -204,7 +204,9 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 		const next = beyond(chart, areaOf(frame), view);
 		setEdges(before => (Object.keys(next) as Side[]).every(side => next[side] === before[side]) ? before : next);
 	}, [engine, model]);
+	const zoomGoal = useRef<MapView | undefined>(undefined);
 	const halt = () => {
+		zoomGoal.current = undefined;
 		window.cancelAnimationFrame(at.current.frame);
 		at.current.frame = 0;
 	};
@@ -217,6 +219,7 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 		const step = (now: number) => {
 			const share = Math.min(1, Math.max(0, now - start) / glideMs), eased = ease(share);
 			at.current.frame = share < 1 ? window.requestAnimationFrame(step) : 0;
+			if (share >= 1) zoomGoal.current = undefined;
 			show(share >= 1 ? to : { x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased, zoom: from.zoom * Math.exp(by * eased) }, now);
 		};
 		at.current.frame = window.requestAnimationFrame(step);
@@ -238,10 +241,13 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 	const zoomBy = useCallback((amount: number, pixel?: { x: number; y: number }, smooth = false) => {
 		const { chart, frame, zoomOut } = latest.current;
 		const area = areaOf(frame);
-		const { view } = at.current;
+		const view = smooth && zoomGoal.current ? zoomGoal.current : at.current.view;
 		if (amount < 0 && view.zoom <= farthest(chart, area) * 1.001) return zoomOut(amount);
 		const next = zoomAt(chart, area, view, Math.exp(amount), pixel ?? { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 });
-		if (smooth) glide(next);
+		if (smooth) {
+			glide(next);
+			if (at.current.frame) zoomGoal.current = next;
+		}
 		else halt(), show(next);
 	}, [glide, show]);
 	const panBy = (x: number, y: number, smooth = false) => {

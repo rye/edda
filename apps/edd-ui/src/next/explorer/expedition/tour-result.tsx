@@ -16,7 +16,7 @@ const taskIcons: Record<Task["what"], IconName> = { map: "globe", land: "plane-l
 function Todo({ task, system }: { task: Task; system: string | null }) {
 	const far = task.what !== "find" && arrival(task.arrival_ls);
 	return <li><Icon name={taskIcons[task.what]} />
-		<span>{taskTitle(task, system)}<small>{taskReason(task)}{far && ` · ${far} from the star`}</small><small>Last report <Ago time={task.reported_at} unknown="without a date" /></small></span>
+		<span>{taskTitle(task, system)}<small>{taskReason(task)}{far && ` · ${far} from the star`}</small>{task.reported_at && <small>Last report <Ago time={task.reported_at} /></small>}</span>
 		<span>{playedText(task.seconds.likely)}</span></li>;
 }
 

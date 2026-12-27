@@ -44,7 +44,8 @@ for (const mode of ["2d", "3d"]) test(`choosing the exploration potential reads 
 		expect(panel.textContent).toMatch(/Records read .*newest report .*calculation 1\..*generation 7/);
 		// The legend has the unit and tells each state in words.
 		const legend = get(".explorer-legend")!.textContent!;
-		for (const part of ["Exploration potential", "More systems likely per 80 ly cube, class d", "Low, under 2", "Some, 2 to 10", "High, 10 or more", "Little evidence", "No estimate", "Not read"]) expect(legend).toContain(part);
+		for (const part of ["Exploration potential", "More systems likely per 80 ly cube, class d", "Low, under 2", "Some, 2 to under 10", "High, 10 or more", "Little evidence", "No estimate", "Not read"]) expect(legend).toContain(part);
+		expect(panel.textContent).toContain("Accuracy in the galaxy is unknown");
 		expect(legend).not.toContain("Last seen");
 		// The best cube, with a keyboard or a press in the list. Its names are only read when asked for.
 		const best = panel.querySelector(".explorer-potential-list button")!;
@@ -139,6 +140,7 @@ test("zoom, size class, height and a drawn box change what is asked, and nothing
 			for (let i = 0; i < 4; i++) await key("-");
 			await waitFor(() => panel.textContent!.includes("This is only the middle of the view. Zoom in for the rest."));
 			await agree();
+			expect(status(get)).toContain("Center only");
 			expect(cubes()).toBeLessThanOrEqual(512);
 			// The names of so many cubes are not looked up at once.
 			expect(panel.textContent).toContain("For names, choose a cube or an area of at most 1,280 ly");
@@ -164,6 +166,33 @@ test("zoom, size class, height and a drawn box change what is asked, and nothing
 			expect(boundsOf(asked.at(-1)!)).toEqual(boundsOf(asked[drawn - 1]));
 			expect(all(".explorer-names [aria-label^='Copy']")).toHaveLength(cubes());
 		});
+});
+
+test("partial coverage stays visible with the panel closed and an unread search cannot rule out gaps", async () => {
+	const potential = (kind: string, body: Record<string, unknown>) => {
+		let index = 0;
+		return Response.json(kind === "boxel-gaps"
+			? { search_complete: false, unread: [{}], boxels: [] }
+			: estimatesAnswer(body, () => {
+				index++;
+				if (index === 1) return { state: "unavailable" };
+				if (index === 2) return { state: "insufficient" };
+				return { numbers: [0, 2], beyond: 3 };
+			}));
+	};
+	await explorer(view("2d", "&layer=potential"), { explorer: tiles(), potential }, async ({ get, click, waitFor }) => {
+		await waitFor(() => get(".explorer-potential-list button"));
+		const toggle = get(".explorer-potential h2 button")!;
+		await click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(status(get)).toContain("1 unread");
+		expect(status(get)).toContain("1 without estimates");
+		await click(toggle);
+		await click(get(".explorer-potential-list button")!);
+		await click(button(get(".explorer-cube")!, "Find names"));
+		await waitFor(() => get(".explorer-names [role=status]")?.textContent?.includes("Incomplete search"));
+		expect(get(".explorer-names")!.textContent).not.toContain("No gaps in the known numbers");
+	});
 });
 
 test("more names follow page by page without a repeated one, and a failed page keeps the others", async () => {

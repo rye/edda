@@ -105,7 +105,7 @@ export const gapRequest = (where: Cube, size: SizeClass, continueAt?: string): S
 	path: gapsPath, body: { bounds: bounds(where), size_classes: [size], limit: nameLimit, ...continueAt !== undefined && { continue_at: continueAt } },
 });
 
-/** A mean and the range that should have the truth in it four times out of five. */
+/** Model mean and the 10th and 90th percentiles for one cube. */
 export interface Range { expected: number; low: number; high: number }
 export type State = "estimated" | "insufficient" | "unavailable";
 export interface Potential extends Cube {

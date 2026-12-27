@@ -17,7 +17,7 @@ const colorModes: readonly (readonly [MapReading, string, string])[] = [
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
 	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
-	["potential", "Exploration potential", "Estimates how many systems nobody has reported, from yellow for many to purple for few. Gray has too little evidence."],
+	["potential", "Exploration potential", "Estimated systems missing from this catalog. Yellow means many, purple means few and gray means too little evidence."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }
@@ -155,7 +155,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		<div className={styles.projection} role="group" aria-label="Projection">
 			{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
 		</div>
-		<Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={colorLabel} name={`Color by: ${colorLabel}`}>
+		<Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={color === "potential" ? "Potential" : colorLabel} name={`Color by: ${colorLabel}`}>
 			<div className={styles.group} role="group" aria-label="Color by">
 				{colorModes.map(([id, label, note]) => <MenuItem key={id} pressed={color === id} note={note} stay={id === "stale"}
 					disabled={(id === "age" || id === "stale") && !steps.length} onClick={() => setColor(id)}>{label}</MenuItem>)}
@@ -202,7 +202,9 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			{about && <><h3>About this map</h3><p className={`explorer-about ${styles.about}`}>{about}</p></>}
 		</Menu>
 		<button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
-			<Icon name={legend.on ? "eye-off" : "eye"} />{legend.on ? "Hide legend" : "Show legend"}</button>
+			<Icon name={legend.on ? "eye-off" : "eye"} />
+			{/* In a narrow window an open panel has the legend's place, and only the scale is left to hide. */}
+			<span>{legend.on ? "Hide " : "Show "}<span className={styles.whole}>legend</span><span className={styles.part}>scale</span></span></button>
 		<FindBar />
 	</div>;
 }

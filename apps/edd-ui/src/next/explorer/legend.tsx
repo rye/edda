@@ -57,21 +57,24 @@ const Classes = () => <div className="explorer-spectrum">{Object.entries(spectru
 export function LegendBox({ folded, help, ...reading }: Reading & { folded: Toggle; help: Toggle }) {
 	const { title, stops, opacity, ends } = ramp(reading);
 	const aged = reading.mode === "age" || reading.mode === "stale";
-	const keys = useId();
+	const keys = useId(), marked = aged || reading.points;
 	return <div className="explorer-legend" role="group" aria-label="Legend" data-folded={folded.on || undefined}>
 		<button type="button" className="explorer-legend-title" aria-expanded={!folded.on} aria-controls={keys} title={folded.on ? "Open the legend" : "Fold the legend"}
 			onClick={folded.toggle}><span>{title}</span><Icon name={folded.on ? "chevron-up" : "chevron-down"} /></button>
 		<Ramp stops={stops} opacity={opacity} />
 		<div id={keys} hidden={folded.on}>
-			<Ends ends={ends} />
-			{reading.mode === "potential" && <PotentialKey size={reading.size} />}
-			{(aged || reading.points) && <p className="readout explorer-legend-keys">
-				{aged && <span><Swatch color={unknownColor} />Never dated</span>}
-				{reading.points && <span><Swatch point color={aged ? ageStops[0] : starColor} />One system</span>}
-				{reading.points && !aged && <span><Swatch point color={populatedColor} />Populated</span>}
-			</p>}
+			{reading.mode === "potential" ? <PotentialKey size={reading.size} /> : <Ends ends={ends} />}
 			{reading.classified > 0 && <Classes />}
-			<button type="button" className="explorer-legend-help" aria-label="Explain the legend" title="Explain the legend" aria-expanded={help.on} onClick={help.toggle}><Icon name="info" /></button>
+			<div className="explorer-legend-foot">
+				{marked && <p className="readout explorer-legend-keys">
+					{aged && <span><Swatch color={unknownColor} />Never dated</span>}
+					{reading.points && <span><Swatch point color={aged ? ageStops[0] : starColor} />One system</span>}
+					{reading.points && !aged && <span><Swatch point color={populatedColor} />Populated</span>}
+				</p>}
+				{/* Without marks to name, it has room for its words. */}
+				<button type="button" className="explorer-legend-help" aria-label="Explain the legend" title="Explain the legend" aria-expanded={help.on} onClick={help.toggle}>
+					{!marked && <span>Explain the legend</span>}<Icon name="info" /></button>
+			</div>
 		</div>
 	</div>;
 }

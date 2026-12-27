@@ -52,13 +52,13 @@ const wait = ({ waitFor }: Fixture, ms: number) => {
 
 /** The page fills the window, with the head and the foot of the orrery on top. */
 const boxes = (element: Element) => element.matches(".orr-head") ? [0, 0, 960, 70] as const : element.matches(".orr-foot") ? [0, 520, 960, 120] as const : element.matches(".orr-side") ? [0, 0, 0, 0] as const : [0, 0, 960, 640] as const;
-/** Lets windows draw, and gives the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. */
-async function withGraphics(readyMs: number, scenario: (seen: { current: () => Engine | undefined; approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>) {
+/** Lets windows draw, and gives the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. One that isn't `right` turns out not to work then. */
+async function withGraphics(readyMs: number, scenario: (seen: { current: () => Engine | undefined; approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>, right = true) {
 	const approaches: Approach[] = [], marked: Approach["star"][] = [];
 	let current: Engine | undefined;
 	const { prototype } = Engine;
 	const replaced = {
-		working: { get: () => true },
+		working: { get: () => right || !current },
 		prepare: { value(this: Engine) { current = this; return Bun.sleep(readyMs); } },
 		setApproach: { value(this: Engine, approach: Approach, ...rest: unknown[]) {
 			approaches.push(approach);
@@ -81,6 +81,12 @@ async function withGraphics(readyMs: number, scenario: (seen: { current: () => E
 		for (const [key, descriptor] of Object.entries(original)) Object.defineProperty(prototype, key, descriptor!);
 	}
 }
+
+test("graphics that turn out not to work while they get ready leave the flat map", async () => {
+	await withGraphics(50, () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: answers }, async ({ text, waitFor }) => {
+		await waitFor(() => text().includes("This browser can't draw the orrery. This map shows what is known."));
+	}), false);
+}, 15_000);
 
 test("the bodies of a system are asked for with the press, before the map moves, and once for all the way in and out", async () => {
 	await explorer(above, { explorer: tiles, boxes, directory: answers }, async fixture => {
@@ -330,6 +336,22 @@ test("the page of a system shows the view from the answer that it has, and the g
 		await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
 		await waitFor(() => get(".orr-back"));
 		expect(asked(fetched)).toEqual(["1001"]);
+	});
+}, 30_000);
+
+test("a drag over the view on the page of a system selects no text around it", async () => {
+	await explorer(page, { explorer: tiles, boxes, directory: answers }, async ({ get, dispatch, window, waitFor }) => {
+		await waitFor(() => get(".orr-map"));
+		const selects = async () => {
+			const event = new window.Event("selectstart", { bubbles: true, cancelable: true });
+			await dispatch(get("nav[aria-label='Parts of the system']")!, event);
+			return !event.defaultPrevented;
+		};
+		const pointer = (type: string) => dispatch(get(".orr-map")!, new window.PointerEvent(type, { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0 }));
+		await pointer("pointerdown");
+		expect(await selects()).toBe(false);
+		await pointer("pointerup");
+		expect(await selects()).toBe(true);
 	});
 }, 30_000);
 

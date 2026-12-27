@@ -15,7 +15,6 @@ use edd_galaxy_search::{
 	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch,
 	HotspotSearch, MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch,
 	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
-	boxel_estimate::{EstimateSearch, estimate_missing},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -179,9 +178,9 @@ async fn boxel_gaps(galaxy: &Galaxy, body: &[u8]) -> Result<Json<Value>, Error> 
 }
 
 async fn boxel_estimates(galaxy: &Galaxy, body: &[u8]) -> Result<Json<Value>, Error> {
-	let request: EstimateSearch = read(body)?;
+	let request: search::boxel_estimate::EstimateSearch = read(body)?;
 	let mut db = connect(galaxy).await?;
-	let estimates = estimate_missing(&mut db, &request, DEFAULT_TIME).await;
+	let estimates = search::boxel_estimate::estimate_missing(&mut db, &request, DEFAULT_TIME).await;
 	Ok(Json(json!(estimates.map_err(|error| failure(&error))?)))
 }
 

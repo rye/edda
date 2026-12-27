@@ -17,7 +17,7 @@
 	background: none; font: 600 .9375rem/1.2 var(--font); white-space: nowrap;
 }
 .legend > svg { flex: none; color: var(--accent); }
-.narrow { display: none; }
+.narrow, .part { display: none; }
 .about { padding: 0 .7rem .5rem; color: var(--soft); font-size: var(--text-small); overflow-wrap: anywhere; }
 .age {
 	display: grid; grid-template-columns: 1fr auto; gap: .5rem .75rem; margin-top: .4rem; padding: .8rem .7rem .6rem;
@@ -28,6 +28,13 @@
 @media (pointer: coarse) {
 	.projection button { min-height: 2.75rem; }
 	.legend { min-height: 2.75rem; }
+}
+/* Leave room for the filter button and the full layer name on small tablets. */
+@media (52rem <= width < 60rem) {
+	.toolbar { gap: .25rem; padding-inline: .6rem; }
+	.menu > button, .legend { gap: .3rem; padding-inline: .45rem; }
+	.legend { min-width: 8rem; }
+	.color { flex-shrink: 0; }
 }
 @media (width < 52rem) {
 	/* The search, and the controls in a line below it. */
@@ -44,6 +51,10 @@
 	.options > button { justify-content: center; min-width: 2.75rem; }
 	.options > button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.options > button > svg:last-child { display: none; }
+}
+@media (width < 52rem) {
+	[class~=explorer]:has([class~=explorer-panels]:not(:empty)) .whole { display: none; }
+	[class~=explorer]:has([class~=explorer-panels]:not(:empty)) .part { display: inline; }
 }
 /* The legend itself is hidden here too, in explorer.css. */
 @media (width < 40rem) {

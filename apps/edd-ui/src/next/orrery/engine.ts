@@ -13,7 +13,8 @@ import { auPerLy, leaveFactor, mixAt, usualEnd } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
 import { placeAt } from "./orbits";
 import { pick, type Target } from "./pick";
-import { createRenderer, gridCell, type Renderer } from "./renderer";
+import { createRenderer, gridCell, longestPreparation, type Renderer } from "./renderer";
+import { bodyFragments } from "./shaders";
 import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, sharesOf, stillMotion, usualOptions, type Clock, type Options } from "./settings";
@@ -104,12 +105,16 @@ export function middleOnWay(share: number, star: ScreenPoint, middle: ScreenPoin
 	return { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
 }
 
-/** A star with a belt, and a planet with a ring and a moon. */
-const sample: OrreryRecord = {
+const around = (au: number, days: number, degrees: number) => ({
+	parent_id: 0, kind: "planet" as const, semi_major_axis_au: au, orbital_period_days: days, eccentricity: 0, mean_anomaly_deg: degrees, mean_anomaly_at: "1970-01-01T00:00:00Z",
+});
+/** A star with a belt, a giant with a ring, a world with a sea and one of rock: something for each program to draw. */
+export const sample: OrreryRecord = {
 	address: "0", name: "", bodies: [
 		{ body_id: 0, kind: "star", class: "G", radius_km: 700_000, rings: [{ ordinal: 101, inner_radius_km: 1.2e8, outer_radius_km: 1.6e8 }] },
-		{ body_id: 1, parent_id: 0, kind: "planet", class: "gas_giant_class_1", radius_km: 70_000, semi_major_axis_au: 3, orbital_period_days: 1_898, rings: [{ ordinal: 1, class: "icy", inner_radius_km: 90_000, outer_radius_km: 130_000 }] },
-		{ body_id: 2, parent_id: 1, kind: "planet", class: "earth_like", radius_km: 6_000, semi_major_axis_au: 0.01, orbital_period_days: 11 },
+		{ body_id: 1, class: "gas_giant_class_1", radius_km: 70_000, ...around(3, 1_898, 0), rings: [{ ordinal: 1, class: "icy", inner_radius_km: 90_000, outer_radius_km: 130_000 }] },
+		{ body_id: 2, class: "earth_like", radius_km: 6_000, ...around(2, 1_033, 120) },
+		{ body_id: 3, class: "rocky", radius_km: 6_000, ...around(1.5, 671, 240) },
 	],
 };
 
@@ -187,17 +192,32 @@ export class Engine {
 	async prepare() {
 		const { renderer } = this;
 		if (!renderer) return;
+		const until = performance.now() + longestPreparation;
+		const right = await renderer.compiled(until);
+		// It can be gone by now.
+		if (this.renderer !== renderer) return;
+		if (!right) {
+			renderer.dispose();
+			this.renderer = undefined;
+			return;
+		}
 		const scene = new Scene(readSystem(sample)), viewport = { width: 640, height: 400 };
 		// At true scale the ring would be too small to draw.
 		scene.rescale(sharesOf("larger"));
 		scene.move(0);
 		const { focus, limit } = scene.frame(this.home, viewport);
 		const camera = { ...this.camera, focus, distance: scene.tight(this.camera, viewport, { focus, limit }) };
-		renderer.draw({
-			scene, camera, view: scene.view(camera, viewport, { x: 320, y: 200 }), viewport, ratio: 1, time: 0,
-			backdrop: 1, star: 1, grown: 1, detail: 1, grid: 1, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
-		});
-		await renderer.finish();
+		// One program for bodies after the other, so that the page can show something between them.
+		for (const only of [-1, ...bodyFragments.keys()]) {
+			// On slow graphics the rest is prepared when it is first drawn.
+			if (performance.now() > until) return;
+			renderer.draw({
+				scene, camera, view: scene.view(camera, viewport, { x: 320, y: 200 }), viewport, ratio: 1, time: 0, only,
+				backdrop: 1, star: 1, grown: 1, detail: 1, grid: 1, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
+			});
+			await renderer.finish(until);
+			if (this.renderer !== renderer) return;
+		}
 	}
 
 	get working() {

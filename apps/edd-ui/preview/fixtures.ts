@@ -189,6 +189,10 @@ export async function answer(request: Request, persona: Persona, commanders: num
 export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario;
 	/** A selector of what to press first. */
 	press?: string;
+	/** A script that runs before the page's own. */
+	before?: string;
+	/** Only in windows of these sizes. */
+	at?: [width: number, height: number][];
 	/** A script that does something else on the page first. */
 	act?: string;
 	/** How long nothing may change before the picture, in milliseconds. */
@@ -226,6 +230,13 @@ const planTrip = (range = "", then = "") => `(async () => {
 	if (${JSON.stringify(then)} === "trip") (await wait(button("Show the trip"))).click();
 	if (${JSON.stringify(then)} === "stops") await new Promise(done => setTimeout(done, 1500)), document.querySelector("ol[aria-label='Stops in order'] > li:nth-child(3)").scrollIntoView();
 })()`;
+
+/** Where little room is left beside the map, and with room. */
+const mapSizes: Page["at"] = [[320, 568], [390, 844], [667, 375], [768, 1024], [820, 1180], [1440, 900]];
+const mapButtons = 'localStorage.setItem("eddington.explorer.mapButtons", "true");';
+/** Only the coarsest tile of the map arrives. */
+const slowTiles = `{ const { fetch } = window; window.fetch = (input, init) => /\\/tiles\\/\\d+\\/[1-9]/.test(String(input?.url ?? input)) ? new Promise(() => {}) : fetch(input, init); }`;
+
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
@@ -267,6 +278,9 @@ export const pages: Page[] = [
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential" },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
+	...(["", "?m=3d&t=0,0,25000&d=6600&yaw=0&pitch=30", `?m=3d&system=${system.address}`] as const).flatMap((view, index) => ["", slowTiles].map((slow): Page => ({
+		name: `map-notes${["-far", "-near", "-system"][index]}${slow && "-loading"}`, path: `/explorer${view}`, before: mapButtons + slow, at: mapSizes,
+	}))),
 	{ name: "orrery-on-the-way", path: inside(wide.address, ""), share: 0.55 },
 	{ name: "orrery", path: inside(wide.address, "orrery") },
 	{ name: "orrery-body", path: inside(showcase.address, "orrery&body=5"), low: true },

@@ -180,7 +180,7 @@ test("tiles are drawn by level of detail and stay within the request budget", as
 	await explorer("/explorer?m=2d&t=0,0,8000&d=60000&yaw=0&pitch=45&layer=density", { explorer: { status: "available", pyramid }, tileDelayMs: 20 },
 		async ({ get, waitFor, fetched, tiles }) => {
 			await waitFor(() => tileRequests(fetched).length > 1);
-			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-about")!.textContent!) && !get(".explorer-status")!.textContent!.includes("Loading more detail…"));
+			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-about")!.textContent!) && !get(".explorer-loading"));
 			const levels = tileRequests(fetched).map(path => Number(path.split("/").at(-3)));
 			expect(tileRequests(fetched)[0]).toBe("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0");
 			// At 60,000 ly a level-3 cell (256 ly) is under 4 px, so nothing finer is requested.
@@ -743,7 +743,7 @@ test("failed tiles raise a notice that clears once they load", async () => {
 		explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, tile: () => new Response(new Uint8Array(8)),
 	}, async ({ get, waitFor }) => {
 		await waitFor(() => get(".explorer-tile-notice")?.textContent === "Some of the map could not be loaded, so parts of it lack detail.");
-		expect(get(".explorer-status")!.textContent).not.toContain("Loading more detail");
+		expect(get(".explorer-loading")).toBeNull();
 	});
 });
 
@@ -752,7 +752,7 @@ test("tiles that take long to arrive raise a notice until they do", async () => 
 	const pyramid = buildPyramid(fixtureSystems);
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", { explorer: { status: "available", pyramid }, tile: () => held.promise },
 		async ({ get, key, waitFor, window }) => {
-			await waitFor(() => get(".explorer-status")?.textContent?.includes("Loading more detail…"));
+			await waitFor(() => get(".explorer-loading"));
 			expect(get(".explorer-tile-notice")).toBeNull();
 			// Shorten only the wait under test, then move the view so that it starts again.
 			const timeout = window.setTimeout.bind(window);

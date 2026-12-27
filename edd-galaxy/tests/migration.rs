@@ -14,7 +14,7 @@ async fn forget(db: &mut PgConnection) -> Result<()> {
 	raw_sql(
 		"DELETE FROM edda_galaxy.migration WHERE version > 85;
 		ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;
-		DROP TABLE edda_galaxy.spansh_request;
+		DROP TABLE edda_galaxy.spansh_request, edda_galaxy.tile_job;
 		UPDATE edda_galaxy.migration SET version = 82, checksum = 'old', shape = '{}';
 		INSERT INTO edda_galaxy.migration VALUES (36, 'old', '{}'), (67, 'old', '{}');
 		CREATE TABLE edda_galaxy.shard_import (shard integer)",
@@ -37,7 +37,7 @@ async fn the_schema_is_created_once_and_checked_afterwards() -> Result<()> {
 	let (first, second) = tokio::join!(migrate(&mut one), migrate(&mut two));
 	first?;
 	second?;
-	assert_eq!(versions(&mut one).await?, [85, 93, 94]);
+	assert_eq!(versions(&mut one).await?, [85, 93, 94, 99]);
 
 	let mut tx = one.begin().await?;
 	raw_sql("ALTER TABLE edda_galaxy.write_timing SET (autovacuum_vacuum_scale_factor = 0.01)")
@@ -101,7 +101,7 @@ async fn a_schema_without_the_replaced_tables_is_taken_over() -> Result<()> {
 
 	for _ in 0..2 {
 		migrate(&mut db).await?;
-		assert_eq!(versions(&mut db).await?, [36, 67, 82, 85, 93, 94]);
+		assert_eq!(versions(&mut db).await?, [36, 67, 82, 85, 93, 94, 99]);
 	}
 	let (phase, trial): (String, bool) = sqlx::query_as(
 		"SELECT phase, to_regnamespace('edd_galaxy_expected') IS NOT NULL
@@ -123,7 +123,8 @@ async fn requests_are_added_beside_a_program_that_reads_the_schema() -> Result<(
 	migrate(&mut db).await?;
 	let requests = "SELECT array_agg(tier || coalesce(outcome, '') ORDER BY tier)
 		FROM edda_galaxy.spansh_request";
-	let older = "DELETE FROM edda_galaxy.migration WHERE version > 85;
+	let older = "DROP TABLE edda_galaxy.tile_job;
+		DELETE FROM edda_galaxy.migration WHERE version > 85;
 		ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;";
 	for (change, expected) in [
 		("DROP TABLE edda_galaxy.spansh_request", ["day", "week"]),
@@ -208,6 +209,66 @@ async fn months_can_be_requested_without_disturbing_older_programs() -> Result<(
 		"UPDATE edda_galaxy.spansh_request SET reason = 'https://host.invalid failed'",
 	] {
 		raw_sql(refused).execute(&mut db).await.unwrap_err();
+	}
+	pg.stop().await
+}
+
+/// Whoever may ask for dumps may ask for tiles, without another grant. What runs meanwhile
+/// is not disturbed.
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL galaxy migration"]
+async fn map_tiles_can_be_requested_by_the_logins_that_request_dumps() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate(&mut db).await?;
+	raw_sql(
+		"DELETE FROM edda_galaxy.migration WHERE version = 99;
+		DROP TABLE edda_galaxy.tile_job;
+		CREATE ROLE \"the dashboard\";
+		CREATE ROLE reader;
+		GRANT USAGE ON SCHEMA edda_galaxy TO \"the dashboard\", reader;
+		GRANT SELECT, INSERT (tier), UPDATE (requested_at) ON edda_galaxy.spansh_request
+			TO \"the dashboard\";
+		GRANT SELECT ON edda_galaxy.spansh_request TO reader",
+	)
+	.execute(&mut db)
+	.await?;
+	// A build of the earlier version and its dashboard, in the middle of something.
+	let mut running = database.connect().await?;
+	let mut writing = running.begin().await?;
+	raw_sql(
+		"INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status, manifest)
+			VALUES (1, now(), 1, 'building', '{}');
+		UPDATE edda_galaxy.spansh_request SET requested_at = now()",
+	)
+	.execute(&mut *writing)
+	.await?;
+	migrate(&mut db).await?;
+	migrate(&mut db).await?;
+	writing.commit().await?;
+
+	raw_sql(
+		"SET ROLE \"the dashboard\";
+		UPDATE edda_galaxy.tile_job SET command = 'publish', generation = 1,
+			unscanned_check = 'bodies', commanded_at = now(), every_days = 7;
+		SELECT * FROM edda_galaxy.tile_job",
+	)
+	.execute(&mut db)
+	.await?;
+	for refused in [
+		"UPDATE edda_galaxy.tile_job SET is_wanted = true",
+		"UPDATE edda_galaxy.tile_job SET status = '{}'",
+		"UPDATE edda_galaxy.tile_job SET command = 'restart'",
+		"UPDATE edda_galaxy.tile_job SET every_days = 1",
+		"INSERT INTO edda_galaxy.tile_job DEFAULT VALUES",
+		"DELETE FROM edda_galaxy.tile_job",
+		"DELETE FROM edda_galaxy.explorer_generation",
+		"RESET ROLE; SET ROLE reader; SELECT * FROM edda_galaxy.tile_job",
+		"RESET ROLE; INSERT INTO edda_galaxy.tile_job (singleton) VALUES (false)",
+		"UPDATE edda_galaxy.tile_job SET failure = 'cannot read /private/file'",
+	] {
+		raw_sql(refused).execute(&mut db).await.expect_err(refused);
 	}
 	pg.stop().await
 }

@@ -1,0 +1,20 @@
+.panel {
+	display: grid; gap: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--line);
+	font-size: .9375rem; min-width: 0; color: var(--text);
+}
+.panel[data-live=true] {
+	flex: none; max-height: 40%; overflow: auto; overscroll-behavior: contain;
+	font-size: var(--text-small); gap: .65rem; padding: .7rem 1rem; border-inline: 0;
+}
+.panel[inert] { opacity: calc(1 - var(--orr-away, 0)); }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .9rem; color: var(--soft); }
+.row h2 { font-size: 1rem; color: var(--accent); }
+.row label { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; max-width: 100%; }
+.row select { max-width: 100%; }
+.row input { width: 7.5rem; }
+.row span, .panel p { color: var(--muted); font-size: var(--text-small); }
+.sliders { display: grid; gap: .4rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.sliders label { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.sliders output { color: var(--accent); font-variant-numeric: tabular-nums; }
+.sliders input { grid-column: 1 / -1; width: 100%; margin: 0; min-height: 2rem; }
+.panel textarea { width: 100%; margin: .5rem 0; background: var(--sunken); color: var(--text); border: 1px solid var(--line-strong); }

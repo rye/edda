@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { MapSoundSection } from "./map-sound";
 import { Overview } from "./overview";
 import { EventsView } from "../events";
 import { IngestSection } from "../ingest-view";
@@ -30,4 +31,5 @@ export const sections: Section[] = [
 	{ id: "query-performance", label: "Slow queries", description: "Slow and costly database queries, what is likely behind them and what to try next.", component: QueryPerformanceSection },
 	{ id: "snapshots", label: "Snapshots", description: "The daily counts of what is stored, and where in the galaxy it is.", component: SnapshotsSection },
 	{ id: "storage", label: "Storage", description: "How large the database is, what it is doing, and the upkeep of its tables.", component: StorageView },
+	{ id: "map-sound", label: "Map sound", description: "Tune the galaxy map’s instruments, movement and navigation cues at each scale.", component: MapSoundSection },
 ];

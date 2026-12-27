@@ -3,6 +3,8 @@ import { createRenderer } from "../src/next/orrery/renderer";
 import { fitDistance } from "../src/next/orrery/camera";
 import { giantStrip, ringStrip, stripLength } from "../src/next/orrery/profiles";
 import { Scene } from "../src/next/orrery/scene";
+import { sample } from "../src/next/orrery/engine";
+import { bodyFragments, drawnBy } from "../src/next/orrery/shaders";
 import { readSystem } from "../src/next/orrery/system";
 import { singleStar } from "./orrery-fixtures";
 
@@ -49,4 +51,46 @@ test("each giant and each ring is drawn with its own strip", () => {
 	expect(rings.map(layerAt)).toEqual(ringLooks.map(ring => bytes(ringStrip(ring))));
 	expect(rings.length).toBeGreaterThan(0);
 	renderer.dispose();
+});
+
+/** A card that says what a program is like once `ready`. */
+function compiler(right: boolean) {
+	const state = { ready: false, asked: 0 };
+	const own: Record<string, unknown> = {
+		getExtension: (name: string) => name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: "COMPLETION_STATUS_KHR" } : {},
+		getProgramParameter: (_: object, name: string) => {
+			if (name === "COMPLETION_STATUS_KHR") return state.ready;
+			state.asked++;
+			return right;
+		},
+		getAttachedShaders: () => [], getProgramInfoLog: () => "", isContextLost: () => false,
+	};
+	const gl = new Proxy({}, { get: (_, name: string) => name in own ? own[name] : /^[A-Z]/.test(name) ? name : () => ({}) });
+	return { state, canvas: { getContext: () => gl } as unknown as HTMLCanvasElement };
+}
+
+test("nothing asks for the programs before the browser has completed them", async () => {
+	const { state, canvas } = compiler(true), renderer = createRenderer(canvas)!;
+	let done: boolean | undefined;
+	const compiled = renderer.compiled().then(right => { done = right; });
+	await Bun.sleep(30);
+	expect(done).toBeUndefined();
+	// That would hold up the page until they are there.
+	expect(state.asked).toBe(0);
+	state.ready = true;
+	await compiled;
+	expect(done).toBe(true);
+	expect(state.asked).toBeGreaterThan(0);
+});
+
+test("a renderer with a program that is wrong says so, and draws nothing", async () => {
+	const { state, canvas } = compiler(false), renderer = createRenderer(canvas)!, { warn } = console;
+	state.ready = true;
+	console.warn = () => {};
+	try { expect(await renderer.compiled()).toBe(false); } finally { console.warn = warn; }
+	expect(renderer.draw({} as Parameters<typeof renderer.draw>[0])).toBe(false);
+});
+
+test("what gets the graphics card ready has a body for each program", () => {
+	expect(new Set<number>(readSystem(sample).entries.map(({ look }) => drawnBy(look.surface)))).toEqual(new Set<number>(bodyFragments.keys()));
 });

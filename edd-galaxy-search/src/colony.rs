@@ -175,7 +175,7 @@ pub async fn find_colonies(
 	let weights = search.weights.each().map(|(_, weight)| weight);
 	ensure!(
 		weights.iter().all(|weight| *weight <= 10.0) && weights.iter().any(|weight| *weight > 0.0),
-		refuse("the weights must be 0 to 10, and one of them more than 0")
+		refuse("the weights must be 0 to 10, and at least one of them above 0")
 	);
 	let start = Instant::now();
 	let politics = Politics::new(db, search).await?;

@@ -31,10 +31,10 @@ const colony = (index: number) => {
 	const isKnown = index !== 2, amount = Math.max(1, 6 - index);
 	const reason = (fact: string, points: number, count = 1) => ({ fact, count, points });
 	const scores = {
-		supplies: isKnown ? [reason("landable_rocky", 45 + 5 * (amount - 1), amount), reason("near_landable_rocky", 10, 2), reason("landable_metal", 16, 2), reason("ore_rings", 5)] : [],
+		supplies: isKnown ? [reason("landable_rocky", Math.min(65, 40 + 5 * amount), amount), reason("near_landable_rocky", 10, 2), reason("landable_metal", 16, 2), reason("ore_rings", 5)] : [],
 		room: isKnown ? [reason("landable", 5 * amount + 10, amount + 3), reason("near_landable", 2 * amount, amount), reason("planets", 14, 14)] : [],
 		special: index % 2 === 0 && isKnown ? [reason("earth_like", 40), reason("terraformable", 7, 2), reason("pristine_rings", 5), reason("hotspots", 6, 3)] : [],
-		location: [{ fact: "home", distance_ly: 11.4 * (index + 1), points: 35.4 - 4 * index }, ...index === 3 ? [] : [{ fact: "supply_hub", distance_ly: 12.8, points: 17.2 }], reason("neighbors", 6, 3), reason("power_support", 20)],
+		location: [{ fact: "home", distance_ly: 11.4 * (index + 1), points: 40 - 4.56 * (index + 1) }, ...index === 3 ? [] : [{ fact: "supply_hub", distance_ly: 12.8, points: 17.2 }], reason("neighbors", 6, 3), reason("power_support", 20)],
 	};
 	const totals = Object.fromEntries(Object.entries(scores).map(([aspect, reasons]) => [aspect, { score: Math.min(100, reasons.reduce((sum, { points }) => sum + points, 0)), reasons }]));
 	return {

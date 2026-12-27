@@ -122,8 +122,8 @@ also those that have nothing to do with the search. **While reports are being im
 most searches therefore can't go on.** The center, the filters, the radius and the limit
 stay those of the first request, also if the commander has moved since.
 
-**What can go on.** `systems`, `bodies`, `stations`, `markets`, `carrier-materials` and `colonies`.
-Otherwise `continuation` is `{"unavailable": "…"}` with a reason:
+**What can go on.** `systems`, `bodies`, `stations`, `markets`, `carrier-materials` and
+`colonies`. Otherwise `continuation` is `{"unavailable": "…"}` with a reason:
 
 | Reason | Meaning |
 | --- | --- |
@@ -548,7 +548,9 @@ never lower it. The table is in `edd-galaxy-search/src/colony/points.rs`.
 | | A power that reaches the system | 20 | | 20 |
 
 These points are a judgment, not a rule of the game. Change the weights to rank by what
-matters to you.
+matters to you. In the dashboard the presets **Self-sufficient**, **Sprawling**, **Showpiece**
+and **Frontline** each set the four weights. The others fill in who owns the claim station and
+which power is near, and leave the weights as they are.
 
 ### What a row says
 

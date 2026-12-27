@@ -360,6 +360,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
 		"colonies" => around!(search::find_colonies),
+		"opportunities" => around!(search::find_opportunities),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
 		"boxel-estimates" => boxel_estimates(asked, body).await,
 		"read-systems" => {

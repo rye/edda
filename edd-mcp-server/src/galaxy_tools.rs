@@ -2,8 +2,8 @@
 use crate::{Bridge, tools::json_result};
 use edd_galaxy_search::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, GapSearch,
-	HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, StationRead, StationSearch,
-	SystemRead, SystemSearch, TradeSearch,
+	HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, OpportunitySearch, StationRead,
+	StationSearch, SystemRead, SystemSearch, TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
@@ -206,6 +206,23 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("colonies", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find where the player can help the Powerplay powers, minor factions and superpowers that they support, or hinder those that they oppose. filter.support and filter.oppose each take powers (such as aisling_duval), factions (names of minor factions) and superpowers (alliance, empire, federation; these count only for conflicts and control). Use only names that the player gave. Each row is one thing to do in one system: kind is hold_system (a supported power's system may drop a level), raise_system (close to the next level), acquire_system (no power controls it and a supported power reaches it), undermine_system (an opposed power's system is close to dropping), conflict (a war, civil war or election, active or pending), control (two factions nearly equal), retreat or expansion. helps and hinders say who gains and loses, why has the numbers, and in conflict and control work_for names the faction whose side to take. certainty is reported (the game said so), likely (follows from reported numbers) or possible. actions are what counts there in general, not a list of what is on offer. control_points are what is missing, by sizes that players measured. Merits for a power count only for players pledged to it, so for undermine_system the player acts for their own power. Most urgent first, less a little for the distance. outdated true means that the report is from before the last change, weekly on Thursday at 07:00 UTC for powers and daily for factions: tell the player to look in the game first. looked_at says how many inhabited systems were compared and for how many nobody reported anything, so no rows does not mean nothing to do. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. search_complete false means that the time was up: the rows only cover searched_radius_ly, more may be farther, and no rows then does not mean none. Unknown values are null. IDs are decimal strings. Public reports, partial and of different ages.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_opportunities(
+		&self,
+		Parameters(args): Parameters<Around<OpportunitySearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("opportunities", &args, ctx).await
 	}
 
 	#[tool(

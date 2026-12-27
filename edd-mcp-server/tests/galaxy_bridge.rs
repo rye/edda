@@ -105,6 +105,12 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			json!({"radius_ly": 150.0, "filter": {"weights": {"supplies": 10}, "must_have": ["landable_rocky"]}}),
 		),
 		(
+			"galaxy_opportunities",
+			"opportunities",
+			json!({"radius_ly": 80.0, "filter": {"support": {"powers": ["aisling_duval"]},
+				"oppose": {"factions": ["Example Guild"]}, "kinds": ["conflict"]}}),
+		),
+		(
 			"galaxy_boxel_gaps",
 			"boxel-gaps",
 			json!({"boxel": "Wregoe BC-D d12-", "limit": 5, "continue_at": "10477373803"}),

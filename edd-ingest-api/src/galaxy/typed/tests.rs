@@ -642,6 +642,12 @@ async fn every_kind(router: &Router, query: &Value) {
 		("changes", query.clone(), "/rows", json!([])),
 		("colonies", query.clone(), "/rows", json!([])),
 		(
+			"opportunities",
+			json!({"center": [0, 0, 0], "filter": {"support": {"superpowers": ["empire"]}}}),
+			"/rows",
+			json!([]),
+		),
+		(
 			"read-systems",
 			json!({"systems": ["Sol", "Nowhere"], "stations": true}),
 			"/systems/0/stations/0/id",
@@ -679,6 +685,7 @@ async fn every_kind(router: &Router, query: &Value) {
 			"democracy",
 		),
 		("terms", json!({"vocabulary": "color"}), "station_service"),
+		("opportunities", query.clone(), "at least one"),
 	] {
 		let response = call(router, &format!("{API}/{kind}"), &query).await;
 		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{kind}");

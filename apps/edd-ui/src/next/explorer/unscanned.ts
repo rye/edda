@@ -89,7 +89,8 @@ export async function nearestUnscanned({ effort = 1, ...search }: Omit<TileSearc
 	}
 }
 
-type Now = { lead: Lead; unscanned: boolean };
+/** What the catalog has about a system now. */
+export type Now = { lead: Lead; unscanned: boolean };
 type Row = Readonly<Record<string, unknown>>;
 const isScan = (body: Row) => body.kind === "star" || body.kind === "planet";
 /** The same as `route_only` in docs/GALAXY-SEARCH.md: no report but the place itself. */

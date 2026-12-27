@@ -54,7 +54,7 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 			},
 		}), { headers: { "content-type": "text/event-stream" } });
 		const other = others(url.pathname, init);
-		return other instanceof Response ? other : other ? Response.json(other) : Response.json({ error: "missing" }, { status: 404 });
+		return other instanceof Response || other instanceof Promise ? other as Response | Promise<Response> : other ? Response.json(other) : Response.json({ error: "missing" }, { status: 404 });
 	};
 	class Utterance { constructor(readonly text: string) {} }
 	Object.assign(window, { speechSynthesis: { resume() {}, cancel() {}, speak: ({ text }: Utterance) => { page.spoken.push(text); } } });
@@ -87,7 +87,7 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 
 	const all = <T extends Element = HTMLElement>(selector: string) => [...mount.querySelectorAll<T>(selector)];
 	return Object.assign(page, {
-		mount, router, settle, all, server,
+		mount, router, client, settle, all, server,
 		/** The text of the page below the header. */
 		text: () => mount.querySelector("main")!.textContent!,
 		find(selector: string, text: string) {

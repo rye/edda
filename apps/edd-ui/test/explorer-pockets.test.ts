@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { findPockets, pocketLy, pocketReachLy, pocketsNear } from "../src/next/explorer/pockets";
 import type { StaleRow } from "../src/next/explorer/stale";
 import type { SearchRequest } from "../src/next/search-api";
-import { buildPyramid, syntheticGalaxy, withUnscanned, type SyntheticSystem } from "./explorer-fixtures";
+import { buildPyramid, routeRow, syntheticGalaxy, withUnscanned, type SyntheticSystem } from "./explorer-fixtures";
 
 let address = 0;
 const star = (x: number, y = 0, z = 0): StaleRow => ({ address: String(++address), x, y, z, seenDay: 1, distance: Math.hypot(x, y, z) });
@@ -34,10 +34,10 @@ const systems: SyntheticSystem[] = [
 const { manifest, loadTile } = buildPyramid(systems, { format: 3, leafCap: 256 }), center = { x: 5000, y: 0, z: 5000 };
 const catalog = (scanned: readonly string[], asked: SearchRequest[] = []) => async (request: SearchRequest) => {
 	asked.push(request);
-	return { systems: (request.body!.systems as string[]).map(address => ({ address, name: `Synthuea ${address}`, position_ly: [0, 0, 0], star_class: "K", body_count: scanned.includes(address) ? 5 : null, updated_at: null })) };
+	return { systems: (request.body!.systems as string[]).map(address => ({ ...routeRow(address), body_count: scanned.includes(address) ? 5 : null })) };
 };
 
-test("a middle that was scanned since the map was built gives way to the next star, and a pocket without one goes", async () => {
+test("stars that were scanned since the map was built do not count, and a pocket without others goes", async () => {
 	const asked: SearchRequest[] = [];
 	const { pockets, withinLy } = await pocketsNear({ center, manifest, loadTile }, catalog([], asked));
 	expect([asked.length, withinLy]).toEqual([1, pocketReachLy]);
@@ -45,13 +45,42 @@ test("a middle that was scanned since the map was built gives way to the next st
 	const [first] = pockets;
 	expect(first.target.name).toBe(`Synthuea ${first.target.address}`);
 	const next = await pocketsNear({ center, manifest, loadTile }, catalog([first.target.address!]));
-	expect(next.pockets[0].target.address).toBe(first.members[1].address);
-	const gone = await pocketsNear({ center, manifest, loadTile }, catalog(first.members.slice(0, 3).map(({ address }) => address)));
+	expect(next.pockets[0].stars).toBe(11);
+	expect(first.members.slice(1).map(({ address }) => address)).toContain(next.pockets[0].target.address!);
+	const all = first.members.map(({ address }) => address), reads: SearchRequest[] = [];
+	const fewer = await pocketsNear({ center, manifest, loadTile }, catalog(all.slice(0, 3), reads));
+	expect([fewer.pockets.map(({ stars }) => stars), reads.length]).toEqual([[9, 4], 2]);
+	const gone = await pocketsNear({ center, manifest, loadTile }, catalog(all));
 	expect(gone.pockets.map(({ stars }) => stars)).toEqual([4]);
 	const unread = await pocketsNear({ center, manifest, loadTile }, async () => ({}));
 	expect(unread.pockets.map(({ target }) => target.name)).toEqual([undefined, undefined]);
 });
 
 test("a place with nothing around says how far the search came", async () => {
-	expect(await pocketsNear({ center: { x: 60_000, y: 0, z: -30_000 }, manifest, loadTile }, catalog([]))).toEqual({ pockets: [], withinLy: pocketReachLy });
+	expect(await pocketsNear({ center: { x: 60_000, y: 0, z: -30_000 }, manifest, loadTile }, catalog([]))).toEqual({ pockets: [], withinLy: pocketReachLy, gap: false });
+	const gone = await pocketsNear({ center, manifest, loadTile: async () => "absent" as const }, catalog([]));
+	expect(gone).toMatchObject({ pockets: [], gap: true });
+});
+
+test("a crowd on the corners of the tiles, such as the one at Sol, is searched as far as anywhere else", async () => {
+	// 120,000 stars in 500 × 300 × 500 light years, of which 5% have no scan.
+	const spread = (i: number, step: number, size: number) => ((i * step) % 1 - 0.5) * size;
+	const crowd = Array.from({ length: 120_000 }, (_, i): SyntheticSystem => ({
+		address: BigInt(1_000_000 + i), x: spread(i, 0.8191725134, 500), y: spread(i, 0.6710436067, 300), z: spread(i, 0.5497004779, 500), seenDay: 4000, flags: i % 20 ? 0 : 4,
+	}));
+	const made = buildPyramid(crowd, { format: 3 });
+	for (const [x, z] of [[0, 0], [5, 5], [20, -15], [60, 40], [100, 90]]) {
+		let leaves = 0, all = 0;
+		const loadTile = async (key: string) => {
+			const tile = await made.loadTile(key);
+			all++;
+			if (tile !== "absent" && tile.kind === "leaf") leaves++;
+			return tile;
+		};
+		const { pockets, withinLy } = await pocketsNear({ center: { x, y: 0, z }, manifest: made.manifest, loadTile }, catalog([]));
+		expect(pockets).toHaveLength(5);
+		expect(leaves).toBeLessThanOrEqual(24);
+		expect(all).toBeLessThan(80);
+		expect([x, z, withinLy > 75]).toEqual([x, z, true]);
+	}
 });

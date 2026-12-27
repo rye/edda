@@ -67,11 +67,13 @@ last confirmed position. Each has the number of stars without a scan within 20 l
 **Show on the map** opens the map there with this layer on.
 
 The best pocket has the most stars for its distance: at 100 light-years it needs twice as many as one right here. Pockets
-do not share stars. The count is from the map. The system to fly to is checked with the catalog, and gives way to
-the next star if somebody has scanned it since.
+do not share stars. The count is from the map. The system to fly to and the two next to it are checked with the catalog.
+Those that somebody has scanned since no longer count, and the card then looks for the best pockets again.
 
-The card reads at most 24 map tiles, which the browser keeps, and names up to 15 stars with one request. It repeats that
-when the commander is somewhere else, or after ten minutes when the page opens again. In a crowd it can look less far, and says how far it looked if it found nothing.
+The card reads at most 24 map tiles with single systems, and the few above them, which the browser keeps. It names up to
+15 stars with one request, and with at most three more if some of them have a scan by now. It repeats that
+when the commander is somewhere else, or after ten minutes when the page opens again. After a jump, the last pockets stay
+until the new ones are there. In a crowd, such as the one around Sol, it looks less far than 250 light-years, and says how far.
 There is no card while the position is unknown or the map has no single systems.
 
 ## The API behind it

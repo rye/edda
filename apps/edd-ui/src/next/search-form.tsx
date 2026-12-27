@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
 import { FeedHttpError } from "./feeds";
 import type { Position } from "./search-columns";
-import { isActive, listed, type Draft, type Field } from "./search-fields";
+import { isActive, joinNames, listed, namesOf, type Draft, type Field } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { filled } from "./search-presets";
 import { useTerms, type Terms } from "./search-terms";
@@ -41,10 +41,40 @@ function Many({ field, value, problem, change }: { field: Field & { kind: "many"
 	</fieldset>;
 }
 
+/** Names that somebody types, each a button that removes it again. */
+function Names({ field, value, problem, change }: { field: Field & { kind: "names" }; value: string; problem?: string; change: (value: string) => void }) {
+	const id = useId();
+	const box = useRef<HTMLInputElement>(null);
+	const end = value.lastIndexOf(";") + 1;
+	const [chosen, typing] = [namesOf(value.slice(0, end)), value.slice(end)];
+	const add = () => {
+		change(joinNames(namesOf(value)));
+		box.current?.focus();
+	};
+	return <div className="search-names">
+		<Labeled label={field.label} hint={field.hint} problem={problem && <span className="search-problem">{problem}</span>}>
+			<input ref={box} name={field.key} type="text" autoComplete="off" list={field.options && `${id}-names`} value={typing} placeholder={chosen.length ? "Add another" : undefined}
+				onChange={event => change(joinNames(chosen) + event.target.value)}
+				onKeyDown={event => {
+					if (event.key !== "Enter" || !typing.trim() || event.nativeEvent.isComposing) return;
+					event.preventDefault();
+					add();
+				}} />
+		</Labeled>
+		{field.options && <datalist id={`${id}-names`}>{field.options.filter(name => !chosen.includes(name)).map(name => <option key={name} value={name} />)}</datalist>}
+		<button type="button" className="search-add" disabled={!typing.trim()} aria-label={`Add to “${field.label}”`} onClick={add}>Add</button>
+		{chosen.length > 0 && <ul aria-label={field.label}>{chosen.map(name => <li key={name}><button type="button" onClick={() => {
+			change(joinNames(chosen.filter(other => other !== name)) + typing);
+			box.current?.focus();
+		}}><span className="visually-hidden">Remove </span>{name}<Icon name="x" /></button></li>)}</ul>}
+	</div>;
+}
+
 export function FieldControl({ field, value, problem, change }: { field: Field; value: string; problem?: string; change: (value: string) => void }) {
 	const id = useId();
 	const wrong = problem && <span className="search-problem">{problem}</span>;
 	switch (field.kind) {
+		case "names": return <Names field={field} value={value} problem={problem} change={change} />;
 		case "many": return <Many field={field} value={value} problem={problem} change={change} />;
 		case "toggle": return <div className="search-toggle">
 			<label><input type="checkbox" name={field.key} checked={value === "true"} aria-invalid={problem ? true : undefined} aria-describedby={problem || field.hint ? id : undefined}
@@ -116,7 +146,7 @@ export const plain = (field: Field, value: string) => (value.trim() || (field.ki
 export function setting(field: Field, value: string) {
 	if (field.kind === "toggle") return value === "true" ? field.label : `Not: ${field.label.toLowerCase()}`;
 	const text = field.kind === "choice" ? field.options.find(([option]) => option === value)?.[1] ?? value :
-		field.kind === "many" ? listed(value).map(option => field.look?.(option).label ?? words(option)).join(", ") : value;
+		field.kind === "many" ? listed(value).map(option => field.look?.(option).label ?? words(option)).join(", ") : field.kind === "names" ? namesOf(value).join(", ") : value;
 	return `${field.label}: ${text}`;
 }
 

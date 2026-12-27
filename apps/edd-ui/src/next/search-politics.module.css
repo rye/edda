@@ -1,0 +1,9 @@
+.place { color: var(--soft); }
+article .task { color: var(--text); font: 700 1.125rem/1.35 var(--display); overflow-wrap: anywhere; }
+.tags { display: flex; flex-wrap: wrap; gap: .4rem .5rem; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem 1.6rem; padding-block: .9rem; border-block: 1px solid var(--line); }
+.parts section { min-width: 0; }
+.parts ul { display: grid; gap: .3rem; margin: 0; padding-inline-start: 1.1em; color: var(--soft); font-size: .9375rem; overflow-wrap: anywhere; }
+.seen { font-size: .9375rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.known { display: grid; gap: .3rem; color: var(--soft); font-size: .9375rem; }

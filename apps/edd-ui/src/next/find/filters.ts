@@ -5,7 +5,7 @@ import { modes, type Mode } from "../search-modes";
 import type { Category, Find } from "./categories";
 import { textFields, type Sources } from "./shortcuts";
 
-const [commodities, stations, , systems, exploration, farming] = modes as readonly [Mode, Mode, Mode, Mode, Mode, Mode];
+const [commodities, stations, , , systems, exploration, farming] = modes as readonly [Mode, Mode, Mode, Mode, Mode, Mode, Mode];
 /** The search behind each category, and the filters that the bar offers for it. The Search page has all the others. */
 const searches: Partial<Record<Category, { mode: Mode; fields: readonly string[] }>> = {
 	systems: { mode: systems, fields: ["radius_ly", "min_population", "max_population", "allegiances"] },

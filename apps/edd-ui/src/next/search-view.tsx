@@ -83,7 +83,8 @@ export function SearchView() {
 
 	function edit(key: string, value: string) {
 		setDraft({ ...form, [key]: value });
-		setProblems(without(problems, [key, "mode"]));
+		// A name in one box is enough for the other.
+		setProblems(without(problems, [key, "mode", ...mode.fields.filter(field => field.requiredWithout?.key === key).map(field => field.key)]));
 	}
 	function fill(fields: Draft, alone = false) {
 		if (alone) setProblems({});
@@ -153,7 +154,7 @@ export function SearchView() {
 			{request && searching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}
 			{answered && mode.extra?.(query.data)}
-			{!request && missing && <Empty icon={mode.icon} title={`Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}
+			{!request && missing && <Empty icon={mode.icon} title={mode.question ?? `Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}
 		</section>
 		<DeepSearchList deep={deep} credentials={session} />
 		<div className="search-coverage">

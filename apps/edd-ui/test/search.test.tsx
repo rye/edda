@@ -21,7 +21,7 @@ const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/galaxy/systems";
 const explorationPath = "/v1/dashboard/search/galaxy/bodies";
-const [commodities, stations, colonies, systems, exploration, farming] = modes;
+const [commodities, stations, colonies, , systems, exploration, farming] = modes;
 const materialsPath = "/v1/dashboard/search/galaxy/materials";
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 

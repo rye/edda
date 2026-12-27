@@ -51,6 +51,26 @@ const colony = (index: number) => {
 	};
 };
 
+/** One of every kind, two of them in one system. The last ones are old. */
+const opportunity = (index: number) => {
+	const us = { type: "power", name: "aisling_duval" }, them = { type: "power", name: "archon_delaine" };
+	const [ours, theirs] = [{ type: "faction", name: "Velloran Cooperative" }, { type: "faction", name: "Free Haulers of Osk" }];
+	const standing = (faction: string, influence_percent: number, change_in_a_week: number | null) => ({ faction, influence_percent, change_in_a_week });
+	const actions = { reinforce: ["exploration_data", "bounties", "power_commodities", "rare_goods", "support_missions"], work: ["missions", "exploration_data", "bounties", "trade"] };
+	const some = [
+		{ kind: "conflict", helps: [ours], hinders: [theirs], certainty: "reported", actions: ["conflict_zones", "combat_missions", "combat_bonds"], why: { conflict: "civil_war", status: "active", is_about_control: true, work_for: { faction: ours.name, days_won: 2, stake: "Merrin Hub" }, against: { faction: theirs.name, days_won: 3, stake: null } } },
+		{ kind: "hold_system", helps: [us], hinders: [], certainty: "likely", actions: actions.reinforce, power: us.name, why: { power: us.name, state: "fortified", next_state: "exploited", progress_percent: -1.4, control_points: 9_100, is_below: true, reinforcement: 4_120, undermining: 31_850 } },
+		{ kind: "undermine_system", helps: [], hinders: [them], certainty: "likely", actions: ["power_commodities", "cheap_goods", "support_missions", "holoscreens", "power_ships"], power: them.name, why: { power: them.name, state: "exploited", next_state: "unoccupied", progress_percent: 5, control_points: 17_500, is_below: false, reinforcement: null, undermining: null } },
+		{ kind: "raise_system", helps: [us], hinders: [], certainty: "likely", actions: actions.reinforce, power: us.name, why: { power: us.name, state: "exploited", next_state: "fortified", progress_percent: 93, control_points: 24_500, is_below: false, reinforcement: 18_000, undermining: 0 } },
+		{ kind: "acquire_system", helps: [us], hinders: [them], certainty: "likely", actions: ["power_conflict_zones", "bounties", "rare_goods", "trade_from_support", "support_missions"], why: { power: us.name, progress_percent: 35, control_points: 78_000, is_contested: true, contenders: [{ power: them.name, progress_percent: 50, control_points: 60_000 }, { power: us.name, progress_percent: 35, control_points: 42_000 }], supported_from: { address: "7207301546733", name: "Hiluwa", state: "fortified", distance_ly: 15.2 } } },
+		{ kind: "control", helps: [ours], hinders: [], certainty: "possible", actions: actions.work, why: { controller: standing("Osk Tarrin Crimson Drive", 31.4, -2.2), challenger: standing(ours.name, 28.9, 6.1), work_for: ours.name, against: "Osk Tarrin Crimson Drive" } },
+		{ kind: "retreat", helps: [ours], hinders: [], certainty: "possible", actions: actions.work, why: { ...standing(ours.name, 2.1, null), state: "pending" } },
+		{ kind: "expansion", helps: [], hinders: [theirs], certainty: "possible", actions: actions.work, why: { ...standing(theirs.name, 71.2, 3.4), state: null } },
+	][index]!;
+	const isOld = index > 5;
+	return { ...place(index === 5 ? 0 : index), distance_ly: 9.7 * (index + 1), population: [3_270_500_000, 1_840_000, 12_400, 860, 77_000, 3_270_500_000, null, 41_000][index], score: 95 - 6 * index, outdated: isOld, reported_at: ago(isOld ? index : .03 * (index + 1)), ...some };
+};
+
 const classes = ["rocky", "high_metal_content", "earth_like", "icy", "water_world", "rocky_ice", "ammonia_world", "metal_rich"];
 const labels = ["A 3 a", "2", "B 4", "7 c", "1", "5 b", "C 1", "A 1"];
 const bodyRow = (index: number) => ({
@@ -95,6 +115,10 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 		case "stations": return ok(station);
 		case "systems": return filter.survey || filter.faction ? ok(claim, 6) : ok(system);
 		case "colonies": return Number(body.radius_ly) > 1_000 ? ok(colony, 3, { search_complete: false, searched_radius_ly: 211.7 }) : ok(colony, 6);
+		case "opportunities": {
+			const known = { looked_at: { systems: 412, without_report: 37, outdated: 58 }, powerplay_cycle: { started_at: ago(4.3), ends_at: ago(-2.7) } };
+			return filter.support?.factions?.includes("Nobody") ? ok(opportunity, 0, known) : ok(opportunity, 8, known);
+		}
 		case "bodies": return ok(bodyRow);
 		case "materials": return ok(vein, 6, farming);
 		default: return undefined;
@@ -164,6 +188,9 @@ export const searchPages = [
 	{ name: "search-colonies", path: "/search?mode=colonies", act: press(".search-card details:nth-of-type(1) summary", ".search-card details:nth-of-type(2) summary", ".search-card details:nth-of-type(3) summary") },
 	// An old link, which used to be a search for systems.
 	{ name: "search-colonies-moved", path: "/search?mode=systems&survey=overview&colonizable=true&max_population=0&rocky=true&claim_faction=East+India+Company&radius_ly=2000" },
+	{ name: "search-politics-form", path: "/search?mode=politics", act: press(".search-submit") },
+	{ name: "search-politics", path: "/search?mode=politics&support=Aisling+Duval;Velloran+Cooperative;&oppose=Archon+Delaine;Free+Haulers+of+Osk;" },
+	{ name: "search-politics-none", path: "/search?mode=politics&support=Nobody;" },
 	{ name: "search-footfall", path: "/search?mode=exploration" },
 	{ name: "search-life", path: "/search?mode=exploration&kind=biology" },
 	{ name: "search-value", path: "/search?mode=exploration&kind=value" },

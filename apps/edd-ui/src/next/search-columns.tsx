@@ -6,6 +6,7 @@ import { BodyArt } from "./places/bodies";
 import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
 import { StationLink } from "./places/stations";
 import type { Colony } from "./search-colony";
+import type { Opportunity } from "./search-opportunity";
 import type { Values } from "./search-fields";
 import { Ago, Badge, StationIcon, SystemName, type Column as TableColumn } from "./ui";
 import { pastTime } from "./ui/time";
@@ -128,6 +129,8 @@ export interface Row {
 	signals_at?: string | null;
 	/** The scores of a system as a colony and what is behind them (Colonization). */
 	colony?: Colony;
+	/** What to do there for or against somebody (Politics). A system can have several. */
+	opportunity?: Opportunity;
 }
 
 /** What the `materials` search with `farming` says about one catalog candidate. */

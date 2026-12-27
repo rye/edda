@@ -8,7 +8,7 @@ import type { Mode } from "./search-modes";
 import { Button, Chip, Chips, Table } from "./ui";
 import { ageText } from "./ui/time";
 
-const rowKey = (row: Row) => `${row.system_address}:${row.market_id ?? row.body_id ?? ""}`;
+const rowKey = (row: Row) => `${row.system_address}:${row.market_id ?? row.body_id ?? row.opportunity?.id ?? ""}`;
 const content = (column: Column, row: Row): ReactNode => column.cell ? column.cell(row) : column.value(row);
 
 function Card({ columns: [title, place, ...facts], row }: { columns: readonly Column[]; row: Row }) {

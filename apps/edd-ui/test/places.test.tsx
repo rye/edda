@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { answerPlace } from "../preview/places";
 import type { Body, Depot, SystemRecord } from "../src/next/places/api";
-import { bodyTree, filters, genera, realRings, shortName, type Orbiting } from "../src/next/places/body-tree";
+import { bodyTree, belts, filters, genera, realRings, ringName, shortName, type Orbiting } from "../src/next/places/body-tree";
 import { buildOf, depotBuild, isSite, percentText, totals } from "../src/next/places/construction-data";
 import { influenceOf, spans } from "../src/next/places/influence-data";
 import { arrival, classWords, people, serviceList, serviceLook, siteType, stationName } from "../src/next/places/names";
@@ -164,7 +164,11 @@ test("bodies that are said to orbit each other are all listed, once", () => {
 
 test("belts are no rings, unknown is not landable, and the genera of a scan are no signals", () => {
 	const gas = body(1, 0, "1", "planet", { rings: [{ ordinal: 1, name: "Ex 1 A Ring" }, { ordinal: 2, name: "Ex 1 A Belt" }], signals: [{ name: "biological", count: 2 }, { name: "bacterium" }, { name: "low_temperature_diamond", ring: 1 }] });
-	expect(realRings(gas)).toHaveLength(1);
+	expect([realRings(gas), belts(gas)].map(rings => rings.map(ring => ringName(ring, gas.name)))).toEqual([["A Ring"], ["A Belt"]]);
+	// Most have no name, because the ordinal says which one it is.
+	const star = body(0, null, "", "star", { rings: [{ ordinal: 101 }, { ordinal: 102, name: null }, { ordinal: 2 }, { ordinal: 1, name: "Asteroid Belt" }] });
+	expect([realRings(star), belts(star)].map(rings => rings.map(ring => ringName(ring, star.name)))).toEqual([["B Ring"], ["A Belt", "B Belt", "Asteroid Belt"]]);
+	expect(filters.rings.test({ ...star, rings: [{ ordinal: 101 }] })).toBe(false);
 	expect(genera(gas)).toEqual(["bacterium"]);
 	expect(filters.landable.test({ ...gas, landable: null })).toBe(false);
 	expect(filters.life.test(gas)).toBe(true);

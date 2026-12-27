@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import {
 	createContext, useContext, useEffect, useId, useRef, useState, type ReactNode,
 } from "react";
 import { sessionContext } from "./access";
 import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import type { Body, Station, SystemRecord } from "./places/api";
 import { observedTime } from "./ui/time";
@@ -88,7 +89,7 @@ function validAddress(address: string | null) {
 
 export function useSystemSelection() {
 	const router = useRouter();
-	const location = useRouterState({ select: state => state.location });
+	const location = usePageLocation();
 	const raw = new URLSearchParams(location.searchStr).get("system");
 	const address = validAddress(raw);
 	const { available, selection, remember } = useContext(DirectoryContext);

@@ -1,5 +1,6 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { usePageLocation } from "../page-location";
 import { Icon, type IconName } from "./icon";
 import { useScrollingRow } from "./row";
 import styles from "./tabs.module.css";
@@ -8,7 +9,7 @@ export interface Tab<Id extends string = string> { id: Id; label: string; icon?:
 
 /** The open tab, which the address holds as `?tab=`. Without one, or with an unknown one, it is the first. */
 export function useTab<Id extends string>(tabs: readonly Tab<Id>[], name = "tab"): Id {
-	const chosen: unknown = useRouterState({ select: state => (state.location.search as Record<string, unknown>)[name] as string | undefined });
+	const chosen: unknown = (usePageLocation().search as Record<string, unknown>)[name];
 	return (tabs.find(({ id }) => id === chosen) ?? tabs[0]).id;
 }
 

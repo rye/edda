@@ -4,7 +4,7 @@ use axum::{
 	http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
 	response::Response,
 };
-use std::{path::Path, sync::LazyLock};
+use std::path::Path;
 
 /// A script or style sheet of this build. Its path has a hash of the build.
 struct Bundled {
@@ -115,25 +115,10 @@ pub(crate) fn daily(response: Response) -> Response {
 	kept(response, "public, max-age=86400")
 }
 
-/// The page, which the browser asks about each time, so that an update shows at once.
-pub(crate) fn page(headers: &HeaderMap) -> Response {
-	static TAG: LazyLock<String> = LazyLock::new(|| {
-		let build = BUNDLE[0].path.split('/').nth(2);
-		format!("\"{}\"", build.expect("a file is in its build's directory"))
-	});
-	// A proxy may have made the tag a weak one.
-	let known = headers
-		.get_all(header::IF_NONE_MATCH)
-		.iter()
-		.any(|tags| tags.to_str().is_ok_and(|tags| tags.contains(TAG.as_str())));
-	let mut response = if known {
-		secured(StatusCode::NOT_MODIFIED, Body::empty())
-	} else {
-		typed(HTML, PAGE)
-	};
-	let tag = HeaderValue::from_static(TAG.as_str());
-	response.headers_mut().insert(header::ETAG, tag);
-	kept(response, "no-cache")
+/// The page. A kept copy would name the scripts of an earlier build: when somebody goes back or
+/// a tab is restored, browsers show it without asking, even with `no-cache`.
+pub(crate) fn page() -> Response {
+	typed(HTML, PAGE)
 }
 
 /// Whether the client takes a content coding: by its own name, or else by `*`.
@@ -146,7 +131,8 @@ pub(crate) fn accepts(headers: &HeaderMap, coding: &str) -> bool {
 			.flat_map(|value| value.split(','))
 			.find_map(|item| {
 				let (name, parameter) = item.split_once(';').unwrap_or((item, "q=1"));
-				let quality = parameter.trim().strip_prefix("q=")?.parse::<f32>().ok()?;
+				let quality = parameter.trim().strip_prefix(['q', 'Q'])?;
+				let quality = quality.strip_prefix('=')?.parse::<f32>().ok()?;
 				name.trim().eq_ignore_ascii_case(wanted).then_some(quality)
 			})
 	};

@@ -152,6 +152,8 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		expect(await page.text()).toMatch(script);
 	}
 	const html = await (await fetch(new URL("/explorer", url))).text();
+	// Without its scripts, the page itself has to offer the way out.
+	expect(html).toContain('<a href="">Reload</a>');
 	const text = async (path: string) => {
 		const file = await fetch(new URL(path, url));
 		expect([path, file.status, file.headers.get("cache-control")]).toEqual([path, 200, "public, max-age=31536000, immutable"]);

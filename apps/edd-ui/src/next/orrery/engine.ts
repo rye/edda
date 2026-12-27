@@ -16,7 +16,7 @@ import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
 import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
-import { keyZoom, lightSeconds, stillMotion, usualOptions, type Clock, type Options } from "./settings";
+import { keyZoom, lightSeconds, sharesOf, stillMotion, usualOptions, type Clock, type Options } from "./settings";
 import type { Frame } from "./sizes";
 import { hostOf, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
 
@@ -33,7 +33,7 @@ export type Report = {
 	bar?: { value: number; unit: "ly" | "ls"; pixels: number };
 	/** Whether a body on the screen has a place that is only estimated. */
 	estimated: boolean;
-	/** Whether the body in the middle has its real size. */
+	/** Whether every body on the screen has its real size. */
 	real: boolean;
 	/** Stars and planets that a view of most of the system leaves out. */
 	outside: number;
@@ -67,8 +67,12 @@ const labelFade = 4;
 const earlyLabels = 4;
 const doubleClickMs = 350;
 
-/** The pixels of a star as long as nobody knows what is around it. */
+/** The most pixels that a star is enlarged to as long as nobody knows what is around it. */
 const unknownStar = 10;
+/** How many pixels past the edge of a body a finger still reaches it. That makes the smallest one more than 44 pixels wide. */
+const fingerReach = 22;
+/** Bodies have all of their size from a bit farther away than any view of everything, which on a wide window can be 1.27 times as far as `around`. */
+const grownBy = 1.3;
 const longestBar = 110;
 /** A round length for the bar of the scale, from the pixels of an astronomical unit. */
 export function barOf(scale: number): Report["bar"] {
@@ -121,8 +125,8 @@ export class Engine {
 	private placed = false;
 	private shown = false;
 	private flight: { path: Flight; start: number } | undefined;
-	private morph = { from: 0, to: 0, start: 0 };
-	private squeeze = 0;
+	private shares = sharesOf(usualOptions.scale);
+	private morph = { from: this.shares, to: this.shares, start: 0 };
 	/** What the first view of the system is. */
 	private start: Frame = { focus: 0, limit: Infinity };
 	private appeared = 0;
@@ -176,6 +180,8 @@ export class Engine {
 		const { renderer } = this;
 		if (!renderer) return;
 		const scene = new Scene(readSystem(sample)), viewport = { width: 640, height: 400 };
+		// At true scale the ring would be too small to draw.
+		scene.rescale(sharesOf("larger"));
 		scene.move(0);
 		const { focus, limit } = scene.frame(this.home, viewport);
 		const camera = { ...this.camera, focus, distance: scene.tight(this.camera, viewport, { focus, limit }) };
@@ -228,9 +234,9 @@ export class Engine {
 			at.set([screen[root * 3]!, screen[root * 3 + 1]!, pixels[root]!], main * 3);
 			this.arrival = { spots: { at, star: new Int32Array(this.scene.count).fill(-1), down: false }, start: performance.now() };
 		} else this.arrival = undefined;
-		this.squeeze = this.options.compressed ? 1 : 0;
-		this.morph = { from: this.squeeze, to: this.squeeze, start: 0 };
-		this.scene.compress(this.squeeze);
+		this.shares = sharesOf(this.options.scale);
+		this.morph = { from: this.shares, to: this.shares, start: 0 };
+		this.scene.rescale(this.shares);
 		this.scene.move(this.clock.time);
 		this.start = this.scene.frame(this.home, this.free);
 		this.selected = this.hovered = -1;
@@ -254,7 +260,7 @@ export class Engine {
 		this.hovered = now(this.hovered);
 		this.flight = this.arrival = undefined;
 		this.scene = new Scene(model);
-		this.scene.compress(this.squeeze);
+		this.scene.rescale(this.shares);
 		this.scene.move(this.clock.time);
 		this.start = this.scene.frame(this.home, this.free);
 		this.camera = focus < 0 ? { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole } : { ...this.camera, focus };
@@ -267,18 +273,19 @@ export class Engine {
 	setOptions(options: Options) {
 		const before = this.options;
 		this.options = options;
-		if (options.compressed !== before.compressed) {
-			this.morph = { from: this.squeeze, to: options.compressed ? 1 : 0, start: performance.now() };
-			if (this.scene) {
+		if (options.scale !== before.scale) {
+			this.morph = { from: this.shares, to: sharesOf(options.scale), start: performance.now() };
+			// Only the compressed scale has anything in another place.
+			if (this.scene && (options.scale === "compressed" || before.scale === "compressed")) {
 				// Look at the same thing in the other scale.
 				const { focus, distance } = this.camera;
 				const before = focus === this.start.focus || focus === this.home;
 				const { extent } = this.scene.layout;
-				this.scene.compress(this.morph.to);
+				this.scene.rescale(this.morph.to);
 				this.scene.move(this.clock.time);
 				this.start = this.scene.frame(this.home, this.free);
 				const to = before ? { focus: this.start.focus, distance: this.whole } : { focus, distance: distance * this.scene.layout.extent[focus]! / Math.max(1e-30, extent[focus]!) };
-				this.scene.compress(this.squeeze);
+				this.scene.rescale(this.shares);
 				this.scene.move(this.clock.time);
 				this.fly({ ...this.camera, ...to, offset: none }, morphMs, true);
 			}
@@ -467,6 +474,10 @@ export class Engine {
 	private get everything() {
 		return this.framed({ focus: this.home, limit: Infinity });
 	}
+	/** About how far a view of everything is, but the same from all directions, so that nothing depends on turning. */
+	private get around() {
+		return this.scene ? this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height : 1;
+	}
 
 	/** How far away the system is at its end of the way from the galaxy map, or undefined while nobody knows what is in it. */
 	get end() {
@@ -475,7 +486,7 @@ export class Engine {
 
 	/** Farther than this, the system is left. The same from all directions, so that turning never leaves it. */
 	private get farthest() {
-		return this.scene ? Math.max(this.everything, this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height) * leaveFactor : 1;
+		return this.scene ? Math.max(this.everything, this.around) * leaveFactor : 1;
 	}
 
 	/** `exact` says that the distance allows for the panels already. */
@@ -581,8 +592,9 @@ export class Engine {
 		if (!gesture.moved && click) this.tap(pixel);
 	}
 
-	tap(pixel: ScreenPoint) {
-		const index = this.at(pixel, 14);
+	/** Selects what is there. A finger is less exact than a mouse. */
+	tap(pixel: ScreenPoint, finger = false) {
+		const index = this.at(pixel, finger ? fingerReach : 14);
 		const twice = this.clicked.index === index && performance.now() - this.clicked.at < doubleClickMs;
 		this.clicked = { index, at: performance.now() };
 		if (index >= 0) this.events.select(index);
@@ -658,11 +670,13 @@ export class Engine {
 			this.lit = this.approach.share === 1 || stillMotion() ? 1 : Math.min(1, this.lit + clamp(elapsed, 8, 17) / litMs);
 			moving = true;
 		}
-		if (this.squeeze !== this.morph.to) {
+		if (this.shares !== this.morph.to) {
 			const share = stillMotion() ? 1 : clamp((performance.now() - this.morph.start) / morphMs, 0, 1);
 			const eased = share * share * (3 - 2 * share);
-			this.squeeze = share >= 1 ? this.morph.to : this.morph.from + (this.morph.to - this.morph.from) * eased;
-			scene.compress(this.squeeze);
+			const { from, to } = this.morph;
+			const part = (key: keyof typeof from) => from[key] + (to[key] - from[key]) * eased;
+			this.shares = share >= 1 ? to : { larger: part("larger"), compressed: part("compressed") };
+			scene.rescale(this.shares);
 			moving = true;
 		}
 		scene.move(clock.time);
@@ -701,7 +715,7 @@ export class Engine {
 		// On the way the star has the size that it ends up with, rather than one that shrinks again to make room for its planets.
 		const focal = this.viewport.height / 2 / tanHalf;
 		const most = !this.known ? unknownStar : share === 1 ? Infinity : scene.starPixels(focal / whole, this.viewport);
-		let view = scene.view(camera, this.viewport, middle, mix.grown, most);
+		let view = scene.view(camera, this.viewport, middle, mix.grown, most, this.known ? this.around * grownBy : usualEnd);
 		// On the way to the galaxy the bodies leave the map for their orbits.
 		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
 		const eased = this.open.now * this.open.now * (3 - 2 * this.open.now);
@@ -724,7 +738,7 @@ export class Engine {
 			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
 			backdrop: mix.backdrop * (1 - flat), star: mix.star * this.lit, grown: mix.grown, detail, flat: { share: flat, spots },
 			// Beside a body, the grid would be in front of what somebody came for. It comes with the orbits, and not before.
-			grid: this.options.grid && this.known ? 0.3 + 0.55 * clamp(1 + Math.log10(view.distance / whole) / 1.5, 0, 1) : 0, measured: this.squeeze < 0.02, stalks: this.options.stalks,
+			grid: this.options.grid && this.known ? 0.3 + 0.55 * clamp(1 + Math.log10(view.distance / whole) / 1.5, 0, 1) : 0, measured: this.shares.compressed < 0.02, stalks: this.options.stalks,
 			plane: ground[2] - scene.middle(camera)[2], selected: this.selected, hovered: this.hovered,
 		});
 		if (!drawn) {
@@ -754,9 +768,9 @@ export class Engine {
 		return {
 			cell: gridCell(distance).ls * 10, clock: { ...this.clock },
 			// Beside the flat map, which is not to scale, there is none, nor while that turns into the orrery.
-			bar: this.squeeze < 0.001 && this.open.now === 1 ? barOf(view.focal / distance) : undefined,
+			bar: this.shares.compressed < 0.001 && this.open.now === 1 ? barOf(view.focal / distance) : undefined,
 			estimated: scene.model.order.some(index => placeAt(scene.model.orrery.nodes[index]!, this.clock.time) === "approximate" && scene.shown.visible[index]! > 0.9),
-			real: scene.enlargement(focus) < 1.02,
+			real: scene.lifelike(this.viewport),
 			outside: wide ? scene.outside({ left, top, right: this.viewport.width - right, bottom: this.viewport.height - bottom }) : 0,
 		};
 	}
@@ -823,7 +837,7 @@ export class Engine {
 			const shown = placeAt(nodes[index]!, this.clock.time) === "approximate" ? `${name} ≈` : name;
 			texts.set(index, { name: shown, notes: lines });
 			requests.push({
-				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]! * (kind === "star" ? 1.4 : pixels[index]! > 3 ? scene.ringed(index) : 1),
+				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]! * (kind === "star" ? 1.4 : scene.drawnReach(index) / scene.shown.size[index]!),
 				width: Math.max(measure(shown, "name"), ...lines.map(line => measure(line, "note"))) + 4, height: 17,
 				below: lines.length * 14, together: hidden.length > 0 && (kind === "star" || index === this.selected), nameWidth: measure(shown, "name") + 4,
 				weight: (kind === "star" ? 200 : moon ? 0 : 100) + Math.min(90, pixels[index]!) + (index === this.hovered ? 500 : 0), always: index === this.selected,

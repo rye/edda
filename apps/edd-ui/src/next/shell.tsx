@@ -71,6 +71,9 @@ function Dashboard() {
 /** Also for a page whose script isn't there, because the server was updated or can't be reached. The router has then reloaded once already. */
 const Broken = () => <p role="alert">This page couldn't be shown. <button type="button" onClick={() => window.location.reload()}>Reload the page</button></p>;
 
+/** Shows when a page's script takes a moment. */
+const Loading = () => <p role="status">Loading…</p>;
+
 export function dashboardRouter(history?: RouterHistory) {
 	const root = createRootRoute({ component: Dashboard });
 	const moved = (path: string, to: string) => createRoute({
@@ -93,6 +96,10 @@ export function dashboardRouter(history?: RouterHistory) {
 		// Going back returns to the same place in a list. A given history is not the browser's, and has no window that scrolls.
 		scrollRestoration: !history,
 		defaultErrorComponent: Broken,
+		defaultPendingComponent: Loading,
+		defaultPendingMs: 300,
+		// Only gets the script of the page that a link leads to. No route has a loader, so this asks for no data.
+		defaultPreload: "intent",
 		routeTree: root.addChildren([
 			commander, explorer, search, system, station, backend, account, pair, enroll, confirm,
 			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${firstSection}`),

@@ -15,6 +15,7 @@ import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, minDistance, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
+import { usePageLocation } from "./page-location";
 import { runSearch } from "./search-api";
 import { spectrum, starClasses, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
@@ -26,7 +27,7 @@ import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
-import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
+import { drawOverlay, landmarks, pickMark, pressReach, scaleBar, type Mark } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
 import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
@@ -40,7 +41,7 @@ import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
-import { MapTouch } from "./explorer/touch";
+import { MapTouch, tapSlack } from "./explorer/touch";
 import { keyZoom } from "./orrery/settings";
 import { useOrrery, type Change } from "./orrery/use-orrery";
 import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
@@ -52,6 +53,8 @@ export const fallbackViewport: Viewport = { width: 960, height: 640 };
 export const galaxyRoot = { x0: -45_000, z0: -20_000, edgeLy: 90_000 };
 const maxPixelRatio = 2;
 const urlThrottleMs = 250;
+/** Two presses within this time belong together. */
+const doublePressMs = 400;
 const clickRadius = 4;
 const orbitApproachMs = 1200;
 const orbitDegreesPerSecond = 3;
@@ -150,7 +153,12 @@ function Explorer({ coverage, explorer, credentials }: {
 	credentials: Credentials;
 }) {
 	const router = useRouter();
-	const location = useRouterState({ select: state => state.location });
+	const location = usePageLocation();
+	const path = useRouterState({ select: state => state.location.pathname });
+	/** The map may still write its view when somebody has opened another page, which it must not call off. */
+	const setSearch = useCallback((search: Record<string, unknown>, replace: boolean) => {
+		if (router.latestLocation.pathname.startsWith("/explorer")) void router.navigate({ to: "/explorer", search, replace });
+	}, [router]);
 	const { available: directory, address, invalid, summary, select } = useSystemSelection();
 	const record = useSystemRecord(directory ? address : undefined);
 	const commander = useCommanderLocation(credentials);
@@ -211,7 +219,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
-	const gliding = useRef(false);
+	/** How many CSS pixels the glide after a flick still has to go. */
+	const gliding = useRef(0);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
 	const buttonsKey = "eddington.explorer.mapButtons";
 	const [mapButtons, setMapButtons] = useState(() => {
@@ -256,7 +265,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		cues.current?.cancel();
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
-		gliding.current = false;
+		gliding.current = 0;
 		if (orbitAddress.current) {
 			orbitAddress.current = undefined;
 			setOrbitAnchor(undefined);
@@ -358,13 +367,13 @@ function Explorer({ coverage, explorer, credentials }: {
 			state.written = search;
 			const others = Object.fromEntries(Object.entries(locationRef.current.search as Record<string, unknown>)
 				.filter(([key]) => !(viewKeys as readonly string[]).includes(key)));
-			void router.navigate({ to: "/explorer", search: { ...others, ...search }, replace });
+			setSearch({ ...others, ...search }, replace);
 		};
 		window.clearTimeout(state.settle);
 		state.settle = window.setTimeout(() => { state.open = false; }, 600);
 		window.clearTimeout(state.timer);
 		state.timer = window.setTimeout(write, urlThrottleMs);
-	}, [encoded, router, profile.playing, entering]);
+	}, [encoded, setSearch, profile.playing, entering]);
 	useEffect(() => () => {
 		window.clearTimeout(sync.current.timer);
 		window.clearTimeout(sync.current.settle);
@@ -487,9 +496,9 @@ function Explorer({ coverage, explorer, credentials }: {
 		setPicked({ address: next, position });
 		flown.current = next;
 		const search = locationRef.current.search as Record<string, unknown>;
-		void router.navigate({ to: "/explorer", search: { ...search, system: next }, replace });
+		setSearch({ ...search, system: next }, replace);
 		focusSelection(next, position, travel);
-	}, [focusSelection, router]);
+	}, [focusSelection, setSearch]);
 	const openCell = useCallback((layerOf: CellLayer, index: number, cellSource: string, observed?: string) => {
 		const minX = layerOf.originX + layerOf.cellX[index] * layerOf.cellLy;
 		const minZ = layerOf.originZ + layerOf.cellZ[index] * layerOf.cellLy;
@@ -505,18 +514,24 @@ function Explorer({ coverage, explorer, credentials }: {
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
 		if (found?.kind === "cells") openCell(found.layer, hit.index, cellSource, observedAt);
 	}, [frame, openCell, cellSource, observedAt]);
-	const activate = useCallback((pixel: ScreenPoint) => {
-		const current = cameraRef.current;
-		if (source.kind === "tiles") {
-			const hit = pickSystem(frame, current, viewport, pixel, 10);
-			if (hit) {
-				selectAddress(hit.address, hit.position, false);
-				return;
-			}
+	/** Where the overlay last drew its marks. */
+	const spots = useRef<Mark[]>([]);
+	const pickedAt = useRef(-Infinity);
+	const systemAt = useCallback((pixel: ScreenPoint, reach: number, names = true) => {
+		const star = source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, reach) : undefined;
+		const marks = names ? spots.current : spots.current.map(({ name: _, ...mark }) => mark);
+		return pickMark(marks, pixel, reach, star?.distancePx, performance.now() - pickedAt.current < doublePressMs) ?? star;
+	}, [source, frame, viewport]);
+	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse, names = true) => {
+		const system = systemAt(pixel, reach, names);
+		if (system) {
+			selectAddress(system.address, system.position, false);
+			pickedAt.current = performance.now();
+			return system;
 		}
-		const hit = pickCell(frame, current, viewport, pixel);
+		const hit = pickCell(frame, cameraRef.current, viewport, pixel);
 		if (hit) openPickedCell(hit);
-	}, [source, frame, viewport, selectAddress, openPickedCell]);
+	}, [systemAt, frame, viewport, selectAddress, openPickedCell]);
 
 	// Closer than the map can come: into the system itself.
 	const commitOrrery = useCallback((change: Change, { camera, replace = false }: { camera?: Camera; replace?: boolean }) => {
@@ -528,8 +543,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		// A write that is already on its way belongs to the same entry.
 		Object.assign(state, { written: view, first: false, open: true, settle: window.setTimeout(() => { state.open = false; }, 600) });
 		const { view: _, body: __, ...search } = locationRef.current.search as Record<string, unknown>;
-		void router.navigate({ to: "/explorer", search: { ...search, ...view, ...change }, replace });
-	}, [router, moveCamera]);
+		setSearch({ ...search, ...view, ...change }, replace);
+	}, [setSearch, moveCamera]);
 	const setOrreryCamera = useCallback((next: Camera) => {
 		cancelReplay();
 		cancelFlight();
@@ -571,14 +586,14 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Keep the CPU pyramid and GPU buffers across camera moves.
 	const [splat] = useState(createSplatState);
 	const marker = address && selectedPosition
-		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
+		? { position: selectedPosition, address, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
 	// Nearest targets: the panel owns the search; the map marks what it found.
 	const [targetsOpen, setTargetsOpen] = useState(false);
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
-	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, label: String(index + 1) })), [targets]);
+	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), [targets]);
 	const commanderAt = commander.location?.position;
-	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt }] : landmarks,
-		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
+	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : landmarks,
+		[commanderAt?.x, commanderAt?.y, commanderAt?.z, commander.location?.address]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
 	const [landing] = useState(() => new LandingTimer());
 	const [tileFade] = useState(() => new TileFade());
@@ -652,8 +667,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			}
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
-			drawOverlay(context, {
-				camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+			spots.current = drawOverlay(context, {
+				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
 				colors: {
 					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
@@ -684,7 +699,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (!point) return undefined;
 		const where = `X ${number(Math.round(point.x))} · Z ${number(Math.round(point.z))} ly`;
 		if (source.kind === "tiles") {
-			const hit = pickSystem(frame, current, viewport, pixel, 10);
+			const hit = pickSystem(frame, current, viewport, pixel, pressReach.mouse);
+			const mark = pickMark(spots.current, pixel, pressReach.mouse, hit?.distancePx);
+			if (mark && mark.address !== hit?.address) {
+				const { x, y, z } = mark.position;
+				return `System ${mark.address} · X ${number(x)} Y ${number(y)} Z ${number(z)}`;
+			}
 			if (hit) {
 				const found = frame.sources.find(candidate => candidate.key === hit.key);
 				const day = found?.kind === "points" ? found.tile.seenDays[hit.index] : undefined;
@@ -735,7 +755,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			window.removeEventListener("pagehide", clearInput);
 			clearInput();
 		};
-	}, [location.pathname, clearInput]);
+	}, [path, clearInput]);
 	useLayoutEffect(() => {
 		// Keep the orrery in control until the pinch finishes crossing, so it
 		// can reverse. The flat map can unmount before then and must hand off early.
@@ -782,7 +802,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (event.button !== 0 && event.button !== 2) return;
 		if (drawing && pointers.current.size) return;
-		const select = event.button === 0 && !gliding.current;
+		// A touch that stops a glide does not select, unless the map had all but stopped.
+		const select = event.button === 0 && gliding.current < tapSlack;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
 		cancelReplay();
@@ -835,18 +856,26 @@ function Explorer({ coverage, explorer, credentials }: {
 			return;
 		}
 	};
+	/** The last tap that selected, in case a second one follows it. */
+	const lastTap = useRef<{ address: string; position: Vec3; time: number; x: number; y: number }>(undefined);
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (touch.has(event.pointerId)) {
 			flushTouch();
 			const { tap, coast } = touch.end(event.pointerId, touchPixel(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
-			if (tap) activate(tap);
+			if (tap) {
+				canvasRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+				const system = activate(tap, pressReach.finger);
+				const again = system && lastTap.current?.address === system.address && event.timeStamp - lastTap.current.time < doublePressMs;
+				lastTap.current = system && !again ? { address: system.address, position: system.position, time: event.timeStamp, x: event.clientX, y: event.clientY } : undefined;
+				if (again && directory) openOrrery("orrery", system.position);
+			}
 			if (coast && !orrery.moving) {
-				gliding.current = true;
+				gliding.current = Infinity;
 				const from = cameraRef.current;
 				const tick = (now: number) => {
 					const step = coast(from, viewport, now);
 					moveCamera(step.camera, true);
-					gliding.current = !step.done;
+					gliding.current = step.done ? 0 : step.left;
 					if (!step.done) flight.current = window.requestAnimationFrame(tick);
 				};
 				flight.current = window.requestAnimationFrame(tick);
@@ -887,6 +916,14 @@ function Explorer({ coverage, explorer, credentials }: {
 		canvas.addEventListener("wheel", wheel, { passive: false });
 		return () => canvas.removeEventListener("wheel", wheel);
 	}, [viewport, moveCamera, zoomInto]);
+	useEffect(() => {
+		// A tap opens a panel, perhaps under the finger. Without this, the browser
+		// then clicks whatever is there, such as a link in that panel.
+		const canvas = canvasRef.current!;
+		const touchEnd = (event: TouchEvent) => { if (event.cancelable) event.preventDefault(); };
+		canvas.addEventListener("touchend", touchEnd, { passive: false });
+		return () => canvas.removeEventListener("touchend", touchEnd);
+	}, []);
 
 	// Full screen, with the filled viewport as the fallback.
 	const [fullscreen, setFullscreen] = useState<"none" | "native" | "filled">("none");
@@ -970,7 +1007,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
 		if (event.key === "?") return handled(), setHelpOpen(open => !open);
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
-		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
+		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 }, pressReach.mouse, false);
 		if (event.key === "o" || event.key === "O") return handled(), openOrrery();
 		if (!projectionGoal.current && ("+=".includes(event.key) && zoomInto(keyZoom) || "-−_".includes(event.key) && zoomInto(-keyZoom))) return handled();
 		const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, event.key, home);
@@ -1007,6 +1044,16 @@ function Explorer({ coverage, explorer, credentials }: {
 			const contact = returning.current.get(event.pointerId);
 			if (contact) Object.assign(contact, { clientX: event.clientX, clientY: event.clientY });
 		}}
+		onClickCapture={event => {
+			// On a phone, the panel that a tap opened is where the second tap lands.
+			const tap = lastTap.current;
+			if (!tap || event.timeStamp - tap.time > doublePressMs || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 2 * pressReach.finger
+				|| !(event.target as Element).closest(".explorer-panels")) return;
+			lastTap.current = undefined;
+			event.preventDefault();
+			event.stopPropagation();
+			if (directory) openOrrery("orrery", tap.position);
+		}}
 		onPointerUpCapture={event => returning.current.delete(event.pointerId)}
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}
 		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
@@ -1030,7 +1077,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				}}
 				onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown}
 				onDoubleClick={event => {
-					const hit = !drawing && source.kind === "tiles" && pickSystem(frame, cameraRef.current, viewport, pixelOf(event), 10);
+					const hit = !drawing && systemAt(pixelOf(event), pressReach.mouse);
 					if (hit && directory) openOrrery("orrery", hit.position);
 				}} />
 			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />

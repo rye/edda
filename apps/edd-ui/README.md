@@ -177,8 +177,11 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   of the orrery along it. Both use one real distance, so the bar with the scale is right from light-years to light-seconds.
 - The bodies are asked for as soon as a system is selected, before the map moves, and never while somebody pans, hovers or
   zooms past. Until they are there, the way goes on with the star alone, or waits while the drawing code loads.
-- `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
-  scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
+- `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. "To scale" draws
+  every orbit, body and ring at its real size. A body that is smaller than a few pixels is a point of a fixed size until its
+  real disc is larger. "Larger bodies" keeps the distances and draws bodies larger as long as there is room, until their real
+  size takes over close up. On the way in they start as points and grow until the whole system is in view. "Compressed"
+  (`layout.ts`) moves everything closer together. The browser remembers the choice.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
@@ -792,13 +795,13 @@ gzip copy of each file that the server chooses from by `Accept-Encoding`.
 The first load has React, the shell and the galaxy map. Everything behind an `import()` is a part that loads when somebody
 needs it: Search, Commander, Maintenance with its charts, the pages of systems and stations, and the orrery. Give a new page
 in `shell.tsx` a `lazyRouteComponent`. `test/parts.ts` loads all parts before the tests. `page.html` names every
-script that the first load needs, so that the browser asks for them all at once, and shows the header until they are there.
+script that the first load needs, so that the browser asks for them all at once, and shows the header until they are there. After 15 seconds it also shows a link that reloads it.
 
 | Path | Kept by the browser |
 | --- | --- |
 | `/next/<hash>/…` | For a year. The hash covers all files of the build, so each build has paths of its own. |
-| Pages, such as `/explorer` | Checked each time with an `ETag`, so an update shows at once |
 | Icons, map sounds, web manifest | For a day |
+| Pages, such as `/explorer` | Never. Browsers show a kept page without asking when somebody goes back or a tab is restored, and it would name the scripts of an earlier build. |
 | `/sw.js`, `/dashboard/session` and API answers | Never. Tiles of the map are the exception, because they don't change within a generation. |
 
 The service worker (`sw.js`) keeps the files of its build for offline use, and answers from there first. It takes what the page

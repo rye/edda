@@ -206,7 +206,7 @@ export const pages: Page[] = [
 	{ name: "orrery", path: inside(wide.address, "orrery") },
 	{ name: "orrery-body", path: inside(showcase.address, "orrery&body=5"), low: true },
 	{ name: "orrery-none", path: inside(unseen.address, "orrery") },
-	{ name: "orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1100 },
+	{ name: "orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1240 },
 	{ name: "orrery-stars", path: inside(binary.address, "orrery") },
 	{ name: "orrery-large", path: inside(largeSystem.address, "orrery") },
 	{ name: "orrery-map", path: inside(showcase.address, "map") },

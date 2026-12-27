@@ -1001,6 +1001,35 @@ test("a pen flick glides until a touch interrupts it", async () => {
 		});
 });
 
+test("a tap selects again once the glide has all but stopped", async () => {
+	for (const [at, selects] of [[200, false], [900, true]] as const) await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, waitFor, window }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get(".explorer-map")!;
+			const frames = new Map<number, FrameRequestCallback>();
+			let id = 0;
+			Object.defineProperty(window, "requestAnimationFrame", { value: (callback: FrameRequestCallback) => (frames.set(++id, callback), id), configurable: true });
+			Object.defineProperty(window, "cancelAnimationFrame", { value: (n: number) => frames.delete(n), configurable: true });
+			const send = (type: string, x: number, time: number) => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: 320, button: 0 });
+				Object.defineProperty(event, "timeStamp", { value: time });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			await send("pointerdown", 466, 1);
+			await send("pointermove", 473, 20);
+			await send("pointermove", 480, 40);
+			await send("pointerup", 480, 42);
+			for (let time = 60; time < at; time += 16) await act(async () => {
+				const pending = [...frames.values()];
+				frames.clear();
+				for (const frame of pending) frame(time);
+			});
+			await send("pointerdown", 480, at);
+			await send("pointerup", 480, at + 40);
+			expect(!!get('[aria-label="Systems in cell"]')).toBe(selects);
+		});
+});
+
 for (const stop of [true, false]) test(stop ? "a tap to stop a glide does not select" : "a pen side button does not select", async () => {
 	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
 		async ({ get, waitFor, window }) => {
@@ -1023,6 +1052,69 @@ for (const stop of [true, false]) test(stop ? "a tap to stop a glide does not se
 			await send("pointerdown", 480, 200);
 			await send("pointerup", 480, 235);
 			expect(get('[aria-label="Systems in cell"]')).not.toBeNull();
+		});
+});
+
+test("a finger beside a landmark or on its name selects it, a second tap goes in, and the browser gets no click", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, all, waitFor, window, search, key }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get(".explorer-map")!, overlay = all(".explorer-overlay").at(-1)!;
+			const context = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+				get: (target, name: string) => target[name] ?? (() => {}), set: () => true,
+			});
+			Object.defineProperty(overlay, "getContext", { value: () => context });
+			// Draw again, now with a context.
+			await key("e");
+			const tap = (x: number, y: number, time: number) => act(async () => {
+				for (const type of ["pointerdown", "pointerup"]) {
+					const event = new window.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: y, button: 0 });
+					Object.defineProperty(event, "timeStamp", { value: type === "pointerup" ? time + 40 : time });
+					canvas.dispatchEvent(event as unknown as Event);
+				}
+			});
+			await tap(464, 330, 100);
+			await waitFor(() => search().system === "10477373803");
+			await key("Escape");
+			await waitFor(() => search().system === undefined);
+			await tap(498, 310, 1000);
+			await waitFor(() => search().system === "10477373803");
+			const end = new window.Event("touchend", { bubbles: true, cancelable: true });
+			canvas.dispatchEvent(end as unknown as Event);
+			expect(end.defaultPrevented).toBe(true);
+			expect(search().view).toBeUndefined();
+			await tap(500, 308, 1200);
+			await waitFor(() => search().view === "orrery");
+		});
+});
+
+test("on a phone, a second tap goes in although the panel is there by then, and a later one presses the panel", async () => {
+	for (const late of [false, true]) await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, all, waitFor, window, search, key }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get(".explorer-map")!;
+			const context = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+				get: (target, name: string) => target[name] ?? (() => {}), set: () => true,
+			});
+			Object.defineProperty(all(".explorer-overlay").at(-1)!, "getContext", { value: () => context });
+			await key("e");
+			const send = (target: Element, type: string, time: number) => act(async () => {
+				const Kind = type === "click" ? window.MouseEvent : window.PointerEvent;
+				const init = { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", clientX: 480, clientY: 320, button: 0 };
+				const event = new Kind(type, init);
+				Object.defineProperty(event, "timeStamp", { value: time });
+				target.dispatchEvent(event as unknown as Event);
+				return event;
+			});
+			await send(canvas, "pointerdown", 100);
+			await send(canvas, "pointerup", 140);
+			await waitFor(() => search().system === "10477373803" && get(".explorer-panels button"));
+			let pressed = 0;
+			get(".explorer-panels button")!.addEventListener("click", event => { pressed++; event.stopPropagation(); });
+			await send(get(".explorer-panels button")!, "click", late ? 900 : 300);
+			expect(pressed).toBe(late ? 1 : 0);
+			if (!late) await waitFor(() => search().view === "orrery");
+			else expect(search().view).toBeUndefined();
 		});
 });
 
@@ -1114,5 +1206,24 @@ for (const sign of [-1, 1]) test(`map buttons describe their destination and dis
 			left.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event);
 		});
 		await waitFor(() => search().yaw === 15);
+	});
+});
+
+test("the map doesn't call off another page whose script is still loading", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=400&pitch=40&yaw=30", { explorer: notBuilt }, async ({ all, waitFor, key, router }) => {
+		await waitFor(() => all(".explorer-notice").length);
+		const component = router.routesByPath["/search"].options.component as { preload?: () => Promise<void> };
+		const load = component.preload ?? (async () => {});
+		const held = Promise.withResolvers<void>();
+		component.preload = () => held.promise.then(load);
+		await key("e");
+		let arrived: Promise<void>;
+		await act(async () => { arrived = router.navigate({ to: "/search" }); });
+		// Longer than the map waits before it writes its view.
+		await act(async () => { await Bun.sleep(450); });
+		expect([router.latestLocation.pathname, router.latestLocation.search]).toEqual(["/search", {}]);
+		held.resolve();
+		await act(async () => { await arrived; });
+		await waitFor(() => all(".search-form").length);
 	});
 });

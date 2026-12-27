@@ -54,7 +54,7 @@ async fn serves_the_react_pages_and_their_assets() {
 	] {
 		let response = send(&app, "GET", path, &[]).await;
 		assert_eq!(response.status(), 200, "{path}");
-		assert_eq!(response.headers()["cache-control"], "no-cache");
+		assert_eq!(response.headers()["cache-control"], "no-store");
 		assert!(response.headers().contains_key("content-security-policy"));
 		assert!(text(response).await.contains("/app.js\"></script>"));
 	}
@@ -108,6 +108,7 @@ async fn scripts_and_styles_are_compressed_and_kept() {
 			("gzip, deflate, br, zstd", Some("br")),
 			("gzip", Some("gzip")),
 			("GZIP;q=0.5, br;q=0", Some("gzip")),
+			("br;Q=0, gzip; Q=0.8", Some("gzip")),
 			("*", Some("br")),
 			("br;q=0, *;q=0.1", Some("gzip")),
 			("identity", None),
@@ -152,22 +153,6 @@ async fn scripts_and_styles_are_compressed_and_kept() {
 			);
 			assert!(to_bytes(head.into_body(), 0).await.unwrap().is_empty());
 		}
-	}
-}
-
-#[tokio::test]
-async fn the_page_is_asked_for_each_time() {
-	let app = router(&[]);
-	let page = send(&app, "GET", "/explorer", &[]).await;
-	let tag = page.headers()["etag"].to_str().unwrap().to_owned();
-	let weak = format!("\"other\", W/{tag}");
-	for (known, status) in [(tag.as_str(), 304), (&weak, 304), ("\"other\"", 200)] {
-		let answer = send(&app, "GET", "/search", &[("if-none-match", known)]).await;
-		assert_eq!(answer.status(), status, "{known}");
-		assert_eq!(answer.headers()["etag"], tag.as_str());
-		assert_eq!(answer.headers()["cache-control"], "no-cache");
-		assert!(answer.headers().contains_key("content-security-policy"));
-		assert_eq!(text(answer).await.is_empty(), status == 304);
 	}
 }
 

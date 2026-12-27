@@ -1,5 +1,6 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { usePageLocation } from "../page-location";
 import styles from "./choices.module.css";
 
 type Value = string | number;
@@ -7,7 +8,7 @@ export interface Option<Id extends Value> { id: Id; label: string; /** How many 
 
 /** The chosen one, which the address holds under `name`. Without one, or with an unknown one, it is `initial`, or else the first. */
 export function useChoice<Id extends Value>(choices: readonly Option<Id>[], name: string, initial = choices[0].id): Id {
-	const chosen: unknown = useRouterState({ select: state => (state.location.search as Record<string, unknown>)[name] as Value | undefined });
+	const chosen: unknown = (usePageLocation().search as Record<string, unknown>)[name];
 	return choices.find(({ id }) => String(id) === String(chosen))?.id ?? initial;
 }
 

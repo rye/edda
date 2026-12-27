@@ -1040,3 +1040,46 @@ test("a chosen sort is still there after a result was opened", async () => {
 		expect(names(fixture)).toEqual(["Cheap Port", "Near Port"]);
 	});
 });
+
+test("the script of a page loads when somebody points at its link, and a slow one shows that it is loading", async () => {
+	await page("/search", () => new Response(null, { status: 404 }), async ({ router, all, get, waitFor, click, calls }) => {
+		const component = router.routesByPath["/commander"].options.component as { preload?: () => Promise<void> };
+		const load = component.preload!;
+		let asked = 0;
+		const held = Promise.withResolvers<void>();
+		component.preload = () => { asked++; return held.promise.then(load); };
+		const link = all("nav a").find(({ textContent }) => textContent === "Commander")!;
+		const before = calls.length;
+		await act(async () => { link.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })); });
+		await waitFor(() => asked === 1);
+		expect(calls).toHaveLength(before);
+		expect(all(".search-form")).toHaveLength(1);
+
+		await click("nav a", "Commander");
+		expect(all("main > [role=status]")).toHaveLength(0);
+		await waitFor(() => get("main > [role=status]").textContent === "Loading…");
+		held.resolve();
+		await waitFor(() => all("main h1, main h2").length && !all("main > [role=status]").length);
+		expect(router.state.location.pathname).toBe("/commander");
+	});
+});
+
+test("a page keeps its own address until the script of the next one is there", async () => {
+	await page("/search?mode=systems", () => new Response(null, { status: 404 }), async ({ router, get, all, waitFor, calls }) => {
+		const component = router.routesByPath["/system/$address"].options.component as { preload?: () => Promise<void> };
+		const load = component.preload ?? (async () => {});
+		const held = Promise.withResolvers<void>();
+		component.preload = () => held.promise.then(load);
+		const mode = get(".search-modes [aria-current=page]").textContent;
+		const before = calls.length;
+		expect(mode).not.toBe(all(".search-modes a")[0].textContent);
+		let arrived: Promise<void>;
+		await act(async () => { arrived = router.navigate({ to: "/system/$address", params: { address: "42" } }); });
+		expect(router.latestLocation.pathname).toBe("/system/42");
+		expect(get(".search-modes [aria-current=page]").textContent).toBe(mode);
+		expect(calls).toHaveLength(before);
+		held.resolve();
+		await act(async () => { await arrived; });
+		await waitFor(() => !all(".search-form").length);
+	});
+});

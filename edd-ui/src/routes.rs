@@ -219,8 +219,8 @@ async fn shell(
 			)
 		}
 		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" | "/account"
-		| "/enroll" | "/confirm" | "/pair" => assets::page(headers),
-		_ if is_section(path) || is_place(path) => assets::page(headers),
+		| "/enroll" | "/confirm" | "/pair" => assets::page(),
+		_ if is_section(path) || is_place(path) => assets::page(),
 		_ if path == "/dashboard" || path.starts_with("/dashboard/") => {
 			assets::legacy(app.dashboard_dir.as_deref(), path).await
 		}

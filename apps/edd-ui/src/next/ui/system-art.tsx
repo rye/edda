@@ -83,7 +83,7 @@ export function Planet({ kind, look, rings, radius, x = 0, y = 0, r, sun = 215 }
 			{fresh && (fresh.kind === "flow" || fresh.kind === "frost") && <path transform={`scale(${r})`} fill="none" stroke={`url(#${id}lines)`} strokeWidth={fresh.kind === "flow" ? .16 : .07} strokeLinecap="round" opacity={(.4 + .5 * fresh.much) * shown} d={veins[1]} />}
 			{fresh?.kind === "scars" && <path transform={`scale(${r})`} fill="none" stroke={`url(#${id}lines)`} strokeWidth=".035" opacity=".75" d={veins.join("")} />}
 			<circle r={r} fill={`url(#${id}night)`} />
-			{heat && <circle r={r} fill={css(lightOfHot(heat.color))} opacity={(heat.much ** .6 * .8 * Math.max(.5, shown)).toFixed(2)} />}
+			{heat && <circle r={r} fill={css(lightOfHot(heat.color))} opacity={(heat.much ** .6 * .8).toFixed(2)} />}
 			{fresh?.kind === "vents" && spots.map(([x, y, wide]) => <g key={x} transform={`translate(${x! * r} ${y! * r})`} opacity={shown}><circle r={wide! * r} fill="#1c1512" opacity=".8" /><circle r={wide! * r * .4} fill={css(lightOfHot(fresh.color))} /></g>)}
 			{fresh?.kind === "lava" && <g transform={`rotate(${Math.round(seed * 360)}) scale(${r})`} fill="none" stroke={`url(#${id}lines)`} strokeLinejoin="round" opacity={shown}>
 				{lavaField(fresh.much) < .5 ? <path d={fresh.much > .05 ? short.join("") : short[0]} strokeWidth={.05 + .15 * fresh.much} />

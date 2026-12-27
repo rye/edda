@@ -168,7 +168,9 @@ export function lookOf(body: SystemBody, address?: string): Look {
 /** The color of a body that is only a speck, which is bright enough to be found. */
 export function speckOf({ base, second, sky, fresh, heat }: Pick<Look, "base" | "second" | "sky" | "fresh" | "heat">): Color {
 	const cold = blend(base, second, 0.55), molten = fresh?.kind === "lava" ? blend(cold, color(0xff6a24), 0.3 * lavaField(fresh.much) + 0.3 * fresh.much) : cold;
-	const ground = heat ? blend(molten, heat.color.map(part => part ** 0.45) as unknown as Color, heat.much) : molten, mixed = (sky ? blend(ground, sky.haze, sky.cover) : ground).map(part => part * 1.15);
+	// Air hides the ground, but glows as much where it is hot.
+	const hidden = sky ? blend(molten, sky.haze, sky.cover) : molten;
+	const mixed = (heat ? blend(hidden, heat.color.map(part => part ** 0.45) as unknown as Color, heat.much) : hidden).map(part => part * 1.15);
 	const by = Math.max(1, 0.75 / Math.max(0.05, ...mixed));
 	return mixed.map(part => part * by) as unknown as Color;
 }

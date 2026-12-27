@@ -626,21 +626,38 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 			look();
 		});
-		/**
-		 * How many milliseconds the graphics card takes for the picture that it was just asked for. Undefined if nobody can say
-		 * because the page did something else in between, or nobody looks at it.
-		 */
-		const timed = () => new Promise<number | undefined>(resolve => {
-			const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), started = performance.now();
-			gl.flush();
-			let looked = started;
-			const look = () => {
-				const now = performance.now(), busy = now - looked > longestLook;
-				looked = now;
-				if (done && !busy && !document.hidden && !gl.isContextLost() && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) return void setTimeout(look, 2);
-				resolve(done && !busy && !document.hidden && !gl.isContextLost() ? now - started : undefined);
+		const asked: { done: WebGLSync | null; at: number; tell: (ms?: number) => void }[] = [];
+		let looked = 0, finished = 0;
+		const look = () => {
+			const now = performance.now();
+			if (now - looked > longestLook || document.hidden || gl.isContextLost()) {
+				for (const { done, tell } of asked.splice(0)) {
+					gl.deleteSync(done);
+					tell();
+				}
+				return;
+			}
+			const there = asked.findIndex(({ done }) => !done || gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED), ready = asked.splice(0, there < 0 ? asked.length : there);
+			ready.forEach(({ done, at, tell }, index) => {
+				// It was ready at some time between the two looks.
+				const end = looked + (now - looked) * (index + 1) / (ready.length + 1);
 				gl.deleteSync(done);
-			};
+				tell(end - Math.max(at, finished));
+				finished = end;
+			});
+			looked = now;
+			if (asked.length) setTimeout(look, 2);
+		};
+		/**
+		 * How many milliseconds the graphics card works on the picture that it was just asked for, without those before that it
+		 * still had to draw. Undefined if nobody can say because the page did something else in between, or nobody looks at it.
+		 */
+		const timed = () => new Promise<number | undefined>(tell => {
+			const at = performance.now();
+			asked.push({ done: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), at, tell });
+			gl.flush();
+			if (asked.length > 1) return;
+			looked = at;
 			setTimeout(look, 2);
 		});
 		return { draw, compiled, finish, timed, dispose };

@@ -68,6 +68,8 @@ const arriveMs = 1_300;
 const idleMs = 400;
 /** Without a change for so long, nothing moves any more. The next picture of something that moves may take longer. */
 const stillMs = 300, lateMs = 1_500;
+/** From so many pictures it knows how often the screen shows one. */
+const screenPictures = 6;
 const reportMs = 200;
 const labelFade = 4;
 /** As long as the system grows, only this many of the largest have names. */
@@ -165,7 +167,8 @@ export class Engine {
 	private readonly sharpness = new Sharpness();
 	/** All that moves the picture, when that last changed, and whether it did so more than once in a row. */
 	private motion = { pose: [] as readonly number[], at: -Infinity, goes: false };
-	private timing = false;
+	/** Whether it knows how often the screen shows a picture since something last moved. */
+	private watched = false;
 	private started = false;
 	private reported = 0;
 	private labels: Label[] = [];
@@ -260,6 +263,7 @@ export class Engine {
 	setSystem(model: SystemModel, known = true, more = false) {
 		if (known && this.known && this.scene?.model.address === model.address) return this.renew(model);
 		this.known = known;
+		this.sharpness.startOver();
 		const before = more && this.approach.share > 0 && this.view ? this.scene : undefined;
 		this.scene = new Scene(model);
 		const { main } = model;
@@ -864,13 +868,17 @@ export class Engine {
 			this.reported = now;
 			this.events.report(this.reportOf(scene, camera, view));
 		}
-		if (goes) this.time(renderer, sharp, elapsed);
-		// In full again as soon as it rests.
-		if (sharp < 1) this.timer = window.setTimeout(() => this.draw(), stillMs);
+		if (goes) {
+			void renderer.timed().then(ms => { if (ms !== undefined) this.sharpness.note(ms, elapsed, sharp); });
+			// In full again as soon as it rests.
+			this.timer = window.setTimeout(() => this.draw(), stillMs);
+			this.watched = false;
+		}
 		// On the way, every step of it draws.
 		if (share > 0 && share < 1) return;
+		if (!moving && !goes && !this.watched) this.watch();
 		if (moving) this.draw();
-		else if (sharp === 1 && clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
+		else if (!goes && clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
 	}
 
 	/** Whether the picture has been changing for more than a moment. */
@@ -881,17 +889,19 @@ export class Engine {
 		return goes;
 	}
 
-	/**
-	 * Pictures also come late if somebody drags slowly, or if the device saves power. The graphics card also takes long if it
-	 * works on several at once. It only has too much to do if both are so.
-	 */
-	private time(renderer: Renderer, sharp: number, elapsed: number) {
-		if (this.timing) return;
-		this.timing = true;
-		void renderer.timed().then(ms => {
-			this.timing = false;
-			if (ms !== undefined) this.sharpness.note(Math.min(ms, elapsed), sharp);
-		});
+	/** Finds out how often the screen shows a new picture, as long as nothing is drawn. It can change, for example to save power. */
+	private watch() {
+		const { last: drawn } = this;
+		let before = 0, shortest = Infinity, left = screenPictures;
+		const look = (now: number) => {
+			if (this.disposed || this.last !== drawn) return;
+			if (before) shortest = Math.min(shortest, now - before);
+			before = now;
+			if (left--) return void window.requestAnimationFrame(look);
+			this.watched = true;
+			this.sharpness.screen(shortest);
+		};
+		window.requestAnimationFrame(look);
 	}
 
 	private reportOf(scene: Scene, { focus, distance, pitch }: OrreryCamera, view: Lens): Report {

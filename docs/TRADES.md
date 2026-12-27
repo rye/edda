@@ -102,6 +102,8 @@ agree. An empty hold leaves nothing unknown.
 reason. Unknown amounts are `null`, never zero. A total of `trades` is `null` when a
 part of it is unknown, and when the range has no trade but one can be missing.
 `known_profit` is the part of the profit that is known.
+When `trades.may_be_outdated` is true, report any totals as partial and include
+`reasons`. Missing sales could raise or lower profit.
 
 ## Request and response
 

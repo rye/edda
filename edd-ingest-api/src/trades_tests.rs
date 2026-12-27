@@ -246,6 +246,8 @@ async fn missing_records_mark_the_answer_until_something_settles_it_and_replay_a
 	ingest(&app, [line(4, buy("tea", 1, 9))]);
 	let (_, torn) = read(&live, "").await;
 	assert_eq!(torn["trades"]["sales"]["profit"], 400);
+	assert_eq!(torn["trades"]["may_be_outdated"], true);
+	assert_eq!(torn["trades"]["sales"]["known_profit"], 400);
 	assert_eq!(torn["trades"]["reasons"], json!(["unreadable_line"]));
 	assert_eq!(torn["cargo"]["cost"], Value::Null);
 	assert_eq!(torn["cargo"]["known_cost"], 9);

@@ -52,7 +52,7 @@ pub(crate) fn view(data: &Trades, query: &Query, position: Position) -> Option<V
 			"trades": LIMITS.trades,
 			"cargo_rows": LIMITS.cargo,
 		},
-		"caveat": "The profit of a sale is its credits minus units times AvgPricePaid, which the game states. Where that is 0 (without_price_paid), all of the sale counts as profit, whatever the goods took to get. The cost of the cargo aboard is rebuilt from purchases and is null when cargo came aboard without a price or something may have been missed. null is unknown, not zero. Fuel, repairs, limpets, fines and carrier running costs are not counted.",
+		"caveat": "When trades.may_be_outdated is true, totals cover only captured trades. Missing sales could raise or lower profit. A sale earns the credits received minus units times AvgPricePaid. Where that is 0 (without_price_paid), all of the sale counts as profit, whatever the goods took to get. The cost of the cargo aboard is rebuilt from purchases and is null when cargo came aboard without a price or something may have been missed. null is unknown, not zero. Fuel, repairs, limpets, fines and carrier running costs are not counted.",
 	}))
 }
 

@@ -14,6 +14,11 @@ One sample per request to `/v1/galaxy/search/` for `systems`, `bodies`, `station
 request that searches again around each result, as `hotspots` with `sell_radius_ly`
 does, is still one sample. `searches` says how many searches it ran.
 
+Each request that [continues a partial search](GALAXY-SEARCH.md#continue-a-partial-search)
+is a sample too, with the kind and the shape of the first request. So a search that needs
+three requests counts as two partial answers and a complete one. If the data have changed,
+the request counts as `refused`. A token that doesn't work is not counted.
+
 Not counted: reads of one system or station, market history, `terms`, the directory,
 batches, and the searches that construction plans run. Requests that fail
 authentication are not counted either.

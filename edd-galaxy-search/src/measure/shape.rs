@@ -103,7 +103,7 @@ fn add_filters(filters: &mut BTreeSet<&'static str>, filter: &Value, default: &V
 }
 
 /// What a filter is about. A field that is missing here counts as `other`.
-fn category(field: &str) -> Option<&'static str> {
+pub(crate) fn category(field: &str) -> Option<&'static str> {
 	Some(match field {
 		// How the rows are ordered is told apart from what they must be like.
 		"order" | "farming_order" => return None,

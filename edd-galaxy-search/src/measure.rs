@@ -15,6 +15,7 @@ use std::{
 };
 
 mod shape;
+pub(crate) use shape::category;
 pub use shape::{KINDS, Shape, kind};
 
 tokio::task_local! {

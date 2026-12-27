@@ -743,6 +743,112 @@ test("a repeat keeps the coverage of the earlier results while it runs and when 
 	}
 });
 
+const going = ".search-continue";
+const token = "synthetic-continuation";
+/** An answer that can go on. */
+const partial = (radius: number, rows: object[], next = token) => ({ ...stopped(radius, rows), continuation: { token: next, expires_in_seconds: 600, requests_left: 14 } });
+const continuePath = "/v1/dashboard/search/galaxy/continue";
+const near = marketRow("Near", { id: "1", distance_ly: 5, sell_price: 100 });
+const far = marketRow("Far", { id: "2", distance_ly: 900, sell_price: 900 });
+const sale = "/search?commodity=Gold&side=sell&radius_ly=1000";
+
+test("a search goes on part by part and keeps what it found until the longer answer is there", async () => {
+	const waits: ((response: Response) => void)[] = [];
+	await page(sale, call => call.path === continuePath ? new Promise<Response>(done => { waits.push(done); }) : Response.json(partial(100, [near])), async fixture => {
+		const { all, calls, click, get, text, waitFor } = fixture;
+		await waitFor(() => all(going).length === 1);
+		expect(calls.map(({ path, query }) => [path, query.get("resumable")])).toEqual([[commodityPath, "true"]]);
+		// The button comes with the results and stays out of what is read out.
+		expect(names(fixture)).toEqual(["Near Port"]);
+		expect(all(`${status} button`)).toHaveLength(0);
+		await click("thead button", "Distance");
+		const button = get(`${going} button`);
+		button.focus();
+		await click(`${going} button`, "Continue searching");
+		expect(text(status)).toContain("Searching farther out than 100 ly…");
+		expect(text(status)).toContain("Searched only 100 of 1,000 ly.");
+		expect(names(fixture)).toEqual(["Near Port"]);
+		expect(text(going)).toBe("Stop");
+		await act(async () => waits[0](Response.json(partial(400, [near], "second"))));
+		await waitFor(() => text(status).startsWith("Searched only 400 of 1,000 ly."));
+		expect(document.activeElement).toBe(button);
+		await click(`${going} button`, "Continue searching");
+		await act(async () => waits[1](Response.json({ rows: [far, near], search_complete: true, searched_radius_ly: 1000, center_context: confirmed })));
+		await waitFor(() => text(status).startsWith("2 markets found. Highest price first."));
+		expect(calls.slice(1).map(({ path, body }) => [path, body])).toEqual([[continuePath, { token }], [continuePath, { token: "second" }]]);
+		expect(all(going)).toHaveLength(0);
+		expect(document.activeElement).toBe(get(".search-found"));
+		// The order that was chosen is still there.
+		expect(names(fixture)).toEqual(["Near Port", "Far Port"]);
+	});
+});
+
+test("two clicks send one request, and a stopped one leaves the results and can go on", async () => {
+	const signals: AbortSignal[] = [];
+	await page(sale, call => call.path === continuePath ? new Promise<Response>(() => {}) : Response.json(partial(100, [near])), async fixture => {
+		const { all, calls, click, get, submit, text, waitFor } = fixture;
+		const { fetch } = globalThis;
+		globalThis.fetch = ((target: string, init: RequestInit) => {
+			if (target.startsWith(continuePath)) signals.push(init.signal!);
+			return fetch(target, init);
+		}) as typeof globalThis.fetch;
+		await waitFor(() => all(going).length === 1);
+		await act(async () => { const button = get(`${going} button`); button.click(); button.click(); });
+		expect(signals).toHaveLength(1);
+		await waitFor(() => text(going) === "Stop");
+		await click(`${going} button`, "Stop");
+		expect(signals[0].aborted).toBe(true);
+		expect(text(status)).toContain("Stopped. The results within 100 ly are still here.");
+		expect(names(fixture)).toEqual(["Near Port"]);
+		await click(`${going} button`, "Continue searching");
+		expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+		// A new search calls it off.
+		await submit();
+		await waitFor(() => calls.length === 4 && text(going) === "Continue searching");
+		expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
+		expect(text(status)).not.toMatch(/farther out than|Stopped/);
+	});
+});
+
+test("a search that can't go on says why, keeps its results and offers what helps", async () => {
+	for (const [code, error, message, button] of [
+		[410, "search_continuation_gone", "This search can no longer go on. Too much time has passed", "Start this search again"],
+		[409, "search_continuation_stale", "The galaxy data has changed.", "Start this search again"],
+		[409, "search_continuation_other_commander", "This search belongs to another commander.", "Start this search again"],
+		[409, "search_continuation_work_limit", "This search has had all the time it may take.", "Start this search again"],
+		[409, "search_continuation_running", "This search is still running.", "Continue searching"],
+		[429, "read_busy", "Search is busy.", "Continue searching"],
+		[503, "galaxy_query_timeout", "The search timed out.", "Continue searching"],
+	] as const) {
+		await page(sale, call => call.path === continuePath ? Response.json({ error }, { status: code }) : Response.json(partial(100, [near])), async fixture => {
+			const { all, calls, click, text, waitFor } = fixture;
+			await waitFor(() => all(going).length === 1);
+			await click(`${going} button`);
+			await waitFor(() => text(status).includes(message));
+			expect(text(status)).toContain("The results within 100 ly are still here.");
+			expect(names(fixture)).toEqual(["Near Port"]);
+			expect(text(going)).toBe(button);
+			await click(`${going} button`);
+			await waitFor(() => calls.length === 3);
+			expect(calls[2].path).toBe(button === "Continue searching" ? continuePath : commodityPath);
+		});
+	}
+	for (const [unavailable, reason] of [["relative_time", "depends on the time of the search"], ["data_changed", "New galaxy data came in"], ["later_reason", "can't go on from here. To cover"]]) {
+		await page(sale, () => Response.json({ ...stopped(100, [near]), continuation: { unavailable } }), async ({ all, text, waitFor }) => {
+			await waitFor(() => all(recovery).length === 2);
+			expect(text(recovery)).toContain(reason);
+			expect(all(going)).toHaveLength(0);
+		});
+	}
+	// Nothing was covered, or the server does not know of any of this.
+	for (const answer of [{ ...stopped(0), continuation: { unavailable: "no_progress" } }, stopped(100, [near])]) {
+		await page(sale, () => Response.json(answer), async ({ all, waitFor }) => {
+			await waitFor(() => all(recovery).length === 1);
+			expect(all(going)).toHaveLength(0);
+		});
+	}
+});
+
 test("a failed repeat of a search without coverage offers one way to try again", async () => {
 	let fail = false;
 	await page("/search?commodity=Gold", () => fail ? new Response(null, { status: 502 }) : Response.json(stopped(0)), async ({ all, click, text, waitFor }) => {

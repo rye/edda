@@ -15,7 +15,8 @@ export interface SearchRequest {
 	body?: Readonly<Record<string, unknown>>;
 }
 
-export type FailureReason = "invalid" | "unauthorized" | "refused" | "center" | "busy" | "timeout" | "unprepared" | "missing" | "unavailable";
+export type FailureReason = "invalid" | "unauthorized" | "refused" | "center" | "busy" | "timeout" | "unprepared" | "missing" | "unavailable" |
+	"gone" | "running" | "commander" | "stale" | "spent";
 
 export class SearchFailure extends Error {
 	/** `detail` is the API's own words about what is wrong with the request. */
@@ -35,13 +36,28 @@ export const failures: Record<FailureReason, { title: string; next: string; retr
 	unprepared: { title: "The galaxy is not ready yet.", next: "Its data is still being set up. Try again later.", retry: true },
 	missing: { title: "This search is not available yet.", next: "The server needs an update first." },
 	unavailable: { title: "Search is unavailable.", next: "The server did not answer. Try again in a minute.", retry: true },
+	// Only for a search that goes on from an earlier part.
+	gone: { title: "This search can no longer go on.", next: "Too much time has passed, or it went on somewhere else. Start it again." },
+	running: { title: "This search is still running.", next: "Try again in a few seconds.", retry: true },
+	commander: { title: "This search belongs to another commander.", next: "Switch back to go on, or start it again." },
+	stale: { title: "The galaxy data has changed.", next: "The parts of this search would no longer fit together. Start it again." },
+	spent: { title: "This search has had all the time it may take.", next: "Try a smaller radius or stricter limits." },
 };
 
 /** Identities exceed 2^53, so they stay decimal strings even when sent as numbers. */
 const identities = new Set(["address", "system_address", "market_id"]);
 
+const continuationFailures: Readonly<Record<string, FailureReason>> = {
+	search_continuation_gone: "gone",
+	search_continuation_running: "running",
+	search_continuation_other_commander: "commander",
+	search_continuation_stale: "stale",
+	search_continuation_work_limit: "spent",
+};
+
 export function failureReason(status: number, code?: unknown): FailureReason {
 	const name = typeof code === "string" ? code : "";
+	if (Object.hasOwn(continuationFailures, name)) return continuationFailures[name];
 	if (status === 400 || status === 413) return "invalid";
 	if (status === 401) return "unauthorized";
 	if (status === 403) return "refused";

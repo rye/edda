@@ -7,7 +7,7 @@ use crate::{
 };
 use axum::{
 	Router,
-	body::{Body, Bytes},
+	body::Body,
 	http::{Request, header},
 };
 use edd_galaxy_model::spansh;

@@ -14,10 +14,12 @@ use axum::{
 	http::StatusCode,
 	routing::{get, post},
 };
+use edd_galaxy_search::DEFAULT_TIME;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 mod batch;
+mod continuation;
 mod directory;
 mod names;
 #[cfg(test)]
@@ -33,7 +35,24 @@ struct Galaxy {
 	commanders: Commanders,
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
+	/// Searches that can go on, for the routes of one audience.
+	continuations: continuation::Continuations,
+	/// How long one request may search.
+	time: Duration,
 }
+
+impl Galaxy {
+	fn new(commanders: &Commanders, reader: Option<GalaxyReader>, metrics: SearchMetrics) -> Self {
+		Self {
+			commanders: commanders.clone(),
+			reader,
+			metrics,
+			continuations: continuation::Continuations::default(),
+			time: DEFAULT_TIME,
+		}
+	}
+}
+
 #[cfg(test)]
 pub(crate) fn router(
 	app: App,
@@ -53,27 +72,29 @@ pub(crate) fn api_router(
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 ) -> Router {
+	api_routes(Galaxy::new(commanders, reader, metrics))
+}
+
+fn api_routes(galaxy: Galaxy) -> Router {
+	let credential = galaxy.commanders.reader;
 	let search = crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/search/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
-		commanders.reader,
+		credential,
 		4096,
 	);
-	metrics
+	galaxy
+		.metrics
 		.watch(search)
 		.merge(crate::http_boundary::protect_with_body_limit(
 			Router::new()
 				.route("/v1/galaxy/systems:batch", post(batch::batch))
 				.layer(DefaultBodyLimit::max(batch::REQUEST_BYTES)),
-			commanders.reader,
+			credential,
 			batch::REQUEST_BYTES,
 		))
-		.with_state(Galaxy {
-			commanders: commanders.clone(),
-			reader,
-			metrics,
-		})
+		.with_state(galaxy)
 }
 
 /// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
@@ -84,28 +105,30 @@ pub(crate) fn search_router(
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 ) -> Router {
+	search_routes(Galaxy::new(commanders, reader, metrics))
+}
+
+fn search_routes(galaxy: Galaxy) -> Router {
+	let credential = galaxy.commanders.reader;
 	let search = crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
-		commanders.reader,
+		credential,
 		4096,
 	);
-	metrics
+	galaxy
+		.metrics
 		.watch(search)
 		// Names have their own slots. Typing neither occupies a search slot nor counts as a spatial search.
 		.merge(crate::http_boundary::protect_with_body_limit(
 			Router::new()
 				.route("/v1/dashboard/search/galaxy/names", post(names::names))
 				.layer(DefaultBodyLimit::max(1024)),
-			commanders.reader,
+			credential,
 			1024,
 		))
-		.with_state(Galaxy {
-			commanders: commanders.clone(),
-			reader,
-			metrics,
-		})
+		.with_state(galaxy)
 }
 
 /// System directory reads. The dashboard mounts these with its own reader
@@ -119,11 +142,7 @@ pub(crate) fn directory_router(commanders: &Commanders, reader: Option<GalaxyRea
 		commanders.reader,
 		4096,
 	)
-	.with_state(Galaxy {
-		commanders: commanders.clone(),
-		reader,
-		metrics: SearchMetrics::default(),
-	})
+	.with_state(Galaxy::new(commanders, reader, SearchMetrics::default()))
 }
 type Error = (StatusCode, Json<Value>);
 fn error(status: StatusCode, code: &str) -> Error {

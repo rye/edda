@@ -40,6 +40,8 @@ export type Answer = {
 	search_complete?: boolean;
 	searched_radius_ly?: number | null;
 	limitations?: unknown;
+	/** How to go on with a search that stopped early, or why it can't. */
+	continuation?: { token?: string; unavailable?: string };
 	center_context?: {
 		kind?: string; transport_gap?: boolean;
 		location?: { system_name?: string | null; observation?: { observed_at?: string | null } | null } | null;
@@ -47,10 +49,10 @@ export type Answer = {
 };
 
 const plain = (radius: number) => radius.toLocaleString("en-US", { maximumFractionDigits: 20 });
-const ly = (radius: number) => `${plain(radius)} ly`;
+export const ly = (radius: number) => `${plain(radius)} ly`;
 
 /** How far a search got that stopped early, or undefined if it finished. */
-function stoppedAt({ search_complete: complete, searched_radius_ly: radius }: Answer) {
+export function stoppedAt({ search_complete: complete, searched_radius_ly: radius }: Answer) {
 	if (complete !== false) return undefined;
 	const known = typeof radius === "number" && radius >= 0;
 	return { known, radius: known && radius > 0 ? roundDown(radius) : undefined };

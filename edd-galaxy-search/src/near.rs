@@ -2,11 +2,10 @@
 use crate::{
 	Found,
 	measure::{self, Stop, Strategy},
-	refuse,
+	refuse, resume,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sqlx::{Connection, PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
 use std::{
 	pin::Pin,
@@ -273,6 +272,8 @@ pub(crate) fn walk_or<'a>(
 				searched_radius_ly: near.radius_ly,
 			})
 		};
+		// One that goes on has tried the other way already.
+		let otherwise = otherwise.filter(|_| !resume::is_resumed());
 		let found = match otherwise {
 			None => walk_unchecked(db, near, best, time, &statement).await?,
 			Some(first @ Otherwise::Whole(_)) if best == Best::Ranked && near.radius_ly >= WIDE => {
@@ -309,10 +310,11 @@ pub(crate) async fn walk_unchecked(
 	statement: &(dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
 ) -> Result<Found> {
 	let start = Instant::now();
-	let mut rows: Vec<(f64, f64, Value)> = Vec::new();
-	let mut searched: f64 = 0.0;
+	// The distances of the shells follow from this alone, so a walk that goes on has
+	// the same ones as a walk that was never interrupted.
+	let (mut searched, mut rows): (f64, Vec<resume::Ranked>) =
+		resume::begin(near)?.map_or_else(Default::default, resume::Checkpoint::into_parts);
 	let mut complete = false;
-	let mut step: f64 = CELL / 2.0;
 	measure::strategy(Strategy::Walk);
 	while !complete {
 		let left = time.saturating_sub(start.elapsed());
@@ -320,6 +322,8 @@ pub(crate) async fn walk_unchecked(
 			measure::stopped(Stop::BudgetExhausted);
 			break;
 		}
+		// A shell has about twice the space of all before it.
+		let step = (searched * 0.45).max(CELL / 2.0);
 		let most = searched.powi(3) + MOST_CELLS * CELL.powi(3) * 0.75 / std::f64::consts::PI;
 		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
 		let shell = Shell::new(near.center, searched, outer);
@@ -339,8 +343,6 @@ pub(crate) async fn walk_unchecked(
 		searched = outer;
 		complete =
 			searched >= near.radius_ly || (best == Best::Nearest && rows.len() == near.limit);
-		// A shell has about twice the space of all before it.
-		step = (searched * 0.45).max(CELL / 2.0);
 	}
 	if complete {
 		measure::stopped(if searched >= near.radius_ly {
@@ -348,6 +350,8 @@ pub(crate) async fn walk_unchecked(
 		} else {
 			Stop::EnoughRows
 		});
+	} else {
+		resume::stopped(near, searched, &rows);
 	}
 	Ok(Found {
 		rows: rows.into_iter().map(|(.., row)| row).collect(),

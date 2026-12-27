@@ -65,8 +65,9 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 		case "names": return { status: 200, body: {
 			stations: ports.map(([name, type], index) => ({ id: station(index).id, name, type, system: place(index), updated_at: ago(index + 1) })).filter(({ name }) => name.toLowerCase().startsWith(String(body.prefix).toLowerCase())), bodies: [], search_complete: true,
 		} };
-		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0, Number(body.radius_ly) > 100 ? { search_complete: false, searched_radius_ly: Number(body.radius_ly) > 10_000 ? 0 : 482.96 } : {}) :
-			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3 }) : ok(market);
+		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0, Number(body.radius_ly) > 100 ? { search_complete: false, searched_radius_ly: Number(body.radius_ly) > 10_000 ? 0 : 482.96, continuation: { unavailable: "data_changed" } } : {}) :
+			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3, continuation: { token: "preview", expires_in_seconds: 600, requests_left: 14 } }) : ok(market);
+		case "continue": return ok(market);
 		case "stations": return ok(station);
 		case "systems": return filter.survey || filter.faction || filter.claim_faction ? ok(claim, 6) : ok(system);
 		case "bodies": return ok(bodyRow);

@@ -23,6 +23,13 @@ impl Guard {
 		!*self.0.borrow() && self.0.has_changed().is_ok()
 	}
 
+	/// Whether both are of one session. A guard that is kept makes sure of it: an
+	/// open session has one channel as long as anybody holds a guard.
+	#[must_use]
+	pub fn is_same(&self, other: &Self) -> bool {
+		self.0.same_channel(&other.0)
+	}
+
 	/// Waits until the session has ended.
 	pub async fn ended(&self) {
 		let _ = self.0.clone().wait_for(|ended| *ended).await;
@@ -100,6 +107,7 @@ mod tests {
 		let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
 		let (first, second, other) = (live.guard(one), live.guard(one), live.guard(two));
 		assert!(first.is_valid() && second.is_valid());
+		assert!(first.is_same(&second) && !first.is_same(&other));
 		live.end([one]);
 		first.ended().await;
 		second.ended().await;

@@ -8,12 +8,12 @@ use crate::{
 };
 use axum::{
 	Router,
-	body::{Body, Bytes},
+	body::Body,
 	http::{Request, header},
 };
+use edd_galaxy_search::DEFAULT_TIME;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use sqlx::{Connection as _, postgres::PgPoolOptions};
-use std::time::Duration;
 use tower::ServiceExt;
 
 const API: &str = "/v1/galaxy/search";

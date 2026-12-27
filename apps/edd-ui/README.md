@@ -198,6 +198,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
 - `airs.ts` has the air of worlds of rock and ice, from its gas, its pressure and the temperature: a colored edge for a thin
   one, a haze for a thicker one and clouds without a gap for the thickest. The ground stays in sight wherever ships can land.
+- `fires.ts` has the volcanoes: lava, geysers and fresh ice. How much lava there is (`lavaOf`) follows from the reported level
+  and the temperature, so cold worlds have a few cracks and hot ones whole fields. Ground that is hot enough glows.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
   Three programs draw bodies (`drawnBy` in `shaders.ts`): one for stars and giants, one for rock and ice, and one for worlds

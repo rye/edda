@@ -444,24 +444,25 @@ async fn answer(
 /// Blocks that this session has read, those for asking included. Nothing before
 /// `PostgreSQL` 18, which is the first to count them for each session.
 async fn blocks(db: &mut PgConnection) -> Result<Option<i64>> {
-	let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
-		.fetch_one(&mut *db)
-		.await?;
-	if version < 180_000 {
+	let available: bool = sqlx::query_scalar(
+		"SELECT current_setting('server_version_num')::int >= 180000
+			AND current_setting('track_counts')::boolean",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	if !available {
 		return Ok(None);
 	}
 	// Counts reach the view after a transaction, but usually not after each one.
 	sqlx::query("SELECT pg_stat_force_next_flush()")
 		.execute(&mut *db)
 		.await?;
-	Ok(Some(
-		sqlx::query_scalar(
-			"SELECT coalesce(sum(hits + ceil(read_bytes / current_setting('block_size')::numeric)), 0)::bigint
-			FROM pg_stat_get_backend_io(pg_backend_pid())",
-		)
-		.fetch_one(db)
-		.await?,
-	))
+	Ok(sqlx::query_scalar(
+		"SELECT sum(coalesce(hits, 0) + ceil(coalesce(read_bytes, 0) / current_setting('block_size')::numeric))::bigint
+		FROM pg_stat_get_backend_io(pg_backend_pid())",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 /// Places spread evenly in a region, always the same ones.

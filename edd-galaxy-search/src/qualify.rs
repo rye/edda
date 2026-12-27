@@ -33,7 +33,7 @@ use evidence::{Breach, Judged};
 /// void from then on, until somebody measures again.
 const REVISIONS: [(&str, u32); 9] = [
 	("systems", 1),
-	("bodies", 1),
+	("bodies", 2), // Wide value rankings can probe for and use body_value_best.
 	("stations", 1),
 	("markets", 1),
 	("trades", 1),

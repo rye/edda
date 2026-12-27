@@ -42,12 +42,12 @@ const COSTS: [(&str, u32, [u32; 3]); 18] = [
 	("systems", 1, [3, 1, 1]),
 	("systems", 1, [6, 4, 1]),
 	("systems", 1, [7, 5, 1]),
-	("bodies", 1, [4, 2, 1]),
-	("bodies", 1, [12, 10, 1]),
-	("bodies", 1, [12, 10, 1]),
-	("bodies", 1, [3, 1, 1]),
-	("bodies", 1, [12, 10, 1]),
-	("bodies", 1, [7, 5, 1]),
+	("bodies", 2, [4, 2, 1]),
+	("bodies", 2, [12, 10, 1]),
+	("bodies", 2, [12, 10, 1]),
+	("bodies", 2, [3, 1, 1]),
+	("bodies", 2, [13, 10, 1]),
+	("bodies", 2, [7, 5, 1]),
 	("systems", 1, [4, 2, 1]),
 	("stations", 1, [4, 2, 1]),
 	("markets", 1, [3, 0, 1]),
@@ -173,14 +173,18 @@ async fn changes_show(fixture: &fixture::Fixture, plan: &run::Plan, run: Run) ->
 		Some(Reason::SettingsChanged),
 		"this session has another work_mem"
 	);
-	sqlx::raw_sql("DROP INDEX galaxy.system_cell")
+	sqlx::raw_sql(include_str!("../sql/body_value_best.sql"))
 		.execute(&mut db)
 		.await?;
 	let now = Environment::read(&mut same, "fixture").await?;
 	assert_eq!(
 		run.environment.difference(&now, 1.0),
-		Some(Reason::SchemaChanged)
+		Some(Reason::SchemaChanged),
+		"installing the optional ranking index invalidates earlier measurements"
 	);
+	sqlx::raw_sql("DROP INDEX galaxy.body_value_best; DROP INDEX galaxy.system_cell")
+		.execute(&mut db)
+		.await?;
 
 	// Measuring again shows the other plan.
 	same.close().await?;

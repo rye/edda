@@ -304,11 +304,17 @@ impl Record {
 		}
 		if tries == 0 {
 			Judged::Unproven(Reason::PhaseMissing)
-		} else if phase == Phase::Concurrent && clients < criteria.min_clients {
+		} else if phase == Phase::Concurrent
+			&& (clients < criteria.min_clients || tries < criteria.min_clients as usize)
+		{
 			Judged::Unproven(Reason::TooFewClients)
 		} else if tries < criteria.min_samples {
 			Judged::Unproven(Reason::TooFewSamples)
-		} else if samples.iter().any(|sample| sample.blocks.is_none()) {
+		} else if samples.iter().any(|sample| {
+			sample.blocks.is_none()
+				|| sample.latency_ms < 0.0
+				|| (sample.end == End::Complete && (sample.searches == 0 || sample.statements == 0))
+		}) {
 			Judged::Unproven(Reason::WorkNotMeasured)
 		} else if at_most(tries, outside, most_outside) <= doubt {
 			Judged::Within

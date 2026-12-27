@@ -215,6 +215,7 @@ fn nested_filters_count_too() {
 	record.question = read("systems", &request("rocky_body"))
 		.expect("a request")
 		.question;
+	record.strategy_revision = strategy_revision("systems").expect("a kind");
 	assert_eq!(
 		reason_for("systems", &request("rocky_body"), &book),
 		Reason::Measured
@@ -431,6 +432,14 @@ fn every_phase_has_to_prove_it() {
 		);
 		assert_eq!(
 			reason_with(phase, 1, |s| s.blocks = None),
+			Reason::WorkNotMeasured
+		);
+		assert_eq!(
+			reason_with(phase, 1, |s| s.latency_ms = -1.0),
+			Reason::WorkNotMeasured
+		);
+		assert_eq!(
+			reason_with(phase, 1, |s| s.searches = 0),
 			Reason::WorkNotMeasured
 		);
 		assert_eq!(

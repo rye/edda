@@ -20,6 +20,7 @@ mod credentials;
 mod crime_debts;
 mod dashboard;
 mod database;
+mod deep_searches;
 mod eddn_capture;
 mod engineers;
 mod event_presentation;

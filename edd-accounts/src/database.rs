@@ -694,6 +694,17 @@ impl Database {
 		}
 	}
 
+	pub(crate) async fn enabled_account(&self, id: Uuid) -> Result<Option<Account>, Failure> {
+		sqlx::query_as(
+			"SELECT id, email, name, is_admin FROM edd_account.account
+			WHERE id = $1 AND disabled_at IS NULL",
+		)
+		.bind(id)
+		.fetch_optional(&self.0)
+		.await
+		.map_err(unavailable)
+	}
+
 	pub(crate) async fn people(&self, domain: &str) -> Result<Vec<Person>, Failure> {
 		sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"{PERSON} ORDER BY lower(a.name), a.id"

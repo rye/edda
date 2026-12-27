@@ -26,6 +26,8 @@ pub enum Resource {
 	Collectors,
 	/// A collector that this account has approved, with its commanders.
 	Collector(Uuid),
+	/// Searches that go on in the background after their request. An account sees only its own.
+	DeepSearches,
 }
 
 impl Account {
@@ -38,7 +40,10 @@ impl Account {
 		match resource {
 			Resource::Dashboard => operation == Operation::Read,
 			Resource::Account(owner) | Resource::Collector(owner) => owner == self.id,
-			Resource::Maintenance | Resource::People | Resource::Collectors => false,
+			Resource::Maintenance
+			| Resource::People
+			| Resource::Collectors
+			| Resource::DeepSearches => false,
 		}
 	}
 }
@@ -65,6 +70,7 @@ mod tests {
 			(Resource::Maintenance, false, false),
 			(Resource::People, false, false),
 			(Resource::Collectors, false, false),
+			(Resource::DeepSearches, false, false),
 		] {
 			for (operation, allowed) in [(Operation::Read, reads), (Operation::Change, changes)] {
 				let user = account(false).can(operation, resource);

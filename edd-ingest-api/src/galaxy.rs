@@ -26,7 +26,7 @@ mod names;
 pub(crate) mod test_routes;
 mod typed;
 
-pub(crate) use typed::repeat;
+pub(crate) use typed::{check, obstacle, part, repeat};
 
 /// Bounds a whole search, including resolving the commander position.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(7);

@@ -4,6 +4,7 @@ use crate::{
 	config::{self, CommanderSettings},
 	dashboard::{self, Dashboard},
 	database::{GalaxyConfig, GalaxyReader},
+	deep_searches::{self, DeepSearches},
 	eddn_capture, footfall, http_boundary,
 	pairing::Pairing,
 	public_search::{self, PublicSearch},
@@ -126,19 +127,26 @@ impl Settings {
 			public.validate(services.accounts.is_some(), galaxy_config(&args))?;
 		}
 		let credentials = Credentials::load(&args)?;
-		let added_root = match &services.accounts {
-			Some(accounts) => accounts.commanders_dir.clone(),
-			None => None,
-		};
+		let added_root = services.accounts.as_ref();
+		let added_root = added_root.and_then(|accounts| accounts.commanders_dir.clone());
 		let accounts = open_accounts(services.accounts, args.dashboard_trusted_devices).await?;
 		let galaxy_db = GalaxyReader::new(galaxy_config(&args))?;
 		let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;
 		let settings = config::commanders(&args, services.commanders)?;
+		let added_root = config::added_commanders(added_root, &settings);
+		let deep_searches = DeepSetup::new(
+			services.deep_searches,
+			&args,
+			accounts.as_ref(),
+			galaxy_db.as_ref(),
+			archive_paths(&settings, added_root.as_deref().ok()),
+		)?;
 		let (shutdown_sender, shutdown) = watch::channel(false);
 		let search_metrics = search_metrics(
 			&args,
 			services.search_comparisons.as_ref(),
 			galaxy_db.as_ref(),
+			deep_searches.as_ref().map(|deep| &deep.reader),
 			&shutdown,
 		)?;
 
@@ -159,8 +167,6 @@ impl Settings {
 				shutdown.clone(),
 			)
 		});
-		let added_root = config::added_commanders(added_root, &settings);
-		let parser = args.journal_parser_version;
 		let opening = Opening {
 			credentials,
 			freshness: args
@@ -170,18 +176,13 @@ impl Settings {
 			shutdown,
 		};
 		let commanders = opening.open(settings).await?;
-		let pairing = match &accounts {
-			Some(accounts) => {
-				let accounts = accounts.clone();
-				let pairing =
-					Pairing::new(accounts, commanders.clone(), opening, added_root?, parser);
-				pairing.open().await?;
-				Some(pairing)
-			}
-			None => None,
-		};
+		let deep_searches = deep_searches
+			.map(|deep| deep.start(&commanders, &network_shutdown))
+			.transpose()?;
+		let parser = args.journal_parser_version;
+		let pairing = open_pairing(accounts.as_ref(), &commanders, opening, added_root, parser);
+		let pairing = pairing.await?;
 		let listener = bind_listener(args.bind, tls.is_some())?;
-		let capture_status = capture.as_ref().map(eddn_capture::Capture::status);
 		let routes = all_routes(
 			&commanders,
 			args.dashboard_sync_dir
@@ -195,9 +196,10 @@ impl Settings {
 				database_host: args.dashboard_database_host,
 				database_port: args.dashboard_database_port,
 				maintenance_user: args.dashboard_maintenance_user,
-				capture_status,
+				capture_status: capture.as_ref().map(eddn_capture::Capture::status),
 				search_metrics,
 				public_search,
+				deep_searches,
 			},
 		)?;
 		let routes = with_accounts(routes, accounts, &network_shutdown);
@@ -225,11 +227,73 @@ fn galaxy_config(args: &config::Args) -> GalaxyConfig<'_> {
 	}
 }
 
+/// What the searches in the background need, checked before anything is opened.
+struct DeepSetup {
+	settings: deep_searches::Settings,
+	limits: deep_searches::Limits,
+	accounts: edd_accounts::Accounts,
+	foreground: GalaxyReader,
+	reader: GalaxyReader,
+}
+
+/// Include the root for future pairings as well as the configured commanders.
+fn archive_paths<'a>(
+	settings: &'a [(CommanderId, CommanderSettings)],
+	added: Option<&'a std::path::Path>,
+) -> impl Iterator<Item = &'a std::path::Path> {
+	settings
+		.iter()
+		.map(|(_, one)| one.data_dir.as_path())
+		.chain(added)
+}
+
+impl DeepSetup {
+	/// None if there are none.
+	fn new<'a>(
+		settings: Option<deep_searches::Settings>,
+		args: &config::Args,
+		accounts: Option<&edd_accounts::Accounts>,
+		galaxy: Option<&GalaxyReader>,
+		data: impl IntoIterator<Item = &'a std::path::Path>,
+	) -> Result<Option<Self>> {
+		let Some(settings) = settings else {
+			return Ok(None);
+		};
+		let accounts = accounts.context(
+			"[edd-ingest-api.deep_searches] needs [edd-ingest-api.accounts], which say who asks",
+		)?;
+		Ok(Some(Self {
+			limits: settings.validate(data)?,
+			settings,
+			accounts: accounts.clone(),
+			reader: GalaxyReader::for_deep_searches(galaxy_config(args))?,
+			foreground: galaxy
+				.context("deep searches need a galaxy database")?
+				.clone(),
+		}))
+	}
+
+	fn start(
+		self,
+		commanders: &Commanders,
+		shutdown: &watch::Receiver<bool>,
+	) -> Result<DeepSearches> {
+		let sources = deep_searches::Sources {
+			accounts: self.accounts,
+			commanders: commanders.clone(),
+			foreground: self.foreground,
+			reader: self.reader,
+		};
+		DeepSearches::start(&self.settings, self.limits, sources, shutdown.clone())
+	}
+}
+
 /// Counts searches unless that is turned off, and compares some only if asked to.
 pub(crate) fn search_metrics(
 	args: &config::Args,
 	comparisons: Option<&search_metrics::Settings>,
 	galaxy: Option<&GalaxyReader>,
+	deep_searches: Option<&GalaxyReader>,
 	shutdown: &watch::Receiver<bool>,
 ) -> Result<SearchMetrics> {
 	let Some(settings) = comparisons else {
@@ -246,7 +310,10 @@ pub(crate) fn search_metrics(
 	let metrics = SearchMetrics::new();
 	let comparisons = Comparisons::start(
 		limits,
-		foreground.clone(),
+		std::iter::once(foreground)
+			.chain(deep_searches)
+			.cloned()
+			.collect(),
 		reader,
 		metrics.clone(),
 		shutdown.clone(),
@@ -394,6 +461,22 @@ async fn open_store(
 	let hub = Hub::new(store.highest_stored_sequence());
 	store.attach_hub(hub.clone());
 	Ok((StoreAuthority::Legacy(Arc::new(Mutex::new(store))), hub))
+}
+
+/// Also opens the commanders that paired collectors have added.
+async fn open_pairing(
+	accounts: Option<&edd_accounts::Accounts>,
+	commanders: &Commanders,
+	opening: Opening,
+	root: Result<std::path::PathBuf>,
+	parser: Option<u32>,
+) -> Result<Option<Pairing>> {
+	let Some(accounts) = accounts else {
+		return Ok(None);
+	};
+	let pairing = Pairing::new(accounts.clone(), commanders.clone(), opening, root?, parser);
+	pairing.open().await?;
+	Ok(Some(pairing))
 }
 
 async fn open_accounts(

@@ -77,6 +77,12 @@ impl Session {
 		}
 	}
 
+	/// Whose session it is. Unlike the session, it stays the same after another sign-in.
+	#[must_use]
+	pub fn account(&self) -> Uuid {
+		self.row.account.id
+	}
+
 	/// For anything that outlives the request, such as an event stream.
 	#[must_use]
 	pub fn guard(&self) -> Guard {
@@ -162,6 +168,21 @@ impl Accounts {
 		self.session(method, headers)
 			.await
 			.map_err(IntoResponse::into_response)
+	}
+
+	/// Whether an account may do something now, for work that goes on without a session.
+	/// One that is disabled or gone may do nothing.
+	///
+	/// # Errors
+	/// Returns an error if the database is unavailable. Nobody may do anything then.
+	pub async fn may(
+		&self,
+		account: Uuid,
+		operation: Operation,
+		resource: Resource,
+	) -> Result<bool, Failure> {
+		let account = self.0.database.enabled_account(account).await?;
+		Ok(account.is_some_and(|account| account.can(operation, resource)))
 	}
 
 	pub(crate) async fn session(

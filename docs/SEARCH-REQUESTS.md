@@ -22,9 +22,10 @@ the request counts as `refused`. A token that doesn't work is not counted.
 Only the first request can be selected for a longer comparison. A later step
 uses work already done, which a fresh search would have to repeat.
 
-Not counted: reads of one system or station, market history, `terms`, the directory,
-batches, and the searches that construction plans run. Requests that fail
-authentication are not counted either.
+Not counted: [searches in the background](GALAXY-SEARCH.md#search-in-the-background),
+reads of one system or station, market history, `terms`, the directory, batches, and the
+searches that construction plans run. Requests that fail authentication are not counted
+either.
 
 ## Read the report
 
@@ -137,8 +138,9 @@ The sample is biased, so don't apply its rates to all searches:
   filters and limit, around the same center. Only the time differs.
 - One runs at a time, on a connection of its own that only reads, called
   `edd-api-galaxy-comparison`. It is closed afterwards.
-- It starts once the API's galaxy connections have been free for two seconds. A request
-  that waits longer than a minute is dropped (`expired`). At most four wait.
+- It starts once the API's galaxy connections have been free for two seconds, those of
+  [searches in the background](GALAXY-SEARCH.md#search-in-the-background) included. A
+  request that waits longer than a minute is dropped (`expired`). At most four wait.
 - It ends as soon as somebody else uses the galaxy for more than 0.1 seconds, or uses a
   second connection (`yielded`). It also ends when the API stops (`canceled`).
   PostgreSQL then stops the statement within about half a second. This needs a server on

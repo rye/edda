@@ -67,6 +67,11 @@
 .search-found:focus { outline: none; }
 .search-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
 .search-recovery > p { flex-basis: 100%; color: var(--muted); font-size: .875rem; }
+.search-deep:focus { outline: none; }
+.search-deep ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.search-deep li { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding-block: 1rem; border-top: 1px solid var(--line); }
+.search-deep .search-results { padding: 0; border: 0; background: none; }
+.search-deep h3 { font-size: 1.0625rem; overflow-wrap: anywhere; }
 .search-failure, .search-outdated { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; padding: .8rem 1.1rem; border: 1px solid var(--line); border-inline-start: 4px solid var(--tone); border-radius: var(--radius); background: var(--wash); }
 .search-failure { --tone: var(--danger); --wash: var(--danger-wash); }
 .search-outdated { --tone: var(--warn); --wash: var(--warn-wash); margin-top: .6rem; }

@@ -5,7 +5,7 @@
 //! search goes on only for the same caller and commander, and only while nothing
 //! at all has been written to the database server since it began.
 use super::{Error, error, typed::failure};
-use crate::{database::Connection, failure::log_cause};
+use crate::{database::Session, failure::log_cause};
 use axum::{
 	body::Bytes,
 	http::{HeaderMap, StatusCode, header},
@@ -309,7 +309,7 @@ impl Step {
 	}
 
 	/// Notes the version of the data. Nothing may have been read before.
-	pub(super) async fn begin(&mut self, db: &mut Connection) -> Result<(), Error> {
+	pub(super) async fn begin(&mut self, db: &mut Session) -> Result<(), Error> {
 		let version = data_version(db).await;
 		if let Some(lease) = &self.lease {
 			let version = version.map_err(|error| failure(&error))?;
@@ -335,7 +335,7 @@ impl Step {
 	/// whose parts can be from different data is refused.
 	pub(super) async fn end<T: Serialize + Default>(
 		mut self,
-		db: &mut Connection,
+		db: &mut Session,
 		filter: &T,
 		context: &Value,
 		answer: &Value,

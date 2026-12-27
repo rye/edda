@@ -463,6 +463,7 @@ async fn unapproved_requests_are_refused_before_the_database_is_used() {
 		"read-station",
 		"history",
 		"systems:batch",
+		"deep-searches",
 	] {
 		let (status, reason) = fixture.reason(other, &json!({"center": sol})).await;
 		assert_eq!(
@@ -930,6 +931,18 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 			[401, 401, 200, 200, 401],
 		),
 		("/v1/commanders".into(), None, [401, 401, 401, 401, 200]),
+		// Enabling visitor searches neither enables background jobs nor grants
+		// access to them. Only the administrator can see that they are disabled.
+		(
+			crate::deep_searches::PATH.into(),
+			None,
+			[401, 401, 403, 200, 401],
+		),
+		(
+			crate::deep_searches::PATH.into(),
+			Some(&json!({"kind": "systems", "request": {"center": [0, 0, 0]}})),
+			[401, 401, 403, 404, 401],
+		),
 		(
 			"/v1/dashboard/galaxy/search-requests".into(),
 			None,

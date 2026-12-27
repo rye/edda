@@ -284,3 +284,101 @@ fn another_commander_ends_the_trail() {
 	let trail = journal(&events).trail(&[part(1050, 1, None)], &[since(1050, 1)]);
 	assert_eq!(systems(&trail), [(HOME, 0, false), (FAR, 0, true)]);
 }
+
+#[test]
+fn a_map_of_what_was_scanned_before_the_trip_adds_what_the_map_is_worth() {
+	let before = [
+		jump(1000, FAR, 30.0),
+		honk(1010, FAR, 3),
+		scan(1020, FAR, 1),
+	];
+	let mut events = before.to_vec();
+	events.extend([map(2100, FAR, 1), land(2200, FAR, 1)]);
+	let trail = journal(&events).trail(&[part(1900, 3, None)], &[since(1900, 3)]);
+	let found = &trail.steps[0].found;
+	let rise = unsold(&events).unwrap() - unsold(&before).unwrap();
+	assert!(rise > 0);
+	assert_eq!((found.credits, found.unvalued), (Some(rise), 0));
+	assert_eq!((found.mapped, found.unmapped), (1, 1));
+	assert_eq!((found.footfalls, found.untrodden), (1, 1));
+
+	// The scan was made while the trip was paused.
+	let paused = [part(900, 0, Some((1005, 1))), part(1900, 3, None)];
+	let trail = journal(&events).trail(&paused, &[since(900, 0)]);
+	let credits = trail.steps.iter().filter_map(|step| step.found.credits);
+	assert_eq!(credits.sum::<u64>(), rise);
+}
+
+#[test]
+fn a_sample_or_a_landing_from_before_the_trip_is_not_new() {
+	let events = [
+		jump(1000, FAR, 30.0),
+		scan(1010, FAR, 4),
+		land(1020, FAR, 4),
+		sample(1100, FAR, 4, "Analyse"),
+		// The trip starts here.
+		sample(2100, FAR, 4, "Analyse"),
+		land(2200, FAR, 4),
+		sample(2300, FAR, 5, "Analyse"),
+	];
+	let trail = journal(&events).trail(&[part(1900, 4, None)], &[since(1900, 4)]);
+	let found = &trail.steps[0].found;
+	let bodies: Vec<_> = found.samples.iter().map(|sample| sample.body).collect();
+	assert_eq!(bodies, [5]);
+	assert_eq!((found.footfalls, found.untrodden), (1, 0));
+	// Nothing that could be sold was found, which is not the same as finds for nothing.
+	assert_eq!(found.credits, None);
+}
+
+#[test]
+fn no_time_is_played_twice() {
+	let events = [
+		jump(1000, HOME, 0.0),
+		jump(1100, FAR, 0.0),
+		// Written late.
+		scan(1040, HOME, 1),
+		jump(1200, REACH, 0.0),
+	];
+	let trail = journal(&events).trail(&[part(1000, 0, None)], &[since(1000, 0)]);
+	assert_eq!(trail.legs[0].played_seconds, 200);
+}
+
+#[test]
+fn only_the_ships_own_jumps_count_and_a_lost_one_leaves_a_gap() {
+	let mut taxi = jump(1200, FAR, 50.0);
+	taxi["Taxi"] = json!(true);
+	let mut crew = jump(1300, REACH, 90.0);
+	crew["Multicrew"] = json!(true);
+	let events = [
+		jump(1100, HOME, 10.0),
+		taxi,
+		crew,
+		jump(1400, HOME, 10.0),
+		at(1500, json!({"event": "FSDJump", "StarSystem": "Synthetic"})),
+		jump(1600, REACH, 90.0),
+		jump(1700, FAR, 50.0),
+	];
+	let scans = journal(&events);
+	let parts = [part(1000, 0, None)];
+	let trail = scans.trail(&parts, &[since(1000, 0)]);
+	let jumped: Vec<_> = trail.steps.iter().map(|step| step.jumped).collect();
+	assert_eq!(jumped, [true, false, false, true, true, true]);
+	// Back from the last place, and the one after the gap. Nobody knows the length of the
+	// one between.
+	assert_eq!((trail.legs[0].jumps, trail.legs[0].light_years), (4, 120.0));
+	assert_eq!(scans.trip(&parts).jumps, 4);
+}
+
+#[test]
+fn a_stay_says_when_it_last_changed() {
+	let events = [
+		jump(1000, HOME, 0.0),
+		jump(1100, FAR, 0.0),
+		scan(1110, FAR, 1),
+		jump(1200, REACH, 0.0),
+		scan(1201, FAR, 2),
+	];
+	let trail = journal(&events).trail(&[part(1000, 0, None)], &[since(1000, 0)]);
+	let through: Vec<_> = trail.steps.iter().map(|step| step.through).collect();
+	assert_eq!(through, [1, 5, 4]);
+}

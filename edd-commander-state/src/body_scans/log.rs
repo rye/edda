@@ -14,7 +14,7 @@ const MOST_SPECIES: usize = 4096;
 /// nothing more.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Fact {
-	/// `jump` is false for a `Location` or a `CarrierJump`.
+	/// `jump` is false for a `Location` or a `CarrierJump`, and if somebody else flew.
 	Arrived {
 		jump: bool,
 	},

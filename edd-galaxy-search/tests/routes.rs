@@ -383,6 +383,16 @@ async fn measure_tables(name: &str, wide: f64, db: &mut PgConnection) -> Result<
 				)
 			})
 			.collect();
+		let start = Instant::now();
+		let trip = plot_legs(db, &stops, &plain, limit).await?;
+		println!(
+			"{name:8} {} legs in {spread} ly {:5} ms complete {} jumps {} systems {}",
+			trip.legs.len(),
+			start.elapsed().as_millis(),
+			trip.is_complete,
+			trip.legs.iter().filter_map(|leg| leg.jumps).sum::<usize>(),
+			trip.legs.last().map_or(0, |leg| leg.searched.systems),
+		);
 		for (what, rules) in [
 			("50 ly", plain.clone()),
 			(

@@ -388,6 +388,7 @@ export const pages: Page[] = [
 	{ name: "grand-tour-stops", path: tourPath, act: planGrandTour("payday", 'panel.querySelector("ol details").open = true; panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
 	{ name: "grand-tour-first", path: tourPath, act: planGrandTour("first_light", 'panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
 	{ name: "grand-tour-scenic", path: tourPath, act: planGrandTour("scenic_route"), quiet: 1000 },
+	{ name: "grand-tour-sights", path: tourPath, act: planGrandTour("scenic_route", 'panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
 	{ name: "grand-tour-map", path: "/explorer?m=3d&t=30,0,20&d=260&yaw=20&pitch=50&system=90000000001&trip=plan", act: planGrandTour("payday", 'button("Show on the map").click();'), quiet: 1500 },
 	{ name: "grand-tour-cut", path: tourPath, state: "old", act: planGrandTour("payday"), quiet: 1000 },
 	{ name: "grand-tour-busy", path: tourPath, before: `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).endsWith("/galaxy/grand-tour") ? Promise.resolve(Response.json({ error: "grand_tour_busy" }, { status: 503 })) : fetch(input, init); }`, act: planGrandTour("payday"), quiet: 1000 },

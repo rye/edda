@@ -306,7 +306,7 @@ async fn first_light_goes_where_nobody_has_scanned() -> Result<()> {
 	let tour = region.plan(first(60), traveler.clone()).await?;
 	check(&tour);
 	assert_eq!(tour.worth.unscanned_systems, 6);
-	assert!(stops(&tour).iter().filter(|at| **at < 0.0).count() == 6);
+	assert_eq!(stops(&tour).iter().filter(|at| **at < 0.0).count(), 6);
 	assert!(!tour.is_full);
 	let is_unscanned = |task: &Task| {
 		matches!(

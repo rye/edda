@@ -28,8 +28,8 @@ const MOST_STARS: i64 = 15;
 const MOST_WORLDS: i64 = 20;
 /// Systems whose bodies are looked at one by one.
 const MOST_SYSTEMS: i64 = 60;
-/// Two planets are close if so many times the radius of the larger one is between them.
-/// Of ten pairs, one is.
+/// Two planets are close if their centers are at most so many radii of the larger one
+/// apart. Of ten pairs, one is.
 const CLOSE: f64 = 6.0;
 /// Rings are wide if they reach out so many times as far as their planet. One in ten does.
 const WIDE: f64 = 6.0;
@@ -338,7 +338,7 @@ fn statement(kind: Kind, section: &Section, widest: f64, max_ls: f32) -> QueryBu
 			query.push_bind(max_ls);
 			query.push(" AND (b.kind = 2 AND b.class = ANY(");
 			query.push_bind(classes(true));
-			query.push(format!(") OR b.kind = 3 AND (b.class = ANY("));
+			query.push(") OR b.kind = 3 AND (b.class = ANY(");
 			query.push_bind(classes(false));
 			query.push(format!(
 				") OR pair.km IS NOT NULL OR ring.radii >= {WIDE} OR b.landable AND ring.radii > 0
@@ -449,7 +449,8 @@ mod tests {
 			to: [0.0; 3],
 			..section
 		};
-		assert!(here.distance([3.0, 4.0, 0.0]) == 5.0 && here.cells(1.0).len() == 8);
+		assert!((here.distance([3.0, 4.0, 0.0]) - 5.0).abs() < 1e-9);
+		assert_eq!(here.cells(1.0).len(), 8);
 	}
 
 	#[test]

@@ -13,5 +13,5 @@ article .facts { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
 .points ul { margin: 0; padding: 0; list-style: none; }
 .points li { display: flex; justify-content: space-between; gap: .8rem; }
 .points strong { color: var(--text); font-variant-numeric: tabular-nums; }
-.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .sum { margin: .8rem 0 0; color: var(--soft); font-variant-numeric: tabular-nums; }

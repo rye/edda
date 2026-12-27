@@ -24,6 +24,8 @@ mod names;
 mod test_routes;
 mod typed;
 
+pub(crate) use typed::repeat;
+
 /// Bounds a whole search, including resolving the commander position.
 const DEADLINE: Duration = Duration::from_secs(7);
 

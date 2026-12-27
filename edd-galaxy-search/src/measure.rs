@@ -2,20 +2,23 @@
 //!
 //! A caller runs a search inside [`Meter::scope`] and reads [`Meter::work`] when it
 //! ends, also when it was dropped halfway. Without a meter nothing is measured.
-//! Nothing here holds a value of a request, reads the database, or changes what a
-//! search does.
-use crate::{Found, HotspotAnswer, Materials, Refused};
+//! Nothing here reads the database or changes what a search does, and the work holds no
+//! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
+use crate::{Found, HotspotAnswer, Materials, Near, Refused};
 use anyhow::Error;
 use serde::Serialize;
+use serde_json::Value;
 use sqlx::error::DatabaseError;
 use std::{
 	collections::BTreeSet,
-	sync::{Arc, Mutex, MutexGuard, PoisonError},
+	sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 	time::{Duration, Instant},
 };
 
+mod outline;
 mod shape;
-pub use shape::{KINDS, Shape, kind};
+pub use outline::{Difference, Outline, Winner};
+pub use shape::{KINDS, Shape, can_compare, kind};
 
 tokio::task_local! {
 	static METER: Meter;
@@ -148,9 +151,33 @@ impl Work {
 
 /// Collects the work of one request.
 #[derive(Clone, Debug, Default)]
-pub struct Meter(Arc<Mutex<Work>>);
+pub struct Meter {
+	work: Arc<Mutex<Work>>,
+	/// Only for a request that may be compared with another answer.
+	outline: Option<Arc<OnceLock<Outline>>>,
+}
 
 impl Meter {
+	/// A meter that keeps an outline of the answer too.
+	#[must_use]
+	pub fn with_outline() -> Self {
+		Self {
+			outline: Some(Arc::default()),
+			..Self::default()
+		}
+	}
+
+	#[must_use]
+	pub fn keeps_outline(&self) -> bool {
+		self.outline.is_some()
+	}
+
+	/// The outline of the answer, if there is an answer and it was kept.
+	#[must_use]
+	pub fn outline(&self) -> Option<&Outline> {
+		self.outline.as_ref()?.get()
+	}
+
 	/// Runs a future whose searches count for this meter.
 	pub async fn scope<F: Future>(&self, future: F) -> F::Output {
 		METER.scope(self.clone(), future).await
@@ -162,7 +189,7 @@ impl Meter {
 	}
 
 	fn lock(&self) -> MutexGuard<'_, Work> {
-		self.0.lock().unwrap_or_else(PoisonError::into_inner)
+		self.work.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 }
 
@@ -278,23 +305,43 @@ pub fn failed(error: &Error) {
 /// Says what the answer to a search within `radius_ly` has.
 pub fn answered(answer: &impl Answer, radius_ly: f64) {
 	let (rows, searched) = answer.reach();
-	let share = if radius_ly > 0.0 {
+	note(|work| work.answer = Some((rows, share(searched, radius_ly))));
+}
+
+fn share(searched: f64, radius_ly: f64) -> f64 {
+	if radius_ly > 0.0 {
 		(searched / radius_ly).clamp(0.0, 1.0)
 	} else {
 		1.0
-	};
-	note(|work| work.answer = Some((rows, share)));
+	}
+}
+
+/// Keeps an outline of an answer, if the meter is for that.
+pub fn outlined(answer: &impl Answer, near: &Near) {
+	let _none = METER.try_with(|meter| {
+		if let Some(kept) = &meter.outline {
+			kept.get_or_init(|| Outline::new(answer, near));
+		}
+	});
 }
 
 /// An answer to a search near a point.
 pub trait Answer: Serialize {
 	/// How many rows it has, and up to which distance none is missing.
 	fn reach(&self) -> (usize, f64);
+
+	/// Its rows, the best first, each list with the distance up to which none is
+	/// missing.
+	fn lists(&self) -> Vec<(&[Value], f64)>;
 }
 
 impl Answer for Found {
 	fn reach(&self) -> (usize, f64) {
 		(self.rows.len(), self.searched_radius_ly)
+	}
+
+	fn lists(&self) -> Vec<(&[Value], f64)> {
+		vec![(&self.rows, self.searched_radius_ly)]
 	}
 }
 
@@ -311,6 +358,13 @@ impl Answer for HotspotAnswer {
 			Self::Rings(rings) => (rings.rings.len(), rings.searched_radius_ly),
 		}
 	}
+
+	fn lists(&self) -> Vec<(&[Value], f64)> {
+		match self {
+			Self::Lists(lists) => [lists.hotspots.lists(), lists.markets.lists()].concat(),
+			Self::Rings(rings) => vec![(&rings.rings, rings.searched_radius_ly)],
+		}
+	}
 }
 
 impl Answer for Materials {
@@ -318,6 +372,13 @@ impl Answer for Materials {
 		match self {
 			Self::Bodies(found) => found.reach(),
 			Self::Farms(farms) => farms.candidates.reach(),
+		}
+	}
+
+	fn lists(&self) -> Vec<(&[Value], f64)> {
+		match self {
+			Self::Bodies(found) => found.lists(),
+			Self::Farms(farms) => farms.candidates.lists(),
 		}
 	}
 }

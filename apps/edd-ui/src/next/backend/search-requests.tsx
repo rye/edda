@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { sessionContext } from "../access";
 import { number, time, useFeed, type SearchGroup, type SearchRequestsFeed, type SearchSummary } from "../feeds";
+import { SearchComparisonsPanel } from "./search-comparisons";
 import { Empty, Facts, Panel, Stat, StatStrip, Table, type Column, type Fact } from "../ui";
 import { FeedNotice, Updated } from "./freshness";
 import { duration } from "./query-performance";
@@ -33,6 +34,7 @@ export function SearchRequests({ data, status }: { data?: SearchRequestsFeed; st
 			<Groups rows={foreground.groups} omitted={foreground.groups_omitted} />
 			{background && background.totals.requests > 0 && <Totals title="Background comparisons" summary={background.totals}
 				note="Nobody waits for these, so they are in none of the numbers above." />}
+			{data.comparisons && <SearchComparisonsPanel data={data.comparisons} />}
 			<Panel title="How it is measured" note={<Updated data={data} />}>
 				<div className={reports.stack}>
 					<Facts min="14rem" facts={[
@@ -42,7 +44,7 @@ export function SearchRequests({ data, status }: { data?: SearchRequestsFeed; st
 						["API started", time(window.process_started_unix)],
 					]} />
 					<p className={reports.note}>Percentiles use the upper end of each time range. Query times include the network.
-						Rows and storage that the database read are not measured. Names, places and values of a search are never kept, and neither is a filter that reads a commander's journal.</p>
+						Rows and storage that the database read are not measured. These counts omit names, places, search values and journal filters.</p>
 				</div>
 			</Panel>
 		</>}

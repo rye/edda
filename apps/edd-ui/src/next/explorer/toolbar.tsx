@@ -1,7 +1,7 @@
 // The bar above the galaxy map. What people use all the time is in view, and the
 // rest is in three menus, which a finger and the Tab key reach alike.
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { SystemSearch } from "../system-directory";
+import { FindBar } from "../find/find-bar";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
 import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
@@ -204,6 +204,6 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			<Icon name={legend.on ? "eye-off" : "eye"} />
 			{/* In a narrow window an open panel has the legend's place, and only the scale is left to hide. */}
 			<span>{legend.on ? "Hide " : "Show "}<span className={styles.whole}>legend</span><span className={styles.part}>scale</span></span></button>
-		<SystemSearch />
+		<FindBar />
 	</div>;
 }

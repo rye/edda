@@ -136,7 +136,8 @@
 
 .orr-side { position: absolute; z-index: 3; top: 5.6rem; right: 1.1rem; width: min(21rem, max(34vw, 18rem)); pointer-events: none; }
 .orr-facts {
-	pointer-events: auto; max-height: calc(100dvh - 21rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
+	/* The time and the notes below it can take several lines. */
+	pointer-events: auto; max-height: min(100dvh - 21rem, var(--orr-height, 100dvh) - var(--orr-low, 0px) - 6.1rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
 	background: var(--orr-panel); border: 1px solid var(--orr-line); border-radius: var(--radius); backdrop-filter: blur(10px);
 }
 .orr[data-view=map] .orr-facts { max-height: calc(100dvh - 11.5rem); }
@@ -301,8 +302,13 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 /* Keep the time and scale on one row even as the scale description changes. */
 @media (width > 960px) {
 	.orr[data-buttons] .orr-bar { flex-wrap: nowrap; }
-	.orr[data-buttons] .orr-scale { flex: 1; min-width: 0; flex-wrap: nowrap; justify-content: end; height: 3.75rem; }
-	.orr[data-buttons] .orr-scale p { max-height: 100%; overflow: auto; }
+	/* What is beside the time goes below it before this gets too narrow for its text. */
+	.orr[data-buttons] .orr-time { row-gap: .1rem; }
+	.orr[data-buttons] .orr-scale { flex: 1 0 20rem; flex-wrap: nowrap; justify-content: end; height: 3.75rem; }
+	.orr[data-buttons] .orr-scale:has(.orr-outside:not([hidden])) { flex-basis: 30rem; }
+	.orr[data-buttons] .orr-scale p { max-height: 100%; overflow: auto; line-height: 1.4; }
+	.orr[data-buttons] .orr-outside { flex: none; min-width: 0; }
+	.orr[data-buttons] .orr-outside[hidden] { display: none; }
 }
 
 /* All of the options in a row would push each other down onto the panel. */

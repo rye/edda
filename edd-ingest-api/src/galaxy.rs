@@ -18,6 +18,7 @@ use std::time::Duration;
 
 mod batch;
 mod directory;
+mod names;
 #[cfg(test)]
 mod test_routes;
 mod typed;
@@ -77,6 +78,14 @@ pub(crate) fn search_router(commanders: &Commanders, reader: Option<GalaxyReader
 		commanders.reader,
 		4096,
 	)
+	// It has slots of its own, so that typing never takes one from a search.
+	.merge(crate::http_boundary::protect_with_body_limit(
+		Router::new()
+			.route("/v1/dashboard/search/galaxy/names", post(names::names))
+			.layer(DefaultBodyLimit::max(1024)),
+		commanders.reader,
+		1024,
+	))
 	.with_state(Galaxy {
 		commanders: commanders.clone(),
 		reader,

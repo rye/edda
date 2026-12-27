@@ -6,6 +6,7 @@ import { DashboardAccess, useAccessMode } from "./access";
 import { AccountView, ConfirmView, EnrollView, type GuestPage } from "./account";
 import { signedOut, useAccount } from "./account-state";
 import { PairView } from "./collectors";
+import { BookmarksProvider } from "./bookmarks/state";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { Listening, useListening, type MapAudio } from "./explorer/audio/controls";
@@ -20,6 +21,7 @@ import { ErrorNotice } from "./ui/states";
 const pages: { to: string; label: string; icon: IconName }[] = [
 	{ to: "/explorer", label: "Galaxy", icon: "orbit" },
 	{ to: "/search", label: "Search", icon: "search" },
+	{ to: "/bookmarks", label: "Bookmarks", icon: "bookmark" },
 	{ to: "/commander", label: "Commander", icon: "rocket" },
 ];
 
@@ -96,12 +98,12 @@ function Dashboard() {
 			<Navigation path={path} fromLink={fromLink} />
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
-		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess Guest={path === "/search" ? SearchGuest : undefined}><CommanderAccess><SystemDirectory>
+		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess Guest={path === "/search" ? SearchGuest : undefined}><CommanderAccess><SystemDirectory><BookmarksProvider>
 			<DashboardPages slot={searchSlot} path={path}>
 				{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 				<EventsSession><Outlet /></EventsSession>
 			</DashboardPages>
-		</SystemDirectory></CommanderAccess></DashboardAccess>}</main>
+		</BookmarksProvider></SystemDirectory></CommanderAccess></DashboardAccess>}</main>
 	</>;
 }
 
@@ -119,6 +121,7 @@ export function dashboardRouter(history?: RouterHistory) {
 	});
 	// The map is what most visits begin with. The parts of the other pages load when somebody opens them.
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: lazyRouteComponent(() => import("./commander/page"), "CommanderView") });
+	const bookmarks = createRoute({ getParentRoute: () => root, path: "/bookmarks", component: lazyRouteComponent(() => import("./bookmarks/page"), "BookmarksView") });
 	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: lazyRouteComponent(() => import("./backend/backend-view"), "BackendView") });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
 	const search = createRoute({ getParentRoute: () => root, path: "/search", component: lazyRouteComponent(() => import("./search-view"), "SearchView") });
@@ -138,7 +141,7 @@ export function dashboardRouter(history?: RouterHistory) {
 		// Only gets the script of the page that a link leads to. No route has a loader, so this asks for no data.
 		defaultPreload: "intent",
 		routeTree: root.addChildren([
-			commander, explorer, search, system, station, backend, account, pair, enroll, confirm,
+			commander, bookmarks, explorer, search, system, station, backend, account, pair, enroll, confirm,
 			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${firstSection}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),

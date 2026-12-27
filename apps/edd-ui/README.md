@@ -8,6 +8,7 @@ The dashboard has these pages. `/` opens the first.
 | `/search` | [Searches](#search) for markets, stations and systems |
 | `/system/{address}` | [One system](#systems-and-stations): its factions and their influence, bodies and stations |
 | `/station/{id}` | [One station](#systems-and-stations): services, market, outfitting and shipyard, or the progress of a construction site |
+| `/bookmarks` | The places that a player [keeps](../../docs/BOOKMARKS.md), to find, sort and change |
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
 | `/backend` | Maintenance: coverage, imports and operational reports |
 | `/account` | The signed-in person's [account](../../docs/ACCOUNTS.md), if the server has accounts |
@@ -1129,6 +1130,7 @@ interpret sentences. It is in `src/next/find`, and all but the box loads when it
 
 | Category | Names from | A match opens |
 | --- | --- | --- |
+| [Bookmarks](../../docs/BOOKMARKS.md), by title, name and tag | The player's own list | The system on the map, or the page of the place |
 | Systems | `GET /v1/galaxy/systems` | The system, on the map or as a page |
 | Stations, with settlements and carriers by call sign | `POST /v1/dashboard/search/galaxy/names` | The station |
 | Bodies | The same route | The bodies of its system |

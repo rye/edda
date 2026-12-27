@@ -44,6 +44,7 @@ async fn serves_the_react_pages_and_their_assets() {
 	for path in [
 		"/",
 		"/explorer",
+		"/bookmarks",
 		"/account",
 		"/enroll",
 		"/confirm",

@@ -303,6 +303,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/missions",
 		"/v1/commander/vouchers",
 		"/v1/commander/crime-debts",
+		"/v1/commander/trades",
 		"/v1/commander/system-survey",
 		"/v1/commander/profile",
 		"/v1/commander/wealth",

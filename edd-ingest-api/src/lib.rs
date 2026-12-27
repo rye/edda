@@ -51,6 +51,7 @@ mod startup;
 mod store_reads;
 mod system_survey;
 mod technology_brokers;
+mod trades;
 mod unsold_data;
 mod vouchers;
 mod wealth;
@@ -117,6 +118,9 @@ mod vouchers_tests;
 
 #[cfg(test)]
 mod crime_debts_tests;
+
+#[cfg(test)]
+mod trades_tests;
 
 mod admin;
 pub use admin::run_admin;

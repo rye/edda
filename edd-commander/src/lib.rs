@@ -64,5 +64,5 @@ pub use repository::{
 pub use edd_commander_state::{
 	analyzed_organics, body_scans, commander_profile, community_goals, construction, crime_debts,
 	engineers, event_support, faction_reputation, missions, owned_ships, powerplay, ranks,
-	route_journal, technology_brokers, unsold_data, vouchers,
+	route_journal, technology_brokers, trades, unsold_data, vouchers,
 };

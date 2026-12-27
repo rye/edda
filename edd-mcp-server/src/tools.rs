@@ -8,8 +8,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use edd_domain::query::{
 	ConstructionHaulQuery, ConstructionQuery, CrimeDebtsQuery, FactionReputationQuery,
-	MissionsQuery, OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, VouchersQuery,
-	WealthQuery,
+	MissionsQuery, OwnedShipsQuery, QueryPerformanceQuery, TradesQuery, UnsoldDataQuery,
+	VouchersQuery, WealthQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -160,6 +160,26 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/crime-debts", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report what the commander bought and sold at markets, and what the cargo aboard cost, rebuilt from their own journal. trades has the totals of a time range: from (inclusive) and to (exclusive) are RFC 3339 game times, and without them the range is everything captured. trades.sales.profit is what the game states: the credits received minus units times AvgPricePaid. Where that price is 0 (without_price_paid), all of the sale counts as profit; the game doesn't say why, so report sales_without_price_paid and credits_without_price_paid with the profit. view=trades (default): each purchase and sale in the range with commodity, units, price, credits, station and time, the latest first; a sale also has cost, profit, stolen, illegal and black_market. view=cargo: what is aboard now, the largest known cost first; the time range doesn't apply. The cost of cargo is the purchases since the hold was last empty, at their average price. It is null when cargo was mined, collected, given for a mission or transferred (unpriced says which), and while cargo.reasons is not empty; known_cost is the part that is known. null means unknown, not zero. Limpets are not cargo here. Only market trades count: no fuel, repairs, fines or mission rewards, and no credits per hour. Read may_be_outdated and reasons of trades and cargo first, for each apart: start_unknown (what was before the captured journal is missing), transport_gap, events_not_yet_processed, unreadable_line, malformed_event and limit_reached; for cargo also more_than_known (more left the hold than was known to be in it), fewer_aboard (the game counted less), price_disagrees (a sale stated another average price, so a purchase may be missing) and uncertain_death. An empty hold or the list at a game start settles the cargo; a missed trade stays missing in its time range.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_trades(
+		&self,
+		Parameters(args): Parameters<TradesQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/trades", &args) => result,
 		})
 	}
 

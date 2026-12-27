@@ -140,6 +140,16 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn trades(
+		&self,
+		query: edd_domain::query::TradesQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::trades::view(commander.trades(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_trades_query"))
+		})
+		.await
+	}
 	pub(crate) async fn commander_profile(&self) -> Result<Value, Failure> {
 		self.read_journal(move |commander, position| {
 			Ok(crate::commander_profile::view(

@@ -21,6 +21,7 @@ ignored `.eddington/plans/`.
 | Open and recently ended missions | [missions](MISSIONS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Bounty vouchers and combat bonds not redeemed | [vouchers](VOUCHERS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Fines and bounties the commander owes | [crime debts](CRIME-DEBTS.md) | `edd-commander-state`, `edd-ingest-api` |
+| What trades earned and what the cargo aboard cost | [trades](TRADES.md) | `edd-commander-state`, `edd-ingest-api` |
 | Commander name, credits and wealth at game starts, lifetime totals | [commander profile](COMMANDER-PROFILE.md) | `edd-commander-state`, `edd-ingest-api` |
 | Ranks, rank progress and reputation, also with minor factions | [ranks](RANKS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Engineer progress | [engineers](ENGINEERS.md) | `edd-commander-state`, `edd-ingest-api` |

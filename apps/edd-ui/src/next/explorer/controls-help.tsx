@@ -6,7 +6,7 @@ const pointer: readonly (readonly [string, string])[] = [
 	["Drag", "Pan in 2D, orbit in 3D"],
 	["Shift-drag or right-drag", "Pan in 3D"],
 	["Scroll", "Zoom"],
-	["Click", "Select a system or open a cell"],
+	["Click", "Select a system, also by its name, or open a cell"],
 	["Double-click", "Go into a system"],
 	["Scroll in at the closest view", "Go into the selected system, or the one at the pointer"],
 ];
@@ -16,7 +16,7 @@ const touch: readonly (readonly [string, string])[] = [
 	["Map buttons", "Turn on in Options. Tap or hold a button to zoom, turn or tilt."],
 	["Pinch", "Zoom around the midpoint and, at the closest view, go into a system"],
 	["Twist", "Turn around the midpoint in 3D"],
-	["Tap", "Select a system or open a cell"],
+	["Tap", "Select a system, also by its name, or open a cell"],
 ];
 const keys: readonly (readonly [string, string])[] = [
 	["Arrows", "Pan"],

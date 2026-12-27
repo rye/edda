@@ -5,11 +5,11 @@ import { lens, moveByTouch, none, pointAt, projectTo } from "../src/next/orrery/
 const size = { width: 960, height: 640 };
 const start = { x: 340, y: 220 };
 
-test("system drag pans and coasts, while a five-pixel wobble still selects", () => {
+test("system drag pans and coasts, while the wobble of a finger still selects", () => {
 	for (const flat of [true, false]) {
-		const touch = new TouchGesture(5);
+		const touch = new TouchGesture();
 		touch.down(1, start, 0);
-		const wobble = { x: 344, y: 223 };
+		const wobble = { x: 348, y: 225 };
 		touch.move(1, wobble, 12);
 		expect(touch.sample(flat)).toBeUndefined();
 		expect(touch.release(1, wobble, 20, false, false).tap).toEqual(start);

@@ -2,27 +2,57 @@
 // grid in 3D, landmarks, the region box, numbered search targets, and the
 // selected system's ring, label and stalk. Ordinary 2D canvas calls over the
 // splat image.
-import { project, projection, type Camera, type Vec3, type Viewport } from "./camera";
+import { project, projection, type Camera, type ScreenPoint, type Vec3, type Viewport } from "./camera";
 import type { Box } from "./stale";
 
-export interface OverlayLandmark { priority?: boolean; name: string; position: Vec3 }
+export interface OverlayLandmark { priority?: boolean; name: string; position: Vec3; address?: string }
 export interface OverlayInput {
 	camera: Camera;
 	viewport: Viewport;
 	dpr: number;
 	landmarks: readonly OverlayLandmark[];
 	/** Systems a search found, each with its number in the list. */
-	targets?: readonly { position: Vec3; label: string }[];
+	targets?: readonly { position: Vec3; label: string; address?: string }[];
 	selected?: { position: Vec3; label: string };
 	box?: Box;
 	colors: { text: string; halo: string; grid: string; marker: string; box: string };
 }
 
 export const landmarks: readonly OverlayLandmark[] = [
-	{ name: "Sol", position: { x: 0, y: 0, z: 0 } },
-	{ name: "Sagittarius A*", position: { x: 25.21875, y: -20.90625, z: 25899.96875 } },
-	{ name: "Colonia", position: { x: -9530.5, y: -910.28125, z: 19808.125 } },
+	{ name: "Sol", position: { x: 0, y: 0, z: 0 }, address: "10477373803" },
+	{ name: "Sagittarius A*", position: { x: 25.21875, y: -20.90625, z: 25899.96875 }, address: "20578934" },
+	{ name: "Colonia", position: { x: -9530.5, y: -910.28125, z: 19808.125 }, address: "3238296097059" },
 ];
+
+/** A system that the overlay marks: where its mark and its name are on the screen. */
+export interface Mark {
+	address: string;
+	position: Vec3;
+	x: number;
+	y: number;
+	name?: { left: number; right: number; baseline: number };
+}
+/** How far from a system a press can be and still select it, in CSS pixels. */
+export const pressReach = { mouse: 10, finger: 22 };
+
+/**
+ * The marked system that a press means, or undefined: the one whose name is there, else
+ * the nearest. A mark stands out from the stars around it, so the nearest of those, at a
+ * distance of `star`, only wins if it is less than half as far away, and the mark is not
+ * within half the reach. A star that is this close to a mark takes a closer view.
+ */
+export function pickMark(marks: readonly Mark[], { x, y }: ScreenPoint, reach: number, star = Infinity): Mark | undefined {
+	// Later names are drawn over earlier ones.
+	const named = marks.findLast(({ name }) => name && x >= name.left - 2 && x <= name.right + 2 && y >= name.baseline - 13 && y <= name.baseline + 5);
+	if (named) return named;
+	let best: Mark | undefined;
+	let nearest = Math.min(reach, Math.max(reach / 2, 2 * star));
+	for (const mark of marks) {
+		const away = Math.hypot(mark.x - x, mark.y - y);
+		if (away <= nearest) [best, nearest] = [mark, away];
+	}
+	return best;
+}
 
 /** Segments with an end farther than this many CSS pixels from the origin are not stroked. */
 const offscreenLimit = 50_000;
@@ -41,7 +71,8 @@ export function scaleBar(pxPerLy: number, maxPx = 120) {
 	return { ly, px: ly * pxPerLy };
 }
 
-export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) {
+/** Draws the overlay, and says where the systems are that it marks. */
+export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput): Mark[] {
 	const { camera, viewport, dpr, colors } = input;
 	const p = projection(camera, viewport);
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -86,18 +117,27 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 	}
 	ctx.font = "12px system-ui, sans-serif";
 	ctx.lineJoin = "round";
-	const label = (text: string, x: number, y: number) => {
-		const left = Math.max(2, Math.min(x + 7, viewport.width - ctx.measureText(text).width - 4));
+	const drawn: Mark[] = [];
+	const marked = (address: string | undefined, position: Vec3, { x, y }: ScreenPoint) => {
+		if (!address) return;
+		const mark: Mark = { address, position, x, y };
+		drawn.push(mark);
+		return mark;
+	};
+	const label = (text: string, x: number, y: number, mark?: Mark) => {
+		const width = ctx.measureText(text).width;
+		const left = Math.max(2, Math.min(x + 7, viewport.width - width - 4));
 		const top = y < 18 ? y + 16 : y - 6;
 		ctx.lineWidth = 3;
 		ctx.strokeStyle = colors.halo;
 		ctx.strokeText(text, left, top);
 		ctx.fillStyle = colors.text;
 		ctx.fillText(text, left, top);
+		if (mark) mark.name = { left, right: left + width, baseline: top };
 	};
 	// Lay text out after the markers. Reserve the selection and commander
 	// first, then fit the nearest target numbers and ordinary landmarks.
-	const labels: { text: string; x: number; y: number; priority: number }[] = [];
+	const labels: { text: string; x: number; y: number; priority: number; mark?: Mark }[] = [];
 	const inside = (point: { x: number; y: number }) => point.x >= -20 && point.y >= -20 && point.x <= viewport.width + 20 && point.y <= viewport.height + 20;
 	const chosen = input.selected?.position;
 	/** At the selected system, so that the two names would cover each other in 3D as well. */
@@ -107,9 +147,10 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		if (!point || !inside(point)) continue;
 		ctx.fillStyle = colors.text;
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
+		const spot = marked(mark.address, mark.position, point);
 		if (collocated(mark) && mark.name === input.selected?.label) continue;
-		if (camera.mode === "3d" && !collocated(mark)) label(mark.name, point.x, point.y);
-		else labels.push({ text: mark.name, ...point, priority: mark.priority ? 2 : 0 });
+		if (camera.mode === "3d" && !collocated(mark)) label(mark.name, point.x, point.y, spot);
+		else labels.push({ text: mark.name, x: point.x, y: point.y, priority: mark.priority ? 2 : 0, mark: spot });
 	}
 	// Later targets are drawn first, so the nearest stay on top where they overlap.
 	for (const target of [...input.targets ?? []].reverse()) {
@@ -127,8 +168,9 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		ctx.lineWidth = 1.5;
 		ctx.strokeStyle = colors.box;
 		ctx.stroke();
-		if (camera.mode === "3d") label(target.label, point.x + 2, point.y);
-		else labels.push({ text: target.label, x: point.x + 2, y: point.y, priority: 1 });
+		const spot = marked(target.address, target.position, point);
+		if (camera.mode === "3d") label(target.label, point.x + 2, point.y, spot);
+		else labels.push({ text: target.label, x: point.x + 2, y: point.y, priority: 1, mark: spot });
 	}
 	if (input.selected) {
 		const { position } = input.selected;
@@ -155,7 +197,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 	}
 	const occupied: { left: number; right: number; baseline: number }[] = [];
 	const maxWidth = Math.max(1, viewport.width - 8);
-	for (const { text, x, y, priority } of labels.reverse().sort((a, b) => b.priority - a.priority)) {
+	for (const { text, x, y, priority, mark } of labels.reverse().sort((a, b) => b.priority - a.priority)) {
 		const width = Math.min(maxWidth, ctx.measureText(text).width);
 		const above = Math.max(14, Math.min(viewport.height - 5, y < 18 ? y + 16 : y - 6));
 		// Try adjacent columns for clustered numbers before moving farther away.
@@ -172,6 +214,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 					const right = left + width;
 					if (occupied.some(box => Math.abs(box.baseline - baseline) < 18 && left < box.right + 6 && right + 6 > box.left)) continue;
 					occupied.push({ left, right, baseline });
+					if (mark) mark.name = { left, right, baseline };
 					ctx.lineWidth = 3;
 					ctx.strokeStyle = colors.halo;
 					ctx.strokeText(text, left, baseline, maxWidth);
@@ -182,4 +225,5 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 			}
 		}
 	}
+	return drawn;
 }

@@ -27,7 +27,7 @@ import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
-import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
+import { drawOverlay, landmarks, pickMark, pressReach, scaleBar, type Mark } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
 import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
@@ -506,18 +506,18 @@ function Explorer({ coverage, explorer, credentials }: {
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
 		if (found?.kind === "cells") openCell(found.layer, hit.index, cellSource, observedAt);
 	}, [frame, openCell, cellSource, observedAt]);
-	const activate = useCallback((pixel: ScreenPoint) => {
-		const current = cameraRef.current;
-		if (source.kind === "tiles") {
-			const hit = pickSystem(frame, current, viewport, pixel, 10);
-			if (hit) {
-				selectAddress(hit.address, hit.position, false);
-				return;
-			}
-		}
-		const hit = pickCell(frame, current, viewport, pixel);
+	/** Where the overlay last drew its marks. */
+	const spots = useRef<Mark[]>([]);
+	const systemAt = useCallback((pixel: ScreenPoint, reach: number) => {
+		const star = source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, reach) : undefined;
+		return pickMark(spots.current, pixel, reach, star?.distancePx) ?? star;
+	}, [source, frame, viewport]);
+	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse) => {
+		const system = systemAt(pixel, reach);
+		if (system) return selectAddress(system.address, system.position, false);
+		const hit = pickCell(frame, cameraRef.current, viewport, pixel);
 		if (hit) openPickedCell(hit);
-	}, [source, frame, viewport, selectAddress, openPickedCell]);
+	}, [systemAt, frame, viewport, selectAddress, openPickedCell]);
 
 	// Closer than the map can come: into the system itself.
 	const commitOrrery = useCallback((change: Change, { camera, replace = false }: { camera?: Camera; replace?: boolean }) => {
@@ -576,10 +576,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Nearest targets: the panel owns the search; the map marks what it found.
 	const [targetsOpen, setTargetsOpen] = useState(false);
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
-	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, label: String(index + 1) })), [targets]);
+	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), [targets]);
 	const commanderAt = commander.location?.position;
-	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt }] : landmarks,
-		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
+	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : landmarks,
+		[commanderAt?.x, commanderAt?.y, commanderAt?.z, commander.location?.address]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
 	const [landing] = useState(() => new LandingTimer());
 	const [tileFade] = useState(() => new TileFade());
@@ -653,7 +653,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			}
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
-			drawOverlay(context, {
+			spots.current = drawOverlay(context, {
 				camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
 				colors: {
 					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
@@ -840,7 +840,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (touch.has(event.pointerId)) {
 			flushTouch();
 			const { tap, coast } = touch.end(event.pointerId, touchPixel(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
-			if (tap) activate(tap);
+			if (tap) activate(tap, pressReach.finger);
 			if (coast && !orrery.moving) {
 				gliding.current = true;
 				const from = cameraRef.current;
@@ -1031,7 +1031,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				}}
 				onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown}
 				onDoubleClick={event => {
-					const hit = !drawing && source.kind === "tiles" && pickSystem(frame, cameraRef.current, viewport, pixelOf(event), 10);
+					const hit = !drawing && systemAt(pixelOf(event), pressReach.mouse);
 					if (hit && directory) openOrrery("orrery", hit.position);
 				}} />
 			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />

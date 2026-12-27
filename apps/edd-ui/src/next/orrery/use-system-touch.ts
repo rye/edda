@@ -7,7 +7,7 @@ import { stillMotion } from "./settings";
 // Keep client coordinates relative to the origin at first contact, even if a
 // toolbar wraps while the fingers are down.
 export function useSystemTouch(flat: boolean, apply: (motion: TouchMotion) => void, enabled = true) {
-	const [input] = useState(() => new TouchGesture(5));
+	const [input] = useState(() => new TouchGesture());
 	const origin = useRef({ left: 0, top: 0 });
 	const frame = useRef(0);
 	const glide = useRef(0);

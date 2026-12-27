@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { bodiesPath } from "../src/next/bodies";
 import { homeCamera } from "../src/next/explorer/camera";
-import { drawOverlay } from "../src/next/explorer/overlay";
+import { drawOverlay, landmarks, pickMark, pressReach } from "../src/next/explorer/overlay";
 import { parseTargets, shortBodyName, targetLimit, targetRequest } from "../src/next/explorer/targets";
 
 const at = (address: unknown, name: string | null, position_ly: unknown) => ({ address, name, position_ly });
@@ -182,4 +182,30 @@ test.each(["2d", "3d"] as const)("a selected landmark has its name once in %s", 
 		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
 	});
 	expect(labels).toEqual(["Sol"]);
+});
+
+test.each(["2d", "3d"] as const)("a press on a landmark or its name selects it in %s, unless a star is much nearer", mode => {
+	const viewport = { width: 390, height: 600 };
+	const camera = { ...homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, mode), target: { x: 0, y: 0, z: 0 } };
+	const ctx = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+		get: (target, key: string) => target[key] ?? (() => {}),
+	}) as unknown as CanvasRenderingContext2D;
+	const colors = { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" };
+	// From this near, the other landmarks are out of the view.
+	const marks = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors });
+	expect(marks.map(({ address, x, y }) => [address, Math.round(x), Math.round(y)])).toEqual([["10477373803", 195, 300]]);
+	const press = (dx: number, dy: number, reach: number, star?: number) => pickMark(marks, { x: 195 + dx, y: 300 + dy }, reach, star)?.address;
+	const { finger, mouse } = pressReach;
+	expect(press(-15, 15, finger)).toBe("10477373803");
+	expect(press(-15, 15, mouse)).toBeUndefined();
+	expect(press(-20, 20, finger)).toBeUndefined();
+	// The name is to the right of the mark and above it.
+	expect(press(26, -10, mouse, 1)).toBe("10477373803");
+	expect(press(-11, 0, finger, 1)).toBe("10477373803");
+	expect(press(-16, 0, finger, 9)).toBe("10477373803");
+	expect(press(-16, 0, finger, 7)).toBeUndefined();
+	expect(press(-6, 0, mouse, 2)).toBeUndefined();
+	// The selected system keeps its mark, though its name is that of the selection.
+	const selected = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors, selected: { position: landmarks[0]!.position, label: "Sol" } });
+	expect(selected.map(({ address, name }) => [address, name])).toEqual([["10477373803", undefined]]);
 });

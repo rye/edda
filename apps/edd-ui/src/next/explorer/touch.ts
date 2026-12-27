@@ -7,6 +7,8 @@ import { clampDistance, orbit, panBy, projection, unproject, type Camera, type S
 
 const gap = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const slop = 4;
+/** How far a finger can slip in CSS pixels before a tap becomes a drag. One that comes down flat easily moves this far. */
+export const tapSlack = 10;
 
 function pair([a, b]: ScreenPoint[]) {
 	return {
@@ -62,7 +64,7 @@ export type TouchMotion = {
 };
 
 export class TouchGesture {
-	constructor(private readonly tapRadius = slop) {}
+	constructor(private readonly tapRadius = tapSlack) {}
 
 	get active() { return this.points.size > 0; }
 	get dragged() { return this.single && gap(this.start[0], [...this.points.values()][0]) > this.tapRadius; }

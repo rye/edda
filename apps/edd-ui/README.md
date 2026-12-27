@@ -203,6 +203,9 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
 - `worlds.ts` has worlds with seas: their ice, deserts and clouds follow from the temperature and the pressure, and their
   coasts are made up. `earth.ts` has those of Earth, simplified from [Natural Earth](https://www.naturalearthdata.com/), which
   is in the public domain.
+- `lights.ts` has the lights on night sides: a dot for each recorded port on the ground of a world where ships can land, and
+  the lights of cities on worlds like Earth, by the population of their system. Neither place nor population is recorded for a
+  world, so nothing on the page may say how many people live on one.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
   Three programs draw bodies (`drawnBy` in `shaders.ts`): one for stars and giants, one for rock and ice, and one for worlds

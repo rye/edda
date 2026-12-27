@@ -86,6 +86,7 @@ impl Watch {
 					after_sequence: 0,
 					ended: None,
 				}],
+				legs: Vec::new(),
 				stops: vec![stop(StopKind::Lead, SYSTEM)],
 				systems: std::iter::once((SYSTEM.unsigned_abs(), SystemEvidence::default()))
 					.collect(),
@@ -151,6 +152,8 @@ fn stop(kind: StopKind, address: i64) -> ExpeditionStop {
 		position_ly: [0.0; 3],
 		note: None,
 		skipped: false,
+		leg: 0,
+		added: None,
 	}
 }
 

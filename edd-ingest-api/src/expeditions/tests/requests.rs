@@ -397,6 +397,13 @@ async fn a_change_that_makes_no_sense_changes_nothing() {
 		stop(|stop| stop["note"] = json!("x".repeat(513))),
 		stop(|stop| stop["position_ly"] = json!([1, 2])),
 		stop(|stop| stop["skipped"] = json!(true)),
+		json!({"action": "start"}),
+		json!({"action": "start", "aim": "plunder"}),
+		json!({"action": "start", "aim": "free", "keep": true}),
+		json!({"action": "change_aim", "expedition": "any"}),
+		json!({"action": "change_aim", "aim": "free"}),
+		json!({"action": "add_stops", "expedition": "any", "stops": []}),
+		json!({"action": "finish", "expedition": "any", "aim": "free"}),
 	];
 	for change in &invalid {
 		let (status, body) = server.change(change).await;
@@ -446,11 +453,19 @@ fn the_oldest_finished_trips_make_room() {
 	let position = Position::at(5, 5, false);
 	for number in 0..=MAX_EXPEDITIONS {
 		let stops = vec![stop(StopKind::Lead, FIRST)];
-		let id = start(&mut kept, stops, &[], START, position)
+		let id = start(&mut kept, Aim::Survey, stops, &[], START, position)
 			.unwrap()
 			.unwrap();
 		if number < MAX_EXPEDITIONS {
-			alter(&mut kept, id, Action::Finish, START + 1, position).unwrap();
+			alter(
+				&mut kept,
+				id,
+				Action::Finish,
+				START + 1,
+				&BodyScans::default(),
+				position,
+			)
+			.unwrap();
 		}
 		save(&temp.0, &mut kept).unwrap();
 	}
@@ -459,6 +474,192 @@ fn the_oldest_finished_trips_make_room() {
 	assert!(again.expeditions.last().unwrap().is_active());
 	// The clock went back, and the end still comes after the start.
 	let id = again.expeditions.last().unwrap().id.clone();
-	alter(&mut kept, id, Action::Finish, 1, position).unwrap();
+	alter(
+		&mut kept,
+		id,
+		Action::Finish,
+		1,
+		&BodyScans::default(),
+		position,
+	)
+	.unwrap();
 	assert_eq!(kept.expeditions.last().unwrap().ended_at(), Some(START));
+}
+
+fn change_aim(trip: &Value, aim: &str, stops: &Value, keep: bool) -> Value {
+	json!({"action": "change_aim", "expedition": trip["id"], "aim": aim, "stops": stops, "keep": keep})
+}
+
+#[tokio::test]
+async fn a_trip_without_a_plan_records_the_way_and_takes_stops_on_it() {
+	let temp = Temp::new();
+	let server = Server::open(&temp, None);
+	server.play(&[soon(-900, jump(0, HOME))]);
+	let (status, answer) = server
+		.change(&json!({"action": "start", "aim": "free"}))
+		.await;
+	assert_eq!(status, StatusCode::OK);
+	let trip = &answer["selected"];
+	assert_eq!(
+		(&trip["stops"], &trip["legs"][0]["aim"]),
+		(&json!([]), &json!("free"))
+	);
+	assert_eq!(trip["place"]["address"], HOME.to_string());
+	server.play(&[
+		soon(1, jump(0, FIRST)),
+		soon(2, honk(0, FIRST, 1)),
+		soon(3, jump(0, SECOND)),
+	]);
+	let id = &trip["id"];
+	let add = |stops: &[(&str, u64)], next: bool| json!({"action": "add_stops", "expedition": id, "stops": plan(stops)["stops"], "next": next});
+	// Been there, but not since it became a stop.
+	server
+		.change(&add(
+			&[place("waypoint", FIRST), place("fuel", SECOND)],
+			false,
+		))
+		.await;
+	let (_, trip) = server.change(&add(&[place("lead", THIRD)], true)).await;
+	assert_eq!(
+		statuses(&trip["selected"]),
+		["planned", "planned", "visited"]
+	);
+	assert_eq!(trip["selected"]["progress"]["remaining"], 2);
+	server.play(&[soon(4, jump(0, FIRST))]);
+	let trip = server.trip().await;
+	assert_eq!(statuses(&trip), ["planned", "honked", "visited"]);
+	assert_eq!(trip["stops"][1]["is_done"], true);
+	let (status, trail) = server.get("/trail").await;
+	assert_eq!(status, StatusCode::OK);
+	let steps = trail["steps"].as_array().unwrap().iter();
+	let way: Vec<_> = steps
+		.map(|step| step["address"].as_str().unwrap().to_owned())
+		.collect();
+	assert_eq!(
+		way,
+		[HOME, FIRST, SECOND, FIRST].map(|address| address.to_string())
+	);
+	let (status, _) = server.get("/trail?expedition=unknown").await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	// A stop that is not the one that the page showed is never skipped.
+	let skip = |name: &str| json!({"action": "skip", "expedition": id, "stop": 0, "name": name, "skipped": true});
+	assert_eq!(
+		server.change(&skip("Synthetic 101")).await,
+		(StatusCode::CONFLICT, json!({"error": "expedition_changed"}))
+	);
+	assert_eq!(
+		server.change(&skip("Synthetic 103")).await.0,
+		StatusCode::OK
+	);
+}
+
+#[tokio::test]
+async fn a_new_aim_keeps_what_was_done_and_drops_or_keeps_the_rest() {
+	let temp = Temp::new();
+	let server = Server::open(&temp, None);
+	server.play(&[soon(-900, jump(0, HOME))]);
+	let stops = [
+		place("lead", FIRST),
+		place("lead", SECOND),
+		place("return", HOME),
+	];
+	let (_, answer) = server.change(&plan(&stops)).await;
+	let trip = &answer["selected"];
+	assert_eq!(trip["legs"][0]["aim"], "survey");
+	// An older program can still read this one.
+	let file = temp.0.join("companion").join(EXPEDITIONS_FILE);
+	let stored = || std::fs::read_to_string(&file).unwrap();
+	assert!(!stored().contains("legs") && !stored().contains("added"));
+	server.play(&[soon(1, jump(0, FIRST))]);
+	let third = &plan(&[place("lead", THIRD)])["stops"];
+	let (status, kept) = server
+		.change(&change_aim(trip, "payday", third, true))
+		.await;
+	assert_eq!(status, StatusCode::OK);
+	let kept = &kept["selected"];
+	assert_eq!(
+		kept["progress"]["remaining"], 4,
+		"the first is not surveyed yet"
+	);
+	assert!(stored().contains("legs"));
+	server.play(&[soon(2, jump(0, SECOND))]);
+	let (_, new) = server
+		.change(&change_aim(trip, "free", &json!([]), false))
+		.await;
+	let new = &new["selected"];
+	assert_eq!(new["progress"]["remaining"], 0);
+	let left_out: Vec<_> = new["stops"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|stop| stop["is_left_out"] == true)
+		.collect();
+	assert_eq!(left_out, [false, false, true, true]);
+	assert_eq!(statuses(new), ["visited", "visited", "planned", "planned"]);
+	let aims: Vec<_> = new["legs"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|leg| leg["aim"].clone())
+		.collect();
+	assert_eq!(aims, ["survey", "payday", "free"]);
+	assert_eq!(new["expeditions"], Value::Null);
+
+	let finish = json!({"action": "finish", "expedition": trip["id"]});
+	server.change(&finish).await;
+	let (status, refused) = server
+		.change(&change_aim(trip, "payday", &json!([]), false))
+		.await;
+	assert_eq!(
+		(status, refused),
+		(
+			StatusCode::CONFLICT,
+			json!({"error": "expedition_finished"})
+		)
+	);
+}
+
+#[tokio::test]
+async fn stops_that_were_left_out_make_room_and_a_full_trip_says_so() {
+	let temp = Temp::new();
+	let server = Server::open(&temp, None);
+	server.play(&[soon(-900, jump(0, HOME))]);
+	let many = |from: u64| -> Value {
+		let stops: Vec<_> = (from..)
+			.take(MAX_EXPEDITION_STOPS)
+			.map(|address| ("lead", address))
+			.collect();
+		plan(&stops)
+	};
+	let (_, answer) = server.change(&many(1000)).await;
+	let trip = &answer["selected"];
+	server.play(&[soon(1, jump(0, 1000))]);
+	let more =
+		json!({"action": "add_stops", "expedition": trip["id"], "stops": many(5000)["stops"]});
+	assert_eq!(
+		server.change(&more).await,
+		(StatusCode::CONFLICT, json!({"error": "expedition_full"}))
+	);
+	assert_eq!(server.trip().await["progress"]["stops"], 64);
+	for from in [2000, 3000, 4000] {
+		let (status, _) = server
+			.change(&change_aim(trip, "payday", &many(from)["stops"], false))
+			.await;
+		assert_eq!(status, StatusCode::OK);
+	}
+	let trip = server.trip().await;
+	assert_eq!(trip["stops"].as_array().unwrap().len(), 192);
+	assert_eq!(
+		trip["stops"][0]["status"], "visited",
+		"what was reached stays"
+	);
+	assert_eq!(
+		trip["legs"][0]["stops"],
+		json!({"all": 64, "done": 0, "left_out": 63})
+	);
+	assert_eq!(
+		trip["legs"][1]["stops"],
+		json!({"all": 64, "done": 0, "left_out": 64})
+	);
+	assert_eq!(trip["progress"]["remaining"], 64);
 }

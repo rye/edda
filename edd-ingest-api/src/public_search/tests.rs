@@ -911,6 +911,11 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 			[401, 401, 401, 401, 200],
 		),
 		(
+			"/v1/commander/expeditions/trail".into(),
+			None,
+			[401, 401, 401, 401, 404],
+		),
+		(
 			"/v1/commander/vouchers".into(),
 			None,
 			[401, 401, 401, 401, 200],
@@ -929,6 +934,11 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 			"/v1/dashboard/commander/expeditions".into(),
 			None,
 			[401, 401, 200, 200, 401],
+		),
+		(
+			"/v1/dashboard/commander/expeditions/trail".into(),
+			None,
+			[401, 401, 404, 404, 401],
 		),
 		("/v1/commanders".into(), None, [401, 401, 401, 401, 200]),
 		// Enabling visitor searches neither enables background jobs nor grants

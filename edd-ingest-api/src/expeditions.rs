@@ -2,11 +2,12 @@
 //! had then, and what became of each stop.
 //!
 //! What the commander did is read from the journal each time and never stored. The
-//! file beside the captured routes keeps only the plan and the checks of the
+//! file beside the captured routes keeps only the plan, its aims and the checks of the
 //! catalog, which nothing can repeat later. All of it is private: it is never
 //! written to the catalog, and a log line names no system.
 mod attribution;
 mod evidence;
+mod trail;
 mod view;
 mod worker;
 
@@ -26,10 +27,14 @@ use axum::{
 	http::{HeaderMap, StatusCode, header},
 	routing::{get, post},
 };
-use edd_commander::{Commander, body_scans::MARGIN_SECONDS};
+use edd_commander::{
+	Commander,
+	body_scans::{BodyScans, MARGIN_SECONDS},
+};
 use edd_journal_protocol::expeditions::{
-	EXPEDITIONS_FILE, Expedition, ExpeditionEnd, ExpeditionPart, ExpeditionStop, Expeditions,
-	MAX_EXPEDITION_PARTS, MAX_EXPEDITION_STOPS, MAX_EXPEDITIONS, MAX_EXPEDITIONS_BYTES, StopKind,
+	Aim, EXPEDITIONS_FILE, Expedition, ExpeditionEnd, ExpeditionLeg, ExpeditionPart,
+	ExpeditionStop, Expeditions, MAX_EXPEDITION_LEGS, MAX_EXPEDITION_PARTS, MAX_EXPEDITION_STOPS,
+	MAX_EXPEDITIONS, MAX_EXPEDITIONS_BYTES, StopAdded, StopKind,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -163,6 +168,7 @@ impl Own {
 	pub(crate) fn reads(&self, prefix: &str, reader: Credential) -> Router {
 		Router::new()
 			.route(&format!("{prefix}/expeditions"), get(show))
+			.route(&format!("{prefix}/expeditions/trail"), get(show_trail))
 			.layer(axum::middleware::map_response(crate::companion::no_store))
 			.with_state((self.clone(), reader))
 	}
@@ -203,15 +209,7 @@ impl Own {
 		commander: &Commander,
 		position: Position,
 	) -> Result<Value, Failure> {
-		let index = match chosen {
-			Some(id) => Some(
-				kept.expeditions
-					.iter()
-					.position(|own| own.id == id)
-					.ok_or_else(|| fail(FailureKind::NotFound, "expedition_not_found"))?,
-			),
-			None => kept.expeditions.iter().position(Expedition::is_active),
-		};
+		let index = choose(&kept, chosen)?;
 		if let Some(index) = index {
 			// What was captured since it was last saved.
 			evidence::plotted(&mut kept.expeditions[index], plots);
@@ -219,10 +217,25 @@ impl Own {
 		Ok(view::view(
 			&kept,
 			index,
-			commander.body_scans(),
-			position,
+			view::Journal {
+				scans: commander.body_scans(),
+				unsold: commander.unsold_data(),
+				position,
+			},
 			self.worker.is_some(),
 		))
+	}
+}
+
+/// The place of the trip with this ID, or else of the one that goes on.
+fn choose(kept: &Expeditions, id: Option<&str>) -> Result<Option<usize>, Failure> {
+	let mut trips = kept.expeditions.iter();
+	match id {
+		Some(id) => trips
+			.position(|own| own.id == id)
+			.map(Some)
+			.ok_or_else(|| fail(FailureKind::NotFound, "expedition_not_found")),
+		None => Ok(trips.position(Expedition::is_active)),
 	}
 }
 
@@ -245,23 +258,48 @@ fn authorize(reader: &Credential, headers: &HeaderMap) -> Result<(), HttpError> 
 	))
 }
 
+fn chosen(query: Result<Query<Choice>, QueryRejection>) -> Result<Option<String>, Failure> {
+	query
+		.ok()
+		.map(|Query(choice)| choice.expedition)
+		.filter(|id| id.as_ref().is_none_or(|id| id.len() <= 64))
+		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_expedition_query"))
+}
+
+/// Where the commander went. It is long, so it is not a part of the other answer, which
+/// says with `trail_through` whether there is more of it.
+async fn show_trail(
+	State((own, reader)): State<Shared>,
+	headers: HeaderMap,
+	query: Result<Query<Choice>, QueryRejection>,
+) -> Result<Json<Value>, HttpError> {
+	authorize(&reader, &headers)?;
+	let id = chosen(query)?;
+	let answer = own
+		.read(move |own, commander, position| {
+			let kept = own.stored(Files::load)?;
+			let index = choose(&kept, id.as_deref())?
+				.ok_or_else(|| fail(FailureKind::NotFound, "expedition_not_found"))?;
+			let own = &kept.expeditions[index];
+			let trail = view::Context::new(own, commander.body_scans(), position).trail;
+			Ok(trail::steps(own, &trail, commander.unsold_data()))
+		})
+		.await?;
+	Ok(Json(answer))
+}
+
 async fn show(
 	State((own, reader)): State<Shared>,
 	headers: HeaderMap,
 	query: Result<Query<Choice>, QueryRejection>,
 ) -> Result<Json<Value>, HttpError> {
 	authorize(&reader, &headers)?;
-	let choice = query
-		.ok()
-		.map(|Query(choice)| choice)
-		.filter(|choice| choice.expedition.as_ref().is_none_or(|id| id.len() <= 64))
-		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_expedition_query"))?;
+	let id = chosen(query)?;
 	let (answer, is_old) = own
 		.read(move |own, commander, position| {
 			let (kept, plots) = own.stored(|files| Ok((files.load()?, files.plots()?)))?;
 			let is_old = worker::is_old(&kept, now());
-			let chosen = choice.expedition.as_deref();
-			let answer = own.view(kept, &plots, chosen, commander, position)?;
+			let answer = own.view(kept, &plots, id.as_deref(), commander, position)?;
 			Ok((answer, is_old))
 		})
 		.await?;
@@ -280,6 +318,8 @@ enum Kind {
 	Resume,
 	Delete,
 	Skip,
+	ChangeAim,
+	AddStops,
 }
 
 /// What a client sends. An enum with the action as its tag could not read numbers,
@@ -288,53 +328,99 @@ enum Kind {
 #[serde(deny_unknown_fields)]
 struct Change {
 	action: Kind,
-	/// To start with.
+	/// To start with, for a new aim, or to add.
 	stops: Option<Vec<NewStop>>,
+	/// To start with, or the new one.
+	aim: Option<Aim>,
+	/// The stops that are left stay with a new aim.
+	keep: Option<bool>,
+	/// The new stops come before those that are left.
+	next: Option<bool>,
 	/// The trip that any other action is about.
 	expedition: Option<String>,
 	/// The place in the order of a stop to skip, or not to skip.
 	stop: Option<usize>,
+	/// Its name, so that another stop is never skipped in its place.
+	name: Option<String>,
 	skipped: Option<bool>,
 }
 
 impl Change {
 	/// None if a part is missing, invalid or not of this action.
 	fn read(self) -> Option<Step> {
-		let action = match (self.action, self.stop, self.skipped) {
-			(Kind::Start, None, None) if self.expedition.is_none() => {
-				let stops = self.stops?;
-				if !(1..=MAX_EXPEDITION_STOPS).contains(&stops.len()) {
-					return None;
-				}
-				let stops: Option<_> = stops.into_iter().map(NewStop::read).collect();
-				return stops.map(Step::Start);
+		let Self {
+			action,
+			stops,
+			aim,
+			keep,
+			next,
+			expedition,
+			stop,
+			name,
+			skipped,
+		} = self;
+		let has_stops = stops.is_some();
+		let stops = NewStop::read_all(stops.unwrap_or_default())?;
+		let alter = |action| expedition.clone().map(|id| Step::Alter(id, action));
+		match (action, stop, name, skipped, keep, next) {
+			// Without an aim, it is a survey of its stops.
+			(Kind::Start, None, None, None, None, None)
+				if expedition.is_none() && (aim.is_some() || !stops.is_empty()) =>
+			{
+				Some(Step::Start(aim.unwrap_or_default(), stops))
 			}
-			(Kind::Finish, None, None) => Action::Finish,
-			(Kind::Resume, None, None) => Action::Resume,
-			(Kind::Delete, None, None) => Action::Delete,
-			(Kind::Skip, Some(stop), Some(skipped)) => Action::Skip { stop, skipped },
-			_ => return None,
-		};
-		if self.stops.is_some() {
-			return None;
+			(Kind::ChangeAim, None, None, None, keep, None) => alter(Action::ChangeAim {
+				aim: aim?,
+				stops,
+				keep: keep.unwrap_or_default(),
+			}),
+			(Kind::AddStops, None, None, None, None, next)
+				if aim.is_none() && !stops.is_empty() =>
+			{
+				alter(Action::AddStops {
+					stops,
+					next: next.unwrap_or_default(),
+				})
+			}
+			_ if has_stops || aim.is_some() => None,
+			(Kind::Finish, None, None, None, None, None) => alter(Action::Finish),
+			(Kind::Resume, None, None, None, None, None) => alter(Action::Resume),
+			(Kind::Delete, None, None, None, None, None) => alter(Action::Delete),
+			(Kind::Skip, Some(stop), name, Some(skipped), None, None) => alter(Action::Skip {
+				stop,
+				name,
+				skipped,
+			}),
+			_ => None,
 		}
-		self.expedition.map(|id| Step::Alter(id, action))
 	}
 }
 
 /// A change whose parts are checked.
 enum Step {
-	Start(Vec<ExpeditionStop>),
+	Start(Aim, Vec<ExpeditionStop>),
 	/// Of the trip with this ID.
 	Alter(String, Action),
 }
 
-#[derive(Clone, Copy)]
 enum Action {
 	Finish,
 	Resume,
 	Delete,
-	Skip { stop: usize, skipped: bool },
+	Skip {
+		stop: usize,
+		name: Option<String>,
+		skipped: bool,
+	},
+	ChangeAim {
+		aim: Aim,
+		stops: Vec<ExpeditionStop>,
+		keep: bool,
+	},
+	AddStops {
+		stops: Vec<ExpeditionStop>,
+		next: bool,
+	},
 }
 
 #[derive(Deserialize)]
@@ -349,6 +435,13 @@ struct NewStop {
 }
 
 impl NewStop {
+	fn read_all(stops: Vec<Self>) -> Option<Vec<ExpeditionStop>> {
+		if stops.len() > MAX_EXPEDITION_STOPS {
+			return None;
+		}
+		stops.into_iter().map(Self::read).collect()
+	}
+
 	fn read(self) -> Option<ExpeditionStop> {
 		let address = match self.address {
 			Some(text) => Some(text.parse().ok()?),
@@ -361,6 +454,8 @@ impl NewStop {
 			position_ly: self.position_ly,
 			note: self.note,
 			skipped: false,
+			leg: 0,
+			added: None,
 		};
 		stop.valid().then_some(stop)
 	}
@@ -395,8 +490,10 @@ async fn change(
 				let mut kept = files.load()?;
 				let plots = files.plots()?;
 				let chosen = match step {
-					Step::Start(stops) => start(&mut kept, stops, &plots, now, position),
-					Step::Alter(id, action) => alter(&mut kept, id, action, now, position),
+					Step::Start(aim, stops) => start(&mut kept, aim, stops, &plots, now, position),
+					Step::Alter(id, action) => {
+						alter(&mut kept, id, action, now, commander.body_scans(), position)
+					}
 				};
 				if chosen.is_ok() {
 					files.save(&mut kept)?;
@@ -413,6 +510,7 @@ async fn change(
 
 fn start(
 	kept: &mut Expeditions,
+	aim: Aim,
 	stops: Vec<ExpeditionStop>,
 	plots: &[reconnaissance::Plot],
 	now: i64,
@@ -422,6 +520,14 @@ fn start(
 		return Err(fail(FailureKind::Conflict, "expedition_active"));
 	}
 	let id = uuid::Uuid::new_v4().to_string();
+	// An older program can read a survey of its stops, and nothing else.
+	let is_plain = aim == Aim::Survey && !stops.is_empty();
+	let leg = (!is_plain).then_some(ExpeditionLeg {
+		aim,
+		started_at: now,
+		after_sequence: position.received_through,
+		forgotten_stops: 0,
+	});
 	let mut own = Expedition {
 		id: id.clone(),
 		parts: vec![ExpeditionPart {
@@ -429,6 +535,7 @@ fn start(
 			after_sequence: position.received_through,
 			ended: None,
 		}],
+		legs: leg.into_iter().collect(),
 		stops,
 		systems: std::collections::BTreeMap::new(),
 	};
@@ -443,6 +550,7 @@ fn alter(
 	id: String,
 	action: Action,
 	now: i64,
+	scans: &BodyScans,
 	position: Position,
 ) -> Result<Option<String>, Failure> {
 	let conflict = |code| Err(fail(FailureKind::Conflict, code));
@@ -483,15 +591,104 @@ fn alter(
 			kept.expeditions.remove(index);
 			return Ok(None);
 		}
-		Action::Skip { stop, skipped } => {
+		Action::Skip {
+			stop,
+			name,
+			skipped,
+		} => {
 			let stop = own
 				.stops
 				.get_mut(stop)
 				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_expedition_change"))?;
+			if name.is_some_and(|name| name != stop.name) {
+				return conflict("expedition_changed");
+			}
 			stop.skipped = skipped;
+		}
+		Action::ChangeAim { .. } | Action::AddStops { .. } if !own.is_active() => {
+			return conflict("expedition_finished");
+		}
+		Action::ChangeAim { aim, stops, keep } => {
+			if own.legs().len() >= MAX_EXPEDITION_LEGS {
+				return conflict("expedition_aim_changed_too_often");
+			}
+			let left = view::Context::new(own, scans, position).stops();
+			own.legs = own.legs();
+			let before = own.leg();
+			own.legs.push(ExpeditionLeg {
+				aim,
+				started_at: now,
+				after_sequence: position.received_through,
+				forgotten_stops: 0,
+			});
+			let kept = own
+				.stops
+				.iter_mut()
+				.zip(left)
+				.filter(|(stop, (_, is_left))| keep && *is_left && stop.leg == before);
+			for (stop, _) in kept {
+				stop.leg = before + 1;
+			}
+			let end = own.stops.len();
+			add(own, stops, end, scans, now, position)?;
+		}
+		Action::AddStops { stops, next } => {
+			let left = view::Context::new(own, scans, position).stops();
+			let mut of_leg = own.stops.iter().zip(left);
+			let first = of_leg.position(|(stop, (_, is_left))| is_left && stop.leg == own.leg());
+			let at = first.filter(|_| next).unwrap_or(own.stops.len());
+			add(own, stops, at, scans, now, position)?;
 		}
 	}
 	Ok(Some(id))
+}
+
+/// Puts more stops into the leg that goes on. If there is no room for them, the oldest
+/// stops go that were left out when an aim changed.
+fn add(
+	own: &mut Expedition,
+	stops: Vec<ExpeditionStop>,
+	at: usize,
+	scans: &BodyScans,
+	now: i64,
+	position: Position,
+) -> Result<(), Failure> {
+	let leg = own.leg();
+	let added = Some(StopAdded {
+		at: now,
+		after_sequence: position.received_through,
+	});
+	let new = stops
+		.into_iter()
+		.map(|stop| ExpeditionStop { leg, added, ..stop });
+	own.stops.splice(at..at, new);
+	if own.has_room() {
+		return Ok(());
+	}
+	let context = view::Context::new(own, scans, position);
+	let mut reached: Vec<_> = context
+		.stops()
+		.into_iter()
+		.map(|(there, _)| there)
+		.collect();
+	let left_out = own.stops.iter().filter_map(|stop| stop.address);
+	let unseen: Vec<_> = left_out
+		.filter(|address| !context.visited(*address))
+		.collect();
+	while !own.has_room() {
+		let is_left_out = |(stop, there): (&ExpeditionStop, &bool)| stop.leg < leg && !there;
+		let oldest = own.stops.iter().zip(&reached).position(is_left_out);
+		let oldest = oldest.ok_or_else(|| fail(FailureKind::Conflict, "expedition_full"))?;
+		reached.remove(oldest);
+		let stop = own.stops.remove(oldest);
+		own.legs[stop.leg].forgotten_stops += 1;
+		if let Some(address) = stop.address.filter(|address| unseen.contains(address))
+			&& own.stops.iter().all(|stop| stop.address != Some(address))
+		{
+			own.systems.remove(&address);
+		}
+	}
+	Ok(())
 }
 
 fn now() -> i64 {

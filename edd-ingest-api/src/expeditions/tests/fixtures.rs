@@ -1,5 +1,6 @@
 //! The dashboard's fixtures of a trip: what the read answers for a synthetic one.
 use super::*;
+use edd_commander::unsold_data::UnsoldData;
 use std::fmt::Write as _;
 
 const FILE: &str = concat!(
@@ -9,7 +10,7 @@ const FILE: &str = concat!(
 const HEAD: &str = "\
 // Written by `EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib expeditions::tests::fixtures`
 // from the synthetic trip in edd-ingest-api/src/expeditions/tests/fixtures.rs.
-import type { ExpeditionsFeed } from \"../src/next/explorer/expedition/progress\";
+import type { ExpeditionsFeed, TrailFeed } from \"../src/next/explorer/expedition/progress\";
 ";
 
 const HOME: i64 = 90_000_000_001;
@@ -27,6 +28,8 @@ fn stops() -> Vec<ExpeditionStop> {
 		position_ly,
 		note: note.map(str::to_owned),
 		skipped: false,
+		leg: 0,
+		added: None,
 	};
 	let lead = StopKind::Lead;
 	vec![
@@ -86,7 +89,7 @@ fn star(seconds: i64, system: i64) -> Value {
 	event(
 		seconds,
 		json!({"event": "Scan", "ScanType": "AutoScan", "SystemAddress": system, "BodyID": 0,
-			"BodyName": "Synthetic A", "StarType": "K", "WasDiscovered": true, "WasMapped": false}),
+			"BodyName": "Synthetic A", "StarType": "K", "StellarMass": 0.7, "DistanceFromArrivalLS": 0.0, "WasDiscovered": true, "WasMapped": false}),
 	)
 }
 
@@ -180,7 +183,7 @@ fn check(own: &mut Expedition, seconds: i64, systems: &[Known]) {
 fn trip() -> Expedition {
 	let position = Position::at(1, 1, false);
 	let mut kept = Expeditions::default();
-	start(&mut kept, stops(), &[], START, position).unwrap();
+	start(&mut kept, Aim::Survey, stops(), &[], START, position).unwrap();
 	let mut own = kept.expeditions.remove(0);
 	own.id = "00000000-0000-4000-8000-000000000001".into();
 	own.stops[1].skipped = true;
@@ -238,11 +241,188 @@ fn trip() -> Expedition {
 	own
 }
 
+/// What the unsold data knows after the same events.
+fn unsold(events: &[Value]) -> UnsoldData {
+	let mut unsold = UnsoldData::default();
+	for (event, sequence) in events.iter().zip(1..) {
+		unsold.apply(event, sequence);
+	}
+	unsold
+}
+
+fn arrival(seconds: i64, system: i64, name: &str, place: [f64; 3]) -> Value {
+	event(
+		seconds,
+		json!({"event": "FSDJump", "StarSystem": name, "SystemAddress": system, "StarPos": place}),
+	)
+}
+
+fn world(seconds: i64, system: i64, body: u64, class: &str, seen_before: bool) -> Value {
+	event(
+		seconds,
+		json!({"event": "Scan", "ScanType": "Detailed", "SystemAddress": system, "BodyID": body, "BodyName": format!("Synthetic {body}"),
+			"PlanetClass": class, "TerraformState": "Terraformable", "MassEM": 0.8, "DistanceFromArrivalLS": 400.0,
+			"WasDiscovered": seen_before, "WasMapped": seen_before, "WasFootfalled": seen_before}),
+	)
+}
+
+fn mapped(seconds: i64, system: i64, body: u64) -> Value {
+	event(
+		seconds,
+		json!({"event": "SAAScanComplete", "SystemAddress": system, "BodyID": body, "BodyName": format!("Synthetic {body}"), "ProbesUsed": 4, "EfficiencyTarget": 6}),
+	)
+}
+
+const BEND: [i64; 5] = [
+	90_000_000_501,
+	90_000_000_502,
+	90_000_000_503,
+	90_000_000_504,
+	90_000_000_505,
+];
+
+/// When the aim changed, and the last record before that.
+const CHANGED: (i64, u64) = (4000, 17);
+const ADDED: (i64, u64) = (6000, 26);
+
+/// Two systems to earn from, then two that nobody had seen, with samples on the last.
+fn changing_events() -> Vec<Value> {
+	let sample = |seconds, species: &str, name: &str| {
+		event(
+			seconds,
+			json!({"event": "ScanOrganic", "ScanType": "Analyse", "SystemAddress": BEND[3], "Body": 6, "Genus": "$Synthetic_Genus;",
+				"Species": species, "Species_Localised": name, "WasLogged": false}),
+		)
+	};
+	vec![
+		event(
+			-5000,
+			json!({"event": "SellOrganicData", "BioData": [{"Species": "$Synthetic_Moss;", "Value": 4_500_000, "Bonus": 0}]}),
+		),
+		arrival(-900, HOME, "Synthuea Start", [0.0, 0.0, 0.0]),
+		arrival(300, NORTH[0], "Synthuea North 1", [0.0, 0.0, 18.0]),
+		star(302, NORTH[0]),
+		honk(310, NORTH[0], 3),
+		world(420, NORTH[0], 1, "High metal content body", true),
+		world(430, NORTH[0], 2, "Water world", true),
+		mapped(1100, NORTH[0], 1),
+		mapped(1500, NORTH[0], 2),
+		event(
+			1510,
+			json!({"event": "FSSAllBodiesFound", "SystemAddress": NORTH[0], "Count": 3}),
+		),
+		arrival(2000, BEND[0], "Synthuea Bend 1", [14.0, 3.0, 26.0]),
+		arrival(2100, EAST[0], "Synthuea East 1", [36.0, 0.0, 0.0]),
+		star(2102, EAST[0]),
+		honk(2110, EAST[0], 12),
+		world(2200, EAST[0], 1, "High metal content body", true),
+		mapped(3300, EAST[0], 1),
+		arrival(3900, BEND[1], "Synthuea Bend 2", [48.0, -4.0, 14.0]),
+		// The aim changes here.
+		honk(4100, BEND[1], 1),
+		arrival(4300, BEND[2], "Synthuea Bend 3", [52.0, 6.0, 31.0]),
+		star(4302, BEND[2]),
+		honk(4310, BEND[2], 7),
+		world(4400, BEND[2], 1, "Earthlike body", false),
+		mapped(5000, BEND[2], 1),
+		arrival(5400, BEND[3], "Synthuea Bend 4", [38.0, 2.0, 47.0]),
+		honk(5410, BEND[3], 9),
+		world(5500, BEND[3], 6, "High metal content body", false),
+		// Two stops are added here.
+		event(
+			6300,
+			json!({"event": "Disembark", "OnPlanet": true, "SystemAddress": BEND[3], "BodyID": 6}),
+		),
+		sample(6900, "$Synthetic_Moss;", "Synthetic moss"),
+		sample(7600, "$Synthetic_Fungus;", "Synthetic fungus"),
+	]
+}
+
+fn changing_trip(scans: &BodyScans) -> Expeditions {
+	let at = |(seconds, sequence): (i64, u64)| {
+		(START + seconds, Position::at(sequence, sequence, false))
+	};
+	let mut kept = Expeditions::default();
+	let plan: Vec<_> = stops()
+		.into_iter()
+		.filter(|stop| stop.kind == StopKind::Lead)
+		.collect();
+	let (now, position) = at((0, 2));
+	start(&mut kept, Aim::Payday, plan, &[], now, position).unwrap();
+	let id = "00000000-0000-4000-8000-000000000002".to_owned();
+	kept.expeditions[0].id = id.clone();
+	let mut change = |when, action| {
+		let (now, position) = at(when);
+		alter(&mut kept, id.clone(), action, now, scans, position).unwrap();
+	};
+	change(
+		CHANGED,
+		Action::ChangeAim {
+			aim: Aim::FirstLight,
+			stops: Vec::new(),
+			keep: false,
+		},
+	);
+	let place = |kind, address: i64, name: &str, position_ly| ExpeditionStop {
+		name: name.into(),
+		position_ly,
+		..stop(kind, address)
+	};
+	change(
+		ADDED,
+		Action::AddStops {
+			stops: vec![
+				ExpeditionStop {
+					note: Some("no record of how many bodies there are".into()),
+					..place(
+						StopKind::Lead,
+						BEND[4],
+						"Synthuea Bend 5",
+						[22.0, -5.0, 58.0],
+					)
+				},
+				place(StopKind::Return, HOME, "Synthuea Start", [0.0; 3]),
+			],
+			next: false,
+		},
+	);
+	kept
+}
+
+fn changing_feeds() -> Vec<(&'static str, Value)> {
+	let events = changing_events();
+	let (scans, unsold) = (journal(&events), unsold(&events));
+	let last = u64::try_from(events.len()).unwrap();
+	let position = Position::at(last, last, false);
+	let kept = changing_trip(&scans);
+	assert!(kept.valid());
+	let journal = view::Journal {
+		scans: &scans,
+		unsold: &unsold,
+		position,
+	};
+	let own = &kept.expeditions[0];
+	let trail = view::Context::new(own, &scans, position).trail;
+	vec![
+		(
+			"changedExpedition",
+			view::view(&kept, Some(0), journal, true),
+		),
+		("changedTrail", trail::steps(own, &trail, &unsold)),
+	]
+}
+
 fn feeds() -> Vec<(&'static str, Value)> {
-	let scans = journal(&events());
+	let events = events();
+	let (scans, unsold) = (journal(&events), unsold(&events));
 	let position = Position::at(17, 17, false);
 	let read = |kept: &Expeditions, chosen, position, is_checked| {
-		view::view(kept, chosen, &scans, position, is_checked)
+		let journal = view::Journal {
+			scans: &scans,
+			unsold: &unsold,
+			position,
+		};
+		view::view(kept, chosen, journal, is_checked)
 	};
 	let active = Expeditions {
 		expeditions: vec![trip()],
@@ -257,7 +437,7 @@ fn feeds() -> Vec<(&'static str, Value)> {
 	for system in unchecked.expeditions[0].systems.values_mut() {
 		*system = SystemEvidence::default();
 	}
-	vec![
+	let mut feeds = vec![
 		("activeExpedition", read(&active, Some(0), position, true)),
 		(
 			"finishedExpedition",
@@ -272,11 +452,18 @@ fn feeds() -> Vec<(&'static str, Value)> {
 			"noExpeditions",
 			read(&Expeditions::default(), None, position, true),
 		),
-	]
+	];
+	feeds.extend(changing_feeds());
+	feeds
 }
 
 fn opening(name: &str) -> String {
-	format!("export const {name}: ExpeditionsFeed = ")
+	let kind = if name.ends_with("Trail") {
+		"TrailFeed"
+	} else {
+		"ExpeditionsFeed"
+	};
+	format!("export const {name}: {kind} = ")
 }
 
 /// Set `EDDINGTON_WRITE_DOCS=1` to rewrite the file after the read has changed.
@@ -314,6 +501,68 @@ fn the_dashboard_fixtures_are_what_the_read_answers() {
 		json!({"stops": 7, "done": 2, "skipped": 1, "passed": 1, "remaining": 4})
 	);
 	assert_eq!(trip["on_plan"]["observed"]["bodies_found"], 6);
+}
+
+#[test]
+fn a_changed_trip_shows_its_legs_and_what_each_brought() {
+	let trip = &feeds_by_name("changedExpedition")["selected"];
+	let stop = |index: usize| {
+		let stop = &trip["stops"][index];
+		(
+			stop["status"].as_str().unwrap(),
+			stop["leg"].as_u64().unwrap(),
+			stop["is_left_out"] == true,
+		)
+	};
+	assert_eq!(stop(0), ("surveyed", 0, false));
+	assert_eq!(stop(1), ("planned", 0, true));
+	assert_eq!(stop(2), ("honked", 0, false), "reached, and not left out");
+	assert_eq!(stop(4), ("planned", 0, true));
+	assert_eq!(stop(5), ("planned", 1, false));
+	// The commander began there, and has not come back.
+	assert_eq!(stop(6), ("planned", 1, false));
+	assert_eq!(
+		trip["progress"],
+		json!({"stops": 2, "done": 0, "skipped": 0, "passed": 0, "remaining": 2})
+	);
+	let legs = trip["legs"].as_array().unwrap();
+	let of = |key: &str| legs.iter().map(|leg| leg[key].clone()).collect::<Vec<_>>();
+	assert_eq!(of("aim"), ["payday", "first_light"]);
+	assert_eq!(of("jumps"), [4, 2]);
+	assert_eq!(of("samples"), [0, 2]);
+	assert_eq!(of("untrodden"), [0, 1]);
+	assert_eq!(of("stops")[0], json!({"all": 5, "done": 1, "left_out": 3}));
+	for key in [
+		"jumps",
+		"bodies",
+		"mapped",
+		"credits",
+		"played_seconds",
+		"honked",
+	] {
+		let sum: u64 = legs.iter().map(|leg| leg[key].as_u64().unwrap()).sum();
+		assert_eq!(sum, trip["total"][key].as_u64().unwrap(), "{key}");
+	}
+	// Everything of the trip is still aboard, and nothing else.
+	assert_eq!(trip["total"]["credits"], trip["unsold"]["credits"]);
+	assert_eq!(legs[1]["sample_credits"], 4_500_000);
+	assert_eq!(legs[1]["possible_bonus"], 18_000_000);
+	assert_eq!(legs[1]["unvalued"], 1, "a species that was never sold");
+	let trail = feeds_by_name("changedTrail");
+	let steps = trail["steps"].as_array().unwrap();
+	let way: Vec<_> = steps
+		.iter()
+		.map(|step| step["by"].as_str().unwrap())
+		.collect();
+	assert_eq!(
+		way,
+		[
+			"began", "jump", "jump", "jump", "jump", "began", "jump", "jump"
+		]
+	);
+	assert_eq!(trail["through"], trip["trail_through"]);
+	assert_eq!(steps.last().unwrap()["address"], trip["place"]["address"]);
+	assert_eq!(steps[2].get("credits"), None, "nothing was found there");
 }
 
 fn feeds_by_name(name: &str) -> Value {

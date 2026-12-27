@@ -11,6 +11,8 @@ pub(crate) use commander::{CommanderDatabase, FenceRow, InterestRow, ScopedPool}
 pub(crate) use dashboard::TABLES;
 pub(crate) use dashboard::{Command, DashboardDatabase, EddnWorker, Feed, Requested, Table};
 pub(crate) use failure::Cause;
+#[cfg(test)]
+pub(crate) use galaxy::COMPARISON;
 pub(crate) use galaxy::{GalaxyConfig, GalaxyReader};
 
 /// A connection borrowed from one of the pools.

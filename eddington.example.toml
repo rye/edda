@@ -32,6 +32,14 @@ collector_id = "example-collector"
 # Stop counting how galaxy searches end. See docs/SEARCH-REQUESTS.md.
 # disable_galaxy_search_metrics = true
 
+# Run a few incomplete galaxy searches again with more time, to see what they lack.
+# Off without this table. See docs/SEARCH-REQUESTS.md before turning it on.
+# [edd-ingest-api.search_comparisons]
+# one_in = 20
+# seconds = 20
+# most_per_hour = 6
+# most_total = 100
+
 # Further commanders, each with a collector of its own. See docs/COMMANDERS.md.
 # [edd-ingest-api.commanders.second]
 # name = "Second"

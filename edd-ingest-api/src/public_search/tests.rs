@@ -639,13 +639,25 @@ fn enabling_needs_accounts_and_a_galaxy() {
 	let files = "approvals = 'a'\ncriteria = 'c'\nevidence = 'e'\n";
 	let prepared = config(&format!("deployment = 'one'\n{files}"));
 	assert!(!prepared.enabled, "off by default");
-	prepared.validate(false, true).unwrap();
+	let reader = crate::database::GalaxyConfig {
+		database: Some("galaxy"),
+		..Default::default()
+	};
+	prepared.validate(false, reader).unwrap();
 	let enabled = config(&format!("enabled = true\ndeployment = 'one'\n{files}"));
-	enabled.validate(true, true).unwrap();
-	enabled.validate(false, true).unwrap_err();
-	enabled.validate(true, false).unwrap_err();
+	enabled.validate(true, reader).unwrap();
+	enabled.validate(false, reader).unwrap_err();
+	enabled
+		.validate(true, crate::database::GalaxyConfig::default())
+		.unwrap_err();
+	let privileged = crate::database::GalaxyConfig {
+		allow_privileged_login: true,
+		..reader
+	};
+	prepared.validate(false, privileged).unwrap();
+	enabled.validate(true, privileged).unwrap_err();
 	config(&format!("deployment = ' '\n{files}"))
-		.validate(true, true)
+		.validate(true, reader)
 		.unwrap_err();
 	for incomplete in [
 		files,

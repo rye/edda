@@ -81,12 +81,23 @@ impl Config {
 		self
 	}
 
-	pub(crate) fn validate(&self, has_accounts: bool, has_galaxy: bool) -> Result<()> {
+	pub(crate) fn validate(
+		&self,
+		has_accounts: bool,
+		galaxy: crate::database::GalaxyConfig<'_>,
+	) -> Result<()> {
 		ensure!(
 			!self.deployment.trim().is_empty(),
 			"public_search needs the name of the deployment that was measured"
 		);
-		ensure!(has_galaxy, "public_search needs galaxy_database");
+		ensure!(
+			galaxy.database.is_some(),
+			"public_search needs galaxy_database"
+		);
+		ensure!(
+			!self.enabled || !galaxy.allow_privileged_login,
+			"public_search needs an audited galaxy reader. Remove galaxy_allow_privileged_login before enabling it."
+		);
 		// Without them a dashboard server may open everything to whoever reaches it.
 		ensure!(
 			has_accounts || !self.enabled,

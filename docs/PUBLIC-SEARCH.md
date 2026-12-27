@@ -85,7 +85,8 @@ accepts 32 connections in total, which visitors and everyone else share.
 
 1. Turn on [accounts](ACCOUNTS.md#set-up). The API doesn't start with public search enabled
    and no accounts: a dashboard server for trusted devices would show everything to visitors.
-   Prefer a `galaxy_user` that can only read, without `galaxy_allow_privileged_login`.
+   Enabling the public routes requires an audited, read-only `galaxy_user`.
+   The API refuses to enable them with `galaxy_allow_privileged_login`.
 2. [Measure](SEARCH-QUALIFICATION.md#measure) the requests that you want to allow, on a copy of
    the galaxy. Made-up data proves nothing.
 3. Write the approvals. They look like the cases of the measurement plan:

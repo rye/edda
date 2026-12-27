@@ -242,28 +242,40 @@ pub(crate) struct Services {
 	pub maintenance: Option<edd_galaxy_sync::maintenance::Settings>,
 	pub accounts: Option<edd_accounts::Config>,
 	pub public_search: Option<crate::public_search::Config>,
+	pub search_comparisons: Option<crate::search_metrics::Settings>,
 }
 
 pub(crate) fn parse_from(
 	input: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> anyhow::Result<(Args, Services)> {
-	let (args, [commanders, eddn, maintenance, accounts, public_search]) =
-		edd_config::try_parse_with_tables_from::<Args, 5>(
-			"edd-ingest-api",
-			[
-				"commanders",
-				"eddn",
-				"maintenance",
-				"accounts",
-				"public_search",
-			],
-			input,
-		)?;
+	let (
+		args,
+		[
+			commanders,
+			eddn,
+			maintenance,
+			accounts,
+			public_search,
+			comparisons,
+		],
+	) = edd_config::try_parse_with_tables_from::<Args, 6>(
+		"edd-ingest-api",
+		[
+			"commanders",
+			"eddn",
+			"maintenance",
+			"accounts",
+			"public_search",
+			"search_comparisons",
+		],
+		input,
+	)?;
 	let commanders = commanders.decode::<BTreeMap<String, CommanderSettings>>()?;
 	let eddn = eddn.decode::<edd_eddn::Config>()?;
 	let maintenance = maintenance.decode::<edd_galaxy_sync::maintenance::Settings>()?;
 	let accounts = accounts.decode::<edd_accounts::Config>()?;
 	let public_search = public_search.decode::<crate::public_search::Config>()?;
+	let comparisons = comparisons.decode::<crate::search_metrics::Settings>()?;
 	Ok((
 		args,
 		Services {
@@ -277,6 +289,7 @@ pub(crate) fn parse_from(
 			maintenance: maintenance.map(|(settings, directory)| settings.rebased(&directory)),
 			accounts: accounts.map(|(config, directory)| config.rebased(&directory)),
 			public_search: public_search.map(|(config, directory)| config.rebased(&directory)),
+			search_comparisons: comparisons.map(|(settings, _directory)| settings),
 		},
 	))
 }
@@ -344,6 +357,55 @@ collector_id = "fixture"
 				])
 				.is_err()
 			);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn comparisons_are_off_without_their_table() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let path = directory.path().join("eddington.toml");
+		let (_running, shutdown) = tokio::sync::watch::channel(false);
+		let metrics = |more: &str| {
+			let settings = r#"
+[edd-ingest-api]
+data_dir = "data"
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "fixture"
+"#;
+			fs::write(&path, format!("{settings}{more}\n"))?;
+			let (args, services) = parse_from([
+				"edd-ingest-api".into(),
+				"--config".into(),
+				path.clone().into_os_string(),
+			])?;
+			let comparisons = services.search_comparisons.as_ref();
+			let metrics =
+				crate::startup::search_metrics(&args, comparisons, None, &shutdown)?.report(1, 1);
+			anyhow::Ok(metrics)
+		};
+		assert_eq!(metrics("")?["comparisons"]["status"], "disabled");
+		let off = metrics("disable_galaxy_search_metrics = true")?;
+		assert_eq!(off["status"], "disabled");
+		let table = "[edd-ingest-api.search_comparisons]";
+		let galaxy = "galaxy_database = 'fixture'\ngalaxy_user = 'reader'";
+		for (settings, reason) in [
+			(table.to_owned(), "galaxy_database"),
+			(
+				format!("disable_galaxy_search_metrics = true\n{table}"),
+				"metrics",
+			),
+			(format!("{table}\nseconds = 600"), "seconds 5–60"),
+			(format!("{table}\nsecond = 5"), "invalid search_comparisons"),
+			(
+				format!("{galaxy}\ngalaxy_allow_privileged_login = true\n{table}"),
+				"can only read",
+			),
+		] {
+			let refused = metrics(&settings).err().context("refused")?;
+			let refused = format!("{refused:#}");
+			assert!(refused.contains(reason), "{settings}: {refused}");
 		}
 		Ok(())
 	}

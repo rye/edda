@@ -4,7 +4,7 @@
 //! request and never with its values. Nothing is written to a file or database. A
 //! search never waits for this: a sample that cannot be added at once is dropped
 //! and counted.
-use axum::{Router, http::StatusCode, middleware, response::Response};
+use axum::{Router, body::Bytes, http::StatusCode, middleware, response::Response};
 use edd_galaxy_search::measure::{self, Meter, Origin, Shape, Stop, Strategy, Work};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -17,15 +17,24 @@ use std::{
 	time::{Duration, Instant},
 };
 
+mod comparisons;
+#[cfg(test)]
+pub(crate) use comparisons::Limits;
+pub(crate) use comparisons::{Comparisons, Settings};
+
 /// Hours that are kept, the current one included.
 pub(crate) const MOST_HOURS: u64 = 24;
 /// Groups that one hour tells apart. What comes later is counted without its shape.
 const MOST_GROUPS: usize = 200;
 const HOUR: u64 = 3600;
 
-/// The searches of this process, or nothing if they are not measured.
+/// The searches of this process.
 #[derive(Clone, Default)]
-pub(crate) struct SearchMetrics(Option<Arc<Store>>);
+pub(crate) struct SearchMetrics {
+	/// Nothing if they are not measured.
+	store: Option<Arc<Store>>,
+	comparisons: Comparisons,
+}
 
 struct Store {
 	started: u64,
@@ -64,6 +73,16 @@ enum Shaped {
 	Folded,
 }
 
+impl Shaped {
+	fn report(&self) -> Value {
+		match self {
+			Self::Known(shape) => json!(shape),
+			Self::Unreadable => "unreadable".into(),
+			Self::Folded => "not_kept".into(),
+		}
+	}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Outcome {
@@ -87,8 +106,9 @@ impl Outcome {
 }
 
 /// Upper bounds of the time buckets in milliseconds. One more has what is above.
-const BOUNDS_MS: [u32; 16] = [
-	1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 3000, 4000, 5000, 7000, 10_000,
+const BOUNDS_MS: [u32; 19] = [
+	1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 3000, 4000, 5000, 7000, 10_000, 20_000, 30_000,
+	60_000,
 ];
 
 #[derive(Clone, Copy, Default)]
@@ -316,9 +336,13 @@ impl Request {
 	}
 
 	/// Ends the request with an answer. One without an answer was abandoned.
-	pub(crate) fn finish(mut self, response: &mut Response) {
-		self.status = Some(response.status());
+	pub(crate) fn finish(self, response: &mut Response) {
+		self.end(response.status());
 		response.extensions_mut().insert(Counted);
+	}
+
+	fn end(mut self, status: StatusCode) {
+		self.status = Some(status);
 	}
 }
 
@@ -367,11 +391,28 @@ fn judge(status: Option<StatusCode>, work: &Work) -> (Outcome, Stop) {
 
 impl SearchMetrics {
 	pub(crate) fn new() -> Self {
-		Self(Some(Arc::new(Store {
+		let store = Store {
 			started: crate::now(),
 			hours: Mutex::default(),
 			dropped: AtomicU64::new(0),
-		})))
+		};
+		Self {
+			store: Some(Arc::new(store)),
+			comparisons: Comparisons::default(),
+		}
+	}
+
+	/// The same metrics, with some of the incomplete searches compared.
+	pub(crate) fn with_comparisons(self, comparisons: Comparisons) -> Self {
+		Self {
+			comparisons,
+			..self
+		}
+	}
+
+	/// Has a request that somebody just got an answer to compared, if it should be.
+	pub(crate) fn sample(&self, request: &Request, body: &Bytes, status: StatusCode) {
+		self.comparisons.sample(request, body, status);
 	}
 
 	/// Counts nothing if that is disabled.
@@ -385,12 +426,19 @@ impl SearchMetrics {
 
 	/// Begins to measure a request, if it is for a search near a point.
 	pub(crate) fn start(&self, origin: Origin, kind: &str, body: &[u8]) -> Option<Request> {
-		let store = Arc::clone(self.0.as_ref()?);
+		let store = Arc::clone(self.store.as_ref()?);
 		let start = Instant::now();
 		let kind = measure::kind(kind)?;
 		Some(Request {
 			store,
-			meter: Meter::default(),
+			meter: match origin {
+				Origin::Foreground
+					if !self.comparisons.draw() || !measure::can_compare(kind, body) =>
+				{
+					Meter::default()
+				}
+				_ => Meter::with_outline(),
+			},
 			origin,
 			kind,
 			shape: Shape::read(kind, body),
@@ -402,7 +450,7 @@ impl SearchMetrics {
 	/// Counts the requests for these routes that never reach the search, because
 	/// others hold every place.
 	pub(crate) fn watch<S: Clone + Send + Sync + 'static>(&self, router: Router<S>) -> Router<S> {
-		let Some(store) = self.0.clone() else {
+		let Some(store) = self.store.clone() else {
 			return router;
 		};
 		router.layer(middleware::map_response(move |response: Response| {
@@ -419,10 +467,12 @@ impl SearchMetrics {
 
 	/// The last `hours` clock hours, with the `limit` most frequent groups.
 	pub(crate) fn report(&self, hours: u64, limit: usize) -> Value {
-		match &self.0 {
-			Some(store) => store.report(crate::now(), hours, limit),
-			None => json!({"status": "disabled"}),
-		}
+		let Some(store) = &self.store else {
+			return json!({"status": "disabled"});
+		};
+		let mut report = store.report(crate::now(), hours, limit);
+		report["comparisons"] = self.comparisons.report(limit);
+		report
 	}
 }
 
@@ -587,11 +637,7 @@ fn summary(groups: &[(&Key, &Group)]) -> Value {
 fn describe(key: &Key, group: &Group) -> Value {
 	json!({
 		"kind": key.kind,
-		"shape": match &key.shape {
-			Shaped::Known(shape) => json!(shape),
-			Shaped::Unreadable => "unreadable".into(),
-			Shaped::Folded => "not_kept".into(),
-		},
+		"shape": key.shape.report(),
 		"strategies": key.strategies,
 		"stop": key.stop,
 		"requests": group.requests(),

@@ -99,12 +99,16 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 	// first, then fit the nearest target numbers and ordinary landmarks.
 	const labels: { text: string; x: number; y: number; priority: number }[] = [];
 	const inside = (point: { x: number; y: number }) => point.x >= -20 && point.y >= -20 && point.x <= viewport.width + 20 && point.y <= viewport.height + 20;
+	const chosen = input.selected?.position;
+	/** At the selected system, so that the two names would cover each other in 3D as well. */
+	const collocated = ({ position: { x, y, z } }: OverlayLandmark) => chosen && Math.hypot(x - chosen.x, y - chosen.y, z - chosen.z) < 0.1;
 	for (const mark of input.landmarks) {
 		const point = at(mark.position);
 		if (!point || !inside(point)) continue;
 		ctx.fillStyle = colors.text;
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
-		if (camera.mode === "3d") label(mark.name, point.x, point.y);
+		if (collocated(mark) && mark.name === input.selected?.label) continue;
+		if (camera.mode === "3d" && !collocated(mark)) label(mark.name, point.x, point.y);
 		else labels.push({ text: mark.name, ...point, priority: mark.priority ? 2 : 0 });
 	}
 	// Later targets are drawn first, so the nearest stay on top where they overlap.
@@ -145,7 +149,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 			ctx.lineWidth = 2;
 			ctx.strokeStyle = colors.marker;
 			ctx.stroke();
-			if (camera.mode === "3d") label(input.selected.label, point.x + 6, point.y - 4);
+			if (camera.mode === "3d" && !input.landmarks.some(collocated)) label(input.selected.label, point.x + 6, point.y - 4);
 			else labels.push({ text: input.selected.label, x: point.x + 6, y: point.y - 4, priority: 3 });
 		}
 	}

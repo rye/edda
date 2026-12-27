@@ -289,8 +289,10 @@ test("to scale, a moon inside the point of its planet waits until it is clear of
 
 test("a star with wide rings leaves room for the planets outside of them, and hides those inside", () => {
 	const kmPerAu = 149_597_870.7;
-	const ringed = (radius: number, reach: number): OrreryRecord => ({ ...wide, bodies: wide.bodies!.map(body => body.body_id ? body
-		: { ...body, radius_km: radius, rings: [{ ordinal: 1, name: "Larkspur Reach A Ring", class: "rocky", inner_radius_km: reach * 0.6, outer_radius_km: reach }] }) });
+	const ringed = (radius: number, reach: number): OrreryRecord => ({ ...wide, bodies: [...wide.bodies!.map(body => body.body_id ? body
+		: { ...body, radius_km: radius, rings: [{ ordinal: 1, name: "Larkspur Reach A Ring", class: "rocky", inner_radius_km: reach * 0.6, outer_radius_km: reach }] }),
+	// Nobody knows the orbit of this one.
+	{ body_id: 20, parent_id: 0, name: "Larkspur Reach 9", kind: "planet", class: "icy", radius_km: 2_000 }] });
 	const planets = [1, 2, 3, 5, 6, 11, 12, 13];
 	for (const [radius, reach, inside] of [[712_000, 2.4e6, []], [712_000, 7.12e6, []], [712_000, 7.12e7, [1]], [7_000, 1e6, []], [12, 1e6, []]] as const) for (const scale of ["larger", "true"] as const) {
 		const { scene, at } = made(ringed(radius, reach), scale);

@@ -73,6 +73,8 @@ const SHARED: &[&str] = &[
 	"/v1/dashboard/maintenance",
 	"/v1/dashboard/search/galaxy/names",
 	"/v1/dashboard/search/galaxy/{kind}",
+	// Its answers and changes name the commander, which the route looks up itself.
+	"/v1/dashboard/stances",
 	"/v1/galaxy/search/{kind}",
 	"/v1/galaxy/system/{address}",
 	"/v1/galaxy/systems",

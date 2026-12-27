@@ -39,6 +39,8 @@ pub enum Failure {
 	TooManyBookmarks,
 	/// The account would have more colony plans than one may keep.
 	TooManyColonyPlans,
+	/// The commander would support and oppose more names than the list may have.
+	TooManyStances,
 	/// Somebody else has signed in since the page was loaded.
 	OtherAccount,
 	/// The value that a change starts from is not there anymore.
@@ -69,6 +71,7 @@ impl Failure {
 			Self::TooManyCommanders => (StatusCode::CONFLICT, "too_many_commanders"),
 			Self::TooManyBookmarks => (StatusCode::CONFLICT, "too_many_bookmarks"),
 			Self::TooManyColonyPlans => (StatusCode::CONFLICT, "too_many_colony_plans"),
+			Self::TooManyStances => (StatusCode::CONFLICT, "too_many_stances"),
 			Self::OtherAccount => (StatusCode::CONFLICT, "other_account"),
 			Self::ChangedElsewhere => (StatusCode::CONFLICT, "changed_elsewhere"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),

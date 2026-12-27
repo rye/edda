@@ -1178,7 +1178,7 @@ function Explorer({ coverage, explorer, credentials }: {
 					{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
 					{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
 					{toolbarNotice && <div className="explorer-notice explorer-toolbar-notice">
-						<p>The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>
+						<p>The button at the top right shows the toolbar again<span className="explorer-key">, as does Shift+H</span>.</p>
 						<button type="button" aria-label="Close this notice" onClick={toolbarNotice}><Icon name="x" /></button>
 					</div>}
 					{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}

@@ -270,6 +270,41 @@ test("Escape closes the selected body, then the system", async () => {
 	});
 }, 30_000);
 
+test("the map gets the focus back, and shows it only to somebody who came back with a key", async () => {
+	const ways: Record<string, [marked: boolean, out: (fixture: Fixture) => Promise<unknown>]> = {
+		wheel: [false, async fixture => {
+			// A key from before does not count.
+			await fixture.key("+", fixture.get(".orr-map")!);
+			for (let step = 0; step < 60 && fixture.search().view; step++) {
+				const event = Object.assign(new fixture.window.MouseEvent("wheel", { bubbles: true, cancelable: true, clientX: middle[0], clientY: middle[1] }), { deltaY: 240, deltaX: 0, deltaMode: 0 });
+				await fixture.dispatch(fixture.get(".orr-map") ?? fixture.get(".orr-ink")!, event);
+				await wait(fixture, 20);
+			}
+		}],
+		button: [false, async ({ get, pointer, click }) => {
+			await pointer(get(".orr-back")!, "pointerdown", 40, 40);
+			await click(get(".orr-back")!);
+		}],
+		"button by keyboard": [true, async ({ get, key, click }) => {
+			await key("Enter", get(".orr-back")!);
+			await click(get(".orr-back")!);
+		}],
+		Escape: [true, async ({ get, key }) => key("Escape", get(".orr-back")!)],
+	};
+	for (const [name, [marked, out]] of Object.entries(ways)) await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, key, search, waitFor } = fixture;
+		await waitFor(() => get(".orr-spot"));
+		await out(fixture);
+		await waitFor(() => search().view === undefined && document.activeElement === get("canvas.explorer-map"));
+		const quiet = () => get(".explorer-stage")!.hasAttribute("data-quiet");
+		expect([name, quiet()]).toEqual([name, !marked]);
+		await key("Shift");
+		expect(quiet()).toBe(!marked);
+		await key("ArrowLeft");
+		expect(quiet()).toBe(false);
+	});
+}, 30_000);
+
 const page = "/system/1001?tab=map";
 test("the page of a system shows the view from the answer that it has, and the galaxy map does not ask again", async () => {
 	await explorer(page, { explorer: tiles, boxes, directory: answers }, async ({ get, all, text, search, waitFor, click, fetched, router }) => {

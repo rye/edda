@@ -158,6 +158,25 @@ export function useOrrery(props: Props) {
 		}
 	}, [show]);
 
+	// Marks of the keyboard, such as the frame here and the ring in the middle of the map, are only for somebody who uses it.
+	// Browsers show them for any focus that a script gives. They are back with the next key.
+	const keyed = useRef(false);
+	useEffect(() => {
+		const key = ({ key }: globalThis.KeyboardEvent) => {
+			if (["Shift", "Control", "Alt", "Meta"].includes(key)) return;
+			keyed.current = true;
+			for (const place of [root, latest.current.stage]) place.current?.removeAttribute("data-quiet");
+		};
+		const other = () => { keyed.current = false; };
+		const how = { capture: true, passive: true };
+		window.addEventListener("keydown", key, how);
+		for (const type of ["pointerdown", "wheel"]) window.addEventListener(type, other, how);
+		return () => {
+			window.removeEventListener("keydown", key, how);
+			for (const type of ["pointerdown", "wheel"]) window.removeEventListener(type, other, how);
+		};
+	}, []);
+
 	// The keyboard goes along, unless something outside of the map has it. What was pressed to go in can't have it any more.
 	const settledIn = useRef(phase);
 	useEffect(() => {
@@ -165,11 +184,9 @@ export function useOrrery(props: Props) {
 		settledIn.current = phase;
 		const { focusMap, stage } = latest.current, has = document.activeElement;
 		if (has && has !== document.body && !stage.current?.contains(has) && !root.current?.contains(has)) return;
-		// A frame around everything is only for somebody who uses the keyboard. It is back with the first key.
-		if (phase === "system") {
-			root.current?.toggleAttribute("data-quiet", !has?.matches(":focus-visible"));
-			root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
-		} else focusMap();
+		(phase === "system" ? root : stage).current?.toggleAttribute("data-quiet", !keyed.current);
+		if (phase === "system") root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
+		else focusMap();
 	}, [phase]);
 
 	const tick = useCallback((now: number) => {

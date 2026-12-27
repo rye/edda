@@ -221,7 +221,9 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			{about && <><h3>About this map</h3><p className={`explorer-about ${styles.about}`}>{about}</p></>}
 		</Menu>
 		{bar.on && <button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
-			<Icon name={legend.on ? "eye-off" : "eye"} />{legend.on ? "Hide legend" : "Show legend"}</button>}
+			<Icon name={legend.on ? "eye-off" : "eye"} />
+			{/* In a narrow window an open panel has the legend's place, and only the scale is left to hide. */}
+			<span>{legend.on ? "Hide " : "Show "}<span className={styles.whole}>legend</span><span className={styles.part}>scale</span></span></button>}
 		{bar.on && <SystemSearch />}
 	</div>;
 }

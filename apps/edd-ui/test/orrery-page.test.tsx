@@ -333,6 +333,22 @@ test("the page of a system shows the view from the answer that it has, and the g
 	});
 }, 30_000);
 
+test("a drag over the view on the page of a system selects no text around it", async () => {
+	await explorer(page, { explorer: tiles, boxes, directory: answers }, async ({ get, dispatch, window, waitFor }) => {
+		await waitFor(() => get(".orr-map"));
+		const selects = async () => {
+			const event = new window.Event("selectstart", { bubbles: true, cancelable: true });
+			await dispatch(get("nav[aria-label='Parts of the system']")!, event);
+			return !event.defaultPrevented;
+		};
+		const pointer = (type: string) => dispatch(get(".orr-map")!, new window.PointerEvent(type, { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0 }));
+		await pointer("pointerdown");
+		expect(await selects()).toBe(false);
+		await pointer("pointerup");
+		expect(await selects()).toBe(true);
+	});
+}, 30_000);
+
 test("the page of a system keeps its place when a shorter part of it opens", async () => {
 	await explorer("/system/1001", { explorer: tiles, boxes, directory: answers }, async ({ all, get, click, search, waitFor, window }) => {
 		await waitFor(() => all("nav[aria-label='Parts of the system'] a").length);

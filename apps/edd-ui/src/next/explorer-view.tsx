@@ -918,7 +918,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		const canvas = canvasRef.current!;
 		const stage = stageRef.current!;
 		const wheel = (event: WheelEvent) => {
-			if (event.target !== canvas && !stage.querySelector(".explorer-height")?.contains(event.target as Node)) return;
+			if (event.target !== canvas && !(event.target as Element).closest(".explorer-height, .explorer-legend")) return;
 			event.preventDefault();
 			const rect = canvas.getBoundingClientRect();
 			const pixel = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -990,12 +990,20 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [help, setHelp] = useState<"controls" | "legend">();
 	const explain = { on: help === "legend", toggle: () => setHelp(open => open === "legend" ? undefined : "legend") };
 	const optionsButton = useRef<HTMLButtonElement>(null);
+	const closedHelp = useRef<typeof help>(undefined);
 	const closeHelp = () => {
+		closedHelp.current = help;
 		setHelp(undefined);
-		// The legend has a button of its own, unless it is folded or hidden or the window has no room for it.
-		const own = help === "legend" ? stageRef.current?.querySelector<HTMLElement>(".explorer-legend-help") : undefined;
-		(own?.checkVisibility() ? own : optionsButton.current)?.focus();
 	};
+	useLayoutEffect(() => {
+		// Only now is the panel gone, which may have had the legend's place.
+		const part = closedHelp.current;
+		closedHelp.current = undefined;
+		if (!part) return;
+		// The legend has a button of its own, unless it is folded or hidden or the window has no room for it.
+		const own = part === "legend" ? stageRef.current?.querySelector<HTMLElement>(".explorer-legend-help") : undefined;
+		(own?.checkVisibility() ? own : optionsButton.current)?.focus();
+	}, [help]);
 	const { bar: toolbar, find, notice: toolbarNotice, popup } = useClearView({
 		searches: directory && !orrery.covered && !orrery.moving, options: optionsButton,
 		focusMap: useCallback((focusVisible: boolean) => canvasRef.current?.focus({ preventScroll: true, focusVisible } as FocusOptions), []),
@@ -1158,13 +1166,16 @@ function Explorer({ coverage, explorer, credentials }: {
 			{/* Marks the point that Enter selects. The style sheet shows it only while the map has keyboard focus. */}
 			<span className="explorer-reticle" aria-hidden="true" />
 			{/* One live region that outlives its notices, so each new one is announced. */}
-			<div className="explorer-notices" role="status" aria-atomic="false">
-				{status.notice && <p className="explorer-notice">{status.notice}</p>}
-				{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
-				{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
-				{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
-				{toolbarNotice && <p className="explorer-notice explorer-toolbar-notice" onClick={toolbarNotice}>The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>}
-				{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
+			<div className="explorer-corner">
+				<div className="explorer-notices" role="status" aria-atomic="false">
+					{status.notice && <p className="explorer-notice">{status.notice}</p>}
+					{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
+					{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
+					{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
+					{toolbarNotice && <p className="explorer-notice explorer-toolbar-notice" onClick={toolbarNotice}>The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>}
+					{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
+				</div>
+				{loading && !tileText && <p className="readout explorer-loading">Loading more detail…</p>}
 			</div>
 			<div className="explorer-panels">
 				{help && <ControlsHelp part={help} close={closeHelp}>
@@ -1214,8 +1225,6 @@ function Explorer({ coverage, explorer, credentials }: {
 					{bar && <span className="explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</span>}
 				</p>}
 				{legendShown.on && <p className="readout explorer-caption">{status.caption}</p>}
-				{/* What goes wrong is in the notices above. This stays while the rest is hidden. */}
-				{loading && !trouble && <p className="readout explorer-loading">Loading more detail…</p>}
 			</div>
 			<p className="visually-hidden" aria-live="polite">{announce}</p>
 		</div>

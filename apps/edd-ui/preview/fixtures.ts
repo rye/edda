@@ -177,6 +177,10 @@ export async function answer(request: Request, persona: Persona, commanders: num
 export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario;
 	/** A selector of what to press first. */
 	press?: string;
+	/** A script that runs before the page's own. */
+	before?: string;
+	/** Only in windows of these sizes. */
+	at?: [width: number, height: number][];
 	/** A script that does something else on the page first. */
 	act?: string;
 	/** How long nothing may change before the picture, in milliseconds. */
@@ -192,6 +196,12 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 
 const inside = (address: string, view: string) => `/explorer?m=3d&t=${system.position_ly.join(",")}&d=2&yaw=20&pitch=30&system=${address}${view && `&view=${view}`}`;
 
+/** Where little room is left beside the map, and with room. */
+const mapSizes: Page["at"] = [[320, 568], [390, 844], [667, 375], [768, 1024], [820, 1180], [1440, 900]];
+const mapButtons = 'localStorage.setItem("eddington.explorer.mapButtons", "true");';
+/** Only the coarsest tile of the map arrives. */
+const slowTiles = `{ const { fetch } = window; window.fetch = (input, init) => /\\/tiles\\/\\d+\\/[1-9]/.test(String(input?.url ?? input)) ? new Promise(() => {}) : fetch(input, init); }`;
+
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
@@ -201,14 +211,21 @@ export const pages: Page[] = [
 	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
 	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
 	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
-	...[["", ""], ["-options", 'await wait(300); document.querySelector(".explorer-toolbar button").click();'], ["-search", 'await wait(300); key("/", false);']]
-		.map(([more, then]): Page => ({ name: `galaxy-clear${more}`, path: "/explorer", low: true, act: `(async () => {
+	...[["", ""], ["-options", ""], ["-search", 'await wait(300); key("/", false);']]
+		.map(([more, then]): Page => ({ name: `galaxy-clear${more}`, path: "/explorer", low: true, press: more === "-options" ? ".explorer-toolbar button" : undefined, act: `(async () => {
 			const wait = ms => new Promise(done => setTimeout(done, ms));
 			const key = (key, shiftKey) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
 			key("H", true);
 			${then}
 		})()` })),
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
+	...(["", "?m=3d&t=0,0,25000&d=6600&yaw=0&pitch=30", `?m=3d&system=${system.address}`] as const).flatMap((view, index) => ["", slowTiles].map((slow): Page => ({
+		name: `map-notes${["-far", "-near", "-system"][index]}${slow && "-loading"}`, path: `/explorer${view}`, before: mapButtons + slow, at: mapSizes,
+	}))),
+	...(["", `?m=3d&system=${system.address}`] as const).map((view, index): Page => ({
+		name: `map-notes-clear${["", "-system"][index]}`, path: `/explorer${view}`, at: mapSizes,
+		before: `${mapButtons}localStorage.setItem("eddington.explorer.toolbar", "false");${slowTiles}`,
+	})),
 	{ name: "orrery-on-the-way", path: inside(wide.address, ""), share: 0.55 },
 	{ name: "orrery", path: inside(wide.address, "orrery") },
 	{ name: "orrery-body", path: inside(showcase.address, "orrery&body=5"), low: true },

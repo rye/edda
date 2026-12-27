@@ -276,7 +276,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 
 /* What belongs to the galaxy map makes room. */
 .explorer:has(> .orr) { position: relative; }
-.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-notices) { opacity: calc(1 - var(--orr-away, 0)); pointer-events: none; }
+.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-corner) { opacity: calc(1 - var(--orr-away, 0)); pointer-events: none; }
 .system-open { margin-top: .6rem; width: 100%; border-color: var(--accent); color: var(--accent); }
 .explorer[data-fullscreen=filled]:has(> .orr) { position: fixed; }
 /* Nobody used a key to come back here, and a ring in the middle would look like another selected system. */

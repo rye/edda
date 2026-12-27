@@ -32,7 +32,7 @@ enum Map {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Body {
+pub(crate) struct Body {
 	scan: Option<Result<BodyValueInput, Unvalued>>,
 	map: Map,
 	/// The star that a jump arrives at. It earns no discovery scan credit.
@@ -42,14 +42,14 @@ pub(super) struct Body {
 /// The least that a discovery scan credits for a planet.
 const MIN_DISCOVERY_CREDITS: u64 = 500;
 
-pub(super) fn is_arrival_star(scan: &Value) -> bool {
+pub(crate) fn is_arrival_star(scan: &Value) -> bool {
 	scan["StarType"].is_string()
 		&& scan["DistanceFromArrivalLS"]
 			.as_f64()
 			.is_some_and(|distance| distance <= 0.0)
 }
 
-pub(super) fn scan_value(scan: &Value) -> Result<BodyValueInput, Unvalued> {
+pub(crate) fn scan_value(scan: &Value) -> Result<BodyValueInput, Unvalued> {
 	if let Some(input) = BodyValueInput::from_journal_scan(scan) {
 		return estimate_body_value(input)
 			.map(|_| input)
@@ -76,10 +76,18 @@ pub(super) fn scan_value(scan: &Value) -> Result<BodyValueInput, Unvalued> {
 	})
 }
 
+/// Whether the probes met the target for the efficiency bonus.
+pub(crate) fn is_efficient(mapping: &Value) -> bool {
+	mapping["ProbesUsed"]
+		.as_u64()
+		.zip(mapping["EfficiencyTarget"].as_u64())
+		.is_some_and(|(used, target)| used <= target)
+}
+
 impl Body {
 	/// The latest scan that can be valued wins. A flag it leaves out keeps the
 	/// value from an earlier scan.
-	pub(super) fn scanned(&mut self, value: Result<BodyValueInput, Unvalued>, arrival_star: bool) {
+	pub(crate) fn scanned(&mut self, value: Result<BodyValueInput, Unvalued>, arrival_star: bool) {
 		self.arrival_star |= arrival_star;
 		match (value, &self.scan) {
 			(Ok(mut input), Some(Ok(earlier))) => {
@@ -92,7 +100,7 @@ impl Body {
 		}
 	}
 
-	pub(super) fn mapped(&mut self, efficient: bool) {
+	pub(crate) fn mapped(&mut self, efficient: bool) {
 		let map = if efficient {
 			Map::Efficient
 		} else {
@@ -139,21 +147,21 @@ impl Body {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct System {
-	pub(super) name: Option<String>,
-	pub(super) bodies: BTreeMap<u64, Body>,
-	pub(super) first: Evidence,
-	pub(super) latest: Evidence,
+pub(crate) struct System {
+	pub(crate) name: Option<String>,
+	pub(crate) bodies: BTreeMap<u64, Body>,
+	pub(crate) first: Evidence,
+	pub(crate) latest: Evidence,
 	/// `BodyCount` of the latest discovery scan. It leaves out belts and rings.
-	pub(super) body_count: Option<u64>,
+	pub(crate) body_count: Option<u64>,
 	/// A sale listed a name that fits this system and another one.
-	pub(super) possibly_sold: bool,
+	pub(crate) possibly_sold: bool,
 	/// The first death that may have lost this system.
-	pub(super) possibly_lost: Option<Evidence>,
+	pub(crate) possibly_lost: Option<Evidence>,
 }
 
 impl System {
-	pub(super) fn new(first: Evidence) -> Self {
+	pub(crate) fn new(first: Evidence) -> Self {
 		Self {
 			name: None,
 			bodies: BTreeMap::new(),
@@ -165,12 +173,16 @@ impl System {
 		}
 	}
 
+	pub(crate) fn body(&mut self, id: u64) -> &mut Body {
+		self.bodies.entry(id).or_default()
+	}
+
 	/// A sale or death may already have cleared it.
-	pub(super) fn is_uncertain(&self) -> bool {
+	pub(crate) fn is_uncertain(&self) -> bool {
 		self.possibly_sold || self.possibly_lost.is_some()
 	}
 
-	pub(super) fn value(&self) -> SystemValue {
+	pub(crate) fn value(&self) -> SystemValue {
 		let mut value = SystemValue::default();
 		self.add_value(&mut value);
 		value
@@ -204,28 +216,28 @@ impl System {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Organism {
-	pub(super) system_address: u64,
-	pub(super) system_name: Option<String>,
-	pub(super) body_id: u64,
-	pub(super) genus: Option<String>,
-	pub(super) species: String,
-	pub(super) species_name: Option<String>,
-	pub(super) variant: Option<String>,
-	pub(super) was_logged: Option<bool>,
-	pub(super) evidence: Evidence,
-	pub(super) body_ambiguous: bool,
+pub(crate) struct Organism {
+	pub(crate) system_address: u64,
+	pub(crate) system_name: Option<String>,
+	pub(crate) body_id: u64,
+	pub(crate) genus: Option<String>,
+	pub(crate) species: String,
+	pub(crate) species_name: Option<String>,
+	pub(crate) variant: Option<String>,
+	pub(crate) was_logged: Option<bool>,
+	pub(crate) evidence: Evidence,
+	pub(crate) body_ambiguous: bool,
 }
 
 impl Organism {
-	pub(super) fn same_sample(&self, other: &Self) -> bool {
+	pub(crate) fn same_sample(&self, other: &Self) -> bool {
 		self.system_address == other.system_address
 			&& self.body_id == other.body_id
 			&& self.species.eq_ignore_ascii_case(&other.species)
 	}
 
 	/// Variants must agree when both sides name one.
-	pub(super) fn matches(&self, species: &str, variant: Option<&str>) -> bool {
+	pub(crate) fn matches(&self, species: &str, variant: Option<&str>) -> bool {
 		self.species.eq_ignore_ascii_case(species)
 			&& self
 				.variant
@@ -267,9 +279,9 @@ impl Sum {
 }
 
 #[derive(Default)]
-pub(super) struct SystemValue {
+pub(crate) struct SystemValue {
 	bodies: Sum,
-	pub(super) discovery_scan: Option<u64>,
+	pub(crate) discovery_scan: Option<u64>,
 	minimum_credit_bodies: u64,
 }
 
@@ -278,7 +290,16 @@ impl SystemValue {
 		self.discovery_scan = Some(self.discovery_scan.unwrap_or(0).saturating_add(credits));
 	}
 
-	pub(super) fn total(&self) -> Option<u64> {
+	/// How many bodies have no value. Belts and rings never have one.
+	pub(crate) fn unvalued(&self) -> u64 {
+		let reasons = self.bodies.unvalued.iter();
+		reasons
+			.filter(|(reason, _)| **reason != Unvalued::BeltOrRing)
+			.map(|(_, count)| count)
+			.sum()
+	}
+
+	pub(crate) fn total(&self) -> Option<u64> {
 		self.bodies
 			.credits
 			.into_iter()
@@ -316,7 +337,7 @@ pub struct ExplorationTotals {
 	pub oldest: Option<Evidence>,
 }
 
-pub(super) fn exploration_totals(systems: &BTreeMap<u64, System>) -> ExplorationTotals {
+pub(crate) fn exploration_totals(systems: &BTreeMap<u64, System>) -> ExplorationTotals {
 	let mut value = SystemValue::default();
 	let mut totals = ExplorationTotals {
 		systems: count(systems.len()),
@@ -366,7 +387,7 @@ pub struct ExobiologyTotals {
 	pub oldest: Option<Evidence>,
 }
 
-pub(super) fn exobiology_totals(
+pub(crate) fn exobiology_totals(
 	organisms: &[Organism],
 	species_values: &BTreeMap<String, u64>,
 ) -> ExobiologyTotals {
@@ -412,7 +433,7 @@ pub struct SystemRow {
 	pub possibly_lost: Option<Evidence>,
 }
 
-pub(super) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
+pub(crate) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
 	let mut rows: Vec<_> = systems
 		.iter()
 		.map(|(address, system)| {
@@ -463,7 +484,7 @@ pub struct OrganismRow {
 	pub body_ambiguous: bool,
 }
 
-pub(super) fn organism_rows(
+pub(crate) fn organism_rows(
 	organisms: &[Organism],
 	species_values: &BTreeMap<String, u64>,
 ) -> Vec<OrganismRow> {

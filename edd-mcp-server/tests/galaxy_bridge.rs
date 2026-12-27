@@ -154,6 +154,7 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		);
 	}
 	farming(&mut client).await?;
+	route(&mut client).await?;
 	refusals(&mut client).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
@@ -185,6 +186,24 @@ async fn farming(client: &mut support::Client) -> Result<()> {
 	);
 	ensure!(query["filter"]["materials"][0]["name"] == "selenium");
 	ensure!(query["filter"]["farming"] == true && query["filter"]["farming_order"] == "distance");
+	Ok(())
+}
+
+async fn route(client: &mut support::Client) -> Result<()> {
+	let request = json!({
+		"from_system": "Sol", "to_system": "Achenar",
+		"rules": {"jump_range_ly": 40.5, "scoopable_every": 4, "avoid_remnants": false,
+			"neutron_boost": true, "white_dwarf_boost": false}
+	});
+	let answer = client.call("galaxy_route", request.clone()).await?;
+	ensure!(
+		answer["kind"] == "route" && answer["query"] == request,
+		"{answer}"
+	);
+	// Without a range there is no request at all.
+	let call = json!({"name": "galaxy_route", "arguments": {"to_system": "Sol", "rules": {}}});
+	let refused = client.request("tools/call", call).await?.to_string();
+	ensure!(refused.contains("jump_range_ly"), "{refused}");
 	Ok(())
 }
 

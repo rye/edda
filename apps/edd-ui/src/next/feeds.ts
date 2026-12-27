@@ -487,7 +487,9 @@ export interface Credentials {
 	token?: string;
 	/** The chosen commander, if the API has several. */
 	commander?: string;
-	/** Different for everything that a refusal or another commander makes stale. */
+	/** The account's ID, if the API has accounts. */
+	account?: string;
+	/** Different for everything that a refusal, another account or another commander makes stale. */
 	revision: Revision;
 	/** The page gives way to the sign-in or a notice. `note` is what the person still has to know. */
 	onRefused?: (note?: string) => void;

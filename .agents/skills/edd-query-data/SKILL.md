@@ -29,6 +29,9 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   and that `outdated` ones have to be checked in the game ([rules](../../../docs/POLITICS.md)).
 - Systems missing from the records: `galaxy_boxel_gaps`. Call them unverified names
   to try in the game, within the bounds of their boxel, not known systems.
+- A way to a system: `galaxy_route`, with the jump range that the player gives. No
+  route found is not proof that there is none. `get_current_route` is what the
+  player plotted in the game.
 - On-foot materials that fleet carriers trade: `galaxy_carrier_materials`. Report
   `placed_at` with the place, because the carrier may have left.
 - Engineering materials: `galaxy_materials` and `search_bodies` for where to

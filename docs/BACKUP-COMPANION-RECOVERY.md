@@ -17,7 +17,8 @@ is included in the summary digest and contributes to its byte count. So is
 [expeditions](EXPEDITION-PROGRESS.md#where-it-is-kept) and what the catalog had when they started.
 The catalog changes, so neither can be reconstructed. Keep a pre-upgrade
 backup for rollback. Older versions refuse to back up or restore a companion
-directory containing a file that they do not know: `.route-baselines` or `.expeditions`. Empty directory presence is preserved and bound
+directory containing a file that they do not know: `.route-baselines` or `.expeditions`. They also refuse an
+expeditions file that has [aims and added stops](EXPEDITION-PROGRESS.md#older-versions) if they lack them. Empty directory presence is preserved and bound
 by the manifest's structural/hash checks; hashes do not establish authenticity.
 
 Limits remain 64 latest filenames and 4,096 market observations / 256 MiB history,

@@ -1,8 +1,14 @@
 //! The private read of a trip.
-use super::attribution::{self, Changes};
+use super::{
+	attribution::{self, Changes},
+	trail,
+};
 use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
-use edd_commander::body_scans::{BodyScans, Span, SystemTrip, Trip};
+use edd_commander::{
+	body_scans::{BodyScans, LegStart, MARGIN_SECONDS, SystemTrip, Trail, Trip},
+	unsold_data::UnsoldData,
+};
 use edd_journal_protocol::expeditions::{
 	CatalogCheck, Expedition, ExpeditionStop, Expeditions, StopKind, SystemEvidence,
 };
@@ -69,7 +75,15 @@ impl Observed {
 	}
 }
 
-fn time(at: i64) -> Option<String> {
+/// What the journal says, up to one moment.
+#[derive(Clone, Copy)]
+pub(super) struct Journal<'a> {
+	pub(super) scans: &'a BodyScans,
+	pub(super) unsold: &'a UnsoldData,
+	pub(super) position: Position,
+}
+
+pub(super) fn time(at: i64) -> Option<String> {
 	Some(DateTime::<Utc>::from_timestamp(at, 0)?.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
@@ -79,6 +93,7 @@ fn short(own: &Expedition) -> Value {
 		"is_active": own.is_active(),
 		"started_at": own.parts.first().and_then(|part| time(part.started_at)),
 		"ended_at": own.ended_at().and_then(time),
+		"aims": own.legs().iter().map(|leg| leg.aim).collect::<Vec<_>>(),
 		"stops": own.stops.len(),
 		"first_stop": own.stops.first().map(|stop| &stop.name),
 		"last_stop": own.stops.last().map(|stop| &stop.name),
@@ -121,14 +136,73 @@ fn rows(changes: &Changes) -> Vec<Value> {
 		.collect()
 }
 
-struct Context<'a> {
+pub(super) struct Context<'a> {
 	own: &'a Expedition,
-	trip: Trip,
+	pub(super) trip: Trip,
+	pub(super) trail: Trail,
 	/// A record of the trip may be missing from what was read.
 	may_lack: bool,
 }
 
-impl Context<'_> {
+/// What became of a stop, for a change of the plan.
+#[derive(Clone, Copy)]
+pub(super) struct State {
+	/// The commander reached it.
+	pub(super) there: bool,
+	pub(super) is_done: bool,
+	/// It is still to be made.
+	pub(super) is_left: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Reached {
+	status: Status,
+	/// They have been there since the stop was added.
+	there: bool,
+}
+
+impl<'a> Context<'a> {
+	pub(super) fn new(own: &'a Expedition, scans: &BodyScans, position: Position) -> Self {
+		let parts: Vec<_> = own.parts.iter().map(super::span).collect();
+		let legs = own.legs().into_iter().map(|leg| LegStart {
+			started_at: leg.started_at,
+			after_sequence: leg.after_sequence,
+		});
+		let trip = scans.trip(&parts);
+		Self {
+			own,
+			trail: scans.trail(&parts, &legs.collect::<Vec<_>>()),
+			may_lack: position.is_behind()
+				|| trip.lost_records > 0
+				|| trip.truncated
+				|| trip.commander_reset,
+			trip,
+		}
+	}
+
+	/// Whether the commander was in the system at any time of the trip.
+	pub(super) fn visited(&self, address: u64) -> bool {
+		self.trip
+			.systems
+			.get(&address)
+			.is_some_and(SystemTrip::visited)
+	}
+
+	pub(super) fn stops(&self) -> Vec<State> {
+		let stops = self.own.stops.iter();
+		stops
+			.map(|stop| {
+				let Reached { status, there } = self.reached(stop);
+				let is_done = is_done(stop, status);
+				State {
+					there,
+					is_done,
+					is_left: !stop.skipped && !is_done && stop.leg == self.own.leg(),
+				}
+			})
+			.collect()
+	}
+
 	fn changes(&self, address: u64) -> Changes {
 		let trip = self.trip.systems.get(&address);
 		attribution::changes(
@@ -140,29 +214,50 @@ impl Context<'_> {
 		)
 	}
 
-	fn status(&self, stop: &ExpeditionStop) -> Status {
+	fn reached(&self, stop: &ExpeditionStop) -> Reached {
 		let Some(address) = stop.address else {
-			return Status::Untracked;
+			return Reached {
+				status: Status::Untracked,
+				there: false,
+			};
 		};
 		let trip = self.trip.systems.get(&address);
+		let trip = trip.filter(|trip| trip.visited());
 		// The trip can begin where it ends.
-		let is_back = |trip: &&SystemTrip| stop.kind != StopKind::Return || trip.arrivals > 0;
-		match trip.filter(|trip| trip.visited()).filter(is_back) {
+		let is_return = stop.kind == StopKind::Return;
+		let there = match stop.added {
+			None => trip.is_some_and(|trip| !is_return || trip.arrivals > 0),
+			Some(added) => {
+				self.trail.arrived_after(address, added.after_sequence)
+					|| !is_return && self.trail.place_at(added.after_sequence) == Some(address)
+			}
+		};
+		// What was found earlier in the trip need not be found again.
+		let trip = trip.filter(|trip| {
+			there || stop.kind == StopKind::Lead && trip.survey.complete == Some(true)
+		});
+		let status = match trip {
 			Some(trip) if trip.survey.complete == Some(true) => Status::Surveyed,
 			Some(trip) if trip.survey.discovery_scan.is_some() => Status::Honked,
 			Some(_) => Status::Visited,
 			None => {
 				let evidence = self.own.systems.get(&address);
-				if evidence.is_some_and(|system| system.plotted_at.is_some()) {
+				let plotted_at = evidence.and_then(|system| system.plotted_at);
+				let is_new = |at: i64| {
+					stop.added
+						.is_none_or(|added| at >= added.at - MARGIN_SECONDS)
+				};
+				if plotted_at.is_some_and(is_new) {
 					Status::Plotted
 				} else {
 					Status::Planned
 				}
 			}
-		}
+		};
+		Reached { status, there }
 	}
 
-	fn stop(&self, index: usize, status: Status, is_passed: bool) -> Value {
+	fn stop(&self, index: usize, Reached { status, there }: Reached, is_passed: bool) -> Value {
 		let stop = &self.own.stops[index];
 		let trip = stop
 			.address
@@ -176,6 +271,8 @@ impl Context<'_> {
 			"name": stop.name,
 			"position_ly": stop.position_ly,
 			"note": stop.note,
+			"leg": stop.leg,
+			"is_left_out": stop.leg < self.own.leg() && !there && !is_done(stop, status),
 			"status": status,
 			"is_done": is_done(stop, status),
 			"is_skipped": stop.skipped,
@@ -192,7 +289,7 @@ impl Context<'_> {
 fn is_done(stop: &ExpeditionStop, status: Status) -> bool {
 	match stop.kind {
 		StopKind::Lead => status == Status::Surveyed,
-		StopKind::Fuel | StopKind::Return => status >= Status::Visited,
+		StopKind::Fuel | StopKind::Return | StopKind::Waypoint => status >= Status::Visited,
 	}
 }
 
@@ -211,34 +308,25 @@ fn observed(trip: &SystemTrip) -> Value {
 	value
 }
 
-fn full(own: &Expedition, scans: &BodyScans, position: Position, is_checked: bool) -> Value {
-	let trip: Vec<_> = own
-		.parts
-		.iter()
-		.map(|part| Span {
-			started_at: part.started_at,
-			after_sequence: part.after_sequence,
-			ended: part.ended.map(|end| (end.at, end.sequence)),
-		})
-		.collect();
-	let trip = scans.trip(&trip);
-	let context = Context {
-		own,
-		may_lack: position.is_behind()
-			|| trip.lost_records > 0
-			|| trip.truncated
-			|| trip.commander_reset,
-		trip,
-	};
-	let statuses: Vec<_> = own.stops.iter().map(|stop| context.status(stop)).collect();
-	let reached = statuses
-		.iter()
-		.rposition(|status| *status >= Status::Visited);
+fn full(own: &Expedition, journal: Journal<'_>, is_checked: bool) -> Value {
+	let Journal {
+		scans,
+		unsold,
+		position,
+	} = journal;
+	let context = Context::new(own, scans, position);
+	let reached: Vec<_> = own.stops.iter().map(|stop| context.reached(stop)).collect();
+	// The stops of earlier legs are over, whatever became of them.
+	let is_open = |index: usize| own.stops[index].leg == own.leg();
+	let last = (0..own.stops.len()).rfind(|&index| is_open(index) && reached[index].there);
 	let is_passed = |index: usize| {
-		reached.is_some_and(|reached| index < reached) && statuses[index] < Status::Visited
+		is_open(index)
+			&& last.is_some_and(|last| index < last)
+			&& !reached[index].there
+			&& !is_done(&own.stops[index], reached[index].status)
 	};
 	let stops: Vec<_> = (0..own.stops.len())
-		.map(|index| context.stop(index, statuses[index], is_passed(index)))
+		.map(|index| context.stop(index, reached[index], is_passed(index)))
 		.collect();
 	// A system can be two stops, and counts once.
 	let planned: BTreeSet<_> = own.stops.iter().filter_map(|stop| stop.address).collect();
@@ -263,7 +351,16 @@ fn full(own: &Expedition, scans: &BodyScans, position: Position, is_checked: boo
 			*sum.entry(change).or_default() += count;
 		}
 	}
-	let count = |test: &dyn Fn(usize) -> bool| (0..own.stops.len()).filter(|i| test(*i)).count();
+	let done = |index: usize| is_done(&own.stops[index], reached[index].status);
+	let count = |test: &dyn Fn(usize) -> bool| {
+		let stops = (0..own.stops.len()).filter(|index| is_open(*index));
+		stops.filter(|index| test(*index)).count()
+	};
+	let legs = own.legs();
+	// Those that made room are still counted.
+	let gone = legs[own.leg()];
+	let gone_done = gone.forgotten_done;
+	let gone_skipped = gone.forgotten_stops.saturating_sub(gone_done);
 	let mut answer = short(own);
 	answer["parts"] = json!(
 		own.parts
@@ -275,12 +372,31 @@ fn full(own: &Expedition, scans: &BodyScans, position: Position, is_checked: boo
 			.collect::<Vec<_>>()
 	);
 	answer["progress"] = json!({
-		"stops": own.stops.len(),
-		"done": count(&|i| is_done(&own.stops[i], statuses[i])),
-		"skipped": count(&|i| own.stops[i].skipped && !is_done(&own.stops[i], statuses[i])),
+		"stops": count(&|_| true) + gone.forgotten_stops,
+		"done": count(&done) + gone_done,
+		"skipped": count(&|i| own.stops[i].skipped && !done(i)) + gone_skipped,
 		"passed": count(&is_passed),
-		"remaining": count(&|i| !own.stops[i].skipped && !is_done(&own.stops[i], statuses[i])),
+		"remaining": count(&|i| !own.stops[i].skipped && !done(i)),
 	});
+	let (mut brought, total) = trail::totals(own, &legs, &context.trail, unsold);
+	for (index, (row, leg)) in brought.iter_mut().zip(&legs).enumerate() {
+		let of_leg = |test: &dyn Fn(usize) -> bool| {
+			let stops = (0..own.stops.len()).filter(|stop| own.stops[*stop].leg == index);
+			stops.filter(|stop| test(*stop)).count()
+		};
+		let is_over = index < own.leg();
+		let forgotten = if is_over { leg.forgotten_left_out } else { 0 };
+		row["stops"] = json!({
+			"all": of_leg(&|_| true) + leg.forgotten_stops,
+			"done": of_leg(&done) + leg.forgotten_done,
+			"left_out": of_leg(&|i| is_over && !reached[i].there && !done(i)) + forgotten,
+		});
+	}
+	answer["legs"] = json!(brought);
+	answer["total"] = total;
+	answer["unsold"] = trail::at_risk(unsold);
+	answer["place"] = json!(context.trail.steps.last().map(trail::place));
+	answer["trail_through"] = json!(context.trail.through.map(|sequence| sequence.to_string()));
 	answer["baseline"] = baseline(own, &planned, is_checked);
 	answer["jumps"] = json!(context.trip.jumps);
 	answer["on_plan"] = json!({"observed": on_plan, "changes": rows(&changes[0])});
@@ -333,8 +449,7 @@ fn baseline(own: &Expedition, planned: &BTreeSet<u64>, is_checked: bool) -> Valu
 pub(super) fn view(
 	kept: &Expeditions,
 	chosen: Option<usize>,
-	scans: &BodyScans,
-	position: Position,
+	journal: Journal<'_>,
 	is_checked: bool,
 ) -> Value {
 	json!({
@@ -343,7 +458,7 @@ pub(super) fn view(
 		"expeditions": kept.expeditions.iter().rev().map(short).collect::<Vec<_>>(),
 		"selected": chosen
 			.and_then(|index| kept.expeditions.get(index))
-			.map(|own| full(own, scans, position, is_checked)),
+			.map(|own| full(own, journal, is_checked)),
 		"caveat": CAVEAT,
 	})
 }

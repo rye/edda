@@ -14,6 +14,7 @@ use std::{fmt::Write as _, time::Duration};
 use uuid::Uuid;
 use webauthn_rs::prelude::{AuthenticationResult, Passkey};
 
+pub(crate) mod bookmarks;
 mod collectors;
 mod schema;
 pub(crate) type Connection = sqlx::PgConnection;

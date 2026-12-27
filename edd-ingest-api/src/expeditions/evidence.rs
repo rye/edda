@@ -5,8 +5,8 @@ use crate::plotted_routes::reconnaissance::Plot;
 use chrono::{DateTime, Utc};
 use edd_galaxy_search::{CatalogBody, CatalogRead};
 use edd_journal_protocol::expeditions::{
-	BeforePlot, BodyEvidence, CatalogCheck, CatalogedSystem, Expedition, MAX_EXPEDITION_BODIES,
-	MAX_EXPEDITION_SYSTEMS, SystemEvidence,
+	BeforePlot, BodyEvidence, CatalogCheck, CatalogedSystem, Expedition, ExpeditionStop,
+	MAX_EXPEDITION_BODIES, MAX_EXPEDITION_SYSTEMS, SystemEvidence,
 };
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
@@ -16,6 +16,7 @@ const NOT_IN_CATALOG: &str = "not_in_catalog";
 /// Takes over what the captured routes say about the trip. Returns whether anything
 /// is new.
 pub(super) fn plotted(own: &mut Expedition, plots: &[Plot]) -> bool {
+	let mut others = own.others().len();
 	let mut systems = std::mem::take(&mut own.systems);
 	let old = systems.clone();
 	for address in own.stops.iter().filter_map(|stop| stop.address) {
@@ -30,7 +31,8 @@ pub(super) fn plotted(own: &mut Expedition, plots: &[Plot]) -> bool {
 			let is_new = before
 				.as_ref()
 				.is_some_and(|before| before.class == NOT_IN_CATALOG);
-			if is_new && !systems.contains_key(address) && systems.len() < MAX_EXPEDITION_SYSTEMS {
+			if is_new && !systems.contains_key(address) && others < MAX_EXPEDITION_SYSTEMS {
+				others += 1;
 				systems.insert(
 					*address,
 					SystemEvidence {
@@ -103,7 +105,9 @@ pub(super) fn observe(
 		};
 		let bodies = bodies.get(address).map_or(&[][..], Vec::as_slice);
 		let address = address.unsigned_abs();
-		if own.systems.contains_key(&address) || own.systems.len() < MAX_EXPEDITION_SYSTEMS {
+		// One that made room meanwhile is forgotten.
+		let is_stop = |stop: &ExpeditionStop| stop.address == Some(address);
+		if own.systems.contains_key(&address) || own.stops.iter().any(is_stop) {
 			add(own.systems.entry(address).or_default(), check, bodies);
 		}
 	}

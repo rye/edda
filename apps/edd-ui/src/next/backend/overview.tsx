@@ -64,8 +64,8 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 				<nav aria-label="Database"><More to="/backend/storage">Storage</More><More to="/backend/query-performance">Slow queries</More></nav>
 			</Panel>
 			<Panel title="Look closer">
-				<p className={styles.lead}>The raw data behind the pages</p>
-				<nav aria-label="Look closer"><More to="/backend/events">Live events</More><More to="/backend/snapshots">Snapshots</More></nav>
+				<p className={styles.lead}>Raw data and map settings</p>
+				<nav aria-label="Look closer"><More to="/backend/events">Live events</More><More to="/backend/snapshots">Snapshots</More><More to="/backend/map-sound">Map sound</More></nav>
 			</Panel>
 		</Grid>
 	</>;

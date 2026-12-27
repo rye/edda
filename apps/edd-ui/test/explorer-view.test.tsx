@@ -815,6 +815,37 @@ test("nearby 3D stars use one bounded search and keep the class while orbiting",
 	});
 });
 
+test("map tuning edits the live scale, restores defaults and never autoplays", async () => {
+	await explorer("/explorer?tune=sound&m=3d&t=1,2,3&d=250", { explorer: notBuilt }, async ({ get, all, waitFor, window, setRange, click, fetched }) => {
+		const panel = '[aria-label="Map sound tuning"]';
+		await waitFor(() => get(panel));
+		const slider = () => get<HTMLInputElement>(panel + ' input[aria-label="Cloudiness"]')!;
+		expect(slider().value).toBe("52");
+		await setRange(slider(), "38");
+		expect(slider().value).toBe("38");
+		const stored = JSON.parse(window.localStorage.getItem("eddington.mapSound.v1")!);
+		expect(stored.curves.cloud).toEqual([94, 71, 38, 16]);
+		const button = (label: string) => all(panel + " button").find(b => b.textContent === label)!;
+		await click(button("Restore Parallax"));
+		expect(slider().value).toBe("52");
+		await click(button("Undo replacement"));
+		expect(slider().value).toBe("38");
+		await click(button("Close"));
+		expect(get(panel)).toBeNull();
+		expect(fetched.some(f => f.path.startsWith("/next/audio/"))).toBe(false);
+	});
+});
+
+test("a player can listen but a tuning link cannot open administrator controls", async () => {
+	await explorer("/explorer?tune=sound", { explorer: notBuilt, maintain: false }, async ({ get, all, waitFor }) => {
+		await waitFor(() => get(".explorer-toolbar"));
+		expect(get('[aria-label="Map sound tuning"]')).toBeNull();
+		const buttons = all(".explorer-toolbar button").map(b => b.textContent);
+		expect(buttons).toContain("Map sound");
+		expect(buttons).not.toContain("Tune map sound");
+	});
+});
+
 test("Profile records, replays and cancels without losing completed results", async () => {
 	await explorer("/explorer?m=3d&t=0,0,0&d=500&yaw=0&pitch=45", { explorer: notBuilt },
 		async ({ all, get, waitFor, click, key, search, window }) => {

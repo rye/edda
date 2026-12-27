@@ -20,6 +20,9 @@ import type { OrreryRecord } from "./system";
 
 export type Change = { view?: View; body?: number };
 type Props = {
+	/** The share on screen, which can trail the animation while the galaxy draws. */
+	systemShare: RefObject<number>;
+	mute?: () => void;
 	/** Whether the server can say what is in a system. */
 	available: boolean;
 	address?: string;
@@ -134,6 +137,7 @@ export function useOrrery(props: Props) {
 		}
 		const { mode, yaw, pitch } = current.base;
 		const present = () => {
+			latest.current.systemShare.current = share;
 			engine.current?.setApproach({ share, distance: () => near * auPerLy, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
 			const { backdrop, detail, away } = mixAt(share);
 			const { x, y } = (share < 1 ? at : center) ?? {};
@@ -439,7 +443,7 @@ export function useOrrery(props: Props) {
 	const kept = useRef({ name: props.name, data });
 	if (address || phase === "galaxy") kept.current = { name: props.name, data };
 
-	const layer: ReactNode = mounted && <OrreryLayer root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
+	const layer: ReactNode = mounted && <OrreryLayer mute={props.mute} root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
 		trouble={error && (error instanceof FeedHttpError && error.status === 404 ? "Nobody has reported this system yet."
 			: <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>)}
 		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} />;

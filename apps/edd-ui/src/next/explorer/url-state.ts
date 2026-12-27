@@ -2,7 +2,7 @@
 // state table). `system` stays a decimal string so 64-bit addresses survive.
 import { maxDistance, maxPitch, minDistance, minPitch, normalizeYaw, type Camera } from "./camera";
 
-/** What the map shows: `realistic` is the default and is left out of the URL. `potential` draws estimates over it. */
+/** What the map shows: `realistic` is the default and is left out of the URL. */
 const layers = ["realistic", "density", "age", "potential"] as const;
 export type Layer = typeof layers[number];
 export interface ViewState {

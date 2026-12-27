@@ -5,6 +5,8 @@ export const explorerPath = "/v1/dashboard/galaxy/explorer";
 export const explorerTilesPrefix = `${explorerPath}/tiles/`;
 export const maxExplorerLevel = 13;
 export const maxQueuedTiles = 16;
+/** Tile formats that a client may ask for. */
+const tileFormats = ["1", "2", "3"];
 const maxGeneration = (1n << 63n) - 1n;
 const responseTimeoutMs = 2000;
 const manifestCacheMs = 5000;
@@ -36,7 +38,7 @@ const utc = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-
 const generationSql = `SELECT generation::text AS generation, format, ${utc("started_at")} AS started_at,
 	${utc("completed_at")} AS completed_at, manifest::text AS manifest
 	FROM edda_galaxy.explorer_generation g
-	WHERE status = 'ready' AND format IN ($1::smallint, $2::smallint)
+	WHERE status = 'ready' AND format = ANY(string_to_array($1, ',')::smallint[])
 		AND NOT (manifest @> '{"withdrawn":true}'::jsonb)
 	ORDER BY g.generation DESC LIMIT 1`;
 
@@ -47,7 +49,7 @@ export function explorerReader(pool: SQL): ExplorerReader {
 	return {
 		generation: formats => pool.begin("read only", async tx => {
 			if (!await prepare(tx, "edda_galaxy.explorer_generation")) return "migration_required" as const;
-			const [row] = await tx.unsafe(generationSql, [formats[0], formats[1] ?? formats[0]]);
+			const [row] = await tx.unsafe(generationSql, [formats.join(",")]);
 			return row as ExplorerGeneration | undefined;
 		}),
 		tile: ({ generation, level, x, z }, head) => pool.begin("read only", async tx => {
@@ -140,10 +142,10 @@ export function explorerFeeds(reader?: ExplorerReader) {
 	}
 	async function response(head: boolean, params = new URLSearchParams()) {
 		const formats = params.getAll("formats");
-		const key = formats[0] ?? "1";
-		if (formats.length > 1 || !["1", "2", "1,2", "2,1"].includes(key))
+		const wanted = (formats[0] ?? "1").split(",").sort();
+		if (formats.length > 1 || new Set(wanted).size !== wanted.length || !wanted.every(format => tileFormats.includes(format)))
 			return json(head ? "" : '{"error":"invalid_formats"}', 400);
-		return json(head ? "" : await manifest(key === "2,1" ? "1,2" : key));
+		return json(head ? "" : await manifest(wanted.join(",")));
 	}
 	return { manifest: response, tile };
 }

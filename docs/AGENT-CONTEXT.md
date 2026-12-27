@@ -37,12 +37,14 @@ ignored `.eddington/plans/`.
 | Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [what rolling dumps add](SPANSH-CONTRIBUTIONS.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
 | Orbits and positions of bodies, orrery | [orbits of a system](design/GALAXY-ORBITS.md) | `edd-galaxy-search`, `apps/edd-ui` |
 | Systems missing from the records | [boxel gaps](BOXEL-GAPS.md) | `edd-galaxy-search` |
+| Routes for a ship between two systems | [plot a route](ROUTES.md) | `edd-galaxy-search` |
 | Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |
 | How often searches answer in full | [search requests](SEARCH-REQUESTS.md) | `edd-galaxy-search`, `edd-ingest-api` |
 | Searches in the background and what is kept of them | [galaxy searches](GALAXY-SEARCH.md#search-in-the-background) | `edd-ingest-api`, `apps/edd-ui` |
 | Which searches are known to be quick | [search qualification](SEARCH-QUALIFICATION.md) | `edd-galaxy-search` |
 | Which searches people without an account may run | [public search](PUBLIC-SEARCH.md) | `edd-ingest-api` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
+| Stars without a scan on the map | [exploration potential](EXPLORATION-POTENTIAL.md) | `edd-galaxy`, `edd-galaxy-sync`, `apps/edd-ui` |
 | Estimates of missing systems, boxel by boxel | [boxel estimates](BOXEL-ESTIMATES.md), [on the map](EXPLORATION-POTENTIAL.md) | `edd-galaxy-search`, `apps/edd-ui` |
 | Trips through known survey targets | [expedition planner](EXPEDITION-PLANNER.md) | `apps/edd-ui` |
 | Aims, trail and progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |

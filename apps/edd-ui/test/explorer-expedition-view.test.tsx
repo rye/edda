@@ -23,7 +23,7 @@ async function planner(path: string, { rows, systems, catalog = () => [], comman
 	const asked: Record<string, unknown>[] = [], checked: Record<string, unknown>[] = [];
 	let estimates = 0;
 	await explorer(path, {
-		explorer: tiles(), directory,
+		estimates: true, explorer: tiles(), directory,
 		commander: commander ? () => ({ confirmed_location: { system_name: origin.name, system_address: origin.address, star_pos_ly: [0, 0, 0], observation: { observed_at: "2026-12-01T00:00:00Z" } } }) : undefined,
 		// Star colors on the map ask the same address about every class.
 		stars: body => {
@@ -190,7 +190,7 @@ test("a name is no target until the catalog has the system with its position", a
 		expect(areas().textContent).toContain("Not verified");
 		await click(button("Ask the catalog"));
 		await waitFor(() => button("Ask the catalog again"));
-		const [address] = checked[0].systems as string[];
+		const [address] = checked.at(-1)!.systems as string[];
 		expect(address).toMatch(/^\d+$/);
 		expect(areas().textContent).toMatch(/None of \d+ are in the catalog now/);
 		expect(button("Add to the targets")).toBeUndefined();

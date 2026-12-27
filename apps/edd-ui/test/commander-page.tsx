@@ -31,7 +31,7 @@ interface Extras {
 	/** Answers with a status. */
 	server?: (path: string, method: string, body: Record<string, any>) => { status: number; body: unknown } | undefined | Promise<{ status: number; body: unknown } | undefined>;
 }
-export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string) => object | undefined = () => undefined, { before, account, server: serverAnswer }: Extras = {}) {
+export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string, init?: RequestInit) => object | undefined = () => undefined, { before, account, server: serverAnswer }: Extras = {}) {
 	const window = new Window({ url: `http://fixture.test${address}` });
 	before?.(window);
 	const page = {
@@ -63,8 +63,8 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 				init?.signal?.addEventListener("abort", () => { streams.delete(controller); controller.close(); }, { once: true });
 			},
 		}), { headers: { "content-type": "text/event-stream" } });
-		const other = others(url.pathname);
-		return other ? Response.json(other) : Response.json({ error: "missing" }, { status: 404 });
+		const other = others(url.pathname, init);
+		return other instanceof Response || other instanceof Promise ? other as Response | Promise<Response> : other ? Response.json(other) : Response.json({ error: "missing" }, { status: 404 });
 	};
 	class Utterance { constructor(readonly text: string) {} }
 	Object.assign(window, { speechSynthesis: { resume() {}, cancel() {}, speak: ({ text }: Utterance) => { page.spoken.push(text); } } });

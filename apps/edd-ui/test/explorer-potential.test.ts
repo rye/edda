@@ -85,9 +85,9 @@ test("little evidence never ranks above support, and bands have fixed limits", (
 	const cubes = read(plan, ([x]) => ({ beyond: x < 90 ? 2 : x < 170 ? 99 : x < 250 ? 10 : 1.9, confidence: x > 90 && x < 170 ? "low" : "supported" }));
 	expect(ranked(cubes).map(({ additional }) => additional!.expected)).toEqual([10, 2, 1.9, 99]);
 	expect(cubes.map(bandOf)).toEqual(["some", "high", "high", "low"]);
-	// The colors of the issue: the ages keep theirs, and the map under the estimates is the realistic one.
+	// The ages keep their colors, and the map under the estimates has its own reading.
 	expect([bandColors.high, bandColors.insufficient]).toEqual([ageStops[0], unknownColor]);
-	expect(frameMode({ layer: "potential", threshold: null })).toBe("realistic");
+	expect(frameMode({ layer: "potential", threshold: null })).toBe("potential");
 });
 
 /** Records what is painted, and tells the paint at a point. */

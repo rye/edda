@@ -103,7 +103,10 @@ const galaxy = () => {
 			z: Math.fround(25_900 + radius * Math.sin(angle)),
 		};
 	});
-	pyramid = buildPyramid(withUnscanned(systems), { format: 3, leafCap: 128, weight: clusterSize });
+	// Around the commander, so that something is near enough to go to.
+	const [x, y, z] = system.position_ly, near = [[70, -20, 60], [-150, 30, 20], [30, 60, -190], [-90, -40, -120], [160, 10, 130]]
+		.map(([dx, dy, dz], i) => ({ address: BigInt(700_001 + i) << 24n, x: x + dx, y: y + dy, z: z + dz, seenDay: i % 2 ? 65_535 : 4000, flags: 4 }));
+	pyramid = buildPyramid([...withUnscanned(systems), ...near], { format: 3, leafCap: 128, weight: clusterSize });
 	pyramid.manifestJson.leaf_cap = 128 * clusterSize;
 	return pyramid;
 };
@@ -371,6 +374,7 @@ export const pages: Page[] = [
 	...[["whole", "m=2d"], ["whole-3d", "m=3d&d=70000&t=0,0,20000&yaw=20&pitch=45"], ["pockets", "m=2d&t=3000,0,9000&d=9000"], ["pockets-3d", "m=3d&t=3000,0,9000&d=9000&yaw=20&pitch=35"],
 		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3480,80,8720&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
 		.map(([part, view]): Page => ({ name: `galaxy-unscanned-${part}`, path: `/explorer?${view}&layer=potential`, quiet: 1500 })),
+	{ name: "galaxy-unscanned-list", path: "/explorer?m=2d&t=480,0,1960&d=500&layer=potential", at: [[390, 844]], press: ".explorer-nearest h2 button", quiet: 1000 },
 	// All marks at once, where the stars are not so close that their numbers would only cover the map.
 	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-marks-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=${mode === "2d" ? 60 : 80}&yaw=20&pitch=50&layer=potential`,
 		before: following(...movedBy([3450, 80, 8690], [changedExpedition, changedTrail])) + keeping(bookmarksNear([[3464, 80, 8734], [3498, 84, 8702], [3476, 80, 8722], [3508, 77, 8742]])), act: openUnscanned, quiet: 1500 })),

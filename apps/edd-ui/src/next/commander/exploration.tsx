@@ -12,6 +12,7 @@ import styles from "./commander.module.css";
 import { Survey, useSystemArt } from "./overview";
 import { Dated, Loaded, serviceSearch, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
+import { UnscannedNearby } from "./unscanned-nearby";
 import { amount, count, credits, plural, sentence, short, span } from "./words";
 
 export function Exploration() {
@@ -40,6 +41,7 @@ export function Exploration() {
 					: <Empty title="Nothing found yet" icon="leaf" action={address && <ButtonLink to="/search" search={{ mode: "exploration", kind: "biology", system: address } as never}>Look for life nearby</ButtonLink>}>Scan more bodies, or look in other systems.</Empty>}</Loaded>
 			</Panel>
 		</div>
+		<UnscannedNearby />
 		<div className={styles.halves}>
 			<Panel title="Unsold data" note={marked ? `${credits(held.exploration.uncertain_credits)} of it may already be sold or lost.` : "You lose it if your ship is destroyed, and samples if you die."}>
 				<Loaded read={unsold} lines={6}>{data => <Holdings data={data} address={address} />}</Loaded>

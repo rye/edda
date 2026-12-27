@@ -1,6 +1,6 @@
 // The bar above the galaxy map. What people use all the time is in view, and the
 // rest is in three menus, which a finger and the Tab key reach alike.
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { SystemSearch } from "../system-directory";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
 import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
@@ -19,7 +19,7 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time. Brightness shows how many there are."],
 ];
 
-interface Toggle { on: boolean; toggle: () => void }
+export interface Toggle { on: boolean; toggle: () => void }
 
 const stepsByKey = [
 	["+", "Zoom in", "plus"], ["-", "Zoom out", "minus"],
@@ -27,14 +27,36 @@ const stepsByKey = [
 	["r", "Toward overhead", "chevron-up"], ["v", "Toward horizon", "chevron-down"],
 ] as const;
 
-export function MapButtons({ camera, step }: { camera: Camera; step: (key: string) => void }) {
-	const pitch = Math.abs(camera.pitch);
-	const limits = { "+": camera.distance <= minDistance, "-": camera.distance >= maxDistance,
-		r: pitch >= maxPitch, v: pitch <= minPitch, q: false, e: false };
-	return <div className={styles.camera} role="group" aria-label="Move the map">
-		{stepsByKey.slice(0, camera.mode === "3d" ? 6 : 2).map(([key, label, icon]) => {
-			const action = camera.pitch < 0 && key === "r" ? "v" : camera.pitch < 0 && key === "v" ? "r" : key;
-			return <CameraButton key={key} label={label} icon={icon} disabled={limits[key]} step={() => step(action)} />;
+const buttonsKey = "eddington.explorer.mapButtons";
+function rememberedButtons() {
+	try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
+}
+
+export function useMapButtons(): Toggle {
+	const [on, set] = useState(rememberedButtons);
+	return { on, toggle: () => {
+		set(!on);
+		try { window.localStorage.setItem(buttonsKey, String(!on)); } catch { /* Keep the in-memory choice. */ }
+	} };
+}
+
+export type ButtonLimits = { "+"?: boolean; "-"?: boolean; r?: boolean; v?: boolean };
+type ButtonView = { camera: Camera; enter?: boolean; system?: never } | {
+	camera?: never; enter?: never;
+	system: { flat: boolean; right: number; below: number; compact: boolean; embedded: boolean; limits?: ButtonLimits };
+};
+
+export function MapButtons({ camera, system, step, enter }: ButtonView & { step: (key: string) => void }) {
+	const pitch = Math.abs(camera?.pitch ?? 0);
+	const limits: ButtonLimits = camera ? { "+": !enter && camera.distance <= minDistance, "-": camera.distance >= maxDistance,
+		r: pitch >= maxPitch, v: pitch <= minPitch } : system.limits ?? {};
+	const flat = system ? system.flat : camera.mode === "2d";
+	return <div className={styles.camera} data-map-controls="" role="group" aria-label="Move the map" data-compact={system?.compact || undefined}
+		style={system && { right: system.right + 12, bottom: system.below + 10, zIndex: 2 }}>
+		{stepsByKey.slice(0, flat ? 2 : 6).map(([key, label, icon]) => {
+			const under = camera && camera.pitch < 0;
+			const action = under && key === "r" ? "v" : under && key === "v" ? "r" : key;
+			return <CameraButton key={key} label={label} icon={icon} disabled={key !== "q" && key !== "e" && !!limits[key]} step={() => step(action)} />;
 		})}
 	</div>;
 }
@@ -149,7 +171,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		</Menu>
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options.button}>
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
-				note="Show zoom, turn and tilt controls on the map.">Map buttons</MenuItem>
+				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>

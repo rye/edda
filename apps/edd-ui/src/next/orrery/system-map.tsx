@@ -14,8 +14,9 @@ import type { Engine, MapView } from "./engine";
 import { bodyFacts, kindName, landable, landingText, lifeSigns, ringClass, stationType, surfacePorts } from "./facts";
 import { css, ringLook } from "./looks";
 import { chartOf, groundText, namesOn, spotAt, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
-import { beyond, bringIn, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
+import { beyond, bringIn, closest, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
+import { MapButtons } from "../explorer/toolbar";
 import { useSystemTouch } from "./use-system-touch";
 import { StationIcon } from "./station-icon";
 import type { Entry, SystemModel } from "./system";
@@ -23,6 +24,8 @@ import type { Entry, SystemModel } from "./system";
 /** The size of the canvas, and what panels cover of it. */
 export type Frame = { width: number; height: number; above: number; below: number; right: number; /** The part of `below` that is there without a panel. */ low: number };
 type Props = {
+	moving?: boolean;
+	buttons?: Parameters<typeof MapButtons>[0]["system"];
 	model: SystemModel;
 	selected: number;
 	select: (index: number) => void;
@@ -156,7 +159,7 @@ function Card({ model, chart, pointed }: { model: SystemModel; chart: Chart; poi
 		{listed(entry.stations.map(({ name }) => name ?? "Unnamed station")).map((name, place) => <small key={place} className="orr-card-station">{name}</small>)}</>;
 }
 
-export function SystemMap({ model, selected, select, engine, drawn, frame, names, zoomOut, quiet }: Props) {
+export function SystemMap({ moving, buttons, model, selected, select, engine, drawn, frame, names, zoomOut, quiet }: Props) {
 	const { width, height, above, below, low } = frame;
 	const chart = useMemo(() => {
 		const area = areaOf({ width, height, above, below: low, right: 0, low });
@@ -168,6 +171,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	const box = useRef<HTMLDivElement>(null);
 	const [pointed, setPointed] = useState<Pointed>();
 	const [focused, setFocused] = useState(-1);
+	const [limit, setLimit] = useState(0);
 	const [edges, setEdges] = useState<Record<Side, number>>({ left: 0, right: 0, top: 0, bottom: 0 });
 	const at = useRef({ view: { x: 0, y: 0, zoom: 1 } as MapView, frame: 0, named: NaN, chart: undefined as Chart | undefined, names: [] as (Named & { button: HTMLElement })[] });
 	const latest = useRef({ chart, frame, zoomOut });
@@ -178,6 +182,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const { current } = at;
 		const { chart, frame } = latest.current;
 		current.view = view;
+		setLimit(view.zoom >= closest ? 1 : view.zoom <= farthest(chart, areaOf(frame)) * 1.001 ? -1 : 0);
 		const { x, y, zoom } = view;
 		under.current?.setAttribute("transform", `translate(${x} ${y}) scale(${zoom})`);
 		under.current?.style.setProperty("--zoom", String(zoom));
@@ -204,7 +209,9 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const next = beyond(chart, areaOf(frame), view);
 		setEdges(before => (Object.keys(next) as Side[]).every(side => next[side] === before[side]) ? before : next);
 	}, [engine, model]);
+	const zoomGoal = useRef<MapView | undefined>(undefined);
 	const halt = () => {
+		zoomGoal.current = undefined;
 		window.cancelAnimationFrame(at.current.frame);
 		at.current.frame = 0;
 	};
@@ -217,6 +224,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const step = (now: number) => {
 			const share = Math.min(1, Math.max(0, now - start) / glideMs), eased = ease(share);
 			at.current.frame = share < 1 ? window.requestAnimationFrame(step) : 0;
+			if (share >= 1) zoomGoal.current = undefined;
 			show(share >= 1 ? to : { x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased, zoom: from.zoom * Math.exp(by * eased) }, now);
 		};
 		at.current.frame = window.requestAnimationFrame(step);
@@ -238,10 +246,13 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	const zoomBy = useCallback((amount: number, pixel?: { x: number; y: number }, smooth = false) => {
 		const { chart, frame, zoomOut } = latest.current;
 		const area = areaOf(frame);
-		const { view } = at.current;
+		const view = smooth && zoomGoal.current ? zoomGoal.current : at.current.view;
 		if (amount < 0 && view.zoom <= farthest(chart, area) * 1.001) return zoomOut(amount);
 		const next = zoomAt(chart, area, view, Math.exp(amount), pixel ?? { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 });
-		if (smooth) glide(next);
+		if (smooth) {
+			glide(next);
+			if (at.current.frame) zoomGoal.current = next;
+		}
 		else halt(), show(next);
 	}, [glide, show]);
 	const panBy = (x: number, y: number, smooth = false) => {
@@ -252,6 +263,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		else halt(), show(next);
 	};
 	const touch = useSystemTouch(true, ({ from, to, factor }) => {
+		if (moving) return zoomOut(Math.log(factor));
 		panBy(to.x - from.x, to.y - from.y);
 		if (factor !== 1) zoomBy(Math.log(factor), to);
 	});
@@ -408,12 +420,16 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 			onDoubleClick={event => { if (!spotOf(event.target)) glide(firstView(chart, areaOf(frame, false))); }}>
 			<p id="orr-map-help" className="visually-hidden">Drag to pan, flick to glide and pinch to zoom. Arrow keys go along the lines from body to body. Enter tells more about one. Plus and minus zoom, 0 shows the whole system.</p>
 			<div ref={over} className="orr-map-over"><Buttons chart={chart} model={model} selected={selected} tab={tab} all={names} /></div>
-			{(["left", "right", "top", "bottom"] as const).map(side => edges[side] > 0 && <button key={side} type="button" className="orr-map-more" data-side={side} style={side === "top" ? { top: above } : side === "bottom" ? { bottom: below } : side === "right" ? { right: frame.right } : undefined}
+			{(["left", "right", "top", "bottom"] as const).map(side => edges[side] > 0 && <button key={side} type="button" className="orr-map-more" data-side={side} style={side === "top" ? { top: above } : side === "bottom" ? { bottom: below } : side === "right" ? { right: frame.right, bottom: buttons ? Math.max(height * 0.2, buttons.below + 70) : undefined } : undefined}
 				aria-label={`${edges[side]} more ${side === "left" || side === "right" ? `to the ${side}` : side === "top" ? "above" : "below"}`} onClick={() => page(side)}>
 				<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4" /></svg><span>{edges[side]} more</span>
 			</button>)}
 		</div>
 		{pointed && <div ref={card} className="orr-card" aria-hidden="true"><Card model={model} chart={chart} pointed={pointed} /></div>}
+		{buttons && <MapButtons system={{ ...buttons, limits: { "+": limit === 1, "-": buttons.embedded && limit === -1 } }} step={key => {
+			touch.stop();
+			zoomBy(key === "+" ? keyZoom : -keyZoom, undefined, limit !== -1);
+		}} />}
 	</>;
 }
 

@@ -76,7 +76,7 @@ export function FindBar({ leave }: { leave?: () => void }) {
 		</div>
 		<button type="button" className="find-filters" aria-label={count ? `Search filters, ${count} set` : "Search filters"} title="Search filters"
 			aria-expanded={open && filtering} onClick={() => { setOpen(!(open && filtering)); setFiltering(!(open && filtering)); }}>
-			<Icon name="sliders-horizontal" />{count > 0 && <span aria-hidden="true">{count}</span>}</button>
+			<Icon name="funnel" />{count > 0 && <span aria-hidden="true">{count}</span>}</button>
 		{open && <CatchBoundary getResetKey={() => "find"} errorComponent={() => <div className="system-search-popover"><p role="alert">The search bar could not load. Reload the page, or use the Search page.</p></div>}>
 			<Suspense fallback={(find.text || filtering) && <div className="system-search-popover"><p className="caption" role="status">Loading…</p></div>}>
 				<FindPanel find={find} change={setFind} filtering={filtering} keys={keys as RefObject<FindKeys | null>} input={input} onList={setList} close={leave ?? close} />

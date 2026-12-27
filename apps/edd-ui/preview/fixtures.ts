@@ -181,7 +181,7 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 	before?: string;
 	/** Only in windows of these sizes. */
 	at?: [width: number, height: number][];
-	/** A script that does something else on the page first. */
+	/** A script that does something else on the page first. It can give a list of what is wrong. */
 	act?: string;
 	/** How long nothing may change before the picture, in milliseconds. */
 	quiet?: number;
@@ -216,8 +216,13 @@ export const pages: Page[] = [
 		.map(([more, then]): Page => ({ name: `galaxy-clear${more}`, path: "/explorer", low: true, press: more === "-options" ? ".explorer-toolbar button" : undefined, act: `(async () => {
 			const wait = ms => new Promise(done => setTimeout(done, ms));
 			const key = (key, shiftKey) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+			// The keyboard is on a link of the header, which goes away.
+			[...document.querySelectorAll("header a")].find(link => link.checkVisibility()).focus();
 			key("H", true);
+			await wait(100);
+			const lost = document.activeElement !== document.querySelector(".explorer-toolbar button");
 			${then}
+			return lost ? ["loses the focus with the header"] : [];
 		})()` })),
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	...(["", "?m=3d&t=0,0,25000&d=6600&yaw=0&pitch=30", `?m=3d&system=${system.address}`] as const).flatMap((view, index) => ["", slowTiles].map((slow): Page => ({

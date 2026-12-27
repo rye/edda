@@ -24,6 +24,7 @@ import { commanderLocation, commanderRefetchMs, flightText, unavailableText, typ
 import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
 import { Legend, LegendBox, type Reading } from "./explorer/legend";
+import { Icon } from "./ui";
 import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
 import { useClearView } from "./explorer/clear-view";
 import { holdSelection } from "./explorer/hold-selection";
@@ -1005,8 +1006,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		(own?.checkVisibility() ? own : optionsButton.current)?.focus();
 	}, [help]);
 	const { bar: toolbar, find, notice: toolbarNotice, popup } = useClearView({
-		searches: directory && !orrery.covered && !orrery.moving, options: optionsButton,
-		focusMap: useCallback((focusVisible: boolean) => canvasRef.current?.focus({ preventScroll: true, focusVisible } as FocusOptions), []),
+		searches: directory, away: orrery.covered || orrery.moving, options: optionsButton,
+		focusMap: useCallback((focusVisible: boolean) => {
+			const system = rootRef.current?.querySelector<HTMLElement>("[data-orrery=open] .orr-map [data-index][tabindex='0']")
+				?? rootRef.current?.querySelector<HTMLElement>("[data-orrery=open] .orr-ink");
+			(system ?? canvasRef.current)?.focus({ preventScroll: true, focusVisible } as FocusOptions);
+		}, []),
 	});
 	const setMode = (mode: Mode) => {
 		cancelFlight();
@@ -1035,7 +1040,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
-		if (!event.shiftKey && (event.key === "h" || event.key === "H")) return handled(), legendShown.toggle();
+		if (!event.shiftKey && (event.key === "h" || event.key === "H")) return handled(), event.repeat || legendShown.toggle();
 		if (event.key === "?") return handled(), setHelp(open => open ? undefined : "controls");
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 }, pressReach.mouse, false);
@@ -1172,7 +1177,10 @@ function Explorer({ coverage, explorer, credentials }: {
 					{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
 					{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
 					{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
-					{toolbarNotice && <p className="explorer-notice explorer-toolbar-notice" onClick={toolbarNotice}>The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>}
+					{toolbarNotice && <div className="explorer-notice explorer-toolbar-notice">
+						<p>The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>
+						<button type="button" aria-label="Close this notice" onClick={toolbarNotice}><Icon name="x" /></button>
+					</div>}
 					{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 				</div>
 				{loading && !tileText && <p className="readout explorer-loading">Loading more detail…</p>}

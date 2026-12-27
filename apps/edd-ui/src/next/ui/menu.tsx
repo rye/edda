@@ -13,7 +13,7 @@ const closeMenu = createContext(() => {});
 export function Menu({ label, name, icon, button, className, children }: {
 	/** What the button shows. */
 	label?: ReactNode;
-	/** What it is called, if the label does not say it. */
+	/** What it is called, if the label does not say it. The pointer shows it too. */
 	name?: string;
 	icon?: IconName;
 	button?: RefObject<HTMLButtonElement | null>;
@@ -56,7 +56,7 @@ export function Menu({ label, name, icon, button, className, children }: {
 	}, [open]);
 	return <div ref={root} className={styles.menu + (className ? ` ${className}` : "")}
 		onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-		<button ref={trigger} type="button" className={styles.trigger} aria-label={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+		<button ref={trigger} type="button" className={styles.trigger} aria-label={name} title={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
 			{icon && <Icon name={icon} />}<span>{label}</span><Icon name="chevron-down" /></button>
 		<div ref={panel} id={id} className={styles.panel} hidden={!open}><closeMenu.Provider value={close}>{children}</closeMenu.Provider></div>
 	</div>;

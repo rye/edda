@@ -171,8 +171,8 @@
 	.explorer[data-clear] .explorer-corner { max-width: calc(100% - 4.75rem); }
 	.explorer[data-clear] .explorer-panels:not(:empty) ~ .explorer-height { top: max(112px, 22%); }
 }
-/* It goes by itself, or with a press. */
-.explorer-toolbar-notice { pointer-events: auto; cursor: pointer; }
+.explorer-toolbar-notice { display: flex; align-items: center; gap: .25rem; padding-block: .15rem; padding-inline-end: .15rem; }
+.explorer-toolbar-notice button { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-color: transparent; background: none; color: var(--accent); pointer-events: auto; }
 @media (hover: none) { .explorer-key { display: none; } }
 /* The search over the map. Its results open below the field, outside the box. */
 .explorer-search {

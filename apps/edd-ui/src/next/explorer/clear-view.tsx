@@ -17,43 +17,62 @@ function firstTime() {
 	return true;
 }
 
-export function useClearView({ searches, options, focusMap }: {
-	/** Whether there is something to search now. */
+export function useClearView({ searches, away, options, focusMap }: {
+	/** Whether there is something to search. */
 	searches: boolean;
+	/** While a system covers the map, or on the way there or back. */
+	away: boolean;
 	/** The button that stays. */
 	options: RefObject<HTMLButtonElement | null>;
+	/** Gives the focus to the map, or to the system that covers it. */
 	focusMap: FocusMap;
 }) {
 	const { on, toggle } = useRemembered("toolbar", true);
 	const [notice, setNotice] = useState(false);
 	const [finding, setFinding] = useState(false);
-	const focused = useRef<Element | null>(null);
+	const focused = useRef<Element | null>(null), said = useRef(false);
 	const bar: Toggle = { on, toggle: () => {
 		focused.current = document.activeElement;
-		setNotice(on && firstTime());
 		toggle();
 	} };
 	useLayoutEffect(() => {
-		// What had the focus may have gone with the toolbar.
-		if (focused.current && !focused.current.isConnected) options.current?.focus();
+		const { current } = focused;
 		focused.current = null;
+		// What had the focus may have gone with the toolbar, or be hidden with the header.
+		if (!current || (current.checkVisibility?.() ?? current.isConnected)) return;
+		if (options.current?.closest("[inert]")) focusMap(true);
+		else options.current?.focus();
 	}, [on]);
 	useEffect(() => {
+		if (on) setNotice(false);
+		// Nobody would see it behind a system. It waits until the map is back.
+		else if (!away && !said.current) {
+			said.current = true;
+			setNotice(firstTime());
+		}
+	}, [on, away]);
+	const dismiss = () => {
+		const held = document.activeElement;
+		if (held?.closest(".explorer-toolbar-notice")) focusMap(held.matches(":focus-visible"));
+		setNotice(false);
+	};
+	useEffect(() => {
 		if (!notice) return;
-		const timer = window.setTimeout(() => setNotice(false), noticeMs);
+		const timer = window.setTimeout(dismiss, noticeMs);
 		return () => window.clearTimeout(timer);
 	}, [notice]);
+	const canFind = searches && !away;
 	const find = useCallback(() => setFinding(true), []);
 	const close = useCallback(() => setFinding(false), []);
 
 	// These work wherever the focus is, so that nobody has to find the map first.
 	const press = useRef<(event: KeyboardEvent) => void>(undefined);
 	press.current = event => {
-		// With the toolbar, its own search box takes this key.
-		if (!on && searches && asksForSearch(event)) {
+		// The search box of the toolbar, or of the popup, takes this key itself.
+		if (!on && canFind && !finding && asksForSearch(event)) {
 			event.preventDefault();
 			find();
-		} else if (event.shiftKey && event.key.toLowerCase() === "h" && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey
+		} else if (event.shiftKey && event.key.toLowerCase() === "h" && !event.repeat && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey
 			&& !(event.target instanceof window.Element && event.target.closest("input:not([type=range]), textarea, select, dialog"))) {
 			event.preventDefault();
 			bar.toggle();
@@ -64,7 +83,7 @@ export function useClearView({ searches, options, focusMap }: {
 		window.addEventListener("keydown", listen);
 		return () => window.removeEventListener("keydown", listen);
 	}, []);
-	return { bar, notice: notice ? () => setNotice(false) : undefined, find: searches ? find : undefined, popup: finding && <SearchPopup close={close} focusMap={focusMap} /> };
+	return { bar, notice: notice ? dismiss : undefined, find: canFind ? find : undefined, popup: finding && <SearchPopup close={close} focusMap={focusMap} /> };
 }
 
 /** A choice, Escape and a press outside close it, and the map gets the focus. */
@@ -72,6 +91,8 @@ function SearchPopup({ close, focusMap }: { close: () => void; focusMap: FocusMa
 	const root = useRef<HTMLDialogElement>(null);
 	/** Whether the keyboard was used last. It then needs to see where the focus is. */
 	const keys = useRef(false);
+	/** Whether the press began outside. One that selects text can end there. */
+	const outside = useRef(false);
 	useLayoutEffect(() => {
 		const dialog = root.current!;
 		// The rest of the page can't be reached then. It also shows above a map in full screen.
@@ -83,12 +104,13 @@ function SearchPopup({ close, focusMap }: { close: () => void; focusMap: FocusMa
 		};
 	}, [focusMap]);
 	return <dialog ref={root} className="explorer-search" aria-label="Quick search"
-		onPointerDownCapture={() => { keys.current = false; }}
+		onPointerDownCapture={event => {
+			keys.current = false;
+			outside.current = event.target === event.currentTarget;
+		}}
 		onKeyDownCapture={() => { keys.current = true; }}
-		// The map has keys of its own.
-		onKeyDown={event => event.stopPropagation()}
 		onCancel={event => { event.preventDefault(); close(); }}
-		onClick={event => { if (event.target === event.currentTarget) close(); }}>
+		onClick={event => { if (outside.current && event.target === event.currentTarget) close(); }}>
 		<FindBar leave={close} />
 	</dialog>;
 }

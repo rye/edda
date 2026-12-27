@@ -15,7 +15,7 @@ const hidden = ({ get }: Fixture) => get(".explorer")!.hasAttribute("data-clear"
 const choice = ({ all }: Fixture, name: string) => all(".explorer-toolbar button").find(button => button.textContent === name) as HTMLButtonElement;
 const press = ({ dispatch, window }: Fixture, key: string, target: EventTarget = document.activeElement ?? document.body, more = {}) =>
 	dispatch(target, new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
-const toggle = (page: Fixture, target?: EventTarget) => press(page, "H", target, { shiftKey: true });
+const toggle = (page: Fixture, target?: EventTarget, more = {}) => press(page, "H", target, { shiftKey: true, ...more });
 const popup = ({ get }: Fixture) => get<HTMLDialogElement>("dialog");
 
 test("Shift+H hides and shows the toolbar and the header, apart from the legend, and the browser remembers it", async () => {
@@ -30,6 +30,12 @@ test("Shift+H hides and shows the toolbar and the header, apart from the legend,
 		await key("h");
 		expect([hidden(page), !!get(".explorer-legend"), !!get(".explorer-position")]).toEqual([true, false, false]);
 		await toggle(page);
+		expect([hidden(page), !!get(".explorer-legend")]).toEqual([false, false]);
+		// A key that is held down is one press.
+		await toggle(page, document.body, { repeat: true });
+		await press(page, "h", get(".explorer-map")!, { repeat: true });
+		// With another key it is a shortcut of the browser or the system.
+		for (const other of ["ctrlKey", "altKey", "metaKey"]) await toggle(page, document.body, { [other]: true });
 		expect([hidden(page), !!get(".explorer-legend")]).toEqual([false, false]);
 		// Caps Lock is not Shift.
 		await key("H");
@@ -58,17 +64,35 @@ test("Shift+H hides and shows the toolbar and the header, apart from the legend,
 test("only the first time, a notice says how the toolbar comes back", async () => {
 	await explorer(near, { explorer: tiles() }, async page => {
 		const notice = () => page.get(".explorer-notices")!.textContent;
+		const map = page.get<HTMLElement>(".explorer-map")!;
 		await page.waitFor(() => page.get(".explorer-caption"));
 		await toggle(page);
 		expect(notice()).toBe("The toolbar is hidden. The button at the top right brings it back, and so does Shift+H.");
 		// It is a new part of the live region that was there before.
 		expect(page.all("[role=status] .explorer-toolbar-notice").length).toBe(1);
-		await page.click(page.get(".explorer-toolbar-notice")!);
-		expect([hidden(page), notice()]).toEqual([true, ""]);
+		const close = page.get<HTMLButtonElement>(".explorer-toolbar-notice button")!;
+		expect([close.type, close.getAttribute("aria-label")]).toEqual(["button", "Close this notice"]);
+		await act(async () => close.focus());
+		await page.click(close);
+		expect([hidden(page), notice(), document.activeElement === map]).toEqual([true, "", true]);
 		await toggle(page);
 		expect(notice()).toBe("");
 		await toggle(page);
 		expect([hidden(page), notice()]).toEqual([true, ""]);
+	});
+});
+
+test("the notice about the toolbar goes by itself after 15 seconds", async () => {
+	await explorer(near, { explorer: tiles() }, async page => {
+		await page.waitFor(() => page.get(".explorer-caption"));
+		const { window } = page, wait = window.setTimeout.bind(window), waiting: (() => void)[] = [];
+		window.setTimeout = ((run: () => void, ms: number) => ms === 15_000 ? (waiting.push(run), 0) : wait(run, ms)) as never;
+		await toggle(page);
+		expect([!!page.get(".explorer-toolbar-notice"), waiting.length]).toEqual([true, 1]);
+		// The keyboard can be on its button, and must not lose its place.
+		await act(async () => page.get<HTMLElement>(".explorer-toolbar-notice button")!.focus());
+		await act(async () => waiting[0]!());
+		expect([page.get(".explorer-toolbar-notice"), hidden(page), document.activeElement === page.get(".explorer-map")]).toEqual([null, true, true]);
 	});
 });
 
@@ -95,6 +119,13 @@ test("while the toolbar is hidden, the options have what was in it", async () =>
 		await act(async () => get<HTMLElement>('[aria-label^="Color by:"]')!.focus());
 		await toggle(page);
 		expect([hidden(page), document.activeElement === options]).toEqual([true, true]);
+		// The header stays in the page, and only the style sheet hides it.
+		await toggle(page);
+		const link = document.querySelector<HTMLElement>("header a")!;
+		link.checkVisibility = () => !hidden(page);
+		await act(async () => link.focus());
+		await toggle(page);
+		expect([hidden(page), document.activeElement === options, options.title]).toEqual([true, true, "Map options"]);
 	});
 });
 
@@ -116,7 +147,13 @@ test("a slash searches over the map while the toolbar is hidden", async () => {
 			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, text);
 			input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
 		});
+		// Only a modal dialog keeps the rest of the page out of reach, and shows above a map in full screen.
+		const { prototype } = window.HTMLDialogElement, { showModal } = prototype;
+		let modal = 0;
+		prototype.showModal = function () { modal++; showModal.call(this); };
 		await press(page, "/");
+		prototype.showModal = showModal;
+		expect(modal).toBe(1);
 		expect([popup(page)!.open, document.activeElement === get("dialog input")]).toEqual([true, true]);
 		await type("vel");
 		await waitFor(() => get("dialog [role=option]"));
@@ -137,8 +174,31 @@ test("a slash searches over the map while the toolbar is hidden", async () => {
 		await press(page, "h", filters);
 		await toggle(page, filters);
 		expect([get(".explorer")!.getAttribute("data-fullscreen"), !!get(".explorer-legend"), hidden(page)]).toEqual(["none", true, true]);
+		// The keys for the search go back to its field, and the browser gets neither.
+		for (const [key, more] of [["/", {}], ["k", { ctrlKey: true }], ["k", { metaKey: true }]] as const) {
+			await act(async () => (filters as HTMLElement).focus());
+			const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+			await dispatch(filters, event);
+			expect([key, event.defaultPrevented, document.activeElement === get("dialog .system-search-field input"), all("dialog").length]).toEqual([key, true, true, 1]);
+		}
+		// Selecting text can end outside of the field, and the click is then one on the dialog.
+		const down = (target: Element) => dispatch(target, new window.PointerEvent("pointerdown", { bubbles: true }));
+		await type("vel");
+		await down(get("dialog input")!);
+		await click(popup(page)!);
+		expect(get<HTMLInputElement>("dialog input")?.value).toBe("vel");
+		await down(popup(page)!);
 		await click(popup(page)!);
 		expect([popup(page), onMap()]).toEqual([null, true]);
+
+		// The browser has other ways to close a dialog, such as the back gesture of a phone.
+		for (const more of [{ ctrlKey: true }, { metaKey: true }]) {
+			await press(page, "k", document.body, more);
+			expect(popup(page)?.open).toBe(true);
+			const cancel = new window.Event("cancel", { cancelable: true });
+			await dispatch(popup(page)!, cancel);
+			expect([cancel.defaultPrevented, popup(page), onMap()]).toEqual([true, null, true]);
+		}
 
 		await click(choice(page, "Options"));
 		await click(choice(page, "Quick search"));
@@ -166,9 +226,19 @@ test("without a system directory there is nothing to search", async () => {
 test("inside a system, Shift+H works and the slash does not search the map behind it", async () => {
 	await explorer(`${near}&system=1001&view=map`, { explorer: tiles(), directory }, async page => {
 		await page.waitFor(() => page.get(".explorer")!.getAttribute("data-orrery") === "open");
+		const { get, waitFor, window } = page, notice = () => get(".explorer-toolbar-notice");
+		const link = document.querySelector<HTMLElement>("header a")!;
+		link.checkVisibility = () => !hidden(page);
+		await act(async () => link.focus());
 		await toggle(page);
-		expect(hidden(page)).toBe(true);
+		// The options button is behind the system, so the system gets the focus.
+		expect([hidden(page), !!document.activeElement?.closest(".orr")]).toEqual([true, true]);
 		await press(page, "/");
 		expect(popup(page)).toBeNull();
+		// Nobody can see the notice there. It comes with the map.
+		expect([notice(), window.localStorage.getItem("eddington.explorer.toolbarNotice")]).toEqual([null, null]);
+		await press(page, "Escape");
+		await waitFor(() => !get(".explorer")!.hasAttribute("data-orrery"));
+		expect([!!notice(), window.localStorage.getItem("eddington.explorer.toolbarNotice")]).toEqual([true, "true"]);
 	});
 });

@@ -1157,11 +1157,13 @@ place, and the button then says **Hide scale**. In windows narrower than 40rem t
 switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
 generation, tiles and points of the map.
 
-**Options**, **Hide toolbar** or `Shift+H` gives the map the whole window, without the toolbar, the page's header and, on a
-phone, the links at the bottom. The key works wherever the focus is. A round button stays at the top right, and its menu has
-the options and what was in the toolbar, with **Show toolbar** first. The first time, a notice says so. `/` or **Quick search**
-then opens the search bar over the map. A choice, Escape or a press outside closes it. The browser remembers the choice for
-the map, and other pages always have their header. A system keeps its own header. The legend and full screen have their own switches.
+**Options**, **Hide toolbar** or `Shift+H` gives the map the whole window, without the toolbar, the page's header and,
+on a phone, the links at the bottom. The key works wherever the focus is, except in text fields, lists of choices and
+dialogs, such as the search over the map. A round button stays at the top right, and its menu has the options and what
+was in the toolbar, with **Show toolbar** first. The first time, a notice says so. It has a button to close it, and
+goes by itself after 15 seconds. `/` or **Quick search** then opens the search bar over the map. A choice, Escape or a
+press outside closes it. The browser remembers the choice for the map, and other pages always have their header. A
+system keeps its own header. The legend and full screen have their own switches.
 
 A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
 the names of systems and bodies and the coordinates of a system have a copy button. If the browser refuses, the button says so.

@@ -5,7 +5,7 @@
  * The URL says where the user is: `view` is there only inside a system, so a link
  * opens there and Back leaves again.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
 import { FeedHttpError } from "../feeds";
 import type { Engine } from "./engine";
@@ -14,9 +14,24 @@ import {
 } from "./handoff";
 import { held } from "./held";
 import { loadEngine } from "./load";
-import { OrreryLayer, type EngineState } from "./orrery-layer";
+import type { EngineState, OrreryLayer as Layer } from "./orrery-layer";
 import { readPlace, stillMotion, type View } from "./settings";
 import type { OrreryRecord } from "./system";
+
+const loadLayer = () => import("./orrery-layer");
+/** Like the drawing code, only for those who look at a system. */
+const OrreryLayer = lazy(() => loadLayer().then(({ OrreryLayer }) => ({ default: OrreryLayer }), () => ({ default: NoLayer })));
+
+function NoLayer({ root, onEngine, leave, phase }: ComponentProps<typeof Layer>) {
+	useEffect(() => onEngine("no-script"), [onEngine]);
+	return <div ref={root} className="orr" data-phase={phase} data-view="map" inert={phase === "galaxy"}>
+		<div className="orr-ground" />
+		<header className="orr-head">
+			<button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>
+			<div className="orr-title"><p className="orr-missing" role="alert">The system view couldn't be loaded. Reload the page to try again.</p></div>
+		</header>
+	</div>;
+}
 
 export type Change = { view?: View; body?: number };
 type Props = {
@@ -417,7 +432,7 @@ export function useOrrery(props: Props) {
 	useEffect(() => { setHint(false); }, [address, atClosest(camera)]);
 	const near = available && !!address && camera.distance <= nearLy;
 	const chosen = available && !!address;
-	useEffect(() => { if (chosen) loadEngine().catch(() => {}); }, [chosen]);
+	useEffect(() => { if (chosen) for (const load of [loadLayer, loadEngine]) load().catch(() => {}); }, [chosen]);
 	const mounted = near || phase !== "galaxy" || way.current.opening > 0;
 
 	const leave = useCallback(() => go(0), []);
@@ -443,10 +458,10 @@ export function useOrrery(props: Props) {
 	const kept = useRef({ name: props.name, data });
 	if (address || phase === "galaxy") kept.current = { name: props.name, data };
 
-	const layer: ReactNode = mounted && <OrreryLayer mute={props.mute} root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
+	const layer: ReactNode = mounted && <Suspense><OrreryLayer mute={props.mute} root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
 		trouble={error && (error instanceof FeedHttpError && error.status === 404 ? "Nobody has reported this system yet."
 			: <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>)}
-		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} />;
+		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} /></Suspense>;
 	return {
 		zoom, open, layer,
 		/** What to do to get closer, for somebody who tried. */

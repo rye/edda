@@ -17,6 +17,7 @@ edd-config = { path = "../edd-config" }
 edd-http = { path = "../edd-http" }
 edd-pg-session = { path = "../edd-pg-session" }
 edd-reader-client = { path = "../edd-reader-client" }
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body = "1"
 hyper = { version = "1", features = ["server", "http1"] }

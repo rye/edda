@@ -179,9 +179,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   zooms past. Until they are there, the way goes on with the star alone, or waits while the drawing code loads.
 - `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
   scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
-- `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
-  which loads when a system is selected. After an update an open page gets the new one. Raise `engineVersion` in
-  `settings.ts` when a change needs both, and an older page then shows the flat map and asks to be reloaded.
+- `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
+  so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
@@ -456,7 +455,7 @@ says which one is missing.
 After the restart, open a React route online to register or update the service
 worker under the root scope. An updated worker takes over once every open
 dashboard tab and app window has closed; until then `/backend` paths may not
-open offline. The worker caches public shell assets, answers offline page
+open offline. The worker caches the page with its scripts, answers offline page
 loads with the cached shell, and leaves private API requests on the network.
 
 The React manifest keeps its app identity, `/events`, and starts at
@@ -784,6 +783,28 @@ recorded gaps are the listener's own and are not corrected.
 A capture gap is a red mark in the bar. Gaps too narrow to tell apart share one
 mark that gives their count, total length and causes. These are gaps in EDDN
 capture, not in the Spansh chain, so they do not make a day missing.
+
+## Scripts and caching
+
+`src/bundle.ts` builds the scripts and the style sheet. `edd-ui/build.rs` runs it for the Rust server, with a brotli and a
+gzip copy of each file that the server chooses from by `Accept-Encoding`.
+
+The first load has React, the shell and the galaxy map. Everything behind an `import()` is a part that loads when somebody
+needs it: Search, Commander, Maintenance with its charts, the pages of systems and stations, and the orrery. Give a new page
+in `shell.tsx` a `lazyRouteComponent`. `test/parts.ts` loads all parts before the tests. `page.html` names every
+script that the first load needs, so that the browser asks for them all at once, and shows the header until they are there.
+
+| Path | Kept by the browser |
+| --- | --- |
+| `/next/<hash>/…` | For a year. The hash covers all files of the build, so each build has paths of its own. |
+| Pages, such as `/explorer` | Checked each time with an `ETag`, so an update shows at once |
+| Icons, map sounds, web manifest | For a day |
+| `/sw.js`, `/dashboard/session` and API answers | Never. Tiles of the map are the exception, because they don't change within a generation. |
+
+The service worker (`sw.js`) keeps the files of its build for offline use, and answers from there first. It takes what the page
+has just downloaded, and gets the other parts once nothing has loaded for five seconds. So a page that stays open during an
+update still has all its parts. Without a worker, or before it has them, a page reloads once to get the new build, and the
+system view asks for a reload.
 
 ## Install and verify
 

@@ -5,7 +5,8 @@ use axum::{
 	body::{Body, to_bytes},
 	http::{Request, Response},
 };
-use std::path::Path;
+use flate2::read::GzDecoder;
+use std::{io::Read, path::Path};
 use tokio::sync::watch;
 use tower::ServiceExt;
 
@@ -53,14 +54,11 @@ async fn serves_the_react_pages_and_their_assets() {
 	] {
 		let response = send(&app, "GET", path, &[]).await;
 		assert_eq!(response.status(), 200, "{path}");
-		assert_eq!(response.headers()["cache-control"], "no-store");
+		assert_eq!(response.headers()["cache-control"], "no-cache");
 		assert!(response.headers().contains_key("content-security-policy"));
-		assert!(text(response).await.contains(r#"src="/next/app.js""#));
+		assert!(text(response).await.contains("/app.js\"></script>"));
 	}
 	for path in [
-		"/next/app.js",
-		"/next/app.css",
-		"/next/orrery.js",
 		"/next/legacy-bridge.js",
 		"/sw.js",
 		"/manifest.webmanifest",
@@ -81,9 +79,130 @@ async fn serves_the_react_pages_and_their_assets() {
 		("GET", "/backend/Bad"),
 		("GET", "/system/Sol"),
 		("GET", "/station/"),
+		// Names of an earlier build, which has to say so and must not get other contents.
+		("GET", "/next/app.js"),
+		("GET", "/next/0123456789abcdef/app.js"),
 		("POST", "/"),
 	] {
 		assert_eq!(send(&app, method, path, &[]).await.status(), 404, "{path}");
+	}
+}
+
+/// The paths of the build's files that a page names.
+async fn named(app: &Router) -> Vec<String> {
+	let page = text(send(app, "GET", "/explorer", &[]).await).await;
+	let paths = page.split('"').filter(|part| part.starts_with("/next/"));
+	paths.map(Into::into).collect()
+}
+
+#[tokio::test]
+async fn scripts_and_styles_are_compressed_and_kept() {
+	let app = router(&[]);
+	let paths = named(&app).await;
+	assert!(paths.len() >= 3, "{paths:?}");
+	for path in &paths {
+		let plain = send(&app, "GET", path, &[]).await;
+		assert!(!plain.headers().contains_key("content-encoding"));
+		let plain = to_bytes(plain.into_body(), 16 << 20).await.unwrap();
+		for (accepted, coding) in [
+			("gzip, deflate, br, zstd", Some("br")),
+			("gzip", Some("gzip")),
+			("GZIP;q=0.5, br;q=0", Some("gzip")),
+			("*", Some("br")),
+			("br;q=0, *;q=0.1", Some("gzip")),
+			("identity", None),
+			("gzip;q=0, zstd", None),
+			("brotli", None),
+			("", None),
+		] {
+			let request = [("accept-encoding", accepted)];
+			let response = send(&app, "GET", path, &request).await;
+			assert_eq!(response.status(), 200, "{path}");
+			let headers = response.headers().clone();
+			assert_eq!(
+				headers
+					.get("content-encoding")
+					.map(|value| value.to_str().unwrap()),
+				coding,
+				"{path} {accepted}"
+			);
+			assert_eq!(headers["vary"], "accept-encoding");
+			assert_eq!(
+				headers["cache-control"],
+				"public, max-age=31536000, immutable"
+			);
+			let css = path.contains("/app.css");
+			let expected = if css { "text/css" } else { "text/javascript" };
+			let kind = headers["content-type"].to_str().unwrap();
+			assert!(kind.starts_with(expected), "{path} {kind}");
+			let body = to_bytes(response.into_body(), 16 << 20).await.unwrap();
+			match coding {
+				None => assert_eq!(body, plain),
+				Some(_) => assert!(body.len() * 2 < plain.len(), "{path} {accepted}"),
+			}
+			if coding == Some("gzip") {
+				let mut unpacked = Vec::new();
+				GzDecoder::new(&*body).read_to_end(&mut unpacked).unwrap();
+				assert_eq!(unpacked, plain);
+			}
+			let head = send(&app, "HEAD", path, &request).await;
+			assert_eq!(
+				head.headers().get("content-encoding"),
+				headers.get("content-encoding")
+			);
+			assert!(to_bytes(head.into_body(), 0).await.unwrap().is_empty());
+		}
+	}
+}
+
+#[tokio::test]
+async fn the_page_is_asked_for_each_time() {
+	let app = router(&[]);
+	let page = send(&app, "GET", "/explorer", &[]).await;
+	let tag = page.headers()["etag"].to_str().unwrap().to_owned();
+	let weak = format!("\"other\", W/{tag}");
+	for (known, status) in [(tag.as_str(), 304), (&weak, 304), ("\"other\"", 200)] {
+		let answer = send(&app, "GET", "/search", &[("if-none-match", known)]).await;
+		assert_eq!(answer.status(), status, "{known}");
+		assert_eq!(answer.headers()["etag"], tag.as_str());
+		assert_eq!(answer.headers()["cache-control"], "no-cache");
+		assert!(answer.headers().contains_key("content-security-policy"));
+		assert_eq!(text(answer).await.is_empty(), status == 304);
+	}
+}
+
+#[tokio::test]
+async fn only_public_files_are_kept() {
+	let app = router(&[]);
+	for path in [
+		"/manifest.webmanifest",
+		"/dashboard/icons/icon.svg",
+		"/next/audio/bed.mp3",
+	] {
+		let response = send(&app, "GET", path, &[]).await;
+		assert_eq!(
+			response.headers()["cache-control"],
+			"public, max-age=86400",
+			"{path}"
+		);
+	}
+	for path in [
+		"/sw.js",
+		"/dashboard",
+		"/dashboard/app.js",
+		"/dashboard/icons/missing.png",
+		"/dashboard/session",
+		"/next/0123456789abcdef/app.js",
+		"/next/audio/unknown.mp3",
+		"/v1/dashboard/galaxy/explorer",
+		"/v1/dashboard/galaxy/eddn-status",
+		"/v1/dashboard/events",
+		"/v1/account",
+		"/health/ready",
+	] {
+		let response = send(&app, "GET", path, &[("accept-encoding", "br, gzip")]).await;
+		assert_eq!(response.headers()["cache-control"], "no-store", "{path}");
+		assert!(!response.headers().contains_key("content-encoding"));
 	}
 }
 

@@ -3,6 +3,15 @@
 import { words } from "../words";
 import { validAddress } from "./url-state";
 
+// The stars of BODY_CLASS in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them.
+export const starClasses = [
+	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y",
+	"B_supergiant", "A_supergiant", "F_supergiant", "G_supergiant", "K_giant", "M_giant", "M_supergiant",
+	"TTS", "AeBe", "W", "WN", "WNC", "WC", "WO", "C", "CN", "CJ", "CH", "CHd", "CS", "MS", "S",
+	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ", "DC", "DCV", "DX",
+	"neutron_star", "black_hole", "supermassive_black_hole", "exotic",
+] as const;
+
 export const spectrum = {
 	O: ["#86afff", 1.65], B: ["#a2c6ff", 1.45], A: ["#d2e2ff", 1.27],
 	F: ["#fff9ef", 1.12], G: ["#ffe3a8", 1], K: ["#ffac70", 0.92], M: ["#ff7857", 0.8],

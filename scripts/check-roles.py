@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import re
 import signal
 import socket
 import subprocess
@@ -75,8 +76,8 @@ components = ["ingest-api", "ui"]
 	for args in [("run", "laptop"), ()]:
 		with running(root, *args) as child:
 			live = read(child, api, "/health/live")
-			assert b"app.js" in read(child, ui, "/")
-			assert len(read(child, ui, "/next/app.js")) > 10000
+			script = re.search(rb'src="(/next/\w+/app\.js)"', read(child, ui, "/"))
+			assert len(read(child, ui, script[1].decode())) > 10000
 			assert read(child, ui, "/health/live") == live
 		closed(api)
 		closed(ui)

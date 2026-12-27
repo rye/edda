@@ -16,8 +16,7 @@ import {
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
 import { runSearch } from "./search-api";
-import { starClasses } from "./search-modes";
-import { spectrum, stellarResults } from "./explorer/stellar";
+import { spectrum, starClasses, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";

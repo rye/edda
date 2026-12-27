@@ -1,20 +1,14 @@
 import { createPortal } from "react-dom";
-import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, lazyRouteComponent, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import { useState } from "react";
-import { movedSections } from "../backend-paths";
+import { firstSection, movedSections } from "../backend-paths";
 import { DashboardAccess, useAccessMode } from "./access";
 import { AccountView, ConfirmView, EnrollView } from "./account";
 import { signedOut, useAccount } from "./account-state";
-import { BackendView } from "./backend/backend-view";
-import { sections } from "./backend/sections";
 import { PairView } from "./collectors";
-import { CommanderView } from "./commander/page";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
-import { StationView } from "./places/station-view";
-import { SystemView } from "./places/system-view";
-import { SearchView } from "./search-view";
 import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
 import { Icon, type IconName } from "./ui/icon";
@@ -42,7 +36,7 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 	const mayMaintain = session.isSuccess && (!accounts || user?.can.maintain === true);
 	if (accounts && !user) return null;
 	// "/backend" redirects to its first section, so following it from there must not add a history entry.
-	const home = path === `/backend/${sections[0].id}`;
+	const home = path === `/backend/${firstSection}`;
 	return <nav className={styles.nav} aria-label="Dashboard">
 		{pages.map(({ to, label, icon }) => <Link key={to} to={to} activeOptions={{ includeSearch: false }}>
 			<Icon name={icon} /><span>{label}</span></Link>)}
@@ -74,18 +68,22 @@ function Dashboard() {
 	</>;
 }
 
+/** Also for a page whose script isn't there, because the server was updated or can't be reached. The router has then reloaded once already. */
+const Broken = () => <p role="alert">This page couldn't be shown. <button type="button" onClick={() => window.location.reload()}>Reload the page</button></p>;
+
 export function dashboardRouter(history?: RouterHistory) {
 	const root = createRootRoute({ component: Dashboard });
 	const moved = (path: string, to: string) => createRoute({
 		getParentRoute: () => root, path,
 		beforeLoad: ({ search }) => { throw redirect({ to, search, replace: true }); },
 	});
-	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
-	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: BackendView });
+	// The map is what most visits begin with. The parts of the other pages load when somebody opens them.
+	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: lazyRouteComponent(() => import("./commander/page"), "CommanderView") });
+	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: lazyRouteComponent(() => import("./backend/backend-view"), "BackendView") });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
-	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
-	const system = createRoute({ getParentRoute: () => root, path: "/system/$address", component: SystemView });
-	const station = createRoute({ getParentRoute: () => root, path: "/station/$id", component: StationView });
+	const search = createRoute({ getParentRoute: () => root, path: "/search", component: lazyRouteComponent(() => import("./search-view"), "SearchView") });
+	const system = createRoute({ getParentRoute: () => root, path: "/system/$address", component: lazyRouteComponent(() => import("./places/system-view"), "SystemView") });
+	const station = createRoute({ getParentRoute: () => root, path: "/station/$id", component: lazyRouteComponent(() => import("./places/station-view"), "StationView") });
 	const account = createRoute({ getParentRoute: () => root, path: "/account", component: AccountView });
 	const pair = createRoute({ getParentRoute: () => root, path: "/pair", component: PairView });
 	const enroll = createRoute({ getParentRoute: () => root, path: "/enroll", component: EnrollView });
@@ -94,9 +92,10 @@ export function dashboardRouter(history?: RouterHistory) {
 		history,
 		// Going back returns to the same place in a list. A given history is not the browser's, and has no window that scrolls.
 		scrollRestoration: !history,
+		defaultErrorComponent: Broken,
 		routeTree: root.addChildren([
 			commander, explorer, search, system, station, backend, account, pair, enroll, confirm,
-			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${sections[0].id}`),
+			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${firstSection}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),
 		parseSearch: value => {

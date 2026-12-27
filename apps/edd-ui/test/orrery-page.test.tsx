@@ -3,7 +3,6 @@ import type { Window } from "happy-dom";
 import { act } from "react";
 import { Engine, type Approach } from "../src/next/orrery/engine";
 import { waitShare } from "../src/next/orrery/handoff";
-import { engineVersion } from "../src/next/orrery/settings";
 import { patience } from "../src/next/private-reads";
 import { buildPyramid } from "./explorer-fixtures";
 import { explorer, today, type Explorer, type Fetched } from "./explorer-page";
@@ -546,12 +545,6 @@ test("the keyboard is on what shows, and stays near a body when its facts close"
 		await waitFor(() => document.activeElement === get(".orr-ink"));
 	}));
 }, 30_000);
-
-test("a page that is older than the orrery on the server shows the flat map and says what to do", async () => {
-	const script = await import("../src/next/orrery/load");
-	await expect(script.checked({ Engine, engineVersion: engineVersion + 1 })).rejects.toThrow("newer");
-	expect((await script.checked({ Engine, engineVersion })).Engine).toBe(Engine);
-});
 
 test("a finger on the flat map opens the nearest body, even where buttons overlap, and the map waits for it", async () => {
 	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {

@@ -3,15 +3,17 @@
 use axum::{
 	Router,
 	body::{Body, Bytes},
-	extract::{Request, State},
+	extract::{Path, Request, State},
 	http::{HeaderMap, StatusCode, header},
 	response::{IntoResponse, Response},
 	routing::{any, get, post},
 };
+use flate2::read::GzDecoder;
 use futures_util::{StreamExt, stream};
 use hyper_util::rt::TokioIo;
 use std::{
 	convert::Infallible,
+	io::Read as _,
 	net::SocketAddr,
 	sync::{
 		Arc,
@@ -30,6 +32,7 @@ use tokio::{
 const TOKEN: &str = "synthetic-reader-token-0123456789";
 const COOKIE: &str = "__Host-eddington_session=synthetic";
 const ADMIN: &str = "__Host-eddington_session=administrator";
+const SYSTEM: &str = r#"{"kind":"planet","name":"Synthetic 1"},"#;
 const SOON: Duration = Duration::from_secs(4);
 
 /// Reports the headers that the access rules depend on.
@@ -119,6 +122,15 @@ async fn with_options(options: &[&str], api_has_accounts: bool) -> Fixture {
 		.route("/v1/dashboard/commander/unsold-data", get(echo))
 		.route("/v1/commander/unsold-data", get(echo))
 		.route("/v1/collector/events", post(|body: Bytes| async { body }))
+		.route(
+			"/v1/galaxy/system/{address}",
+			get(|Path(address): Path<u64>| async move {
+				if address == 0 {
+					return Err(StatusCode::NOT_FOUND);
+				}
+				Ok(([(header::CACHE_CONTROL, "no-store")], SYSTEM.repeat(1000)))
+			}),
+		)
 		.route("/v1/dashboard/events", get(events))
 		.route("/v1/dashboard/events/ws", any(upgrade))
 		.route(
@@ -173,7 +185,11 @@ impl Fixture {
 }
 
 fn client() -> reqwest::Client {
-	reqwest::Client::builder().no_proxy().build().unwrap()
+	reqwest::Client::builder()
+		.no_proxy()
+		.no_gzip()
+		.build()
+		.unwrap()
 }
 
 async fn text(request: reqwest::RequestBuilder) -> String {
@@ -217,6 +233,39 @@ async fn proxies_under_the_right_identity() {
 		.await
 		.unwrap();
 	assert_eq!(echoed.bytes().await.unwrap(), upload);
+	fixture.stop.send(true).unwrap();
+	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn only_public_facts_about_a_system_are_compressed() {
+	let fixture = fixture().await;
+	let ask = |path: &str, coding: &str| {
+		let request = fixture.get(path).header("accept-encoding", coding);
+		async { request.send().await.unwrap() }
+	};
+	let system = "/v1/galaxy/system/1";
+	for (path, coding, packed) in [
+		(system, "br, gzip", true),
+		(system, "br", false),
+		("/v1/galaxy/system/0", "gzip", false),
+		("/v1/dashboard/eddn", "gzip", false),
+		("/v1/commander/context", "gzip", false),
+	] {
+		let answer = ask(path, coding).await;
+		let encoding = answer.headers().get("content-encoding");
+		assert_eq!(encoding.is_some(), packed, "{path} {coding}");
+	}
+	let answer = ask(system, "gzip").await;
+	assert_eq!(answer.headers()["cache-control"], "no-store");
+	assert_eq!(answer.headers()["vary"], "accept-encoding");
+	let packed = answer.bytes().await.unwrap();
+	assert!(packed.len() * 10 < SYSTEM.len() * 1000);
+	let mut unpacked = String::new();
+	GzDecoder::new(&*packed)
+		.read_to_string(&mut unpacked)
+		.unwrap();
+	assert_eq!(unpacked, SYSTEM.repeat(1000));
 	fixture.stop.send(true).unwrap();
 	fixture.ends().await;
 }

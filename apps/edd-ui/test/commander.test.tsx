@@ -356,9 +356,32 @@ test("modules say their slot and class, and lists longer than a page are whole",
 		reads.fittedModules.page.rows = Array.from({ length: 120 }, (_, index): FittedModule => ({ ...rack, slot: `Slot${index}_Size6` }));
 	});
 	expect(page.asked("fittedModules")).toBe(3);
-	expect(page.all('[aria-label="Size 6 slot"]')).toHaveLength(120);
+	expect(page.all("li").filter(item => item.textContent.includes("Cargo Rack"))).toHaveLength(120);
 	expect(page.find("li", "Cargo Rack").textContent).toContain("Class 5E");
-	expect(page.text()).toContain("The game does not list empty slots, so they are not here.");
+	expect(page.text()).toContain("Empty slots are left out under Optional, because");
+	expect(page.text()).not.toContain("known yet");
+});
+
+test("the page of a ship has its empty slots, and says so if it doesn't know them", async () => {
+	const change = (reads: CommanderReads, type: string) => {
+		const { page, ship } = reads.fittedModules, [, rack] = page.rows;
+		ship!.ship_type = type;
+		page.rows = [{ ...rack, slot: "Slot01_Size6" }, { ...rack, slot: "Slot05_Size5", slot_size: 5, module: { ...rack.module!, class: 4 } }];
+	};
+	const page = await open("?tab=ships&ship=7", reads => change(reads, "Python"));
+	expect(page.text()).toContain("Faulcon DeLacy · medium landing pad · 2 seats");
+	const panel = (title: string) => [...page.all("section")].find(section => section.querySelector("h2")?.textContent === title)!;
+	expect(panel("Optional").textContent).toContain("2 of 10 used");
+	expect(panel("Optional").textContent).toContain("Slotsize 5");
+	expect(panel("Optional").textContent).toContain("Empty, planetary approach suite only");
+	expect(panel("Hardpoints").textContent).toContain("0 of 5 used");
+	expect(panel("Hardpoints").querySelectorAll('[aria-label="Large hardpoint"]')).toHaveLength(3);
+	expect(page.text()).not.toContain("left out");
+	await page.close();
+	const unknown = await open("?tab=ships&ship=7", reads => change(reads, "a_ship_of_tomorrow"));
+	expect(unknown.text()).toContain("the slots of this type of ship are not known yet");
+	expect(unknown.all("li").filter(item => item.textContent.includes("Empty"))).toHaveLength(0);
+	expect(unknown.text()).not.toContain("used");
 });
 
 test("the fleet has a filter and an order when it is large", async () => {

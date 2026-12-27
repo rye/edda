@@ -78,6 +78,11 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
 | Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
 
+The game's list of a ship's modules has no empty slots. `ship-layouts.ts` has the slots of each type of ship, and `ship-slots.ts`
+puts the modules into them. [Owned ships](../../docs/OWNED-SHIPS.md#slots-of-each-ship) has the sources and what happens when the
+journal disagrees. Both load with the page of a ship. Add a new ship there when its slots are confirmed. Until then, its symbol
+goes on the list in `test/ship-slots.test.ts`, and its page shows only what is fitted.
+
 A section reads only what it shows, once a minute and after the game writes something
 that can change it. `changes.ts` has the reads that each event can change, and a test
 compares it with the [event table](../../docs/JOURNAL-EVENT-SUPPORT.md). An event
@@ -131,7 +136,7 @@ hashes open their React routes.
 | `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report, or fill a series' `assumed`, a time without any. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
 | `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
 | `ShipArt` | A drawing of a ship. Related types share a hull, and an unknown type gets a plain one |
-| `Slot`, `Slots` | Modules on a ship, and empty places |
+| `Slot`, `Slots` | Modules on a ship, and empty places with what fits there |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
 | `Ago`, `CopyButton`, `SystemName` | "5 days ago" with the exact time on hover, and names that people paste into the game |

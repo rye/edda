@@ -33,6 +33,7 @@ shows a message with the section links.
 | Section | Path | Shows |
 | --- | --- | --- |
 | Coverage & imports | `/backend/coverage` | [Which days are covered](#coverage--imports), the import of the latest dumps, and the [timeline](#coverage-timeline) of their sources |
+| Map tiles | `/backend/map-tiles` | [Which galaxy map is live](#map-tiles), and how to build, check and publish a new one or go back |
 | Status | `/backend/status` | [What needs attention](#maintenance-status) in live capture and Spansh updates, and links to the detailed reports |
 | Live capture | `/backend/ingest` | [Whether EDDN capture is healthy](#eddn-health), [what became of the messages](#eddn-message-outcomes), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
@@ -255,6 +256,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   second is taken for a busy page and changes nothing. A page that holds itself up for more than 50 ms at every picture gets
   no help, since nobody can time the card then. Names are on a canvas of their own, and what a press hits doesn't depend on
   the number of pixels.
+- `hosts.ts` works out the planet of a station in space ([where ports are](../../docs/design/STATION-HOSTS.md)). On the map
+  such a mark has a dashed ring.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
@@ -506,6 +509,58 @@ copy, or restore Parallax to return to the defaults. Open **Tidal** to
 adjust the pulse, harmony, body chords and focus fade. Enter a system
 with tuning enabled to adjust these controls below the map as you listen.
 
+### Map tiles
+
+`/backend/map-tiles` shows the live galaxy map and builds the next one. The dashboard only
+leaves a request in the database. The [maintenance service](../../docs/GALAXY-SYNC.md#requested-map-tiles)
+does the work, with its own login. It always builds format 3.
+
+- **Live map** has the age, the number of systems, the size and the format, and says what an
+  older format lacks. The map before it is kept, and **Go back to it** withdraws the live one.
+  Older maps are listed with their size, and **Remove** deletes one of them. Nothing removes
+  the last two maps of an older format otherwise.
+- **New map** estimates time, disk space and memory from a sample, then builds. It warns if the
+  server has less free memory than that. A build can
+  be stopped and continued. It is never published by itself, except by an automatic build
+  that finds nothing wrong.
+- The check before **Publish** compares the numbers with the live map. It warns if the new map
+  has over 1% fewer systems or over 5% fewer tiles, if the share of systems left out is over
+  one percentage point higher, and if no system or every system counts as unscanned.
+- **Automatic builds** are off at first. They publish themselves only if the live map has the
+  same format and the check finds nothing. Otherwise the new map waits, and **Status** says
+  so. After a change to **Never**, a build that is running goes on and then waits too. A build
+  that someone began on the command line is never published automatically.
+
+Publishing, discarding, removing and going back ask for a confirmation. All of it needs the
+permission to change `Resource::Maintenance`.
+
+#### Ask for map tiles
+
+Send one of these to the authenticated `POST /v1/dashboard/maintenance` of the Rust API:
+
+| Body | Effect |
+| --- | --- |
+| `{"tiles":"measure","unscanned_check":"bodies","apply":true}` | Estimate a build. `totals` is the quick check. |
+| `{"tiles":"build","unscanned_check":"bodies","apply":true}` | Build, or continue the unfinished build with its own check |
+| `{"tiles":"stop","apply":true}` | Stop at the next checkpoint. Also withdraws a request that waits. |
+| `{"tiles":"discard","generation":"13","apply":true}` | Delete the unfinished build |
+| `{"tiles":"publish","generation":"13","apply":true}` | Verify the finished build once more and publish it |
+| `{"tiles":"roll_back","generation":"12","apply":true}` | Withdraw this live map, so that the one before it is live |
+| `{"tiles":"remove","generation":"9","apply":true}` | Delete an old map that `removable` in the state of the service names |
+| `{"tiles":"schedule","every_days":14,"apply":true}` | Build when the map is 7, 14 or 28 days old, or never with 0 |
+
+`generation` is what the administrator saw. If it has changed, nothing is done. The answers
+are 202 `queued`, 409 `request_pending` while another request waits, 409
+`request_unavailable` if no service takes it, and 503 if nobody knows. After 202, read the
+feed: `is_waiting` ends when the service has dealt with the request, and `refusal` says why
+it was not carried out.
+
+`GET /v1/dashboard/galaxy/tiles` has `job` (the request, the setting, the estimate and the
+state of the service) and `maps` (every published map, the newest first, with `state` `live`,
+`kept`, `old` or `withdrawn`). The types and the words for each code are in
+[`tiles.ts`](src/next/backend/tiles.ts). Codes say nothing about the server. The log of the
+service has the errors.
+
 ### Add a Maintenance section
 
 1. Add a component file under `src/next/backend/`. It takes no props and
@@ -566,8 +621,9 @@ installed app can still open a cached legacy shell while offline.
 **Urgent** is a feed that is not capturing or a broken Spansh chain. **Warning**
 covers a feed that falls behind, further warnings on a healthy feed, rejected
 messages that are still kept, coverage gaps nobody accepted, a failed check,
-failed archive recovery, and a schedule that is stopped or was more than 10
-minutes overdue when the server read its status. **Unknown** names what cannot be
+failed archive recovery, a schedule that is stopped or was more than 10
+minutes overdue when the server read its status, and an [automatic map build](#map-tiles)
+that failed or waits for a check. **Unknown** names what cannot be
 checked, so a missing or old report never reads as a clean one. A report is old
 30 seconds after this browser last received it, whatever the server's clock says.
 A page that was hidden shows **Checking…** for up to 10 seconds first.
@@ -1052,7 +1108,7 @@ tiles.
 
 - **Commodities** finds markets to buy from or sell to, nearest or best price
   first, through `POST /v1/dashboard/search/galaxy/markets`.
-- **Stations** finds stations that offer every chosen service and sell a module
+- **Ports** (`mode=stations`) finds stations, ports and settlements, in space, on the surface or both, that offer every chosen service and sell a module
   or ship, by a part of their name or by their material trader, through
   `POST /v1/dashboard/search/galaxy/stations`. A column shows when the services, the
   outfitting or the shipyard were last seen.
@@ -1066,13 +1122,20 @@ tiles.
   Links from before it had a tab of its own were for Systems. `search-moved.ts` rewrites
   those with `colonizable`. The others, and saved background searches, keep working in
   Systems, which shows their old fields only if they are set.
+- **Politics** finds where to help those that a player supports or hinder those they oppose,
+  through `POST /v1/dashboard/search/galaxy/opportunities` ([guide](../../docs/POLITICS.md)).
+  Both boxes take several names, a field of the kind `names`. `causes` in
+  `search-politics.tsx` sorts them into powers, superpowers and minor factions, which are all
+  the others. `search-opportunity.ts` describes a result and puts it into sentences.
+  `stances/` has [whom a commander supports and opposes](../../docs/STANCES.md). A field with `whose`
+  offers those on that list, and `stances/fill.tsx` fills in the form and the presets.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
   blank radius means 100 ly, or no limit with a name.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
-  estimated scan value, biological signals or of one type of planet, through
-  `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
+  estimated scan value, biological signals, of one type of planet or with a mining
+  hotspot in a ring, through `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
   public scan of the last 180 days said at the time shown. Bodies with a public
   exobiology scan are left out. Someone may have landed since.
 
@@ -1147,9 +1210,9 @@ interpret sentences. It is in `src/next/find`, and all but the box loads when it
 | Bodies, by type of planet or genus of life | Lists in the page | Search, Exploration |
 | Commodities | `terms` of the galaxy search | Search, to buy or to sell |
 | Materials | The list of materials in the page | Search, for farming or for a trader. The inventory too, if the commander's journal may be read |
-| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Stations |
+| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Ports |
 | Engineers | The commander's own journal | Commander, Engineers |
-| Station services | Lists in the page | Search, Stations |
+| Port services | Lists in the page | Search, Ports |
 
 A shortcut to a form says nothing about stock or distance. The search it opens does.
 
@@ -1184,7 +1247,11 @@ To choose a center, the forms keep a picker of their own that finds systems only
 `/system/{address}` and `/station/{id}` are in `src/next/places`. They read
 `GET /v1/galaxy/system/{address}`, and `history` and `read-station` of the
 [galaxy search](../../docs/GALAXY-SEARCH.md). `?tab=` is the open part of the page, `?days=`
-the time span of the influence chart, and `?show=` the bodies or offers to bring out.
+the time span of the influence chart, `?show=` the bodies or offers to bring out, and `?where=` the ports to list, `space` or `ground`.
+
+`whereabouts.ts` decides for every page whether a port is in space or on the ground, and has the words
+for both ([where ports are](../../docs/design/STATION-HOSTS.md)). `usePorts` gives the ports of a system with their
+bodies, also those that are worked out. Such a port has a `guess`, and whatever shows its body has to say so.
 
 The influence chart draws stored changes as steps, because a value holds until the next one.
 Eddington stores changes and not every report, so a steady line can also be a time without any,
@@ -1273,14 +1340,25 @@ With reduced motion enabled, the camera goes straight to the system and
 stays there. A click can drift up to four CSS pixels without moving the map.
 The starting position determines which system you pick.
 
-**Fly to**, **Targets** and `T` open the nearest exploration targets: bodies with no
-footfall reported, with biological signals, or valuable to map. The list is
-measured from the commander's last confirmed position, the selected system or
-the view center, and groups bodies by system with the age of each report. The map
-numbers the listed systems, and a row flies to its system. "No footfall
-reported" is what one public scan said at that time, not proof that nobody has
-landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in the
-[typed galaxy tables](../../docs/GALAXY-SEARCH.md).
+**Fly to**, **Targets** and `T` open the nearest targets. **Find** has these groups:
+
+- Explore: bodies with no footfall reported, with biological signals, or valuable to map.
+- Sell discoveries: ports with Universal Cartographics or Vista Genomics.
+- Materials: places to farm a raw material, and raw, manufactured or encoded material traders.
+- Services: a large pad with repair and refuel, technology brokers and Interstellar Factors.
+- Mining: rings with a hotspot of a mineral.
+
+Each is a search of the [Search page](#search) with its form filled in
+(`src/next/explorer/targets.ts`), so both send the same request, and **Open on the Search
+page** goes there with the same choices. To add a target, add its fields to that list.
+
+The distances are measured from the commander's last confirmed position, the selected
+system or the view center. The list groups the results by system, with the age of each
+report. The map numbers the listed systems, the name of a system flies to it, and each
+result has a [bookmark](../../docs/BOOKMARKS.md) button. For a raw material, the farms that
+players reported come first, with their sources, and then the nearest bodies whose scans
+report it. "No footfall reported" is what one public scan said at that time, not proof that
+nobody has landed. A search that ran out of time says how far it got.
 
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. The

@@ -48,6 +48,7 @@ pub(crate) const TOOLS: [&str; 52] = [
 	"galaxy_carrier_materials",
 	"galaxy_changes",
 	"galaxy_colonies",
+	"galaxy_opportunities",
 	"galaxy_boxel_gaps",
 	"galaxy_route",
 	"galaxy_grand_tour",

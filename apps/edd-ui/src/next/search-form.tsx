@@ -2,9 +2,11 @@
 import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
 import { FeedHttpError } from "./feeds";
 import type { Position } from "./search-columns";
-import { isActive, listed, type Draft, type Field } from "./search-fields";
+import { isActive, joinNames, listed, namesOf, type Draft, type Field } from "./search-fields";
 import type { Mode } from "./search-modes";
-import { filled } from "./search-presets";
+import { filled, type Preset } from "./search-presets";
+import { FromList, presetsFor, UsedNames } from "./stances/fill";
+import { useStances } from "./stances/state";
 import { useTerms, type Terms } from "./search-terms";
 import { systemPosition, SystemSearch, useSystemRecord, type DirectorySystem } from "./system-directory";
 import { Button, Chip, Chips, Field as Labeled, Icon, Notice, Panel, Segments, useScrollingRow } from "./ui";
@@ -41,10 +43,41 @@ function Many({ field, value, problem, change }: { field: Field & { kind: "many"
 	</fieldset>;
 }
 
+/** Names that somebody types, each a button that removes it again. */
+function Names({ field, value, problem, change }: { field: Field & { kind: "names" }; value: string; problem?: string; change: (value: string) => void }) {
+	const id = useId();
+	const box = useRef<HTMLInputElement>(null);
+	const end = value.lastIndexOf(";") + 1;
+	const [chosen, typing] = [namesOf(value.slice(0, end)), value.slice(end)];
+	const add = () => {
+		change(joinNames(namesOf(value)));
+		box.current?.focus();
+	};
+	return <div className="search-names">
+		<Labeled label={field.label} hint={field.hint} problem={problem && <span className="search-problem">{problem}</span>}>
+			<input ref={box} name={field.key} type="text" autoComplete="off" list={field.options && `${id}-names`} value={typing} placeholder={chosen.length ? "Add another" : undefined}
+				onChange={event => change(joinNames(chosen) + event.target.value)}
+				onKeyDown={event => {
+					if (event.key !== "Enter" || !typing.trim() || event.nativeEvent.isComposing) return;
+					event.preventDefault();
+					add();
+				}} />
+		</Labeled>
+		{field.options && <datalist id={`${id}-names`}>{field.options.filter(name => !chosen.includes(name)).map(name => <option key={name} value={name} />)}</datalist>}
+		<button type="button" className="search-add" disabled={!typing.trim()} aria-label={`Add to “${field.label}”`} onClick={add}>Add</button>
+		<FromList field={field} value={value} change={change} />
+		{chosen.length > 0 && <ul aria-label={field.label}>{chosen.map(name => <li key={name}><button type="button" onClick={() => {
+			change(joinNames(chosen.filter(other => other !== name)) + typing);
+			box.current?.focus();
+		}}><span className="visually-hidden">Remove </span>{name}{field.tell && <small> {field.tell(name)}</small>}<Icon name="x" /></button></li>)}</ul>}
+	</div>;
+}
+
 export function FieldControl({ field, value, problem, change }: { field: Field; value: string; problem?: string; change: (value: string) => void }) {
 	const id = useId();
 	const wrong = problem && <span className="search-problem">{problem}</span>;
 	switch (field.kind) {
+		case "names": return <Names field={field} value={value} problem={problem} change={change} />;
 		case "many": return <Many field={field} value={value} problem={problem} change={change} />;
 		case "toggle": return <div className="search-toggle">
 			<label><input type="checkbox" name={field.key} checked={value === "true"} aria-invalid={problem ? true : undefined} aria-describedby={problem || field.hint ? id : undefined}
@@ -64,14 +97,14 @@ export function FieldControl({ field, value, problem, change }: { field: Field; 
 				</Labeled>
 				<output aria-hidden="true">{value} of {field.max}</output>
 			</div>;
-			const suggest = field.kind === "text" ? field.suggest : undefined;
+			const { suggest, options } = field.kind === "text" ? field : {};
 			return <>
 				{/* Numbers stay text so that an unusable value is still visible next to its problem. */}
 				<Labeled label={field.label} hint={field.hint} problem={wrong}>
 					<input name={field.key} type="text" inputMode={field.kind === "number" ? field.integer ? "numeric" : "decimal" : undefined} autoComplete="off"
-						required={field.required} list={suggest && `${id}-names`} value={value} onChange={event => change(event.target.value)} />
+						required={field.required} list={(suggest || options) && `${id}-names`} value={value} onChange={event => change(event.target.value)} />
 				</Labeled>
-				{suggest && <Suggestions id={`${id}-names`} vocabulary={suggest} />}
+				{suggest ? <Suggestions id={`${id}-names`} vocabulary={suggest} /> : options && <datalist id={`${id}-names`}>{options.map(name => <option key={name} value={name} />)}</datalist>}
 			</>;
 		}
 	}
@@ -116,7 +149,7 @@ export const plain = (field: Field, value: string) => (value.trim() || (field.ki
 export function setting(field: Field, value: string) {
 	if (field.kind === "toggle") return value === "true" ? field.label : `Not: ${field.label.toLowerCase()}`;
 	const text = field.kind === "choice" ? field.options.find(([option]) => option === value)?.[1] ?? value :
-		field.kind === "many" ? listed(value).map(option => field.look?.(option).label ?? words(option)).join(", ") : value;
+		field.kind === "many" ? listed(value).map(option => field.look?.(option).label ?? words(option)).join(", ") : field.kind === "names" ? namesOf(value).join(", ") : value;
 	return `${field.label}: ${text}`;
 }
 
@@ -144,7 +177,7 @@ export function ModeTabs({ modes, mode, href, open }: { modes: readonly Mode[]; 
 
 export function SearchForm({ mode, draft, problems, place, edit, fill, submit, id }: {
 	id: string; mode: Mode; draft: Draft; problems: Problems; /** Chooses what the search is measured from. */ place: ReactNode;
-	edit: (key: string, value: string) => void; fill: (fields: Draft, alone?: boolean) => void; submit: (event: FormEvent<HTMLFormElement>) => void;
+	edit: (key: string, value: string) => void; fill: (preset: Preset) => void; submit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
 	const folds = useRef<HTMLDetailsElement>(null);
 	const fields = mode.fields.filter(field => isActive(field, draft));
@@ -155,24 +188,40 @@ export function SearchForm({ mode, draft, problems, place, edit, fill, submit, i
 		// Nobody can correct what they can't see.
 		if (hidden && folds.current) folds.current.open = true;
 	}, [hidden, problems]);
-	const control = (field: Field): ReactNode => <FieldControl key={field.key} field={field} value={draft[field.key]} problem={problems[field.key]} change={value => edit(field.key, value)} />;
+	const control = (field: Field): ReactNode => {
+		const own = { field, value: draft[field.key], change: (value: string) => edit(field.key, value) };
+		const input = <FieldControl key={field.key} {...own} problem={problems[field.key]} />;
+		// The one for names has them inside.
+		return field.whose && field.kind !== "names" ? <div key={field.key} className={classes("search-own", field.kind === "many" && "search-many")}>{input}<FromList {...own} /></div> : input;
+	};
 	const [first, rest] = [true, false].map(before => fields.filter(({ main, key }) => main && (key !== "radius_ly") === before).map(control));
 	// An edit can hide a field along with its problem.
 	const unfit = Object.keys(problems).some(key => mode.fields.every(field => field.key !== key || isActive(field, draft)));
 	const advice = mode.advice?.(draft);
+	const presets = presetsFor(mode.presets?.items ?? [], useStances());
+	// What a preset asks for is no mistake, and its field says it.
+	const asking = Object.keys(problems).length === 1 && presets.some(({ ask }) => ask && problems[ask.key] === ask.problem);
+	const form = useRef<HTMLFormElement>(null), asked = useRef<string>(undefined);
+	useEffect(() => {
+		// A preset that needs a name goes to where it is missing.
+		if (!asked.current || !form.current) return;
+		focusProblem(form.current, mode, { [asked.current]: "missing" });
+		asked.current = undefined;
+	});
 	return <Panel className="search-panel">
-		<form id={id} className="search-form" noValidate onSubmit={submit} aria-label={`Search ${mode.label.toLowerCase()}`}>
-			{mode.presets && <Chips label={mode.presets.label}>{mode.presets.items.map(preset => <Chip key={preset.label} pressed={preset.alone ? undefined : filled(preset, draft)}
+		<form ref={form} id={id} className="search-form" noValidate onSubmit={submit} aria-label={`Search ${mode.label.toLowerCase()}`}>
+			{mode.presets && <Chips label={mode.presets.label}>{presets.map(preset => <Chip key={preset.label} pressed={preset.alone ? undefined : filled(preset, draft)}
 				// On a phone they are in a row that scrolls, and a browser leaves one alone of which only the edge can be seen.
 				onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
-				onClick={() => fill(preset.fields, preset.alone)}>{preset.label}</Chip>)}</Chips>}
+				onClick={() => { asked.current = preset.ask?.key; fill(preset); }}>{preset.label}</Chip>)}</Chips>}
 			<div className="search-main">
 				{first}
 				{mode.near && place}
 				{rest}
 				<Button type="submit" look="primary" icon="search" className="search-submit">Search</Button>
 			</div>
-			{unfit && <p role="alert">{problems.mode ?? "Some values cannot be used."} Check the form, then search.</p>}
+			{unfit && !asking && <p role="alert">{problems.mode ?? "Some values cannot be used."} Check the form, then search.</p>}
+			<UsedNames fields={fields} draft={draft} />
 			{advice && <Notice tone="quiet">{advice}</Notice>}
 			<div className="search-more">
 				<details ref={folds} key={mode.id}>

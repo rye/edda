@@ -354,11 +354,11 @@ impl Filter {
 		rank: &str,
 		limit: i64,
 		shell: &Shell,
-		per_ring: bool,
+		is_exact: bool,
 	) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, f.rank, ");
-		query.push(body_row("f", per_ring));
-		if per_ring {
+		query.push(answer("f"));
+		if is_exact {
 			query.push(" || jsonb_build_object('exact_distance_ly', f.distance)");
 		}
 		query.push(
@@ -411,7 +411,7 @@ impl Filter {
 	fn best_values(&self, limit: i64, near: &Near) -> QueryBuilder<Postgres> {
 		let whole = Shell::whole(near);
 		let mut query = QueryBuilder::new("SELECT f.distance, f.rank, ");
-		query.push(body_row("f", false));
+		query.push(answer("f"));
 		query.push(
 			" AS row FROM (SELECT b.system_address, b.body_id, s.region, s.name AS system_name, s.x, s.y, s.z,
 				v.value_cr::float8 AS rank, ",
@@ -618,15 +618,6 @@ pub(crate) fn material(name: &str) -> Result<&'static str> {
 /// SQL for everything worth saying about a body `b`. The columns of its system are
 /// in a row `f`.
 pub(crate) fn answer(f: &str) -> String {
-	body_row(f, false)
-}
-
-fn body_row(f: &str, per_ring: bool) -> String {
-	let ring_time = if per_ring {
-		", 'signals_at', r.signals_at"
-	} else {
-		""
-	};
 	let mut materials = String::new();
 	for name in MATERIALS {
 		let _ = write!(
@@ -661,7 +652,8 @@ fn body_row(f: &str, per_ring: bool) -> String {
 			'materials_percent', nullif(jsonb_strip_nulls(jsonb_build_object({materials})), '{{}}'),
 			'rings', (SELECT jsonb_agg(jsonb_build_object('ordinal', r.ordinal, 'name', r.name,
 					'class', {ring_class}, 'mass_mt', r.mass_mt, 'inner_radius_km', r.inner_radius_km,
-					'outer_radius_km', r.outer_radius_km{ring_time}) ORDER BY r.ordinal)
+					'outer_radius_km', r.outer_radius_km,
+					'signals_at', r.signals_at) ORDER BY r.ordinal)
 				FROM galaxy.ring AS r WHERE r.system_address = b.system_address AND r.body_id = b.body_id),
 			'signals', (SELECT jsonb_agg(jsonb_build_object('name', {signal}, 'count', g.count,
 					'ring', nullif(g.ring, 0)) ORDER BY g.ring, g.signal)
@@ -684,7 +676,7 @@ fn body_row(f: &str, per_ring: bool) -> String {
 	)
 }
 
-/// One entry of the `signals` of a [`body_row`].
+/// One entry of the `signals` of an [`answer`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct Signal {
 	pub name: Option<String>,
@@ -790,8 +782,6 @@ mod tests {
 
 	#[test]
 	fn a_body_ranks_as_its_best_matching_ring() {
-		assert!(!answer("f").contains("r.signals_at"));
-		assert!(body_row("f", true).contains("r.signals_at"));
 		let rank = ring_filter(None, vec![]).ring_rank().unwrap();
 		assert!(rank.contains("g.ring > 0 AND g.signal = 42"), "{rank}");
 		assert!(rank.contains(&format!("* {RING_KEY} + least(")), "{rank}");

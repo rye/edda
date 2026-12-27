@@ -513,6 +513,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	record_location(&app, "Synthetic", [30.0, 4.0, 0.0])?;
 	places_to_start_from(&router, &query).await;
 	every_kind(&router, &query).await;
+	opportunities(&router).await;
 	boxel_gaps(&router).await;
 	boxel_estimates(&router).await;
 	routes_to_a_system(&router).await;
@@ -704,6 +705,27 @@ async fn every_kind(router: &Router, query: &Value) {
 		let value = json_body(response).await;
 		assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
 	}
+}
+
+async fn opportunities(router: &Router) {
+	let path = format!("{API}/opportunities");
+	let query = json!({"center": [0, 0, 0], "filter": {"support": {"superpowers": ["empire"]}}});
+	let response = call(router, &path, &query).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	let value = json_body(response).await;
+	assert_eq!(
+		(&value["rows"], &value["search_complete"]),
+		(&json!([]), &json!(true))
+	);
+	assert!(value["powerplay_cycle"]["ends_at"].is_string(), "{value}");
+	// It says nothing without somebody to help.
+	let response = call(router, &path, &json!({"center": [0, 0, 0]})).await;
+	assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+	let value = json_body(response).await;
+	assert!(
+		value["detail"].as_str().unwrap().contains("at least one"),
+		"{value}"
+	);
 }
 
 async fn boxel_gaps(router: &Router) {

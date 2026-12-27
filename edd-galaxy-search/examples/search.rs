@@ -3,8 +3,8 @@ use anyhow::{Context, Result, bail};
 use edd_galaxy_search::{
 	DEFAULT_TIME, Near, RouteSearch, TOUR_TIME, TourSearch, Traveler, find_bodies,
 	find_carrier_materials, find_changes, find_colonies, find_gaps, find_markets, find_materials,
-	find_stations, find_systems, find_trades, list_terms, locate, plan_tour, plot_route,
-	read_history, read_station, read_systems, search_hotspots,
+	find_opportunities, find_stations, find_systems, find_trades, list_terms, locate, plan_tour,
+	plot_route, read_history, read_station, read_systems, search_hotspots,
 };
 use sqlx::{Connection, PgConnection};
 use std::time::Instant;
@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
 		"carrier-material" => run!(find_carrier_materials),
 		"change" => run!(find_changes),
 		"colony" => run!(find_colonies),
+		"opportunity" => run!(find_opportunities),
 		"boxel-gap" => serde_json::to_value(
 			find_gaps(&mut db, &serde_json::from_str(search)?, DEFAULT_TIME).await?,
 		)?,

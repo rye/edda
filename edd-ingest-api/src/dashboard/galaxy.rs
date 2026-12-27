@@ -25,6 +25,8 @@ mod imports;
 mod tests;
 
 const CACHE_TTL: Duration = Duration::from_secs(20);
+/// An administrator watches what becomes of a request there.
+const TILES_TTL: Duration = Duration::from_secs(2);
 type Cache = Arc<Mutex<Option<(Instant, Value)>>>;
 type ReportCache = Arc<Mutex<Option<(Instant, QueryPerformanceQuery, Value)>>>;
 
@@ -37,6 +39,7 @@ struct Galaxy {
 	database_progress: Cache,
 	coverage: Cache,
 	write_timing: Cache,
+	tiles: Cache,
 	query_performance: ReportCache,
 }
 
@@ -52,6 +55,7 @@ pub(super) fn router(
 			.route("/v1/dashboard/galaxy/imports", get(progress))
 			.route("/v1/dashboard/galaxy/coverage", get(coverage))
 			.route(DENSITY, get(density))
+			.route("/v1/dashboard/galaxy/tiles", get(tiles))
 			.route("/v1/dashboard/galaxy/write-timing", get(write_timing))
 			.route(
 				"/v1/dashboard/galaxy/query-performance",
@@ -67,6 +71,7 @@ pub(super) fn router(
 		database_progress: Arc::default(),
 		coverage: Arc::default(),
 		write_timing: Arc::default(),
+		tiles: Arc::default(),
 		query_performance: Arc::default(),
 	})
 }
@@ -166,6 +171,17 @@ fn map_of(mut feed: Value) -> Value {
 	feed
 }
 
+/// The published maps, the unfinished one, and what was asked (apps/edd-ui/README.md, "Map
+/// tiles").
+async fn tiles(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
+	if !state.commanders.reader.authorizes(&headers) {
+		return secured(StatusCode::UNAUTHORIZED);
+	}
+	secured(Json(
+		snapshot(state.database.as_ref(), &state.tiles, Feed::Tiles).await,
+	))
+}
+
 /// The available response contains `status`, `sampled_at_unix` and `phases`.
 /// Each phase has `source_kind` (eddn/import), `phase`, a `latest` minute
 /// (nullable), and up to 288 five-minute `trend` points ordered by window end.
@@ -243,8 +259,13 @@ async fn snapshot(database: Option<&DashboardDatabase>, cache: &Cache, feed: Fee
 	let Ok(mut cached) = cache.try_lock() else {
 		return json!({"status":"busy"});
 	};
+	let ttl = if matches!(feed, Feed::Tiles) {
+		TILES_TTL
+	} else {
+		CACHE_TTL
+	};
 	if let Some((at, value)) = &*cached
-		&& at.elapsed() < CACHE_TTL
+		&& at.elapsed() < ttl
 	{
 		return value.clone();
 	}

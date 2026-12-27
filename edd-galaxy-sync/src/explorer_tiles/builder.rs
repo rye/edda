@@ -8,14 +8,17 @@ use super::{
 	state::{
 		PartitionState, Phase, STATE, STATE_VERSION, State, current_state, save_state, stored_state,
 	},
+	stop::Stop,
 };
 use crate::{
 	database::{self, Connection, tiles as stored},
 	explorer_coverage,
 };
 use anyhow::{Context, Result, bail, ensure};
-use edd_eddn::storage::lock;
-use edd_galaxy::explorer::{self, AgeEdges, CellSum, FORMAT, Pyramid, Summary, TileCounts};
+use edd_eddn::storage::{contended, lock};
+use edd_galaxy::explorer::{
+	self, AgeEdges, CellSum, FORMAT, Pyramid, Summary, TileCounts, v3::UnscannedCheck,
+};
 use serde_json::{Value, json};
 use std::{
 	collections::BTreeMap,
@@ -89,6 +92,22 @@ impl Builder<'_> {
 		}
 		Ok(())
 	}
+	/// Deletes every unfinished generation and what the scratch directory has. Returns false
+	/// if stopped, and the next call goes on. The checkpoint goes last, so that until then
+	/// there is something that says so.
+	pub(super) async fn discard(&mut self) -> Result<bool> {
+		for generation in stored::unfinished(&mut self.db).await? {
+			if !self.delete_generation(generation).await? {
+				return Ok(false);
+			}
+		}
+		self.clear_scratch()?;
+		let path = self.scratch.join(STATE);
+		if path.try_exists()? {
+			fs::remove_file(&path)?;
+		}
+		Ok(true)
+	}
 	/// A checkpoint resumes only its own generation, in the status its phase implies.
 	async fn verify_resume(&mut self, state: &mut State) -> Result<()> {
 		let mut mismatch = state.codec.mismatch(self.codec()?);
@@ -99,27 +118,27 @@ impl Builder<'_> {
 			));
 		}
 		if let Some(setting) = mismatch {
-			bail!(
+			bail!(Stop::unusable(format!(
 				"build {} in this scratch directory cannot go on: {setting}. Rerun with its settings, or pass --restart to discard it",
 				state.generation
-			);
+			)));
 		}
 		let found = stored::newest(&mut self.db, &state.stored())
 			.await?
-			.context("generation does not match checkpoint")?;
+			.context(Stop::unusable("generation does not match checkpoint"))?;
 		if found.status == "ready" {
 			// COMMIT can succeed just before the process loses its scratch checkpoint.
 			ensure!(
 				matches!(state.phase, Phase::Publish | Phase::Prune)
 					&& found.manifest == state.stored_manifest()?,
-				"ready manifest does not match checkpoint"
+				Stop::unusable("ready manifest does not match checkpoint")
 			);
 			state.completed_at = found.completed_at;
 			state.phase = Phase::Prune;
 		} else {
 			ensure!(
 				state.phase < Phase::Prune && found.manifest == state.codec.binding(state.leaf_cap),
-				"generation format or edges changed"
+				Stop::unusable("generation format or edges changed")
 			);
 		}
 		Ok(())
@@ -175,14 +194,8 @@ impl Builder<'_> {
 		// The builder's lock keeps the active generation as it is until this ends.
 		self.verify_format().await?;
 		if self.options.restart {
-			for generation in stored::unfinished(&mut self.db).await? {
-				if !self.delete_generation(generation).await? {
-					return Ok(None);
-				}
-			}
-			self.clear_scratch()?;
-			if path.try_exists()? {
-				fs::remove_file(&path)?;
+			if !self.discard().await? {
+				return Ok(None);
 			}
 		} else if let Some(mut state) = active {
 			self.verify_resume(&mut state).await?;
@@ -356,6 +369,56 @@ pub(super) async fn preflight(db: &mut Connection) -> Result<()> {
 	Ok(())
 }
 
+/// Deletes the unfinished build that belongs to `scratch`, and any other in the database.
+/// Returns false if stopped before that was done.
+pub(crate) async fn discard(
+	url: Option<&str>,
+	root: &Path,
+	scratch: &Path,
+	stop: &AtomicBool,
+) -> Result<bool> {
+	let options = BuildOptions::service(UnscannedCheck::Bodies);
+	let mut db = database::connect(url).await?;
+	preflight(&mut db).await?;
+	lock_database(&mut db).await?;
+	let mut builder = Builder {
+		db,
+		options: &options,
+		root,
+		scratch: scratch.to_path_buf(),
+		volume: None,
+		reserve: 0,
+		stop,
+		batches: 0,
+		ranges: 0,
+		progress: Progress::new(),
+	};
+	fs::create_dir_all(scratch)?;
+	let _lock = lock_scratch(scratch)?;
+	let discarded = builder.discard().await;
+	let _ = stored::unlock(&mut builder.db).await;
+	discarded
+}
+
+async fn lock_database(db: &mut Connection) -> Result<()> {
+	ensure!(
+		stored::lock(db).await?,
+		Stop::OtherBuild("another explorer tile build holds the database lock")
+	);
+	Ok(())
+}
+
+fn lock_scratch(scratch: &Path) -> Result<fs::File> {
+	const TEXT: &str = "another build uses this scratch directory";
+	lock(scratch, "build.lock").map_err(|error| {
+		if contended(&error) {
+			error.context(Stop::OtherBuild(TEXT))
+		} else {
+			error.context(TEXT)
+		}
+	})
+}
+
 /// Runs one `build` invocation against `url`.
 pub(crate) async fn build(
 	url: Option<&str>,
@@ -374,10 +437,7 @@ pub(crate) async fn build(
 	let mut db = database::connect(url).await?;
 	preflight(&mut db).await?;
 	if !options.dry_run {
-		ensure!(
-			stored::lock(&mut db).await?,
-			"another explorer tile build holds the database lock"
-		);
+		lock_database(&mut db).await?;
 	}
 	let mut builder = Builder {
 		db,
@@ -395,7 +455,7 @@ pub(crate) async fn build(
 		return builder.sample().await;
 	}
 	fs::create_dir_all(scratch)?;
-	let _lock = lock(scratch, "build.lock").context("another build uses this scratch directory")?;
+	let _lock = lock_scratch(scratch)?;
 	let outcome = builder.run().await;
 	// If that fails, the connection is gone, and the lock with it.
 	let _ = stored::unlock(&mut builder.db).await;

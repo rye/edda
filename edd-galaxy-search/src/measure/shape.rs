@@ -1,15 +1,15 @@
 //! What kind of question a request is, without what it asks for.
 use crate::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_RADIUS,
-	HotspotSearch, MarketSearch, MaterialSearch, StationSearch, SystemSearch, TradeSearch,
-	WHOLE_GALAXY,
+	HotspotSearch, MarketSearch, MaterialSearch, OpportunitySearch, StationSearch, SystemSearch,
+	TradeSearch, WHOLE_GALAXY,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// The searches near a point, as they are named in requests.
-pub const KINDS: [&str; 10] = [
+pub const KINDS: [&str; 11] = [
 	"systems",
 	"bodies",
 	"stations",
@@ -20,6 +20,7 @@ pub const KINDS: [&str; 10] = [
 	"carrier-materials",
 	"changes",
 	"colonies",
+	"opportunities",
 ];
 
 /// The name in [`KINDS`] that is this text.
@@ -42,6 +43,7 @@ macro_rules! by_kind {
 			"carrier-materials" => by_kind!(@ $Filter = CarrierMaterialSearch, $then),
 			"changes" => by_kind!(@ $Filter = ChangeSearch, $then),
 			"colonies" => by_kind!(@ $Filter = ColonySearch, $then),
+			"opportunities" => by_kind!(@ $Filter = OpportunitySearch, $then),
 			_ => $otherwise,
 		}
 	};
@@ -176,9 +178,15 @@ pub(crate) fn category(field: &str) -> Option<&'static str> {
 		"weights" => "weights",
 		"must_have" | "min_landable" => "must_have",
 		"home_system" => "home",
+		"support" | "oppose" => "sides",
+		"kinds" => "kinds",
 		"survey" => "survey",
 		"catalog" => "catalog",
-		"max_age_hours" | "min_age_hours" | "max_market_age_hours" | "hours" => "age",
+		"max_age_hours"
+		| "min_age_hours"
+		| "max_market_age_hours"
+		| "hours"
+		| "include_outdated" => "age",
 		"classes" => "body_class",
 		"landable" | "atmospheres" | "volcanism" | "volcanic" | "terraforming" => "surface",
 		"min_gravity_g" | "max_gravity_g" | "min_temperature_k" | "max_temperature_k"
@@ -212,7 +220,7 @@ fn order(kind: &str, filter: &Value) -> &'static str {
 	match kind {
 		"systems" | "stations" | "changes" => "distance",
 		"trades" => "profit",
-		"colonies" => "score",
+		"colonies" | "opportunities" => "score",
 		"hotspots" if filter["sell_radius_ly"].is_null() => "distance_and_price",
 		"hotspots" => "hotspots",
 		"materials" if is("farming_order", "distance") => "distance",

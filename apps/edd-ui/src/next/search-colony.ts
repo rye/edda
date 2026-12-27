@@ -30,7 +30,7 @@ export interface Nearby {
 	power_at?: string | null;
 }
 
-/** The nearest station with a contact for colonization, and the system that it is in. */
+/** The nearest port with a contact for colonization, and the system that it is in. */
 export interface ClaimStation {
 	id: string;
 	name: string | null;
@@ -143,7 +143,7 @@ const signs: Readonly<Record<string, (name: string) => string>> = {
 	colonization_beacon: () => "A colonization beacon was reported here. It belongs to a claim, which may have ended since.",
 	unknown_population: () => "Nobody reported whether people live here.",
 };
-export const warningText = ({ kind, name }: Warning) => (Object.hasOwn(signs, kind) ? signs[kind] : () => `${words(kind)}.`)(name ?? "An unnamed station");
+export const warningText = ({ kind, name }: Warning) => (Object.hasOwn(signs, kind) ? signs[kind] : () => `${words(kind)}.`)(name ?? "An unnamed port");
 /** Every warning that has words. */
 export const knownWarnings: readonly string[] = Object.keys(signs);
 
@@ -156,9 +156,9 @@ export function totalText({ total, scores }: Colony, weights: Readonly<Record<st
 /** What to look at in the game first. Eddington cannot see any of it. */
 export function checks({ refinery_world: rocky, claim_station: claim, details_missing: isShort }: Colony) {
 	return [
-		"Nobody has claimed it yet, and it needs no permit. The colonization contact at the station and the galaxy map show that.",
+		"Nobody has claimed it yet, and it needs no permit. The colonization contact at the port and the galaxy map show that.",
 		"There is an orbital site for the first port, such as a Dodec or another T2 or T3 port with outfitting.",
 		...rocky ? [`${rocky.name ?? "The rocky world"}${rocky.arrival_ls == null ? "" : `, ${arrival(rocky.arrival_ls)} from the star,`} has a site for a Civilian surface port and room for a Refinery Hub.`] : [],
-		...claim ? [`${claim.name ?? "The station"} still has its colonization contact.`] : isShort ? [] : ["A station within 15 ly has a colonization contact. None is known."],
+		...claim ? [`${claim.name ?? "The port"} still has its colonization contact.`] : isShort ? [] : ["A port within 15 ly has a colonization contact. None is known."],
 	];
 }

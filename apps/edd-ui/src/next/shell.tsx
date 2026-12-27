@@ -13,6 +13,7 @@ import { Listening, useListening, type MapAudio } from "./explorer/audio/control
 import { ExplorerRoute } from "./explorer-view";
 import styles from "./shell.module.css";
 import { FindBar } from "./find/find-bar";
+import { StancesProvider } from "./stances/state";
 import { SystemDirectory } from "./system-directory";
 import { Icon, type IconName } from "./ui/icon";
 import { ErrorNotice } from "./ui/states";
@@ -98,12 +99,12 @@ function Dashboard() {
 			<Navigation path={path} fromLink={fromLink} />
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
-		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess Guest={path === "/search" ? SearchGuest : undefined}><CommanderAccess><SystemDirectory><BookmarksProvider>
+		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess Guest={path === "/search" ? SearchGuest : undefined}><CommanderAccess><SystemDirectory><BookmarksProvider><StancesProvider>
 			<DashboardPages slot={searchSlot} path={path}>
 				{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 				<EventsSession><Outlet /></EventsSession>
 			</DashboardPages>
-		</BookmarksProvider></SystemDirectory></CommanderAccess></DashboardAccess>}</main>
+		</StancesProvider></BookmarksProvider></SystemDirectory></CommanderAccess></DashboardAccess>}</main>
 	</>;
 }
 

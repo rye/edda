@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { guestModes } from "../src/next/public-modes";
-import { mustHaves, powers } from "../src/next/search-colonies";
+import { powers } from "../src/next/powers";
+import { mustHaves } from "../src/next/search-colonies";
 import { aspects, best, checks, knownFacts, knownWarnings, reasonText, scanText, totalText, warningText, type Colony } from "../src/next/search-colony";
 import { modes } from "../src/next/search-modes";
 import { movedSearch } from "../src/next/search-moved";
@@ -47,7 +48,7 @@ test("a system says how completely it was scanned", () => {
 });
 
 test("a contact that nobody knows is something to check, and one that was not read is not", () => {
-	expect(checks(colony).at(-1)).toBe("A station within 15 ly has a colonization contact. None is known.");
+	expect(checks(colony).at(-1)).toBe("A port within 15 ly has a colonization contact. None is known.");
 	expect(checks({ ...colony, details_missing: true }).join()).not.toContain("None is known");
 });
 

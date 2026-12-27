@@ -105,6 +105,30 @@ pub(crate) struct BuildOptions {
 }
 
 impl BuildOptions {
+	/// How the maintenance service builds: always in the newest format, whose readers came
+	/// with the dashboard that asks. The rests leave room for live messages.
+	pub(super) fn service(unscanned_check: UnscannedCheck) -> Self {
+		Self {
+			format: v3::FORMAT,
+			allow_lower_format: false,
+			unscanned_check,
+			publish_generation: None,
+			confirm_compatible_reader: false,
+			#[cfg(test)]
+			stop_before: None,
+			scratch: None,
+			range_blocks: None,
+			rest_percent: 50,
+			delay_ms: 50,
+			limit_ranges: None,
+			dry_run: false,
+			restart: false,
+			statement_timeout_seconds: 10,
+			leaf_cap: explorer::LEAF_CAP,
+			stop_after_batches: None,
+		}
+	}
+
 	pub(super) fn blocks(&self) -> u64 {
 		let lookups = self.format == v3::FORMAT && self.unscanned_check == UnscannedCheck::Bodies;
 		self.range_blocks

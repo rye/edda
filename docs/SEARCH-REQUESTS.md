@@ -10,10 +10,9 @@ Administrators see the report in the dashboard at `/backend/search-requests`.
 ## What is counted
 
 One sample per request to `/v1/galaxy/search/` for `systems`, `bodies`, `stations`,
-`markets`, `trades`, `hotspots`, `materials`, `carrier-materials`, `changes` and
-`colonies`. A
-request that searches again around each result, as `hotspots` with `sell_radius_ly`
-does, is still one sample. `searches` says how many searches it ran. Requests to
+`markets`, `trades`, `hotspots`, `materials`, `carrier-materials`, `changes`, `colonies`
+and `opportunities`. A request that searches again around each result, as `hotspots`
+with `sell_radius_ly` does, is still one sample. `searches` says how many searches it ran. Requests to
 [public search](PUBLIC-SEARCH.md) count among the others once they are admitted.
 
 Each request that [continues a partial search](GALAXY-SEARCH.md#continue-a-partial-search)

@@ -7,7 +7,7 @@ use crate::{
 	spansh_chain::{self, MonthMode},
 };
 use anyhow::Result;
-use edd_eddn::storage::{atomic, load, lock};
+use edd_eddn::storage::{atomic, load};
 use std::path::{Path, PathBuf};
 
 #[derive(clap::Args)]
@@ -26,7 +26,7 @@ pub(super) async fn run(
 	database_url: Option<&str>,
 	guard: &ResourceGuard,
 ) -> Result<()> {
-	let _guard = lock(root, "reconcile.lock")?;
+	let _guard = crate::work_lock::take(root, "reconcile.lock")?;
 	let templates: Vec<Artifact> = load(&args.manifests)?;
 	let mut list = Vec::new();
 	for a in templates {

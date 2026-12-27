@@ -584,6 +584,47 @@ async fn carriers_are_known_by_type_or_by_who_may_dock() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
+async fn a_station_is_in_space_or_on_the_ground_or_nobody_knows() -> Result<()> {
+	let mut galaxy = Galaxy::new(&homes()).await?;
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.station (id, system_address, updated_at, x, y, z, source, kind, body_id,
+			latitude_deg, longitude_deg, name, given_name)
+		SELECT t.id, s.address, now(), s.x, s.y, s.z, 3, t.kind, t.body, t.latitude, 0, t.name, t.given
+		FROM (SELECT * FROM galaxy.system ORDER BY address LIMIT 1) AS s, (VALUES
+			(1, 1, NULL::smallint, NULL::real, 'Starport', NULL),
+			(2, 10, 4, 1.5, 'Port', NULL),
+			(3, 11, NULL, NULL, 'Outpost on the ground', NULL),
+			(4, 11, 4, NULL, 'System Colonisation Ship', NULL),
+			(5, 11, NULL, NULL, '$EXT_PANEL_ColonisationShip; Example', 'Example Reach'),
+			(6, 11, 4, NULL, 'Stronghold Carrier', NULL),
+			(7, NULL, 4, NULL, 'Refinery without a type', NULL),
+			(8, NULL, NULL, 0, 'Site on the equator', NULL),
+			(9, NULL, NULL, NULL, 'Anything', NULL),
+			(10, 6, 4, 1.5, 'Outpost that somebody saw below', NULL)
+		) AS t (id, kind, body, latitude, name, given)",
+	)
+	.execute(&mut galaxy.db)
+	.await?;
+	let mut found = Vec::new();
+	for surface in [Some(false), Some(true), None] {
+		let search = StationSearch {
+			surface,
+			..StationSearch::default()
+		};
+		let rows = find_stations(&mut galaxy.db, &search, &near(100.0), DEFAULT_TIME).await?;
+		found.push(rows);
+	}
+	assert_eq!(ids(&found[0]), [1, 4, 5, 6]);
+	assert_eq!(ids(&found[1]), [2, 3, 7, 8, 10]);
+	assert_eq!(ids(&found[2]).len(), 10);
+	assert_eq!(found[1].rows[0]["latitude_deg"], 1.5);
+	assert_eq!(found[1].rows[0]["longitude_deg"], 0.0);
+	assert_eq!(found[1].rows[1]["latitude_deg"], Value::Null);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
 async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 	let time = "2026-01-02T00:00:00Z";
 	let port = |id: i64, modules: &[&str], goods: &Value| {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chartOf } from "../src/next/orrery/map-layout";
 import { markerRadius } from "../src/next/orrery/scene";
 import { Engine, type Report } from "../src/next/orrery/engine";
 import { usualOptions, type Scale } from "../src/next/orrery/settings";
@@ -47,6 +48,19 @@ const planetSize = ({ scene, engine, at }: ReturnType<typeof open>, id: number) 
 	const depth = scene.shown.screen[at(id) * 3 + 2]!, { distance } = engine["camera"];
 	return scene.shown.pixels[at(id)]! * depth / distance / (depth < distance ? Math.sqrt(depth / distance) : 1);
 };
+
+test("the flat map shows its bodies although nobody reported an orbit", () => {
+	const star = (body_id: number, name: string) => ({ body_id, name, kind: "star" as const, class: "K", radius_km: 500_000, parent_id: 0 });
+	const { engine, scene, settle, at } = open({ address: "1", name: "Ossa", bodies: [
+		{ body_id: 0, kind: "barycenter", name: "Barycenter" }, star(1, "Ossa A"), star(2, "Ossa B"), { body_id: 3, name: "Ossa A 1", kind: "planet", class: "rocky", radius_km: 3_000, parent_id: 1 },
+	] });
+	engine.setOpen(false);
+	engine.setMap(chartOf(scene.model, 1_200, 600, true), { x: 40, y: 80, zoom: 1 });
+	engine["open"].now = 0;
+	const { size, pixels, visible } = settle();
+	// The size in the scene is what the graphics card draws.
+	for (const id of [1, 2, 3]) expect([id, size[at(id)]! > 0, pixels[at(id)]! > 0, visible[at(id)]]).toEqual([id, true, true, 1]);
+});
 
 test("all planets keep their size when everything is in view", () => {
 	for (const viewport of [large, phone]) {

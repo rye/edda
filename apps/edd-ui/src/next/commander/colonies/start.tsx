@@ -6,6 +6,8 @@ import { goals, suggest, type Suggestion } from "../../colony/goals";
 import { limits, newPlan, newStep, type GoalId, type Plan, type Step } from "../../colony/plan";
 import { inLikelyOrder, outsideOf, portLike, standingIn, standingStep, type Standing } from "../../colony/standing";
 import { explain, useSites } from "../../places/api";
+import { usePorts } from "../../places/stations";
+import { guessText } from "../../places/whereabouts";
 import { Button, Empty, ErrorNotice, Grid, Hero, Loading, Notice, Panel, SystemName } from "../../ui";
 import { count, plural } from "../words";
 import styles from "./colonies.module.css";
@@ -15,15 +17,18 @@ import { Back, BodySelect, bodyWords, BuildingOptions, standingWords } from "./p
 /** What the player says about something that stands. An empty building leaves it out of the plan. */
 type Answers = Readonly<Record<string, { building?: string; body?: number | null }>>;
 
+/** Where something is: what somebody reported, or else what the player says, or else what fits its distance. */
+const bodyOf = ({ body, worked }: Standing, answer?: Answers[string]) => body ?? (answer?.body === undefined ? worked ?? null : answer.body);
 const these = ({ length }: Suggestion["steps"]) => length === 1 ? "this one" : `these ${length}`;
 
 export function Start({ address, add }: { address: string; add: (plan: Plan) => void }) {
 	const system = useColonySystem(address), record = system.data, sites = useSites(true), go = useGo();
 	const setting = useMemo(() => record && settingOf(record), [record]);
-	const known = useMemo(() => record ? standingIn({ address, name: record.name }, record.stations ?? [], sites.data ?? []) : [], [address, record, sites.data]);
+	const ports = usePorts(record ?? undefined);
+	const known = useMemo(() => record ? standingIn({ address, name: record.name }, ports, sites.data ?? []) : [], [address, record, ports, sites.data]);
 	const [answers, setAnswers] = useState<Answers>({});
 	const { offers, standing, asks } = useMemo(() => {
-		const answered = known.map(one => { const { building, body } = answers[one.ids[0]!] ?? {}; return { one: { ...one, body: one.body ?? body ?? null }, building: building ?? one.guess?.id }; });
+		const answered = known.map(one => { const answer = answers[one.ids[0]!]; return { one: { ...one, body: bodyOf(one, answer) }, building: answer?.building ?? one.guess?.id }; });
 		const standing = inLikelyOrder(answered.flatMap(({ one, building }) => building ? [standingStep(one, building)] : [])).slice(0, limits.steps / 2);
 		const there = standing.map(({ building: id, body, name }) => ({ name: name || buildingOf(id)!.name, building: buildingOf(id)!, body }));
 		const outside = outsideOf(portLike(answered.filter(({ building }) => !building).map(({ one }) => one)));
@@ -69,8 +74,9 @@ export function Start({ address, add }: { address: string; add: (plan: Plan) => 
 /** What is in the system already. All of it goes into the plan, unless the player says otherwise. */
 function There({ known, answers, answer, record, setting }: { known: readonly Standing[]; answers: Answers; answer: (id: string, next: Answers[string]) => void; record: ColonySystem; setting: Setting }) {
 	const row = (one: Standing) => {
-		const id = one.ids[0]!, { building = one.guess?.id, body = null } = answers[id] ?? {};
-		return <li key={id}><div><strong>{one.name}</strong><small>{standingWords(one)}{one.body !== null && setting.grounds.has(one.body) && `, at ${bodyWords(setting.grounds.get(one.body)!, record.name)}`}</small></div>
+		const id = one.ids[0]!, given = answers[id], building = given?.building ?? one.guess?.id, body = bodyOf(one, given);
+		const isWorkedOut = one.body === null && body !== null && given?.body === undefined, ground = one.body !== null || isWorkedOut ? setting.grounds.get(body!) : undefined;
+		return <li key={id}><div><strong>{one.name}</strong><small>{standingWords(one)}{ground && <span title={isWorkedOut ? guessText("at") : undefined}>, at {bodyWords(ground, record.name)}{isWorkedOut && " (worked out)"}</span>}</small></div>
 			<div className={styles.answers}>
 				<select aria-label={`Which building is ${one.name}?`} value={building ?? "?"} onChange={({ target }) => answer(id, { building: target.value })}>
 					{building === undefined && <option value="?" disabled>Which building is it?</option>}

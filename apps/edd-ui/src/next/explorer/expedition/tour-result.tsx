@@ -32,7 +32,7 @@ function Jumps({ stop, fly }: { stop: TourStop; fly: (to: Vec3) => void }) {
 export interface Edit { pin: (stop: TourStop) => void; drop: (stop: TourStop) => void; move: (stop: TourStop, by: 1 | -1) => void }
 
 function Stop({ stop, at, last, pinned, edit, busy, pad, fly }: { stop: TourStop; at: number; last: number; pinned: boolean; edit: Edit; busy: boolean; pad?: Pad; fly: (to: Vec3) => void }) {
-	const { role, sell_at, tasks, stay } = stop, name = placeName(stop), market = sell_at?.name ?? "a station", tight = role === "sell" && padWarning(sell_at?.largest_pad, pad);
+	const { role, sell_at, tasks, stay } = stop, name = placeName(stop), market = sell_at?.name ?? "a port", tight = role === "sell" && padWarning(sell_at?.largest_pad, pad);
 	const change = (label: string, off: boolean, act: () => void) => <Button look="quiet" aria-label={`${label} ${name}`} aria-disabled={busy || off || undefined} onClick={() => { if (!busy && !off) act(); }}>{label}</Button>;
 	return <li data-stop={role === "visit" ? stop.address : undefined}>
 		<div className={styles.name}><button type="button" onClick={() => fly(vecOf(stop.position_ly))}>{at + 1}. {name}</button><CopyButton text={name} /></div>

@@ -39,6 +39,8 @@
 .quiet { color: var(--muted); font-size: .875rem; }
 .tree .ports { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; padding: .35rem .5rem .5rem 4.15rem; font-size: .9375rem; }
 .ports li { max-width: 100%; display: inline-flex; align-items: center; gap: .4rem; color: var(--info); }
+.ports li { flex-wrap: wrap; column-gap: .4rem; row-gap: 0; }
+.ports li small { color: var(--muted); }
 .ports a { min-width: 0; overflow-wrap: anywhere; color: var(--info); text-decoration-color: transparent; }
 
 @media (width < 60rem) {

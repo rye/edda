@@ -328,6 +328,20 @@ fn update_rings() -> String {
 	)
 }
 
+/// Codes of station types that are in space.
+const IN_SPACE: &str = "1, 2, 3, 4, 5, 6, 7, 8, 9, 15";
+
+/// The game writes `SurfaceStation`, which is 11, for some stations in space too. No
+/// station ever lands, so a type in space stays, and also replaces an 11. Only somebody
+/// who saw where on the ground it is knows better.
+static STATION_KIND: LazyLock<String> = LazyLock::new(|| {
+	format!(
+		"CASE WHEN coalesce(s.latitude_deg, t.latitude_deg) IS NULL AND s.kind = 11 AND t.kind IN ({IN_SPACE}) THEN t.kind
+			WHEN coalesce(s.latitude_deg, t.latitude_deg) IS NULL AND t.kind = 11 AND s.kind IN ({IN_SPACE}) THEN s.kind
+			WHEN s.is_newer THEN coalesce(s.kind, t.kind) ELSE coalesce(t.kind, s.kind) END"
+	)
+});
+
 /// A report without a place, such as a carrier's list of materials, says when the
 /// station was seen, but not that it was still in the stored system. So the place
 /// has a time of its own.
@@ -363,6 +377,7 @@ fn update_stations() -> String {
 			"body_id" => Rule::Replace(
 				"(s.has_moved OR (t.body_id IS NULL AND s.system_address = t.system_address) OR (s.is_newer AND s.body_id IS NOT NULL))",
 			),
+			"kind" => Rule::Is(&STATION_KIND),
 			// Markets from before this was recorded were reported before a move.
 			"market_system" => Rule::Is(
 				"CASE WHEN s.new_market THEN s.market_system

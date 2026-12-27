@@ -6,7 +6,7 @@ use crate::{
 		BodyKind, BodyName, CarrierSighting, Claims, CodexSighting, Composition, Conflict,
 		ConflictSide, FactionPresence, Factions, Market, MarketItem, MaterialOffer, MaterialOffers,
 		Orbit, Organism, Pads, PowerReport, Ring, RingSignals, Scan, Signals, Society, Source,
-		StationReport, Stock, SystemReport, SystemSignal, Time, Unmapped, Witness,
+		StationReport, Stock, SystemReport, SystemSignal, Time, Unmapped, Witness, is_on_ground,
 		is_plausible_time, parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
@@ -105,10 +105,12 @@ source! {
 		"StationState" => station_state: Text<'a>,
 		"DistFromStarLS" => arrival: f64,
 		"LandingPads" => pads: RawPads<'a>,
+		// Any number, so that a strange one doesn't cost the rest of the message.
+		"BodyID" => body_id: i64,
+		"BodyType" => body_type: Text<'a>,
 	}
-	// Where the sender was within the system, and how they traveled.
-	ignore "event", "horizons", "odyssey", "Body", "BodyID", "BodyType", "Taxi", "Multicrew",
-		"OnFoot", "InSRV";
+	// How the sender traveled, and the name of the body.
+	ignore "event", "horizons", "odyssey", "Body", "Taxi", "Multicrew", "OnFoot", "InSRV";
 
 	struct NamedFaction { "Name" => name: Text<'a>, }
 	ignore "FactionState";
@@ -569,6 +571,7 @@ fn jump(mut raw: Jump<'_>) -> Result<Message> {
 		let mut station = StationReport::new(id, observed_at);
 		station.name = raw.station_name.as_ref().map(boxed);
 		station.kind = station_type(raw.station_type.as_ref());
+		station.body_id = body_below(&raw);
 		station.arrival_ls = raw.arrival.map(real);
 		station.faction = raw
 			.station_faction
@@ -590,6 +593,22 @@ fn jump(mut raw: Jump<'_>) -> Result<Message> {
 	}
 	report.unmapped = unmapped;
 	Ok(Message::Systems(vec![report]))
+}
+
+/// The planet or moon that a port stands on, if the sender is docked there.
+///
+/// At a station in space the body is the station itself, and at a carrier it is what the
+/// carrier circles for now. Only a type that is always on the ground counts: the game also
+/// writes `SurfaceStation` for ships and for some stations in space.
+fn body_below(raw: &Jump<'_>) -> Option<i16> {
+	let kind = station_type(raw.station_type.as_ref())?.known()?;
+	let is_port = is_on_ground(kind) && raw.station_type.as_deref() != Some("SurfaceStation");
+	if !is_port || raw.docked != Some(true) || raw.body_type.as_deref() != Some("Planet") {
+		return None;
+	}
+	i16::try_from(raw.body_id?)
+		.ok()
+		.filter(|&id| is_body_id(id))
 }
 
 /// Some messages write the type of a station that the game cannot tell.

@@ -4,6 +4,7 @@ import { gradeCaps, materials, type Material } from "../names/materials";
 import { shipName } from "../names/ships";
 import { pictureOf } from "../orrery/looks";
 import type { SystemBody } from "../orrery/system";
+import { OpportunitiesNearby } from "../stances/nearby";
 import { useSystemRecord } from "../system-directory";
 import {
 	Ago, ButtonLink, Empty, Facts, Hero, Icon, Loading, Meter, Panel, Rank, Ring, ShipArt, Stat, StatStrip, SystemName, starClass, useNow, type IconName,
@@ -151,6 +152,8 @@ export function Overview() {
 					: asked.every(({ data }) => data) ? <Empty title="Nothing is waiting for you" icon="check">Missions, unsold data and other things to do show up here.</Empty>
 						: asked.some(({ data, error }) => !data && !error) ? <Loading /> : <p className={styles.quiet}>Not available right now.</p>}
 			</Panel>
+			{/* What it reads can wait for the top of the page. */}
+			{(context.data || context.error) && <OpportunitiesNearby />}
 			<Panel title="Balance" note="What the game said each time it started."><Loaded read={wealth} lines={8}>{data => <Balance wealth={data} />}</Loaded></Panel>
 			{ranks.data && closest(ranks.data.ranks).length > 0 && <Panel title="Closest promotions" note={<Dated of={ranks.data.ranks} />} actions={<ButtonLink look="quiet" to="/commander" search={section("ranks")}>All ranks</ButtonLink>}>
 			<div className={styles.promotions}>{closest(ranks.data.ranks).slice(0, 3).map(({ career, rank, name, label, progress }) => <div key={career}>

@@ -21,7 +21,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-mod around;
+pub(crate) mod around;
 mod details;
 mod points;
 

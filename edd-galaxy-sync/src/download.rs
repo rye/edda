@@ -139,7 +139,7 @@ async fn fetch_with_sync(
 	sync: (u64, impl FnMut(&File) -> io::Result<()>),
 ) -> Result<PathBuf> {
 	a.validate(loopback)?;
-	let guard = lock(root, "download.lock")?;
+	let guard = crate::work_lock::take(root, "download.lock")?;
 	let dir = root.join("artifacts");
 	let final_path = dir.join(format!("{}.artifact", a.id()));
 	let part = final_path.with_extension("part");
@@ -1139,7 +1139,7 @@ pub(crate) fn adopt_with_check(
 	check: impl Fn() -> Result<()>,
 ) -> Result<PathBuf> {
 	a.validate(false)?;
-	let _guard = lock(root, "download.lock")?;
+	let _guard = crate::work_lock::take(root, "download.lock")?;
 	let mut source = open_artifact(input)?;
 	let (digest, stamp) = hash_file(&mut source, a.bytes, &check)?;
 	check_digest(a, &digest)?;

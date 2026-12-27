@@ -7,7 +7,7 @@ import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from ".
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
 import { patience } from "../src/next/private-reads";
 import { roundDown } from "../src/next/search-api";
-import { atmospheres, catalogStates, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
+import { atmospheres, catalogStates, genera, minerals, modes, rawMaterials, stationServices } from "../src/next/search-modes";
 import { starClasses } from "../src/next/explorer/stellar";
 import { dashboardRouter } from "../src/next/shell";
 import { ageText } from "../src/next/ui/time";
@@ -21,7 +21,7 @@ const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/galaxy/systems";
 const explorationPath = "/v1/dashboard/search/galaxy/bodies";
-const [commodities, stations, colonies, systems, exploration, farming] = modes;
+const [commodities, stations, colonies, , systems, exploration, farming] = modes;
 const materialsPath = "/v1/dashboard/search/galaxy/materials";
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
@@ -169,6 +169,7 @@ test("option lists match the Rust lists", async () => {
 	expect(new Set(stationServices.map(service => spellings.get(key(service)))).size).toBe(stationServices.length);
 	const signals = lists.match(/BODY_SIGNAL: Vocabulary =([^;]*);/)![1];
 	expect([...signals.matchAll(/\(\s*1\d\d,\s*"([^"]+)"/g)].map(match => match[1])).toEqual(genera.map(genus => genus.toLowerCase().replaceAll(" ", "_")));
+	expect<string[]>([...signals.matchAll(/\(\s*(\d+),\s*"([^"]+)"/g)].filter(([, code]) => Number(code) >= 20 && Number(code) <= 32).map(match => match[2])).toEqual([...minerals]);
 	const gases = new Set([...lists.match(/const ATMOSPHERES: &\[&\[&str\]\] = &\[([^;]*)\];/)![1].matchAll(/&\["([^"]+)"/g)].map(match => key(match[1])));
 	expect(gases.size).toBeGreaterThan(15);
 	expect(atmospheres.filter(name => name !== "none" && !gases.has(key(name.replace(/^(hot )?thin /, ""))))).toEqual([]);
@@ -201,6 +202,7 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		[systems, { catalog: "missing_bodies,undated", radius_ly: "50" }, "?mode=systems&catalog=missing_bodies%2Cundated&radius_ly=50"],
 		[exploration, { kind: "biology", genus: "Brain Trees", include_unconfirmed: "true", max_gravity_g: "0.4" },
 		"?mode=exploration&kind=biology&genus=Brain+Trees&include_unconfirmed=true&max_gravity_g=0.4"],
+		[exploration, { kind: "hotspot", mineral: "void_opal" }, "?mode=exploration&kind=hotspot&mineral=void_opal"],
 	] as const) {
 		const draft = { ...emptyDraft(mode), ...fields };
 		const search = stringifySearch(encodeSearch(mode, draft));
@@ -267,6 +269,8 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
 		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
 	});
+	expect(["space", "surface"].map(where => (request(stations, { where }).body!.filter as { surface: boolean }).surface)).toEqual([false, true]);
+	expect(request(stations, {}).body!.filter).not.toHaveProperty("surface");
 	expect(request(stations, { name: "Fixture", material_trader: "raw" }).body!.filter).toEqual({ name: "Fixture", material_trader: "raw", include_carriers: false });
 	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
@@ -282,6 +286,7 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(exploration, {})).toEqual(bodies({ no_footfall: true }));
 	expect(request(exploration, { kind: "value" })).toEqual(bodies({ min_value_cr: 0, order: "distance" }));
 	expect(request(exploration, { ...everything, kind: "class", body_class: "water_world" })).toEqual(bodies({ classes: ["water_world"], order: "value", landable: true, max_age_hours: 24 }));
+	expect(request(exploration, { ...everything, kind: "hotspot", mineral: "painite" })).toEqual(bodies({ signals: [{ name: "painite" }], max_age_hours: 24 }));
 	expect(request(exploration, { kind: "class" })).toEqual(bodies({ classes: ["earth_like"], order: "distance" }));
 	for (const [fields, signals] of [
 		[{}, [{ name: "biological" }]],
@@ -349,7 +354,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		expect(cells[0]).toEqual(["Near PortOrbis starport", "Near SystemOn the map", "9,000 Cr", "500 t", "1 ly", "Large", "320 ls", "3 days ago"]);
 		expect(cells[1]).toEqual(["Cheap PortOrbis starport", "Cheap SystemOn the map", "Lowest100 Cr", "1,200,000 t", "5 ly", "MediumBy its type", "320 ls", "Unknown"]);
-		expect(cells[2]).toEqual(["Bare PortStation", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
+		expect(cells[2]).toEqual(["Bare PortKind unknown", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
 		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
 			[`/station/${market}`, null], [`/system/${address}`, null], [`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System on the galaxy map"],
 		]);
@@ -373,7 +378,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, value, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
-			.toEqual([["Commodities", "page"], ["Stations", null], ["Colonization", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
+			.toEqual([["Commodities", "page"], ["Ports", null], ["Colonization", null], ["Politics", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
 		await submit();
 		expect(text(".search-problem")).toBe("Enter a value.");
 		expect(document.activeElement).toBe(get('[name="commodity"]'));
@@ -408,7 +413,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 		expect(get<HTMLInputElement>('[name="quantity"]').value).toBe("64");
 		expect(calls).toHaveLength(3);
 
-		await click(".search-modes a", "Stations");
+		await click(".search-modes a", "Ports");
 		await waitFor(() => all('[name="services"]').length === stationServices.length);
 		expect(router.history.location.href).toBe("/search?mode=stations&radius_ly=25");
 		// Every station will do until something is asked for.
@@ -418,6 +423,45 @@ test("typing does not search; submitting does, and back, forward and links resto
 		await waitFor(() => calls.length === 5);
 		expect(calls[4]).toMatchObject({ path: stationPath, body: { radius_ly: 25, filter: { services: ["Refuel", "Repair"], include_carriers: false } } });
 		expect(router.history.location.href).toBe("/search?mode=stations&services=Refuel%2CRepair&radius_ly=25");
+	});
+});
+
+test("names are typed one after the other, and one that was not added yet counts too", async () => {
+	const found = { address: "9", name: "Target", distance_ly: 2, position_ly: [1, 2, 3], score: 50, certainty: "possible", outdated: false, reported_at: "2026-03-04T00:00:00Z", helps: [{ type: "faction", name: "Red" }], hinders: [], actions: ["missions"] };
+	const rows = [{ ...found, kind: "retreat", why: { faction: "Red", influence_percent: 2, change_in_a_week: null, state: "active" } }, { ...found, kind: "conflict", score: 80, why: { conflict: "war", status: "pending", work_for: { faction: "Red", days_won: 0, stake: null }, against: null, is_about_control: false } }];
+	await page("/search?mode=politics", () => Response.json({ rows, search_complete: true, searched_radius_ly: 100 }), async ({ all, calls, click, get, key, router, set, submit, text, value, waitFor }) => {
+		expect(text(".search-found")).toContain("Whom do you support or oppose?");
+		await submit();
+		expect(text(".search-problem")).toBe("Name somebody that you support or oppose.");
+		expect(document.activeElement).toBe(get('[name="support"]'));
+		// A name on the other side is enough.
+		await set("oppose", "Blue");
+		expect(all(".search-problem")).toHaveLength(0);
+		await set("support", "Red");
+		await key('[name="support"]', "Enter");
+		expect([value("support"), all(".search-names li").map(item => item.textContent)]).toEqual(["", ["Remove Red faction"]]);
+		await set("support", "Aisling Duval");
+		await click(".search-add");
+		await set("support", "Empire");
+		await click(".search-names li button", "Remove Red faction");
+		await submit();
+		await waitFor(() => calls.length === 1);
+		expect(calls[0]).toMatchObject({ path: "/v1/dashboard/search/galaxy/opportunities", body: { filter: {
+			support: { powers: ["aisling_duval"], superpowers: ["empire"], factions: [] }, oppose: { powers: [], superpowers: [], factions: ["Blue"] },
+		} } });
+		expect(router.history.location.href).toBe("/search?mode=politics&support=Aisling+Duval%3BEmpire%3B&oppose=Blue%3B");
+		// Both are in the same system, the more urgent one first.
+		await waitFor(() => all(".search-card").length === 2);
+		expect(all(".search-card header").map(header => header.textContent)).toEqual([expect.stringContaining("War"), expect.stringContaining("Retreat")]);
+	});
+});
+
+test("a search for politics says how far each part of it got", async () => {
+	const answer = { rows: [], search_complete: false, searched_radius_ly: 0, powers_radius_ly: 100, factions_radius_ly: 0 };
+	await page("/search?mode=politics&support=Aisling+Duval%3BRed%3B&radius_ly=100", () => Response.json(answer), async ({ text, waitFor }) => {
+		await waitFor(() => text(status).includes("ran out of time"));
+		expect(text(status)).toContain("Powers were compared within 100 ly, minor factions nowhere yet. Nothing is known farther out.");
+		expect(text(status)).not.toContain("Coverage was not established");
 	});
 });
 
@@ -469,7 +513,7 @@ test("a linked center is looked up by its full address before the search runs", 
 		await act(async () => lookup.resolve(Response.json({ address, name: "Far Reach", position_ly: [1.5, -2, 3], updated_at: null })));
 		await waitFor(() => all("tbody tr").length === 1);
 		expect(calls[0].body!.center).toEqual([1.5, -2, 3]);
-		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
+		expect(text(status)).toBe("1 port found. Nearest first.Centered on Far Reach.");
 		expect(text(".search-center")).toContain("Far Reach");
 		// The age is the service list's, not another fact's.
 		expect(text("tbody tr td:last-child")).toBe("1 day ago");
@@ -576,7 +620,7 @@ test("a module or ship shows when its list was seen, and the form suggests names
 		expect(all('[name="module_class"], [name="module_rating"]')).toHaveLength(0);
 		await set("ship", "");
 		await submit();
-		await waitFor(() => calls.length === 2 && text(status).startsWith("2 stations"));
+		await waitFor(() => calls.length === 2 && text(status).startsWith("2 ports"));
 		expect(calls[1].body!.filter).toEqual({ include_carriers: false });
 		expect(all("thead th").at(-1)!.textContent).toBe("Reported");
 	});
@@ -956,23 +1000,27 @@ test("service choices change only the services, wait for a submit and mark the e
 });
 
 test("presets for systems find influence and possible acquisitions", async () => {
-	const arissa = "arissa_lavigny_duval";
+	const power = "edmund_mahon";
 	const row = {
 		address, name: "Target", distance_ly: 45, position_ly: [45, 0, 0],
 		support: { name: "Anchor", distance_ly: 18, power_state: "fortified" },
-		powers: [arissa], power_state: "unoccupied", controlling_faction: "Local faction",
-		factions: [{ name: "Local faction", influence_percent: 55 }, { name: "East India Company", influence_percent: 22.1, pending_states: ["expansion"] }],
+		powers: [power], power_state: "unoccupied", controlling_faction: "Local faction",
+		factions: [{ name: "Local faction", influence_percent: 55 }, { name: "Velloran Cooperative", influence_percent: 22.1, pending_states: ["expansion"] }],
 	};
 	await page("/search?mode=systems", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
 		async ({ click, submit, calls, text, waitFor, set }) => {
 			await set("radius_ly", "125");
-			for (const [label, filter, reported] of [
-				["EIC influence", { min_population: 1, faction: "East India Company" }, "Expansion"],
-				["Arissa acquisition targets", { min_population: 1, power_states: ["unoccupied"], acquisition_power: arissa }, "Unoccupied"],
+			for (const [label, field, name, filter, reported] of [
+				["Influence of my faction", "faction", "Velloran Cooperative", { min_population: 1, faction: "Velloran Cooperative" }, "Expansion"],
+				["Systems my power can acquire", "acquisition_power", "Edmund Mahon", { min_population: 1, power_states: ["unoccupied"], acquisition_power: power }, "Unoccupied"],
 			] as const) {
 				const before = calls.length;
 				await click("button", label);
 				expect(calls).toHaveLength(before);
+				// Nobody is on a list, so the preset asks.
+				expect(document.activeElement?.getAttribute("name")).toBe(field);
+				expect(document.querySelector(".search-form [role=alert]")).toBeNull();
+				await set(field, name);
 				await submit();
 				await waitFor(() => calls.length > before && text(".search-results").includes(reported));
 				expect(calls[before].body).toEqual({ filter, radius_ly: 125, limit: 100 });
@@ -993,7 +1041,7 @@ const colonyRow = (name: string, supplies: number, fields: object = {}) => ({
 	bodies: { stars: 1, planets: 6, landable: 4, kinds: [{ class: "rocky", count: 2, landable: 2 }] },
 	refinery_world: { body_id: 3, name: `${name} 3`, arrival_ls: 640 }, rings: [], port_economies: [{ economy: "refinery", bodies: 2 }],
 	inhabited_within_15_ly: 1, nearest_inhabited: people, supply_hub: people, power_support: people,
-	claim_station: { id: market, name: "Claim Port", faction: "East India Company", allegiance: "empire", arrival_ls: 789, docked_at: days(6), largest_pad: "large", distance_ly: 9.5, system: people }, warnings: [],
+	claim_station: { id: market, name: "Claim Port", faction: "Velloran Cooperative", allegiance: "empire", arrival_ls: 789, docked_at: days(6), largest_pad: "large", distance_ly: 9.5, system: people }, warnings: [],
 	...fields,
 });
 const colonyPath = "/v1/dashboard/search/galaxy/colonies";
@@ -1018,12 +1066,12 @@ test("a colony search asks for what matters, and its cards say why, what is unkn
 		expect([value("supplies"), value("room"), value("special"), value("location")]).toEqual(["10", "5", "1", "3"]);
 		await click(".search-options label input", undefined);
 		await set("departure_power", "yuri_grom");
-		await set("claim_faction", "East India Company");
+		await set("claim_faction", "Velloran Cooperative");
 		expect(calls).toHaveLength(1);
 		await submit();
 		await waitFor(() => calls.length === 2 && all(".search-card").length === 3);
 		expect(calls[1].body).toEqual({ radius_ly: 100, limit: 20, filter: {
-			weights: { supplies: 10, room: 5, special: 1, location: 3 }, must_have: ["landable_rocky"], claim_faction: "East India Company", departure_power: "yuri_grom",
+			weights: { supplies: 10, room: 5, special: 1, location: 3 }, must_have: ["landable_rocky"], claim_faction: "Velloran Cooperative", departure_power: "yuri_grom",
 		} });
 
 		expect(names(fixture)).toEqual(["Rocky", "Empty", "Unnamed system"]);
@@ -1031,7 +1079,7 @@ test("a colony search asks for what matters, and its cards say why, what is unkn
 		expect(rocky).toContain("37 of 100");
 		// The reason with the most points comes first.
 		expect(rocky).toContain("Own supplies742 landable rocky worlds1 rocky world within 2,000 ls");
-		for (const said of ["6 of 9 bodies scanned", "20 ly from the start", "Claim Port in Source", "Owned by East India Company. Contact seen 6 days ago.", "Ports would lean toRefinery", "Rocky 3, 640 ls from the star, has a site for a Civilian surface port", "Yuri Grom", "2 landable rocky worlds +50", "(74 × 10 + 0 × 5 + 0 × 1 + 32 × 3) ÷ 19 = 37", "Special worlds0Nothing known that counts."]) expect(rocky).toContain(said);
+		for (const said of ["6 of 9 bodies scanned", "20 ly from the start", "Claim Port in Source", "Owned by Velloran Cooperative. Contact seen 6 days ago.", "Ports would lean toRefinery", "Rocky 3, 640 ls from the star, has a site for a Civilian surface port", "Yuri Grom", "2 landable rocky worlds +50", "(74 × 10 + 0 × 5 + 0 × 1 + 32 × 3) ÷ 19 = 37", "Special worlds0Nothing known that counts."]) expect(rocky).toContain(said);
 		// Nobody looked, which is not the same as nothing.
 		for (const said of ["Not scanned", "Own suppliesUnknownNobody scanned it.", "No contact known", "A colonization beacon was reported here. It belongs to a claim, which may have ended since. Reported 1 month ago.", "Nobody reported whether people live here."]) expect(empty).toContain(said);
 		expect(empty).not.toContain("landable world");
@@ -1058,14 +1106,14 @@ test("colony results can be sorted by each score", async () => {
 });
 
 test("an old link to a search for colonies among systems opens Colonization and says what is left out", async () => {
-	await page(`/search?mode=systems&survey=footfall&min_leads=3&colonizable=true&max_population=0&rocky=true&metal=true&claim_faction=East+India+Company&departure_power=Arissa+Lavigny-Duval&radius_ly=75&limit=100&system=${address}`,
+	await page(`/search?mode=systems&survey=footfall&min_leads=3&colonizable=true&max_population=0&rocky=true&metal=true&claim_faction=Velloran+Cooperative&departure_power=Arissa+Lavigny-Duval&radius_ly=75&limit=100&system=${address}`,
 		({ path }) => path.startsWith("/v1/galaxy/system") ? Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null }) : Response.json({ center_context: confirmed, search_complete: true, rows: [colonyRow("Rocky", 74)] }),
 		async ({ all, calls, get, submit, text, value, waitFor }) => {
 			expect(get(".search-modes [aria-current=page]").textContent).toBe("Colonization");
-			expect([value("claim_faction"), value("departure_power"), value("radius_ly")]).toEqual(["East India Company", "arissa_lavigny_duval", "75"]);
+			expect([value("claim_faction"), value("departure_power"), value("radius_ly")]).toEqual(["Velloran Cooperative", "arissa_lavigny_duval", "75"]);
 			await waitFor(() => calls.some(({ path }) => path === colonyPath) && all(".search-card").length === 1);
 			expect(calls.find(({ path }) => path === colonyPath)!.body).toMatchObject({ radius_ly: 75, limit: 100, filter: {
-				must_have: ["landable_rocky"], claim_faction: "East India Company", departure_power: "arissa_lavigny_duval",
+				must_have: ["landable_rocky"], claim_faction: "Velloran Cooperative", departure_power: "arissa_lavigny_duval",
 			} });
 			expect(text(status)).toContain("Left out: Exploration: First-footfall pockets; Minimum leads per system: 3; Require a high metal content world.");
 			await submit();
@@ -1074,13 +1122,13 @@ test("an old link to a search for colonies among systems opens Colonization and 
 });
 
 test("an old link that names a claim station stays a search for systems", async () => {
-	const claim = { id: "35", name: "Claim Port", faction: "East India Company", largest_pad: "large", arrival_ls: 789, docked_at: null };
+	const claim = { id: "35", name: "Claim Port", faction: "Velloran Cooperative", largest_pad: "large", arrival_ls: 789, docked_at: null };
 	const row = { address, name: "Target", distance_ly: 2, position_ly: [1, 2, 3], departure: { name: "Source", address: "77", distance_ly: 9, claim_station: claim } };
-	await page("/search?mode=systems&claim_faction=East+India+Company&survey=overview&metal=true&radius_ly=75", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
+	await page("/search?mode=systems&claim_faction=Velloran+Cooperative&survey=overview&metal=true&radius_ly=75", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
 		async ({ all, calls, get, set, text, waitFor }) => {
 			expect(get(".search-modes [aria-current=page]").textContent).toBe("Systems");
 			await waitFor(() => all(".search-results").length === 1);
-			expect(calls[0]).toMatchObject({ path: systemPath, body: { radius_ly: 75, filter: { survey: "overview", claim_faction: "East India Company", bodies: [{ like: { classes: ["high_metal_content"] } }] } } });
+			expect(calls[0]).toMatchObject({ path: systemPath, body: { radius_ly: 75, filter: { survey: "overview", claim_faction: "Velloran Cooperative", bodies: [{ like: { classes: ["high_metal_content"] } }] } } });
 			expect(text(".search-results")).toContain("Claim Port");
 			// Without a value it is gone, as for everybody else.
 			await set("claim_faction", "");
@@ -1147,6 +1195,24 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		expect(cells().map(row => row.slice(2))).toEqual([
 			["Stratum, Brain trees", "2", "0.12 g", "Thin ammonia", "Yes", "3.7 ly", "500 ls", "3 days ago"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes", "3.7 ly", "500 ls", "5 days ago"],
 		]);
+	});
+});
+
+test("hotspots say in which ring they are, and keep an unknown number apart from none", async () => {
+	// The body's own time is about its surface.
+	const body = (body_id: number, signals: object[]) => ({
+		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id, name: `Aster ${body_id}`, distance_ly: 3.74, class: "gas_giant_class_one", arrival_ls: 500, signals_at: days(1), scanned_at: days(1),
+		rings: [{ ordinal: 1, name: `Aster ${body_id} A Ring`, class: "metallic", signals_at: days(5) }, { ordinal: 2, signals_at: days(8) }], signals,
+	});
+	await page("/search?mode=exploration&kind=hotspot&mineral=painite", () => Response.json({ center_context: confirmed, search_complete: true, rows: [
+		body(3, [{ name: "painite", count: 2, ring: 1 }, { name: "platinum", count: 4, ring: 1 }, { name: "painite", count: 1, ring: 2 }]), body(4, [{ name: "painite", count: null, ring: 1 }]),
+	] }), async ({ all, calls, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(calls[0].body).toEqual({ filter: { signals: [{ name: "painite" }] }, radius_ly: 100, limit: 20 });
+		expect(all("tbody tr").map(row => [...row.children].slice(2).map(cell => cell.textContent))).toEqual([
+			["2 in A RingMetallic1 in B Ring", "3.7 ly", "500 ls", "8 days ago"], ["Unknown number in A RingMetallic", "3.7 ly", "500 ls", "5 days ago"],
+		]);
+		expect(text(status)).toContain("It does not say how much there is to mine.");
 	});
 });
 
@@ -1259,7 +1325,7 @@ test("results are marked as outdated while the form asks for something else", as
 	// A preset fills the form without searching, and an empty answer is outdated too.
 	await page("/search?mode=systems&q=Nowhere", () => Response.json({ search_complete: true, rows: [] }), async ({ all, calls, click, text, waitFor }) => {
 		await waitFor(() => text(status).startsWith("No matches."));
-		await click(".search-form button", "EIC influence");
+		await click(".search-form button", "Influence of my faction");
 		expect([all(".search-outdated").length, calls.length]).toEqual([1, 1]);
 	});
 });
@@ -1348,7 +1414,7 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 			Collect: "Crystalline Fragmentsat geological sites", "Geological sites": "Reported3 signals", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%", Gravity: "0.2 g",
 		});
 		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Zinc, Chromium" });
-		expect(facts(page, 2)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 2)).toMatchObject({ "Geological sites": "No report" });
 		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
 		expect(all(".search-card > p").map(line => line.textContent)).toEqual(["Unknown: estimated pool share, collect, drops with it."]);
 		expect(all(".search-card details")[0].textContent).toContain("does not set the drop rate");
@@ -1379,7 +1445,7 @@ test("material farming asks for and shows what the API really answers", async ()
 		expect(facts(page)).toMatchObject({ Collect: "Crystalline Fragmentsat geological sites", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%" });
 		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Chromium, Zinc" });
 		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
-		expect(facts(page, 3)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 3)).toMatchObject({ "Geological sites": "No report" });
 		expect(facts(page, 4)).toMatchObject({ "Geological sites": "None reported" });
 		for (const [index, { farming: { reasons } }] of answer.rows.entries()) {
 			expect(page.all(".search-card details")[index].textContent).toContain(reasons.join(""));

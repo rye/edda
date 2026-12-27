@@ -1,15 +1,19 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
-import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
+import { powerOf } from "./stances/api";
+import { biology, hotspotsReportedAt, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
 import { colonies } from "./search-colonies";
+import { politics } from "./search-politics";
+import { powerNames, type OwnPreset } from "./stances/fill";
 import { commodityPresets, stationPresets, systemPresets, type Preset } from "./search-presets";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import { planetClasses, serviceLook } from "./places/names";
+import { placeWords } from "./places/whereabouts";
 import { Panel, SystemName, type IconName } from "./ui";
 import { words } from "./words";
 
@@ -18,8 +22,10 @@ export interface Mode extends FieldSet {
 	icon: IconName;
 	/** What the search is for, in one sentence. */
 	about: string;
+	/** What to ask if the form lacks something. */
+	question?: string;
 	/** Shortcuts that fill the form. */
-	presets?: { label: string; items: readonly Preset[] };
+	presets?: { label: string; items: readonly (Preset | OwnPreset)[] };
 	/** Advice for what the form asks for. */
 	advice?: (draft: Draft) => string | undefined;
 	/** Singular and plural of a result. */
@@ -36,6 +42,8 @@ export interface Mode extends FieldSet {
 	card?: (row: Row, values: Values) => ReactNode;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
+	/** How far each part of a search got that ran out of time, if that differs. */
+	parts?: (payload: unknown) => string | undefined;
 	/** What to try when nothing in the whole area matches. */
 	widen: string;
 	/** Which matches the data cannot show. */
@@ -70,13 +78,18 @@ export const atmospheres = [
 	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulfur dioxide",
 	"thin water", "thin water-rich",
 ] as const;
+// The minerals that ships mine in hotspots, 20 to 32 in BODY_SIGNAL there; a test compares them.
+export const minerals = [
+	"alexandrite", "benitoite", "bromellite", "grandidierite", "low_temperature_diamond", "monazite", "musgravite", "painite", "platinum",
+	"rhodplumsite", "serendibite", "tritium", "void_opal",
+] as const;
 
 // Fields shared by modes. Switching modes keeps the values of the ones both declare.
 const minPad: Field = {
 	key: "min_pad", label: "Smallest pad that will do", kind: "choice", initial: "",
 	options: [["", "Any"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]],
 };
-const maxArrival: Field = { key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out stations with an unknown distance." };
+const maxArrival: Field = { key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out ports with an unknown distance." };
 const maxAge: Field = { key: "max_age_days", label: "Oldest report (days)", kind: "number", min: 0, max: 36_500, initial: "" };
 const carriers = (initial: "true" | "false"): Field => ({ key: "include_carriers", label: "Include carriers", kind: "toggle", initial });
 /** The API takes whole numbers of 32 bits. */
@@ -93,6 +106,8 @@ interface Station {
 	system: { address: string; name: string | null; position_ly: readonly number[] } | null;
 	distance_ly: number;
 	arrival_ls: number | null;
+	body_id?: string;
+	latitude_deg?: number | null;
 	pads: Record<PadSize, number | null>;
 	largest_pad: PadSize | null;
 	buy_price?: number;
@@ -176,17 +191,18 @@ const commodities: Mode = {
 };
 
 const stations: Mode = {
-	id: "stations", label: "Stations", icon: "warehouse", near: true, noun: ["station", "stations"],
-	about: "Find a station by what it offers.",
+	id: "stations", label: "Ports", icon: "warehouse", near: true, noun: ["port", "ports"],
+	about: "Find a station, port or settlement by what it offers.",
 	presets: { label: "Quick picks", items: stationPresets },
 	fields: [
-		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
+		{ key: "services", label: "Services", hint: "A port must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
 		{ key: "name", label: "Name contains", hint: "Finds carriers too, by call sign or name.", kind: "text", maxBytes: 128, initial: "" },
-		{ key: "material_trader", label: "Material trader", kind: "choice", initial: "", options: [["", "Any station"], ["raw", "Raw"], ["manufactured", "Manufactured"], ["encoded", "Encoded"]] },
+		{ key: "material_trader", label: "Material trader", kind: "choice", initial: "", options: [["", "Any"], ["raw", "Raw"], ["manufactured", "Manufactured"], ["encoded", "Encoded"]] },
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
 		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
 		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
 		{ key: "ship", label: "Sells ship", hint: "Start typing, then choose a name.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "ship", initial: "" },
+		{ key: "where", label: "Where", hint: "Leaves out ports of which nobody knows.", kind: "choice", initial: "", options: [["", "Anywhere"], ["space", placeWords.space.label], ["surface", placeWords.ground.label]] },
 		radius, minPad, maxArrival,
 		{ ...maxAge, hint: "Of the lists of what you search for." },
 		carriers("false"), limit,
@@ -201,6 +217,7 @@ const stations: Mode = {
 			...(values.module_rating !== undefined && { rating: values.module_rating }),
 		}] }),
 		...(values.ship !== undefined && { ships: [values.ship] }),
+		...(values.where !== undefined && { surface: values.where === "surface" }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 		...stationFilter(values),
 	}),
@@ -229,8 +246,8 @@ const catalogNote = "A honk supplies the body total, and FSS scans identify the 
 /** Older links and saved searches can have these, which are in Colonization now. Whoever has none does not see them. */
 const earlier: readonly Field[] = [
 	{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false" },
-	{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128 },
-	{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
+	{ key: "claim_faction", label: "Claim port owner", kind: "text", initial: "", maxBytes: 128 },
+	{ key: "claim_allegiance", label: "Claim port allegiance", kind: "choice", initial: "",
 		options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
 	{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128, hint: "It must control a system under 15 ly away." },
 	{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128, hint: "It must control the same system." },
@@ -254,9 +271,9 @@ const systems: Mode = {
 			key: "catalog", label: "Gaps in the catalog", main: true, kind: "many", initial: "", options: Object.keys(catalogStates),
 			look: state => catalogStates[state as CatalogState], hint: "Any you choose matches. The first three are where a honk or FSS scans can add what nobody has reported.",
 		},
-		{ key: "faction", label: "Local faction", kind: "text", initial: "", maxBytes: 128,
+		{ key: "faction", label: "Local faction", whose: "faction", kind: "text", initial: "", maxBytes: 128,
 			hint: "Find systems where the faction is present and compare its influence with local control." },
-		{ key: "acquisition_power", label: "Powerplay support", kind: "text", initial: "", maxBytes: 128,
+		{ key: "acquisition_power", label: "Powerplay support", whose: "power", options: powerNames, kind: "text", initial: "", maxBytes: 128,
 			hint: "A Fortified system within 20 ly or a Stronghold within 30 ly." },
 		{ key: "power_states", label: "Target Powerplay state", kind: "many", initial: "",
 			options: ["unoccupied", "contested", "exploited", "fortified", "stronghold"],
@@ -280,12 +297,14 @@ const systems: Mode = {
 		{ key: "radius_ly", label: "Radius (ly)", main: true, hint: "Blank means 100 ly, or no limit with a name.", kind: "number", min: 0, max: 100_000, initial: "" },
 		limit,
 		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
-		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
+		{ key: "allegiances", label: "Allegiance", whose: "superpower", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
 		...earlier,
 	],
 	// A search without a radius is one for a name at any distance, or within 100 ly.
-	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, acquisition_power: power, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
 		...values,
+		// The form shows the name as people write it.
+		...(power !== undefined && { acquisition_power: powerOf(String(power)) ?? power }),
 		...((min_leads || metal || rocky) && { bodies: [
 			...(rocky ? [{ like: { classes: ["rocky"], landable: true } }] : []),
 			...(min_leads ? [{ like: { no_footfall: true }, min_count: min_leads }] : []),
@@ -325,7 +344,7 @@ const biologyFilter = ({ genus, include_unconfirmed, min_bio_count }: Values) =>
 		[{ ...kindFilters.biology.signals[0], ...(min_bio_count !== undefined && { min_count: min_bio_count }) }]),
 ];
 
-function bodyRow(found: FoundBody, kind: BodyKind): Row {
+function bodyRow(found: FoundBody, { kind, mineral }: Values): Row {
 	const { count, genera } = biology(found.signals);
 	return {
 		system_address: found.system.address,
@@ -344,19 +363,20 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 		genera,
 		gravity_g: found.gravity_g,
 		atmosphere: found.atmosphere && words(found.atmosphere),
-		observed: reportedAt(kind, found),
+		observed: kind === "hotspot" ? hotspotsReportedAt(String(mineral), found) : reportedAt(kind === "class" ? "value" : kind as BodyKind, found),
 	};
 }
 
 const exploration: Mode = {
 	id: "exploration", label: "Exploration", icon: "telescope", near: true, noun: ["body", "bodies"],
-	about: "Find bodies to be the first on, to scan, or to look for life on, or a type of planet.",
+	about: "Find bodies to be the first on, to scan or to look for life on, a type of planet, or a ring to mine.",
 	fields: [
 		{
 			key: "kind", label: "Look for", main: true, kind: "choice", initial: "first_footfall",
-			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"], ["class", "A type of planet", "globe"]],
+			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"], ["class", "A type of planet", "globe"], ["hotspot", "Mining hotspot", "gem"]],
 		},
 		{ key: "body_class", label: "Type of planet", main: true, kind: "choice", options: Object.entries(planetClasses), initial: "earth_like", active: kind("class") },
+		{ key: "mineral", label: "Mineral", main: true, kind: "choice", options: minerals.map(name => [name, words(name)] as const), initial: "platinum", active: kind("hotspot") },
 		{ key: "genus", label: "Genus", main: true, kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
 		{
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
@@ -372,13 +392,13 @@ const exploration: Mode = {
 		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: draft => draft.kind === "value" || draft.kind === "class" },
 		{
 			key: "landable_only", label: "Landable only", hint: "Leaves out bodies not known to be landable.", kind: "toggle", initial: "false",
-			active: draft => draft.kind !== "first_footfall",
+			active: draft => draft.kind !== "first_footfall" && draft.kind !== "hotspot",
 		},
 		{ key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
 		maxAge, radius, limit,
 	],
 	request: (values, center) => nearRequest("bodies", values, center, {
-		...(values.kind === "class" ? { classes: [values.body_class] } : kindFilters[values.kind as BodyKind]),
+		...(values.kind === "class" ? { classes: [values.body_class] } : values.kind === "hotspot" ? { signals: [{ name: values.mineral }] } : kindFilters[values.kind as BodyKind]),
 		...(values.kind === "biology" && { signals: biologyFilter(values) }),
 		...(values.min_value !== undefined && { min_value_cr: values.min_value }),
 		...(values.sort !== undefined && { order: values.sort }),
@@ -388,11 +408,12 @@ const exploration: Mode = {
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind)),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values)),
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
-		values.kind === "first_footfall" ? { ...nearest, note: "A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
+		values.kind === "first_footfall" ? { ...nearest, note: "A public scan reported no footfall at the time shown; someone may have landed since." } :
+		values.kind === "hotspot" ? { ...nearest, note: "A hotspot is where a ring has more of the mineral. It does not say how much there is to mine." } : nearest,
 	nearest: () => ({ sort: "distance" }),
 	widen: "Try a larger radius or looser cutoffs.",
 	unknown: "Only bodies from public scans are known, and unknown values never match.",
@@ -405,10 +426,11 @@ export const rawMaterials = [
 	"tungsten", "vanadium", "yttrium", "zinc", "zirconium",
 ] as const;
 
-interface Source { title: string; url: string; published: string; game_version: string | null }
-interface Farm {
+export interface Source { title: string; url: string; published: string; game_version: string | null }
+export interface Farm {
 	evidence: "documented_farm";
 	system_address: string | null;
+	position_ly?: Position | null;
 	distance_ly: number | null;
 	farm: {
 		material: string; system: string; body: string; coordinates: readonly [number, number] | null; landmark: string | null;
@@ -418,9 +440,9 @@ interface Farm {
 interface Method {
 	name: string; found_at: string; rule: string; sources: readonly Source[]; caveats: readonly string[];
 }
-interface FarmingAnswer { farm_lookup_complete?: boolean; ranking?: string; method?: Method | null; documented_farms?: readonly Farm[] }
+export interface FarmingAnswer { farm_lookup_complete?: boolean; ranking?: string; method?: Method | null; documented_farms?: readonly Farm[] }
 
-const sourceText = (source: Source) => <><a href={source.url} rel="noreferrer noopener" target="_blank">{source.title}</a>
+export const sourceText = (source: Source) => <><a href={source.url} rel="noreferrer noopener" target="_blank">{source.title}</a>
 	{`, ${source.published}${source.game_version ? `, game version ${source.game_version}` : ""}`}</>;
 
 function FarmingNotes({ payload }: { payload: unknown }) {
@@ -476,7 +498,7 @@ const farming: Mode = {
 		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 	}),
-	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming, signals_at: found.signals_at })),
+	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, { kind: "value" }), farming: found.farming, signals_at: found.signals_at })),
 	limit: values => Number(values.limit),
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :
@@ -488,4 +510,4 @@ const farming: Mode = {
 };
 
 /** Tabs in display order. The first is the default. */
-export const modes: readonly Mode[] = [commodities, stations, colonies, systems, exploration, farming];
+export const modes: readonly Mode[] = [commodities, stations, colonies, politics, systems, exploration, farming];

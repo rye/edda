@@ -11,6 +11,9 @@ import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./
 import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import type { Body, Station, SystemRecord } from "./places/api";
+import { portKind, powerName, stationName } from "./places/names";
+import { placeWords, whereIs } from "./places/whereabouts";
+import { WithStance } from "./stances/button";
 import { CopyButton } from "./ui/copy";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
@@ -220,11 +223,11 @@ export function SystemSearch({ label, onSelect }: { label: string; onSelect: (ro
 
 function Stations({ stations, total }: { stations?: Station[] | null; total?: number | null }) {
 	return <details>
-		<summary>Stations · {!stations?.length ? "Unknown" : total != null && stations.length < total ?
+		<summary>Ports · {!stations?.length ? "Unknown" : total != null && stations.length < total ?
 			`${number(stations.length)} of ${number(total)}` : number(stations.length)}</summary>
 		{stations?.length ? <ul className="system-parts">{stations.map(station => <li key={station.id}>
-			<Link to="/station/$id" params={{ id: station.id }}>{station.name ?? "Unnamed"}</Link><small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
-		</li>)}</ul> : <p className="caption">Nobody has reported a station.</p>}
+			<Link to="/station/$id" params={{ id: station.id }}>{stationName(station)}</Link><small>{[portKind(station), placeWords[whereIs(station)!]?.label.toLowerCase()].filter(Boolean).join(", ")} · {age(station.updated_at)}</small>
+		</li>)}</ul> : <p className="caption">Nobody has reported a station, port or settlement.</p>}
 	</details>;
 }
 
@@ -266,7 +269,7 @@ export function SystemInspector({ address, summary, record, close, open }: {
 			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}
 			{validSearchCenter(address) && <p className="controls">
 				<Link to="/system/$address" params={{ address }}>Open system page</Link>
-				<Link to="/search" search={{ mode: "stations", system: address }}>Find stations nearby</Link>
+				<Link to="/search" search={{ mode: "stations", system: address }}>Find ports nearby</Link>
 				<Link to="/search" search={{ system: address }}>Search markets nearby</Link>
 			</p>}
 			<dl className="system-facts">
@@ -275,7 +278,9 @@ export function SystemInspector({ address, summary, record, close, open }: {
 					{!pasted.includes(undefined) && <CopyButton text={pasted.join(" / ")} label="Copy coordinates as X / Y / Z" />}</dd></div>
 				<div><dt>Observed</dt><dd><Observed value={observed} /></dd></div>
 				{data?.population != null && <div><dt>Population</dt><dd>{number(data.population)}</dd></div>}
-				{data?.allegiance && <div><dt>Allegiance</dt><dd>{words(data.allegiance)}</dd></div>}
+				{data?.allegiance && <div><dt>Allegiance</dt><dd><WithStance kind="superpower" name={data.allegiance}>{words(data.allegiance)}</WithStance></dd></div>}
+				{data?.controlling_faction && <div><dt>In charge</dt><dd><WithStance kind="faction" name={data.controlling_faction} /></dd></div>}
+				{data?.power && <div><dt>Power</dt><dd><WithStance kind="power" name={data.power}>{powerName(data.power)}</WithStance></dd></div>}
 			</dl>
 			{record.isPending && <p role="status">Loading system details…</p>}
 			{record.error && <p role="status">{failure(record.error)} <button type="button" onClick={() => void record.refetch()}>Retry</button></p>}

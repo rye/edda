@@ -10,11 +10,13 @@ import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, changedExpedition, changedTrail, finishedExpedition, noExpeditions, pastExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { tourAnswer } from "../test/tour-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
+import { isTileScenario, tilesFeed, tileScenarios, type TileScenario } from "../test/tiles-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import type { Bookmark } from "../src/next/bookmarks/api";
 import { bookmarkServer, bookmarksNear, manyBookmarks, someBookmarks } from "./bookmarks";
 import { colony, colonyAnswer, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
+import { someStances, stanceServer } from "./stances";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
 import { answerDeepSearch, answerPublic, answerSearch, find, searchPages } from "./search";
@@ -142,7 +144,8 @@ const readUnscanned = (address: string, i: number) => {
 };
 
 /** The answer to a request, or undefined if the server has none. */
-export async function answer(request: Request, persona: Persona, commanders: number, state: State, scenario: Scenario = "covered", asked = 0): Promise<Response | undefined> {
+export async function answer(request: Request, persona: Persona, commanders: number, state: State, asScenario: Scenario | TileScenario = "covered", asked = 0): Promise<Response | undefined> {
+	const [scenario, tiles]: [Scenario, TileScenario] = isTileScenario(asScenario) ? ["covered", asScenario] : [asScenario, "tiles-live"];
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
 	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" && persona !== "token" });
@@ -177,6 +180,10 @@ export async function answer(request: Request, persona: Persona, commanders: num
 			: bookmarkServer(state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks, 1000, "p1")(pathname, request.method, body)!;
 		return reply(kept.body, kept.status);
 	}
+	if (pathname === "/v1/dashboard/stances") {
+		const kept = persona === "open" ? { status: 200, body: { kept: "browser", commander: "synthetic", most: 200 } } : stanceServer(state === "empty" || state === "old" ? [] : someStances, 200, "p1")(pathname, request.method, body)!;
+		return reply(kept.body, kept.status);
+	}
 	if (pathname.startsWith("/v1/dashboard/colony-plans")) {
 		const kept = persona === "open" ? { status: 200, body: { kept: "browser", most: 100 } } : colonyAnswer(state, pathname, request.method, body);
 		return reply(kept.body, kept.status);
@@ -197,6 +204,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		const bytes = galaxyTile(tile[1]);
 		return bytes && new Response(bytes.slice(0));
 	}
+	if (pathname === "/v1/dashboard/galaxy/tiles") return reply(tilesFeed(tiles, now));
 	if (pathname === "/v1/dashboard/galaxy/imports") return scenario === "stale" && asked ? reply({ error: "unavailable" }, 503) : reply(importsFeed(scenario, now));
 	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers(scenario));
 	if (pathname === "/v1/dashboard/galaxy/density") return reply(feeds().coverage);
@@ -221,7 +229,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario;
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario | TileScenario;
 	/** A selector of what to press first. */
 	press?: string;
 	/** A script that runs before the page's own. */
@@ -268,6 +276,26 @@ const planTrip = (range = "", then = "") => `(async () => {
 	if (${JSON.stringify(then)} === "stops") await new Promise(done => setTimeout(done, 1500)), document.querySelector("ol[aria-label='Stops in order'] > li:nth-child(3)").scrollIntoView();
 })()`;
 
+/** Opens the nearest targets and looks for this kind, near the middle of the view. */
+const findTargets = (kind: string) => `(async () => {
+	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
+	(await wait(() => document.querySelector(".explorer-map"))).dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));
+	const select = await wait(() => document.querySelector(".explorer-targets select"));
+	Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(kind)});
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await new Promise(done => setTimeout(done, 50));
+	[...document.querySelectorAll(".explorer-targets button")].find(button => button.textContent === "Find targets").click();
+	await wait(() => document.querySelector(".explorer-target-list"));
+})()`;
+
+/** What a search finds is here, a few light-years apart. */
+const foundNear = (at: readonly number[]) => `{ const { fetch } = window; window.fetch = async (input, init) => {
+	const response = await fetch(input, init);
+	if (!String(input?.url ?? input).includes("/search/galaxy/stations")) return response;
+	const answer = await response.json();
+	answer.rows.forEach(({ system }, index) => { system.position_ly = ${JSON.stringify(at)}.map((axis, side) => axis + [7 * index - 14, 0, 4 * (index % 3)][side]); });
+	return Response.json(answer);
+}; }`;
 /** The server keeps this trip, and where it went. The times are moved near today. */
 const following = (feed: ExpeditionsFeed, trail?: TrailFeed) => {
 	const later = Date.now() - 1_800_000 - Date.parse("2026-01-01T01:30:00Z");
@@ -294,6 +322,8 @@ const openUnscanned = `(async () => {
 	fold.click();
 	for (let i = 0; i < 3; i++) document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
 })()`;
+/** Presses a shortcut of the search form. */
+const pressPreset = (label: string) => `[...document.querySelectorAll(".search-form button")].find(button => button.textContent.startsWith(${JSON.stringify(label)})).click()`;
 /** These bookmarks, wherever the page is. */
 const keeping = (bookmarks: readonly Bookmark[]) => `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).startsWith("/v1/dashboard/bookmarks")
 	? Promise.resolve(Response.json(${JSON.stringify({ kept: "account", account: "p1", most: 1000, bookmarks })})) : fetch(input, init); }`;
@@ -417,6 +447,9 @@ export const pages: Page[] = [
 	// All marks at once, where the stars are not so close that their numbers would only cover the map.
 	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-marks-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=${mode === "2d" ? 60 : 80}&yaw=20&pitch=50&layer=potential`,
 		before: following(...movedBy([3450, 80, 8690], [changedExpedition, changedTrail])) + keeping(bookmarksNear([[3464, 80, 8734], [3498, 84, 8702], [3476, 80, 8722], [3508, 77, 8742]])), act: openUnscanned, quiet: 1500 })),
+	// The numbers of targets and of stars without a scan stay apart.
+	...["2d", "3d"].map((mode): Page => ({ name: `targets-unscanned-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=80&yaw=20&pitch=50&layer=potential`,
+		before: foundNear([3480, 80, 8740]), act: `(async () => { await ${findTargets("repair")}; return ${openUnscanned}; })()`, quiet: 1500 })),
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
@@ -470,7 +503,16 @@ export const pages: Page[] = [
 	})()` },
 	{ name: "bookmarks-map", path: "/explorer?m=3d&t=440,-38,1890&d=260&yaw=20&pitch=50" },
 	{ name: "bookmarks-map-many", path: "/explorer?m=2d&t=412,-38,1908&d=1400", state: "long" },
+	...["first_footfall", "genomics", "farm", "trader-raw", "repair", "hotspot"].map((kind): Page => ({ name: `targets-${kind}`, path: "/explorer?m=2d&t=425,-38,1908&d=120", act: findTargets(kind), quiet: 1000 })),
+	{ name: "targets-trip", path: "/explorer?m=2d&t=425,-38,1908&d=120", before: following(activeExpedition), act: findTargets("repair"), quiet: 1000 },
 	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
+	{ name: "stances", path: "/commander?tab=ranks&view=reputation" },
+	{ name: "stances-removed", path: "/commander?tab=ranks&view=reputation", act: `document.querySelector('[aria-label="Remove Alliance from your list"]').click(); document.querySelector('[aria-label="Oppose Aisling Duval"]').focus()` },
+	{ name: "stances-none", path: "/commander?tab=ranks&view=reputation", state: "old" },
+	{ name: "stances-form", path: "/search?mode=politics" },
+	{ name: "stances-presets-systems", path: "/search?mode=systems", act: pressPreset("Systems my power") },
+	{ name: "stances-presets-colonies", path: "/search?mode=colonies", act: pressPreset("Colonies from my faction") },
+	{ name: "stances-presets-ask", path: "/search?mode=colonies", state: "old", act: pressPreset("Colonies in my power") },
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },
 	{ name: "commander-ship", path: "/commander?tab=ships&ship=21" },
@@ -523,7 +565,10 @@ export const pages: Page[] = [
 	{ name: "maintenance-coverage-fresh", path: "/backend/coverage", scenario: "fresh" },
 	{ name: "maintenance-coverage-short", path: "/backend/coverage", scenario: "short" },
 	{ name: "maintenance-coverage-broken", path: "/backend/coverage", scenario: "broken" },
+	...tileScenarios.map((scenario): Page => ({ name: `maintenance-${scenario}`, path: "/backend/map-tiles", scenario })),
+	{ name: "maintenance-tiles-confirm", path: "/backend/map-tiles", scenario: "tiles-problems", act: `(() => { [...document.querySelectorAll("button")].find(button => button.textContent === "Publish").click(); return []; })()` },
 	{ name: "maintenance-status", path: "/backend/status", as: "open" },
+	{ name: "maintenance-status-tiles", path: "/backend/status", scenario: "tiles-review" },
 	{ name: "maintenance-status-broken", path: "/backend/status", scenario: "broken" },
 	{ name: "maintenance-ingest", path: "/backend/ingest" },
 	{ name: "maintenance-ingest-rejected", path: "/backend/ingest", scenario: "broken" },

@@ -16,6 +16,7 @@ pub(crate) mod maintenance;
 pub(crate) mod performance;
 pub(crate) mod schema;
 pub(crate) mod sizes;
+pub(crate) mod tile_job;
 pub(crate) mod tiles;
 mod wal;
 pub(crate) mod worker_status;

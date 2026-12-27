@@ -5,12 +5,12 @@ import { modes, type Mode } from "../search-modes";
 import type { Category, Find } from "./categories";
 import { textFields, type Sources } from "./shortcuts";
 
-const [commodities, stations, , systems, exploration, farming] = modes as readonly [Mode, Mode, Mode, Mode, Mode, Mode];
+const [commodities, stations, , , systems, exploration, farming] = modes as readonly [Mode, Mode, Mode, Mode, Mode, Mode, Mode];
 /** The search behind each category, and the filters that the bar offers for it. The Search page has all the others. */
 const searches: Partial<Record<Category, { mode: Mode; fields: readonly string[] }>> = {
 	systems: { mode: systems, fields: ["radius_ly", "min_population", "max_population", "allegiances"] },
 	stations: { mode: stations, fields: ["services", "radius_ly", "min_pad", "max_arrival_ls"] },
-	bodies: { mode: exploration, fields: ["kind", "body_class", "genus", "landable_only", "radius_ly", "max_arrival_ls"] },
+	bodies: { mode: exploration, fields: ["kind", "body_class", "mineral", "genus", "landable_only", "radius_ly", "max_arrival_ls"] },
 	commodities: { mode: commodities, fields: ["radius_ly", "min_pad", "max_arrival_ls", "max_age_days"] },
 	materials: { mode: farming, fields: ["farming_order", "radius_ly", "max_gravity_g", "max_arrival_ls"] },
 	modules: { mode: stations, fields: ["module_class", "module_rating", "radius_ly", "min_pad", "max_arrival_ls"] },

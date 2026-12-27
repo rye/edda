@@ -18,6 +18,7 @@ pub(crate) mod bookmarks;
 mod collectors;
 pub(crate) mod colony_plans;
 mod schema;
+mod stances;
 pub(crate) type Connection = sqlx::PgConnection;
 pub(crate) use collectors::{Added, CollectorRow, NewCollector, PairedCollector};
 pub use schema::install;

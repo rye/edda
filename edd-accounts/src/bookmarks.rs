@@ -140,7 +140,8 @@ fn is_invisible(ch: char) -> bool {
 			| '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
-fn line(text: &str, most: usize) -> Result<String, Failure> {
+/// A text of one line that shows something, without what surrounds it.
+pub(crate) fn line(text: &str, most: usize) -> Result<String, Failure> {
 	let text = text.trim();
 	if text.chars().all(is_invisible) || text.chars().count() > most || !is_line(text) {
 		return Err(Failure::Invalid);

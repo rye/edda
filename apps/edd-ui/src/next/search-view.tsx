@@ -13,6 +13,9 @@ import { CenterControl, focusProblem, ModeTabs, SearchForm, useCenter, type Prob
 import { modes, type Mode } from "./search-modes";
 import { movedSearch } from "./search-moved";
 import { Limitations, QueryStatus, Recovery, Results, type Answer } from "./search-results";
+import type { Preset } from "./search-presets";
+import { started } from "./stances/fill";
+import { useStances } from "./stances/state";
 import type { DirectorySystem } from "./system-directory";
 import { Button, Empty, Hero, Icon, Loading, Panel } from "./ui";
 
@@ -34,17 +37,19 @@ export function SearchView() {
 	const address = JSON.stringify(url);
 	const { mode, draft: submitted, invalid } = decodeSearch(modes, url);
 
-	const [draft, setDraft] = useState(submitted);
+	/** What the form has once somebody changed it. */
+	const [draft, setDraft] = useState<Draft>();
 	const [problems, setProblems] = useState<Problems>(invalid);
 	const [shown, setShown] = useState(address);
 	const [picked, setPicked] = useState<ReadonlyMap<string, DirectorySystem>>(new Map());
 	const current = shown === address;
 	if (!current) {
 		setShown(address);
-		setDraft(submitted);
+		setDraft(undefined);
 		setProblems(invalid);
 	}
-	const form = current ? draft : submitted;
+	const stances = useStances();
+	const form = (current ? draft : undefined) ?? started(mode.fields, submitted, stances);
 
 	const { values, problems: unread, missing } = readDraft(mode, submitted);
 	const usable = !missing && Object.keys(invalid).length === 0 && Object.keys(unread).length === 0;
@@ -83,11 +88,11 @@ export function SearchView() {
 
 	function edit(key: string, value: string) {
 		setDraft({ ...form, [key]: value });
-		setProblems(without(problems, [key, "mode"]));
+		// A name in one box is enough for the other.
+		setProblems(without(problems, [key, "mode", ...mode.fields.filter(field => field.requiredWithout?.key === key).map(field => field.key)]));
 	}
-	function fill(fields: Draft, alone = false) {
-		if (alone) setProblems({});
-		else setProblems(without(problems, [...Object.keys(fields), "mode"]));
+	function fill({ fields, alone, ask }: Pick<Preset, "fields" | "alone" | "ask">) {
+		setProblems({ ...alone ? {} : without(problems, [...Object.keys(fields), "mode"]), ...ask && { [ask.key]: ask.problem } });
 		setDraft({ ...alone ? { ...emptyDraft(mode), system: form.system, radius_ly: form.radius_ly || "200" } : form, ...fields });
 	}
 	function pick(row?: DirectorySystem) {
@@ -150,11 +155,11 @@ export function SearchView() {
 			</div>
 			{answered && !searching && <ContinuationControls answer={query.data as Answer} continuation={continuation} restart={retry} />}
 			{answered && !searching && <DeepOffer answer={query.data as Answer} deep={deep} start={() => deep?.submit(request, encodeSearch(mode, submitted))} />}
-			{answered && <Recovery mode={mode} values={values} answer={query.data as Answer} form={form} submitted={submitted} fill={fill} retry={query.error ? undefined : retry} />}
+			{answered && <Recovery mode={mode} values={values} answer={query.data as Answer} form={form} submitted={submitted} fill={fields => fill({ fields })} retry={query.error ? undefined : retry} />}
 			{request && searching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}
 			{answered && mode.extra?.(query.data)}
-			{!request && missing && <Empty icon={mode.icon} title={`Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}
+			{!request && missing && <Empty icon={mode.icon} title={mode.question ?? `Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}
 		</section>
 		<DeepSearchList deep={deep} credentials={session} />
 		<div className="search-coverage">

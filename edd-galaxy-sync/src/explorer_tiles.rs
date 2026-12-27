@@ -5,6 +5,7 @@
 //! Scan into address buckets, deduplicate into spatial partitions, summarize,
 //! encode partition subtrees and upper levels, validate and publish, then prune.
 mod builder;
+mod density;
 mod estimate;
 mod format;
 mod nodes;
@@ -15,7 +16,9 @@ mod publication;
 mod removal;
 mod scan;
 mod scratch;
+pub(crate) mod service;
 mod state;
+mod stop;
 mod writing;
 
 use crate::{
@@ -29,12 +32,14 @@ use edd_galaxy::explorer::{FORMAT, v3};
 pub(crate) use options::Args;
 use options::{Action, BuildOptions, check_name};
 use serde_json::{Value, json};
+pub(crate) use state::Phase;
 use state::{STATE, STATE_VERSION, current_state, stored_state};
 use std::{
 	path::Path,
 	sync::atomic::{AtomicBool, Ordering},
 	time::Duration,
 };
+pub(crate) use stop::Stop;
 
 async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
 	let stored = stored_state(&scratch.join(STATE))?;
@@ -189,4 +194,4 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 #[path = "explorer_tiles_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -66,7 +66,10 @@ pub fn contended(error: &anyhow::Error) -> bool {
 	})
 }
 /// [`lock`], retried for up to `patience` while another holder has it.
-pub(crate) fn lock_waiting(root: &Path, name: &str, patience: Duration) -> Result<File> {
+///
+/// # Errors
+/// Returns an error if the lock file cannot be opened or stays locked.
+pub fn lock_waiting(root: &Path, name: &str, patience: Duration) -> Result<File> {
 	let deadline = Instant::now() + patience;
 	loop {
 		match lock(root, name) {

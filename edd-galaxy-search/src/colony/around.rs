@@ -15,9 +15,9 @@ use std::{
 };
 
 /// How far a Stronghold reaches, and how far to look for a supply hub.
-const FAR: f64 = 30.0;
+pub(crate) const FAR: f64 = 30.0;
 /// How far a Fortified system reaches.
-const FORTIFIED: f64 = 20.0;
+pub(crate) const FORTIFIED: f64 = 20.0;
 /// Refinery, extraction and industrial.
 const SUPPLIERS: [i16; 3] = [7, 3, 5];
 /// Fewer people than this produce too little to build a colony from.
@@ -65,11 +65,11 @@ pub(super) struct Inhabited {
 	clippy::cast_possible_truncation,
 	reason = "places in the galaxy are far below 2^63"
 )]
-fn cube(at: [f64; 3]) -> [i64; 3] {
+pub(crate) fn cube(at: [f64; 3]) -> [i64; 3] {
 	at.map(|at| (at / FAR).floor() as i64)
 }
 
-fn corners(offsets: [f64; 3]) -> impl Iterator<Item = [f64; 3]> {
+pub(crate) fn corners(offsets: [f64; 3]) -> impl Iterator<Item = [f64; 3]> {
 	(0..27).map(move |n| [offsets[n / 9], offsets[n / 3 % 3], offsets[n % 3]])
 }
 

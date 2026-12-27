@@ -1,14 +1,12 @@
 // The bookmarks for all parts of the page, and what it says after a change.
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sessionContext } from "../access";
 import { FeedHttpError, ReaderRefused } from "../feeds";
 import { isBusy, whenBusy } from "../private-reads";
-import { Button, Icon, type IconName } from "../ui";
 import { answered, browserKey, edited, limits, readLibrary, save, type Bookmark, type Change, type Edit, type Library, type Place } from "./api";
-import styles from "./bookmarks.module.css";
+import { Said, type Saying } from "./said";
 
 export interface Bookmarks extends Library {
 	/** By their place. */
@@ -39,10 +37,6 @@ export function useBookmarkReading() {
 export const useBookmarks = () => useBookmarkReading().bookmarks;
 
 const key = "bookmarks";
-/** How long a message stays that nobody points at. */
-const sayingMs = 10_000;
-
-interface Saying { text: ReactNode; action?: { icon: IconName; label: string; run: () => Promise<void> }; edit?: string; failed?: boolean }
 
 interface Unsaved { bookmarks: readonly Bookmark[]; why: string }
 /** Removed bookmarks that could not be put back yet, by account. They outlast the sign-in page, and only their owner sees them. */
@@ -177,23 +171,4 @@ export function BookmarksProvider({ children }: { children: ReactNode }) {
 		{children}
 		{createPortal(<Said said={said ?? reminder} isBrief={said !== undefined} close={() => said ? say(undefined) : keep()} />, document.fullscreenElement ?? document.body)}
 	</context.Provider>;
-}
-
-/** What just happened, in a corner. The live region is always there, so that a screen reader follows it. */
-function Said({ said, isBrief, close }: { said?: Saying; isBrief: boolean; close: () => void }) {
-	const box = useRef<HTMLDivElement>(null);
-	const latest = useRef(close);
-	latest.current = close;
-	useEffect(() => {
-		if (!isBrief) return;
-		// Not under the pointer or the focus of somebody who is about to press something in it.
-		const timer = setInterval(() => { if (!box.current?.matches(":hover, :focus-within")) latest.current(); }, sayingMs);
-		return () => clearInterval(timer);
-	}, [said, isBrief]);
-	return <div ref={box} className={styles.said} role="status" data-failed={said?.failed || undefined}>{said && <>
-		<span>{said.text}</span>
-		{said.action && <Button icon={said.action.icon} onClick={() => void said.action!.run()}>{said.action.label}</Button>}
-		{said.edit && <Link to="/bookmarks" search={{ edit: said.edit } as never} onClick={close}>Add a note or tags</Link>}
-		<button type="button" className={styles.close} aria-label="Close" onClick={close}><Icon name="x" /></button>
-	</>}</div>;
 }

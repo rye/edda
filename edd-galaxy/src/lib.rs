@@ -51,7 +51,8 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	Ok(())
 }
 
-/// Lets the login that serves the dashboard read the reports, and ask for a Spansh dump.
+/// Lets the login that serves the dashboard read the reports, and ask for Spansh dumps and
+/// map tiles.
 /// It must not be the login of the galaxy search, which refuses to run with one that can
 /// write.
 ///
@@ -67,9 +68,11 @@ pub async fn grant_dashboard(db: &mut PgConnection, role: &str) -> Result<()> {
 			edda_galaxy.maintenance_status, edda_galaxy.query_collector_status,
 			edda_galaxy.query_component, edda_galaxy.query_finding, edda_galaxy.query_statement,
 			edda_galaxy.query_window, edda_galaxy.query_window_summary,
-			edda_galaxy.spansh_request, edda_galaxy.write_timing TO {role};
+			edda_galaxy.spansh_request, edda_galaxy.tile_job, edda_galaxy.write_timing TO {role};
 		GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO {role};
-		GRANT INSERT (tier), UPDATE (requested_at) ON edda_galaxy.spansh_request TO {role};"
+		GRANT INSERT (tier), UPDATE (requested_at) ON edda_galaxy.spansh_request TO {role};
+		GRANT UPDATE (command, generation, unscanned_check, commanded_at, every_days)
+			ON edda_galaxy.tile_job TO {role};"
 	)))
 	.execute(db)
 	.await?;

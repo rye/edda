@@ -16,9 +16,11 @@ import { BodiesPanel } from "./bodies";
 import { isBody } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
 import { classWords, count, people, powerName } from "./names";
-import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
+import { mainStations, portsKnown, StationCard, StationCards, StationsPanel, usePorts } from "./stations";
+import { WithStance } from "../stances/button";
 import styles from "./system-view.module.css";
 import { SystemMap } from "./system-map-slot";
+import { portCount } from "./whereabouts";
 import { FeedHttpError } from "../feeds";
 import { pictureOf } from "../orrery/looks";
 import type { SystemBody } from "../orrery/system";
@@ -51,9 +53,9 @@ const governed: Record<string, string> = {
 	feudal: "a feudal state", patronage: "a patronage", prison_colony: "a prison colony", theocracy: "a theocracy",
 };
 /** What someone would say about the system in one or two sentences. */
-function introduction(record: SystemRecord) {
-	const stations = record.known_stations || record.stations?.length || 0;
-	if (record.population == null) return stations ? `${count(stations, "station")}, and nobody has reported how many people live here.` : "Nobody has reported whether people live here.";
+function introduction(record: SystemRecord, known: number) {
+	const listed = record.stations ?? [];
+	if (record.population == null) return known ? `${known > listed.length ? count(known, "port") : portCount(listed)}, and nobody has reported how many people live here.` : "Nobody has reported whether people live here.";
 	if (record.population === 0) return "Nobody lives here.";
 	const held = record.controlling_faction && `${record.controlling_faction} ${governed[record.government ?? ""] ? `runs it as ${governed[record.government!]}` : "is in charge"}`;
 	return `Home to ${people(record.population)} people.${held ? ` ${held}.` : ""}`;
@@ -85,16 +87,17 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const art = useMemo(() => artwork(record), [record]);
 	const here = useCommanderPlace();
 	const now = useNow();
-	const stations = record.stations ?? [];
+	const stations = usePorts(record);
+	// The number on the tab has the sites that only the commander has seen, too.
+	const sites = useSites(true), known = portsKnown(record, sites.data);
 	const tabs: Tab<Part>[] = [
 		{ id: "overview", label: "Overview", icon: "layout-grid" },
 		{ id: "map", label: "System view", icon: "orbit" },
 		{ id: "bodies", label: "Bodies", icon: "globe", count: bodies.length || undefined },
-		{ id: "stations", label: "Stations", icon: "warehouse", count: record.known_stations || stations.length || undefined },
+		{ id: "stations", label: "Ports", icon: "warehouse", count: known || undefined },
 	];
 	const tab = useTab(tabs);
 	const room = useRoom(tab);
-	const sites = useSites(tab === "stations");
 	const reported = milliseconds(record.updated_at);
 	const main = mainStations(stations);
 	const security = record.security && words(record.security);
@@ -102,7 +105,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const actions = <>
 		<ButtonLink look="primary" icon="orbit" to="/explorer" search={{ system: record.address } as never}>Show on the galaxy map</ButtonLink>
 		<ButtonLink icon="store" to="/search" search={{ system: record.address } as never}>Search markets nearby</ButtonLink>
-		<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find stations nearby</ButtonLink>
+		<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find ports nearby</ButtonLink>
 	</>;
 	const title = <span className={styles.title}>{record.name}<CopyButton text={record.name} />
 		<BookmarkButton place={systemPlace({ address: record.address, name: record.name, position: record.position_ly })} /></span>;
@@ -111,7 +114,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	return <>
 		<Hero seed={record.name} title={title} art={<SystemArt name={record.name} star={art.star ?? "D"} planets={art.planets} />}
 			eyebrow={eyebrow}
-			lede={introduction(record)}
+			lede={introduction(record, known)}
 			actions={actions}
 			instead={drawn && <SystemMap record={record} controls={controls} title={<>
 				<h1>{title}</h1>
@@ -141,15 +144,15 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 			<Grid min="24rem">
 				{record.conflicts?.length ? <Conflicts conflicts={record.conflicts} controlling={record.controlling_faction} /> : null}
 				<Panel title="About the system"><Facts facts={[
-					["Allegiance", record.allegiance && words(record.allegiance)], ["Government", record.government && words(record.government)], ["In charge", record.controlling_faction],
+					["Allegiance", record.allegiance && <WithStance kind="superpower" name={record.allegiance}>{words(record.allegiance)}</WithStance>], ["Government", record.government && words(record.government)], ["In charge", record.controlling_faction && <WithStance kind="faction" name={record.controlling_faction} />],
 					["Main star", classWords({ kind: "star", class: record.star_class ?? bodies.find(({ kind }) => kind === "star")?.class })],
-					["Power", record.power ? `${powerName(record.power)}${record.power_state ? `, ${words(record.power_state).toLowerCase()}` : ""}` : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
+					["Power", record.power ? <WithStance kind="power" name={record.power}>{powerName(record.power)}{record.power_state && `, ${words(record.power_state).toLowerCase()}`}</WithStance> : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
 					["Position", <span className={styles.position} title="Light-years from Sol">{record.position_ly.map((value, axis) => <span key={axis}><small>{"xyz"[axis]}</small> {value.toLocaleString("en", { maximumFractionDigits: 2 })}</span>)}</span>],
 				]} /></Panel>
 			</Grid>
 			{main.length > 0 && <section className={styles.section}>
-				<header><h2>Main stations</h2>{stations.length > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {(record.known_stations ?? stations.length).toLocaleString("en")} stations</ButtonLink>}</header>
-				<StationCards>{main.map(station => <StationCard key={station.id} station={station} />)}</StationCards>
+				<header><h2>Main ports</h2>{known > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {known.toLocaleString("en")} ports</ButtonLink>}</header>
+				<StationCards>{main.map(station => <StationCard key={station.id} station={station} record={record} />)}</StationCards>
 			</section>}
 		</>}
 	</>;

@@ -69,6 +69,7 @@ const SHARED: &[&str] = &[
 	"/v1/dashboard/galaxy/public-search",
 	"/v1/dashboard/galaxy/query-performance",
 	"/v1/dashboard/galaxy/search-requests",
+	"/v1/dashboard/galaxy/tiles",
 	"/v1/dashboard/galaxy/write-timing",
 	"/v1/dashboard/maintenance",
 	// It reads the journal of the commander that a request names, and refuses one that has
@@ -76,6 +77,8 @@ const SHARED: &[&str] = &[
 	"/v1/dashboard/search/galaxy/grand-tour",
 	"/v1/dashboard/search/galaxy/names",
 	"/v1/dashboard/search/galaxy/{kind}",
+	// Its answers and changes name the commander, which the route looks up itself.
+	"/v1/dashboard/stances",
 	"/v1/galaxy/search/grand-tour",
 	"/v1/galaxy/search/{kind}",
 	"/v1/galaxy/system/{address}",

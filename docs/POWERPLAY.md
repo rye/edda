@@ -9,6 +9,9 @@ commander reads.
 The answer is an in-memory index. It is rebuilt at startup from the verified
 processed records and needs no table, migration or particular parser version.
 
+The dashboard asks whether to add the power to [the ones that the commander supports](STANCES.md#the-pledge-in-the-journal).
+It never does so by itself.
+
 ## Where the facts come from
 
 See the journal reference for [startup statements](https://elite-journal.readthedocs.io/en/latest/Startup.html#powerplay)

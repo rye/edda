@@ -19,7 +19,7 @@ import { feedFixtures } from "./next-fixtures";
 const shared = ["/dashboard/session", "/v1/dashboard/commanders", "/v1/dashboard/events", "/v1/galaxy/systems"];
 const feeds: Record<string, string[]> = {
 	coverage: ["/v1/dashboard/galaxy/coverage", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports"],
-	status: ["/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports"],
+	status: ["/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports", "/v1/dashboard/galaxy/tiles"],
 	ingest: ["/v1/dashboard/eddn", "/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status"],
 	events: [],
 	backfill: ["/v1/dashboard/galaxy/imports"],
@@ -28,6 +28,7 @@ const feeds: Record<string, string[]> = {
 	"search-requests": ["/v1/dashboard/galaxy/search-requests"],
 	snapshots: ["/v1/dashboard/galaxy/coverage"],
 	"map-sound": [],
+	"map-tiles": ["/v1/dashboard/galaxy/tiles"],
 	storage: ["/v1/dashboard/database"],
 };
 
@@ -123,7 +124,7 @@ async function open(path: string) {
 test("section ids are unique slugs in the documented order", async () => {
 	const ids = sections.map(section => section.id);
 	expect(ids[0]).toBe(firstSection);
-	expect(ids).toEqual(["coverage", "status", "ingest", "events", "backfill", "timing", "query-performance", "search-requests", "snapshots", "storage", "map-sound"]);
+	expect(ids).toEqual(["coverage", "map-tiles", "status", "ingest", "events", "backfill", "timing", "query-performance", "search-requests", "snapshots", "storage", "map-sound"]);
 	expect(new Set(ids).size).toBe(ids.length);
 	for (const { id, label, description } of sections) {
 		expect(id).toMatch(sectionSlug);

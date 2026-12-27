@@ -185,6 +185,13 @@ pub(crate) fn plan(samples: usize) -> Result<Plan> {
 			case("carrier-materials", DENSE, 100, 10, json!({"material": "aerogel"})),
 			case("changes", DENSE, 100, 10, json!({})),
 			case("colonies", DENSE, 100, 10, json!({})),
+			case(
+				"opportunities",
+				DENSE,
+				100,
+				10,
+				json!({"support": {"powers": ["aisling_duval"], "superpowers": ["empire"]}}),
+			),
 		],
 	}))?)
 }

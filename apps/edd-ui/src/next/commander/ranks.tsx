@@ -4,6 +4,8 @@ import type { Numeric } from "../feeds";
 import {
 	Ago, Badge, careers, Empty, Facts, Field, Grid, Hero, Medal, Meter, Panel, Rank, Scale, Table, Tabs, useTab, type Career, type Column, type IconName, type MedalTier, type Tone,
 } from "../ui";
+import { StanceButtons, WithStance } from "../stances/button";
+import { StancePanel } from "../stances/panel";
 import styles from "./commander.module.css";
 import { Dated, Loaded, Rest, SystemLink, Trust } from "./parts";
 import { useList, useRead } from "./reads";
@@ -64,7 +66,7 @@ function Power({ data: { status, pledge, gains } }: { data: CommanderReads["powe
 	if (!pledge) return status === "not_pledged" ? <Empty title="You follow no power" icon="flag">Pledge to one, and your rank and merits show up here.</Empty>
 		: <Empty title="Nobody knows your power yet" icon="flag">The game says it when it starts.</Empty>;
 	return <div className={styles.power}>
-		<div className={styles.named}><strong>{pledge.power}</strong>{pledge.rank && <span>Rank {count(pledge.rank.value)}</span>}</div>
+		<div className={styles.named}><strong><WithStance kind="power" name={pledge.power} /></strong>{pledge.rank && <span>Rank {count(pledge.rank.value)}</span>}</div>
 		<Facts min="7rem" facts={[["Merits", count(pledge.merits?.value)], ["Pledged for", pledge.time_pledged_seconds && span(pledge.time_pledged_seconds.value)]]} />
 		{gains.length > 0 && <ul className={styles.log}>{gains.slice(0, 5).map(gain => <li key={gain.source.sequence}>
 			<strong>{gain.merits_gained === null ? "Some merits" : `+${count(gain.merits_gained)} merits`}</strong><span>{gain.system?.name && <>in <SystemLink name={gain.system.name} address={gain.system.system_address} /></>}</span><Ago time={gain.source.observed_at} /></li>)}</ul>}
@@ -74,7 +76,7 @@ function Power({ data: { status, pledge, gains } }: { data: CommanderReads["powe
 const tones: Readonly<Record<Standing, Tone>> = { hostile: "danger", unfriendly: "warn", neutral: "quiet", cordial: "accent", friendly: "ok", allied: "ok" };
 const signed = (value: Numeric) => `${Number(value) > 0 ? "+" : ""}${Math.round(Number(value))}`;
 const factionColumns: readonly Column<FactionReputation>[] = [
-	{ id: "faction", label: "Faction", value: row => row.faction },
+	{ id: "faction", label: "Faction", value: row => row.faction, cell: row => <WithStance kind="faction" name={row.faction} /> },
 	{ id: "standing", label: "Standing", cell: row => <Badge tone={tones[row.standing]}>{sentence(row.standing)}</Badge>, value: row => Number(row.reputation), descending: true },
 	{ id: "reputation", label: "Reputation", value: row => Number(row.reputation), cell: row => signed(row.reputation), end: true, descending: true },
 	{ id: "system", label: "Seen in", value: row => row.star_system },
@@ -88,8 +90,9 @@ function Reputation({ ranks }: { ranks: ReturnType<typeof useRead<"ranks">> }) {
 	const found = rows.filter(row => `${row.faction} ${row.star_system}`.toLowerCase().includes(query));
 	return <>
 		<Trust of={{ "your reputation": ranks, "the minor factions": factions }} />
+		<StancePanel factions={factions.data?.page.rows} />
 		<Panel title="Superpowers" note={<Dated of={ranks.data?.statements.reputation} />}><Loaded read={ranks}>{({ reputation }) => reputation.length ? <Grid min="16rem">{reputation.map(({ superpower, reputation, standing }) =>
-			<Scale key={superpower} label={superpower} value={Number(reputation)} tone={tones[standing] === "quiet" ? "accent" : tones[standing]} text={`${sentence(standing)} · ${signed(reputation)}`} />)}</Grid>
+			<div key={superpower}><Scale label={superpower} value={Number(reputation)} tone={tones[standing] === "quiet" ? "accent" : tones[standing]} text={`${sentence(standing)} · ${signed(reputation)}`} /><StanceButtons kind="superpower" name={superpower} /></div>)}</Grid>
 			: <Empty title="No reputation yet" icon="users">The game says it when it starts.</Empty>}</Loaded></Panel>
 		<Panel title="Minor factions" note={<>Those in systems you have been to. The others are not known. <Dated of={rows} /></>}>
 			<Loaded read={factions} lines={6}>{() => <>

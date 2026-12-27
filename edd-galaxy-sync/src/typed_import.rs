@@ -13,7 +13,7 @@ use crate::{
 	observations::Observations,
 	parser,
 	projection::classify,
-	reporting, spansh_chain,
+	refusal, reporting, spansh_chain,
 };
 use anyhow::{Result, ensure};
 use edd_eddn::{outcomes::Classification, storage::atomic};
@@ -69,8 +69,12 @@ struct Part {
 	bytes: usize,
 }
 
-/// How an attempt measures what a rolling dump adds.
+/// What an attempt knows besides its progress.
 struct Work {
+	/// Archive records the database refused since it last accepted one.
+	refusals: u32,
+	/// How many of those violated an integrity constraint.
+	constraint_refusals: u32,
 	/// The time until here is counted.
 	since: Instant,
 	/// Only for rolling dumps.
@@ -80,6 +84,8 @@ struct Work {
 impl Default for Work {
 	fn default() -> Self {
 		Self {
+			refusals: 0,
+			constraint_refusals: 0,
 			since: Instant::now(),
 			mark: None,
 		}
@@ -87,6 +93,28 @@ impl Default for Work {
 }
 
 impl Work {
+	fn check_archive_record(&mut self, n: u64, outcome: &Outcome) -> Result<()> {
+		match outcome {
+			Outcome::Merged | Outcome::Held => {
+				self.refusals = 0;
+				self.constraint_refusals = 0;
+			}
+			Outcome::Refused { sqlstate, error } => {
+				self.refusals += 1;
+				if sqlstate.starts_with("23") {
+					self.constraint_refusals += 1;
+				}
+				ensure!(
+					self.refusals < refusal::MAX_RUN,
+					"the database refused {} records without accepting one. Last refusal, of record {n}: {error}",
+					self.refusals
+				);
+			}
+			_ => {}
+		}
+		Ok(())
+	}
+
 	fn spend(&mut self, progress: &mut Progress) {
 		let now = Instant::now();
 		if let Some(measurement) = &mut progress.contribution {
@@ -142,7 +170,11 @@ impl Import<'_> {
 				return Ok(());
 			}
 			self.merge(&std::mem::take(&mut part), &mut progress, &mut work)?;
-			merged.clone_from(&progress);
+			// The next attempt has to meet an undecided run of refusals again.
+			// Only the checkpoint waits. No records are buffered for the retry.
+			if work.refusals == 0 {
+				merged.clone_from(&progress);
+			}
 			cadence.completed();
 			if cadence.due() {
 				self.publish(&merged, input_bytes.get(), false)?;
@@ -160,6 +192,14 @@ impl Import<'_> {
 		let finished = read.and_then(|_| {
 			self.merge(&part, &mut progress, &mut work)?;
 			reader.finish(stop)?;
+			// Even a short archive must remain retryable if every record hit a
+			// constraint. A file of malformed inputs alone can still finish.
+			ensure!(
+				work.constraint_refusals == 0
+					|| u64::from(work.constraint_refusals) != progress.ordinal,
+				"the database refused {} records on integrity constraints, the entire archive",
+				progress.ordinal
+			);
 			work.spend(&mut progress);
 			Ok(())
 		});
@@ -168,6 +208,12 @@ impl Import<'_> {
 				self.publish(&merged, input_bytes.get(), true)?;
 			}
 			return Err(error);
+		}
+		if archive && progress.implausible > 0 {
+			eprintln!(
+				"{} has {} records that cannot be stored, which were skipped",
+				self.artifact.url, progress.implausible
+			);
 		}
 		progress.complete = true;
 		self.publish(&progress, input_bytes.get(), true)?;
@@ -227,14 +273,20 @@ impl Import<'_> {
 			written.reports
 		});
 		let (_, outcomes, added) = merged?;
-		let refused = |outcome: &Outcome| matches!(outcome, Outcome::Refused { .. });
-		ensure!(
-			outcomes.len() < RECORDS || !outcomes.iter().all(refused),
-			"the database refused {} records in a row, so the fault is probably not in the records",
-			outcomes.len()
-		);
-		for (value, outcome) in part.values.iter().zip(&outcomes) {
-			match classify(outcome).0 {
+		if !archive {
+			let refused = |outcome: &Outcome| matches!(outcome, Outcome::Refused { .. });
+			ensure!(
+				outcomes.len() < RECORDS || !outcomes.iter().all(refused),
+				"the database refused {} records in a row, so the fault is probably not in the records",
+				outcomes.len()
+			);
+		}
+		for ((n, value), outcome) in (part.first..).zip(&part.values).zip(&outcomes) {
+			if archive {
+				work.check_archive_record(n, outcome)?;
+			}
+			let (classification, reason) = classify(outcome);
+			match classification {
 				Classification::UnsupportedSchema | Classification::UnsupportedEvent => {
 					if family
 						.as_deref()
@@ -250,7 +302,12 @@ impl Import<'_> {
 					);
 				}
 				Classification::Deferred => progress.deferred += 1,
-				Classification::Rejected => progress.implausible += 1,
+				Classification::Rejected => {
+					if archive {
+						eprintln!("skipped record {n}: {}", reason.unwrap_or_default());
+					}
+					progress.implausible += 1;
+				}
 				Classification::Applied => {
 					progress.selected += 1;
 					if archive {

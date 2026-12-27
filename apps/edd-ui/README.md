@@ -124,7 +124,7 @@ hashes open their React routes.
 | `Choices`, `useChoice` | What a part of the page shows, such as a time span. Also in the address |
 | `Segments` | One of a few values in a form, all in view |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
-| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does, or of a few settings |
+| `Menu`, `MenuItem`, `MenuLink`, `MenuFold` | A button that opens a panel of choices, each with a note about what it does, or of a few settings. A long one can have links, and folds for choices that few need |
 | `Table` | Rows that sort. On a phone each row becomes a card. `card` draws every row as a card at any width, and `remember` keeps the sort while people are on another page |
 | `Choice` | One of several large choices, each with a few words about it |
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
@@ -154,7 +154,7 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map or lie on the panel about a body in the orrery. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,
@@ -201,7 +201,20 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   in that system. `profiles.ts` turns both into strips of colors once per body, which the shaders and the pictures share. A
   ring that weighs little for its size is a faint veil. `ringSolidity` is how much an ordinary one hides of what is behind it.
   `pictureOf` is worked out once per record of a body and address, and every page asks it, so a planet looks the same
-  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
+  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly. It does know what
+  the air of the other worlds depends on. A scan that only the commander has comes without a pressure, so its air is a typical one.
+- `airs.ts` has the air of worlds of rock and ice, from its gas, its pressure and the temperature: a colored edge for a thin
+  one, a haze for a thicker one and clouds without a gap for the thickest. The ground stays in sight wherever ships can land.
+- `fires.ts` has the volcanoes: lava, geysers and fresh ice. How much lava there is (`lavaOf`) follows from the reported level
+  and the temperature, so cold worlds have a few cracks and hot ones whole fields. Ground that is hot enough glows.
+- `worlds.ts` has worlds with seas: their ice, deserts and clouds follow from the temperature and the pressure, and their
+  coasts are made up. `earth.ts` has those of Earth, simplified from [Natural Earth](https://www.naturalearthdata.com/), which
+  is in the public domain.
+- `lights.ts` has the lights on night sides: a dot for each recorded port on the ground of a world where ships can land, and
+  the lights of cities on worlds like Earth, by the population of their system. At most eight ports show, the largest ones
+  first. Orbital stations, carriers and building sites have no light. A million people show as a few towns, and below some
+  hundred thousand there is hardly anything to see. Neither place nor population is recorded for a
+  world, so nothing on the page may say how many people live on one.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
   Three programs draw bodies (`drawnBy` in `shaders.ts`): one for stars and giants, one for rock and ice, and one for worlds
@@ -1140,7 +1153,7 @@ The browser remembers the choice. On small screens, close the facts panel to mak
 In 3D, drag the height grip to move vertically or use Page Up and Page Down. Double-tap the grip to return to the galactic plane.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
-screen, `H` hides or shows the legend and scale, `T` opens the nearest targets, `[` and `]` step the age threshold,
+screen, `H` hides or shows the legend and scale, `Shift+H` the toolbar and the header, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
 the selection. Use `/` to search for a system and fly to it.
 
@@ -1157,6 +1170,14 @@ Notices and the loading message, both at the top left, stay. In windows narrower
 place, and the button then says **Hide scale**. In windows narrower than 40rem the legend is only in the help, and the
 switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
 generation, tiles and points of the map.
+
+**Options**, **Hide toolbar** or `Shift+H` gives the map the whole window, without the toolbar, the page's header and,
+on a phone, the links at the bottom. The key works wherever the focus is, except in text fields, lists of choices and
+dialogs, such as the search over the map. A round button stays at the top right, and its menu has the options and what
+was in the toolbar, with **Show toolbar** first. The first time, a notice says so. It has a button to close it, and
+goes by itself after 15 seconds. `/` or **Quick search** then opens the search bar over the map. A choice, Escape or a
+press outside closes it. The browser remembers the choice for the map, and other pages always have their header. A
+system keeps its own header. The legend and full screen have their own switches.
 
 A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
 the names of systems and bodies and the coordinates of a system have a copy button. If the browser refuses, the button says so.
@@ -1198,6 +1219,9 @@ few, gray without enough evidence. Its panel covers the view or a drawn box, and
 in it can suggest names to search for in the game.
 [How to read it and check a name](../../docs/EXPLORATION-POTENTIAL.md). It needs
 `boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is chosen.
+**Plan expedition** in that panel orders the known survey targets of the area into a trip, for a start,
+a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
+a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

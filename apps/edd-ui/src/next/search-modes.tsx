@@ -492,7 +492,7 @@ const farming: Mode = {
 	limit: values => Number(values.limit),
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :
-		{ text: "Best ranked first, and each says why. The share of drops is an estimate." },
+		{ text: "Best ranked first, and each says why. Pool share estimates how often this material drops from the same kind of deposit." },
 	nearest: () => ({ farming_order: "distance" }),
 	widen: "Try a larger radius or looser cutoffs.",
 	unknown: "Only bodies from public scans are known, and unknown values never match.",

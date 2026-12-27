@@ -146,6 +146,11 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 	const result = useMemo(() => current && { ...current, ...planExpedition(current.asked.start, current.leads, current.region.stations, current.asked.rules) }, [current]);
 	const planning = query.isFetching || input !== current;
 	const shown = planning ? undefined : result;
+	// Collapsing the form moves the results up. Keep the plan above the fold
+	// even when the selected system has a long inspector before it.
+	useEffect(() => {
+		if (shown && open) heading.current?.closest("section")?.scrollIntoView?.({ block: "start" });
+	}, [shown, open]);
 
 	const itinerary = shown?.itinerary;
 	useEffect(() => {
@@ -193,9 +198,9 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 		: query.isFetching ? "Reading the known targets of the area…"
 		: planning ? "Planning…"
 		: query.error ? failureText(query.error)
-		: !shown ? "" : !shown.leads.length ? short.length ? "No target was found, but not all of the area was read." : "The public records lack nothing in this area. Systems that nobody reported are not in them."
-		: !itinerary ? shown.stopped ? "The calculation stopped before it found a trip." : `None of ${plural(shown.leads.length, "known target")} can be reached within these limits.`
-		: `${plural(itinerary.leads.length, "stop")} of ${plural(shown.leads.length, "known target")}, at least ${plural(itinerary.jumps, "jump")}${shown.missingReturn ? ", without a way back" : ""}`;
+		: !shown ? "" : !shown.leads.length ? short.length ? "No target was found, but not all of the area was read." : "No matching survey targets were found. Unreported systems may still be here."
+		: !itinerary ? shown.stopped ? "The calculation stopped before it found a trip." : `No trip found within these limits for ${plural(shown.leads.length, "known target")}.`
+		: `${plural(itinerary.leads.length, "stop")} of ${plural(shown.leads.length, "known target")}, at least ${plural(itinerary.jumps, "jump")}${shown.missingReturn ? ", no return leg found" : ""}`;
 	return <section className={`panel ${styles.expedition}`} data-alone={alone || undefined} aria-labelledby={headingId}>
 		<div className="system-panel-header"><h2 id={headingId} ref={heading} tabIndex={-1}>Plan expedition</h2>
 			<button type="button" aria-expanded={open} aria-controls={contentId} aria-label={open ? "Fold the plan" : "Unfold the plan"} onClick={() => { setOpen(!open); setAlone(false); }}><Icon name={open ? "chevron-down" : "chevron-up"} /></button>
@@ -233,10 +238,10 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 		</details>
 		{shown && <>
 			{asked!.seen && <p className="readout">Planned from your last confirmed position, {asked!.seen}</p>}
-			{shown.missingReturn && <p className={styles.warning}><strong>There is no known way back.</strong> No target can be visited with a return to the start within these limits. This is the best trip that ends elsewhere.</p>}
+			{shown.missingReturn && <p className={styles.warning}><strong>No return leg found.</strong> This itinerary ends away from the start. Check your fuel and plot the return separately.</p>}
 			{shown.stopped && <p className={styles.warning}><strong>The calculation stopped early.</strong> {itinerary ? "This is the best trip so far, and there may be a better one." : "This does not mean that there is none."} A smaller area or fewer stops need less.</p>}
 			{short.map(coverage => <p key={coverage.kind} className={styles.warning}>{coverageText(coverage)}</p>)}
-			{itinerary && <p className={styles.warning}>This is a list of places and not a safe route. Distances alone do not show that a leg can be flown.</p>}
+			{itinerary && <p className={styles.warning}>Plot each leg in game. Straight-line distances alone cannot confirm a safe route.</p>}
 			{itinerary && <Trip itinerary={itinerary} rules={asked!.rules} start={asked!.start} fly={fly} showTrip={showTrip} />}
 			{(!itinerary || shown.missingReturn) && fuelSkips && asked!.rules.refuel === "known" && <div className="controls">
 				<Button onClick={() => { const next = { ...form, refuel: "assumed" as const }; setForm(next); submit(next); }}>Assume fuel on the way</Button></div>}

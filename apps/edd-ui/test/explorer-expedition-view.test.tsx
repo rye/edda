@@ -90,7 +90,7 @@ for (const mode of ["2d", "3d"]) test(`a region on the map gives an ordered trip
 			"9 bodies missing from the records, 2 planets reported as unmapped", "4 landable bodies without a reported footfall",
 			"What it could add: 35 missing bodies, 2 planets to map, 4 possible first footfalls.", "All of it is 90 ly in straight lines", "with a full tank", "3 skipped targets: 3 not worth the detour",
 			"The trip ends there. The start is 90 ly away, at least 5 jumps, and that is not in the plan.",
-			"This is a list of places and not a safe route.", "These are preferences and not probabilities",
+			"Plot each leg in game.", "These are preferences and not probabilities",
 		]) expect(said).toContain(part);
 		expect(said).not.toMatch(/safe (?:trip|passage|to fly)|guarantee/i);
 		expect(panel().querySelectorAll("[aria-label^='Copy Synthuea East']")).toHaveLength(3);
@@ -209,7 +209,7 @@ test("a name is no target until the catalog has the system with its position", a
 	});
 });
 
-test("a trip without a way back, a part that was not read and an unreachable target all say so", async () => {
+test("a trip with no return leg, a part that was not read and an unreachable target all say so", async () => {
 	const trap = systemRow("90000000801", [36, 0, 0], { bodies: 5, star: "L", name: "Synthuea Trap" });
 	let failing = true;
 	const systems = (body: Record<string, unknown>) => (body.filter as { survey?: string }).survey && failing ? Response.json({ error: "galaxy_query_timeout" }, { status: 503 })
@@ -218,9 +218,9 @@ test("a trip without a way back, a part that was not read and an unreachable tar
 		await open();
 		await click(panel().querySelector("input[type=checkbox]")!);
 		await plan({ ...usual, "Jumps per tank": "2", "Most jumps": "20" });
-		expect(status()).toBe("1 stop of 2 known targets, at least 2 jumps, without a way back");
+		expect(status()).toBe("1 stop of 2 known targets, at least 2 jumps, no return leg found");
 		const said = panel().textContent!;
-		for (const part of ["There is no known way back.", "The search for planets to map or walk on failed: The search timed out. Plan again to repeat it.",
+		for (const part of ["No return leg found.", "The search for planets to map or walk on failed: The search timed out. Plan again to repeat it.",
 			"The search for systems without a dated visit came only 12.5 ly into the area.", "No known fuel in time on the way there"]) expect(said).toContain(part);
 		// Planning again repeats what failed.
 		failing = false;
@@ -236,14 +236,14 @@ test("nothing to find and nothing within reach are different answers", async () 
 	await planner(view(), { rows: [fuelStop] }, async ({ open, plan, status, stops }) => {
 		await open();
 		await plan(usual);
-		expect(status()).toBe("The public records lack nothing in this area. Systems that nobody reported are not in them.");
+		expect(status()).toBe("No matching survey targets were found. Unreported systems may still be here.");
 		expect(stops()).toEqual([]);
 	});
 	await planner(view(), { rows: [east[2], far] }, async ({ open, plan, status, stops, panel }) => {
 		await open();
 		await plan({ ...usual, "Most jumps": "3" });
 		// The far one is outside of the area.
-		expect(status()).toBe("None of 1 known target can be reached within these limits.");
+		expect(status()).toBe("No trip found within these limits for 1 known target.");
 		expect(stops()).toEqual([]);
 		expect(panel().textContent).toContain("Too far: at least 5 jumps, and 3 are allowed");
 	});

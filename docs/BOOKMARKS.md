@@ -5,7 +5,8 @@ It has a title, a note, one of six colors, and tags that the player makes up.
 
 The bookmark button is beside the name of a place on its page, on the map's system card, in the
 rows of a system's bodies and in search results. One press adds the place, and another takes
-it out, with **Undo** for ten seconds. **Bookmarks** in the navigation lists them all.
+it out, with **Undo** for ten seconds. If an Undo fails, the page keeps what it was to put back,
+and **Try again** stays until it worked. **Bookmarks** in the navigation lists them all.
 
 On the galaxy map, each system with a bookmark has a small mark in its color, and the title where there is room.
 **Options → Bookmarks** hides them. The [search bar](../apps/edd-ui/README.md#search-bar)
@@ -44,14 +45,29 @@ bookmark therefore stays at the system where it was made.
 ## Requests
 
 All need a session of the account, and changes also need the dashboard's own
-[origin](ACCOUNTS.md#what-a-request-needs). Nothing in a request says whose bookmarks it means.
+[origin](ACCOUNTS.md#what-a-request-needs). A change also names the account that it is meant for, with the
+`account` from the list. The tabs of a browser share one session, so another tab may have signed in as
+somebody else. The change is then refused. It never gives access to another account.
 
 | Request | Does |
 | --- | --- |
-| `GET /v1/dashboard/bookmarks` | Lists all, the newest first, as `{kept, most, bookmarks}`. `kept` is `browser` without accounts, and there is then no list. |
-| `POST /v1/dashboard/bookmarks` with `{bookmarks}` | Adds those that are missing. It never changes one that is there, so a press in an old tab can't lose a note. |
-| `PATCH /v1/dashboard/bookmarks` with `{places, title?, note?, color?, add_tags?, remove_tags?}` | Changes these places. What is left out stays. |
-| `POST /v1/dashboard/bookmarks/remove` with `{places}` | Removes these places |
+| `GET /v1/dashboard/bookmarks` | Lists all, the newest first, as `{kept, account, most, bookmarks}`. `kept` is `browser` without accounts, and there is then no account and no list. |
+| `POST /v1/dashboard/bookmarks` with `{account, bookmarks}` | Adds those that are missing. It never changes one that is there, so a press in an old tab can't lose a note. |
+| `PATCH /v1/dashboard/bookmarks` with `{account, places, was?, title?, note?, color?, add_tags?, remove_tags?}` | Changes these places. What is left out stays. `was` has the title, note or color that the change replaces. If another device wrote something else meanwhile, nothing changes. |
+| `POST /v1/dashboard/bookmarks/remove` with `{account, places}` | Removes these places |
 
-Each request changes all of its places or none. A body may have 1 MiB.
-`409 too_many_bookmarks` means that there is no room, and `429` that the server is busy.
+The answer to a change has its bookmarks: as they are now, or as they were if they were removed. So
+an Undo adds exactly what was there. A place that is missing from the answer had no bookmark.
+
+Each request changes all of its places or none. A body may have 1 MiB. A full library can be larger, so
+the page adds it in parts.
+
+| Refused with | Because |
+| --- | --- |
+| `400 invalid_request` | A value is wrong or too long, or a bookmark would have too many tags |
+| `409 too_many_bookmarks` | There is no room |
+| `409 changed_elsewhere` | Something else than `was` is there. The page shows both, and the player chooses |
+| `409 other_account` | The session belongs to another account |
+| `429` | The server is busy |
+
+PostgreSQL logs a whole row if a check of the table refuses it, so the API checks everything before it writes.

@@ -175,7 +175,7 @@ pub(crate) async fn run(
 				}
 				let generation = report["generation"].as_str().unwrap_or_default();
 				eprintln!(
-					"Staged, not published. Check the report, and that every dashboard reads format {}. Then run:\n{}",
+					"Staged, not published. Check the report, and that every dashboard reads format {}. Then run, with the same database:\n{}",
 					options.format,
 					publish_command(options, root, &scratch, guard, generation)
 				);

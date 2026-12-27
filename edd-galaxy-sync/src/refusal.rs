@@ -11,7 +11,8 @@ use edd_galaxy::storage_limit::StorageLimit;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-/// Refusals without an accepted message in between that stop the worker.
+/// Refusals without an accepted message in between that stop the worker, a replay
+/// or an archive import.
 /// Nothing of the run is recorded by then, so a larger bound costs only reading
 /// the run again, while a small one lets a burst from one faulty sender stop
 /// projection. At a feed rate of 25 messages a second this is four seconds.

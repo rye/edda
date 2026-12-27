@@ -47,9 +47,13 @@ const ENOUGH: usize = 60;
 const POINTS: usize = 6;
 /// How far to look for stars that nobody has scanned, in light-years from the start. They
 /// are far from where most players are, and more of them are in some directions.
-const RINGS: [f64; 5] = [200.0, 350.0, 500.0, 700.0, 900.0];
-/// How far around a point to look for them.
+const RINGS: [f64; 4] = [300.0, 500.0, 700.0, 900.0];
+/// How far around a point to look for them, and how many times as much space that is as
+/// what a sample has.
 const CLUSTER: f64 = 50.0;
+const CLUSTER_OF_SAMPLE: usize = 4;
+/// So many of the best samples are looked at.
+const CLUSTERS: usize = 3;
 /// About how long it takes to jump to the next one and scan it.
 const NEXT_UNSCANNED: f64 = 150.0;
 /// The longest part of the way in which one search looks for sights, in light-years.
@@ -520,6 +524,15 @@ struct Plotted {
 	legs: Vec<Leg>,
 }
 
+impl Plotted {
+	/// Legs whose jumps are only an estimate.
+	fn unknown_legs(&self) -> usize {
+		let known = self.legs.iter().filter(|leg| leg.way != Way::Unknown);
+		let all = self.tour.visits.len() + usize::from(self.tour.end.is_some());
+		all.saturating_sub(known.count())
+	}
+}
+
 impl Planner<'_> {
 	/// Plots the way to the destination, because the detours are measured by it.
 	async fn plot_direct(&mut self) -> Result<()> {
@@ -573,7 +586,7 @@ impl Planner<'_> {
 		for dropped in &self.search.dropped {
 			spots.found.remove(&address(dropped)?);
 		}
-		self.is_search_cut_short = spots.is_cut_short;
+		self.is_search_cut_short |= spots.is_cut_short;
 		self.spots = spots
 			.found
 			.into_values()
@@ -607,8 +620,8 @@ impl Planner<'_> {
 		Ok(())
 	}
 
-	/// Looks for stars that nobody has scanned: near the start or along the way, and then in
-	/// all directions, farther and farther, until one place has enough of them for the time.
+	/// Looks for stars that nobody has scanned: near the start or along the way, and if that
+	/// is too few for the time, where samples in all directions promise the most.
 	async fn look_for_firsts(&mut self, spots: &mut Spots, look: &Look<'_>) -> Result<()> {
 		let budget = self.search.budget().unwrap_or(3600.0);
 		let wanted = whole(budget / NEXT_UNSCANNED).clamp(4, MOST_VISITS);
@@ -627,15 +640,12 @@ impl Planner<'_> {
 				best = (count, near.center);
 			}
 		}
-		let rings = RINGS.iter().filter(|_| self.to.is_none());
-		// As far as a third of the time gets, but not beyond what the plotter can count.
-		let reach = budget / 60.0 / 3.0 * self.search.rules.jump_range_ly;
-		for ring in rings.take_while(|ring| **ring <= reach) {
-			if best.0 >= wanted {
-				break;
-			}
-			for center in directions(self.from.position_ly, *ring) {
-				let Some(time) = self.share(3) else {
+		if self.to.is_none()
+			&& best.0 < wanted
+			&& let Some(time) = self.share(2)
+		{
+			for center in self.promising(budget, time).await? {
+				let Some(time) = self.share(2).filter(|_| best.0 < wanted) else {
 					break;
 				};
 				let near = around(center, CLUSTER);
@@ -668,6 +678,31 @@ impl Planner<'_> {
 		}
 		spots.is_cut_short |= self.share(1).is_none();
 		Ok(())
+	}
+
+	/// Where samples have the most unscanned stars for the time that is left after the way
+	/// there, the best first.
+	async fn promising(&mut self, budget: f64, time: Duration) -> Result<Vec<[f64; 3]>> {
+		let jump = self.pace.jump.value.likely / self.search.rules.jump_range_ly / USED_RANGE;
+		// A third of the time to get there, at most.
+		let rings = RINGS.iter().filter(|ring| **ring * jump <= budget / 3.0);
+		let points: Vec<_> = rings
+			.flat_map(|ring| directions(self.from.position_ly, *ring))
+			.collect();
+		let Some(counts) = firsts::sample(self.db, &points, time).await? else {
+			self.is_search_cut_short = true;
+			return Ok(Vec::new());
+		};
+		let stops = |point: &[f64; 3], count: usize| {
+			let left = budget - distance(self.from.position_ly, *point) * jump;
+			(count * CLUSTER_OF_SAMPLE).min(whole(left / NEXT_UNSCANNED))
+		};
+		let mut best: Vec<_> = points.into_iter().zip(counts).collect();
+		best.retain(|(_, count)| *count > 0);
+		// The nearest ones are first, and stay so if others are only as good.
+		best.sort_by_key(|(point, count)| std::cmp::Reverse(stops(point, *count)));
+		best.truncate(CLUSTERS);
+		Ok(best.into_iter().map(|(point, _)| point).collect())
 	}
 
 	/// Looks for sights along the way, one kind after the other, so that no part of the way
@@ -993,7 +1028,8 @@ impl Planner<'_> {
 				chosen.insert(spot);
 			}
 		}
-		let room = MOST_PLACES - 1 - self.ends.len();
+		// More to choose from than three for each stop only takes time.
+		let room = (MOST_PLACES - 1 - self.ends.len()).min(problem.most_visits * 3);
 		let most = if self.extent() > FAR {
 			SHORTLIST_FAR.max(self.asked.len()).min(room)
 		} else {
@@ -1038,7 +1074,6 @@ impl Planner<'_> {
 		}
 		let rules = &self.search.rules;
 		let table = ways::count(self.db, &places, rules, self.clock.until(0.75)).await?;
-		self.is_cut_short |= table.iter().flatten().any(|way| *way == Way::Unknown);
 		// The first one is no way at all.
 		let mut goals = table[0][1..].iter().take(self.spots.len());
 		self.is_out_of_range =
@@ -1090,7 +1125,8 @@ impl Planner<'_> {
 			let new = self.cut(&solver, Plotted { tour, legs });
 			let is_better = best.as_ref().is_none_or(|best| {
 				let (fits, old) = (solver.fits(&new.tour), solver.fits(&best.tour));
-				fits && (!old || new.tour.worth > best.tour.worth)
+				let is_as_sure = new.unknown_legs() <= best.unknown_legs();
+				fits && (!old || is_as_sure && new.tour.worth > best.tour.worth)
 			});
 			if new.tour.jumps.is_finite() && is_better {
 				best = Some(new);
@@ -1102,7 +1138,7 @@ impl Planner<'_> {
 				break;
 			}
 		}
-		let is_open = |best: &Plotted| best.legs.iter().any(|leg| leg.way == Way::Unknown);
+		let is_open = |best: &Plotted| best.unknown_legs() > 0;
 		self.is_cut_short |= best.as_ref().is_none_or(is_open);
 		Ok(self.within_limits(&problem, best))
 	}

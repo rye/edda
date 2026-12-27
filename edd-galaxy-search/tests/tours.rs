@@ -300,7 +300,7 @@ async fn first_light_goes_where_nobody_has_scanned() -> Result<()> {
 
 	// Some that nobody has scanned are far out, and there is enough time to get there.
 	for number in 0..6 {
-		let at = beside(-165.0 - f64::from(number) * 15.0);
+		let at = beside(-270.0 - f64::from(number) * 15.0);
 		region.system(6, at, "Synthuea AB-C d1", None).await?;
 	}
 	let tour = region.plan(first(60), traveler.clone()).await?;
@@ -323,7 +323,7 @@ async fn first_light_goes_where_nobody_has_scanned() -> Result<()> {
 
 	// What the commander has scanned since then is not new to them.
 	let mut again = traveler;
-	again.done.systems.insert(address(6, beside(-165.0)));
+	again.done.systems.insert(address(6, beside(-270.0)));
 	let tour = region.plan(first(60), again).await?;
 	assert_eq!(tour.worth.unscanned_systems, 5);
 	Ok(())

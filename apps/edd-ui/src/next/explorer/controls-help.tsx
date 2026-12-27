@@ -1,6 +1,6 @@
 // The explorer's "Map help" panel: every way to move the map, and the legend,
 // which small screens have no room to show beside the map.
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
 const pointer: readonly (readonly [string, string])[] = [
 	["Drag", "Pan in 2D, orbit in 3D"],
@@ -36,6 +36,7 @@ const keys: readonly (readonly [string, string])[] = [
 	["T", "Nearest targets"],
 	["O", "Go into the selected system"],
 	["[ and ]", "Change the age threshold"],
+	["H", "Hide or show the legend, scale and position"],
 	["F", "Full screen"],
 	["?", "Show or hide this help"],
 ];
@@ -47,8 +48,16 @@ function Controls({ title, rows }: { title: string; rows: readonly (readonly [st
 	</>;
 }
 
-export function ControlsHelp({ close, children }: { close: () => void; children: ReactNode }) {
+export function ControlsHelp({ part, close, children }: { /** What to show first. */ part: "controls" | "legend"; close: () => void; children: ReactNode }) {
 	const heading = useId();
+	const legendHeading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => {
+		if (part === "legend") legendHeading.current?.focus();
+	}, [part]);
+	const legend = <>
+		<h3 ref={legendHeading} tabIndex={-1}>Legend</h3>
+		<div className="explorer-help-legend">{children}</div>
+	</>;
 	return <section className="panel explorer-help" aria-labelledby={heading} onKeyDown={event => {
 		if (event.key !== "Escape") return;
 		event.preventDefault();
@@ -57,10 +66,10 @@ export function ControlsHelp({ close, children }: { close: () => void; children:
 	}}>
 		<div className="system-panel-header"><h2 id={heading}>Map help</h2>
 			<button type="button" onClick={close} aria-label="Close map help">×</button></div>
+		{part === "legend" && legend}
 		<Controls title="Touch" rows={touch} />
 		<Controls title="Mouse" rows={pointer} />
 		<Controls title="Keyboard, with the map focused" rows={keys} />
-		<h3>Legend</h3>
-		<div className="explorer-help-legend">{children}</div>
+		{part === "controls" && legend}
 	</section>;
 }

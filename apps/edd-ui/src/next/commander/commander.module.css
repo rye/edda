@@ -1,5 +1,5 @@
 /* The bar with the sections stays in view. The hero below it closes the gap that the page leaves between its parts. */
-.bar { grid-column: full; position: sticky; top: 4rem; z-index: 20; margin-top: calc(-1 * var(--page-top)); background: var(--sunken); border-bottom: 1px solid var(--line); }
+.bar { grid-column: full; position: sticky; top: var(--bar-height); z-index: 20; margin-top: calc(-1 * var(--page-top)); background: var(--sunken); border-bottom: 1px solid var(--line); }
 :root:has(.bar) { --sticky: 3.25rem; }
 .bar > div { display: flex; align-items: stretch; gap: 1rem; width: min(100% - 2 * var(--gutter), var(--page)); margin-inline: auto; }
 .bar nav { flex: 1; min-width: 0; border: 0; }
@@ -72,7 +72,6 @@ header .trust { font-size: inherit; }
 @media (width < 72rem) { .who strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .who { padding: 0; border: 0; } }
 @media (width < 60rem) { .split, .halves { grid-template-columns: minmax(0, 1fr); } }
 @media (width < 48rem) {
-	.bar { top: 3.5rem; }
 	.bar > div { width: auto; margin-inline: 0 .5rem; gap: .25rem; }
 	.who { display: none; }
 	.voice > button { width: 2.75rem; min-height: 2.75rem; padding: 0; justify-content: center; }

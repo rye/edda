@@ -204,7 +204,9 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 /* On a phone it stands above what it is about, where there is little room to the side. */
 .orr-map-note[data-down] { width: 7.3rem; transform: translateY(calc(-100% - 10px)) scale(calc(1 / var(--zoom))); transform-origin: 0 100%; line-height: 1.25; white-space: normal; }
 /* The keys go on by themselves, and nothing may cover the body that they are at. */
-.orr:not([data-quiet]) .orr-map:has(.orr-spot:focus-visible) .orr-map-more { opacity: 0; pointer-events: none; }
+.orr-map:has(.orr-spot:focus-visible) .orr-map-more { opacity: 0; pointer-events: none; }
+/* But the first focus after a link comes by itself, to a body that is clear of them. */
+.orr[data-quiet] .orr-map:has(.orr-spot:is(:first-child, [aria-pressed=true]):focus-visible) .orr-map-more { opacity: 1; pointer-events: auto; }
 .orr .orr-map-more {
 	position: absolute; z-index: 1; display: grid; place-items: center; align-content: center; gap: .15rem; min-height: 0; padding: .5rem; background: none; border: 0; color: var(--orr-muted); font-size: 12px; white-space: nowrap;
 }

@@ -176,7 +176,9 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>
 			<MenuItem pressed={audio.state === "on" || audio.state === "loading"} stay onClick={audio.toggle}
-				note={audio.state === "failed" ? "Sound unavailable. Select again to retry." : audio.state === "loading" ? "Loading…" : "Ambient sound and navigation cues."}>Map sound</MenuItem>
+				note={audio.error ?? (audio.state === "loading" ? "Loading…" : "Ambient sound and navigation cues.")}>
+				{audio.state === "reload" ? audio.label : "Map sound"}
+			</MenuItem>
 			{audio.state === "on" && <label className={styles.age}>Volume
 				<input aria-label="Map sound volume" type="range" value={audio.volume} onChange={e => audio.changeVolume(e.currentTarget.valueAsNumber)} />
 				<output>{audio.volume}%</output>

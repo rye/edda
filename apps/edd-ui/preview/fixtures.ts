@@ -287,6 +287,7 @@ export const pages: Page[] = [
 	{ name: "maintenance-backfill-broken", path: "/backend/backfill", scenario: "broken" },
 	{ name: "maintenance-timing", path: "/backend/timing" },
 	{ name: "maintenance-queries", path: "/backend/query-performance" },
+	{ name: "maintenance-searches", path: "/backend/search-requests" },
 	{ name: "maintenance-snapshots", path: "/backend/snapshots" },
 	{ name: "maintenance-storage", path: "/backend/storage" },
 ];

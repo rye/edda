@@ -2,6 +2,7 @@
 use crate::{
 	Found, Near,
 	broker::{BrokerReports, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
+	measure,
 	near::{Best, FEW, Otherwise, Shell, walk_or},
 	refuse,
 	terms::{codes, faction, goods, name_of, names_of},
@@ -254,6 +255,7 @@ impl Filter {
 		};
 		let mut modules = Vec::with_capacity(search.modules.len());
 		for module in &search.modules {
+			let measured = measure::statement();
 			let found: Vec<i16> = sqlx::query_scalar(
 				"SELECT id FROM galaxy.module WHERE (lower(symbol) = lower($1) OR strpos(lower(name), lower($1)) > 0)
 					AND ($2 IS NULL OR class = $2) AND ($3 IS NULL OR rating = upper($3))",
@@ -263,6 +265,7 @@ impl Filter {
 			.bind(&module.rating)
 			.fetch_all(&mut *db)
 			.await?;
+			drop(measured);
 			ensure!(
 				!found.is_empty(),
 				refuse(format!(

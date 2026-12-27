@@ -38,6 +38,7 @@ shows a message with the section links.
 | Import worker | `/backend/backfill` | [Import progress and Spansh maintenance](#import-worker) |
 | Write speed | `/backend/timing` | [Write latency](#write-speed) and throughput by phase for imports and EDDN |
 | Slow queries | `/backend/query-performance` | [Findings](#slow-queries), the costliest database statements and the state of the collector |
+| Search results | `/backend/search-requests` | [How many galaxy searches answer in full](../../docs/SEARCH-REQUESTS.md), why the others stop, and what they cost |
 | Snapshots | `/backend/snapshots` | Totals of the store and import snapshots, the coverage each one recorded, and density |
 | Storage | `/backend/storage` | Database sizes, activity and maintenance operations |
 | Map sound | `/backend/map-sound` | Tune the galaxy map soundscape in this browser and open the live controls |

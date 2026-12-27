@@ -27,7 +27,7 @@ const COMMANDERS: [(&str, &str); 2] = [("one", "Alpha Fixture"), ("two", "Beta F
 
 /// The routes that read no commander's data unless a request names one. Any
 /// other route has to be in a router that [`routes`] picks.
-const SHARED: [&str; 36] = [
+const SHARED: [&str; 37] = [
 	"/dashboard",
 	"/dashboard/",
 	"/dashboard/app.js",
@@ -56,6 +56,7 @@ const SHARED: [&str; 36] = [
 	"/v1/dashboard/galaxy/density",
 	"/v1/dashboard/galaxy/imports",
 	"/v1/dashboard/galaxy/query-performance",
+	"/v1/dashboard/galaxy/search-requests",
 	"/v1/dashboard/galaxy/write-timing",
 	"/v1/dashboard/maintenance",
 	"/v1/dashboard/search/galaxy/{kind}",

@@ -1,6 +1,6 @@
 //! Where to buy or sell, and what to trade between two stations.
 use crate::{
-	Found, Near, StationSearch,
+	Found, Near, StationSearch, measure,
 	near::{Best, Otherwise, Shell, walk_or},
 	refuse,
 	station::{self, push_age},
@@ -73,6 +73,7 @@ pub async fn find_markets(
 	let commodities = match (&search.commodity, search.rare) {
 		(Some(name), false) => goods(db, &COMMODITY, std::slice::from_ref(name)).await?,
 		(None, true) => {
+			let _measured = measure::statement();
 			sqlx::query_scalar("SELECT id FROM galaxy.commodity WHERE rare")
 				.fetch_all(&mut *db)
 				.await?
@@ -266,13 +267,16 @@ pub async fn find_trades(
 			query
 		})
 		.await?;
+	measure::finished(found.search_complete);
 	filter.describe_brokers(&mut found.rows);
+	let measured = measure::statement();
 	let names: HashMap<i16, String> =
 		sqlx::query_as("SELECT id, coalesce(name, symbol) FROM galaxy.commodity")
 			.fetch_all(db)
 			.await?
 			.into_iter()
 			.collect();
+	drop(measured);
 	let markets: Vec<Market> = found.rows.into_iter().map(Market::new).collect();
 	Ok(Found {
 		rows: best_pairs(&markets, search.max_hop_ly, near.limit, &names),

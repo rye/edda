@@ -7,6 +7,7 @@ import { StorageView } from "../storage-view";
 import { BackfillSection } from "./backfill";
 import { CoverageSection } from "./coverage";
 import { QueryPerformanceSection } from "./query-performance";
+import { SearchRequestsSection } from "./search-requests";
 import { SnapshotsSection } from "./snapshots";
 import { TimingSection } from "./timing";
 
@@ -29,6 +30,7 @@ export const sections: Section[] = [
 	{ id: "backfill", label: "Import worker", description: "What the worker that imports the Spansh dumps is doing, and how to get it going again.", component: BackfillSection },
 	{ id: "timing", label: "Write speed", description: "How long each step of a write takes, for imports and for live messages.", component: TimingSection },
 	{ id: "query-performance", label: "Slow queries", description: "Slow and costly database queries, what is likely behind them and what to try next.", component: QueryPerformanceSection },
+	{ id: "search-requests", label: "Search results", description: "How often a galaxy search finds everything it was asked for, why the others stop, and what they cost.", component: SearchRequestsSection },
 	{ id: "snapshots", label: "Snapshots", description: "The daily counts of what is stored, and where in the galaxy it is.", component: SnapshotsSection },
 	{ id: "storage", label: "Storage", description: "How large the database is, what it is doing, and the upkeep of its tables.", component: StorageView },
 	{ id: "map-sound", label: "Map sound", description: "Tune the galaxy map’s instruments, movement and navigation cues at each scale.", component: MapSoundSection },

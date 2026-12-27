@@ -1,4 +1,4 @@
-import type { CoverageFeed, ImportFeed, Phase, QueryPerformanceFeed, TimingFeed } from "../src/next/feeds";
+import type { CoverageFeed, ImportFeed, Phase, QueryPerformanceFeed, SearchRequestsFeed, SearchSummary, TimingFeed } from "../src/next/feeds";
 
 export function feedFixtures(increment = 0) {
 	const now = Math.floor(Date.now() / 1000);
@@ -87,7 +87,35 @@ export function feedFixtures(increment = 0) {
 			}],
 		},
 	};
-	return { coverage, imports, "write-timing": timing, "query-performance": queryPerformance };
+	const times = (ms: number) => ({ samples: 9, mean: ms, p50: ms, p90: ms * 2, p99: ms * 4, max: ms * 4 });
+	const tally = (mean: number) => ({ total: mean * 10, mean, max: mean * 2 });
+	const cost = (ms: number) => ({
+		latency_ms: times(ms), pool_wait_ms: times(1), statement_time_ms: times(ms / 2),
+		statements: tally(6), shells: tally(4), searches: tally(1), rows: tally(12),
+	});
+	const outcomes = { complete: 6, partial_with_rows: 2, partial_without_rows: 1, failed: 1, abandoned: 0, refused: 2 };
+	const summary: SearchSummary = {
+		requests: 12, completion: { complete: 6, denominator: 10, rate: .6 }, outcomes,
+		stops: { enough_rows: 6, budget_exhausted: 3, pool_timeout: 1, refused: 2 }, cost: cost(400),
+	};
+	const nothing = { ...outcomes, complete: 0, partial_with_rows: 0, partial_without_rows: 0, failed: 0, refused: 0 };
+	const searches: SearchRequestsFeed = {
+		status: "available", sampled_at_unix: now,
+		window: { from_unix: end - 7200, until_unix: now, process_started_unix: end - 7200 },
+		samples: { dropped_since_start: 3, turned_away: 4, without_shape: 0 },
+		foreground: {
+			totals: summary, kinds: [{ ...summary, kind: "carrier-materials" }], groups_omitted: 5,
+			groups: [{
+				kind: "systems", shape: { filters: ["name_prefix", "population"], order: "distance", radius_ly: "50-100", limit: "11-20" },
+				strategies: ["names", "walk"], stop: "budget_exhausted", requests: 3, outcomes: { ...nothing, partial_with_rows: 2, partial_without_rows: 1 }, cost: cost(4000),
+			}, { kind: "bodies", shape: "unreadable", strategies: [], stop: "refused", requests: 2, outcomes: { ...nothing, refused: 2 }, cost: { ...cost(1), latency_ms: null } }],
+		},
+		background: {
+			totals: { ...summary, requests: 0, completion: { complete: 0, denominator: 0, rate: null }, outcomes: nothing, stops: {} },
+			kinds: [], groups: [], groups_omitted: 0,
+		},
+	};
+	return { coverage, imports, "write-timing": timing, "query-performance": queryPerformance, "search-requests": searches };
 }
 
 /** The `Origin` a browser sends with a same-origin POST from a page served with `Referrer-Policy: no-referrer`. */

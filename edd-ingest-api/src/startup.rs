@@ -6,7 +6,9 @@ use crate::{
 	database::{GalaxyConfig, GalaxyReader},
 	eddn_capture, footfall, http_boundary,
 	pairing::Pairing,
-	routes, sql_backend, store_reads,
+	routes,
+	search_metrics::SearchMetrics,
+	sql_backend, store_reads,
 };
 use anyhow::{Context, Result, bail};
 use edd_domain::CommanderId;
@@ -179,6 +181,11 @@ impl Settings {
 				database_port: args.dashboard_database_port,
 				maintenance_user: args.dashboard_maintenance_user,
 				capture_status,
+				search_metrics: if args.disable_galaxy_search_metrics {
+					SearchMetrics::default()
+				} else {
+					SearchMetrics::new()
+				},
 			},
 		)?;
 		let routes = with_accounts(routes, accounts, &network_shutdown);
@@ -207,7 +214,11 @@ pub(crate) fn all_routes(
 	let dashboard = Dashboard::new(commanders, options)?;
 	Ok(routes::shared_router(commanders.clone())
 		.merge(eddn_capture::health(options.capture_status.clone()))
-		.merge(crate::galaxy::api_router(commanders, galaxy.clone()))
+		.merge(crate::galaxy::api_router(
+			commanders,
+			galaxy.clone(),
+			options.search_metrics.clone(),
+		))
 		.merge(dashboard.shared_router(sync_dir, galaxy, options)?)
 		.merge(commanders::routes(commanders, &dashboard, pairing)))
 }

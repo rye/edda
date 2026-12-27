@@ -18,6 +18,7 @@ mod directory;
 pub mod farming;
 mod history;
 mod market;
+pub mod measure;
 mod mining;
 mod near;
 mod place;
@@ -119,9 +120,12 @@ const NEEDED: [i32; 5] = [70, 71, 74, 76, 78];
 /// # Errors
 /// Returns an error if the database cannot be read.
 pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
+	let measured = measure::statement();
 	let exists: bool = sqlx::query_scalar("SELECT to_regclass('galaxy.migration') IS NOT NULL")
 		.fetch_one(&mut *db)
 		.await?;
+	drop(measured);
+	let _measured = exists.then(measure::statement);
 	Ok(exists
 		&& sqlx::query_scalar("SELECT $1 <@ ARRAY(SELECT version FROM galaxy.migration)")
 			.bind(NEEDED.as_slice())

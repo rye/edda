@@ -3,7 +3,7 @@ use super::{Connection, options};
 use anyhow::Result;
 use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
-use edd_galaxy_search::{BatchRead, DEFAULT_TIME, is_ready};
+use edd_galaxy_search::{BatchRead, DEFAULT_TIME, is_ready, measure};
 use serde_json::{Map, Value};
 use sqlx::{
 	Connection as _, PgPool,
@@ -76,6 +76,7 @@ impl GalaxyReader {
 
 	/// A connection that may lead to a database without the typed tables.
 	pub(crate) async fn acquire(&self) -> Result<Connection> {
+		let _waiting = measure::pool_wait();
 		Ok(self.0.acquire().await?)
 	}
 

@@ -359,6 +359,40 @@ export interface QueryPerformanceFeed extends Feed {
 	report?: QueryReport;
 }
 
+/** Null when nothing was measured. Percentiles are upper bounds of time buckets. */
+export type SearchTimes = { samples: number; mean: number; p50: number; p90: number; p99: number; max: number } | null;
+type SearchTally = { total: number; mean: number; max: number } | null;
+export interface SearchCost {
+	latency_ms: SearchTimes; pool_wait_ms: SearchTimes; statement_time_ms: SearchTimes;
+	statements: SearchTally; shells: SearchTally; searches: SearchTally; rows: SearchTally;
+}
+export type SearchOutcomes = Record<"complete" | "partial_with_rows" | "partial_without_rows" | "failed" | "abandoned" | "refused", number>;
+export interface SearchSummary {
+	requests: number;
+	/** The denominator leaves out refused requests. */
+	completion: { complete: number; denominator: number; rate: number | null };
+	outcomes: SearchOutcomes;
+	stops: Record<string, number>;
+	cost: SearchCost;
+}
+export interface SearchGroup {
+	kind: string;
+	/** A word when the shape is not known. */
+	shape: string | { filters: string[]; order: string; radius_ly: string; limit: string };
+	strategies: string[];
+	stop: string;
+	requests: number;
+	outcomes: SearchOutcomes;
+	cost: SearchCost;
+}
+interface SearchSection { totals: SearchSummary; kinds: (SearchSummary & { kind: string })[]; groups: SearchGroup[]; groups_omitted: number }
+export interface SearchRequestsFeed extends Feed {
+	window?: { from_unix: number; until_unix: number; process_started_unix: number };
+	samples?: { dropped_since_start: number; turned_away: number; without_shape: number };
+	foreground?: SearchSection;
+	background?: SearchSection;
+}
+
 export class ReaderRefused extends Error {
 	constructor() {
 		super("Reader authentication was refused.");

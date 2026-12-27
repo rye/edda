@@ -1,5 +1,5 @@
 //! Names of values in requests, and their codes in the tables.
-use crate::refuse;
+use crate::{measure, refuse};
 use anyhow::Result;
 use edd_galaxy_model::vocabulary::{ALL, Vocabulary};
 use sqlx::PgConnection;
@@ -16,17 +16,17 @@ pub(crate) async fn codes(
 ) -> Result<Vec<i16>> {
 	let mut codes = Vec::with_capacity(names.len());
 	for name in names {
-		let code = match vocabulary.code(name) {
-			Some(code) => Some(code),
-			None => {
-				sqlx::query_scalar(
-					"SELECT code FROM galaxy.term WHERE vocabulary = $1 AND lower(name) = lower($2)",
-				)
-				.bind(vocabulary.name)
-				.bind(name.trim())
-				.fetch_optional(&mut *db)
-				.await?
-			}
+		let code = if let Some(code) = vocabulary.code(name) {
+			Some(code)
+		} else {
+			let _measured = measure::statement();
+			sqlx::query_scalar(
+				"SELECT code FROM galaxy.term WHERE vocabulary = $1 AND lower(name) = lower($2)",
+			)
+			.bind(vocabulary.name)
+			.bind(name.trim())
+			.fetch_optional(&mut *db)
+			.await?
 		};
 		let Some(code) = code else {
 			let known: Vec<_> = vocabulary.terms().iter().map(|term| &*term.name).collect();
@@ -63,6 +63,7 @@ pub(crate) fn names_of(vocabulary: &Vocabulary, column: &str) -> String {
 /// # Errors
 /// Refuses a name that no report had.
 pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32> {
+	let _measured = measure::statement();
 	sqlx::query_scalar(
 		"SELECT id FROM galaxy.faction WHERE lower(name) = lower($1) ORDER BY name = $1 DESC LIMIT 1",
 	)
@@ -84,18 +85,18 @@ pub(crate) async fn goods(
 ) -> Result<Vec<i16>> {
 	let mut ids = Vec::with_capacity(names.len());
 	for name in names {
-		let id = match vocabulary.code(name) {
-			Some(id) => Some(id),
-			None => {
-				sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		let id = if let Some(id) = vocabulary.code(name) {
+			Some(id)
+		} else {
+			let _measured = measure::statement();
+			sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 					"SELECT id FROM galaxy.{} WHERE lower(symbol) = lower($1) OR lower(name) = lower($1)
 					ORDER BY id LIMIT 1",
 					vocabulary.name
 				)))
-				.bind(name.trim())
-				.fetch_optional(&mut *db)
-				.await?
-			}
+			.bind(name.trim())
+			.fetch_optional(&mut *db)
+			.await?
 		};
 		ids.push(id.ok_or_else(|| {
 			refuse(format!(

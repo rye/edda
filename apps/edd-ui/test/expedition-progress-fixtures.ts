@@ -708,6 +708,7 @@ export const activeExpedition: ExpeditionsFeed = {
 			"samples": 0,
 			"sold": {
 				"credits": null,
+				"may_lack_sales": false,
 				"sales": 0
 			},
 			"systems": 5,
@@ -1434,6 +1435,7 @@ export const finishedExpedition: ExpeditionsFeed = {
 			"samples": 0,
 			"sold": {
 				"credits": null,
+				"may_lack_sales": false,
 				"sales": 0
 			},
 			"systems": 5,
@@ -1946,6 +1948,7 @@ export const uncheckedExpedition: ExpeditionsFeed = {
 			"samples": 0,
 			"sold": {
 				"credits": null,
+				"may_lack_sales": false,
 				"sales": 0
 			},
 			"systems": 5,
@@ -2490,6 +2493,7 @@ export const changedExpedition: ExpeditionsFeed = {
 			"samples": 2,
 			"sold": {
 				"credits": null,
+				"may_lack_sales": false,
 				"sales": 0
 			},
 			"systems": 7,
@@ -2512,6 +2516,7 @@ export const changedExpedition: ExpeditionsFeed = {
 
 export const changedTrail: TrailFeed = {
 	"expedition": "00000000-0000-4000-8000-000000000002",
+	"first": 0,
 	"omitted": 0,
 	"schema_version": 1,
 	"steps": [

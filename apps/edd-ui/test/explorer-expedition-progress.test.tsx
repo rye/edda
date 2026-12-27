@@ -152,7 +152,9 @@ test("a planned trip can be started, changed, finished, resumed and deleted", as
 		potential: (kind, body) => Response.json(kind === "boxel-gaps" ? gapsAnswer(body, neighborhood) : estimatesAnswer(body, neighborhood)),
 		expeditions: (url, body) => {
 			if (body) {
-				changes.push(body);
+				const { request_id, ...rest } = body;
+				expect(request_id).toMatch(/^[0-9a-f]{32}$/);
+				changes.push(rest);
 				if (refuse) return refuse;
 				kept = after[String(body.action)];
 				return Response.json(kept);

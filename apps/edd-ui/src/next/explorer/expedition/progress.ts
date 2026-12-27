@@ -1,7 +1,7 @@
 // Reads and changes the trips that the server keeps for one commander, and says what they show.
 // docs/EXPEDITION-PROGRESS.md
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { FeedHttpError, forCommander, number, parseExact, ReaderRefused, readJson, type Credentials, type Revision } from "../../feeds";
 import { inTurnWhenBusy, urgency, whenBusy } from "../../private-reads";
 import type { Vec3 } from "../camera";
@@ -10,7 +10,7 @@ import type { Leg } from "./planner";
 import { findsText, nameOf, plural } from "./words";
 
 export const expeditionsPath = "/v1/dashboard/commander/expeditions";
-/** What the server keeps of one trip. */
+/** The stops that can lie ahead of a trip, and so the most that can be added at once. */
 export const mostStops = 64;
 /** While a trip is active. */
 export const followMs = 10_000;
@@ -87,7 +87,7 @@ export interface TripProgress extends Omit<TripSummary, "stops"> {
 	stops: TripStop[];
 	/** In order. The last one is the current one. */
 	legs: TripLeg[];
-	total: Found & { sold: { sales: number; credits: number | null } };
+	total: Found & { /** `may_lack_sales`: older ones are not kept, and some of those may be of this trip. */ sold: { sales: number; credits: number | null; may_lack_sales: boolean } };
 	/** All that is unsold, also from before the trip. */
 	unsold: { credits: number | null; uncertain_credits: number | null; systems: number; samples: number; possible_bonus: number | null; last_death_at: string | null };
 	/** Where the commander was last. */
@@ -108,7 +108,7 @@ export interface TrailStep {
 	address: string; name?: string; position_ly?: readonly number[];
 	/** The index of the leg. */
 	leg: number;
-	/** "began" is where the trip, or this leg, began. "other" is a carrier, or a jump that the journal lacks. */
+	/** "began" is where the trip, or this leg, began. "other" is a carrier, a ship that somebody else flew, or a jump that the journal lacks. */
 	by: "jump" | "other" | "began";
 	arrived_at?: string;
 	body_count?: number; honked?: number; bodies?: number; undiscovered?: number; mapped?: number; unmapped?: number; footfalls?: number; untrodden?: number;
@@ -116,7 +116,12 @@ export interface TrailStep {
 	samples?: { name: string; credits: number | null; was_logged: boolean | null }[];
 }
 /** The oldest first. The server leaves out the oldest of a very long one. */
-export interface TrailFeed { schema_version: number; expedition: string; through: string | null; omitted: number; steps: TrailStep[] }
+export interface TrailFeed {
+	schema_version: number; expedition: string; through: string | null; omitted: number;
+	/** The place of the first step in the whole trail. It is more than `omitted` if only what is new was asked for. */
+	first: number;
+	steps: TrailStep[];
+}
 
 export interface NewStop { kind: StopKind; address: string | null; name: string; position_ly: [number, number, number]; note?: string }
 export type TripChange =
@@ -154,17 +159,38 @@ export function useExpeditions({ token, commander, revision, onRefused }: Creden
 	return { feed: refused ? undefined : query.data ?? undefined, error: query.error, refetch: query.refetch };
 }
 
-/** Reads where a trip went, again whenever the journal has more of it. */
+/** Puts what is new at the end of a trail. Undefined if the two don't fit together. */
+export function joinTrail(known: TrailFeed, news: TrailFeed): TrailFeed | undefined {
+	const kept = news.first - known.first;
+	if (news.first === news.omitted) return news;
+	if (known.expedition !== news.expedition || kept < 0 || kept > known.steps.length || news.omitted < known.first) return;
+	return { ...news, first: news.omitted, steps: [...known.steps.slice(news.omitted - known.first, kept), ...news.steps] };
+}
+
+/** Reads where a trip went, again whenever the journal has more of it, or its legs changed. */
 export function useTrail({ token, commander, revision }: Credentials, trip?: TripProgress) {
 	const id = trip?.id;
+	// A leg begins a new stay where the commander is, and a part ends the trail or goes on with it.
+	const shape = trip && JSON.stringify([trip.legs.map(({ aim, started_at }) => [aim, started_at]), trip.parts]);
+	const last = useRef<{ trail: TrailFeed; shape?: string }>(undefined);
 	const query = useQuery({
-		queryKey: ["expedition-trail", revision, id, trip?.trail_through], enabled: id !== undefined,
-		queryFn: ({ signal }) => inTurnWhenBusy(signal, signal => readJson<TrailFeed>(forCommander(`${expeditionsPath}/trail?expedition=${encodeURIComponent(id!)}`, commander), signal, token), urgency.more),
-		// The longer one replaces it in place.
-		placeholderData: keepPreviousData, ...whenBusy, refetchOnWindowFocus: false,
+		queryKey: ["expedition-trail", revision, id, trip?.trail_through, shape], enabled: id !== undefined,
+		queryFn: async ({ signal }) => {
+			const read = (after?: string) => inTurnWhenBusy(signal, signal => readJson<TrailFeed>(
+				forCommander(`${expeditionsPath}/trail?expedition=${encodeURIComponent(id!)}${after ? `&after=${after}` : ""}`, commander), signal, token), urgency.more);
+			// It can be long, so only what is new comes over the line.
+			const known = last.current?.shape === shape && last.current?.trail.expedition === id ? last.current?.trail : undefined;
+			const trail = known?.through ? joinTrail(known, await read(known.through)) ?? await read() : await read();
+			last.current = { trail, shape };
+			return trail;
+		},
+		// The longer one replaces it in place. Each has all the steps, so an older one is of no use.
+		placeholderData: keepPreviousData, gcTime: 0, ...whenBusy, refetchOnWindowFocus: false,
 	});
+	// If the newest part can't be read, the rest is still true.
+	const trail = query.data ?? last.current?.trail;
 	// The trail of another trip must not show, not even for a moment. Whoever may not read the trip loses it, and its trail with it.
-	return { trail: query.data?.expedition === id ? query.data : undefined, error: query.error, refetch: query.refetch };
+	return { trail: trail?.expedition === id ? trail : undefined, error: query.error, refetch: query.refetch };
 }
 
 /** The server keeps no trips, because it is older or reads no journal. */
@@ -179,34 +205,45 @@ const refusals: Record<string, string> = {
 	expedition_finished: "This expedition is finished already.",
 	expedition_resumed_too_often: "This expedition was resumed too often. Start a new one.",
 	expedition_changed: "The stops have changed meanwhile. Look at them, then try again.",
-	expedition_full: "This expedition has no room for more stops. Do or skip some first, or finish it and start a new one.",
+	expedition_full: `An expedition can have ${mostStops} stops ahead. Skip some that are left, or change the aim without keeping them, then add these.`,
 	expedition_aim_changed_too_often: "The aim of this expedition was changed too often. Finish it and start a new one.",
 	expedition_not_found: "This expedition is no longer there.",
 	invalid_expedition_change: "The server did not understand the change. This page and the server may be of different versions. Reload the page, then try again.",
 	expeditions_unavailable: "The file with your expeditions could not be read or written, and nothing was changed.",
 };
 
+const unknown = "The server did not answer in time, so nobody knows whether this was saved until the expedition is read again. If your change is missing then, make it again. It is never made twice.";
+/** The IDs of changes that may have been made. The same change goes out with the same ID, so that the server makes it once. */
+const unsure = new Map<string, string>();
+// `crypto.randomUUID` is only there on a secure page, and a server at home may have none.
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+
 export async function changeTrip(change: TripChange, { token, commander, onRefused }: Credentials): Promise<ExpeditionsFeed> {
-	const unknown = "The server did not answer, so nobody knows whether this was saved. Look at the expedition before you try again.";
+	const same = JSON.stringify([commander, change]), id = unsure.get(same) ?? newId();
+	unsure.set(same, id);
 	let response: Response, body: string;
 	try {
 		response = await fetch(forCommander(expeditionsPath, commander), {
 			method: "POST", mode: "same-origin", referrerPolicy: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
 			headers: { "content-type": "application/json", ...token && { authorization: `Bearer ${token}` } },
-			body: JSON.stringify(change), signal: AbortSignal.timeout(10_000),
+			body: JSON.stringify({ ...change, request_id: id }), signal: AbortSignal.timeout(10_000),
 		});
 		body = await response.text();
 	} catch {
 		throw new TripChangeError(unknown);
 	}
 	if (response.ok) {
+		// Whoever sees the answer and presses again means one more.
+		unsure.clear();
 		try { return parseExact<ExpeditionsFeed>(body); } catch { throw new TripChangeError(unknown); }
 	}
 	let code: unknown;
 	try { code = JSON.parse(body)?.error; } catch { /* A proxy answers without a code. */ }
 	const known = typeof code === "string" ? refusals[code] : undefined;
 	if (!known && (response.status === 401 || response.status === 403)) onRefused?.();
-	throw new TripChangeError(known ?? (response.status === 404 ? "This server keeps no expeditions." : response.status >= 500 && response.status !== 503 ? unknown : "The change was not accepted. Try again."));
+	// Behind this answer, the server may still be at work.
+	const mayBeMade = code === "store_read_timeout" || response.status >= 500 && response.status !== 503;
+	throw new TripChangeError(known ?? (response.status === 404 ? "This server keeps no expeditions." : mayBeMade ? unknown : "The change was not accepted. Try again."));
 }
 
 /** Shows the answer to a change at once, for everything that reads trips. */

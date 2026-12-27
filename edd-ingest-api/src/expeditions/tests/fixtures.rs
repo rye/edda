@@ -408,7 +408,7 @@ fn changing_feeds() -> Vec<(&'static str, Value)> {
 			"changedExpedition",
 			view::view(&kept, Some(0), journal, true),
 		),
-		("changedTrail", trail::steps(own, &trail, &unsold)),
+		("changedTrail", trail::steps(own, &trail, &unsold, None)),
 	]
 }
 

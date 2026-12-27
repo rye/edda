@@ -695,7 +695,9 @@ impl BodyScans {
 			self.current = None;
 			return None;
 		};
-		let jump = kind == "FSDJump";
+		// In a taxi or somebody else's ship the commander is only aboard.
+		let is_own = event["Taxi"] != true && event["Multicrew"] != true;
+		let jump = kind == "FSDJump" && is_own;
 		self.log.learn(event, system_address);
 		self.log
 			.add(event, sequence, system_address, Fact::Arrived { jump });

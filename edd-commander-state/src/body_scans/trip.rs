@@ -29,19 +29,25 @@ pub struct Span {
 }
 
 impl Span {
-	/// A record can arrive long after its event, so the time decides as well.
-	pub(super) fn holds(&self, entry: &Entry) -> bool {
-		if entry.sequence <= self.after_sequence {
+	/// Whether a journal record is of this part, by its number and the game's time. It can
+	/// arrive long after its event, so the time decides as well.
+	#[must_use]
+	pub fn holds_record(&self, sequence: u64, at: Option<i64>) -> bool {
+		if sequence <= self.after_sequence {
 			return false;
 		}
-		match (entry.at, self.ended) {
+		match (at, self.ended) {
 			(Some(at), _) if at < self.started_at - MARGIN_SECONDS => false,
 			(_, None) => true,
 			(Some(at), Some((ended_at, last))) => {
-				at <= ended_at || entry.sequence <= last && at <= ended_at + MARGIN_SECONDS
+				at <= ended_at || sequence <= last && at <= ended_at + MARGIN_SECONDS
 			}
-			(None, Some((_, last))) => entry.sequence <= last,
+			(None, Some((_, last))) => sequence <= last,
 		}
+	}
+
+	pub(super) fn holds(&self, entry: &Entry) -> bool {
+		self.holds_record(entry.sequence, entry.at)
 	}
 
 	pub(super) fn follows(&self, entry: &Entry) -> bool {

@@ -81,3 +81,4 @@
 .trail small { margin-top: 0; }
 .trail > .legName { padding-block: .5rem .2rem; border-color: transparent; color: var(--muted); font-weight: 600; }
 .worth { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.expedition button[aria-disabled=true] { opacity: .55; cursor: default; }

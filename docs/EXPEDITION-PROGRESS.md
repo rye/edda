@@ -13,7 +13,8 @@ really went, and says what you found there and what it is worth. Its aim can cha
    top, with its name to copy, what to do there and what comes after it.
 4. **Change aim** begins a new leg where you are. **Add a stop** takes the system that is selected on the
    map, as the next stop or the last one. **Skip** leaves a stop out, and you can take that back.
-5. **Back the way I came** makes the trail in reverse your stops: up to 64 systems, each once.
+5. **Back the way I came** makes the trail in reverse your stops: up to 64 systems, each once. Detours that you
+   flew out and back are left out. On a longer trail, press it again at the last of them to go on toward the start.
 6. Press **Finish**. **Resume** goes on later, and what you did in between does not count.
 
 An active expedition shows on the map, folded to its next stop, whenever you open the galaxy explorer. Earlier
@@ -35,8 +36,11 @@ A new aim ends the leg and begins the next. All that you did stays: the stops th
 comparison, and the trail. Stops that are left are marked **left out**, unless you keep them for the new aim. A
 plan that you make on the way becomes the next leg.
 
-A trip has up to 32 legs, and each leg up to 64 stops, those for fuel included. A whole trip keeps 192 stops.
-If a new one needs room, the oldest stops that were left out are forgotten, and only counted.
+Up to 64 stops can lie ahead of you, those for fuel included. If that is full, skip some, or change the aim without
+keeping them. Done and skipped stops take none of that room, so a long trip can always go on, for up to 256 legs.
+
+A trip keeps the details of 192 stops. If a new one needs room, the oldest go, and are only counted: first those that
+were left out, then those that are done or skipped. The trail keeps all systems.
 
 ## The trail
 
@@ -49,7 +53,11 @@ without footprints. A press on a dot, or on a name in the list, opens the system
 
 - A body, a map, a landing and a sample count once in a trip, where they first happened.
 - Values are the estimates of [unsold data](UNSOLD-DATA.md), so they are usually too low. A species that you never sold has none.
-- What you had before the trip adds nothing. Neither does a scan that you repeat because you lost the first one.
+- What you had before the trip adds nothing. Neither does a scan that you repeat because you lost the first one. If you
+  map a body that you scanned before the trip, the map adds what it is worth on top of the scan.
+- Jumps in a taxi or in the ship of another player are on the trail, but not among your jumps.
+- **Sold on the way** is what the game paid for data after the start. Only your newest 256 sales are kept, so on a trip with
+  more it says "at least".
 - Value per hour counts the time between loading the game and leaving it, and needs 10 minutes of it.
 - **Not sold yet** is everything that you would lose now, also from before the trip.
 - "Not mapped before" and "without footprints" are what the game said at that time. They promise no first.
@@ -91,7 +99,8 @@ Three things are kept apart:
 The server looks up the stops when the trip starts, then every five minutes while it is active, and for seven
 days after it ends. Sooner if someone is looking. The first answer is kept and never replaced. If a
 [route comparison](COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot) has the system from before it was plotted,
-that is kept too. A system on a plotted route that was missing then is followed like a stop.
+that is kept too. A system on a plotted route that was missing then is followed like a stop. Up to 192 systems that are
+no stops are followed, and they take no room from the stops.
 
 An EDDN report carries the time of the journal event behind it, and the catalog has no name of who sent it.
 So something counts as confirmed only if all of this holds:
@@ -132,10 +141,14 @@ the active trip as `selected`, or `null`. `?expedition=<id>` selects another. `e
 newest first. Answers are `no-store`.
 
 `selected` has `legs` and `total` with what each brought, `unsold`, and the `place` where the commander was last. Values are
-`null` if nothing could be valued. `progress` counts the stops of the current leg.
+`null` if nothing could be valued. `progress` counts the stops of the current leg, also those whose details are gone.
+`total.sold.may_lack_sales` is `true` if older sales, which are not kept, may belong to the trip.
 
 The trail is long, so it has its own path: the same with `/trail`. It has the newest 4,096 stays in `steps`, the oldest first, and
-the number of others in `omitted`. In a step, what is none or zero is left out. Read it again when `trail_through` of the trip changes.
+the number of others in `omitted`. In a step, what is none or zero is left out. Read it again when `trail_through` of the trip changes,
+or its legs or parts. With `?after=<through of the last answer>` only the steps that changed since then come. `first` is the place of the
+first one in the whole trail, so put them there. The whole trail comes if that is not enough, as after a sale. After a change of the legs or parts,
+read it without `after`.
 
 `POST /v1/dashboard/commander/expeditions` takes JSON and returns the same view:
 
@@ -147,6 +160,10 @@ the number of others in `omitted`. In a step, what is none or zero is left out. 
 | `finish`, `resume`, `delete` | `expedition` |
 | `skip` | `expedition`, `stop` (its index), `skipped`, and optionally `name`, which must fit the stop |
 
+Every action also takes a `request_id`, a text of up to 64 characters that the client makes up. `store_read_timeout` or no answer
+means that the change may have been made. Send it again with the same `request_id`: it is made once, and the answer shows the
+trip as it is now. The server remembers the newest 64 of a commander until it restarts.
+
 | Error | Status |
 | --- | --- |
 | `invalid_expedition_change`, `invalid_expedition_query` | 400 |
@@ -154,7 +171,7 @@ the number of others in `omitted`. In a step, what is none or zero is left out. 
 | `expedition_not_found` | 404 |
 | `expedition_active`, `expedition_finished`, `expedition_resumed_too_often`, `expedition_aim_changed_too_often`, `expedition_full`, `expedition_changed` | 409 |
 | `json_required` | 415 |
-| `expeditions_unavailable` | 503 |
+| `expeditions_unavailable`, `store_read_busy` (nothing was changed), `store_read_timeout` (it may have been) | 503 |
 
 The dashboard servers refuse every change from another site, as they do for maintenance.
 

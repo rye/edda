@@ -35,7 +35,7 @@ export function Totals({ trip }: { trip: TripProgress }) {
 			<div><dt>Played</dt><dd>{playedText(total.played_seconds)}</dd></div>
 		</dl>
 		{total.credits !== null && <p className="readout">Estimates from your scans, maps and samples. A sale usually brings more.{total.unvalued > 0 && ` ${plural(total.unvalued, "find")} of unknown value not counted.`}</p>}
-		{total.sold.sales > 0 && <p>Sold on the way: {total.sold.credits === null ? "for an unknown amount" : creditsText(total.sold.credits)}.</p>}
+		{(total.sold.sales > 0 || total.sold.may_lack_sales) && <p>Sold on the way: {total.sold.credits === null ? "for an unknown amount" : `${total.sold.may_lack_sales ? "at least " : ""}${creditsText(total.sold.credits)}`}.{total.sold.may_lack_sales && " Your older sales are no longer listed."}</p>}
 		{is_active && held && <p className={styles.risk}><Icon name="warning" /><span>Not sold yet: {unsold.credits === null ? "data of unknown value" : `about ${creditsText(unsold.credits)}`} in {[unsold.systems > 0 && plural(unsold.systems, "system"), unsold.samples > 0 && plural(unsold.samples, "sample")].filter(Boolean).join(" and ")}.
 			<small>You lose it if your ship is destroyed, and samples if you die.{Number(unsold.uncertain_credits) > 0 && ` ${creditsText(unsold.uncertain_credits!)} of it may already be sold or lost.`}</small></span></p>}
 		<ol className={styles.legs} aria-label="Legs of the expedition">{legs.map((leg, i) => <Leg key={i} leg={leg} current={is_active && i === legs.length - 1} />)}</ol>
@@ -49,7 +49,7 @@ function Step({ step, choose }: { step: TrailStep; choose: (address: string, at?
 	return <li data-good={isGood(step) || undefined}>
 		<div className={styles.name}><button type="button" onClick={() => choose(address, pointOf(step.position_ly))}>{name}</button>
 			{credits !== undefined && <span className={styles.worth}>{creditsText(credits)}</span>}{step.name && <CopyButton text={step.name} />}</div>
-		<small>{by === "began" ? "You began here" : <Ago time={arrived_at} unknown="At an unknown time" />}{by === "other" && " · not by a jump in your journal"}{found.length > 0 && ` · ${found.join(" · ")}`}</small>
+		<small>{by === "began" ? "You began here" : <Ago time={arrived_at} unknown="At an unknown time" />}{by === "other" && " · not by your own jump"}{found.length > 0 && ` · ${found.join(" · ")}`}</small>
 		{samples && <small>{samples.map(({ name, credits, was_logged }) => `${name}${credits === null ? "" : `, ${creditsText(credits)}`}${was_logged === false ? ", not logged before" : ""}`).join("; ")}</small>}
 	</li>;
 }

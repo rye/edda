@@ -13,6 +13,7 @@ import { ExplorerRoute } from "./explorer-view";
 import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
 import { Icon, type IconName } from "./ui/icon";
+import { ErrorNotice } from "./ui/states";
 
 /** Pages for everyone. Each needs a route below, and a path in `edd-ui/src/routes.rs` and in `reactRoutes` in `server.ts`. */
 const pages: { to: string; label: string; icon: IconName }[] = [
@@ -48,15 +49,17 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 	</nav>;
 }
 
-// Key only the button by page. Muting leaves the same focusable button
-// in place until navigation, without remounting the outlet or audio session.
-function HeaderSound({ audio }: { audio: MapAudio }) {
-	const [used, setUsed] = useState(false);
-	if (!used && audio.state === "off") return null;
-	return <button className={styles.sound} type="button" title={audio.label} aria-label={audio.label}
-		onClick={() => { setUsed(true); void audio.toggle(); }}>
-		<Icon name={audio.error ? "refresh-cw" : audio.state === "off" ? "play" : audio.state === "loading" ? "x" : "volume-2"} />
-	</button>;
+// Only active playback travels between pages. Key this component by path
+// so mute and failure keep the button focused until the user leaves.
+function PageSound({ audio, slot }: { audio: MapAudio; slot: HTMLDivElement }) {
+	const [listeningOnArrival] = useState(audio.state === "on" || audio.state === "loading");
+	if (!listeningOnArrival) return null;
+	return <>
+		{createPortal(<button className={styles.sound} type="button" title={audio.label} aria-label={audio.label} onClick={audio.toggle}>
+			<Icon name={audio.error ? "refresh-cw" : audio.state === "off" ? "play" : audio.state === "loading" ? "x" : "volume-2"} />
+		</button>, slot)}
+		{audio.error && <ErrorNotice>{audio.error}</ErrorNotice>}
+	</>;
 }
 
 // Keep the outlet element stable when only playback controls change.
@@ -66,10 +69,8 @@ function DashboardPages({ slot, path, children }: { slot: HTMLDivElement | null;
 	const { audio } = listening;
 	const explorer = path === "/explorer";
 	return <Listening.Provider value={listening}>
-		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}
-			{!explorer && <HeaderSound key={path} audio={audio} />}
-		</>, slot)}
-		{!explorer && audio.error && <p role="alert">{audio.error}</p>}
+		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}</>, slot)}
+		{slot && !explorer && <PageSound key={path} audio={audio} slot={slot} />}
 		{children}
 	</Listening.Provider>;
 }

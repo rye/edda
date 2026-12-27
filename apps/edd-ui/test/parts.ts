@@ -2,6 +2,7 @@
 import "../src/next/backend/backend-view";
 import "../src/next/bookmarks/page";
 import "../src/next/commander/page";
+import "../src/next/commander/ship";
 import "../src/next/explorer-targets";
 import "../src/next/find/find-panel";
 import "../src/next/orrery/engine";

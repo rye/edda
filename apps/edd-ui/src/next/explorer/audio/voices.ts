@@ -60,11 +60,13 @@ const bodies: Record<string, [string, Levels]> = {
 	water_world: ["Tidal reeds", { green: 1, halo: 0.66 }],
 	earth_like: ["Tidal reeds", { green: 1, halo: 0.66 }],
 };
+/** The voice of a star's class: all white dwarfs share one, and giants have that of their letter. */
+export const starKey = (name: string) => /^D[A-Z]*$/.test(name) ? "DA" : name === "neutron_star" ? "N" : name.replace(/_(super)?giant$/, "");
 const genera = ["bacterium", "frutexa", "tubus", "tussock"];
 export function voice(entry: Entry) {
 	const { body } = entry,
 		cl = body.class ?? "";
-	const key = /^D[A-Z]*$/.test(cl) ? "DA" : cl === "neutron_star" ? "N" : cl.replace(/_(super)?giant$/, "");
+	const key = starKey(cl);
 	const star = entry.kind === "star" && Object.hasOwn(stars, key) ? stars[key] : undefined;
 	const compact = !!star && (key === "DA" || key === "N");
 	const levels: Levels = {};

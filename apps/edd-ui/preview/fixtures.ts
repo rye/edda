@@ -398,6 +398,7 @@ export const pages: Page[] = [
 	{ name: "bookmarks-map", path: "/explorer?m=3d&t=440,-38,1890&d=260&yaw=20&pitch=50" },
 	{ name: "bookmarks-map-many", path: "/explorer?m=2d&t=412,-38,1908&d=1400", state: "long" },
 	...["first_footfall", "genomics", "farm", "trader-raw", "repair", "hotspot"].map((kind): Page => ({ name: `targets-${kind}`, path: "/explorer?m=2d&t=425,-38,1908&d=120", act: findTargets(kind), quiet: 1000 })),
+	{ name: "targets-trip", path: "/explorer?m=2d&t=425,-38,1908&d=120", before: following(activeExpedition), act: findTargets("repair"), quiet: 1000 },
 	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },

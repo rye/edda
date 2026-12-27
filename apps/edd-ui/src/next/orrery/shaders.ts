@@ -187,7 +187,8 @@ flat in vec3 toward, across, over;
 flat in float away;
 uniform vec3 forward, center, light, shine, pole;
 uniform vec3 base, second, detail, air, speck;
-uniform float size, pixels, seed, rough, layer, glow, share;
+uniform vec4 haze, wisps; // the air: its color and how much it hides, and its other color and how torn it is
+uniform float size, pixels, seed, rough, layer, glow, dense, share;
 uniform int kind;
 uniform vec4 rings[4]; // from, to, layer
 uniform int ringCount;
@@ -311,7 +312,7 @@ void main() {
 		return;
 	}
 
-	vec3 ground;
+	vec3 ground = vec3(0.);
 	float gloss = 0., veil = 0., ember = 0.;
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (glowing && kind == ${surface.gas}) {
@@ -367,7 +368,7 @@ void main() {
 		ground = mix(mix(detail, base, smoothstep(-0.45, 0.05, a)), second, smoothstep(0., 0.45, a));
 		vec3 wider = vec3(2., 2., 3.);
 		if (pixels > 20.) slope = 0.05 * (hills(q * wider + 1.4 * pull, pixels / 2.).xyz * wider * along);
-	} else if (bare) {
+	} else if (bare && haze.a < 0.995) {
 		vec3 steep, here = relief(q, steep);
 		float wide = here.x, small = here.y;
 		ground = mix(base, second, smoothstep(-0.22, 0.34, wide + 0.4 * small));
@@ -380,13 +381,26 @@ void main() {
 		}
 		ground *= 1. + 0.5 * clamp(here.z * rough, -0.35, 0.4);
 		// One with fewer pixels has no room for shades.
-		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (steep * along);
+		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (1. - haze.a) * (steep * along);
 	}
 
+	if (!glowing && haze.a > 0.) {
+		// Clouds that the wind draws out, or an even haze.
+		float torn = 0.;
+		if (wisps.a > 0. && pixels > 5.) {
+			vec3 drift = q * vec3(1.5, 1.5, 4.2);
+			drift += 0.9 * vec3(noise(q * 1.9), noise(q * 2.2 + 7.), 0.6 * noise(q * 2.1 + 3.));
+			torn = 2.2 * clouds(drift, min(octaves, 5)) * wisps.a;
+		}
+		vec3 sky = mix(haze.rgb, wisps.rgb, smoothstep(-0.25, 0.7, torn)) * (0.8 + 0.22 * torn);
+		// There is more of it in the way near the edge.
+		ground = mix(ground, sky, haze.a < 0.995 ? 1. - pow(1. - haze.a, 1. / max(facing, 0.3)) : 1.);
+		gloss *= 1. - haze.a;
+	}
 	vec3 normal = normalize(n - slope.x * east - slope.y * north);
 	float sun = dot(normal, light), day = smoothstep(-0.06, 0.1, dot(n, light));
 	float lit = max(sun, 0.) * day;
-	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(-0.22, 1.05, dot(n, light)), 0.5);
+	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(mix(-0.01, -0.36, dense), 1.05, dot(n, light)), mix(0.05, 0.8, dense));
 	for (int i = 0; i < ringCount; i++) {
 		float slope = dot(light, pole), t = -dot(n, pole) / slope;
 		float r = (length(n + light * t) - rings[i].x) / (rings[i].y - rings[i].x);
@@ -400,9 +414,9 @@ void main() {
 		vec3 half_ = normalize(light - ray);
 		c += shine * gloss * (1. - veil) * day * (0.55 * pow(max(dot(n, half_), 0.), 90.) + 0.08 * pow(max(dot(n, half_), 0.), 9.));
 	}
-	float rim = pow(1. - facing, 3.2);
+	float rim = pow(1. - facing, mix(5.6, 1.6, dense));
 	float dusk = smoothstep(-0.28, 0.5, dot(n, light));
-	c += toLinear(air) * rim * dusk * 0.8;
+	c += toLinear(air) * rim * dusk * mix(0.5, 1., dense) * (1. - 0.6 * haze.a);
 	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
 	c = pow(max(c, 0.), vec3(1. / 2.2));
 	// A speck is a mark on the map and shows its color from any side.
@@ -411,9 +425,9 @@ void main() {
 	c *= mix(0.74, 1., smoothstep(14., 90., pixels));
 	vec4 surfaceColor = vec4(c, 1.) * cover;
 	if (halo && h > 1. - aa) {
-		float out_ = (h - 1.) / 0.05;
+		float out_ = (h - 1.) / mix(0.02, 0.07, dense);
 		float side = smoothstep(-0.35, 0.6, dot(normalize(closest), light));
-		surfaceColor += vec4(air * exp(-2.6 * max(out_, 0.)) * side * 0.75 * smoothstep(10., 40., pixels), 0.) * (1. - cover);
+		surfaceColor += vec4(air * exp(-2.6 * max(out_, 0.)) * side * mix(0.45, 0.95, dense) * smoothstep(10., 40., pixels), 0.) * (1. - cover);
 	}
 	color = surfaceColor * share;
 	if (cover <= 0. && color.r + color.g + color.b < 0.003) discard;

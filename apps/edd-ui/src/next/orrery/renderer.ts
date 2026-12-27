@@ -350,13 +350,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform3f(body.at("center"), ...at(index));
 				gl.uniform1f(body.at("size"), sizes[index]! * unit);
 				gl.uniform1f(body.at("pixels"), pixels[index]!);
-				gl.uniform1f(body.at("margin"), look.surface === surface.hole ? 3 : look.air[0] + look.air[2] > 0 && look.surface !== surface.star && pixels[index]! > 8 ? 1.13 : 1 + 1.5 / pixels[index]!);
+				gl.uniform1f(body.at("margin"), look.surface === surface.hole ? 3 : look.air[0] + look.air[2] > 0 && look.surface !== surface.star && pixels[index]! > 8 ? 1.09 + 0.07 * (look.sky?.dense ?? 0.6) : 1 + 1.5 / pixels[index]!);
 				gl.uniform1i(body.at("kind"), look.surface);
 				gl.uniform3f(body.at("base"), ...look.base);
 				gl.uniform3f(body.at("speck"), ...specks[index]!);
 				gl.uniform3f(body.at("second"), ...look.second);
 				gl.uniform3f(body.at("detail"), ...look.detail);
 				gl.uniform3f(body.at("air"), ...look.air);
+				const { sky } = look;
+				gl.uniform4f(body.at("haze"), ...(sky?.haze ?? look.air), sky?.cover ?? 0);
+				gl.uniform4f(body.at("wisps"), ...(sky?.other ?? look.air), sky?.stir ?? 0);
+				gl.uniform1f(body.at("dense"), sky?.dense ?? 0.6);
 				gl.uniform3f(body.at("light"), ...light);
 				gl.uniform3f(body.at("shine"), ...shine);
 				gl.uniform3f(body.at("pole"), ...poleOf(index));

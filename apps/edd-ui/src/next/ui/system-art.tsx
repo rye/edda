@@ -29,10 +29,10 @@ const white: Color = [1, 1, 1];
  */
 export function Planet({ kind, look, rings, radius, x = 0, y = 0, r, sun = 215 }: Partial<Picture> & { kind?: string | null; x?: number; y?: number; r: number; sun?: number }) {
 	const id = useId();
-	const { surface: ground, base, second, detail, air, clouds, seed } = look ?? usual(kind ?? "").look;
+	const { surface: ground, base, second, detail, air, clouds, sky, seed } = look ?? usual(kind ?? "").look;
 	const angle = sun * Math.PI / 180;
 	const [fx, fy] = [.5 + .36 * Math.cos(angle), .5 + .36 * Math.sin(angle)];
-	const wet = ground === surface.land || ground === surface.water, middle = wet ? blend(base, air, .3) : blend(base, second, .4);
+	const wet = ground === surface.land || ground === surface.water, bare = wet ? blend(base, air, .3) : blend(base, second, .4), middle = sky ? blend(bare, sky.haze, sky.cover) : bare;
 	const spans = drawnRings({ rings, radius });
 	const by = Math.min(1, (widestRing - 1) / (Math.max(1, ...spans.map(({ to }) => to)) - 1)) || 1, strands = r < 12 ? 6 : 12;
 	const drawn = spans.map(({ ring, from, to }) => ({ from: r * (1 + (from - 1) * by), to: r * (1 + (to - 1) * by), colors: shorten(ringStrip(ring), strands) }));
@@ -61,8 +61,11 @@ export function Planet({ kind, look, rings, radius, x = 0, y = 0, r, sun = 215 }
 			<circle r={r} fill={`url(#${id}shine)`} /><circle r={r} fill={`url(#${id}night)`} /></>
 			: <circle r={r} fill={`url(#${id}light)`} />}
 		{r > 6 && !clouds && <g clipPath={`url(#${id}disk)`}>
-			<path transform={`scale(${r})`} fill={css(wet || ground === surface.cloud ? second : detail)} opacity={ground === surface.land ? .8 : ground === surface.water ? .3 : .4}
+			<path transform={`scale(${r})`} fill={css(wet || ground === surface.cloud ? second : detail)} opacity={ground === surface.land ? .8 : ground === surface.water ? .3 : .4 * (1 - (sky?.cover ?? 0))}
 				d="M-.95-.3C-.7-.62-.35-.5-.22-.3-.05-.08-.38.02-.42.2-.5.42-.72.3-.85.12ZM.1-.72C.35-.85.62-.6.7-.4.55-.2.3-.32.14-.42 0-.52-.02-.66.1-.72ZM.12.18C.4.02.72.16.68.4.6.7.3.86.14.7 0 .52-.06.3.12.18Z" />
+			{sky && <g transform="rotate(-18)" fill="none">{sky.cover > .3 && [[-.42, .16], [.08, .24], [.5, .13]].map(([y, wide]) =>
+				<path key={y} d={`M${-r} ${y! * r}Q${-r * .3} ${(y! - .14) * r} 0 ${y! * r}T${r} ${y! * r}`} stroke={css(sky.other)} strokeWidth={wide! * r} opacity={(sky.stir * sky.cover * .4).toFixed(2)} />)}
+				<circle r={r} stroke={css(sky.rim)} strokeWidth={r * (.08 + .2 * sky.dense)} opacity={(.3 + .4 * sky.dense).toFixed(2)} /></g>}
 			{wet && <><ellipse cy={-r * .97} rx={r * .5} ry={r * .16} fill="#eef8ff" opacity=".85" /><ellipse cy={r * .98} rx={r * .42} ry={r * .13} fill="#eef8ff" opacity=".8" /></>}
 			<circle r={r} fill={`url(#${id}night)`} />
 		</g>}

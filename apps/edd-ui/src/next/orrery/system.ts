@@ -27,6 +27,7 @@ export type SystemBody = OrbitBody & {
 	gravity_g?: number | null;
 	temperature_k?: number | null;
 	atmosphere?: string | null;
+	pressure_atm?: number | null;
 	gas_helium_pct?: number | null;
 	rotation_days?: number | null;
 	volcanism?: string | null;

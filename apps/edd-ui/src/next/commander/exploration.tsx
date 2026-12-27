@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { CommanderReads, Opportunity } from "../commander-api";
 import { readableSymbol } from "../names/readable";
 import { pictureOf } from "../orrery/looks";
@@ -69,15 +70,22 @@ function Holdings({ data: { unsold, coverage }, address }: { data: CommanderRead
 
 const yes = (value: boolean | null, no = "No") => value === null ? null : value ? "Yes" : no;
 function Body({ data, record }: { data: CommanderReads["bodyContext"]; /** Of the system that the page is about. */ record?: SystemRecord }) {
-	const reference = data.current_body ?? data.last_scanned_body;
+	const reference = data.current_body ?? data.last_scanned_body, address = usable(data.system?.system_address);
+	const picture = useMemo(() => {
+		const scan = reference?.dossier?.scan;
+		if (!reference || !scan?.planet_class) return undefined;
+		const reported = record && record.address === address ? record.bodies?.find(({ body_id, kind, class: of }) => String(body_id) === String(reference.body_id) && kind === "planet" && of) as SystemBody | undefined : undefined;
+		// The commander's own scan doesn't come with the pressure of its air, its rings or how fast it turns.
+		return pictureOf(reported ?? {
+			body_id: Number(reference.body_id), kind: "planet", class: scan.planet_class, landable: scan.landable, atmosphere: scan.atmosphere_type,
+			temperature_k: scan.temperature_k === null ? null : Number(scan.temperature_k),
+		}, address);
+	}, [reference, record, address]);
 	if (!reference) return <Empty title="No body yet" icon="globe">Come close to one or scan it.</Empty>;
 	const { dossier } = reference, scan = dossier?.scan, name = reference.body_name ?? dossier?.body_name;
 	const signals = dossier?.signal_reports.find(({ signals }) => signals?.length)?.signals ?? [];
-	// The journal alone has only its class.
-	const reported = record && record.address === usable(data.system?.system_address) ? record.bodies?.find(({ body_id, kind, class: of }) => String(body_id) === String(reference.body_id) && kind === "planet" && of) : undefined;
-	const picture = reported && pictureOf(reported as SystemBody, record!.address);
 	return <div className={styles.body}>
-		{scan?.planet_class && <svg viewBox="-60 -60 120 120" aria-hidden="true"><Planet kind={scan.planet_class} {...picture} r={picture && drawnRings(picture).length ? 25 : 46} /></svg>}
+		{picture && <svg viewBox="-60 -60 120 120" aria-hidden="true"><Planet {...picture} r={drawnRings(picture).length ? 25 : 46} /></svg>}
 		<div className={styles.named}><strong>{name ?? "A body without a name"}</strong><span>{data.current_body ? "" : "Last scanned · "}{scan?.planet_class ? sentence(scan.planet_class) : scan?.star_type ? `Star of class ${scan.star_type}` : "Not scanned"} · <Ago time={reference.evidence.observed_at} /></span></div>
 		{signals.length > 0 && <div className={styles.tags}>{signals.map(({ category, count: many, display_name }) => <Badge key={category} tone={category === "biological" ? "ok" : "accent"} icon={category === "biological" ? "leaf" : undefined}>
 			{many === null ? "" : `${count(many)} `}{(display_name ?? readableSymbol(category)).toLowerCase()}</Badge>)}</div>}

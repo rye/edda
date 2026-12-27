@@ -222,7 +222,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			}
 			if (dressed?.scene !== scene) dressed = dress(scene);
 			const { looks, lights, turned, rings } = dressed;
-			const { model, layout, shown: { place, screen, size: sizes, pixels, visible } } = scene;
+			const { model, layout, shown: { place, screen, size: sizes, disc, pixels, visible } } = scene;
 			// Orbits and all that belongs to them are gone before the bodies have moved far.
 			const lines = detail * Math.max(0, 1 - 3.5 * flat.share);
 			const seen = (x: number, y: number, z: number): Triple => [0, 1, 2].map(axis => view.right[axis]! * x + view.up[axis]! * y - view.forward[axis]! * z) as unknown as Triple;
@@ -322,7 +322,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				const spans = rings[index]!;
 				entry.rings.forEach((one, number) => {
 					const [from, to] = ringSpan(scene, index, one.inner_radius_km!, one.outer_radius_km!);
-					spans.set([from, to, ringDensity(one.class), ringSeed(look.seed, number)], number * 4);
+					const by = disc[index]! / sizes[index]!;
+					spans.set([from * by, to * by, ringDensity(one.class), ringSeed(look.seed, number)], number * 4);
 				});
 				const count = pixels[index]! > 9 ? Math.min(4, entry.rings.length) : 0;
 				gl.uniform1i(body.at("ringCount"), count);
@@ -426,7 +427,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 					gl.drawArrays(gl.POINTS, 0, beltRocks);
 				});
 			}
-			const ringed = nearest.filter(index => model.entries[index]!.rings.length && pixels[index]! > 1.5)
+			const ringed = nearest.filter(index => model.entries[index]!.rings.length && pixels[index]! > 1.5 && scene.drawnReach(index) > sizes[index]!)
 				.sort((a, b) => screen[b * 3 + 2]! - screen[a * 3 + 2]!);
 			if (ringed.length) {
 				begin(ring);
@@ -436,7 +437,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 					const pole = poleOf(index);
 					const { prime, side } = flat.share ? aroundPole(pole) : turned[index]!;
 					gl.uniform3f(ring.at("center"), ...at(index));
-					gl.uniform1f(ring.at("size"), sizes[index]! * unit);
+					gl.uniform1f(ring.at("size"), disc[index]! * unit);
 					gl.uniform3f(ring.at("prime"), ...prime);
 					gl.uniform3f(ring.at("side"), ...side);
 					gl.uniform3f(ring.at("pole"), ...pole);
@@ -543,7 +544,7 @@ function aroundPole(pole: Triple) {
 	return { prime, side: cross(pole, prime) };
 }
 
-/** From where to where a ring reaches, in drawn radii of its body. */
+/** From where to where a ring reaches, in radii of the disc that it goes with. */
 function ringSpan(scene: Scene, index: number, inner: number, outer: number): [number, number] {
 	const radius = radiusKm(scene.model.entries[index]!);
 	const by = scene.layout.ring[index]!;

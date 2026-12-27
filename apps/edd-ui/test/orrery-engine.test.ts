@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Engine } from "../src/next/orrery/engine";
-import { usualOptions } from "../src/next/orrery/settings";
+import { markerRadius } from "../src/next/orrery/scene";
+import { Engine, type Report } from "../src/next/orrery/engine";
+import { usualOptions, type Scale } from "../src/next/orrery/settings";
 import { readSystem, type OrreryRecord } from "../src/next/orrery/system";
 import { largeSystem } from "./orrery-fixtures";
 import { apart, binary, compact, scanned, showcase, wide } from "./orrery-showcase";
@@ -15,10 +16,11 @@ const large = { width: 1_440, height: 900 }, phone = { width: 390, height: 844 }
 const ignore = () => {};
 const canvas = { getContext: () => null, addEventListener: ignore, removeEventListener: ignore } as unknown as HTMLCanvasElement;
 /** An engine that has arrived in a system, with a graphics card that draws nothing. */
-function open(record: OrreryRecord, viewport = large) {
+function open(record: OrreryRecord, viewport = large, scale: Scale = "larger", report: (report: Report) => void = ignore) {
 	const selected: number[] = [];
-	const engine = new Engine(canvas, canvas, { select: index => { selected.push(index); }, hover: ignore, report: ignore, leave: ignore, drawn: ignore, lost: ignore, restored: ignore });
+	const engine = new Engine(canvas, canvas, { select: index => { selected.push(index); }, hover: ignore, report, leave: ignore, drawn: ignore, lost: ignore, restored: ignore });
 	engine["renderer"] = { draw: () => true, dispose: ignore } as unknown as Engine["renderer"];
+	engine.setOptions({ ...usualOptions, scale });
 	engine.resize(viewport, 1);
 	engine.setInsets({ left: 0, right: 0, top: 70, bottom: 150 });
 	engine.setSystem(readSystem(record));
@@ -112,8 +114,8 @@ test("bodies change to the compressed sizes and back without a jump", () => {
 	settle();
 	for (const compressed of [true, false]) {
 		const sizes = [scene.shown.pixels.slice()];
-		engine.setOptions({ ...usualOptions, compressed });
-			// The clocks of the two movements stand at each of these parts of the way.
+		engine.setOptions({ ...usualOptions, scale: compressed ? "compressed" : "larger" });
+		// The clocks of the two movements stand at each of these parts of the way.
 		for (let share = 0; share <= 1; share += 0.02) {
 			const { flight } = engine as unknown as { flight?: { path: { duration: number }; start: number } };
 			const lasts = flight?.path.duration ?? 1;
@@ -142,6 +144,67 @@ test("on the way in planets start as points and end with all of their size", () 
 	expect(seen[0]!).toBeLessThan(2.8);
 	seen.slice(1).forEach((size, index) => expect(size).toBeGreaterThanOrEqual(seen[index]! * 0.98));
 	expect(end).toBeGreaterThan(10);
+});
+
+test("a system opens to scale, and the way in ends with the points that it began with", () => {
+	expect(usualOptions.scale).toBe("true");
+	for (const record of [wide, showcase, binary]) {
+		const { engine, scene, paint } = open(record, large, usualOptions.scale);
+		const end = paint().pixels.slice(), main = scene.model.order[0]!;
+		for (const share of [0.6, 0.7, 0.8, 0.9, 0.97, 0.999]) {
+			engine.setApproach({ share, distance: last => last * 600 ** (1 - share), star: { x: 720, y: 400 } });
+			const { pixels } = paint();
+			scene.model.entries.forEach(({ index, kind, moon }) => {
+				if (kind === "planet" && pixels[index]) expect(pixels[index]!).toBe(moon ? markerRadius.moon : markerRadius.planet);
+			});
+			expect(pixels[main]!).toBeLessThanOrEqual(markerRadius.star);
+		}
+		expect(paint().pixels[main]!).toBeCloseTo(end[main]!, 1);
+	}
+});
+
+test("changing between the scales has no jump, even in the middle of another change", () => {
+	const view = open(wide, large, "true");
+	const { engine, paint, settle, scene } = view;
+	const step = (share: number) => {
+		engine["morph"].start = performance.now() - share * 900;
+		const { flight } = engine as unknown as { flight?: { path: { duration: number }; start: number } };
+		if (flight) flight.start = performance.now() - share * flight.path.duration;
+		return paint().pixels.slice();
+	};
+	let before: Float64Array = scene.shown.pixels.slice();
+	const smooth = (now: Float64Array) => {
+		for (const id of [0, 5, 6, 11]) expect(Math.abs(Math.log(now[view.at(id)]! / before[view.at(id)]!))).toBeLessThan(0.2);
+		before = now;
+	};
+	for (const [scale, until] of [["larger", 1], ["true", 0.5], ["larger", 0.4], ["compressed", 0.5], ["larger", 0.3], ["compressed", 1], ["true", 1]] as const) {
+		const from = engine["camera"].distance;
+		engine.setOptions({ ...usualOptions, scale });
+		for (let share = 0; share <= until; share += 0.02) smooth(step(share));
+		if (until === 1) {
+			settle();
+			before = scene.shown.pixels.slice();
+		}
+		// Between the two with real distances the view stays where it is.
+		if (scale === "larger" && until === 1) expect(engine["camera"].distance).toBe(from);
+	}
+	expect(before[view.at(6)]!).toBe(markerRadius.planet);
+});
+
+test("the note says that everything has its real size only where that is so", () => {
+	const reports: Report[] = [];
+	const { engine, settle, at } = open(wide, large, "true", report => { reports.push(report); });
+	const real = () => {
+		engine["reported"] = -1e9;
+		settle();
+		return reports.at(-1)!.real;
+	};
+	expect(real()).toBe(false);
+	engine.visit(at(6), true);
+	settle();
+	// Looking straight down on it, there is nothing else.
+	engine["camera"] = { ...engine["camera"], pitch: 89 };
+	expect(real()).toBe(true);
 });
 
 test("a finger reaches farther past the edge of a body than a mouse", () => {

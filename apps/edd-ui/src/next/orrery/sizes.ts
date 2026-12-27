@@ -1,6 +1,7 @@
 /**
- * How much larger than they are bodies are drawn when distances are to scale. A
- * planet at its real size would be far smaller than a pixel beside its orbit.
+ * How much larger than they are bodies are drawn with "Larger bodies", where only the
+ * distances are to scale. A planet at its real size would be far smaller than a pixel
+ * beside its orbit, which is what "To scale" marks with a point.
  *
  * Only the size changes: the middle of a body stays on its real place. From afar, each
  * has a size on the screen that goes with its real one, as far as there is room: it
@@ -10,7 +11,7 @@
  */
 import type { Viewport } from "../explorer/camera";
 import { radiusKm, ringReach } from "./layout";
-import { hasStar, type SystemModel } from "./system";
+import { hasStar, kmPerAu, type SystemModel } from "./system";
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const smooth = (from: number, to: number, value: number) => {
@@ -42,7 +43,14 @@ export type Sizes = {
 	readonly farthest: Float64Array;
 	/** How far the rings reach, in radii of the body. */
 	readonly ringed: Float64Array;
+	/** How far the rings of a star may reach, in astronomical units: a part of the way to the first planet outside of them. */
+	readonly ringRoom: Float64Array;
 };
+/** What goes around a star or, if it is one of a pair, around both of them. */
+function aroundStar({ orrery: { nodes }, entries }: SystemModel, index: number) {
+	const { parent, partner } = nodes[index]!;
+	return { own: entries[index]!.children, both: partner >= 0 ? entries[parent]!.children.filter(child => child !== index && child !== partner) : [] };
+}
 
 export function sizesOf(model: SystemModel): Sizes {
 	const { orrery: { nodes }, entries } = model;
@@ -69,7 +77,14 @@ export function sizesOf(model: SystemModel): Sizes {
 		}
 		room[index] = most;
 	}
-	return { wished, room, nearest, farthest, ringed };
+	const ringRoom = new Float64Array(count).fill(Infinity);
+	for (const { index, kind, rings } of entries) {
+		if (kind !== "star" || !rings.length) continue;
+		const { own, both } = aroundStar(model, index), reach = radiusKm(entries[index]!) / kmPerAu * ringed[index]!;
+		const away = [...own.map(child => nearest[child]!), ...both.map(child => nearest[child]! - farthest[index]!)].filter(away => away > reach);
+		ringRoom[index] = Math.max(reach, Math.min(...away) * ofInnermost.star);
+	}
+	return { wished, room, nearest, farthest, ringed, ringRoom };
 }
 
 /** Whether a body of a pair is the one that stands for both. */
@@ -110,17 +125,26 @@ export function enlarged(model: SystemModel, { wished, room, nearest, farthest }
 	let pixels = Math.min(wish, room[index]! * scale);
 	if (entry.kind === "star") {
 		pixels = wish;
-		const { parent, partner } = model.orrery.nodes[index]!;
-		// A star of a pair also makes room for what orbits both.
-		const around = partner >= 0 ? model.entries[parent]!.children.filter(child => child !== index && child !== partner) : [];
-		for (const child of [...entry.children, ...around]) {
-			const away = (nearest[child]! - (around.includes(child) ? farthest[index]! : 0)) * scale;
+		const { own, both } = aroundStar(model, index);
+		for (const child of [...own, ...both]) {
+			const away = (nearest[child]! - (both.includes(child) ? farthest[index]! : 0)) * scale;
 			const least = Math.min(leastStar * by, wish);
 			// One that has no room anyway takes none from the star, which gives way over a good part of the zoom.
 			if (away > 0) pixels = Math.min(pixels, wish * (clamp(away * ofInnermost.star, least, wish) / wish) ** smooth(Math.log(0.5 * least), Math.log(2 * least), Math.log(away)));
 		}
 	}
 	return pixels / scale;
+}
+
+/** The widest enlarged rings of a star, in drawn radii of it. */
+const widestRings = 3;
+/**
+ * What part of the size of an enlarged star its rings go with. They are no wider than
+ * there is room for the planets outside of them, and never narrower than they are.
+ */
+export function starRings({ ringed, ringRoom }: Sizes, index: number, drawn: number, real: number) {
+	const reach = Math.min(ringRoom[index]!, Math.max(drawn * widestRings, real * ringed[index]!));
+	return Math.min(1, reach / ringed[index]! / drawn);
 }
 
 /** The drawn size from the real and the enlarged one: soon the real one once that is larger. */

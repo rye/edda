@@ -371,8 +371,10 @@ void main() {
 	c += toLinear(air) * rim * dusk * 0.8;
 	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
 	c = pow(max(c, 0.), vec3(1. / 2.2));
-	// A speck is a mark on the map and shows its color from any side.
-	c = mix(c, mix(base, second, 0.55) * 1.15, 0.8 * (1. - smoothstep(4., 20., pixels)));
+	// A speck is a mark on the map and shows its color from any side, bright enough to be found.
+	vec3 mark = mix(base, second, 0.55) * 1.15;
+	mark *= max(1., 0.75 / max(max(mark.r, mark.g), max(mark.b, 0.05)));
+	c = mix(c, mark, 0.8 * (1. - smoothstep(4., 20., pixels)));
 	// Few pixels have no room for shades, so a bright one would only be white.
 	c *= mix(0.74, 1., smoothstep(14., 90., pixels));
 	vec4 surfaceColor = vec4(c, 1.) * cover;

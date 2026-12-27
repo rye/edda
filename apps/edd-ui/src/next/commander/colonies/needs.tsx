@@ -11,7 +11,8 @@ import styles from "./colonies.module.css";
 import { about, sellerRadius, tons, useSeller, useShip } from "./data";
 
 function Seller({ address, need, room }: { address: string; need: Need; room?: number }) {
-	const seller = useSeller(address, need.name, Math.min(need.tonnes, room ?? 100));
+	// The name can be in the language of the player's game, which the search doesn't know.
+	const seller = useSeller(address, need.id, Math.min(need.tonnes, room ?? 100));
 	if (seller.isPending) return <span className={styles.quiet} role="status">Looking…</span>;
 	if (seller.error && !seller.data) return <span className={styles.quiet}>{isBusy(seller.error) ? "Search is busy." : "Could not look."} <Button look="quiet" onClick={() => void seller.refetch()}>Try again<span className="visually-hidden"> for {need.name}</span></Button></span>;
 	const found = seller.data;
@@ -25,6 +26,7 @@ function Seller({ address, need, room }: { address: string; need: Need; room?: n
 /** Which economy sells it, for somebody who looks for a market. */
 function madeBy(id: string) {
 	const good = goodOf(id);
+	if (good && good.from.length > 4) return "Most economies";
 	return good && good.from.map(({ economy, only }) => `${economyNames[economy]}${only === "surface" ? " on the ground" : only === "orbit" ? " in orbit" : ""}`).join(" or ");
 }
 

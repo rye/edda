@@ -26,7 +26,7 @@ function oneByOne<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
 	last = turn.catch(() => {});
 	return turn;
 }
-/** The nearest market with at least `stock` tonnes of something. Null if there is none in reach. Carriers move, so they don't count. */
+/** The nearest market with at least `stock` tonnes of something, by its name in the game's files. Null if there is none in reach. Carriers move, so they don't count. */
 export const useSeller = (address: string, commodity: string, stock: number) => usePlaceQuery(["seller", address, commodity, stock], (signal, credentials) => oneByOne(signal, async () => {
 	const { rows } = await runSearch({ path: "/v1/dashboard/search/galaxy/markets", body: {
 		near_system: address, radius_ly: sellerRadius, limit: 1, filter: { commodity, side: "buy", min_quantity: stock, order: "distance", station: { include_carriers: false } },
@@ -44,10 +44,11 @@ export function useShip(): { name: string; room: number } | undefined {
 }
 
 export const needsOf = (resources: readonly Requirement[]): Need[] => resources.filter(({ remaining }) => remaining > 0).map(({ name, display_name, remaining }) => ({ id: name, name: display_name, tonnes: remaining })).sort((a, b) => b.tonnes - a.tonnes);
-/** What a depot says for the step that it belongs to. Undefined if it says nothing, or if the construction failed. */
+/** What a depot says for the step that it belongs to. Undefined if it says nothing. */
 export function siteReport(depot: Depot | null | undefined): SiteReport | undefined {
 	const build = depotBuild(depot);
-	if (!build || build.stage === "failed") return;
+	if (!build) return;
+	if (build.stage === "failed") return { state: "planned" };
 	const resources = depot?.snapshot?.resources;
 	return build.stage === "complete" ? { state: "built" } : { state: "building", ...(resources?.length && { needs: needsOf(resources) }) };
 }

@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { settingOf, type Setting } from "../../colony/bodies";
 import { buildingOf, isPort } from "../../colony/buildings";
-import { goals, suggest } from "../../colony/goals";
+import { goals, suggest, type Suggestion } from "../../colony/goals";
 import { limits, newPlan, newStep, type GoalId, type Step } from "../../colony/plan";
 import { inLikelyOrder, outsideOf, portLike, standingIn, standingStep, type Standing } from "../../colony/standing";
 import { explain, useSites } from "../../places/api";
@@ -15,6 +15,8 @@ import type { Plans } from "./store";
 
 /** What the player says about something that stands. An empty building leaves it out of the plan. */
 type Answers = Readonly<Record<string, { building?: string; body?: number | null }>>;
+
+const these = ({ length }: Suggestion["steps"]) => length === 1 ? "this one" : `these ${length}`;
 
 export function Start({ address, save }: { address: string; save: Plans["save"] }) {
 	const system = useColonySystem(address), record = system.data, sites = useSites(true), go = useGo();
@@ -32,6 +34,8 @@ export function Start({ address, save }: { address: string; save: Plans["save"] 
 			asks: there.some(({ building }) => isPort(building)) || portLike(known).some(({ guess }) => guess) ? undefined : answered.find(({ building }) => building === undefined)?.one,
 		};
 	}, [answers, known, setting]);
+	const listOf = (steps: Suggestion["steps"], first = 1) => <ol start={first}>{steps.map(({ building, body, why }, index) => <li key={index}><strong>{buildingOf(building)!.name}</strong>{body !== null && <span> at {bodyWords(setting!.grounds.get(body)!, record!.name)}</span>}<p>{why}</p></li>)}</ol>;
+	const added = (steps: Suggestion["steps"]) => steps.map(({ building, body }) => newStep(building, body));
 	const begin = (goal: GoalId | null, steps: Step[]) => {
 		const plan = { ...newPlan({ address, name: record!.name }, goal), steps: [...standing, ...steps] };
 		void save(plan);
@@ -49,12 +53,14 @@ export function Start({ address, save }: { address: string; save: Plans["save"] 
 			{!setting!.grounds.size && <Notice tone="warn">Nobody reported the bodies of this system. Scan it first, and the suggestions know where to build.</Notice>}
 			{known.length > 0 && <There known={known} answers={answers} answer={(id, next) => setAnswers(old => ({ ...old, [id]: { ...old[id], ...next } }))} record={record} setting={setting!} />}
 			{asks && <Notice tone="warn">First say above which building {asks.name} is. What comes next depends on it.</Notice>}
-			<Grid min="19rem">{offers.map(({ goal, steps, warning, uses }) => <Panel key={goal.id} title={goal.title} note={goal.about} className={styles.goal}>
+			<Grid min="19rem">{offers.map(({ goal, steps, extra, warning, uses }) => <Panel key={goal.id} title={goal.title} note={goal.about} className={styles.goal}>
 				{warning && <p className={styles.caution}>{warning}</p>}
 				{uses && <p>{uses} serves this goal.</p>}
-				{steps.length > 0 && <ol>{steps.map(({ building, body, why }, index) => <li key={index}><strong>{buildingOf(building)!.name}</strong>{body !== null && <span> at {bodyWords(setting!.grounds.get(body)!, record.name)}</span>}<p>{why}</p></li>)}</ol>}
-				<Button look={warning ? "plain" : "primary"} disabled={asks !== undefined} onClick={() => begin(goal.id, steps.map(({ building, body }) => newStep(building, body)))}>
-					{steps.length ? standing.length ? `Add these ${steps.length}` : `Start with these ${steps.length}` : "Start with what stands here"}<span className="visually-hidden">, {goal.title}</span></Button>
+				{steps.length > 0 && listOf(steps)}
+				<Button look={warning ? "plain" : "primary"} disabled={asks !== undefined} onClick={() => begin(goal.id, added(steps))}>
+					{steps.length ? standing.length ? `Add ${these(steps)}` : `Start with ${these(steps)}` : "Start with what stands here"}<span className="visually-hidden">, {goal.title}</span></Button>
+				{extra && <><h3>Then, if you like</h3><p>{goal.better}</p>{listOf(extra, steps.length + 1)}
+					<Button disabled={asks !== undefined} onClick={() => begin(goal.id, added([...steps, ...extra]))}>{standing.length ? "Add" : "Start with"} all {steps.length + extra.length}<span className="visually-hidden">, {goal.title}</span></Button></>}
 			</Panel>)}</Grid>
 			<Panel title="Something else" note={standing.length ? "Start with what stands here and choose every other building yourself." : "Start with an empty plan and choose every building yourself."}>
 				<Button disabled={asks !== undefined} onClick={() => begin(null, [])}>{standing.length ? "Start with nothing else" : "Start from nothing"}</Button></Panel>

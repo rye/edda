@@ -17,7 +17,7 @@ export const sources: readonly Source[] = [
 	},
 	{
 		name: "Frontier: later updates", url: "https://store.steampowered.com/news/app/359320", date: "2026-12-17", license: "Patch notes, only cited",
-		gives: "Technology for shipyards (May 2025), the two strongest economies no longer lose goods (August 2025), and the weight of the first port (November 2025). Later notes changed no link.",
+		gives: "A single large port counts as technology 35 at least, which opens its shipyard and outfitting (May 2025), the two strongest economies no longer lose goods (August 2025), and the weight of the first port (November 2025). Later notes changed no link.",
 	},
 	{
 		name: "Raven Colonial", url: "https://github.com/njthomson/RavenColonialWeb", date: "2026-12-23", license: "GPL-3.0",
@@ -40,7 +40,11 @@ export const sources: readonly Source[] = [
 /** What stays uncertain, for the player to read. Each is the careful reading where sources disagree. */
 export const doubts: readonly string[] = [
 	"Players measured how much links and boosts count. Frontier publishes only which there are, and patches can change them.",
-	"Sources disagree about the price of the fifth and later large ports. The plan uses the higher one.",
+	"Three sources count all large ports together for the price of the next one. From the sixth after the first port on, a Coriolis or Asteroid Base costs 12 points or 11. The plan uses 12. ED Colonisation Planner counts tier 2 and tier 3 separately, so a second Coriolis would cost 5 points there instead of 3.",
+	"Frontier's notes say that agriculture is weaker where the star always shines on the same side. A measurement in the game found no difference, but one for rock and ice, which the notes don't name. The forecast makes both weaker.",
+	"That water worlds are good for agriculture was measured by players. Frontier's notes name them only for tourism.",
+	"Some economies sell combat stabilizers and battle weapons only under certain governments. Sources disagree about biowaste and a few others. The forecast never calls these likely.",
+	"The effects on the system are scaled for the first port and for everything after it, losses included. Frontier's notes don't say whether losses are.",
 	"Small and medium research settlements cost a tier 2 point here. Older lists say that they give one.",
 	"The amounts on the shopping list come from one list that several community tools share. Real construction sites ask for a few percent more or less. Once you dock at a site, its own list counts.",
 	"How much a market has in stock depends on its population and grows over weeks. The plan doesn't estimate it.",

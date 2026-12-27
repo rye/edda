@@ -18,9 +18,12 @@ the standing one out. A goal suggests only what is still missing.
 
 Plans are only kept until the page is closed or reloaded. The pages say so. They only
 know `PlanStore` in `src/next/commander/colonies/store.ts`, and `colony/plan.ts` says
-what a stored plan looks like: format version 1, at most 200 buildings and 64 KiB,
-with system addresses and station IDs as decimal strings. `readPlan` refuses
-everything else.
+what a stored plan looks like: format version 1, at most 200 buildings and notes about
+250 bodies, names of 80 and notes of 4,000 characters, with system addresses and station
+IDs as decimal strings. A plan that is full in every way still fits in the 128 KiB that a
+stored plan can have. `readPlan` refuses everything else, and `clean` makes typed text
+fit before it gets that far. A text that couldn't be kept stays in its field with "Try
+again".
 
 ## Where the parts are
 
@@ -51,28 +54,49 @@ or weaker, and which economies a body gives
 No later patch note up to December 2026 changes that. How much each part counts was
 measured by players. The pages therefore call every forecast an estimate.
 
-Where sources disagree, the planner keeps the careful value and says so:
+Where sources disagree, the planner keeps the careful value. The pages say the same under
+"How sure is this?", from `sources.ts`:
 
-- **Fifth and later large ports:** one source rounds the price to 11 points, others to
-  12. The planner uses 12.
+- **Price of large ports:** three sources count tier 2 and tier 3 ports together. From the
+  sixth after the first port on, a tier 2 port then costs 12 points or, by one of them, 11.
+  The planner uses 12. ED Colonisation Planner counts each tier for itself, so a second
+  Coriolis would cost 5 points instead of 3.
+- **Effects on the system:** Frontier revised the extra effect of the first port once. The
+  planner uses the later numbers, 40% more (technology 20%), and 10 to 25% less for
+  everything after it. It scales losses, too, as other planners do. Frontier doesn't say.
+- **Agriculture:** Frontier's notes say that a tidally locked body weakens it. One
+  measurement found no difference, but one for rocky ice bodies. The planner lets both
+  weaken it. That water worlds help it was measured, too. Frontier's notes name them only
+  for tourism.
 - **Small and medium research settlements:** older lists let them give a tier 2 point.
   Newer ones, and the planner, let them cost one.
-- **Effects of the Satellite, Tourist Installation, Space Bar and large tourist
-  settlement:** sources differ by a few points. The list of buildings names each.
-- **The first port:** the first patch note about its extra effect was revised later. The
-  planner uses the revised numbers, 40% more (technology 20%), and 10 to 25% less for
-  everything after it. Losses are not reduced.
+- **Single buildings:** sources differ by a few points about the Satellite, Tourist
+  Installation, Space Bar and large tourist settlement, and one suspects that the
+  Scientific Planetary Outpost opens without a commodity market. The list of buildings
+  says so at each.
 - **Reserves:** other planners assume pristine reserves if nobody reported them. This
   one leaves them out and asks the player.
-- **Who sells it:** sources disagree about five goods, among them computer components and
-  muon imagers. The planner never calls these likely.
+- **Who sells it:** some goods depend on the government, such as combat stabilizers and
+  battle weapons, and sources disagree about others, such as biowaste, computer components
+  and water from extraction. The planner never calls these likely.
 
-A body's unknown life, geological sites, tidal lock, volcanism or landing are never
-taken for "no". The forecast names what is missing, and the player can enter it. How
+A system with a single tier 2 or 3 port counts as technology 35 at least, which usually
+opens its shipyard and outfitting (Frontier's Update 3.1, May 2025). So the outfitting goal
+starts with one Coriolis, and offers hubs for a better choice of modules and ships. With a
+second large port the promise no longer holds, and the planner goes by the technology that
+the buildings add up to.
+
+What is built has been paid for. Its place in the build order changes neither the points
+that are left nor whether a later step can be paid.
+
+A body's unknown life, geological sites, tidal lock, volcanism, rings, terraforming or
+landing are never taken for "no". The forecast names what is missing, and the player can
+enter most of it. Life and geological sites only count where ships can land. How
 many building sites a body has is only shown in the game, so the player enters that too.
 
 A construction site that the player links to a step counts more than any table: its own
-list of needs replaces the usual amounts, and its progress replaces the noted state.
+list of needs replaces the usual amounts, and its progress replaces the noted state. If
+its construction failed, the step says so and counts as planned again.
 
 ## Amounts of materials
 
@@ -90,7 +114,7 @@ percent, so the pages say "about" until the player docks at the site.
 | [ED Colonisation Planner](https://github.com/gaborauth/ed-colonisation-planner) | 2026-08-31 | GPL-3.0 | Second opinion, readings from the game |
 | [DaftMav's Colonization Construction](https://forums.frontier.co.uk/threads/v3-of-the-colonization-construction-spreadsheet-is-now-available.635762/), version 3.4 | 2026-08-31 | Not stated; cited | Amounts of materials, points, effects, who sells what |
 | [EDColonisation wiki](https://wiki.herzbube.ch/wiki/EDColonisation) | 2026-10-12 | CC BY-SA 4.0 | Check on who sells what |
-| [Mechan's guide](https://svbkresearchinstitute.com/colonization) | Game version 4.2.2 | Not stated; cited | Check on strengths and prices |
+| [Mechan's guide](https://docs.google.com/document/d/1toXyDQglwVACFKx8umXhP8QcMSAUYPcP6k3STIV2-hE) | Game version 4.2.2 | Not stated; cited | Check on strengths and prices |
 
 No code or data file of these projects is in this repository.
 

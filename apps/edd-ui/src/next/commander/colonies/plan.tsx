@@ -1,10 +1,11 @@
 /** One plan, one view at a time. */
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { buildingOf, canBeFirst, effectNames, type Effects } from "../../colony/buildings";
+import { shipyardTechnology } from "../../colony/effects";
 import { goalOf, goals } from "../../colony/goals";
 import { trips, tonnes } from "../../colony/materials";
 import { overviewOf, shopping, type Overview, type SiteReport } from "../../colony/overview";
-import { limits, type GoalId, type Plan } from "../../colony/plan";
+import { clean, limits, type GoalId, type Plan } from "../../colony/plan";
 import { pointsText } from "../../colony/points";
 import { missingFrom, standingIn, standingStep, type Standing } from "../../colony/standing";
 import { explain, useDepots, useSites } from "../../places/api";
@@ -17,13 +18,13 @@ import styles from "./colonies.module.css";
 import { about, siteReport, tons, useColonySystem, useGo, useShip, type ColonySystem, type Place } from "./data";
 import { Forecasts } from "./forecast";
 import { Load, Needs, useRoom } from "./needs";
-import { Back, BuildingOptions, NotKept, Rules, standingWords, type PlanView } from "./parts";
+import { Back, BuildingOptions, NotDone, NotKept, Rules, standingWords, useDraft, type PlanView } from "./parts";
 import { Steps } from "./steps";
 import type { Plans } from "./store";
 
 const views = [{ id: "order", label: "Build order" }, { id: "bodies", label: "Bodies" }, { id: "economies", label: "Economies" }, { id: "shopping", label: "Shopping list" }] as const;
 
-export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["update"]; remove: Plans["remove"] }) {
+export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["update"]; remove: (plan: Plan) => void }) {
 	const view = useTab(views, "view"), adding = (usePageLocation().search as Place).add !== undefined;
 	const system = useColonySystem(plan.system.address), record = system.data ?? undefined;
 	const linked = useMemo(() => plan.steps.flatMap(({ market }) => market ?? []), [plan.steps]);
@@ -35,18 +36,18 @@ export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["
 	})), [depots.data]);
 	const sites = useSites(true), known = useMemo(() => standingIn(plan.system, record?.stations ?? [], sites.data ?? []), [plan.system, record, sites.data]);
 	const overview = useMemo(() => overviewOf(plan, record ?? { name: plan.system.name }, reports, known), [plan, record, reports, known]);
-	const change: PlanView["change"] = next => void update(plan.id, next).then(kept => setRejected(!kept));
+	const change: PlanView["change"] = async next => { const kept = await update(plan.id, next); setRejected(!kept); return kept; };
 	const left = useMemo(() => tonnes(shopping(overview.steps)), [overview]), exact = overview.steps.every(({ exact, state }) => exact || state === "built"), built = overview.steps.filter(({ state }) => state === "built").length;
 	const shared: PlanView = { plan, overview, record, change };
 	return <>
 		<Hero size="small" seed={plan.system.address} eyebrow={<Back />} title={<span className={styles.title}><SystemName name={plan.system.name} address={plan.system.address} /></span>} lede={goalOf(plan.goal)?.title ?? "A plan without a goal"}
-			actions={<Menu label="More" name="More about this plan" icon="ellipsis"><MenuItem icon="x" note="The plan is gone for good. Nothing changes in the game." onClick={() => { void remove(plan.id); void go({}, true); }}>Delete this plan</MenuItem></Menu>}
+			actions={<Menu label="More" name="More about this plan" icon="ellipsis"><MenuItem icon="x" note="Nothing changes in the game." onClick={() => { remove(plan); void go({}, true); }}>Delete this plan</MenuItem></Menu>}
 			strip={<StatStrip>
 				<Stat label="Built" value={`${built} of ${plan.steps.length}`} /><Stat label="Still to bring" value={exact ? tons(left) : `~${about(left)}`} note={ship && left > 0 ? `${plural(trips(left, ship.room)!, "trip")} with ${tons(ship.room)} each` : undefined} />
 				<Stat label="Points at the end" value={pointsText(overview.ledger.left)?.replaceAll(/tier (\d) points?/g, "T$1").replace(" and ", ", ") ?? "0"} />
 			</StatStrip>} tabs={<Tabs tabs={views} label="Plan" name="view" />} />
 		<NotKept />
-		{rejected && <Notice tone="danger">Your last change could not be kept. You see the plan as it was before.</Notice>}
+		{rejected && <Notice tone="danger">Your last change could not be kept. The plan is as it was before.</Notice>}
 		{Boolean(system.error) && !record && <ErrorNotice retry={() => void system.refetch()}>The bodies and stations of this system could not be loaded, so the plan can't check what fits. {explain(system.error)}</ErrorNotice>}
 		{Boolean(depots.error) && <ErrorNotice retry={() => void depots.refetch()}>Your construction reports could not be loaded, so the plan may be behind. {explain(depots.error)}</ErrorNotice>}
 		{system.isPending ? <Panel><Loading label="Loading the system" lines={8} /></Panel>
@@ -74,7 +75,7 @@ function Order(shared: PlanView & { missing: readonly Standing[] }) {
 					<option value="">Something else</option>{goals.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}</select></Field>
 				{overview.goal && <p className={styles.verdict}><Badge tone={overview.goal.reached ? "ok" : "warn"} icon={overview.goal.reached ? "check" : "clock"}>{overview.goal.reached ? "Likely" : "Not yet"}</Badge> {overview.goal.text}</p>}
 			</Panel>
-			<Panel title="The whole system" note="What all buildings do together, by estimate."><Totals effects={overview.effects} /></Panel>
+			<Panel title="The whole system" note={`What all buildings do together, by estimate.${overview.large === 1 && overview.effects.technology === shipyardTechnology ? ` With a single large port, technology counts as ${shipyardTechnology} at least.` : ""}`}><Totals effects={overview.effects} /></Panel>
 			<Panel title="Points you already have" note="From buildings that this plan doesn't list."><Balance plan={plan} change={change} /></Panel>
 			<Notes key={plan.id} plan={plan} change={change} />
 			<Rules />
@@ -92,21 +93,22 @@ function Balance({ plan, change }: Pick<PlanView, "plan" | "change">) {
 }
 
 function Notes({ plan, change }: Pick<PlanView, "plan" | "change">) {
-	const [text, setText] = useState(plan.notes), latest = useRef(text);
-	return <Panel title="Notes"><textarea className={styles.notes} aria-label="Notes" rows={5} maxLength={limits.notes} value={text}
-		onChange={({ target }) => { setText(target.value); latest.current = target.value; }} onBlur={() => { if (latest.current !== plan.notes) change(plan => ({ ...plan, notes: latest.current })); }} /></Panel>;
+	const { text, set, done, failed } = useDraft(plan.notes, text => clean(text, limits.notes, true), notes => change(plan => ({ ...plan, notes })));
+	return <Panel title="Notes"><textarea className={styles.notes} aria-label="Notes" rows={5} maxLength={limits.notes} value={text} onChange={({ target }) => set(target.value)} onBlur={() => void done()} />
+		{failed && <NotDone again={() => void done()} />}</Panel>;
 }
 
 /** What is in the system already and isn't in the plan: construction sites of the commander, and what somebody reported. */
 function Found({ plan, change, missing }: PlanView & { missing: readonly Standing[] }) {
-	const free = plan.steps.filter(({ market }) => market === null);
+	const free = plan.steps.filter(({ market }) => market === null), full = plan.steps.length >= limits.steps;
 	// What stands comes before everything that is still planned.
 	const add = (one: Standing, building: string) => change(plan => ({ ...plan, steps: [...plan.steps.filter(({ state }) => state !== "planned"), standingStep(one, building), ...plan.steps.filter(({ state }) => state === "planned")] }));
 	if (!missing.length) return null;
 	return <Panel title="Already in this system" note="The points and links of these only count once they are part of the plan.">
+		{full && <Notice tone="warn">A plan holds {limits.steps} buildings at most. You can still say which step one of these is.</Notice>}
 		<ul className={styles.found}>
 			{missing.slice(0, 20).map(one => { const { ids: [id], name, guess, state, place } = one, fits = (building: string) => !place || buildingOf(building)!.place === place; return <li key={id}><div><strong>{name}</strong><small>{standingWords(one)}</small></div>
-				{guess ? <Button icon="plus" onClick={() => add(one, guess.id)}>Add<span className="visually-hidden"> {name}</span></Button>
+				{guess ? <Button icon="plus" disabled={full} onClick={() => add(one, guess.id)}>Add<span className="visually-hidden"> {name}</span></Button>
 				: <select aria-label={`Which building is ${name}?`} value="" onChange={({ target }) => {
 					const [kind, chosen] = target.value.split(" ");
 					if (kind === "step") change(plan => ({ ...plan, steps: plan.steps.map(step => step.id === chosen ? { ...step, market: id!, state } : step) }));
@@ -114,7 +116,7 @@ function Found({ plan, change, missing }: PlanView & { missing: readonly Standin
 				}}>
 					<option value="" disabled>Which building is it?</option>
 					{free.some(({ building }) => fits(building)) && <optgroup label="A step of this plan">{free.filter(({ building }) => fits(building)).map(step => <option key={step.id} value={`step ${step.id}`}>{plan.steps.indexOf(step) + 1}. {step.name || buildingOf(step.building)!.name}</option>)}</optgroup>}
-					<optgroup label="Another building"><BuildingOptions place={place} prefix="new " /></optgroup>
+					{!full && <optgroup label="Another building"><BuildingOptions place={place} prefix="new " /></optgroup>}
 				</select>}</li>; })}
 		</ul>
 		{missing.length > 20 && <p className={styles.quiet}>And {plural(missing.length - 20, "more place")}.</p>}

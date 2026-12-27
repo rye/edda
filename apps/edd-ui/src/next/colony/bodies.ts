@@ -33,6 +33,7 @@ export interface Ground {
 	rings: boolean | null;
 	terraformable: boolean | null;
 	volcanic: boolean | null;
+	/** Life and geological sites only count where ships can land. */
 	biological: boolean | null;
 	geological: boolean | null;
 	/** Whether it and every planet it circles always show the same side to what they circle, up to the star. */
@@ -51,6 +52,8 @@ function kindOf(body: Body): BodyKind {
 	if (name === "high_metal_content" || name === "metal_rich") return "metal";
 	return (["earth_like", "water_world", "ammonia_world", "rocky_ice", "rocky", "icy"] as const).find(kind => kind === name) ?? "unknown";
 }
+
+const neverLandable: readonly BodyKind[] = ["gas_giant", "earth_like", "water_world", "ammonia_world"];
 
 /** Whether a body has a signal. They are reported all at once, so without any nobody knows. */
 const signal = (body: Body, name: string) => {
@@ -84,16 +87,17 @@ export function settingOf(record: Pick<SystemRecord, "name" | "bodies"> & { rese
 		const own = corrections.get(body.body_id) ?? {};
 		const star = body.kind === "star", remnant = star ? remnantOf(body.class) : undefined;
 		if (remnant) remnants.add(remnant);
+		const kind = kindOf(body), landable = star || neverLandable.includes(kind) ? false : body.landable ?? null;
 		grounds.set(body.body_id, {
 			id: body.body_id, name: body.name ?? `Body ${body.body_id}`, parent: typeof body.parent_id === "number" ? body.parent_id : null,
-			kind: kindOf(body), class: body.class ?? null, arrival: number(body.arrival_ls), gravity: number(body.gravity_g),
-			landable: star || kindOf(body) === "gas_giant" ? false : body.landable ?? null,
+			kind, class: body.class ?? null, arrival: number(body.arrival_ls), gravity: number(body.gravity_g),
+			landable,
 			// A scan lists rings if there are any.
 			rings: body.rings?.length ? true : body.scanned_at ? false : null,
 			terraformable: star ? false : said(body.terraforming, text => text === "terraformable" || text === "terraforming"),
 			volcanic: star ? false : said(body.volcanism, text => text !== "none"),
-			biological: own.biological ?? (star ? false : genera(body).length > 0 || signal(body, "biological")),
-			geological: own.geological ?? (star ? false : signal(body, "geological")),
+			biological: landable === false ? false : own.biological ?? (genera(body).length > 0 || signal(body, "biological")),
+			geological: landable === false ? false : own.geological ?? signal(body, "geological"),
 			locked: own.locked ?? (star ? false : lockedToStar(body, bodies)),
 			sites: { orbit: own.orbit ?? null, surface: own.surface ?? null },
 		});

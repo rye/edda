@@ -79,6 +79,7 @@
 .obstacles svg { translate: 0 .15em; color: var(--info); }
 .obstacles [data-kind=never] svg { color: var(--danger); }
 .obstacles [data-kind=later] svg { color: var(--warn); }
+.notDone { display: block; margin-top: .3rem; color: var(--danger); font-size: .9375rem; }
 .details { display: grid; gap: .8rem; padding: .4rem .6rem 1.2rem; }
 .verdict { margin-top: 1rem; color: var(--soft); }
 .totals { display: grid; gap: .45rem; }

@@ -109,7 +109,7 @@ export const buildings: readonly Building[] = [
 		["dodec", "Dodec Starport", 3, "body", [-4, 8, 9, 7, 10], [8, 4], "Dodec 4/11/5, Quint Truss 4/11/5, Dec Truss 4/11/5", "The largest port in orbit. You have to buy the right to build one first."],
 	]),
 	...rows("installation", "orbit", [
-		["satellite", "Satellite", 1, null, [0, 0, 1, 2, 1], none, "Angelia, Eirene, Hermes", "One of the cheapest ways to a tier 2 point. It allows tourist settlements.", { unsure: "Sources differ on whether it adds to wealth or to development." }],
+		["satellite", "Satellite", 1, null, [0, 0, 1, 2, 1], none, "Angelia, Eirene, Hermes", "One of the cheapest ways to a tier 2 point. It allows tourist settlements.", { unsure: "Sources differ on whether it adds to wealth or to development, and whether 1 or 2 to the standard of living." }],
 		["communications", "Communications Station", 1, null, [1, 3, 0, 0, 0], none, "Aletheia, Pistis, Soter", "A cheap tier 2 point that also raises technology. It allows the Exploration Hub."],
 		["relay", "Relay Station", 1, "high_tech", [1, 0, 0, 0, 1], none, "Enodia, Ichnaea", "A cheap tier 2 point that adds high tech to the port it links to. It allows the Security Station."],
 		["space_farm", "Space Farm", 1, "agriculture", [0, 0, 0, 5, 1], none, "Demeter", "A cheap tier 2 point that adds agriculture to the port it links to and raises the standard of living."],
@@ -121,12 +121,12 @@ export const buildings: readonly Building[] = [
 		["medical_installation", "Medical Installation", 2, "high_tech", [0, 3, 0, 5, 0], none, "Asclepius, Eupraxia", "Adds high tech to the port it links to, and brings Vista Genomics to ports that lack it."],
 		["research_station", "Research Station", 2, "high_tech", [0, 8, 0, 0, 3], none, "Astraeus, Coeus, Dione, Dodona", "Raises technology a lot and adds high tech to the port it links to.", { needs: "laboratory" }],
 		["tourist_installation", "Tourist Installation", 2, "tourism", [-3, 0, 6, 0, 3], none, "Hedone, Opora, Pasithea", "Adds tourism to the port it links to, and brings commodity markets to outposts that lack one.", { needs: "resort", unsure: "Sources differ on whether it adds to wealth or to the standard of living." }],
-		["space_bar", "Space Bar", 2, "tourism", [-2, 0, 0, 3, 0], none, "Bacchus, Dionysus", "Adds tourism to the port it links to, and brings commodity markets to outposts that lack one.", { unsure: "Some sources say that it also adds 3 wealth." }],
+		["space_bar", "Space Bar", 2, "tourism", [-2, 0, 0, 3, 0], none, "Bacchus, Dionysus", "Adds tourism to the port it links to, and brings commodity markets to outposts that lack one.", { unsure: "Two sources say that it also adds 3 wealth." }],
 	]),
 	...rows("outpost", "surface", [
 		["civilian_surface_outpost", "Civilian Planetary Outpost", 1, "body", [-2, 0, 0, 3, 0], [2, 1], "Hestia 4/4/4, Decima 4/4/4, Nona 4/4/4, Clotho 4/4/2, Atropos 4/2/2, Lachesis 4/2/2", "The cheapest port with large pads. It takes the economies of the body it stands on."],
 		["industrial_surface_outpost", "Industrial Planetary Outpost", 1, "industrial", [-1, 0, 3, 0, 0], few, "Hephaestus 4/4/4, Opis 4/4/4, Tethys 4/4/4, Mefitis 4/4/2, Ponos 4/2/2, Bia 4/2/2", "A port with large pads that is industrial wherever it stands."],
-		["scientific_surface_outpost", "Scientific Planetary Outpost", 1, "high_tech", [-1, 5, 0, 0, 1], few, "Necessitas 4/4/4, Ananke 4/4/4, Providentia 4/4/4, Porrima 4/4/2, Fauna 4/2/2, Antevorta 4/2/2", "A port with large pads that is high tech wherever it stands."],
+		["scientific_surface_outpost", "Scientific Planetary Outpost", 1, "high_tech", [-1, 5, 0, 0, 1], few, "Necessitas 4/4/4, Ananke 4/4/4, Providentia 4/4/4, Porrima 4/4/2, Fauna 4/2/2, Antevorta 4/2/2", "A port with large pads that is high tech wherever it stands.", { unsure: "One source says that it opens without a commodity market." }],
 	]),
 	...rows("starport", "surface", [
 		["planetary_port", "Planetary Port", 3, "body", [-3, 5, 5, 7, 10], [10, 10], "Zeus 4/4/8, Hera 4/4/8, Poseidon 4/4/8, Aphrodite 4/4/8", "The largest port on the ground, for the most people. It takes the economies of the body it stands on."],

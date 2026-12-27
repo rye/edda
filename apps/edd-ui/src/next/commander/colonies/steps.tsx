@@ -3,13 +3,13 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { buildingOf } from "../../colony/buildings";
 import { tonnes } from "../../colony/materials";
 import type { Planned } from "../../colony/overview";
-import { limits, moved, states, type State, type Step } from "../../colony/plan";
+import { clean, limits, moved, states, type State, type Step } from "../../colony/plan";
 import { isIn, siteName } from "../../colony/standing";
 import { useSites } from "../../places/api";
 import { Badge, Button, Empty, Field, Icon, type Tone } from "../../ui";
 import styles from "./colonies.module.css";
 import { about, tons } from "./data";
-import { BodySelect, bodyWords, BuildingOptions, economyText, effectText, Obstacles, Price, type PlanView } from "./parts";
+import { BodySelect, bodyWords, BuildingOptions, economyText, effectText, NotDone, Obstacles, Price, useDraft, type PlanView } from "./parts";
 
 const stateWords: Record<State, [text: string, tone: Tone]> = { planned: ["Planned", "quiet"], building: ["Under construction", "info"], built: ["Built", "ok"] };
 
@@ -71,24 +71,26 @@ export function Steps(shared: PlanView) {
 }
 
 function Row({ planned, index, move, ...shared }: PlanView & { planned: Planned; index: number; move: (to: number) => void }) {
-	const { step, building, name, ground, state, entry, obstacles, needs, exact } = planned, { plan } = shared;
+	const { step, building, name, ground, state, failed, entry, obstacles, needs, exact } = planned, { plan } = shared;
 	const [open, setOpen] = useState(false);
-	const [word, tone] = stateWords[state];
-	return <details className={styles.step} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+	const [word, tone]: readonly [string, Tone] = failed ? ["Failed", "danger"] : stateWords[state];
+	return <div><details className={styles.step} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
 		<summary>
 			<span className={styles.stepName}><strong>{name}</strong><small>{name !== building.name && `${building.name}, `}{ground ? `at ${bodyWords(ground, plan.system.name)}` : "no body yet"}</small></span>
 			<Price cost={entry.cost} gives={entry.gives} first={entry.first} stands={state !== "planned"} />
-			<span className={styles.left}>Left: <b>{entry.left.two}</b> T2 <b>{entry.left.three}</b> T3</span>
+			<span className={styles.left}>{state !== "built" && <>Left: <b>{entry.left.two}</b> T2 <b>{entry.left.three}</b> T3</>}</span>
 			<Badge tone={tone}>{word}</Badge>
 			<Icon name="chevron-down" />
 		</summary>
-		{/* What stops a step has to be seen without opening it. */}
-		<Obstacles list={obstacles.filter(({ kind }) => open || kind !== "note")} />
-		{open && <Details {...shared} step={step} good={building.good} facts={[economyText(building), effectText(building.effects), needs.length > 0 && (exact ? `Still needs ${tons(tonnes(needs))}` : `Takes about ${about(tonnes(needs))}`), building.unsure]} index={index} move={move} state={state} />}
-	</details>;
+		{open && <Obstacles list={obstacles} />}
+		{open && <Details {...shared} step={step} good={building.good} facts={[economyText(building), effectText(building.effects), needs.length > 0 && (exact ? `Still needs ${tons(tonnes(needs))}` : `Takes about ${about(tonnes(needs))}`), building.unsure]} index={index} move={move} state={state} failed={failed} />}
+	</details>
+		{/* What stops a step has to be seen without opening it, and a closed step hides all but its summary. */}
+		{!open && <Obstacles list={obstacles.filter(({ kind }) => kind !== "note")} />}
+	</div>;
 }
 
-function Details({ step, good, facts, index, move, state, ...shared }: PlanView & { step: Step; good: string; facts: (string | false | undefined)[]; index: number; move: (to: number) => void; state: State }) {
+function Details({ step, good, facts, index, move, state, failed, ...shared }: PlanView & { step: Step; good: string; facts: (string | false | undefined)[]; index: number; move: (to: number) => void; state: State; failed: boolean }) {
 	const { plan, overview, change, record } = shared, building = buildingOf(step.building)!;
 	const sites = useSites(true);
 	const set = (next: Partial<Step>) => change(plan => ({ ...plan, steps: plan.steps.map(one => one.id === step.id ? { ...one, ...next } : one) }));
@@ -103,7 +105,7 @@ function Details({ step, good, facts, index, move, state, ...shared }: PlanView 
 			<Field label="Name" hint="As you like. The game lets you name it, too."><Named value={step.name} onChange={name => set({ name })} placeholder={building.name} /></Field>
 			{building.layouts.length > 1 && <Field label="Layout"><select value={step.layout ?? ""} onChange={({ target }) => set({ layout: target.value || null })}>
 				<option value="">Any</option>{building.layouts.map(({ name, pads: [small, medium, large] }) => <option key={name} value={name}>{name}{small + medium + large > 0 && `: ${[[small, "small"], [medium, "medium"], [large, "large"]].filter(([amount]) => amount).map(([amount, size]) => `${amount} ${size}`).join(", ")} pads`}</option>)}</select></Field>}
-			<Field label="State" hint={state !== step.state ? `Your journal says: ${stateWords[state][0].toLowerCase()}.` : undefined}><select value={step.state} onChange={({ target }) => set({ state: target.value as State })}>{states.map(id => <option key={id} value={id}>{stateWords[id][0]}</option>)}</select></Field>
+			<Field label="State" hint={failed ? "Your journal says that the construction failed." : state !== step.state ? `Your journal says: ${stateWords[state][0].toLowerCase()}.` : undefined}><select value={step.state} onChange={({ target }) => set({ state: target.value as State })}>{states.map(id => <option key={id} value={id}>{stateWords[id][0]}</option>)}</select></Field>
 			{(here.length > 0 || step.market) && <Field label="Station or construction site" hint="Then the plan follows what your journal says about it."><select value={step.market ?? ""} onChange={({ target }) => set({ market: target.value || null })}>
 				<option value="">None</option>{here.map(site => <option key={site.market_id} value={site.market_id}>{siteName(site)}</option>)}{step.market && !here.some(({ market_id }) => market_id === step.market) && <option value={step.market}>{step.name || "A station"}</option>}</select></Field>}
 		</div>
@@ -114,9 +116,8 @@ function Details({ step, good, facts, index, move, state, ...shared }: PlanView 
 	</div>;
 }
 
-/** A name that is kept once the player is done with it. */
-function Named({ value, onChange, ...rest }: { value: string; onChange: (value: string) => void; placeholder: string }) {
-	const [text, setText] = useState(value);
-	const done = () => { if (text.trim() !== value) onChange(text.trim()); };
-	return <input type="text" maxLength={limits.name} value={text} onChange={({ target }) => setText(target.value)} onBlur={done} onKeyDown={event => { if (event.key === "Enter") done(); }} {...rest} />;
+/** The name of a step. */
+function Named({ value, onChange, ...rest }: { value: string; onChange: (value: string) => Promise<boolean>; placeholder: string }) {
+	const { text, set, done, failed } = useDraft(value, text => clean(text, limits.name), onChange);
+	return <><input type="text" maxLength={limits.name} value={text} onChange={({ target }) => set(target.value)} onBlur={() => void done()} onKeyDown={event => { if (event.key === "Enter") void done(); }} {...rest} />{failed && <NotDone again={() => void done()} />}</>;
 }

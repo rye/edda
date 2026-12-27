@@ -18,9 +18,10 @@ describe("a system where something stands already", () => {
 	const site = (id: string, station_name: string, more: Partial<Site> = {}): Site => ({ market_id: id, identity: { station_name, system_name: "Ossa" }, construction_progress: .5, construction_complete: false, construction_failed: false, ...more } as Site);
 	const there = (...list: string[]) => place(...list).map(({ name, building, body }) => ({ name, building, body }));
 	const suggested = (id: string, ...list: string[]) => {
-		const standing = there(...list), { steps, ...rest } = suggest(goals.find(goal => goal.id === id)!, where, standing);
-		const all = [...standing.map(({ building }, index) => ({ id: `there ${index}`, building, stands: true })), ...steps.map(({ building }, index) => ({ id: String(index), building: buildingOf(building)! }))];
-		return { ...rest, steps: steps.map(({ building, body }) => `${building}@${body}`), stuck: ledger(all).stuck };
+		const standing = there(...list), { steps, extra, ...rest } = suggest(goals.find(goal => goal.id === id)!, where, standing);
+		const all = [...standing.map(({ building }, index) => ({ id: `there ${index}`, building, state: "built" as const })), ...[...steps, ...extra ?? []].map(({ building }, index) => ({ id: String(index), building: buildingOf(building)! }))];
+		const names = (steps: { building: string; body: number | null }[]) => steps.map(({ building, body }) => `${building}@${body}`);
+		return { ...rest, steps: names(steps), ...extra && { extra: names(extra) }, stuck: ledger(all).stuck };
 	};
 	const plan = (...steps: Plan["steps"]): Plan => ({ ...newPlan(system), steps });
 	const record = { name: "Ossa", bodies: [planet(1, "Ossa 1"), planet(3, "Ossa 3")] };
@@ -35,10 +36,9 @@ describe("a system where something stands already", () => {
 		expect(suggested("farm", "civilian_outpost@5")).toEqual({ uses: "Civilian Outpost 0", steps: ["space_farm@5", "farm_medium@1", "farm_large@1"], stuck: undefined });
 	});
 	test("a large port that isn't the first is paid for by what comes before it", () => {
-		const { steps, stuck } = suggested("outfitting", "civilian_outpost@3");
-		expect([steps.indexOf("coriolis@5") > 1, steps.includes("high_tech_hub@1"), stuck]).toEqual([true, true, undefined]);
-		expect(suggested("outfitting", "coriolis@3")).toMatchObject({ uses: "Coriolis Starport 0", stuck: undefined });
-		expect(suggested("outfitting", "coriolis@3").steps.some(step => step.startsWith("coriolis"))).toBeFalse();
+		const { steps, extra, stuck } = suggested("outfitting", "civilian_outpost@3");
+		expect([steps, extra!.includes("high_tech_hub@1"), stuck]).toEqual([["satellite@5", "satellite@5", "coriolis@5"], true, undefined]);
+		expect(suggested("outfitting", "coriolis@3")).toMatchObject({ uses: "Coriolis Starport 0", steps: [], stuck: undefined });
 	});
 	test("a site and the station that it became are one, and carriers are left out", () => {
 		const found = standingIn(system, [station("21", "Calder Reach", "outpost", { body_id: 3 }), station("22", "Nyx", "fleet_carrier"), station("23", "Orbital Construction Site: Fenn Hold", "space_construction_depot", { body_id: 1 })],
@@ -78,6 +78,15 @@ describe("a system where something stands already", () => {
 		// It was built, so a port on the ground can come next.
 		expect(steps[0]!.obstacles).toEqual([]);
 		expect(of(newStep("civilian_outpost", 3)).effects).toEqual(totalEffects([buildingOf("civilian_outpost")!], -1));
+	});
+	test("what the plan leaves out takes up sites", () => {
+		const one = { ...plan(newStep("satellite", 3)), bodies: [{ id: 3, orbit: 1 }] };
+		expect(overviewOf(one, record).steps[0]!.obstacles.map(({ kind }) => kind)).toEqual(["later"]);
+		expect(overviewOf(one, record, new Map(), known).steps[0]!.obstacles).toEqual([{ kind: "never", text: "The only site in orbit of Ossa 3 is taken." }]);
+	});
+	test("a construction that failed has to be started again", () => {
+		const [step] = overviewOf(plan(newStep("civilian_outpost", 3, { market: "31", state: "building" })), record, new Map([["31", { state: "planned" }]])).steps;
+		expect(step).toMatchObject({ state: "planned", failed: true, obstacles: [{ kind: "later", text: "Its construction failed, so it has to be started again." }] });
 	});
 	test("large ports outside raise the price, but one of them may be the first", () => {
 		const cost = (...outside: string[]) => ledger(place("coriolis@1"), undefined, outside.map(id => buildingOf(id))).entries[0]!.cost.two;

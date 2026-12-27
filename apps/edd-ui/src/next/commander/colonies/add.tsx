@@ -24,10 +24,10 @@ export function Add({ plan, overview, record, change }: PlanView) {
 	const ground = chosen === null ? undefined : overview.setting.grounds.get(chosen);
 	const [group, setGroup] = useState<string>(), [text, setText] = useState(""), [possible, setPossible] = useState(false), [said, setSaid] = useState("");
 	const offers = useMemo(() => {
-		const now = overview.steps.map(({ step, building, state }) => ({ id: step.id, building, body: step.body, stands: state !== "planned" }));
+		const now = overview.steps.map(({ step, building, state }) => ({ id: step.id, building, body: step.body, state }));
 		return buildings.map(building => {
 			const entry = ledger([...now, { id: "new", building }], plan.points, outsideOf(overview.outside)).entries.at(-1)!;
-			return { building, entry, against: obstacles(building, ground, now, now, entry) };
+			return { building, entry, against: obstacles(building, ground, now, [...now, ...overview.tenants], entry) };
 		});
 	}, [overview, plan.points, ground]);
 	const shown = offers.filter(({ building, against }) => matches(building, text.trim()) && (!possible || against.every(({ kind }) => kind === "note")));

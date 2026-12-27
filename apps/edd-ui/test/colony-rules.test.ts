@@ -9,7 +9,7 @@ import { goals, progress, suggest } from "../src/next/colony/goals";
 import { marketNeeds, sells } from "../src/next/colony/goods";
 import { linksOf } from "../src/next/colony/links";
 import { goodOf, goods, materials, tonnes, trips } from "../src/next/colony/materials";
-import { ledger, pointsText, portCost } from "../src/next/colony/points";
+import { isLarge, ledger, pointsText, portCost } from "../src/next/colony/points";
 import { place, planet, setting, star } from "./colony-fixtures";
 
 const strengths = (list: string[], where: Parameters<typeof forecasts>[1], port = 0) =>
@@ -67,7 +67,19 @@ describe("economies that a body gives", () => {
 		const ground = settingOf({ name: "Ossa", bodies: [{ body_id: 4, kind: "planet", class: "rocky" }] }).grounds.get(4)!;
 		expect(ground).toMatchObject({ landable: null, biological: null, geological: null, locked: null, rings: null, volcanic: null, sites: { orbit: null, surface: null } });
 		const { unknown } = forecasts(place("civilian_outpost@4"), settingOf({ name: "Ossa", bodies: [{ body_id: 4, kind: "planet", class: "rocky" }] }))[0]!;
-		expect(unknown).toHaveLength(3);
+		expect(unknown.map(text => text.match(/reserves|life|geological|rings/)?.[0])).toEqual(["rings", "reserves", "life", "geological"]);
+		const water = settingOf({ name: "Ossa", bodies: [{ body_id: 4, kind: "planet", class: "water_world" }] });
+		expect(forecasts(place("civilian_outpost@4"), water)[0]!.unknown.join()).toContain("can be terraformed");
+	});
+	test("life and geological sites need ground to land on, whatever a report or the player says", () => {
+		const said = new Map([[1, { biological: true, geological: true }]]), signals = [{ name: "biological", count: 2, ring: null }, { name: "geological", count: 2, ring: null }];
+		for (const body of ["earth_like", "water_world", "ammonia_world", "gas_giant_class_i"].map(name => planet(1, "Ossa 1", { class: name, landable: null as never, signals })).concat(planet(1, "Ossa 1", { landable: false, signals }))) {
+			const where = setting([body], "common", said), ground = where.grounds.get(1)!;
+			expect(ground, body.class!).toMatchObject({ landable: false, biological: false, geological: false });
+			expect(bodyEconomies(ground).map(({ economy }) => economy)).not.toContain("terraforming");
+			expect(forecasts(place("coriolis@1"), where)[0]!.unknown.join()).not.toMatch(/life|geological/);
+		}
+		expect(setting([planet(1, "Ossa 1", { signals: null })], "common", said).grounds.get(1)!).toMatchObject({ biological: true, geological: true });
 	});
 	test("a moon is locked to its star only if its planet is, too, and what the player says counts more", () => {
 		const locked = (planetLocked: boolean | null, own?: boolean) => setting([planet(1, "Ossa 1", { tidally_locked: planetLocked }), planet(2, "Ossa 1 a", { parent_id: 1, tidally_locked: true })], null, new Map([[2, { locked: own }]])).grounds.get(2)!.locked;
@@ -100,6 +112,18 @@ describe("strength of economies, by readings from the game", () => {
 	test("low reserves and icy ground take away, but never everything", () => {
 		expect(strengths(["industrial_surface_outpost@1"], setting([planet(1, "Ossa 1")], "low"))).toEqual({ industrial: 0.1 });
 		expect(strengths(["military_outpost@1", "space_farm@1"], setting([planet(1, "Ossa 1", { class: "icy" })]))).toEqual({ military: 1, agriculture: 0.1 });
+	});
+	test("one far farm adds 0.05, two add 0.1, and rock and ice weaken a farm like ice", () => {
+		const where = setting([planet(1, "Ossa 1", { class: "rocky_ice" }), planet(2, "Ossa 2")]);
+		expect(strengths(["military_outpost@1", "farm_small@2"], where)).toEqual({ military: 1, agriculture: 0.05 });
+		expect(strengths(["military_outpost@1", "farm_small@2", "farm_small@2"], where)).toEqual({ military: 1, agriculture: 0.1 });
+		expect(strengths(["military_outpost@1", "space_farm@1"], where)).toEqual({ military: 1, agriculture: 0.1 });
+	});
+	test("the reasons add up to the strength where an economy would fall to nothing", () => {
+		const [{ mix, parts }] = forecasts(place("military_outpost@1", "space_farm@1", "farm_small@2"), setting([planet(1, "Ossa 1", { class: "icy" }), planet(2, "Ossa 2")])) as [ReturnType<typeof forecasts>[number]];
+		expect(mix.map(({ economy, strength }) => [economy, strength])).toEqual([["military", 1], ["agriculture", 0.15]]);
+		for (const { economy, strength } of mix) expect(parts.filter(part => part.economy === economy).reduce((sum, { amount }) => sum + amount, 0)).toBeCloseTo(strength);
+		expect(parts.map(({ why }) => why)).toContain("No economy falls below 0.1");
 	});
 	test("visitors come for every black hole, neutron star and white dwarf", () => {
 		const where = setting([star({ class: "neutron_star" }), star({ body_id: 5, class: "DB" }), planet(1, "Ossa 1", { class: "water_world" })]);
@@ -137,6 +161,29 @@ describe("construction points", () => {
 		expect(entries.map(({ missing }) => Boolean(missing))).toEqual([false, false, true, false, false]);
 		expect(ledger(place("refinery_hub@1"), { two: 1, three: 0 }).stuck).toBeUndefined();
 		expect([pointsText({ two: 1, three: 2 }), pointsText({ two: 0, three: 0 })]).toEqual(["1 tier 2 point and 2 tier 3 points", undefined]);
+	});
+	test("what is built was paid for, wherever it is in the list", () => {
+		const built = ["civilian_outpost", "coriolis", "satellite", "satellite", "satellite"], hubs = ["refinery_hub", "refinery_hub", "refinery_hub"];
+		const of = (list: string[]) => ledger(place(...list.map(id => `${id}@1`)).map(step => ({ ...step, ...!hubs.includes(step.building.id) && { state: "built" as const } })));
+		for (const list of [[...built, ...hubs], ["civilian_outpost", "satellite", "satellite", "satellite", "coriolis", ...hubs], ["civilian_outpost", ...hubs, "satellite", "coriolis", "satellite", "satellite"]]) {
+			const { entries } = of(list), planned = entries.filter(({ id }) => hubs.includes(list[Number(id)]!));
+			// Four points from the outpost and the satellites, and the Coriolis cost three.
+			expect(planned.map(({ missing }) => missing?.two ?? 0)).toEqual([0, 1, 1]);
+			expect(entries.filter(entry => !planned.includes(entry)).every(({ missing }) => !missing)).toBeTrue();
+		}
+		// More was spent than is known, so the rest came from elsewhere.
+		expect(of(["civilian_outpost", "coriolis", ...hubs]).entries[2]!.missing).toEqual({ two: 1, three: 0 });
+		// Something under construction gives its point only once it is finished.
+		const [outpost, hub, second, farm] = place("civilian_outpost@1", "refinery_hub@1", "refinery_hub@1", "satellite@1");
+		expect(ledger([{ ...outpost!, state: "built" }, hub!, second!, { ...farm!, state: "building" }]).stuck!.id).toBe("2");
+		expect(ledger([{ ...outpost!, state: "built" }, { ...farm!, state: "building" }, hub!, second!]).stuck).toBeUndefined();
+	});
+	test("a port on the ground can't claim a system, so it isn't the free first one", () => {
+		const { entries } = steps("civilian_surface_outpost", "civilian_outpost", "planetary_port");
+		expect(entries.map(({ first, claimed }) => [first, claimed])).toEqual([[false, false], [true, false], [false, true]]);
+		expect(steps("planetary_port").stuck!.missing).toEqual({ two: 0, three: 6 });
+		const [ground, orbit] = place("civilian_surface_outpost@1", "satellite@1");
+		expect(obstacles(orbit!.building, undefined, [ground!], [])).toEqual([{ kind: "later", text: "The first building in a system has to be a port in orbit." }]);
 	});
 	test("large settlements give two points", () => {
 		expect(steps("civilian_outpost", "farm_large").left).toEqual({ two: 0, three: 2 });
@@ -177,7 +224,11 @@ describe("goods of a market", () => {
 		expect(list.find(({ good }) => good.id === "robotics")).toBeUndefined();
 	});
 	test("goods that sources disagree about are never likely", () => {
-		expect(goods.filter(({ unsure }) => unsure).map(({ id }) => id).toSorted()).toEqual(["basicmedicines", "biowaste", "computercomponents", "militarygradefabrics", "mutomimager"]);
+		expect(goods.filter(({ from }) => from.every(({ unsure }) => unsure)).map(({ id }) => id).toSorted()).toEqual(["basicmedicines", "battleweapons", "biowaste", "combatstabilisers", "computercomponents", "militarygradefabrics", "mutomimager"]);
+		const metal = setting([planet(1, "Ossa 1", { class: "high_metal_content" })]), found = sells(forecasts(place("civilian_surface_outpost@1", "relay@1"), metal)[0]!);
+		const of = (id: string) => found.find(({ good }) => good.id === id)?.likely;
+		// Water is certain only from agriculture. Weapons and stabilizers depend on the government.
+		expect([of("water"), of("combatstabilisers"), of("battleweapons"), of("robotics")]).toEqual([false, false, false, true]);
 		expect(sold(["civilian_surface_outpost@1"])).not.toContain("militarygradefabrics");
 	});
 	test("some outposts open without a market", () => {
@@ -185,6 +236,7 @@ describe("goods of a market", () => {
 		expect(marketNeeds(port, list)).toContain("Space Bar");
 		expect(marketNeeds(port, place("scientific_outpost@1", "relay@1"))).toBeUndefined();
 		expect(marketNeeds({ port: place("civilian_outpost@1")[0]! }, [])).toBeUndefined();
+		expect(marketNeeds({ port: place("scientific_surface_outpost@1")[0]! }, [])).toStartWith("One source says");
 	});
 });
 
@@ -210,7 +262,7 @@ describe("what speaks against a building", () => {
 	test("never where the game has no room for it", () => {
 		expect(against("refinery_hub", 2)).toEqual(["never: It stands on the ground, and ships can't land on Ossa 2."]);
 		expect(against("asteroid_base", 2)[0]).toStartWith("never: It is built into a rock");
-		expect(against("farm_small", 1, ["civilian_outpost@2", "mine_small@1"])).toEqual(["never: All 1 sites on Ossa 1 are taken."]);
+		expect(against("farm_small", 1, ["civilian_outpost@2", "mine_small@1"])).toEqual(["never: The only site on Ossa 1 is taken."]);
 		expect(against("satellite", 1)).toEqual([]);
 	});
 	test("later if something has to come first, and a remark if nobody knows", () => {
@@ -225,9 +277,10 @@ describe("what speaks against a building", () => {
 describe("goals", () => {
 	const where = setting([planet(1, "Ossa 1", { class: "icy" }), planet(2, "Ossa 2", { signals: [{ name: "geological", count: 3, ring: null }] }), planet(3, "Ossa 3"), planet(4, "Ossa 4", { class: "gas_giant_class_i", landable: false }), planet(5, "Ossa 5", { class: "earth_like", landable: false })], "pristine");
 	const planned = (id: string) => {
-		const goal = goals.find(goal => goal.id === id)!, { steps, warning } = suggest(goal, where);
+		const goal = goals.find(goal => goal.id === id)!, { steps, extra = [], warning } = suggest(goal, where);
 		const placed = place(...steps.map(({ building, body }) => `${building}@${body}`));
-		return { goal, warning, placed, bodies: steps.map(({ body }) => body), result: progress(goal, forecasts(placed, where), totalEffects(placed.map(({ building }) => building)).technology) };
+		const all = [...placed, ...place(...extra.map(({ building, body }) => `${building}@${body}`))].map((step, index) => ({ ...step, id: String(index) }));
+		return { goal, warning, placed, all, bodies: steps.map(({ body }) => body), result: progress(goal, forecasts(placed, where), totalEffects(placed.map(({ building }) => building)).technology, placed.filter(({ building }) => isLarge(building)).length) };
 	};
 	test("steel goes to the plainest rocky world and can be paid", () => {
 		const { bodies, placed, result, warning } = planned("steel");
@@ -237,9 +290,18 @@ describe("goals", () => {
 		const { bodies, placed, result } = planned("farm");
 		expect([bodies, result.reached, ledger(placed).stuck]).toEqual([[5, 5, 1, 1], true, undefined]);
 	});
-	test("an outfitting hub can be paid, and says how far its technology is", () => {
-		const { placed, result } = planned("outfitting");
-		expect([ledger(placed).stuck, result.reached, result.text]).toEqual([undefined, false, "Technology reaches 19.7. From 35 on, a large port usually gets a shipyard and outfitting. More hubs raise it."]);
+	test("a single large port is enough for outfitting, and hubs only make it better", () => {
+		const { goal, placed, all, result } = planned("outfitting");
+		expect(placed.map(({ building }) => building.id)).toEqual(["coriolis"]);
+		expect(all.map(({ building }) => building.id)).toEqual(["coriolis", "communications", "high_tech_hub", "satellite", "scientific_hub"]);
+		expect([ledger(placed).stuck, ledger(all).stuck, result.reached]).toEqual([undefined, undefined, true]);
+		expect(result.text).toContain("by itself");
+		// The minimum is only promised to a system with one large port.
+		const { technology } = totalEffects(place("coriolis@1", "coriolis@1").map(({ building }) => building));
+		expect(technology).toBe(3.9);
+		expect(progress(goal, [], technology, 2)).toMatchObject({ reached: false, text: expect.stringContaining("only promises that much to a system with a single large port") });
+		expect(progress(goal, [], 41, 2).reached).toBeTrue();
+		expect(progress(goal, [], 0, 0).reached).toBeFalse();
 	});
 	test("says so if nothing suits, and still gives the steps without a body", () => {
 		const { steps, warning } = suggest(goals[0]!, setting([planet(1, "Ossa 1", { class: "icy", landable: false })]));
@@ -248,5 +310,8 @@ describe("goals", () => {
 });
 
 test("the first port counts more for the system, and later buildings less", () => {
-	expect(totalEffects([buildingOf("coriolis")!, buildingOf("high_tech_hub")!])).toEqual({ security: -4, technology: 9.9, wealth: 6.5, living: 4.2, development: 4.2 });
+	expect(totalEffects([buildingOf("coriolis")!, buildingOf("high_tech_hub")!])).toEqual({ security: -4.6, technology: 35, wealth: 6.5, living: 4.2, development: 4.2 });
+	expect(totalEffects([buildingOf("civilian_outpost")!, buildingOf("high_tech_hub")!])).toEqual({ security: -3.2, technology: 7.5, wealth: 3.7, living: 2.8, development: 1.4 });
+	// Another large port that the plan doesn't list takes the minimum away.
+	expect(totalEffects([buildingOf("coriolis")!], 0, 1).technology).toBe(2.4);
 });

@@ -65,17 +65,19 @@ function Branch(props: Node) {
 const answers = [["", "As reported"], ["yes", "Yes"], ["no", "No"]] as const;
 const reported = (value: boolean | null) => value === null ? "nobody knows" : value ? "yes" : "no";
 /** What the player adds or corrects: how many sites there are, and what nobody reported. */
-function Facts({ plan, change, ground, steps }: PlanView & { ground: Ground; steps: readonly Planned[] }) {
+function Facts({ plan, change, overview, ground, steps }: PlanView & { ground: Ground; steps: readonly Planned[] }) {
 	const own = plan.bodies.find(({ id }) => id === ground.id), set = (next: Correction) => change(plan => corrected(plan, ground.id, next));
 	const sites = (key: "orbit" | "surface", label: string) => <Field label={label}><input type="number" inputMode="numeric" min={0} max={limits.sites} placeholder="Unknown" value={own?.[key] ?? ""}
 		onChange={({ target }) => { const value = target.value === "" ? undefined : Math.trunc(Number(target.value)); if (value === undefined || value >= 0 && value <= limits.sites) set({ [key]: value }); }} /></Field>;
 	const fact = (key: "biological" | "geological" | "locked", label: string) => <Field label={label} hint={own?.[key] === undefined ? `Reported: ${reported(ground[key])}.` : "This is what you say."}>
 		<select value={own?.[key] === undefined ? "" : own[key] ? "yes" : "no"} onChange={({ target }) => set({ [key]: target.value === "" ? undefined : target.value === "yes" })}>{answers.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></Field>;
-	const taken = (place: "orbit" | "surface") => steps.filter(({ building }) => building.place === place).length;
-	const line = ([["orbit", "in orbit"], ["surface", "on the ground"]] as const).filter(([place]) => ground.sites[place] !== null).map(([place, where]) => `${taken(place)} of ${ground.sites[place]} sites ${where} planned`).join(", ");
+	const here = [...steps, ...overview.tenants.filter(({ body }) => body === ground.id)];
+	const taken = (place: "orbit" | "surface") => here.filter(({ building }) => building.place === place).length;
+	const line = ([["orbit", "in orbit"], ["surface", "on the ground"]] as const).filter(([place]) => ground.sites[place] !== null).map(([place, where]) => `${taken(place)} of ${ground.sites[place]} sites ${where} taken`).join(", ");
 	const planet = ground.kind !== "star" && ground.kind !== "remnant";
 	return <details className={styles.facts}><summary>{line || "Enter its building sites"}</summary><div className={styles.fields}>
 		{sites("orbit", "Sites in orbit")}{ground.landable !== false && sites("surface", "Sites on the ground")}
-		{planet && <>{fact("biological", "Life on it")}{fact("geological", "Geological sites")}{fact("locked", "Always the same side to its star")}</>}
+		{/* Without ground to land on, these two don't count. */}{ground.landable !== false && <>{fact("biological", "Life on it")}{fact("geological", "Geological sites")}</>}
+		{planet && <>{fact("locked", "Always the same side to its star")}</>}
 	</div></details>;
 }

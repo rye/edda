@@ -1,10 +1,10 @@
 /** The Colonies section: the commander's plans and construction sites, or one plan. The address says which. */
 import { Link } from "@tanstack/react-router";
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import { sessionContext } from "../../access";
 import { usePageLocation } from "../../page-location";
 import { SystemSearch, useDirectory } from "../../system-directory";
-import { Empty, ErrorNotice, Hero, Icon, Loading, Notice, Panel, Ago } from "../../ui";
+import { Button, Empty, ErrorNotice, Hero, Icon, Loading, Notice, Panel, Ago } from "../../ui";
 import { goalOf } from "../../colony/goals";
 import type { Plan } from "../../colony/plan";
 import { plural } from "../words";
@@ -16,16 +16,22 @@ import { SitesPanel } from "./sites";
 import { Start } from "./start";
 import { usePlans } from "./store";
 
+/** The plan that the player deleted last. If that failed it is still there. */
+interface Gone { plan: Plan; failed: boolean }
+
 export function Colonies() {
 	const place = usePageLocation().search as Place;
 	const own = usePlans(), { plans } = own;
 	const { revision } = useContext(sessionContext);
+	const [gone, setGone] = useState<Gone>();
+	const remove = async (plan: Plan) => setGone({ plan, failed: !await own.remove(plan.id) });
+	const undo = async ({ plan }: Gone) => { if (await own.save(plan)) setGone(undefined); };
 	const address = addressOf(place.system), asked = plans?.find(({ id }) => id === place.plan);
 	// A link to a system opens the plan that is there already.
 	const plan = asked ?? (address === undefined ? undefined : plans?.find(({ system }) => system.address === address));
-	if (plan) return <PlanPage key={`${revision} ${plan.id}`} plan={plan} update={own.update} remove={own.remove} />;
+	if (plan) return <PlanPage key={`${revision} ${plan.id}`} plan={plan} update={own.update} remove={plan => void remove(plan)} />;
 	if (address !== undefined && plans) return <Start key={address} address={address} save={own.save} />;
-	return <Overview own={own} lost={place.plan !== undefined && plans !== undefined} wrong={place.system !== undefined && address === undefined} />;
+	return <Overview own={own} gone={gone} undo={undo} lost={place.plan !== undefined && plans !== undefined} wrong={place.system !== undefined && address === undefined} />;
 }
 
 function PlanCard({ plan }: { plan: Plan }) {
@@ -36,10 +42,12 @@ function PlanCard({ plan }: { plan: Plan }) {
 	</Link></li>;
 }
 
-function Overview({ own: { plans, failed, retry }, lost, wrong }: { own: ReturnType<typeof usePlans>; lost: boolean; wrong: boolean }) {
+function Overview({ own: { plans, failed, retry }, gone, undo, lost, wrong }: { own: ReturnType<typeof usePlans>; gone?: Gone; undo: (gone: Gone) => void; lost: boolean; wrong: boolean }) {
 	const go = useGo(), { available } = useDirectory();
 	return <>
 		<Hero size="small" seed="colonies" title="Colonies" lede="Plan what to build in a system, in which order, and what to haul there." />
+		{gone && (gone.failed ? <Notice tone="danger">The plan for {gone.plan.system.name} could not be deleted.</Notice>
+			: <Notice action={<Button onClick={() => undo(gone)}>Undo</Button>}>The plan for {gone.plan.system.name} is deleted.</Notice>)}
 		{lost && <Notice tone="warn">That plan is not here any more.</Notice>}
 		{wrong && <Notice tone="warn">That link names no system.</Notice>}
 		{failed && <ErrorNotice retry={retry}>Your plans could not be loaded.</ErrorNotice>}

@@ -10,13 +10,11 @@ export interface Good {
 	/** The name in the game's files, as construction sites report it. */
 	id: string;
 	name: string;
-	/** The economies whose markets sell it, and whether only those on the ground or in orbit do. */
-	from: readonly { economy: Economy; only?: Where }[];
-	/** Whether sources disagree about who sells it. */
-	unsure: boolean;
+	/** The economies whose markets sell it, whether only those on the ground or in orbit do, and whether that is unsure. */
+	from: readonly { economy: Economy; only?: Where; unsure?: boolean }[];
 }
 
-/** "refinery/surface" is sold only at refinery markets on the ground. A question mark means that sources disagree. */
+/** "refinery/surface" is sold only at refinery markets on the ground. A question mark means that sources disagree, or that only some governments allow it. */
 const table: readonly [id: string, name: string, from: string][] = [
 	["steel", "Steel", "refinery"], ["titanium", "Titanium", "refinery"], ["aluminium", "Aluminium", "refinery"], ["copper", "Copper", "refinery"],
 	["cmmcomposite", "CMM Composite", "refinery/surface"], ["ceramiccomposites", "Ceramic Composites", "refinery/surface"], ["insulatingmembrane", "Insulating Membrane", "refinery/orbit"],
@@ -27,21 +25,21 @@ const table: readonly [id: string, name: string, from: string][] = [
 	["mineralextractors", "Mineral Extractors", "industrial"], ["powergenerators", "Power Generators", "industrial"], ["survivalequipment", "Survival Equipment", "industrial"],
 	["thermalcoolingunits", "Thermal Cooling Units", "industrial"], ["waterpurifiers", "Water Purifiers", "industrial"],
 	["advancedcatalysers", "Advanced Catalysers", "high_tech"], ["agriculturalmedicines", "Agri-Medicines", "high_tech"], ["autofabricators", "Auto-Fabricators", "high_tech"],
-	["basicmedicines", "Basic Medicines", "high_tech industrial?"], ["bioreducinglichen", "Bioreducing Lichen", "high_tech"], ["combatstabilisers", "Combat Stabilisers", "high_tech"],
+	["basicmedicines", "Basic Medicines", "high_tech? industrial?"], ["bioreducinglichen", "Bioreducing Lichen", "high_tech"], ["combatstabilisers", "Combat Stabilisers", "high_tech?"],
 	["evacuationshelter", "Evacuation Shelter", "high_tech"], ["hazardousenvironmentsuits", "H.E. Suits", "high_tech"], ["heliostaticfurnaces", "Microbial Furnaces", "high_tech"],
-	["medicaldiagnosticequipment", "Medical Diagnostic Equipment", "high_tech"], ["microcontrollers", "Micro Controllers", "high_tech"], ["mutomimager", "Muon Imager", "high_tech/surface industrial/surface?"],
+	["medicaldiagnosticequipment", "Medical Diagnostic Equipment", "high_tech"], ["microcontrollers", "Micro Controllers", "high_tech"], ["mutomimager", "Muon Imager", "high_tech/surface? industrial/surface?"],
 	["pesticides", "Pesticides", "high_tech"], ["resonatingseparators", "Resonating Separators", "high_tech"], ["robotics", "Robotics", "high_tech"],
 	["structuralregulators", "Structural Regulators", "high_tech"], ["terrainenrichmentsystems", "Land Enrichment Systems", "high_tech"],
-	["battleweapons", "Battle Weapons", "high_tech industrial military"], ["nonlethalweapons", "Non-Lethal Weapons", "high_tech military"], ["reactivearmour", "Reactive Armour", "high_tech military"],
-	["animalmeat", "Animal Meat", "agriculture"], ["beer", "Beer", "agriculture"], ["biowaste", "Biowaste", "agriculture?"], ["coffee", "Coffee", "agriculture"], ["fish", "Fish", "agriculture"],
+	["battleweapons", "Battle Weapons", "high_tech? industrial? military?"], ["nonlethalweapons", "Non-Lethal Weapons", "high_tech military"], ["reactivearmour", "Reactive Armour", "high_tech military"],
+	["animalmeat", "Animal Meat", "agriculture"], ["beer", "Beer", "agriculture"], ["biowaste", "Biowaste", "agriculture? extraction? high_tech? industrial? refinery? terraforming? tourism?"], ["coffee", "Coffee", "agriculture"], ["fish", "Fish", "agriculture"],
 	["fruitandvegetables", "Fruit and Vegetables", "agriculture"], ["grain", "Grain", "agriculture"], ["liquor", "Liquor", "agriculture industrial"], ["tea", "Tea", "agriculture"],
-	["water", "Water", "agriculture"], ["wine", "Wine", "agriculture"],
+	["water", "Water", "agriculture extraction/surface?"], ["wine", "Wine", "agriculture"],
 ];
 export const goods: readonly Good[] = table.map(([id, name, text]) => ({
-	id, name, unsure: text.endsWith("?"),
-	from: text.replace("?", "").split(" ").map(part => {
-		const [economy, only] = part.split("/");
-		return { economy: economy as Economy, ...(only && { only: only as Where }) };
+	id, name,
+	from: text.split(" ").map(part => {
+		const [economy, only] = part.replace("?", "").split("/");
+		return { economy: economy as Economy, ...(only && { only: only as Where }), ...(part.endsWith("?") && { unsure: true }) };
 	}),
 }));
 const byId = new Map(goods.map(good => [good.id, good]));

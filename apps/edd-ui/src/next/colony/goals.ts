@@ -5,7 +5,7 @@ import { shipyardTechnology } from "./effects";
 import { forecasts, type Forecast } from "./economy";
 import { sells } from "./goods";
 import type { GoalId } from "./plan";
-import { ledger, type Outside } from "./points";
+import { isLarge, ledger, type Outside } from "./points";
 
 interface Suggested {
 	building: string;
@@ -17,6 +17,8 @@ interface Suggested {
 	port?: (building: Building) => boolean;
 	/** Whether it is there only to claim the system. */
 	claims?: boolean;
+	/** Whether the goal is reached without it, and it only makes things better. */
+	extra?: boolean;
 }
 export interface Goal {
 	id: GoalId;
@@ -27,6 +29,8 @@ export interface Goal {
 	/** Whether it needs ground to land on. */
 	lands: boolean;
 	first: readonly Suggested[];
+	/** What those that aren't necessary are good for. */
+	better?: string;
 	/** Shown if no known body suits it. */
 	otherwise: string;
 }
@@ -44,15 +48,16 @@ export const goals: readonly Goal[] = [
 		otherwise: "No rocky world where ships can land is known here. Another system will suit steel and CMM composites better.",
 	},
 	{
-		id: "outfitting", title: "Outfitting hub", about: "A large port with a lot of technology, for ships and modules.", wants: "high_tech", lands: false,
+		id: "outfitting", title: "Outfitting hub", about: "A large port that sells ships and modules.", wants: "high_tech", lands: false,
 		first: [
-			{ building: "coriolis", why: `The first port costs no points, and this one has large pads. It takes about 70,000 t, three times an outpost. The game marks where it goes.`, later: "A port with large pads. The system has its first port already, so this one costs points, which the steps before it give.", port: ({ kind }) => kind === "starport" },
-			{ building: "communications", why: "Raises technology, and gives a point that a later step costs." },
-			{ building: "high_tech_hub", why: "Raises technology the most, and brings outfitting to small ports, too." },
-			{ building: "satellite", why: pays },
-			{ building: "scientific_hub", why: "Raises technology as much again, and brings Vista Genomics." },
+			{ building: "coriolis", why: "The only large port of a system usually opens its shipyard and outfitting by itself. As the first port it costs no points, but about 70,000 t, three times an outpost. The game marks where it goes.", later: "The only large port of a system usually opens its shipyard and outfitting by itself. The system has its first port already, so this one costs points, which the steps before it give.", port: isLarge },
+			{ building: "communications", why: "Raises technology, and gives a point that a later step costs.", extra: true },
+			{ building: "high_tech_hub", why: "Raises technology the most, and brings outfitting to small ports, too.", extra: true },
+			{ building: "satellite", why: pays, extra: true },
+			{ building: "scientific_hub", why: "Raises technology as much again, and brings Vista Genomics.", extra: true },
 		],
-		otherwise: "No body here gives a port high tech by itself. The hubs still raise technology, but another system will do better.",
+		better: "For a better choice of modules and ships. What is in stock depends on technology.",
+		otherwise: "No body here gives a port high tech by itself. A large port still opens its shipyard and outfitting, but another system will do better.",
 	},
 	{
 		id: "farm", title: "Farm world", about: "A port that sells food, and a system where people live well.", wants: "agriculture", lands: false,
@@ -67,7 +72,8 @@ export const goals: readonly Goal[] = [
 ];
 export const goalOf = (id: GoalId | null) => goals.find(goal => goal.id === id);
 
-export interface Suggestion { steps: { building: string; body: number | null; why: string }[]; /** Why the plan will not do well here. */ warning?: string; /** The port that stands already and serves the goal. */ uses?: string }
+type Steps = { building: string; body: number | null; why: string }[];
+export interface Suggestion { steps: Steps; /** What makes it better after these. */ extra?: Steps; /** Why the plan will not do well here. */ warning?: string; /** The port that stands already and serves the goal. */ uses?: string }
 /** Something that stands already. */
 export interface There { name: string; building: Building; body: number | null }
 
@@ -98,19 +104,20 @@ export function suggest(goal: Goal, setting: Setting, there: readonly There[] = 
 	// What stands on the ground goes to the nearest landable body if the best one has no ground.
 	const near = grounds.filter(({ landable, sites }) => landable === true && sites.surface !== 0).sort((a, b) => (a.arrival ?? Infinity) - (b.arrival ?? Infinity))[0];
 	const missing = goal.first.filter(one => one === role ? !port : one.claims ? !claimed : !there.some(({ building }) => building.id === one.building));
-	const steps = missing.map(({ building, why, later }) => ({
+	const at = (list: readonly Suggested[]): Steps => list.map(({ building, why, later }) => ({
 		building, why: claimed && later || why, body: (best && buildingOf(building)!.place === "surface" && best.landable !== true ? near : best)?.id ?? null,
 	}));
-	return { steps: claimed ? payable(steps, there, outside) : steps, ...!suited && { warning: goal.otherwise }, ...port && { uses: port.name } };
+	const steps = payable(at(missing.filter(({ extra }) => !extra)), [], there, outside), extra = payable(at(missing.filter(({ extra }) => extra)), steps, there, outside);
+	return { steps, ...extra.length > 0 && { extra }, ...!suited && { warning: goal.otherwise }, ...port && { uses: port.name } };
 }
 
-/** Puts what gives points before what costs them, and adds satellites where that isn't enough. */
-function payable(steps: Suggestion["steps"], there: readonly There[], outside: Outside): Suggestion["steps"] {
-	const rest = [...steps], done: Suggestion["steps"] = [];
-	const standing = there.map(({ building }, index) => ({ id: `there ${index}`, building, stands: true }));
+/** Puts what gives points before what costs them, and adds satellites where that isn't enough. `before` is what the plan builds first. */
+function payable(steps: Steps, before: Steps, there: readonly There[], outside: Outside): Steps {
+	const rest = [...steps], done: Steps = [];
+	const standing = there.map(({ building }, index) => ({ id: `there ${index}`, building, state: "built" as const }));
 	while (rest.length) {
 		const next = rest[0]!;
-		const { missing } = ledger([...standing, ...[...done, next].map(({ building }, index) => ({ id: String(index), building: buildingOf(building)! }))], undefined, outside).entries.at(-1)!;
+		const { missing } = ledger([...standing, ...[...before, ...done, next].map(({ building }, index) => ({ id: String(index), building: buildingOf(building)! }))], undefined, outside).entries.at(-1)!;
 		const giver = rest.findIndex(({ building: id }) => { const { cost, gives, kind } = buildingOf(id)!; return !cost.two && !cost.three && gives.two > 0 && kind !== "starport"; });
 		if (!missing?.two) done.push(rest.shift()!);
 		else if (giver >= 0) done.push(...rest.splice(giver, 1));
@@ -119,8 +126,8 @@ function payable(steps: Suggestion["steps"], there: readonly There[], outside: O
 	return done;
 }
 
-/** Whether the plan reaches its goal by the estimate, and what it says about it. */
-export function progress(goal: Goal, ports: readonly Forecast[], technology: number): { reached: boolean; text: string } {
+/** Whether the plan reaches its goal by the estimate, and what it says about it. `large` is how many large ports there are. */
+export function progress(goal: Goal, ports: readonly Forecast[], technology: number, large: number): { reached: boolean; text: string } {
 	if (goal.id === "steel") {
 		const port = ports.find(port => sells(port).filter(({ good, likely }) => likely && ["steel", "cmmcomposite"].includes(good.id)).length === 2);
 		return port ? { reached: true, text: `${port.port.name} will likely sell steel and CMM composites.` } : { reached: false, text: "No port in this plan will likely sell both steel and CMM composites. That takes a port on the ground with refining among its two strongest economies." };
@@ -129,7 +136,9 @@ export function progress(goal: Goal, ports: readonly Forecast[], technology: num
 		const port = ports.find(({ mix }) => mix[0]?.economy === "agriculture");
 		return port ? { reached: true, text: `${port.port.name} will likely be a farm port.` } : { reached: false, text: "Agriculture is not the strongest economy of any port in this plan yet." };
 	}
-	const large = ports.some(({ port: { building } }) => building.kind === "starport");
-	return large && technology >= shipyardTechnology ? { reached: true, text: `Technology reaches ${technology}. From ${shipyardTechnology} on, a large port usually gets a shipyard and outfitting.` }
-		: { reached: false, text: large ? `Technology reaches ${technology}. From ${shipyardTechnology} on, a large port usually gets a shipyard and outfitting. More hubs raise it.` : "It takes a large port, such as a Coriolis Starport." };
+	if (!large) return { reached: false, text: "It takes a large port, such as a Coriolis Starport." };
+	const more = "More technology brings a better choice of modules and ships.";
+	if (large === 1 && technology <= shipyardTechnology) return { reached: true, text: `The only large port of a system usually opens its shipyard and outfitting by itself, because technology then counts as ${shipyardTechnology} at least. ${more}` };
+	const reaches = `Technology reaches ${technology}. From ${shipyardTechnology} on, a large port usually gets a shipyard and outfitting.`;
+	return technology >= shipyardTechnology ? { reached: true, text: `${reaches} ${more}` } : { reached: false, text: `${reaches} The game only promises that much to a system with a single large port. More hubs raise it.` };
 }

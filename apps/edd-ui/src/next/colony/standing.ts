@@ -2,7 +2,8 @@
 import { validId, type Site, type Station } from "../places/api";
 import { isBuilding, isCarrier, siteType, stationName } from "../places/names";
 import { buildingOf, canBeFirst, isPort, type Building } from "./buildings";
-import { limits, newStep, type Plan, type Step } from "./plan";
+import type { Tenant } from "./check";
+import { clean, limits, newStep, type Plan, type Step } from "./plan";
 import type { Outside } from "./points";
 
 const byType: Record<string, string> = { coriolis: "coriolis", orbis: "orbis", ocellus: "ocellus", dodec: "dodec", asteroid_base: "asteroid_base", planetary_port: "planetary_port" };
@@ -69,7 +70,13 @@ export const missingFrom = ({ steps }: Pick<Plan, "steps">, known: readonly Stan
 export const portLike = (known: readonly Standing[]) => known.filter(({ guess }) => !guess || isPort(buildingOf(guess.id)!));
 export const outsideOf = (known: readonly Standing[]): Outside => known.map(({ guess }) => guess && buildingOf(guess.id));
 
-export const standingStep = ({ ids, name, body, state }: Standing, building: string): Step => newStep(building, body, { name: name === unnamed ? "" : name.slice(0, limits.name), market: ids[0], state });
+/** Those that take up a site of a known body. */
+export const tenantsOf = (known: readonly Standing[]) => known.flatMap(({ guess, place, body }): Tenant[] => {
+	const at = guess ? buildingOf(guess.id)!.place : place;
+	return at && body !== null ? [{ building: { place: at }, body }] : [];
+});
+
+export const standingStep = ({ ids, name, body, state }: Standing, building: string): Step => newStep(building, body, { name: name === unnamed ? "" : clean(name, limits.name), market: ids[0], state });
 /** An order in which these can have been built: finished before unfinished, and small ports in orbit first, because which one claimed the system is unknown. */
 export function inLikelyOrder(steps: readonly Step[]): Step[] {
 	const rank = ({ building: id, state }: Step) => { const building = buildingOf(id)!; return (state === "built" ? 0 : 100) + (canBeFirst(building) ? 0 : isPort(building) ? 10 : 20) + building.tier; };

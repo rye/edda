@@ -129,6 +129,59 @@ test("the arrow keys and a drag move a step, and the first that can't be paid is
 	expect((await kept())!.steps.map(({ building }) => building)).toEqual(["refinery_hub", "civilian_outpost", "satellite"]);
 });
 
+test("what stops a step is seen without opening it", async () => {
+	await open("/commander?tab=colonies&plan=one", planned(newStep("civilian_outpost", 5), newStep("resort_small", 5), newStep("satellite", 5)));
+	await until(() => order().length === 3);
+	const row = () => all("ol > li")[1]!, words = "It needs a Satellite in the system first.";
+	const seen = () => [...row().querySelectorAll("li")].filter(line => line.textContent === words && !line.closest("details:not([open])"));
+	expect(seen()).toHaveLength(1);
+	expect(all("ol > li")[0]!.querySelectorAll("li")).toHaveLength(0);
+	await press("Tourist Settlement: Small");
+	await until(() => row().querySelector("details")!.open);
+	expect(seen()).toHaveLength(1);
+});
+
+test("outfitting takes one large port, and more technology is an offer", async () => {
+	await open(`/commander?tab=colonies&system=${emptyColony.address}`, undefined, emptyAnswers);
+	await until(() => text().includes("Then, if you like"));
+	const panel = all("section").find(one => one.querySelector("h2")?.textContent === "Outfitting hub")!;
+	expect([...panel.querySelectorAll("ol")].map(list => [...list.querySelectorAll("strong")].map(({ textContent }) => textContent))).toEqual([["Coriolis Starport"], ["Communications Station", "High Tech Hub", "Satellite", "Scientific Hub"]]);
+	await press("Start with this one, Outfitting hub");
+	await until(() => order().length === 1);
+	expect(text()).toContain("Likely The only large port of a system usually opens its shipyard");
+	expect(text()).toContain("With a single large port, technology counts as 35 at least.");
+});
+
+test("a text that can't be kept stays in its field, and can be tried again", async () => {
+	const store = memoryStore([planned(newStep("civilian_outpost", 5))]);
+	let broken = true;
+	storage.current = { ...store, save: (...all) => broken ? Promise.reject(new Error("offline")) : store.save(...all) };
+	await open("/commander?tab=colonies&plan=one");
+	await until(() => order().length === 1);
+	const notes = document.querySelector<HTMLTextAreaElement>("textarea")!;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(notes), "value")!.set!.call(notes, "Bring steel");
+		notes.dispatchEvent(new (window as never as { Event: typeof Event }).Event("input", { bubbles: true }));
+	});
+	// Nobody left the field. It is kept a moment after the last key.
+	await until(() => text().includes("This isn't kept yet."));
+	expect(notes.value).toBe("Bring steel");
+	broken = false;
+	await press("Try again");
+	await until(() => !text().includes("This isn't kept yet."));
+	expect((await kept())!.notes).toBe("Bring steel");
+});
+
+test("the nearest sellers are looked up under a name that is the same in every language", async () => {
+	const depot = structuredClone(colonyDepot) as { snapshot: { resources: { name: string; display_name: string }[] } };
+	Object.assign(depot.snapshot.resources[0]!, { name: "steel", display_name: "Stahl" });
+	await open("/commander?tab=colonies&plan=one&view=shopping", planned(newStep("civilian_surface_outpost", 5, { market: colonySite.market_id, state: "building" })), path => path.endsWith("/commander/construction") ? { ...depot, sites: [colonySite] } : answers(path));
+	await until(() => text().includes("Stahl"));
+	await press("Find the nearest sellers");
+	await until(() => page!.sent.some(body => body.includes('"commodity":"steel"')));
+	expect(page!.sent.join()).not.toContain("Stahl");
+});
+
 test("the list of buildings says what speaks against each, and adds one at the chosen body", async () => {
 	await open("/commander?tab=colonies&plan=one&add=7", planned(newStep("civilian_outpost", 5)));
 	await until(() => text().includes("Build at body 3"));
@@ -156,6 +209,9 @@ test("what the player enters about a body counts, and can be taken back", async 
 	expect((await kept())!.bodies).toEqual([]);
 	// A body that nobody scanned is not called one without life.
 	expect(text()).toContain("Reported: nobody knows.");
+	// Ships can't land on an Earth-like world, so nothing about its ground is asked.
+	const asked = (body: string) => [...all("li").findLast(one => one.querySelector("strong")?.textContent === body)!.querySelector("details")!.querySelectorAll("label")].map(label => label.textContent);
+	expect([asked("2").includes("Life on it"), asked("3").some(label => /Life|Geological|ground/.test(label!))]).toEqual([true, false]);
 });
 
 test("a port shows its economies with the reasons", async () => {
@@ -203,6 +259,11 @@ test("the list shows plans and construction sites, and a plan can be deleted", a
 	await press("Delete this plan");
 	await until(() => text().includes("No plans yet"));
 	expect(await kept()).toBeUndefined();
+	expect(text()).toContain("The plan for Ossa Verge is deleted.");
+	await press("Undo");
+	await until(() => text().includes("0 of 1 building done"));
+	expect(await kept()).toMatchObject({ id: "one", steps: [{ building: "satellite" }] });
+	expect(text()).not.toContain("is deleted");
 });
 
 test("a plan stays usable without the system, and says when a change was not kept", async () => {
@@ -211,7 +272,7 @@ test("a plan stays usable without the system, and says when a change was not kep
 	await until(() => text().includes("could not be loaded, so the plan can't check what fits") && order().length === 1);
 	await press("Civilian Outpost");
 	await press("Remove from the plan");
-	await until(() => text().includes("Your last change could not be kept."));
+	await until(() => text().includes("Your last change could not be kept. The plan is as it was before."));
 	expect(order()).toHaveLength(1);
 });
 

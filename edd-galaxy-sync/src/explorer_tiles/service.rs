@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::{
 	path::{Path, PathBuf},
 	sync::atomic::AtomicBool,
-	time::Duration,
+	time::{Duration, SystemTime},
 };
 
 /// What two generations are compared by.
@@ -115,6 +115,26 @@ pub(crate) fn checkpoint(scratch: &Path) -> Option<Checkpoint> {
 	Some(Checkpoint { generation, build })
 }
 
+/// Reads the checkpoint only if it has changed, since that of a big build is a big file.
+#[derive(Default)]
+pub(crate) struct Checkpoints {
+	of: Option<(SystemTime, u64)>,
+	found: Option<Checkpoint>,
+}
+
+impl Checkpoints {
+	pub(crate) fn read(&mut self, scratch: &Path) -> Option<Checkpoint> {
+		let of = std::fs::metadata(scratch.join(STATE))
+			.and_then(|file| Ok((file.modified()?, file.len())))
+			.ok();
+		if of.is_none() || of != self.of {
+			self.found = checkpoint(scratch);
+			self.of = of;
+		}
+		self.found.clone()
+	}
+}
+
 /// What a build is expected to take, from a sample of the stored systems.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Estimate {
@@ -178,6 +198,8 @@ pub(crate) async fn estimate(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Standing {
 	pub(crate) generation: i64,
+	/// By a rollback.
+	pub(crate) is_withdrawn: bool,
 	/// Neither readers nor a rollback need it.
 	pub(crate) can_go: bool,
 	/// A page from before the newer formats may still ask for it.

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub(super) const ATTEMPTS: i16 = 3;
 /// How long a sample of the systems says enough about time and space.
 const ESTIMATE_DAYS: i64 = 7;
+/// Before a cleanup that was given up is tried again without a request.
+const RETRY_HOURS: i64 = 6;
 /// A new map may lack this part of the live one's systems or tiles before that is a problem.
 const FEWER_SYSTEMS: f64 = 0.01;
 const FEWER_TILES: f64 = 0.05;
@@ -67,6 +69,8 @@ pub(crate) enum Reason {
 	MeasureFailed,
 	BuildFailed,
 	PublishFailed,
+	/// The new map is live, but old ones or the files of the build are still there.
+	PruneFailed,
 	DiscardFailed,
 	RollBackFailed,
 	RemoveFailed,
@@ -87,6 +91,7 @@ pub(crate) struct Kept {
 	pub(crate) attempts: i16,
 	pub(crate) tried_at: Option<DateTime<Utc>>,
 	pub(crate) failure: Option<Reason>,
+	pub(crate) retry_at: Option<DateTime<Utc>>,
 	pub(crate) estimate: Option<Measured>,
 }
 
@@ -138,6 +143,23 @@ impl Seen {
 			.or_else(|| self.checkpoint.as_ref().map(|_| 0))
 	}
 
+	/// How far the unfinished build is. The service can end after the publication, but before
+	/// the checkpoint says so.
+	pub(super) fn phase(&self) -> Option<Phase> {
+		let checkpoint = self.checkpoint.as_ref()?;
+		let phase = checkpoint.build.as_ref()?.phase;
+		Some(if phase == Phase::Publish && self.is_live(checkpoint) {
+			Phase::Prune
+		} else {
+			phase
+		})
+	}
+
+	fn is_live(&self, checkpoint: &Checkpoint) -> bool {
+		self.live
+			.is_some_and(|live| live.generation == checkpoint.generation)
+	}
+
 	/// The unfinished build, if this service can go on with it, or why not.
 	pub(super) fn continued(&self) -> Result<Option<&Unfinished>, Reason> {
 		let Some(checkpoint) = &self.checkpoint else {
@@ -155,11 +177,22 @@ impl Seen {
 		if build.format < oldest {
 			return Err(Reason::OlderFormat);
 		}
-		// Once it is published, only the cleanup is left.
-		if build.phase != Phase::Prune && self.unfinished != [checkpoint.generation] {
+		// Once it is published, only the cleanup is left, unless it was withdrawn since.
+		let fits = if self.phase() == Some(Phase::Prune) {
+			self.is_live(checkpoint)
+		} else {
+			self.unfinished == [checkpoint.generation]
+		};
+		if !fits {
 			return Err(Reason::Unusable);
 		}
 		Ok(Some(build))
+	}
+
+	fn standing(&self, generation: i64) -> Option<&Standing> {
+		self.standings
+			.iter()
+			.find(|found| found.generation == generation)
 	}
 
 	fn staged(&self) -> Option<(i64, &Unfinished)> {
@@ -278,15 +311,16 @@ impl Kept {
 		self.refusal = refusal;
 	}
 
-	fn give_up(&mut self, reason: Reason) {
+	fn give_up(&mut self, reason: Reason, now: DateTime<Utc>) {
 		self.is_wanted = false;
 		self.failure = Some(reason);
+		self.retry_at = Some(now + TimeDelta::hours(RETRY_HOURS));
 	}
 
 	/// After a start of the service. It was not told what became of a job that ran.
-	pub(super) fn recover(&mut self, command: Option<&Command>) {
+	pub(super) fn recover(&mut self, command: Option<&Command>, now: DateTime<Utc>) {
 		if std::mem::take(&mut self.is_running) {
-			self.fail(None, command, Reason::Interrupted, false);
+			self.fail(None, command, Reason::Interrupted, false, now);
 		}
 	}
 
@@ -297,17 +331,25 @@ impl Kept {
 		command: Option<&Command>,
 		reason: Reason,
 		is_final: bool,
+		now: DateTime<Utc>,
 	) {
+		// Another command may wait for the end of the job that failed.
+		let is_for = |command: &Command| job.map_or(!self.is_wanted, |job| job.is_for(command));
+		let command = command.filter(|command| self.is_pending(command) && is_for(command));
+		if reason == Reason::PruneFailed
+			&& let Some(command) = command
+		{
+			// The publication itself is done.
+			self.answer(command, None);
+		}
 		self.attempts += 1;
 		if !is_final && self.attempts < ATTEMPTS {
 			return;
 		}
 		self.attempts = 0;
-		// Another command may wait for the end of the job that failed.
-		let is_for = |command: &Command| job.map_or(!self.is_wanted, |job| job.is_for(command));
-		match command.filter(|command| self.is_pending(command) && is_for(command)) {
-			Some(command) => self.answer(command, Some(reason)),
-			None => self.give_up(reason),
+		match command {
+			Some(command) if reason != Reason::PruneFailed => self.answer(command, Some(reason)),
+			_ => self.give_up(reason, now),
 		}
 	}
 
@@ -338,6 +380,7 @@ impl Kept {
 				self.is_wanted = false;
 				self.wanted_generation = None;
 				self.failure = None;
+				self.retry_at = None;
 				if job == Job::Discard {
 					self.tried_at = Some(now);
 				}
@@ -397,14 +440,17 @@ impl Kept {
 			return Next::Nothing;
 		}
 		if self.is_wanted {
-			return self.go_on(seen, now).unwrap_or_else(|reason| {
-				self.give_up(reason);
+			return self.go_on(every_days, seen, now).unwrap_or_else(|reason| {
+				self.give_up(reason, now);
 				Next::Nothing
 			});
 		}
 		// The new map is visible, but the ones that it made obsolete still take space.
 		match seen.staged() {
-			Some((generation, build)) if build.phase == Phase::Prune && self.failure.is_none() => {
+			Some((generation, build))
+				if seen.phase() == Some(Phase::Prune)
+					&& self.retry_at.is_none_or(|retry_at| retry_at <= now) =>
+			{
 				Next::Run(publish(generation, build))
 			}
 			_ => Next::Nothing,
@@ -418,6 +464,7 @@ impl Kept {
 		self.check = Some(check);
 		self.attempts = 0;
 		self.failure = None;
+		self.retry_at = None;
 	}
 
 	/// `Nothing` if the command is dealt with, and otherwise what it takes.
@@ -455,7 +502,15 @@ impl Kept {
 			}
 			Asked::Discard => {
 				if !is_unfinished {
-					return Err(Reason::Changed);
+					let generation = command.generation.ok_or(Reason::Changed)?;
+					if seen.standing(generation).is_some() || seen.unfinished_generation().is_some()
+					{
+						return Err(Reason::Changed);
+					}
+					// The service ended just after it.
+					self.is_wanted = false;
+					self.tried_at = Some(now);
+					return Ok(Next::Nothing);
 				}
 				if seen.other_build {
 					return Err(Reason::OtherBuild);
@@ -472,6 +527,9 @@ impl Kept {
 				}
 				return match seen.staged() {
 					Some((generation, build)) if is_unfinished => {
+						// Also asks for another try of the cleanup after it.
+						self.failure = None;
+						self.retry_at = None;
 						Ok(Next::Run(publish(generation, build)))
 					}
 					// The service ended just after it.
@@ -482,9 +540,15 @@ impl Kept {
 				};
 			}
 			Asked::RollBack => {
-				let live = seen.live.map(|live| live.generation);
-				if live.is_none() || live != command.generation {
-					return Err(Reason::Changed);
+				let generation = command.generation.ok_or(Reason::Changed)?;
+				if seen.live.map(|live| live.generation) != Some(generation) {
+					let standing = seen.standing(generation).ok_or(Reason::Changed)?;
+					if !standing.is_withdrawn {
+						return Err(Reason::Changed);
+					}
+					// The service ended just after it.
+					self.tried_at = Some(now);
+					return Ok(Next::Nothing);
 				}
 				if seen.other_build {
 					return Err(Reason::OtherBuild);
@@ -500,11 +564,7 @@ impl Kept {
 				if seen.other_build {
 					return Err(Reason::OtherBuild);
 				}
-				return match seen
-					.standings
-					.iter()
-					.find(|found| found.generation == generation)
-				{
+				return match seen.standing(generation) {
 					Some(found) if found.can_go => Ok(Next::Run(Job::Remove(generation))),
 					Some(_) => Err(Reason::Changed),
 					// The service ended just after it.
@@ -527,13 +587,26 @@ impl Kept {
 				.is_some_and(|at| at <= now)
 	}
 
-	fn go_on(&mut self, seen: &Seen, now: DateTime<Utc>) -> Result<Next, Reason> {
+	fn go_on(
+		&mut self,
+		every_days: Option<i16>,
+		seen: &Seen,
+		now: DateTime<Utc>,
+	) -> Result<Next, Reason> {
+		let is_off = self.is_automatic && every_days.is_none();
+		if is_off && self.wanted_generation.is_none() {
+			// Nothing has begun, so nothing was tried.
+			self.is_wanted = false;
+			self.tried_at = None;
+			return Ok(Next::Nothing);
+		}
 		if !seen.has_volume {
 			return Err(Reason::NoVolume);
 		}
 		let found = seen.unfinished_generation();
-		if self.wanted_generation.is_some() && self.wanted_generation != found {
-			// Someone published or discarded it on the command line.
+		if self.wanted_generation != found {
+			// Someone published or discarded it on the command line, or began another one
+			// there. That one is not for this service to publish.
 			self.is_wanted = false;
 			return Ok(Next::Nothing);
 		}
@@ -547,12 +620,11 @@ impl Kept {
 				Err(Reason::NoSpace)
 			};
 		};
-		self.wanted_generation = found;
 		if !build.is_staged() {
 			let check = build.check.unwrap_or(UnscannedCheck::Bodies);
 			return Ok(Next::Run(Job::Build(check)));
 		}
-		if self.is_automatic && problems(seen.live.as_ref(), build).is_empty() {
+		if self.is_automatic && !is_off && problems(seen.live.as_ref(), build).is_empty() {
 			return Ok(Next::Run(publish(found.unwrap_or_default(), build)));
 		}
 		self.is_wanted = false;

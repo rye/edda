@@ -5,6 +5,7 @@
 //! Scan into address buckets, deduplicate into spatial partitions, summarize,
 //! encode partition subtrees and upper levels, validate and publish, then prune.
 mod builder;
+mod density;
 mod estimate;
 mod format;
 mod nodes;

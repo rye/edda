@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::ensure;
 use chrono::TimeDelta;
-use edd_eddn::storage::atomic;
+use edd_eddn::storage::{atomic, lock};
 use edd_test_support::IsolatedPostgres;
 use sqlx::PgConnection;
 use std::fs;
@@ -79,17 +79,30 @@ async fn reached(db: &mut PgConnection, condition: &str) -> Result<()> {
 const ANSWERED: &str = "answered_at >= commanded_at AND refusal IS NULL";
 const STAGED: &str = "status->'build'->>'is_staged' = 'true' AND NOT is_wanted AND NOT is_running";
 
-async fn build_and_publish(db: &mut PgConnection, generation: i64) -> Result<()> {
+/// Publishes the map 2, as if the service had ended before it saved that this was done.
+async fn publish_without_the_last_checkpoint(
+	db: &mut PgConnection,
+	service: &Service,
+	tiles: Tiles,
+) -> Result<Tiles> {
 	ask(db, "build", None).await?;
 	reached(db, STAGED).await?;
-	ensure!(
-		newest_ready(db).await? != Some(generation),
-		"not without a look"
-	);
-	ask(db, "publish", Some(generation)).await?;
+	ensure!(newest_ready(db).await? == Some(1), "not without a look");
+	let scratch = service::scratch(service.root.path());
+	let staged = fs::read(scratch.join("state.json"))?;
+	ask(db, "publish", Some(2)).await?;
 	reached(db, ANSWERED).await?;
-	ensure!(newest_ready(db).await? == Some(generation));
-	Ok(())
+	reached(db, "status->>'back_to' = '1'").await?;
+	tiles.stop().await;
+	fs::write(scratch.join("state.json"), staged)?;
+	sqlx::query("UPDATE edda_galaxy.tile_job SET status = NULL")
+		.execute(&mut *db)
+		.await?;
+	let tiles = service.start(0);
+	reached(db, "status->'build' = 'null' AND failure IS NULL").await?;
+	ensure!(newest_ready(db).await? == Some(2));
+	ensure!(service::checkpoint(&scratch).is_none());
+	Ok(tiles)
 }
 
 /// After the map 2 was withdrawn and 3 published, which goes back to 1.
@@ -177,8 +190,7 @@ async fn requests_wait_build_publish_and_go_back() -> Result<()> {
 	)
 	.await?;
 
-	build_and_publish(&mut db, 2).await?;
-	reached(&mut db, "status->>'back_to' = '1'").await?;
+	let tiles = publish_without_the_last_checkpoint(&mut db, &service, tiles).await?;
 	ask(&mut db, "roll_back", Some(2)).await?;
 	reached(&mut db, ANSWERED).await?;
 	ensure!(newest_ready(&mut db).await? == Some(1));

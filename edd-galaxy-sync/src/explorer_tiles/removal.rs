@@ -52,6 +52,7 @@ pub(super) fn standings(rows: &[Brief]) -> Vec<Standing> {
 		.zip(kept(rows))
 		.map(|(row, reason)| Standing {
 			generation: row.generation,
+			is_withdrawn: row.is_withdrawn,
 			can_go: reason.is_none(),
 			last_of_format: is_last_of_format(rows, row),
 		})

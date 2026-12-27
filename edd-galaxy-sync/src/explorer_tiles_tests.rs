@@ -984,6 +984,31 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	pg.stop().await
 }
 
+/// A read that waits is given up when its time is over, and the build stops where it was.
+async fn a_stopped_read_is_not_a_failure(url: &str, volume: &Path, scratch: &Path) -> Result<()> {
+	let before = state(scratch)?.next_block;
+	let mut locker = crate::database::connect(Some(url)).await?;
+	sqlx::raw_sql("BEGIN; LOCK TABLE galaxy.body IN ACCESS EXCLUSIVE MODE")
+		.execute(&mut locker)
+		.await?;
+	let mut waiting = options();
+	waiting.format = v3::FORMAT;
+	waiting.dry_run = true;
+	waiting.range_blocks = Some(8);
+	waiting.statement_timeout_seconds = 1;
+	let stop = AtomicBool::new(false);
+	let work = build(Some(url), &waiting, volume, scratch, Some(volume), 0, &stop);
+	let asked = async {
+		tokio::time::sleep(Duration::from_millis(500)).await;
+		stop.store(true, Ordering::Relaxed);
+	};
+	let (outcome, ()) = tokio::join!(work, asked);
+	ensure!(!outcome?.complete);
+	ensure!(state(scratch)?.next_block == before);
+	crate::database::close(locker).await?;
+	Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL explorer range proof"]
 async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
@@ -1028,6 +1053,7 @@ async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
 	ensure!(halved.range_blocks == Some(split - 8));
 	build(Some(&url), &first, volume, &scratch, Some(volume), 0, &stop).await?;
 	ensure!(state(&scratch)?.next_block == split + split - 8);
+	a_stopped_read_is_not_a_failure(&url, volume, &scratch).await?;
 	let outcome = build(
 		Some(&url),
 		&options(),

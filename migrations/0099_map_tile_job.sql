@@ -26,6 +26,8 @@ CREATE TABLE edda_galaxy.tile_job (
 	-- When a build last started, or was given up. The next automatic one counts from here.
 	tried_at timestamptz,
 	failure text CHECK (failure ~ '^[a-z_]{1,40}$'),
+	-- After giving up. A cleanup that is left over is not tried by itself before this.
+	retry_at timestamptz,
 	-- What the last sample of the stored systems says about time and space.
 	estimate jsonb,
 	-- What the page shows.

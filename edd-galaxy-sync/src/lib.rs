@@ -23,6 +23,7 @@ mod import_hold;
 mod input;
 mod interrupt;
 mod live;
+mod memory;
 mod month_pin;
 mod observations;
 mod parser;
@@ -37,6 +38,7 @@ mod scope;
 mod spansh_chain;
 mod status;
 mod typed_import;
+mod work_lock;
 mod worker;
 mod write_timing;
 

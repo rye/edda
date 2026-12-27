@@ -10,14 +10,13 @@ use crate::{
 	database::{self, Cause, Connection, Fence, Fenced, tile_job, tiles as generations},
 	explorer_tiles::{
 		Phase, Stop,
-		service::{self, Checkpoint, Estimate, Numbers, Place},
+		service::{self, Checkpoint, Checkpoints, Estimate, Numbers, Place, Room},
 	},
 	guard::ResourceGuard,
-	import_hold,
+	import_hold, memory, work_lock,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use edd_eddn::storage::{contended, lock};
 pub(crate) use rules::{Command, Kept};
 use rules::{Job, Live, Measured, Next, Reason, Seen, problems};
 use serde_json::{Value, json};
@@ -44,13 +43,8 @@ const RECHECK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 /// How long a stopping service waits for the next checkpoint. The lease lasts longer.
 /// A build that takes more time ends with the process, and goes on from the last one.
 const LAST_CHECKPOINT: Duration = Duration::from_secs(30);
-/// What a command line holds while it does something heavy with the same directory.
-const OTHER_WORK: [&str; 4] = [
-	"import.lock",
-	"reconcile.lock",
-	"download.lock",
-	"gap-fill.lock",
-];
+/// How old the numbers about free space and memory on the page may be.
+const CAPACITY: Duration = Duration::from_secs(60);
 
 pub(super) struct Tiles {
 	stop: watch::Sender<bool>,
@@ -82,6 +76,8 @@ impl Tiles {
 			kept: None,
 			saved: None,
 			back: None,
+			checkpoints: Checkpoints::default(),
+			capacity: None,
 			running: None,
 			retry_at: None,
 			is_failing: false,
@@ -112,6 +108,8 @@ struct Worker {
 	kept: Option<Kept>,
 	saved: Option<(Kept, Value)>,
 	back: Option<Back>,
+	checkpoints: Checkpoints,
+	capacity: Option<Capacity>,
 	running: Option<Running>,
 	retry_at: Option<Instant>,
 	is_failing: bool,
@@ -122,6 +120,20 @@ struct Back {
 	of: (Vec<i64>, Vec<i64>),
 	at: Instant,
 	pair: Option<(i64, i64)>,
+}
+
+/// What the page says about the server. Looked at now and then, and rounded, so that an idle
+/// service doesn't write a new status at every step.
+struct Capacity {
+	looked_at: Instant,
+	estimated_at: Option<DateTime<Utc>>,
+	room: Option<Room>,
+	memory: Option<u64>,
+}
+
+fn rounded(bytes: u64) -> u64 {
+	const STEP: u64 = 256 << 20;
+	bytes / STEP * STEP
 }
 
 struct Running {
@@ -168,10 +180,7 @@ fn blocked(root: &Path) -> Option<&'static str> {
 		return Some("hold");
 	}
 	// Whoever holds the turn may ask, since the service itself takes these only then.
-	OTHER_WORK
-		.iter()
-		.any(|name| lock(root, name).is_err_and(|error| contended(&error)))
-		.then_some("import")
+	work_lock::is_any_held(root).then_some("import")
 }
 
 fn no_space(error: &anyhow::Error) -> bool {
@@ -252,7 +261,15 @@ impl Worker {
 			// The next start finds the mark that it was running.
 			return;
 		};
+		let is_build = matches!(running.job, Job::Build(_));
 		self.running = None;
+		if let Some(kept) = self.kept.as_mut().filter(|_| is_build)
+			&& kept.wanted_generation.is_none()
+		{
+			// It ended before a look at what it had begun.
+			let found = service::checkpoint(&service::scratch(&self.root));
+			kept.wanted_generation = found.map(|found| found.generation);
+		}
 		if let (Some(kept), Some((_, status))) = (&mut self.kept, &self.saved) {
 			kept.is_running = false;
 			kept.attempts = 0;
@@ -288,7 +305,7 @@ impl Worker {
 		let command = stored.command.as_ref();
 		if self.kept.is_none() {
 			let mut kept = stored.kept;
-			kept.recover(command);
+			kept.recover(command, Utc::now());
 			self.kept = Some(kept);
 		}
 		let mut seen = self.look().await?;
@@ -400,6 +417,7 @@ impl Worker {
 			let at = Instant::now();
 			self.back = Some(Back { of, at, pair });
 		}
+		let checkpoint = self.checkpoints.read(&service::scratch(&self.root));
 		Ok(Seen {
 			live: visible
 				.first()
@@ -413,7 +431,7 @@ impl Worker {
 			back: self.back.as_ref().and_then(|back| back.pair),
 			standings,
 			unfinished,
-			checkpoint: service::checkpoint(&service::scratch(&self.root)),
+			checkpoint,
 			other_build,
 			has_volume: self.place.is_some(),
 			has_room: self.has_room()?,
@@ -493,7 +511,13 @@ impl Worker {
 				if service::is_other_build(&error) {
 					return;
 				}
-				let (reason, is_final) = if no_space(&error) {
+				if matches!(job, Job::Build(_)) && kept.wanted_generation.is_none() {
+					kept.wanted_generation = seen.unfinished_generation();
+				}
+				let is_live = seen.phase() == Some(Phase::Prune);
+				let (reason, is_final) = if is_live && matches!(job, Job::Publish { .. }) {
+					(Reason::PruneFailed, false)
+				} else if no_space(&error) {
 					(Reason::NoSpace, true)
 				} else if service::is_unusable(&error) {
 					(Reason::Unusable, true)
@@ -507,7 +531,7 @@ impl Worker {
 					};
 					(reason, false)
 				};
-				kept.fail(Some(job), command, reason, is_final);
+				kept.fail(Some(job), command, reason, is_final, now);
 				return;
 			}
 		};
@@ -532,18 +556,33 @@ impl Worker {
 		)
 	}
 
+	/// Only for the page. The build itself asks again.
+	fn look_at_capacity(&mut self) {
+		let measured = self.kept.as_ref().and_then(|kept| kept.estimate);
+		let estimated_at = measured.map(|measured| measured.at);
+		if self.capacity.as_ref().is_some_and(|known| {
+			known.estimated_at == estimated_at && known.looked_at.elapsed() < CAPACITY
+		}) {
+			return;
+		}
+		let place = self.place.as_ref().zip(measured);
+		let room = place.and_then(|(place, measured)| place.room(&measured.estimate).ok());
+		self.capacity = Some(Capacity {
+			looked_at: Instant::now(),
+			estimated_at,
+			room: room.map(|room| Room {
+				free_bytes: rounded(room.free_bytes),
+				..room
+			}),
+			memory: memory::available().map(rounded),
+		});
+	}
+
 	/// What the page shows, beside the columns for the service itself.
 	fn status(&mut self, seen: &Seen, every_days: Option<i16>, waiting: Option<&str>) -> Value {
+		self.look_at_capacity();
 		let kept = self.kept.as_ref();
-		let measured = kept.and_then(|kept| kept.estimate);
-		let room = self
-			.place
-			.as_ref()
-			.zip(measured)
-			.and_then(|(place, measured)| {
-				// Only for the page. The build itself asks again.
-				place.room(&measured.estimate).ok()
-			});
+		let capacity = self.capacity.as_ref();
 		let next_automatic: Option<DateTime<Utc>> =
 			kept.and_then(|kept| kept.next_automatic(every_days, seen.live.as_ref()));
 		let activity = match self.running.as_ref().map(|running| running.job) {
@@ -570,7 +609,8 @@ impl Worker {
 				.is_some_and(|running| running.stop.load(Ordering::Relaxed)),
 			"other_build": seen.other_build,
 			"has_volume": seen.has_volume,
-			"room": room,
+			"room": capacity.and_then(|known| known.room),
+			"available_memory_bytes": capacity.and_then(|known| known.memory),
 			"next_automatic_at": next_automatic,
 			"back_to": seen.back.map(|(_, to)| to.to_string()),
 			"removable": removable,
@@ -598,11 +638,11 @@ impl Worker {
 			});
 			shown["format"] = build.format.into();
 			shown["unscanned_check"] = json!(build.check);
-			shown["step"] = json!(build.phase);
+			shown["step"] = json!(seen.phase());
 			shown["part"] = json!(build.part);
 			shown["seconds_left"] = json!(left);
 			shown["rows"] = build.rows.into();
-			shown["is_staged"] = (build.phase == Phase::Publish).into();
+			shown["is_staged"] = (seen.phase() == Some(Phase::Publish)).into();
 			if build.is_staged() {
 				shown["numbers"] = json!(build.numbers);
 				shown["problems"] = json!(problems(seen.live.as_ref(), build));

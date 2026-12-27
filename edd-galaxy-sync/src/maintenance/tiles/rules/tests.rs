@@ -51,11 +51,13 @@ fn unfinished(phase: Phase) -> Unfinished {
 /// A live map, and a build of the service's own if there is a phase.
 fn seen(phase: Option<Phase>) -> Seen {
 	Seen {
-		live: Some(live(4, 3)),
+		// Once a build is published, it is the live map.
+		live: Some(live(if phase == Some(Phase::Prune) { 5 } else { 4 }, 3)),
 		back: phase.is_none().then_some((4, 3)),
 		standings: [(1, true), (3, false), (4, false)]
 			.map(|(generation, can_go)| Standing {
 				generation,
+				is_withdrawn: false,
 				can_go,
 				last_of_format: false,
 			})
@@ -238,6 +240,53 @@ fn automatic_builds_publish_only_what_an_administrator_would_not_question() {
 }
 
 #[test]
+fn a_build_of_someone_else_ends_the_wish_and_is_not_published() {
+	// It was due, and meanwhile the command line finished a build in the same directory.
+	for phase in [Phase::Scan, Phase::Publish] {
+		let mut kept = Kept {
+			is_wanted: true,
+			is_automatic: true,
+			check: Some(Bodies),
+			..Kept::default()
+		};
+		assert_eq!(
+			kept.next(None, Some(7), &seen(Some(phase)), at(8)),
+			Next::Nothing
+		);
+		assert_eq!((kept.is_wanted, kept.failure), (false, None));
+	}
+}
+
+#[test]
+fn never_keeps_an_automatic_build_from_publishing_itself() {
+	let automatic = Kept {
+		is_wanted: true,
+		is_automatic: true,
+		check: Some(Bodies),
+		tried_at: Some(at(8)),
+		..Kept::default()
+	};
+	// Nothing has begun.
+	let mut kept = automatic.clone();
+	assert_eq!(kept.next(None, None, &seen(None), at(8)), Next::Nothing);
+	assert!(!kept.is_wanted);
+	// Turned on again, it is as due as before.
+	let next = kept.next(None, Some(7), &seen(None), at(8));
+	assert_eq!(next, Next::Run(Job::Measure(Totals)));
+
+	let mut kept = Kept {
+		wanted_generation: Some(5),
+		..automatic
+	};
+	let scanning = seen(Some(Phase::Scan));
+	let next = kept.next(None, None, &scanning, at(8));
+	assert_eq!(next, Next::Run(Job::Build(Bodies)));
+	let staged = seen(Some(Phase::Publish));
+	assert_eq!(kept.next(None, None, &staged, at(8)), Next::Nothing);
+	assert!(!kept.is_wanted);
+}
+
+#[test]
 fn automatic_builds_start_when_the_map_is_old_and_nothing_is_in_the_way() {
 	let nothing = seen(None);
 	let next = |every, seen: &Seen, day| Kept::default().next(None, every, seen, at(day));
@@ -413,7 +462,7 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 	};
 	for attempt in 1..ATTEMPTS {
 		kept.is_running = true;
-		kept.recover(None);
+		kept.recover(None, at(1));
 		assert_eq!((kept.attempts, kept.is_running), (attempt, false));
 		assert_eq!(
 			kept.next(None, None, &scanning, at(1)),
@@ -421,7 +470,7 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 		);
 	}
 	kept.is_running = true;
-	kept.recover(None);
+	kept.recover(None, at(1));
 	assert_eq!(
 		(kept.is_wanted, kept.failure),
 		(false, Some(Reason::Interrupted))
@@ -431,7 +480,7 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 	let command = ask(Publish, Some(5), at(1));
 	for _ in 0..ATTEMPTS {
 		kept.is_running = true;
-		kept.recover(Some(&command));
+		kept.recover(Some(&command), at(1));
 	}
 	assert_eq!(kept.refusal, Some(Reason::Interrupted));
 	assert!(!kept.is_pending(&command));
@@ -448,6 +497,7 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 		Some(&command),
 		Reason::BuildFailed,
 		false,
+		at(1),
 	);
 	assert_eq!(
 		(kept.failure, kept.refusal),
@@ -460,7 +510,7 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 		is_wanted: true,
 		..Kept::default()
 	};
-	kept.fail(Some(Job::Build(Bodies)), None, Reason::NoSpace, true);
+	kept.fail(Some(Job::Build(Bodies)), None, Reason::NoSpace, true, at(1));
 	assert_eq!(
 		(kept.is_wanted, kept.failure),
 		(false, Some(Reason::NoSpace))
@@ -489,6 +539,7 @@ fn an_old_map_is_removed_in_the_middle_of_a_build() {
 			Some(&command),
 			Reason::RemoveFailed,
 			false,
+			at(1),
 		);
 	}
 	assert_eq!(
@@ -532,8 +583,76 @@ fn an_interrupted_cleanup_after_the_publication_goes_on_by_itself() {
 	let pruning = seen(Some(Phase::Prune));
 	let mut kept = Kept::default();
 	assert_eq!(kept.next(None, None, &pruning, at(1)), Next::Run(PUBLISH));
+	// Also if the publication was the last thing that happened before the service ended.
+	let published = Seen {
+		live: Some(live(5, 3)),
+		unfinished: Vec::new(),
+		..seen(Some(Phase::Publish))
+	};
+	assert_eq!(kept.next(None, None, &published, at(1)), Next::Run(PUBLISH));
 	kept.failure = Some(Reason::PublishFailed);
-	assert_eq!(kept.next(None, None, &pruning, at(1)), Next::Nothing);
+	assert_eq!(kept.next(None, None, &pruning, at(30)), Next::Run(PUBLISH));
+
+	// The publication is done, whatever becomes of the cleanup.
+	let command = ask(Publish, Some(5), at(1));
+	let mut kept = Kept::default();
+	for _ in 0..ATTEMPTS {
+		let next = kept.next(Some(&command), None, &pruning, at(1));
+		assert_eq!(next, Next::Run(PUBLISH));
+		kept.fail(
+			Some(PUBLISH),
+			Some(&command),
+			Reason::PruneFailed,
+			false,
+			at(1),
+		);
+		assert_eq!((kept.answered_at, kept.refusal), (Some(at(1)), None));
+	}
+	assert_eq!(kept.failure, Some(Reason::PruneFailed));
+	// It is tried again some hours later, or when an administrator asks.
+	let next = kept.next(Some(&command), None, &pruning, at(1));
+	assert_eq!(next, Next::Nothing);
+	let again = ask(Publish, Some(5), at(2));
+	let next = kept.clone().next(Some(&again), None, &pruning, at(1));
+	assert_eq!(next, Next::Run(PUBLISH));
+	let next = kept.next(Some(&command), None, &pruning, at(2));
+	assert_eq!(next, Next::Run(PUBLISH));
+	kept.finish(PUBLISH, true, Some(&command), &seen(None), at(2));
+	assert_eq!((kept.failure, kept.retry_at), (None, None));
+
+	// A withdrawn map has nothing left to clean up for. Only its files can be discarded.
+	let withdrawn = Seen {
+		live: Some(live(4, 3)),
+		..pruning
+	};
+	assert_eq!(withdrawn.continued().err(), Some(Reason::Unusable));
+	let next = Kept::default().next(None, None, &withdrawn, at(1));
+	assert_eq!(next, Next::Nothing);
+}
+
+#[test]
+fn what_was_done_just_before_the_service_ended_is_not_refused() {
+	let command = ask(Discard, Some(5), at(1));
+	let mut kept = Kept::default();
+	assert_eq!(
+		kept.next(Some(&command), Some(7), &seen(None), at(1)),
+		Next::Nothing
+	);
+	assert_eq!((kept.answered_at, kept.refusal), (Some(at(1)), None));
+	assert_eq!(kept.tried_at, Some(at(1)));
+
+	// The map 4 was withdrawn, and 3 is live.
+	let mut back = seen(None);
+	back.live = Some(live(3, 3));
+	let command = ask(RollBack, Some(4), at(1));
+	let refusal = |seen: &Seen| {
+		let mut kept = Kept::default();
+		assert_eq!(kept.next(Some(&command), None, seen, at(1)), Next::Nothing);
+		kept.refusal
+	};
+	assert_eq!(refusal(&back), Some(Reason::Changed));
+	back.standings[2].is_withdrawn = true;
+	assert_eq!(refusal(&back), None);
 }
 
 #[test]

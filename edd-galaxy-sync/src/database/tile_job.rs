@@ -43,6 +43,7 @@ struct Row {
 	attempts: i16,
 	tried_at: Option<DateTime<Utc>>,
 	failure: Option<String>,
+	retry_at: Option<DateTime<Utc>>,
 	estimate: Option<Value>,
 }
 
@@ -64,7 +65,7 @@ pub(crate) async fn read(db: &mut Connection) -> Result<Stored> {
 	let row: Row = sqlx::query_as(
 		"SELECT command, generation, unscanned_check, commanded_at, every_days, answered_at, refusal,
 			is_wanted, wanted_generation, is_automatic, wanted_check, is_running, attempts, tried_at,
-			failure, estimate
+			failure, retry_at, estimate
 		FROM edda_galaxy.tile_job",
 	)
 	.fetch_one(db)
@@ -91,6 +92,7 @@ pub(crate) async fn read(db: &mut Connection) -> Result<Stored> {
 			attempts: row.attempts,
 			tried_at: row.tried_at,
 			failure: named(row.failure),
+			retry_at: row.retry_at,
 			estimate: row
 				.estimate
 				.and_then(|value| serde_json::from_value(value).ok()),
@@ -109,8 +111,8 @@ pub(crate) async fn save(
 	sqlx::query(
 		"UPDATE edda_galaxy.tile_job SET answered_at = $1, refusal = $2, is_wanted = $3,
 			wanted_generation = $4, is_automatic = $5, wanted_check = $6, is_running = $7,
-			attempts = $8, tried_at = $9, failure = $10, estimate = $11,
-			status = $12 || jsonb_build_object('holder', $13::uuid)",
+			attempts = $8, tried_at = $9, failure = $10, retry_at = $11,
+			estimate = $12, status = $13 || jsonb_build_object('holder', $14::uuid)",
 	)
 	.bind(kept.answered_at)
 	.bind(name(kept.refusal)?)
@@ -122,6 +124,7 @@ pub(crate) async fn save(
 	.bind(kept.attempts)
 	.bind(kept.tried_at)
 	.bind(name(kept.failure)?)
+	.bind(kept.retry_at)
 	.bind(kept.estimate.map(serde_json::to_value).transpose()?)
 	.bind(status)
 	.bind(fence.holder())

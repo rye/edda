@@ -14,7 +14,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use edd_eddn::storage::lock;
 use edd_galaxy::{ArchiveNeeds, archive_family_needs, storage_limit::StorageLimit};
 use edd_galaxy_model::eddn::{self, Message};
 use serde::{Deserialize, Serialize};
@@ -561,7 +560,7 @@ async fn fill_at(
 	report: &mut Report,
 ) -> Result<()> {
 	let root = &guard.root;
-	let _local_lock = lock(root, "gap-fill.lock")?;
+	let _local_lock = crate::work_lock::take(root, "gap-fill.lock")?;
 	let scope_hash = Scope::load(root)?.intake();
 	report.read_history(root, options.now)?;
 	let (mut connection, filled) =

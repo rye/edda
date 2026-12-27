@@ -6,7 +6,7 @@ use crate::{
 	spansh_chain,
 };
 use anyhow::Result;
-use edd_eddn::storage::{load, lock, sync_dir};
+use edd_eddn::storage::{load, sync_dir};
 use serde::Serialize;
 use std::{
 	collections::{HashMap, HashSet},
@@ -186,11 +186,11 @@ pub(crate) fn prune(
 ) -> Result<()> {
 	let keep = keep.max(1);
 	// Another download, import or shard consumer owns this root; retry next cycle.
-	let Some(_download) = try_lock(|| lock(root, "download.lock"))? else {
+	let Some(_download) = try_lock(|| crate::work_lock::take(root, "download.lock"))? else {
 		eprintln!("Retirement deferred: another process holds download.lock");
 		return Ok(());
 	};
-	let Some(_import) = try_lock(|| lock(root, "import.lock"))? else {
+	let Some(_import) = try_lock(|| crate::work_lock::take(root, "import.lock"))? else {
 		eprintln!("Retirement deferred: another process holds import.lock");
 		return Ok(());
 	};
@@ -285,7 +285,7 @@ pub(crate) fn prune(
 mod tests {
 	use super::*;
 	use crate::spansh_chain::MonthMode;
-	use edd_eddn::storage::atomic;
+	use edd_eddn::storage::{atomic, lock};
 
 	fn artifact(kind: &str, day: i64) -> Artifact {
 		Artifact {

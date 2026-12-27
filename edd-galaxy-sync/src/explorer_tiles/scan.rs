@@ -69,8 +69,8 @@ pub(super) fn place_row(address: u64, coords: [Option<f32>; 3], day: u16, flags:
 
 /// Reads `start..end`, or a shorter prefix of it: a range that hits the
 /// statement timeout, for example on a busy disk, is halved down to one block
-/// before ordinary retries. Returns the rows and the end
-/// actually read.
+/// before ordinary retries. Returns the rows and the end actually read, or `None` if the
+/// read was given up because the build stops.
 pub(super) async fn read_range(
 	db: &mut Connection,
 	start: u64,
@@ -78,7 +78,7 @@ pub(super) async fn read_range(
 	codec: Format,
 	options: &BuildOptions,
 	stop: &AtomicBool,
-) -> Result<(Vec<ScannedSystem>, u64)> {
+) -> Result<Option<(Vec<ScannedSystem>, u64)>> {
 	let mut retries = 0;
 	loop {
 		let read = stored::scan(
@@ -89,19 +89,18 @@ pub(super) async fn read_range(
 		)
 		.await;
 		let cause = read.as_ref().err().and_then(Cause::of);
+		let is_stopped = stop.load(Ordering::Relaxed);
 		match read {
-			Err(_)
-				if end - start > 1
-					&& cause == Some(Cause::Canceled)
-					&& !stop.load(Ordering::Relaxed) =>
-			{
+			Err(_) if is_stopped && matches!(cause, Some(Cause::Canceled | Cause::Contended)) => {
+				return Ok(None);
+			}
+			Err(_) if end - start > 1 && cause == Some(Cause::Canceled) => {
 				end = start + (end - start) / 2;
 				eprintln!("Explorer range read timed out; retrying blocks {start}..{end}");
 			}
 			Err(error)
 				if retries < MAX_RETRIES
-					&& matches!(cause, Some(Cause::Canceled | Cause::Contended))
-					&& !stop.load(Ordering::Relaxed) =>
+					&& matches!(cause, Some(Cause::Canceled | Cause::Contended)) =>
 			{
 				retries += 1;
 				eprintln!(
@@ -109,7 +108,7 @@ pub(super) async fn read_range(
 				);
 				tokio::time::sleep(Duration::from_millis(250 << retries)).await;
 			}
-			result => return result.map(|rows| (rows, end)),
+			result => return result.map(|rows| Some((rows, end))),
 		}
 	}
 }
@@ -188,7 +187,7 @@ impl Builder<'_> {
 			let start = state.next_block;
 			let asked = (start + ranges.blocks()).min(state.end_block);
 			let read = Instant::now();
-			let (rows, end) = read_range(
+			let Some((rows, end)) = read_range(
 				&mut self.db,
 				start,
 				asked,
@@ -196,7 +195,10 @@ impl Builder<'_> {
 				self.options,
 				self.stop,
 			)
-			.await?;
+			.await?
+			else {
+				break;
+			};
 			let read = read.elapsed();
 			ranges.note(asked - start, end - start, read, timeout);
 			state.range_blocks = ranges.reduced();

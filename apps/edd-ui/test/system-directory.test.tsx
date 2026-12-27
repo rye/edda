@@ -181,7 +181,7 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(inspector.textContent).toContain("X 10 · Y 2 · Z 10 ly");
 		expect(inspector.querySelector("time")?.getAttribute("datetime")).toBe("2026-01-01T00:00:00.000Z");
 		expect([...inspector.querySelectorAll("summary")].map(summary => summary.textContent))
-			.toEqual(["Stations · 2", "Bodies · 2 of 4 recorded"]);
+			.toEqual(["Ports · 2", "Bodies · 2 of 4 recorded"]);
 		expect(get('[aria-label="System inspector"] details')?.hasAttribute("open")).toBe(false);
 	}, (url, signal) => {
 		if (url.pathname === `/v1/galaxy/system/${address}`) return detail();
@@ -230,13 +230,13 @@ test("a system deep link restores the full address and details", async () => {
 });
 
 for (const [what, record, summary] of [
-	["all stations", { known_stations: 2 }, "2"],
-	["the stations that didn't fit in the answer", { known_stations: 1590 }, "2 of 1,590"],
-	["no stations", { known_stations: 0, stations: null }, "Unknown"],
+	["all ports", { known_stations: 2 }, "2"],
+	["the ports that didn't fit in the answer", { known_stations: 1590 }, "2 of 1,590"],
+	["no ports", { known_stations: 0, stations: null }, "Unknown"],
 ] as const) test(`the inspector counts ${what}`, async () => {
 	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"] details'));
-		expect(get('[aria-label="System inspector"] summary')!.textContent).toBe(`Stations · ${summary}`);
+		expect(get('[aria-label="System inspector"] summary')!.textContent).toBe(`Ports · ${summary}`);
 	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail(record) : new Response(null, { status: 400 }));
 });
 
@@ -300,7 +300,7 @@ test("without MCP, the bar filters stations, opens the full search with them, an
 			select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 		});
 		await category("stations");
-		expect(get(bar)!.getAttribute("aria-label")).toBe("Search stations");
+		expect(get(bar)!.getAttribute("aria-label")).toBe("Search ports");
 		await press(".find-form .search-options label", "Repair");
 		await fill("radius_ly", "far");
 		await press(".find-actions button", "Open full search");
@@ -329,7 +329,7 @@ test("without MCP, the bar filters stations, opens the full search with them, an
 		await waitFor(() => get('.search-center [role="option"]'));
 		await key("Enter", get(center)!);
 		const chips = () => all('[aria-label="Active filters"] button').map(squash);
-		expect(chips()).toEqual(["Remove Stations", "Remove Services: Repair", "Remove Radius (ly): 30", "Remove Near Sol"]);
+		expect(chips()).toEqual(["Remove Ports", "Remove Services: Repair", "Remove Radius (ly): 30", "Remove Near Sol"]);
 		expect(get(".find-filters")!.getAttribute("aria-label")).toBe("Search filters, 4 set");
 		expect(searches).toEqual([]);
 
@@ -384,7 +384,7 @@ test("filters are cleared one by one or together, and those that a category cann
 		expect(get(".find-unused")).toBeNull();
 		expect(active()).toHaveLength(4);
 		await press('[aria-label="Active filters"] button', "Radius");
-		expect(active()).toEqual(["Remove Stations", "Remove Services: Repair", "Remove Smallest pad that will do: Large"]);
+		expect(active()).toEqual(["Remove Ports", "Remove Services: Repair", "Remove Smallest pad that will do: Large"]);
 		expect(document.activeElement === get(bar)).toBe(true);
 		expect(get<HTMLInputElement>('.find-form [name="radius_ly"]')!.value).toBe("100");
 		await type("Aster");
@@ -396,7 +396,7 @@ test("filters are cleared one by one or together, and those that a category cann
 		await category("stations");
 		await fill("radius_ly", "20");
 		await fill("radius_ly", "100");
-		expect(active()).toEqual(["Remove Stations"]);
+		expect(active()).toEqual(["Remove Ports"]);
 	}, only(first), lists);
 });
 
@@ -409,9 +409,9 @@ test("a name that several categories share is grouped, and each match opens its 
 		await type("Aster");
 		await waitFor(() => all(option).length === 4);
 		const groups = all(".find-panel [role=group]").filter(group => group.closest("[role=listbox]"));
-		expect(groups.map(group => squash(document.getElementById(group.getAttribute("aria-labelledby")!)))).toEqual(["Systems", "Stations", "Bodies"]);
+		expect(groups.map(group => squash(document.getElementById(group.getAttribute("aria-labelledby")!)))).toEqual(["Systems", "Ports", "Bodies"]);
 		expect(all(option).map(row => row.querySelector("strong")?.textContent)).toEqual(["Aster", "Aster Reach", "Aster Port", "Aster 3 a"]);
-		expect(squash(get(said))).toBe("2 systems, 1 station, 1 body found");
+		expect(squash(get(said))).toBe("2 systems, 1 port, 1 body found");
 		expect(asked.map(({ body }) => body)).toEqual([{ prefix: "Aster", limit: 5 }]);
 		expect(input.getAttribute("aria-activedescendant")).toBe(all(option)[0].id);
 		// The arrow keys go through all the groups and around.
@@ -472,7 +472,7 @@ test("shortcuts say where they go, keep the filters that fit and name the others
 		});
 		await press(".find-form .search-options label", "Repair");
 		await fill("radius_ly", "30");
-		await press('[aria-label="Active filters"] button', "Stations");
+		await press('[aria-label="Active filters"] button', "Ports");
 		await type("6A fuel scoop");
 		await waitFor(() => rows().includes("Fuel Scoop, 6A"));
 		await waitFor(() => get(bar)!.getAttribute("aria-activedescendant"));
@@ -490,7 +490,7 @@ test("shortcuts say where they go, keep the filters that fit and name the others
 			select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 		});
 		await press(".find-form .search-options label", "Repair");
-		await press('[aria-label="Active filters"] button', "Stations");
+		await press('[aria-label="Active filters"] button', "Ports");
 		await type("gold");
 		await waitFor(() => rows().includes("Buy Gold"));
 		expect(all(option)[0].textContent).toContain("Leaves out Services: Repair");
@@ -544,7 +544,7 @@ test("a source that fails is named and can be asked again, and one that the API 
 		await type("Aster");
 		await waitFor(() => get(".find-failed"));
 		expect(all(option).map(row => squash(row.querySelector("strong")))).toEqual(["Aster"]);
-		expect(squash(get(".find-failed"))).toBe("Could not search stations and bodies. Try again");
+		expect(squash(get(".find-failed"))).toBe("Could not search ports and bodies. Try again");
 		down = false;
 		await press(".find-failed button");
 		await waitFor(() => all(option).length === 2);

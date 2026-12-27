@@ -183,7 +183,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		<MenuItem icon="rocket" hotkey="C" disabled={!commander.location} onClick={flyToCommander}
 			note={commander.location ? `Last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
 				: unavailableText(commander.error)}>Commander</MenuItem>
-		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore.">Targets</MenuItem>
+		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore, trade, repair, farm or mine.">Targets</MenuItem>
 		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Your trip: the next stop, your trail and what you found.">Expedition</MenuItem>}
 		<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
 		<h3>Landmarks</h3>

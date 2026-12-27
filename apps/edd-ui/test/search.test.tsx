@@ -7,7 +7,7 @@ import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from ".
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
 import { patience } from "../src/next/private-reads";
 import { roundDown } from "../src/next/search-api";
-import { atmospheres, catalogStates, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
+import { atmospheres, catalogStates, genera, minerals, modes, rawMaterials, stationServices } from "../src/next/search-modes";
 import { starClasses } from "../src/next/explorer/stellar";
 import { dashboardRouter } from "../src/next/shell";
 import { ageText } from "../src/next/ui/time";
@@ -169,6 +169,7 @@ test("option lists match the Rust lists", async () => {
 	expect(new Set(stationServices.map(service => spellings.get(key(service)))).size).toBe(stationServices.length);
 	const signals = lists.match(/BODY_SIGNAL: Vocabulary =([^;]*);/)![1];
 	expect([...signals.matchAll(/\(\s*1\d\d,\s*"([^"]+)"/g)].map(match => match[1])).toEqual(genera.map(genus => genus.toLowerCase().replaceAll(" ", "_")));
+	expect<string[]>([...signals.matchAll(/\(\s*(\d+),\s*"([^"]+)"/g)].filter(([, code]) => Number(code) >= 20 && Number(code) <= 32).map(match => match[2])).toEqual([...minerals]);
 	const gases = new Set([...lists.match(/const ATMOSPHERES: &\[&\[&str\]\] = &\[([^;]*)\];/)![1].matchAll(/&\["([^"]+)"/g)].map(match => key(match[1])));
 	expect(gases.size).toBeGreaterThan(15);
 	expect(atmospheres.filter(name => name !== "none" && !gases.has(key(name.replace(/^(hot )?thin /, ""))))).toEqual([]);
@@ -201,6 +202,7 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		[systems, { catalog: "missing_bodies,undated", radius_ly: "50" }, "?mode=systems&catalog=missing_bodies%2Cundated&radius_ly=50"],
 		[exploration, { kind: "biology", genus: "Brain Trees", include_unconfirmed: "true", max_gravity_g: "0.4" },
 		"?mode=exploration&kind=biology&genus=Brain+Trees&include_unconfirmed=true&max_gravity_g=0.4"],
+		[exploration, { kind: "hotspot", mineral: "void_opal" }, "?mode=exploration&kind=hotspot&mineral=void_opal"],
 	] as const) {
 		const draft = { ...emptyDraft(mode), ...fields };
 		const search = stringifySearch(encodeSearch(mode, draft));
@@ -267,6 +269,8 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
 		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
 	});
+	expect(["space", "surface"].map(where => (request(stations, { where }).body!.filter as { surface: boolean }).surface)).toEqual([false, true]);
+	expect(request(stations, {}).body!.filter).not.toHaveProperty("surface");
 	expect(request(stations, { name: "Fixture", material_trader: "raw" }).body!.filter).toEqual({ name: "Fixture", material_trader: "raw", include_carriers: false });
 	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
@@ -282,6 +286,7 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(exploration, {})).toEqual(bodies({ no_footfall: true }));
 	expect(request(exploration, { kind: "value" })).toEqual(bodies({ min_value_cr: 0, order: "distance" }));
 	expect(request(exploration, { ...everything, kind: "class", body_class: "water_world" })).toEqual(bodies({ classes: ["water_world"], order: "value", landable: true, max_age_hours: 24 }));
+	expect(request(exploration, { ...everything, kind: "hotspot", mineral: "painite" })).toEqual(bodies({ signals: [{ name: "painite" }], max_age_hours: 24 }));
 	expect(request(exploration, { kind: "class" })).toEqual(bodies({ classes: ["earth_like"], order: "distance" }));
 	for (const [fields, signals] of [
 		[{}, [{ name: "biological" }]],
@@ -349,7 +354,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		expect(cells[0]).toEqual(["Near PortOrbis starport", "Near SystemOn the map", "9,000 Cr", "500 t", "1 ly", "Large", "320 ls", "3 days ago"]);
 		expect(cells[1]).toEqual(["Cheap PortOrbis starport", "Cheap SystemOn the map", "Lowest100 Cr", "1,200,000 t", "5 ly", "MediumBy its type", "320 ls", "Unknown"]);
-		expect(cells[2]).toEqual(["Bare PortStation", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
+		expect(cells[2]).toEqual(["Bare PortKind unknown", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
 		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
 			[`/station/${market}`, null], [`/system/${address}`, null], [`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System on the galaxy map"],
 		]);
@@ -373,7 +378,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, value, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
-			.toEqual([["Commodities", "page"], ["Stations", null], ["Colonization", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
+			.toEqual([["Commodities", "page"], ["Ports", null], ["Colonization", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
 		await submit();
 		expect(text(".search-problem")).toBe("Enter a value.");
 		expect(document.activeElement).toBe(get('[name="commodity"]'));
@@ -408,7 +413,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 		expect(get<HTMLInputElement>('[name="quantity"]').value).toBe("64");
 		expect(calls).toHaveLength(3);
 
-		await click(".search-modes a", "Stations");
+		await click(".search-modes a", "Ports");
 		await waitFor(() => all('[name="services"]').length === stationServices.length);
 		expect(router.history.location.href).toBe("/search?mode=stations&radius_ly=25");
 		// Every station will do until something is asked for.
@@ -469,7 +474,7 @@ test("a linked center is looked up by its full address before the search runs", 
 		await act(async () => lookup.resolve(Response.json({ address, name: "Far Reach", position_ly: [1.5, -2, 3], updated_at: null })));
 		await waitFor(() => all("tbody tr").length === 1);
 		expect(calls[0].body!.center).toEqual([1.5, -2, 3]);
-		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
+		expect(text(status)).toBe("1 port found. Nearest first.Centered on Far Reach.");
 		expect(text(".search-center")).toContain("Far Reach");
 		// The age is the service list's, not another fact's.
 		expect(text("tbody tr td:last-child")).toBe("1 day ago");
@@ -576,7 +581,7 @@ test("a module or ship shows when its list was seen, and the form suggests names
 		expect(all('[name="module_class"], [name="module_rating"]')).toHaveLength(0);
 		await set("ship", "");
 		await submit();
-		await waitFor(() => calls.length === 2 && text(status).startsWith("2 stations"));
+		await waitFor(() => calls.length === 2 && text(status).startsWith("2 ports"));
 		expect(calls[1].body!.filter).toEqual({ include_carriers: false });
 		expect(all("thead th").at(-1)!.textContent).toBe("Reported");
 	});
@@ -1150,6 +1155,24 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 	});
 });
 
+test("hotspots say in which ring they are, and keep an unknown number apart from none", async () => {
+	// The body's own time is about its surface.
+	const body = (body_id: number, signals: object[]) => ({
+		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id, name: `Aster ${body_id}`, distance_ly: 3.74, class: "gas_giant_class_one", arrival_ls: 500, signals_at: days(1), scanned_at: days(1),
+		rings: [{ ordinal: 1, name: `Aster ${body_id} A Ring`, class: "metallic", signals_at: days(5) }, { ordinal: 2, signals_at: days(8) }], signals,
+	});
+	await page("/search?mode=exploration&kind=hotspot&mineral=painite", () => Response.json({ center_context: confirmed, search_complete: true, rows: [
+		body(3, [{ name: "painite", count: 2, ring: 1 }, { name: "platinum", count: 4, ring: 1 }, { name: "painite", count: 1, ring: 2 }]), body(4, [{ name: "painite", count: null, ring: 1 }]),
+	] }), async ({ all, calls, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(calls[0].body).toEqual({ filter: { signals: [{ name: "painite" }] }, radius_ly: 100, limit: 20 });
+		expect(all("tbody tr").map(row => [...row.children].slice(2).map(cell => cell.textContent))).toEqual([
+			["2 in A RingMetallic1 in B Ring", "3.7 ly", "500 ls", "8 days ago"], ["Unknown number in A RingMetallic", "3.7 ly", "500 ls", "5 days ago"],
+		]);
+		expect(text(status)).toContain("It does not say how much there is to mine.");
+	});
+});
+
 test("a range that can match nothing is explained and not sent", async () => {
 	await page("/search?mode=systems&min_bodies=9&max_bodies=3", () => Response.json({ rows: [] }), async ({ calls, set, submit, text, waitFor }) => {
 		expect(text(".search-problem")).toBe("Enter at least the minimum number of bodies.");
@@ -1348,7 +1371,7 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 			Collect: "Crystalline Fragmentsat geological sites", "Geological sites": "Reported3 signals", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%", Gravity: "0.2 g",
 		});
 		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Zinc, Chromium" });
-		expect(facts(page, 2)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 2)).toMatchObject({ "Geological sites": "No report" });
 		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
 		expect(all(".search-card > p").map(line => line.textContent)).toEqual(["Unknown: estimated pool share, collect, drops with it."]);
 		expect(all(".search-card details")[0].textContent).toContain("does not set the drop rate");
@@ -1379,7 +1402,7 @@ test("material farming asks for and shows what the API really answers", async ()
 		expect(facts(page)).toMatchObject({ Collect: "Crystalline Fragmentsat geological sites", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%" });
 		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Chromium, Zinc" });
 		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
-		expect(facts(page, 3)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 3)).toMatchObject({ "Geological sites": "No report" });
 		expect(facts(page, 4)).toMatchObject({ "Geological sites": "None reported" });
 		for (const [index, { farming: { reasons } }] of answer.rows.entries()) {
 			expect(page.all(".search-card details")[index].textContent).toContain(reasons.join(""));

@@ -87,7 +87,7 @@ test("the count of bodies tells planets from moons, and gaps are counted", () =>
 	const model = readSystem(singleStar);
 	expect(census(model)).toMatch(/^1 star, 4 planets, 4 moons$/);
 	const record: OrreryRecord = { ...singleStar, body_count: 1_012, stations: [], known_stations: 7 };
-	expect(gaps(model, record)).toEqual(["1,003 of 1,012 bodies not reported yet", "only 0 of 7 stations listed"]);
+	expect(gaps(model, record)).toEqual(["1,003 of 1,012 bodies not reported yet", "only 0 of 7 ports listed"]);
 	expect(gaps(model, { ...singleStar, body_count: 9 })).toEqual([]);
 	expect(gaps(model, { ...singleStar, body_count: null })).toEqual([]);
 });

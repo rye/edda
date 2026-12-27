@@ -73,6 +73,10 @@ gets from a question to a search, see
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
 | `colonies` | `weights`, `must_have` (*every*), `min_landable`, `home_system`, `claim_faction`, `claim_allegiance`, `departure_faction`, `departure_power`, `acquisition_power` (see [systems to colonize](#systems-to-colonize)) |
 
+`surface` finds only ports on the ground (`true`) or in space (`false`). One of which nobody knows is in
+neither ([where ports are](design/STATION-HOSTS.md)). `latitude_deg` and `longitude_deg` in the
+answers are there if somebody reported them.
+
 The answer has `rows`, nearest first unless the search ranks them. With
 `search_complete: false` the time was up: nothing is missing nearer than
 `searched_radius_ly`, and nothing is known beyond it. Ask again with a smaller
@@ -756,6 +760,8 @@ current system is private, and has [its own answer](SYSTEM-SURVEY.md).
   `updated_at` is the newest report of any kind, also from a distance.
   `max_age_hours` goes by `updated_at`, and by the clocks of the services, modules
   and ships that the search asks for.
+- **Clocks of a body.** `scanned_at` belongs to the scan, `signals_at` to the signals on the surface and
+  `genera_at` to the genera. Each entry of `rings` has a `signals_at` of its own for its hotspots.
 - **Material traders.** No source says what a trader exchanges. The search goes
   by the economy of the station.
 - **Names of systems.** If at most 1,000 systems have a name that starts with

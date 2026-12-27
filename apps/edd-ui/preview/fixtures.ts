@@ -269,6 +269,26 @@ const planTrip = (range = "", then = "") => `(async () => {
 	if (${JSON.stringify(then)} === "stops") await new Promise(done => setTimeout(done, 1500)), document.querySelector("ol[aria-label='Stops in order'] > li:nth-child(3)").scrollIntoView();
 })()`;
 
+/** Opens the nearest targets and looks for this kind, near the middle of the view. */
+const findTargets = (kind: string) => `(async () => {
+	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
+	(await wait(() => document.querySelector(".explorer-map"))).dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));
+	const select = await wait(() => document.querySelector(".explorer-targets select"));
+	Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(kind)});
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await new Promise(done => setTimeout(done, 50));
+	[...document.querySelectorAll(".explorer-targets button")].find(button => button.textContent === "Find targets").click();
+	await wait(() => document.querySelector(".explorer-target-list"));
+})()`;
+
+/** What a search finds is here, a few light-years apart. */
+const foundNear = (at: readonly number[]) => `{ const { fetch } = window; window.fetch = async (input, init) => {
+	const response = await fetch(input, init);
+	if (!String(input?.url ?? input).includes("/search/galaxy/stations")) return response;
+	const answer = await response.json();
+	answer.rows.forEach(({ system }, index) => { system.position_ly = ${JSON.stringify(at)}.map((axis, side) => axis + [7 * index - 14, 0, 4 * (index % 3)][side]); });
+	return Response.json(answer);
+}; }`;
 /** The server keeps this trip, and where it went. The times are moved near today. */
 const following = (feed: ExpeditionsFeed, trail?: TrailFeed) => {
 	const later = Date.now() - 1_800_000 - Date.parse("2026-01-01T01:30:00Z");
@@ -385,6 +405,9 @@ export const pages: Page[] = [
 	// All marks at once, where the stars are not so close that their numbers would only cover the map.
 	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-marks-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=${mode === "2d" ? 60 : 80}&yaw=20&pitch=50&layer=potential`,
 		before: following(...movedBy([3450, 80, 8690], [changedExpedition, changedTrail])) + keeping(bookmarksNear([[3464, 80, 8734], [3498, 84, 8702], [3476, 80, 8722], [3508, 77, 8742]])), act: openUnscanned, quiet: 1500 })),
+	// The numbers of targets and of stars without a scan stay apart.
+	...["2d", "3d"].map((mode): Page => ({ name: `targets-unscanned-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=80&yaw=20&pitch=50&layer=potential`,
+		before: foundNear([3480, 80, 8740]), act: `(async () => { await ${findTargets("repair")}; return ${openUnscanned}; })()`, quiet: 1500 })),
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
@@ -438,6 +461,8 @@ export const pages: Page[] = [
 	})()` },
 	{ name: "bookmarks-map", path: "/explorer?m=3d&t=440,-38,1890&d=260&yaw=20&pitch=50" },
 	{ name: "bookmarks-map-many", path: "/explorer?m=2d&t=412,-38,1908&d=1400", state: "long" },
+	...["first_footfall", "genomics", "farm", "trader-raw", "repair", "hotspot"].map((kind): Page => ({ name: `targets-${kind}`, path: "/explorer?m=2d&t=425,-38,1908&d=120", act: findTargets(kind), quiet: 1000 })),
+	{ name: "targets-trip", path: "/explorer?m=2d&t=425,-38,1908&d=120", before: following(activeExpedition), act: findTargets("repair"), quiet: 1000 },
 	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },

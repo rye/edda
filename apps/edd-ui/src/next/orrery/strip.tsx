@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Disc, PairDisc } from "./disc";
 import { kindName } from "./facts";
+import { isOnGround, portCount } from "../places/whereabouts";
 import { stillMotion } from "./settings";
 import { hostOf, inPair, type SystemModel } from "./system";
 
@@ -67,11 +68,11 @@ export const BodyStrip = memo(function BodyStrip({ model, selected, select }: { 
 				const more = index === open ? 0 : moons.get(index) ?? 0;
 				return <li key={index} data-kind={entry.moon ? "moon" : entry.pair ? "pair" : entry.kind}>
 					{within[place]!.map((pair, level) => <span key={pair} className="orr-strip-pair" data-first={pair === index || undefined} data-last={!within[place + 1]?.includes(pair) || undefined} style={{ "--level": level } as CSSProperties} />)}
-					<button type="button" data-index={index} aria-current={index === selected || undefined} title={`${entry.fullName}: ${kindName(model, index)}${entry.stations.length ? ". Has a station" : ""}`} onClick={() => select(index)}>
+					<button type="button" data-index={index} aria-current={index === selected || undefined} title={`${entry.fullName}: ${kindName(model, index)}${entry.stations.length ? `. ${portCount(entry.stations)}` : ""}`} onClick={() => select(index)}>
 						{entry.pair ? <PairDisc model={model} index={index} /> : <Disc entry={entry} />}
 						<span className="orr-strip-name">{entry.name}</span>
 						{more > 0 && <small>{more} {more === 1 ? "moon" : "moons"}</small>}
-						{entry.stations.length > 0 && <span className="orr-strip-station" title="Has a station"><span className="visually-hidden">Has a station</span></span>}
+						{entry.stations.length > 0 && <span className="orr-strip-station" data-ground={entry.stations.every(isOnGround) || undefined} title={portCount(entry.stations)}><span className="visually-hidden">{portCount(entry.stations)}</span></span>}
 					</button>
 				</li>;
 			})}

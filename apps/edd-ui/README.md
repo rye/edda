@@ -256,6 +256,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   second is taken for a busy page and changes nothing. A page that holds itself up for more than 50 ms at every picture gets
   no help, since nobody can time the card then. Names are on a canvas of their own, and what a press hits doesn't depend on
   the number of pixels.
+- `hosts.ts` works out the planet of a station in space ([where ports are](../../docs/design/STATION-HOSTS.md)). On the map
+  such a mark has a dashed ring.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
@@ -1106,7 +1108,7 @@ tiles.
 
 - **Commodities** finds markets to buy from or sell to, nearest or best price
   first, through `POST /v1/dashboard/search/galaxy/markets`.
-- **Stations** finds stations that offer every chosen service and sell a module
+- **Ports** (`mode=stations`) finds stations, ports and settlements, in space, on the surface or both, that offer every chosen service and sell a module
   or ship, by a part of their name or by their material trader, through
   `POST /v1/dashboard/search/galaxy/stations`. A column shows when the services, the
   outfitting or the shipyard were last seen.
@@ -1125,8 +1127,8 @@ tiles.
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
   blank radius means 100 ly, or no limit with a name.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
-  estimated scan value, biological signals or of one type of planet, through
-  `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
+  estimated scan value, biological signals, of one type of planet or with a mining
+  hotspot in a ring, through `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
   public scan of the last 180 days said at the time shown. Bodies with a public
   exobiology scan are left out. Someone may have landed since.
 
@@ -1201,9 +1203,9 @@ interpret sentences. It is in `src/next/find`, and all but the box loads when it
 | Bodies, by type of planet or genus of life | Lists in the page | Search, Exploration |
 | Commodities | `terms` of the galaxy search | Search, to buy or to sell |
 | Materials | The list of materials in the page | Search, for farming or for a trader. The inventory too, if the commander's journal may be read |
-| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Stations |
+| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Ports |
 | Engineers | The commander's own journal | Commander, Engineers |
-| Station services | Lists in the page | Search, Stations |
+| Port services | Lists in the page | Search, Ports |
 
 A shortcut to a form says nothing about stock or distance. The search it opens does.
 
@@ -1238,7 +1240,11 @@ To choose a center, the forms keep a picker of their own that finds systems only
 `/system/{address}` and `/station/{id}` are in `src/next/places`. They read
 `GET /v1/galaxy/system/{address}`, and `history` and `read-station` of the
 [galaxy search](../../docs/GALAXY-SEARCH.md). `?tab=` is the open part of the page, `?days=`
-the time span of the influence chart, and `?show=` the bodies or offers to bring out.
+the time span of the influence chart, `?show=` the bodies or offers to bring out, and `?where=` the ports to list, `space` or `ground`.
+
+`whereabouts.ts` decides for every page whether a port is in space or on the ground, and has the words
+for both ([where ports are](../../docs/design/STATION-HOSTS.md)). `usePorts` gives the ports of a system with their
+bodies, also those that are worked out. Such a port has a `guess`, and whatever shows its body has to say so.
 
 The influence chart draws stored changes as steps, because a value holds until the next one.
 Eddington stores changes and not every report, so a steady line can also be a time without any,
@@ -1327,14 +1333,25 @@ With reduced motion enabled, the camera goes straight to the system and
 stays there. A click can drift up to four CSS pixels without moving the map.
 The starting position determines which system you pick.
 
-**Fly to**, **Targets** and `T` open the nearest exploration targets: bodies with no
-footfall reported, with biological signals, or valuable to map. The list is
-measured from the commander's last confirmed position, the selected system or
-the view center, and groups bodies by system with the age of each report. The map
-numbers the listed systems, and a row flies to its system. "No footfall
-reported" is what one public scan said at that time, not proof that nobody has
-landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in the
-[typed galaxy tables](../../docs/GALAXY-SEARCH.md).
+**Fly to**, **Targets** and `T` open the nearest targets. **Find** has these groups:
+
+- Explore: bodies with no footfall reported, with biological signals, or valuable to map.
+- Sell discoveries: ports with Universal Cartographics or Vista Genomics.
+- Materials: places to farm a raw material, and raw, manufactured or encoded material traders.
+- Services: a large pad with repair and refuel, technology brokers and Interstellar Factors.
+- Mining: rings with a hotspot of a mineral.
+
+Each is a search of the [Search page](#search) with its form filled in
+(`src/next/explorer/targets.ts`), so both send the same request, and **Open on the Search
+page** goes there with the same choices. To add a target, add its fields to that list.
+
+The distances are measured from the commander's last confirmed position, the selected
+system or the view center. The list groups the results by system, with the age of each
+report. The map numbers the listed systems, the name of a system flies to it, and each
+result has a [bookmark](../../docs/BOOKMARKS.md) button. For a raw material, the farms that
+players reported come first, with their sources, and then the nearest bodies whose scans
+report it. "No footfall reported" is what one public scan said at that time, not proof that
+nobody has landed. A search that ran out of time says how far it got.
 
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. The

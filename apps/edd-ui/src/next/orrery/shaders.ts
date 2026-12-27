@@ -243,7 +243,7 @@ vec4 craters(vec3 x, float pixel) {
 		// The slope turns around at the rim, which would shimmer if it took less than a pixel or two.
 		float inside = clamp((1. - d) * wide / (2. * pixel) + 0.5, 0., 1.);
 		if (inside > 0.) h += inside * vec4(2.3 * to / wide, wide * (1.15 * d*d - 0.85));
-		if (inside < 1.) h += (1. - inside) * rim * vec4((18. * (1. - d) * (1.7 - d) - 1.) * to / (d * wide), wide * (1.7 - d));
+		if (inside < 1.) h += (1. - inside) * rim * vec4((18. * (1. - d) * (1.7 - d) - 1.) * to / (max(d, 1e-4) * wide), wide * (1.7 - d));
 	}
 	return h;
 }

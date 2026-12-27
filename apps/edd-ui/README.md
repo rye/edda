@@ -1019,6 +1019,13 @@ tiles.
   or ship, by a part of their name or by their material trader, through
   `POST /v1/dashboard/search/galaxy/stations`. A column shows when the services, the
   outfitting or the shipyard were last seen.
+- **Colonization** ranks the systems that could be claimed, through
+  `POST /v1/dashboard/search/galaxy/colonies`. Four sliders say how much each
+  [score](../../docs/GALAXY-SEARCH.md#systems-to-colonize) counts, and each card gives the
+  reasons, how completely the system was scanned and what to check in the game.
+  `search-colony.ts` describes a result and has its words, and `Actions` in
+  `search-colonies.tsx` has the buttons of a card. Links from before it had a tab of its
+  own, which were for Systems, are rewritten in `search-moved.ts`.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A

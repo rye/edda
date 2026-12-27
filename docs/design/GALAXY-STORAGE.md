@@ -268,6 +268,7 @@ second row for it, which does no harm.
 | Bodies with the most of a raw material, each with the nearest trader | `find_materials` |
 | Fleet carriers that sell or buy an on-foot material | `find_carrier_materials` |
 | Where population, influence or prices changed | `find_changes` |
+| The best systems to claim, by [points](../GALAXY-SEARCH.md#systems-to-colonize) | `find_colonies` |
 | How they changed in one place | `read_history` |
 | Numbers without a system in a boxel | `find_gaps` |
 | One system, or the stops of a route, with everything in them | `read_systems` |

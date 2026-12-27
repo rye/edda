@@ -5,7 +5,7 @@
  *
  * Add --check-map-buttons to exercise all six controls after the galaxy-system screenshot.
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
- * logs an error, breaks the content security policy, is wider than the window, has text outside of its box hides what has the focus, or has
+ * logs an error, breaks the content security policy, is wider than the window, has text outside of its box, hides what has the focus, or has
  * things that overlap beside the galaxy map. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
  */

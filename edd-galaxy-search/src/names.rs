@@ -49,14 +49,21 @@ pub async fn find_names(
 	let end = Instant::now() + time;
 	let (stations, all_stations) = first(db, stations(prefix, limit)?, limit, end).await?;
 	let (mut bodies, mut all_bodies) = first(db, named_bodies(prefix, limit)?, limit, end).await?;
-	if bodies.len() < limit
-		&& let Some((system, designation)) = split(db, prefix, end).await?
-	{
-		let query = designated_bodies(system, designation, limit)?;
-		let (more, all) = first(db, query, limit, end).await?;
-		all_bodies &= all && bodies.len() + more.len() <= limit;
-		bodies.extend(more);
-		bodies.truncate(limit);
+	// Exactly a page of named bodies can still hide a system's designated bodies.
+	// Probe for one more even when there is no room left on the page.
+	if all_bodies && prefix.contains(char::is_whitespace) {
+		match tokio::time::timeout_at(end.into(), split(db, prefix)).await {
+			Ok(result) => {
+				if let Some((system, designation)) = result? {
+					let room = limit - bodies.len();
+					let query = designated_bodies(system, designation, room)?;
+					let (more, all) = first(db, query, room, end).await?;
+					all_bodies = all;
+					bodies.extend(more);
+				}
+			}
+			Err(_) => all_bodies = false,
+		}
 	}
 	Ok(Named {
 		stations,
@@ -85,16 +92,9 @@ async fn first(
 }
 
 /// Reads a text as a system and the start of the designation of one of its bodies.
-async fn split<'a>(
-	db: &mut PgConnection,
-	text: &'a str,
-	end: Instant,
-) -> Result<Option<(i64, &'a str)>> {
+async fn split<'a>(db: &mut PgConnection, text: &'a str) -> Result<Option<(i64, &'a str)>> {
 	let spaces = text.char_indices().rev().filter(|(_, c)| c.is_whitespace());
 	for (at, _) in spaces.take(DESIGNATION_WORDS) {
-		if Instant::now() >= end {
-			break;
-		}
 		let (system, designation) = text.split_at(at);
 		if let Some(place) = locate(db, system).await? {
 			return Ok(Some((place.address, designation.trim_start())));

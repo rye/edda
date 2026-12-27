@@ -48,7 +48,12 @@ async fn stations_and_bodies_are_found_by_their_start() -> Result<()> {
 			&[(1, "Twin Port"), (3, "100% Port"), (4, "Terra Dock")],
 			&[(3, "Terra"), (4, "Sol 4"), (5, "Sol 4 a"), (6, "Sol 14")],
 		),
-		system(OTHER, "Twin", &[(2, "twin port")], &[(1, "Twin 1")]),
+		system(
+			OTHER,
+			"Twin",
+			&[(2, "twin port")],
+			&[(1, "Twin 1"), (2, "Sol 14 Prime")],
+		),
 	]
 	.iter()
 	.map(|system| spansh::read(system.to_string().as_bytes()))
@@ -64,6 +69,7 @@ async fn stations_and_bodies_are_found_by_their_start() -> Result<()> {
 		("twin", &["Twin Port", "twin port"], &[]),
 		("twin 1", &[], &["Twin 1"]),
 		("sol 4", &[], &["Sol 4", "Sol 4 a"]),
+		("sol 14", &[], &["Sol 14 Prime", "Sol 14"]),
 		("Sol 4 A", &[], &["Sol 4 a"]),
 		// In a pattern these would stand for anything.
 		("100%", &["100% Port"], &[]),
@@ -77,6 +83,9 @@ async fn stations_and_bodies_are_found_by_their_start() -> Result<()> {
 		assert!(found.search_complete, "{prefix}");
 	}
 
+	let one = find_names(db, "sol 14", 1, TIME).await?;
+	assert_eq!(names(&one.bodies), ["Sol 14 Prime"]);
+	assert!(!one.search_complete);
 	let found = find_names(db, "twin", 1, TIME).await?;
 	assert_eq!(found.stations.len(), 1);
 	assert!(!found.search_complete);

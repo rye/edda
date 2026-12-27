@@ -47,7 +47,7 @@ test("a system says how completely it was scanned", () => {
 });
 
 test("a contact that nobody knows is something to check, and one that was not read is not", () => {
-	expect(checks(colony).at(-1)).toBe("A station within 15 ly has a colonization contact. None is known.");
+	expect(checks(colony).at(-1)).toBe("A port within 15 ly has a colonization contact. None is known.");
 	expect(checks({ ...colony, details_missing: true }).join()).not.toContain("None is known");
 });
 

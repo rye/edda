@@ -1,5 +1,6 @@
 /** What is in a system already: which building each thing is as far as its type and economy tell, and how it becomes a step. */
 import { validId, type Site, type Station } from "../places/api";
+import type { WithHost } from "../orrery/hosts";
 import { isBuilding, isCarrier, siteType, stationName } from "../places/names";
 import { buildingOf, canBeFirst, isPort, type Building } from "./buildings";
 import type { Tenant } from "./check";
@@ -32,6 +33,8 @@ export interface Standing {
 	ids: string[];
 	name: string;
 	body: number | null;
+	/** The body that fits its distance, if nobody reported one. */
+	worked?: number;
 	state: "building" | "built";
 	/** Whether the commander's own journal reports it as a construction site. */
 	own: boolean;
@@ -44,7 +47,7 @@ const unnamed = stationName({});
 const places: Record<string, Building["place"]> = { space_construction_depot: "orbit", planetary_construction_depot: "surface" };
 
 /** What reports know in a system. A site and the station that it became are one thing if they have the same ID or name. */
-export function standingIn(system: Plan["system"], stations: readonly Station[], sites: readonly Site[]): Standing[] {
+export function standingIn(system: Plan["system"], stations: readonly WithHost<Station>[], sites: readonly Site[]): Standing[] {
 	const found: Standing[] = [];
 	const add = (next: Standing) => {
 		const same = found.find(({ ids, name }) => ids.includes(next.ids[0]!) || name !== unnamed && name.toLowerCase() === next.name.toLowerCase());
@@ -52,12 +55,16 @@ export function standingIn(system: Plan["system"], stations: readonly Station[],
 		// The first ID is the one that a step follows: that of the own site, as long as it isn't a finished station.
 		if (!same.ids.includes(next.ids[0]!)) same.ids[next.own && !same.guess ? "unshift" : "push"](next.ids[0]!);
 		same.body ??= next.body;
+		same.worked ??= next.worked;
 		same.place ??= next.place;
 		same.own ||= next.own;
 		// A station with services of its own is finished, whatever an older report about its site says.
 		if (!same.guess && next.state === "built") same.state = "built";
 	};
-	const of = (station: Station) => ({ ids: [station.id], name: stationName(station), body: typeof station.body_id === "number" ? station.body_id : null, own: false });
+	const of = (station: WithHost<Station>) => {
+		const { id, guess, body_id: body } = station;
+		return { ids: [id], name: stationName(station), body: typeof body === "number" && !guess ? body : null, ...guess === "at" && { worked: body! }, own: false };
+	};
 	for (const station of stations) { const guess = buildingFor(station); if (guess) add({ ...of(station), state: "built", guess }); }
 	for (const station of stations) if (!isCarrier(station.type) && isBuilding(station)) add({ ...of(station), state: "building", place: places[station.type!] ?? places[siteType(station.name)] });
 	for (const site of sites) if (isIn(site, system) && !site.construction_failed)

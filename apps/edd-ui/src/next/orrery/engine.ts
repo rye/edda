@@ -18,6 +18,8 @@ import { bodyFragments } from "./shaders";
 import { Sharpness } from "./sharpness";
 import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
+import { stationName } from "../places/names";
+import { isOnGround, portCount } from "../places/whereabouts";
 import { keyZoom, lightSeconds, sharesOf, stillMotion, usualOptions, type Clock, type Options } from "./settings";
 import type { Frame } from "./sizes";
 import { hostOf, inPair, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
@@ -982,9 +984,9 @@ export class Engine {
 			for (const [one, count] of [["star", hidden.filter(at => entries[at]!.kind === "star" && !(as !== index && inPair(scene.model, as, at))).length], ["planet", hidden.filter(at => entries[at]!.kind !== "star" && !entries[at]!.moon).length], ["moon", hidden.filter(at => entries[at]!.moon).length]] as const) {
 				if (count) notes.push(`+${count} ${one}${count === 1 ? "" : "s"}`);
 			}
-			if (stations.length && pixels[index]! <= 26 && !chosen) notes.push(`${stations.length} ${stations.length === 1 ? "station" : "stations"}`);
+			if (stations.length && pixels[index]! <= 26 && !chosen) notes.push(portCount(stations));
 			const lines = notes.length ? [notes.join("  ")] : [];
-			if (pixels[index]! > 26 || chosen) lines.push(...stations.slice(0, 4).map(({ name }) => `◆ ${name ?? "Unnamed station"}`), ...(stations.length > 4 ? [`and ${stations.length - 4} more`] : []));
+			if (pixels[index]! > 26 || chosen) lines.push(...stations.slice(0, 4).map(station => `${isOnGround(station) ? "▲" : station.guess ? "◇" : "◆"} ${stationName(station)}`), ...(stations.length > 4 ? [`and ${stations.length - 4} more`] : []));
 			const shown = placeAt(nodes[index]!, this.clock.time) === "approximate" ? `${name} ≈` : name;
 			texts.set(index, { name: shown, notes: lines });
 			requests.push({

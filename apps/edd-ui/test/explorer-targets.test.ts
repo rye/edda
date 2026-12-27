@@ -117,7 +117,7 @@ test("a station keeps what is unknown about it apart from what it lacks", () => 
 	});
 	expect(station({ pads: { small: null, medium: null, large: null } }).facts.at(-1)).toBe("large pad, going by its type");
 	expect(station({ type: null, arrival_ls: null, pads: { small: null, medium: null, large: null }, largest_pad: null, docked_at: null }))
-		.toMatchObject({ facts: ["Station", "distance from the star unknown", "pads unknown"], observedAt: undefined });
+		.toMatchObject({ facts: ["Kind unknown", "distance from the star unknown", "pads unknown"], observedAt: undefined });
 });
 
 test("farms that players reported come first, and one in the results is one place with both reports", () => {

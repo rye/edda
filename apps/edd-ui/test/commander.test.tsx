@@ -299,12 +299,12 @@ test("the journal counts everything it got, and leaves what programs need to adm
 	await page.close();
 });
 
-test("the system leads to the map and to the stations around it from every section that names it", async () => {
+test("the system leads to the map and to the ports around it from every section that names it", async () => {
 	const { system_address: address } = richCommander.context.confirmed_location!;
 	for (const search of ["", "?tab=exploration", "?tab=travel"]) {
 		const page = await open(search);
 		expect(page.find("a", "Show on the map").getAttribute("href"), search).toBe(`/explorer?system=${address}`);
-		expect(page.find("a", "Stations nearby").getAttribute("href"), search).toBe(`/search?mode=stations&system=${address}`);
+		expect(page.find("a", "Ports nearby").getAttribute("href"), search).toBe(`/search?mode=stations&system=${address}`);
 		if (search === "?tab=exploration") {
 			const buyer = new URL(page.find("a", "Find a buyer").getAttribute("href")!, "http://fixture.test").searchParams;
 			expect([buyer.get("services"), buyer.get("system")]).toEqual(["Universal Cartographics", address]);

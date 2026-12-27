@@ -2,16 +2,18 @@ import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Listen } from "./controls";
 import { Disc, PairDisc } from "./disc";
-import { blurredPair, bodyFacts, kindName, onSurface, pairDistance, pairMoves, pairNote, pairOrbit, pairPeriod, placeNote, ringFacts, scanAge, stationType, surfaceSignals, type Fact } from "./facts";
+import { blurredPair, bodyFacts, kindName, pairDistance, pairMoves, pairNote, pairOrbit, pairPeriod, placeNote, ringFacts, scanAge, surfaceSignals, type Fact } from "./facts";
 import { isLive, realTime, speedFor, type Clock } from "./settings";
 import { CopyButton } from "../ui/copy";
+import { portKind, stationName } from "../places/names";
+import { guessText, whereIs } from "../places/whereabouts";
 import { StationIcon } from "./station-icon";
 import type { SystemModel, SystemStation } from "./system";
 
 export function StationList({ stations }: { stations: readonly SystemStation[] }) {
 	return <ul className="orr-stations">{stations.map(station => <li key={station.id}>
 		<StationIcon station={station} />
-		<span><Link to="/station/$id" params={{ id: station.id }}>{station.name ?? "Unnamed station"}</Link><small>{stationType(station)}{onSurface(station) ? " on the surface" : ""}</small></span>
+		<span><Link to="/station/$id" params={{ id: station.id }}>{stationName(station)}</Link><small>{portKind(station)}</small>{station.guess && <small>{guessText(station.guess)}</small>}</span>
 	</li>)}</ul>;
 }
 
@@ -109,7 +111,10 @@ export function FactsPanel({ model, index, select, close, orrery, listen, setClo
 		{entry.belts.length > 0 && <section><h4>{entry.belts.length === 1 ? "Belt" : "Belts"}</h4>
 			<ul>{ringFacts({ ...entry, rings: entry.belts }).map(belt => <li key={belt.name}><strong>{belt.name}</strong> {belt.kind}</li>)}</ul>
 		</section>}
-		{stations.length > 0 && <section><h4>{stations.length === 1 ? "Station" : "Stations"}</h4><StationList stations={stations} /></section>}
+		{([["space", "In space"], ["ground", "On the surface"], [undefined, "Ports"]] as const).map(([where, title]) => {
+			const some = stations.filter(station => whereIs(station) === where);
+			return some.length > 0 && <section key={title}><h4>{title}</h4><StationList stations={some} /></section>;
+		})}
 		{age && <p className="orr-age" title={age.title}>{age.label} {age.value}</p>}
 	</section>;
 }

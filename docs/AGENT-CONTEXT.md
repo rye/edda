@@ -36,6 +36,7 @@ ignored `.eddington/plans/`.
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edd-catalog`, `edd-search`, `edd-sources` |
 | Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [what rolling dumps add](SPANSH-CONTRIBUTIONS.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
 | Orbits and positions of bodies, orrery | [orbits of a system](design/GALAXY-ORBITS.md) | `edd-galaxy-search`, `apps/edd-ui` |
+| Stations in space, ports on the ground, and the planet of a station | [where ports are](design/STATION-HOSTS.md) | `edd-galaxy-search`, `edd-galaxy-store`, `apps/edd-ui` |
 | Systems missing from the records | [boxel gaps](BOXEL-GAPS.md) | `edd-galaxy-search` |
 | Routes for a ship between two systems | [plot a route](ROUTES.md) | `edd-galaxy-search` |
 | Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |

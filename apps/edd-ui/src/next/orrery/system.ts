@@ -4,6 +4,7 @@
  * with the stations and moons of each body.
  */
 import { hasSize, isRing, pictureOf, type Look, type RingLook } from "./looks";
+import { lightsOf, type Lights } from "./lights";
 import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
 
 export type Ring = {
@@ -52,6 +53,8 @@ export type OrreryRecord = {
 	stations?: readonly SystemStation[] | null;
 	/** How many stations there are, if the list has only the first ones. */
 	known_stations?: number | null;
+	/** Of all bodies and stations together. */
+	population?: number | null;
 };
 
 export type Entry = {
@@ -72,6 +75,8 @@ export type Entry = {
 	/** What it looks like, and each of its rings. */
 	readonly look: Look;
 	readonly ringLooks: readonly RingLook[];
+	/** On its night side. */
+	readonly lights?: Lights;
 	/** For the barycenter of two stars: both of them, the heavier one first. Each can be the barycenter of another pair. */
 	readonly pair?: readonly [number, number];
 };
@@ -147,6 +152,7 @@ export function readSystem(record: OrreryRecord): SystemModel {
 			// A pair of planets has a barycenter in between, and is not a moon for that.
 			moon: !!parent && (parent.kind === "planet" || parent.kind === "unknown" || parent.moon),
 			children: children[index]!, stations: stations.get(index) ?? [],
+			lights: lightsOf(body, stations.get(index) ?? [], record.population),
 			rings, belts: (body.rings ?? []).filter(ring => hasSize(ring) && !isRing(ring)),
 			// Only what somebody sees is worked out.
 			get look() { return pictureOf(body, record.address).look; },

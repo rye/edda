@@ -65,6 +65,15 @@ collector_id = "example-collector"
 # user = "example"
 # password_file = "path/to/mail.password"
 
+# Optional searches for people without an account. Needs accounts, and is off without
+# enabled = true. Review it first: docs/PUBLIC-SEARCH.md.
+# [edd-ingest-api.public_search]
+# enabled = false
+# deployment = "small server"
+# approvals = "path/to/approvals.json"
+# criteria = "path/to/criteria.json"
+# evidence = "path/to/book.json"
+
 # Optional embedded capture. Initialize the spool before enabling the table.
 # The same keys work under [edd-galaxy-sync.eddn] for standalone listen.
 # [edd-ingest-api.eddn]

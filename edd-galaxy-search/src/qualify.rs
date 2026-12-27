@@ -10,11 +10,14 @@
 use crate::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, DEFAULT_RADIUS, DEFAULT_TIME,
 	HotspotSearch, MarketSearch, MaterialSearch, Near, StationSearch, SystemSearch, TradeSearch,
-	WHOLE_GALAXY,
+	WHOLE_GALAXY, find_bodies, find_carrier_materials, find_changes, find_markets, find_stations,
+	find_systems, find_trades, measure, search_hotspots, search_materials,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sqlx::PgConnection;
+use std::time::Duration;
 
 mod environment;
 mod evidence;
@@ -134,6 +137,48 @@ impl Candidate {
 			"radius_ly": self.question.radius_ly,
 			"limit": self.question.limit,
 			"filter": self.question.filter,
+		})
+	}
+
+	/// Searches with exactly what a decision was about. Nothing from a commander's
+	/// journal is added, and the rows say nothing of the kind of technology brokers,
+	/// which only such a journal knows.
+	///
+	/// # Errors
+	/// Returns [`crate::Refused`] if the request makes no sense, for example because it
+	/// names an unknown commodity, and other errors if the database fails.
+	pub async fn find(&self, db: &mut PgConnection, time: Duration) -> anyhow::Result<Value> {
+		let near = &Near {
+			center: self.center,
+			radius_ly: self.question.radius_ly,
+			limit: self.question.limit,
+		};
+		macro_rules! find {
+			($find:path) => {{
+				let filter = serde_json::from_value(self.question.filter.clone())?;
+				let found = $find(db, &filter, near, time).await?;
+				measure::answered(&found, near.radius_ly);
+				serde_json::to_value(found)?
+			}};
+		}
+		Ok(match &*self.question.kind {
+			"systems" => find!(find_systems),
+			"bodies" => find!(find_bodies),
+			"stations" => {
+				let mut found = find!(find_stations);
+				let rows = found["rows"].as_array_mut().into_iter().flatten();
+				for row in rows.filter_map(Value::as_object_mut) {
+					row.remove("technology_broker");
+				}
+				found
+			}
+			"markets" => find!(find_markets),
+			"trades" => find!(find_trades),
+			"hotspots" => find!(search_hotspots),
+			"materials" => find!(search_materials),
+			"carrier-materials" => find!(find_carrier_materials),
+			"changes" => find!(find_changes),
+			kind => anyhow::bail!("no search {kind}"),
 		})
 	}
 }

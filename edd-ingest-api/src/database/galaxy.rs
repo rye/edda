@@ -6,7 +6,7 @@ use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	BatchRead, CatalogBody, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog,
-	measure, read_catalog, read_catalog_bodies,
+	measure, qualify::Environment, read_catalog, read_catalog_bodies,
 };
 use serde_json::{Map, Value};
 use sqlx::{
@@ -155,6 +155,11 @@ impl GalaxyReader {
 	pub(crate) async fn connect(&self) -> Result<Option<Connection>> {
 		let mut db = self.acquire().await?;
 		Ok(is_ready(&mut db).await?.then_some(db))
+	}
+
+	/// What the database looks like to searches. It reads only catalogs.
+	pub(crate) async fn environment(&self, deployment: &str) -> Result<Environment> {
+		Environment::read(&mut *self.acquire().await?, deployment).await
 	}
 
 	/// Where each system is, in the order asked.

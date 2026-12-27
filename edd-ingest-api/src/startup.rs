@@ -6,6 +6,7 @@ use crate::{
 	database::{GalaxyConfig, GalaxyReader},
 	eddn_capture, footfall, http_boundary,
 	pairing::Pairing,
+	public_search::{self, PublicSearch},
 	routes,
 	search_metrics::{self, Comparisons, SearchMetrics},
 	sql_backend, store_reads,
@@ -121,6 +122,9 @@ impl Settings {
 				"Speech moved to edd-events-client. Start eddington ingest-api without --speak-exploration, then run eddington events --help for subscriptions and delivery actions."
 			);
 		}
+		if let Some(public) = &services.public_search {
+			public.validate(services.accounts.is_some(), galaxy_config(&args))?;
+		}
 		let credentials = Credentials::load(&args)?;
 		let added_root = match &services.accounts {
 			Some(accounts) => accounts.commanders_dir.clone(),
@@ -147,6 +151,14 @@ impl Settings {
 		if let Some(galaxy) = &galaxy_db {
 			tokio::spawn(galaxy.clone().keep_marks(shutdown.clone()));
 		}
+		let public_search = services.public_search.map(|public| {
+			PublicSearch::start(
+				public,
+				galaxy_db.as_ref(),
+				&search_metrics,
+				shutdown.clone(),
+			)
+		});
 		let added_root = config::added_commanders(added_root, &settings);
 		let parser = args.journal_parser_version;
 		let opening = Opening {
@@ -185,6 +197,7 @@ impl Settings {
 				maintenance_user: args.dashboard_maintenance_user,
 				capture_status,
 				search_metrics,
+				public_search,
 			},
 		)?;
 		let routes = with_accounts(routes, accounts, &network_shutdown);
@@ -220,11 +233,7 @@ pub(crate) fn search_metrics(
 	shutdown: &watch::Receiver<bool>,
 ) -> Result<SearchMetrics> {
 	let Some(settings) = comparisons else {
-		return Ok(if args.disable_galaxy_search_metrics {
-			SearchMetrics::default()
-		} else {
-			SearchMetrics::new()
-		});
+		return Ok(SearchMetrics::unless(args.disable_galaxy_search_metrics));
 	};
 	if args.disable_galaxy_search_metrics {
 		bail!(
@@ -261,6 +270,7 @@ pub(crate) fn all_routes(
 			galaxy.clone(),
 			options.search_metrics.clone(),
 		))
+		.merge(public_search::router(options.public_search.clone()))
 		.merge(dashboard.shared_router(sync_dir, galaxy, options)?)
 		.merge(commanders::routes(commanders, &dashboard, pairing)))
 }

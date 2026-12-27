@@ -12,7 +12,8 @@ Administrators see the report in the dashboard at `/backend/search-requests`.
 One sample per request to `/v1/galaxy/search/` for `systems`, `bodies`, `stations`,
 `markets`, `trades`, `hotspots`, `materials`, `carrier-materials` and `changes`. A
 request that searches again around each result, as `hotspots` with `sell_radius_ly`
-does, is still one sample. `searches` says how many searches it ran.
+does, is still one sample. `searches` says how many searches it ran. Requests to
+[public search](PUBLIC-SEARCH.md) count among the others once they are admitted.
 
 Not counted: reads of one system or station, market history, `terms`, the directory,
 batches, and the searches that construction plans run. Requests that fail

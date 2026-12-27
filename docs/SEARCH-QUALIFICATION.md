@@ -6,7 +6,8 @@ a rare class needs the whole radius. This page describes how an operator measure
 chosen requests, and how a program asks whether a request is known to be quick before
 it runs.
 
-Nothing in the API uses the answers yet. They grant no access and change no search.
+Only [public search](PUBLIC-SEARCH.md) uses the answers, if an operator turns it on. By
+themselves they grant no access and change no search.
 
 ## Ask about a request
 
@@ -165,8 +166,8 @@ and a rare class look the same. The same holds for comparisons of incomplete sea
 - A decision is about cost only. It doesn't say that a request is safe to answer for
   everyone. `stations`, for example, adds the commander's own reports of brokers to
   its rows.
-- Run what was decided about: `Candidate::request` gives the request with every
-  default written out.
+- Run what was decided about: `Candidate::find` searches with every default filled in, and
+  adds nothing from a journal. `Candidate::request` writes that request out.
 - Read `Environment` with the login and session settings that searches use, and
   often enough for `max_environment_age_minutes`.
 - Keep the time limits, the statement timeout and the limit on requests at once. A proof is

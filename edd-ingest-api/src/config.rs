@@ -241,28 +241,40 @@ pub(crate) struct Services {
 	pub eddn: Option<edd_eddn::Config>,
 	pub maintenance: Option<edd_galaxy_sync::maintenance::Settings>,
 	pub accounts: Option<edd_accounts::Config>,
+	pub public_search: Option<crate::public_search::Config>,
 	pub search_comparisons: Option<crate::search_metrics::Settings>,
 }
 
 pub(crate) fn parse_from(
 	input: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> anyhow::Result<(Args, Services)> {
-	let (args, [commanders, eddn, maintenance, accounts, comparisons]) =
-		edd_config::try_parse_with_tables_from::<Args, 5>(
-			"edd-ingest-api",
-			[
-				"commanders",
-				"eddn",
-				"maintenance",
-				"accounts",
-				"search_comparisons",
-			],
-			input,
-		)?;
+	let (
+		args,
+		[
+			commanders,
+			eddn,
+			maintenance,
+			accounts,
+			public_search,
+			comparisons,
+		],
+	) = edd_config::try_parse_with_tables_from::<Args, 6>(
+		"edd-ingest-api",
+		[
+			"commanders",
+			"eddn",
+			"maintenance",
+			"accounts",
+			"public_search",
+			"search_comparisons",
+		],
+		input,
+	)?;
 	let commanders = commanders.decode::<BTreeMap<String, CommanderSettings>>()?;
 	let eddn = eddn.decode::<edd_eddn::Config>()?;
 	let maintenance = maintenance.decode::<edd_galaxy_sync::maintenance::Settings>()?;
 	let accounts = accounts.decode::<edd_accounts::Config>()?;
+	let public_search = public_search.decode::<crate::public_search::Config>()?;
 	let comparisons = comparisons.decode::<crate::search_metrics::Settings>()?;
 	Ok((
 		args,
@@ -276,6 +288,7 @@ pub(crate) fn parse_from(
 			eddn: eddn.map(|(config, directory)| config.rebased(&directory)),
 			maintenance: maintenance.map(|(settings, directory)| settings.rebased(&directory)),
 			accounts: accounts.map(|(config, directory)| config.rebased(&directory)),
+			public_search: public_search.map(|(config, directory)| config.rebased(&directory)),
 			search_comparisons: comparisons.map(|(settings, _directory)| settings),
 		},
 	))

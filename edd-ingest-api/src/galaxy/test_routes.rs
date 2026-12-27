@@ -10,7 +10,7 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt;
 
-pub(super) const READER: &str = "synthetic-reader-audience-token";
+pub(crate) const READER: &str = "synthetic-reader-audience-token";
 
 pub(super) fn request(path: &str, token: &str, body: impl Into<Body>) -> Request<Body> {
 	Request::post(path)

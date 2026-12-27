@@ -1,5 +1,5 @@
 //! Everything about one system or station, and systems by name.
-use crate::{body, refuse, station, system, terms::name_of};
+use crate::{body, measure, refuse, station, system, terms::name_of};
 use anyhow::{Result, ensure};
 use edd_galaxy_model::{
 	address::SystemAddress,
@@ -57,6 +57,7 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		.or_else(|| address_of(name).map(SystemAddress::to_i64));
 	let mut addressed = None;
 	if let Some(address) = address {
+		let measured = measure::statement();
 		let found: Option<(i64, f32, f32, f32, bool)> = sqlx::query_as(
 			"SELECT address, x, y, z, address::text = $2
 				OR lower(galaxy.system_name(address, region, name)) = lower($2)
@@ -66,6 +67,7 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		.bind(name)
 		.fetch_optional(&mut *db)
 		.await?;
+		drop(measured);
 		if let Some((address, x, y, z, is_it)) = found {
 			addressed = Some((address, x, y, z));
 			if is_it {
@@ -74,6 +76,7 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		}
 	}
 	// Two systems can have one name. The busier one is the likelier meaning.
+	let _measured = measure::statement();
 	let named: Option<(i64, f32, f32, f32)> = sqlx::query_as(
 		"SELECT address, x, y, z FROM galaxy.system WHERE lower(name) = lower($1)
 		ORDER BY population DESC NULLS LAST, address LIMIT 1",

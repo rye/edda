@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
-	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog, read_catalog,
+	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog, measure,
+	read_catalog,
 };
 use serde_json::{Map, Value};
 use sqlx::{
@@ -102,6 +103,7 @@ impl GalaxyReader {
 
 	/// A connection that may lead to a database without the typed tables.
 	pub(crate) async fn acquire(&self) -> Result<Connection> {
+		let _waiting = measure::pool_wait();
 		Ok(self.pool.acquire().await?)
 	}
 

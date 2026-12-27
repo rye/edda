@@ -49,6 +49,9 @@ pub(crate) struct Args {
 	/// Allow a privileged login for galaxy queries, skipping the reader capability audit.
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_allow_privileged_login: bool,
+	/// Do not count in memory how galaxy searches end and what they cost.
+	#[arg(long)]
+	pub(crate) disable_galaxy_search_metrics: bool,
 	#[arg(long, default_value = "127.0.0.1:8733")]
 	pub(crate) bind: SocketAddr,
 	/// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.

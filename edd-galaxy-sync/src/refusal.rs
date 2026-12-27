@@ -12,13 +12,12 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 /// Refusals without an accepted message in between that stop the worker, a replay
-/// or an import.
+/// or an archive import.
 /// Nothing of the run is recorded by then, so a larger bound costs only reading
 /// the run again, while a small one lets a burst from one faulty sender stop
 /// projection. At a feed rate of 25 messages a second this is four seconds.
 pub(crate) const MAX_RUN: u32 = 100;
-/// Outcomes held back for an undecided run, and records of an import that its
-/// checkpoint leaves out for one. A narrow scope can go without an
+/// Outcomes held back for an undecided run. A narrow scope can go without an
 /// accepted message for hours, and the ACK must not wait that long.
 pub(crate) const MAX_HELD_BACK: usize = 10_000;
 

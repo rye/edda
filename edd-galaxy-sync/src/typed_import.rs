@@ -71,8 +71,10 @@ struct Part {
 
 /// What an attempt knows besides its progress.
 struct Work {
-	/// Records the database refused since it last accepted one.
+	/// Archive records the database refused since it last accepted one.
 	refusals: u32,
+	/// How many of those violated an integrity constraint.
+	constraint_refusals: u32,
 	/// The time until here is counted.
 	since: Instant,
 	/// Only for rolling dumps.
@@ -83,6 +85,7 @@ impl Default for Work {
 	fn default() -> Self {
 		Self {
 			refusals: 0,
+			constraint_refusals: 0,
 			since: Instant::now(),
 			mark: None,
 		}
@@ -90,6 +93,28 @@ impl Default for Work {
 }
 
 impl Work {
+	fn check_archive_record(&mut self, n: u64, outcome: &Outcome) -> Result<()> {
+		match outcome {
+			Outcome::Merged | Outcome::Held => {
+				self.refusals = 0;
+				self.constraint_refusals = 0;
+			}
+			Outcome::Refused { sqlstate, error } => {
+				self.refusals += 1;
+				if sqlstate.starts_with("23") {
+					self.constraint_refusals += 1;
+				}
+				ensure!(
+					self.refusals < refusal::MAX_RUN,
+					"the database refused {} records without accepting one. Last refusal, of record {n}: {error}",
+					self.refusals
+				);
+			}
+			_ => {}
+		}
+		Ok(())
+	}
+
 	fn spend(&mut self, progress: &mut Progress) {
 		let now = Instant::now();
 		if let Some(measurement) = &mut progress.contribution {
@@ -146,8 +171,8 @@ impl Import<'_> {
 			}
 			self.merge(&std::mem::take(&mut part), &mut progress, &mut work)?;
 			// The next attempt has to meet an undecided run of refusals again.
-			let undecided = progress.ordinal - merged.ordinal;
-			if work.refusals == 0 || undecided >= refusal::MAX_HELD_BACK as u64 {
+			// Only the checkpoint waits. No records are buffered for the retry.
+			if work.refusals == 0 {
 				merged.clone_from(&progress);
 			}
 			cadence.completed();
@@ -167,6 +192,14 @@ impl Import<'_> {
 		let finished = read.and_then(|_| {
 			self.merge(&part, &mut progress, &mut work)?;
 			reader.finish(stop)?;
+			// Even a short archive must remain retryable if every record hit a
+			// constraint. A file of malformed inputs alone can still finish.
+			ensure!(
+				work.constraint_refusals == 0
+					|| u64::from(work.constraint_refusals) != progress.ordinal,
+				"the database refused {} records on integrity constraints, the entire archive",
+				progress.ordinal
+			);
 			work.spend(&mut progress);
 			Ok(())
 		});
@@ -176,7 +209,7 @@ impl Import<'_> {
 			}
 			return Err(error);
 		}
-		if progress.implausible > 0 {
+		if archive && progress.implausible > 0 {
 			eprintln!(
 				"{} has {} records that cannot be stored, which were skipped",
 				self.artifact.url, progress.implausible
@@ -240,18 +273,17 @@ impl Import<'_> {
 			written.reports
 		});
 		let (_, outcomes, added) = merged?;
+		if !archive {
+			let refused = |outcome: &Outcome| matches!(outcome, Outcome::Refused { .. });
+			ensure!(
+				outcomes.len() < RECORDS || !outcomes.iter().all(refused),
+				"the database refused {} records in a row, so the fault is probably not in the records",
+				outcomes.len()
+			);
+		}
 		for ((n, value), outcome) in (part.first..).zip(&part.values).zip(&outcomes) {
-			match outcome {
-				Outcome::Merged | Outcome::Held => work.refusals = 0,
-				Outcome::Refused { error, .. } => {
-					work.refusals += 1;
-					ensure!(
-						work.refusals < refusal::MAX_RUN,
-						"the database refused {} records without accepting one, so the fault is probably not in the records. Last refusal, of record {n}: {error}",
-						work.refusals
-					);
-				}
-				_ => {}
+			if archive {
+				work.check_archive_record(n, outcome)?;
 			}
 			let (classification, reason) = classify(outcome);
 			match classification {
@@ -271,7 +303,9 @@ impl Import<'_> {
 				}
 				Classification::Deferred => progress.deferred += 1,
 				Classification::Rejected => {
-					eprintln!("skipped record {n}: {}", reason.unwrap_or_default());
+					if archive {
+						eprintln!("skipped record {n}: {}", reason.unwrap_or_default());
+					}
 					progress.implausible += 1;
 				}
 				Classification::Applied => {

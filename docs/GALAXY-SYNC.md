@@ -244,13 +244,15 @@ its messages stay unacknowledged. Their quarantine copies remain. Find out what
 refuses them, fix it, then start the worker again. A `--once` drain that ends
 during a shorter run records it. The ACK waits for at most 10,000 messages.
 
-An import of a dump or an archive skips records of both kinds, and prints the
-number and the error of each and their count at the end. The count is
-`implausible` in the import's progress file. After 100 refusals without an
-accepted record the import stops, also if the file has fewer records than one
-merge, and doesn't mark the file complete. Its checkpoint stays before the merge
-in which the run began, so the next attempt reads the whole run again. A file
-that ends during a shorter run is complete.
+An archive import skips records of both kinds. It prints each record number
+and error, then the total at the end. The progress file calls this count
+`implausible`. After 100 database refusals without an accepted record the
+import stops, even across merges. It also stops if integrity constraints
+reject every record in a shorter archive. In both cases the file stays
+incomplete and the checkpoint stays before the merge where the refusals
+began. A retry reads those records again. A short file containing only
+malformed input can still finish. Dump imports retain their separate limit
+of a fully refused merge of 1,000 records.
 
 Capture discards messages of EDDN's `*/test` schemas on receipt, without a
 sequence or a loss event. Messages that no projector consumes are reported as

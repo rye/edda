@@ -503,6 +503,13 @@ async fn an_archive_goes_on_past_records_that_cannot_be_stored() -> Result<()> {
 		assert_eq!((again.selected, again.implausible), (2, 2));
 		assert_eq!(fixture.galaxy().await?, stored);
 	}
+	// A malformed file is different from a constraint rejecting every row.
+	let bad = fixture.artifact("archive", &records[1..3])?;
+	fixture.import(&bad).await?;
+	let skipped = fixture.progress(&bad)?;
+	assert!(skipped.complete);
+	assert_eq!((skipped.selected, skipped.implausible), (0, 2));
+	assert_eq!(fixture.galaxy().await?, stored);
 	drop(fixture);
 	pg.stop().await
 }
@@ -520,6 +527,12 @@ async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
 	};
 	let run = u64::from(crate::refusal::MAX_RUN);
 	for (what, records, decided, unreadable) in [
+		(
+			"a short archive rejected entirely by a constraint",
+			refusals(100..103).collect::<Vec<_>>(),
+			0,
+			0,
+		),
 		(
 			"less than one merge",
 			refusals(100..100 + run).collect::<Vec<_>>(),
@@ -555,8 +568,9 @@ async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
 		for _ in 0..2 {
 			let error = fixture.import(&archive).await.expect_err(what);
 			let error = format!("{error:#}");
+			let refused = run.min(records.len() as u64);
 			assert!(
-				error.contains(&format!("refused {run} records")),
+				error.contains(&format!("refused {refused} records")),
 				"{what}: {error}"
 			);
 			let progress = fixture.progress(&archive)?;

@@ -35,6 +35,7 @@ ignored `.eddington/plans/`.
 | Systems missing from the records | [boxel gaps](BOXEL-GAPS.md) | `edd-galaxy-search` |
 | Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |
 | How often searches answer in full | [search requests](SEARCH-REQUESTS.md) | `edd-galaxy-search`, `edd-ingest-api` |
+| Which searches are known to be quick | [search qualification](SEARCH-QUALIFICATION.md) | `edd-galaxy-search` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
 | Estimates of missing systems, boxel by boxel | [boxel estimates](BOXEL-ESTIMATES.md) | `edd-galaxy-search` |
 | API/MCP behavior and authorization | [Several commanders](COMMANDERS.md), [in one database](COMMANDER-DATABASE.md), [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |

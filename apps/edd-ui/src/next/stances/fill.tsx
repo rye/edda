@@ -1,14 +1,16 @@
 // What the search form takes from the list of the ones a commander supports and opposes. A search only ever gets plain names.
 import { Link } from "@tanstack/react-router";
 import { powerName } from "../places/names";
-import { currentPowers } from "../powers";
+import { currentPowers, formerPowers } from "../powers";
 import { joinNames, listed, namesOf, type Draft, type Field } from "../search-fields";
 import type { Preset } from "../search-presets";
 import { Chip, Chips, Icon } from "../ui";
-import { nameOf, named, type Kind } from "./api";
+import { nameOf, named, type Kind, type Named } from "./api";
 import { useStances, type Stances } from "./state";
 import styles from "./stances.module.css";
 
+/** Nobody can do anything for a power that the game no longer has. */
+const isActive = ({ kind, name }: Named) => kind !== "power" || !Object.hasOwn(formerPowers, name);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const listText = (names: readonly string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 
@@ -20,7 +22,7 @@ function written(field: Field, kind: Kind, name: string) {
 }
 /** Those on the list that a field can take, as it writes them. */
 export function choicesOf(field: Field, stances: Stances, side: "support" | "oppose") {
-	const found = stances.list.filter(one => one.side === side && (field.whose === "any" || one.kind === field.whose))
+	const found = stances.list.filter(one => one.side === side && isActive(one) && (field.whose === "any" || one.kind === field.whose))
 		.flatMap(({ kind, name }) => { const value = written(field, kind, name); return value === undefined ? [] : [{ value, label: nameOf({ kind, name }) }]; });
 	return field.kind === "names" ? found.slice(0, field.most) : found;
 }
@@ -88,7 +90,7 @@ export function presetsFor(items: readonly (Preset | OwnPreset)[], stances?: Sta
 	return items.flatMap((item): Preset[] => {
 		if (!("of" in item)) return [item];
 		const { label, of, alone, ask } = item;
-		const ours = of.map(kind => stances?.names("support", kind) ?? []);
+		const ours = of.map(kind => stances?.names("support", kind).filter(name => isActive({ kind, name })) ?? []);
 		if (ours.some(names => !names.length)) return ask ? [{ label, alone, fields: item.fields(...of.map(() => "")), ask }] : [];
 		if (of.length > 1 || ours[0].length === 1) return [{ label, alone, fields: item.fields(...ours.map(names => names[0])) }];
 		return ours[0].slice(0, mostNames).map(name => ({ label: item.named(nameOf({ kind: of[0], name })), alone, fields: item.fields(name) }));

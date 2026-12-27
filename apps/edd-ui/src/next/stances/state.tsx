@@ -109,15 +109,17 @@ export function StancesProvider({ children }: { children: ReactNode }) {
 				// Taking a power off is an answer to the journal's pledge too, so nobody suggests it again.
 				set(before, before.kind === "power" ? "neither" : undefined);
 				say({ text: `${nameOf(before)} is off your list.`, action: { icon: "undo", label: "Undo", run: async () => {
+					const { stances, commander, account } = now.current;
+					if (!stances || commander !== list.commander || account !== list.account) return say({ text: "Another list is open now, so nothing was put back.", failed: true });
 					say({ text: `${nameOf(before)} is back on your list.` });
-					now.current?.set(before, before.side);
+					stances.set(before, before.side);
 				} } });
 			},
 		};
 	}, [list, waiting, mutate]);
 	/** An Undo is pressed later, when the list may be another one. */
-	const now = useRef(stances);
-	now.current = stances;
+	const now = useRef({ stances, commander: list?.commander, account: list?.account });
+	now.current = { stances, commander: list?.commander, account: list?.account };
 	const latest = useRef(query.refetch);
 	latest.current = query.refetch;
 	const reading = useMemo((): Reading => ({ stances, failed: query.isError && !list, retry: () => void latest.current(), want: () => setWanted(true) }), [stances, query.isError, list]);

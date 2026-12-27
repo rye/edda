@@ -5,8 +5,9 @@ import type { CommanderReads } from "../src/next/commander-api";
 import { answerPlace } from "../preview/places";
 import { answerSearch } from "../preview/search";
 import { someStances, stanceServer } from "../preview/stances";
+import { act } from "react";
 import { modes } from "../src/next/search-modes";
-import { emptyDraft, joinNames, namesOf } from "../src/next/search-fields";
+import { emptyDraft, joinNames, namesOf, readDraft } from "../src/next/search-fields";
 import { formerPowers, powers } from "../src/next/powers";
 import { browserKey, changed, named, nameOf, powerOf, type Stance } from "../src/next/stances/api";
 import { choicesOf, presetsFor, started } from "../src/next/stances/fill";
@@ -211,12 +212,33 @@ test("each field offers those that it can take", () => {
 	const stances = listOf([...someStances, { kind: "power", name: "zachary_hudson", side: "support" }]);
 	const offered = (id: string, key: string, side: "support" | "oppose" = "support") => choicesOf(mode(id).fields.find(field => field.key === key)!, stances, side).map(({ value }) => value);
 	expect(offered("colonies", "claim_faction")).toEqual(["Velloran Cooperative"]);
-	// A former power controls nothing, so the choices don't have it.
+	// A former power controls nothing, so nobody offers it. Links with it still work.
 	expect(Object.keys(formerPowers)).toContain("zachary_hudson");
 	expect(offered("colonies", "departure_power")).toEqual(["aisling_duval"]);
+	expect(readDraft(mode("colonies"), { ...emptyDraft(mode("colonies")), departure_power: "zachary_hudson" }).problems).toEqual({});
+	expect(choicesOf(mode("politics").fields[0], stances, "support").map(({ label }) => label)).not.toContain("Zachary Hudson");
 	expect(offered("colonies", "claim_allegiance")).toEqual(["alliance"]);
 	expect(offered("systems", "faction", "oppose")).toEqual(["Free Haulers of Osk"]);
 	expect(offered("systems", "allegiances").map(name => name.toLowerCase())).toEqual(["alliance"]);
+});
+
+test("an Undo never reaches the list of another commander", async () => {
+	const lists = { ines: stanceServer([], 200, "1", "ines"), vesper: stanceServer(someStances, 200, "1", "vesper") };
+	const opened = page = await openCommander(reputation, undefined, undefined, undefined, { account: () => "1", server: async (target, method, body) => {
+		const url = new URL(target, "http://fixture.test");
+		if (url.pathname === "/v1/dashboard/commanders") return { status: 200, body: { commanders: ["vesper", "ines"].map(id => ({ id, name: id, is_available: true })) } };
+		return url.pathname === path ? lists[(url.searchParams.get("commander") ?? body.commander) as "ines"](path, method, body) : undefined;
+	} });
+	const button = (label: string) => [...document.querySelectorAll<HTMLElement>("button")].find(element => (element.getAttribute("aria-label") ?? element.textContent) === label);
+	const kept = (id: "ines" | "vesper") => (lists[id](path)!.body as { stances: Stance[] }).stances.length;
+	await opened.until(() => button("Remove Alliance from your list") !== undefined);
+	await opened.click(button("Remove Alliance from your list")!);
+	const choice = document.querySelector<HTMLSelectElement>(".commander-select select")!;
+	await act(async () => { choice.value = "ines"; choice.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("change", { bubbles: true })); });
+	await opened.until(() => opened.text().includes("Nobody yet"));
+	await opened.click(button("Undo")!);
+	expect([kept("vesper"), kept("ines")]).toEqual([4, 0]);
+	expect(document.body.textContent).toContain("Another list is open now, so nothing was put back.");
 });
 
 test("presets are for whomever the commander supports", () => {

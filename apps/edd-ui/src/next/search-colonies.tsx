@@ -10,7 +10,7 @@ import { aspectNames, aspects, best, checks, ly, reasonText, scanText, tenth, to
 import { explorerSearch, inSystem, type Column, type Row } from "./search-columns";
 import type { Field, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
-import { currentPowers } from "./powers";
+import { currentPowers, formerPowers } from "./powers";
 import { colonyPresets } from "./search-presets";
 import { WithStance } from "./stances/button";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
@@ -32,7 +32,9 @@ export const mustHaves: Readonly<Record<string, { label: string; icon?: IconName
 };
 
 const slider = (key: typeof aspects[number], hint: string): Field => ({ key, label: aspectNames[key], hint, main: true, kind: "number", min: 0, max: 10, integer: true, initial: "5", slider: true });
-const powerOptions = [["", "Any"], ...currentPowers.map(name => [name, powerName(name)] as const)] as const;
+const powerOptions = [["", "Any"], ...currentPowers.map(name => [name, powerName(name)] as const),
+	// Older links can have them.
+	...Object.keys(formerPowers).map(name => [name, `${powerName(name)} (no longer a power)`] as const)] as const;
 
 /** Buttons for one system. Whoever may search may also open the Commander page, and a plan needs no commander. */
 const Actions = ({ colony, row }: { colony: Colony; row: Row }) => <div className={styles.actions}>

@@ -347,7 +347,10 @@ async fn bodies_match_every_filter() -> Result<()> {
 	let found = find_bodies(db, &any(), &near(100.0), DEFAULT_TIME).await?;
 	let air = |name: &str| {
 		let row = found.rows.iter().find(|row| row["name"] == name)?;
-		Some((row.get("atmosphere")?.clone(), row.get("pressure_atm")?.clone()))
+		Some((
+			row.get("atmosphere")?.clone(),
+			row.get("pressure_atm")?.clone(),
+		))
 	};
 	assert_eq!(air("Beta 1"), Some((json!("thin_argon"), json!(0.0625))));
 	assert_eq!(air("Beta 2"), Some((Value::Null, Value::Null)));

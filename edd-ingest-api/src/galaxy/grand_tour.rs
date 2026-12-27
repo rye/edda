@@ -1,11 +1,12 @@
 //! Plans a Grand Tour for the time that a player has. docs/GRAND-TOUR.md
 //!
 //! A plan takes longer than a search, so it has a route and a place of its own: one at a
-//! time, with one connection at most. When the client hangs up, the plan ends with it.
+//! time, with one connection that no search waits for. When the client hangs up, the plan
+//! ends with it.
 use super::{
 	Error, Galaxy, error,
 	typed::{
-		Choice, confirmed_system, connect, failure, named_place, no_start, read, system_context,
+		Choice, confirmed_system, connect_to, failure, named_place, no_start, read, system_context,
 	},
 };
 use crate::{App, commanders, database::GalaxyReader, failure::Failure};
@@ -45,11 +46,12 @@ async fn plan(
 	let request: TourSearch = read(&body)?;
 	request.check().map_err(|error| failure(&error))?;
 	let entry = galaxy.commanders.choose(choice.commander.as_deref())?;
-	let place = galaxy.reader.as_ref().map(GalaxyReader::place_for_tour);
-	if matches!(place, Some(None)) {
-		return Err(error(StatusCode::SERVICE_UNAVAILABLE, "grand_tour_busy"));
-	}
-	let planned = tokio::time::timeout(DEADLINE, find(&galaxy, entry.app(), &request));
+	let (_place, reader) = match galaxy.reader.as_ref().map(GalaxyReader::for_tour) {
+		Some(None) => return Err(error(StatusCode::SERVICE_UNAVAILABLE, "grand_tour_busy")),
+		Some(Some((place, reader))) => (Some(place), Some(reader)),
+		None => (None, None),
+	};
+	let planned = tokio::time::timeout(DEADLINE, find(reader.as_ref(), entry.app(), &request));
 	let mut response = planned
 		.await
 		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))??;
@@ -58,7 +60,7 @@ async fn plan(
 }
 
 async fn find(
-	galaxy: &Galaxy,
+	reader: Option<&GalaxyReader>,
 	commander: Result<&App, Failure>,
 	request: &TourSearch,
 ) -> Result<Response, Error> {
@@ -68,8 +70,17 @@ async fn find(
 	} else {
 		None
 	};
-	let traveler = traveler(commander?).await?;
-	let mut db = connect(galaxy).await?;
+	let known = match commander {
+		Ok(commander) => traveler(commander).await,
+		Err(failure) => Err(failure),
+	};
+	// With a start, a plan for somebody of whom nothing is known is better than none.
+	let is_history_known = known.is_ok();
+	let traveler = match known {
+		Err(failure) if request.from_system.is_none() => return Err(failure.into()),
+		known => known.unwrap_or_default(),
+	};
+	let mut db = connect_to(reader).await?;
 	let (from, context) = match (&request.from_system, confirmed) {
 		(Some(name), _) => {
 			let place = named_place(&mut db, name).await?;
@@ -85,6 +96,7 @@ async fn find(
 	let tour = plan_tour(&mut db, request, from, to, traveler, TOUR_TIME).await;
 	let mut answer = json!(tour.map_err(|error| failure(&error))?);
 	answer["start_context"] = context;
+	answer["is_history_known"] = json!(is_history_known);
 	Ok(Json(answer).into_response())
 }
 

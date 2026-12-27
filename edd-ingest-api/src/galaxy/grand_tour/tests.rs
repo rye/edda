@@ -8,6 +8,7 @@ use edd_galaxy_model::spansh;
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use tower::ServiceExt;
 
 const PATHS: [&str; 2] = [
@@ -112,10 +113,37 @@ async fn a_tour_starts_where_the_commander_is_and_leaves_out_what_they_did() -> 
 		assert_eq!(stops[0]["route"][0]["name"], "Rich");
 		assert_eq!(stops[1]["sell_at"]["name"], "Port");
 		assert_eq!(tour["pace"]["jump"]["is_own"], false);
+		assert_eq!(tour["is_history_known"], true);
+	}
+
+	// Searches have all of their connections, and a tour has one of its own.
+	let searches = [reader.acquire().await?, reader.acquire().await?];
+	assert!(reader.is_exhausted());
+	let response = call(&router, PATHS[0], &payday()).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	drop(searches);
+
+	// When nobody waits for a tour any more, its statement ends.
+	let (place, tours) = reader.for_tour().unwrap();
+	let mut session = tours.acquire().await?;
+	let endless = sqlx::query("SELECT pg_sleep(9)").execute(&mut *session);
+	tokio::time::timeout(Duration::from_millis(200), endless)
+		.await
+		.unwrap_err();
+	drop((session, place));
+	let start = Instant::now();
+	while sqlx::query_scalar::<_, bool>(
+		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = 'edd-api-galaxy-tour')",
+	)
+	.fetch_one(&mut db)
+	.await?
+	{
+		assert!(start.elapsed() < Duration::from_secs(4), "it still runs");
+		tokio::time::sleep(Duration::from_millis(50)).await;
 	}
 
 	// The tools and the dashboard share the one place.
-	let place = reader.place_for_tour();
+	let place = reader.for_tour();
 	assert!(place.is_some());
 	for path in PATHS {
 		let response = call(&router, path, &payday()).await;

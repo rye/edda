@@ -585,6 +585,20 @@ async fn a_commander_that_cannot_be_opened_does_not_stop_the_others() {
 		let response = fixture.call(Method::POST, path, READER, body.into()).await;
 		assert_eq!(error(response).await.1, expected);
 	}
+	// A tour needs no journal if it has a start.
+	for (start, expected) in [
+		(json!("Sol"), "typed_galaxy_unavailable"),
+		(Value::Null, "commander_unavailable"),
+	] {
+		let mut tour = json!({"aim": "payday", "minutes": 60, "rules": {"jump_range_ly": 40}});
+		if !start.is_null() {
+			tour["from_system"] = start;
+		}
+		let path = "/v1/galaxy/search/grand-tour?commander=one";
+		let body = tour.to_string().into();
+		let response = fixture.call(Method::POST, path, READER, body).await;
+		assert_eq!(error(response).await.1, expected);
+	}
 	let accepted = fixture.upload(COLLECTORS[1], line, 2).await;
 	assert_eq!(accepted.status(), StatusCode::OK);
 	assert_eq!(fixture.get("/health/ready").await.status(), StatusCode::OK);

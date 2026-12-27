@@ -63,6 +63,10 @@ const KINDS_OF_SIGHTS: usize = 16;
 const MOST_PLACES: usize = 64;
 const SHORTLIST_FAR: usize = 32;
 const FAR: f64 = 1000.0;
+/// One more sight has to be worth so much beside the others, or it is only more of the same.
+const LEAST_SIGHT: f64 = 1.5;
+/// A plan that has so much of what the first look promised needs no other try.
+const NEARLY_ALL: f64 = 0.95;
 /// If a tour is full and so much of the time is left, the player should know.
 const MUCH_LEFT: f64 = 0.15;
 /// Stations to choose the end from.
@@ -72,7 +76,7 @@ const USED_RANGE: f64 = 0.85;
 /// How often routes are plotted before a plan is good enough.
 const PLOTS: usize = 4;
 /// Comparisons of the first plan and of each that corrects it.
-const WORK: u32 = 400_000;
+const WORK: u32 = 1_000_000;
 
 /// What a tour is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -557,7 +561,13 @@ impl Planner<'_> {
 		match look.find {
 			Find::Credits | Find::Footfalls => self.look_for_bodies(&mut spots, &look).await?,
 			Find::NewBodies | Find::Firsts => self.look_for_firsts(&mut spots, &look).await?,
-			Find::Sights => self.look_for_sights(&mut spots, &look).await?,
+			Find::Sights => {
+				self.look_for_sights(&mut spots, &look).await?;
+				// The player sees these two anyway.
+				for place in [Some(self.from), self.to].into_iter().flatten() {
+					spots.found.remove(&place.address);
+				}
+			}
 		}
 		self.look_at_asked(&mut spots, &look).await?;
 		for dropped in &self.search.dropped {
@@ -949,6 +959,11 @@ impl Planner<'_> {
 			most_seconds: budget.map(|time| time - self.search.reserve()),
 			most_jumps: is_scenic.then(|| direct + f64::from(self.search.extra())),
 			most_visits: self.search.most_visits(direct),
+			least_worth: if self.search.find() == Find::Sights {
+				LEAST_SIGHT
+			} else {
+				0.0
+			},
 			jumps,
 		}
 	}
@@ -1046,58 +1061,82 @@ impl Planner<'_> {
 		for _ in 0..PLOTS {
 			let mut solver = Solver::new(&problem, WORK);
 			let tour = solver.solve();
-			self.is_cut_short |= solver.is_exhausted();
+			self.is_cut_short |= solver.is_cut_short();
 			if !tour.jumps.is_finite() {
 				self.is_out_of_range |= best.is_none();
-				return Ok(best);
+				return Ok(self.within_limits(&problem, best));
 			}
 			// What the player insists on is worth a plan, even if it takes too long.
 			let is_a_must = problem.has_pins() || self.to.is_some();
 			if !solver.fits(&tour) && !is_a_must {
 				return Ok(best);
 			}
+			let hoped = tour.worth;
 			let stops = self.way(&tour);
 			let time = self.clock.until(0.97);
 			if stops.len() < 2 || time < Duration::from_millis(200) {
-				self.is_cut_short |= stops.len() > 1;
 				let legs = Vec::new();
-				return Ok(best.or(Some(Plotted { tour, legs })));
+				if best.is_none() {
+					self.is_cut_short |= stops.len() > 1;
+					best = Some(Plotted { tour, legs });
+				}
+				break;
 			}
 			let legs = ways::plot(self.db, &stops, rules, time).await?;
-			self.is_cut_short |= legs.iter().any(|leg| leg.way == Way::Unknown);
 			let is_as_expected = correct(&mut problem, &tour, &legs);
 			// It can take longer than the table said. Then another one may be better.
 			let solver = Solver::new(&problem, 0);
 			let tour = solver.measure(tour.visits);
+			let new = self.cut(&solver, Plotted { tour, legs });
 			let is_better = best.as_ref().is_none_or(|best| {
-				let (new, old) = (solver.fits(&tour), solver.fits(&best.tour));
-				new && (!old || tour.worth > best.tour.worth)
+				let (fits, old) = (solver.fits(&new.tour), solver.fits(&best.tour));
+				fits && (!old || new.tour.worth > best.tour.worth)
 			});
-			if tour.jumps.is_finite() && is_better {
-				best = Some(Plotted { tour, legs });
+			if new.tour.jumps.is_finite() && is_better {
+				best = Some(new);
 			}
-			if is_as_expected {
+			let is_good = best.as_ref().is_some_and(|best| {
+				solver.fits(&best.tour) && best.tour.worth >= NEARLY_ALL * hoped
+			});
+			if is_as_expected || is_good {
 				break;
 			}
 		}
-		self.is_cut_short |= best.is_none();
+		let is_open = |best: &Plotted| best.legs.iter().any(|leg| leg.way == Way::Unknown);
+		self.is_cut_short |= best.as_ref().is_none_or(is_open);
 		Ok(self.within_limits(&problem, best))
+	}
+
+	/// Leaves out the last stops of a tour that takes too long, if it ends anywhere. The
+	/// routes to the others stay as they are.
+	fn cut(&self, solver: &Solver<'_>, mut plotted: Plotted) -> Plotted {
+		let is_needed = |visit: &Visit| self.is_pinned(&self.spots[visit.spot]);
+		while self.ends.is_empty()
+			&& !solver.fits(&plotted.tour)
+			&& !plotted.tour.visits.iter().any(is_needed)
+			&& plotted.tour.visits.pop().is_some()
+		{
+			plotted.tour = solver.measure(plotted.tour.visits);
+			plotted.legs.truncate(plotted.tour.visits.len());
+		}
+		plotted
 	}
 
 	/// The straight way, if every plan turned out longer than the player allows. What is
 	/// pinned stays all the same.
 	fn within_limits(&self, problem: &Problem, best: Option<Plotted>) -> Option<Plotted> {
 		let solver = Solver::new(problem, 0);
-		let is_fine = best.as_ref().is_some_and(|best| solver.fits(&best.tour));
-		match &self.direct {
-			Some(leg) if !is_fine && !problem.has_pins() && self.direct_jumps().is_some() => {
-				Some(Plotted {
-					tour: solver.measure(Vec::new()),
-					legs: vec![leg.clone()],
-				})
-			}
-			_ => best,
+		let is_fine = |plotted: &Plotted| solver.fits(&plotted.tour);
+		if problem.has_pins() || best.as_ref().is_some_and(is_fine) {
+			return best;
 		}
+		if self.direct_jumps().is_some() {
+			return Some(Plotted {
+				tour: solver.measure(Vec::new()),
+				legs: self.direct.iter().cloned().collect(),
+			});
+		}
+		best
 	}
 
 	/// The start, the stops and the end.
@@ -1256,7 +1295,7 @@ fn correct(problem: &mut Problem, tour: &Tour, legs: &[Leg]) -> bool {
 }
 
 fn estimate(problem: &Problem) -> Tour {
-	Solver::new(problem, WORK / 4).solve()
+	Solver::new(problem, WORK / 5).solve()
 }
 
 #[expect(

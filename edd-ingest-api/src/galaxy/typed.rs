@@ -547,7 +547,7 @@ pub(super) async fn connect(state: &Galaxy) -> Result<Connection, Error> {
 	connect_to(state.reader.as_ref()).await
 }
 
-async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connection, Error> {
+pub(super) async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connection, Error> {
 	let unavailable = || error(StatusCode::SERVICE_UNAVAILABLE, "typed_galaxy_unavailable");
 	reader
 		.ok_or_else(unavailable)?

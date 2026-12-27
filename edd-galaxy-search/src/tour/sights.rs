@@ -17,11 +17,11 @@ use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use std::time::Duration;
 
 /// How far from the way to look, in light-years. What is rare is worth a longer way.
-const STARS: f64 = 60.0;
-const RICH_WORLDS: f64 = 60.0;
-const WORLDS: f64 = 40.0;
+const STARS: f64 = 50.0;
+const WORLDS: f64 = 60.0;
 const DETAILS: f64 = 24.0;
-/// Every Earth-like world is worth more than this in credits, and few others are.
+/// Every Earth-like world is worth more than this in credits, and few others are. There is
+/// an index for it, so they are found without reading the others.
 const RICH: i32 = 1_000_000;
 /// So many of each at most. The nearest to the way come first.
 const MOST_STARS: i64 = 15;
@@ -286,27 +286,23 @@ fn statement(kind: Kind, section: &Section, widest: f64, max_ls: f32) -> QueryBu
 			query.push_bind(MOST_STARS);
 		}
 		Kind::Worlds => {
-			// The nearest first, so that the limit ends it before it has read them all.
 			query.push(body_row(""));
 			query.push(" AS row FROM (SELECT v.*, ");
 			section.push_distance(&mut query, "v");
 			query.push(" AS distance FROM galaxy.body_value AS v WHERE ");
-			section.push_cells(&mut query, "v", widest.min(RICH_WORLDS));
+			section.push_cells(&mut query, "v", widest.min(WORLDS));
+			query.push(" AND v.value_cr >= ").push_bind(RICH);
 			query.push(" OFFSET 0) AS v JOIN galaxy.body AS b USING (system_address, body_id) ");
 			query.push(
 				"JOIN galaxy.system AS f ON f.address = v.system_address WHERE b.class = ANY(",
 			);
 			query.push_bind(classes(false));
 			query.push(") AND b.arrival_ls <= ").push_bind(max_ls);
-			query.push(" AND v.distance <= CASE WHEN v.value_cr >= ");
-			query.push_bind(RICH).push(" THEN ");
 			query
-				.push_bind(widest.min(RICH_WORLDS))
-				.push("::float8 ELSE ");
-			query.push_bind(widest.min(WORLDS));
-			query.push("::float8 END ORDER BY v.value_cr >= ");
-			query.push_bind(RICH);
-			query.push(" DESC, v.distance, v.system_address, v.body_id LIMIT ");
+				.push(" AND v.distance <= ")
+				.push_bind(widest.min(WORLDS));
+			// Water worlds are the most common of them.
+			query.push(" ORDER BY b.class = 107, v.distance, v.system_address, v.body_id LIMIT ");
 			query.push_bind(MOST_WORLDS);
 		}
 		Kind::Details => {
@@ -342,8 +338,10 @@ fn statement(kind: Kind, section: &Section, widest: f64, max_ls: f32) -> QueryBu
 			query.push_bind(max_ls);
 			query.push(" AND (b.kind = 2 AND b.class = ANY(");
 			query.push_bind(classes(true));
+			query.push(format!(") OR b.kind = 3 AND (b.class = ANY("));
+			query.push_bind(classes(false));
 			query.push(format!(
-				") OR b.kind = 3 AND (pair.km IS NOT NULL OR ring.radii >= {WIDE} OR b.landable AND ring.radii > 0
+				") OR pair.km IS NOT NULL OR ring.radii >= {WIDE} OR b.landable AND ring.radii > 0
 					OR EXISTS (SELECT FROM galaxy.body_signal AS g WHERE g.system_address = b.system_address AND g.body_id = b.body_id
 						AND g.ring = 0 AND g.signal = {} AND g.count >= {LIVELY})))
 				ORDER BY f.distance, f.address, b.body_id",

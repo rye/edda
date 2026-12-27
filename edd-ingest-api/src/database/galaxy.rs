@@ -43,9 +43,10 @@ pub(crate) struct GalaxyReader {
 	/// The oldest first. Another process may face another database, so they are only
 	/// in memory.
 	marks: Arc<Mutex<VecDeque<CatalogMark>>>,
-	/// Room for one tour at a time, whoever asks. It holds a connection for much longer
-	/// than a search, which has to find another one.
-	tours: Arc<Semaphore>,
+	/// Connections for tours only. One takes much longer than a search.
+	tours: PgPool,
+	/// Room for one tour at a time, whoever asks.
+	tour_places: Arc<Semaphore>,
 }
 
 /// What becomes of a connection after its use.
@@ -60,6 +61,8 @@ enum Sessions {
 pub(crate) const COMPARISON: &str = "edd-api-galaxy-comparison";
 /// What the sessions of searches in the background are called.
 pub(crate) const DEEP_SEARCH: &str = "edd-api-galaxy-deep-search";
+/// What the sessions of tours are called.
+const TOUR: &str = "edd-api-galaxy-tour";
 /// How often the server looks whether anybody still waits for a statement.
 const CHECK_CLIENT: (&str, &str) = ("client_connection_check_interval", "500");
 /// Nobody waits for a search in the background, so it leaves the other processors alone.
@@ -125,17 +128,26 @@ impl GalaxyReader {
 	}
 
 	pub(crate) fn with_options(options: PgConnectOptions, allow_privileged_login: bool) -> Self {
-		let options = options.application_name("edd-api-galaxy-reader");
-		Self::over(if allow_privileged_login {
-			privileged_pool(options)
-		} else {
-			audited_pool(options)
-		})
+		let pool = |options| {
+			if allow_privileged_login {
+				privileged_pool(options)
+			} else {
+				audited_pool(options)
+			}
+		};
+		let tours = options.clone().application_name(TOUR);
+		Self {
+			tours: pool(tours.options([CHECK_CLIENT, ONE_PROCESS])),
+			..Self::over(pool(options.application_name("edd-api-galaxy-reader")))
+		}
 	}
 
-	/// The place for a tour, or None while there is another one.
-	pub(crate) fn place_for_tour(&self) -> Option<OwnedSemaphorePermit> {
-		Arc::clone(&self.tours).try_acquire_owned().ok()
+	/// The same database for one tour, or None while there is another one. The tour never
+	/// takes a connection that a search waits for. If its client goes away, its connection
+	/// is closed, and so its statement ends.
+	pub(crate) fn for_tour(&self) -> Option<(OwnedSemaphorePermit, Self)> {
+		let place = Arc::clone(&self.tour_places).try_acquire_owned().ok()?;
+		Some((place, Self::single_use(self.tours.clone())))
 	}
 
 	/// How many connections are in use or being opened.
@@ -157,10 +169,11 @@ impl GalaxyReader {
 
 	fn over(pool: PgPool) -> Self {
 		Self {
+			tours: pool.clone(),
 			pool,
 			sessions: Sessions::Kept,
 			marks: Arc::default(),
-			tours: Arc::new(Semaphore::new(1)),
+			tour_places: Arc::new(Semaphore::new(1)),
 		}
 	}
 

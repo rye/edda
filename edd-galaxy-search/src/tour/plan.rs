@@ -57,6 +57,8 @@ pub(super) struct Problem {
 	pub most_seconds: Option<f64>,
 	pub most_jumps: Option<f64>,
 	pub most_visits: usize,
+	/// What a stop has to be worth at least beside the others.
+	pub least_worth: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +102,7 @@ pub(super) struct Solver<'a> {
 	place_price: f64,
 	/// Comparisons that are left.
 	work: u32,
+	is_cut_short: bool,
 }
 
 impl<'a> Solver<'a> {
@@ -112,11 +115,17 @@ impl<'a> Solver<'a> {
 			exits,
 			place_price: 0.0,
 			work,
+			is_cut_short: false,
 		}
 	}
 
-	/// Whether it had to stop before it was through.
-	pub(super) const fn is_exhausted(&self) -> bool {
+	/// Whether it had to stop before it had a whole tour in a good order. After that it
+	/// tries swaps and other first stops, which seldom find something much better.
+	pub(super) const fn is_cut_short(&self) -> bool {
+		self.is_cut_short
+	}
+
+	const fn is_exhausted(&self) -> bool {
 		self.work == 0
 	}
 
@@ -128,11 +137,15 @@ impl<'a> Solver<'a> {
 		if !self.fits(&best) {
 			return best;
 		}
+		// Half of the work is for the plan as such, and the rest for a full one.
+		let half = self.work / 2;
+		self.work -= half;
 		best = self.solve_from(&base, best);
 		if best.visits.len() >= self.problem.most_visits {
 			let share = self.share();
 			for price in PLACE_PRICES {
 				self.place_price = share * price;
+				self.work = half / 3;
 				best = self.solve_from(&base, best);
 			}
 			self.place_price = 0.0;
@@ -166,6 +179,8 @@ impl<'a> Solver<'a> {
 				};
 				tour = with;
 			}
+			tour = self.build(tour);
+			self.is_cut_short |= beginning.is_none() && self.is_exhausted();
 			tour = self.improve(tour);
 			if tour.is_better_than(&best) {
 				best = tour;
@@ -177,12 +192,16 @@ impl<'a> Solver<'a> {
 		best
 	}
 
-	fn improve(&mut self, mut tour: Tour) -> Tour {
+	fn build(&mut self, mut tour: Tour) -> Tour {
 		// What the player had stays, as far as it fits.
 		tour = self.fill(tour, None, |spot| spot.order.is_some());
 		tour = self.fill(tour, None, |_| true);
 		tour = self.shorten(tour);
-		tour = self.fill(tour, None, |_| true);
+		self.fill(tour, None, |_| true)
+	}
+
+	/// Swaps stops for better ones.
+	fn improve(&mut self, mut tour: Tour) -> Tour {
 		let mut place = 0;
 		let mut unchanged = 0;
 		while unchanged < tour.visits.len() && !self.is_exhausted() {
@@ -272,6 +291,7 @@ impl<'a> Solver<'a> {
 		tour.jumps += exit.jumps;
 		tour.seconds += exit.seconds + tour.jumps * self.problem.jump_seconds;
 		tour.end = exit.end;
+		// Without groups nothing is like another.
 		if self.has_groups() {
 			tour.worth = self.worth_of_kinds(&visits);
 		}
@@ -294,7 +314,7 @@ impl<'a> Solver<'a> {
 		let mut sum = 0.0;
 		let mut seen = Vec::new();
 		for visit in order {
-			sum += worth(visit) * self.left_of(&seen, visit.spot);
+			sum += worth(visit) * self.left_of(&seen, visit.spot) - self.problem.least_worth;
 			self.count(&mut seen, visit.spot);
 		}
 		sum
@@ -358,7 +378,10 @@ impl<'a> Solver<'a> {
 		seen: &[i32],
 	) -> Option<(f64, Visit, usize)> {
 		let step = self.problem.spots[spot].steps.get(1)?;
-		let worth = step.worth * self.left_of(seen, spot);
+		let worth = step.worth * self.left_of(seen, spot) - self.problem.least_worth;
+		if worth <= 0.0 {
+			return None;
+		}
 		let mut best: Option<(f64, Visit, usize)> = None;
 		for gap in 0..=tour.visits.len() {
 			self.work = self.work.saturating_sub(1);
@@ -547,6 +570,7 @@ mod tests {
 			most_seconds: Some(minutes * 60.0),
 			most_jumps: None,
 			most_visits: 24,
+			least_worth: 0.0,
 		}
 	}
 
@@ -696,6 +720,7 @@ mod tests {
 				most_seconds: Some(2400.0),
 				most_jumps: None,
 				most_visits: 24,
+				least_worth: 0.0,
 			};
 			let mut solver = Solver::new(&problem, WORK);
 			let tour = solver.solve();
@@ -741,6 +766,12 @@ mod tests {
 			"{}",
 			tour.worth
 		);
+		// The third one is no longer worth a stop, even if there is room for it.
+		problem.most_visits = 24;
+		problem.least_worth = 1.5;
+		let (_, tour) = solve(&problem);
+		let worth = tour.worth;
+		assert!((worth - (10.0 + 3.6 + 5.0 - 4.5)).abs() < 1e-9, "{worth}");
 	}
 
 	#[test]
@@ -750,7 +781,7 @@ mod tests {
 		let problem = line(&places, spots.collect(), vec![], 200.0);
 		let mut solver = Solver::new(&problem, 20_000);
 		let tour = solver.solve();
-		assert!(solver.is_exhausted() && solver.fits(&tour));
+		assert!(solver.is_cut_short() && solver.fits(&tour));
 		assert!(tour.worth > 0.0);
 	}
 }

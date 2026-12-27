@@ -226,7 +226,7 @@ vec4 hills(vec3 x, float across) {
 	return sum;
 }
 // Bowls with a rim, of which each cell of a lattice has at most one. In xyz how steep they are.
-vec4 craters(vec3 x) {
+vec4 craters(vec3 x, float pixel) {
 	ivec3 i = ivec3(floor(x - 0.5));
 	vec4 h = vec4(0.);
 	for (int n = 0; n < 8; n++) {
@@ -237,7 +237,10 @@ vec4 craters(vec3 x) {
 		float d = length(to) / wide;
 		if (r.z < 0.35 + 0.65 * young || d > 1.7) continue;
 		float rim = 0.3 / 0.7 * exp(-9. * (d - 1.) * (d - 1.));
-		h += d < 1. ? vec4(2.3 * to / wide, wide * (1.15 * d*d - 0.85)) : rim * vec4((18. * (1. - d) * (1.7 - d) - 1.) * to / (d * wide), wide * (1.7 - d));
+		// The slope turns around at the rim, which would shimmer if it took less than a pixel or two.
+		float inside = clamp((1. - d) * wide / (2. * pixel) + 0.5, 0., 1.);
+		if (inside > 0.) h += inside * vec4(2.3 * to / wide, wide * (1.15 * d*d - 0.85));
+		if (inside < 1.) h += (1. - inside) * rim * vec4((18. * (1. - d) * (1.7 - d) - 1.) * to / (d * wide), wide * (1.7 - d));
 	}
 	return h;
 }
@@ -248,7 +251,7 @@ vec3 relief(vec3 q, out vec3 steep) {
 		float dense = i == 0 ? 2.3 : i == 1 ? 5.1 : i == 2 ? 11.7 : 27.;
 		float part = smoothstep(5., 16., pixels / dense);
 		if (part <= 0. || (i > 1 && young > 0.6)) break;
-		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * vec4(vec3(dense), 1.) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.));
+		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * vec4(vec3(dense), 1.) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.), dense / pixels);
 	}
 	steep = 0.35 * 1.7 * wide.xyz + 0.22 * 5.3 * small.xyz + pits.xyz * rough;
 	return vec3(wide.w, small.w, pits.w);

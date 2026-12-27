@@ -217,7 +217,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			let changed = started, size = -1;
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
-				if (Math.abs(next - size) > 200 || document.querySelector("main [aria-busy=true], main [role=status][aria-label^=Loading]")) { size = next; changed = now; }
+				if (Math.abs(next - size) > 200 || document.querySelector("main [aria-busy=true], main [role=status][aria-label^=Loading], .orr-loading")) { size = next; changed = now; }
 				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 15_000) { clearInterval(look); done(); }
 			}, 50);
 		})`);

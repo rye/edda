@@ -53,7 +53,7 @@ export function earthMap(): Uint8Array {
 		const longitude = (index % earthWidth + 0.5) * 360 / earthWidth - 180, latitude = (Math.floor(index / earthWidth) + 0.5) * 180 / earthHeight - 90;
 		const inside = ([x, y, wide, high]: readonly [number, number, number, number, number?]) => Math.max(0, 1 - ((longitude - x) / wide) ** 2 - ((latitude - y) / high) ** 2);
 		let dry = 0, ice = 0;
-		for (const one of deserts) dry = Math.max(dry, one[4] * Math.min(1, 1.8 * inside(one)));
+		for (const one of deserts) dry = Math.max(dry, one[4] * Math.min(1, 1.25 * inside(one)));
 		for (const one of glaciers) ice = Math.max(ice, Math.min(1, 3 * inside(one)));
 		map.set([coast[index]! * 255, dry * 255, ice * 255, 255], index * 4);
 	}

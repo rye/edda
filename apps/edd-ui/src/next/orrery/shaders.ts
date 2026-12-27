@@ -336,7 +336,7 @@ void main() {
 		float sea = world.x, high, frost = 0., arid = 0., grain = noise(q * 17.);
 		if (way == 5) {
 			vec4 there = textureLod(chart, vec2(atan(s.y, s.x) / 6.2831853 + 0.5, asin(clamp(s.z, -1., 1.)) / 3.1415927 + 0.5), log2(max(80. * aa, 1.)));
-			high = 0.62 * (there.r - 0.5) + sea + 0.16 * clouds(q * 11., octaves - 2);
+			high = 0.62 * (there.r - 0.5) + sea + 0.34 * clouds(q * 13., octaves - 1);
 			arid = 0.75 * there.g;
 			frost = there.b;
 		} else {
@@ -347,7 +347,7 @@ void main() {
 		float land = smoothstep(sea, sea + 0.012 + 0.6 * aa, high), far = abs(s.z), inland = high - sea;
 		float mild = clouds(q * 3.1 + 21., min(octaves, 4));
 		// Deserts lie on both sides of the equator, and rain falls at it.
-		if (way == 5) arid += 0.3 * mild;
+		if (way == 5) arid += 0.75 * mild + 0.35 * grain - 0.06;
 		else arid = world.z * 1.15 - 0.22 + 1.1 * mild + 0.22 * smoothstep(0.3, 0.1, abs(far - 0.4)) - 0.2 * smoothstep(0.25, 0., far) + 0.25 * smoothstep(0., 0.3, inland);
 		float cold = far + 0.16 * mild + 0.06 * grain - world.y, peaks = smoothstep(0.22, 0.5, inland + 0.3 * mild + 0.15 * grain);
 		vec3 green = mix(second * (0.82 + 0.3 * smoothstep(0.1, 0.5, far)), vec3(0.42, 0.42, 0.34), smoothstep(-0.55, -0.1, cold) * 0.8);

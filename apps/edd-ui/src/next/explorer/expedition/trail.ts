@@ -73,7 +73,7 @@ export function todoText(stop: TripStop): string {
 	const { kind, note, status, observed } = stop;
 	if (kind === "fuel") return "Fill up your tank here.";
 	if (kind === "return") return "The end of the trip.";
-	if (kind === "waypoint") return "Just fly there.";
+	if (kind === "waypoint") return note ? `${note}.` : "Just fly there.";
 	if (status === "planned" || status === "plotted") return `Honk, then find every body.${note ? ` Planned for: ${note}.` : ""}`;
 	if (status === "visited") return "You were here. Honk, then find every body.";
 	const left = observed?.bodies_not_found;

@@ -8,6 +8,7 @@ import { largeSystem, missingElements } from "../test/orrery-fixtures";
 import { expeditionsPath, type ExpeditionsFeed, type TrailFeed } from "../src/next/explorer/expedition/progress";
 import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, changedExpedition, changedTrail, finishedExpedition, noExpeditions, pastExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
+import { tourAnswer } from "../test/tour-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
@@ -146,6 +147,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (known) return reply(known);
 	if (pathname.endsWith("/boxel-estimates")) return state === "down" ? undefined
 		: reply(estimatesAnswer(body, state === "old" ? () => ({ state: "unavailable" }) : neighborhood));
+	if (pathname.endsWith("/galaxy/grand-tour")) return state === "down" ? reply({ error: "grand_tour_busy" }, 503) : reply(tourAnswer(body, state === "old" ? { is_best_so_far: true, is_plotted: false } : {}));
 	if (pathname.endsWith("/boxel-gaps")) return reply(gapsAnswer(body, neighborhood));
 	if (pathname === "/v1/galaxy/system/90000000001") return reply({ address: "90000000001", name: "Synthuea Start", position_ly: [0, 0, 0], updated_at: ago(2) });
 	const { center, filter } = body as { center?: number[]; filter?: { catalog?: string[]; survey?: string; star_classes?: string[] } };
@@ -262,6 +264,29 @@ const mapButtons = 'localStorage.setItem("eddington.explorer.mapButtons", "true"
 /** Only the coarsest tile of the map arrives. */
 const slowTiles = `{ const { fetch } = window; window.fetch = (input, init) => /\\/tiles\\/\\d+\\/[1-9]/.test(String(input?.url ?? input)) ? new Promise(() => {}) : fetch(input, init); }`;
 
+/** Plans a Grand Tour with this aim, from the selected system, and does this with the panel. */
+const planGrandTour = (aim = "", then = "") => `(async () => {
+	const wait = async find => { for (let i = 0; i < 60; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
+	const panel = await wait(() => [...document.querySelectorAll(".explorer-panels section")].find(section => section.querySelector("h2")?.textContent === "Grand Tour"));
+	const button = text => [...panel.querySelectorAll("button")].find(button => button.textContent.startsWith(text) && !button.disabled);
+	const set = (field, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };
+	const start = await wait(() => panel.querySelector("select option[value=selected]"));
+	set(start.parentElement, "selected");
+	// The range comes from the ship, unless the server has none.
+	if (!await wait(() => panel.querySelector("input[step=any]").value)) set(panel.querySelector("input[step=any]"), "42.5");
+	if (${JSON.stringify(aim)}) {
+		panel.querySelector("input[value=" + ${JSON.stringify(aim)} + "]").click();
+		await new Promise(done => setTimeout(done, 50));
+		if (${JSON.stringify(aim)} === "scenic_route") button("To ").click();
+		await new Promise(done => setTimeout(done, 50));
+		panel.querySelector("form").requestSubmit();
+		await wait(() => panel.querySelector("ol[aria-label='Stops of the tour']") ?? /busy|planned right now/.test(panel.querySelector("[role=status]").textContent));
+	}
+	panel.scrollIntoView();
+	${then}
+})()`;
+const tourPath = "/explorer?m=2d&t=30,0,20&d=260&system=90000000001&trip=plan";
+
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
@@ -308,6 +333,15 @@ export const pages: Page[] = [
 		];
 	}),
 	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-expedition-${mode}`, path: `/explorer?m=${mode}&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001`, low: true, act: planTrip("20"), quiet: 1500 })),
+	{ name: "grand-tour-form", path: tourPath, low: true, act: planGrandTour() },
+	{ name: "grand-tour-more", path: tourPath, act: planGrandTour("", 'const more = [...panel.querySelectorAll("details")].at(-1); more.open = true; more.scrollIntoView();') },
+	{ name: "grand-tour-payday", path: tourPath, low: true, act: planGrandTour("payday"), quiet: 1000 },
+	{ name: "grand-tour-stops", path: tourPath, act: planGrandTour("payday", 'panel.querySelector("ol details").open = true; panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
+	{ name: "grand-tour-first", path: tourPath, act: planGrandTour("first_light", 'panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
+	{ name: "grand-tour-scenic", path: tourPath, act: planGrandTour("scenic_route"), quiet: 1000 },
+	{ name: "grand-tour-map", path: "/explorer?m=3d&t=30,0,20&d=260&yaw=20&pitch=50&system=90000000001&trip=plan", act: planGrandTour("payday", 'button("Show on the map").click();'), quiet: 1500 },
+	{ name: "grand-tour-cut", path: tourPath, state: "old", act: planGrandTour("payday"), quiet: 1000 },
+	{ name: "grand-tour-busy", path: tourPath, state: "down", act: planGrandTour("payday"), quiet: 1000 },
 	{ name: "galaxy-expedition-form", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", low: true, act: planTrip() },
 	{ name: "galaxy-expedition-names", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", act: planTrip("20", "names") },
 	...["stops", "trip"].map((part): Page => ({ name: `galaxy-expedition-${part}`, path: "/explorer?m=3d&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001", act: planTrip("20", part), quiet: 1500 })),

@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { number, type Credentials } from "../feeds";
 import { classWords } from "../places/names";
 import { runSearch, SearchFailure } from "../search-api";
-import { Ago, Badge, Button, CopyButton, Icon } from "../ui";
+import { Ago, Button, CopyButton, Icon } from "../ui";
 import type { Vec3 } from "./camera";
 import { failureText } from "./expedition/areas";
 import { ly, nameOf } from "./expedition/words";
@@ -90,8 +90,8 @@ export function UnscannedPanel({ tiles, places, near: chosen, setNear, credentia
 				{found!.unread && <p className="readout">Their names could not be read now. Some may have been scanned since the map was built.</p>}
 				<ol className="explorer-unscanned" aria-label="Nearest stars without a scan">{stars.map((star, i) => <li key={star.address}>
 					<div><strong>{i + 1}. {nameOf(star)}</strong>{star.name && <CopyButton text={star.name} />}<Button look="quiet" aria-label={`Fly to ${nameOf(star)}`} onClick={() => fly(star)}>Fly there</Button></div>
-					<small>{ly(star.distanceLy)} · {star.star ? classWords({ class: star.star, kind: "star" }) : "star class unknown"}</small>
-					{star.routeOnly ? <Badge>Known only from a plotted route</Badge> : star.seenAt && <small>Last report <Ago time={star.seenAt} />, without a scan</small>}
+					<small>{ly(star.distanceLy)} · {star.star ? classWords({ class: star.star, kind: "star" }) : "star class unknown"} · {star.routeOnly ? "known only from a plotted route"
+						: star.seenAt ? <>visited <Ago time={star.seenAt} /></> : "visited"}</small>
 				</li>)}</ol>
 				<div className="controls"><Button icon="flag" data-plan-trip onClick={() => plan(stars)}>Plan expedition to these</Button></div>
 			</>}

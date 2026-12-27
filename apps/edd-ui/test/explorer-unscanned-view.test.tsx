@@ -36,8 +36,8 @@ test("the panel lists the nearest stars without a scan, says what they are and l
 		expect(status(page)).toBe("The 10 nearest to the middle of the view");
 		const [first, second] = list(page).map(({ textContent }) => textContent!);
 		expect(first).toContain("10 ly");
-		expect(first).toContain("without a scan");
-		expect(second).toContain("Known only from a plotted route");
+		expect(first).toContain("K star · visited");
+		expect(second).toContain("known only from a plotted route");
 		expect(second).toContain("T Tauri");
 		expect(page.get(".explorer-nearest")!.textContent).toContain("a first discovery is a chance and not a promise");
 		expect(page.get(".explorer-nearest")!.textContent).not.toContain("The map wasn’t updated");

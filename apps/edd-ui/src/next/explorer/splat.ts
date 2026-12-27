@@ -309,11 +309,10 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 		for (let b = profile.bandWindow?.first[block] ?? 0; b < end;) {
 			if (!counts[base + b]) { b++; continue; }
 			const first = b;
-			let weight = 0, sum = 0, square = 0, without = 0;
+			let weight = 0, sum = 0, square = 0;
 			do {
 				const count = counts[base + b], y = centers[b];
 				weight += count;
-				if (potential && unscanned) without += unscanned[base + b];
 				sum += count * y;
 				square += count * (variances[b] + y * y);
 				b++;
@@ -327,6 +326,8 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 			frame.crowd[n] = crowd[i];
 			frame.record[n] = i;
 			if (totals) {
+				let without = 0;
+				if (unscanned) for (let at = first; at < b; at++) without += unscanned[base + at];
 				frame.c1[n] = weight;
 				// Older tiles have only a number for the whole cell. Spread it over the heights of its systems.
 				frame.c2[n] = unscanned ? without : weight * totals[i] / layer.systems[i];

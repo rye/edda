@@ -273,7 +273,7 @@ const zero = { x: 0, y: 0, z: 0 };
 export function packInstances(frame: Frame, buffer: Float32Array, origin: Vec3 = zero) {
 	const bits = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.length);
 	let cell = frame.count - frame.cells, leaf = 0;
-	const hued = isHued(frame.mode);
+	const hued = isHued(frame.mode), potential = frame.mode === "potential";
 	const lights = frame.lights.size ? frame.lights : undefined;
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
@@ -288,7 +288,7 @@ export function packInstances(frame: Frame, buffer: Float32Array, origin: Vec3 =
 			buffer[o + 4] = frame.crowd[i];
 			buffer[o + 5] = frame.spread[i];
 			buffer[o + 6] = cells ? frame.c0[i] : -(s + 1);
-			buffer[o + 7] = light?.radius ?? itemRadius(frame.mode, frame.c2[i]);
+			buffer[o + 7] = light?.radius ?? (potential ? itemRadius(frame.mode, frame.c2[i]) : 1);
 			bits[o + 8] = hued ? itemColor(frame.mode, frame.c1[i], frame.c2[i])
 				: light?.pixel ?? (!cells && source.tile.systemFlags[frame.record[i]] & 2 ? populatedPixel : starPixel);
 			buffer[o + 10] = hued ? frame.c1[i] : 0;

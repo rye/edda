@@ -125,7 +125,7 @@ function galaxyTile(key: string) {
 
 /** What the catalog has about a system of the map, as if every seventh had a scan by now. */
 const readUnscanned = (address: string, i: number) => {
-	const code = Number(BigInt(address) >> 16n & 0xffffn), letter = (at: number) => String.fromCharCode(65 + (code >> at) % 26);
+	const code = Number(BigInt(address) % 65_521n), letter = (at: number) => String.fromCharCode(65 + (code >> at) % 26);
 	return {
 		address, name: `Synthuea ${letter(0)}${letter(3)}-${letter(6)} d${code % 14}-${code % 97}`, position_ly: [0, 0, 0], star_class: ["K", "M", "G", "F", "TTS", "N", undefined][code % 7],
 		body_count: i % 7 === 6 ? 9 : null, updated_at: code % 3 ? ago(30 + code % 900) : null,

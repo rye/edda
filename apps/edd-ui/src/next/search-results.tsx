@@ -3,9 +3,9 @@ import { useState, type ReactNode } from "react";
 import type { Center } from "./search-form";
 import { failures, SearchFailure } from "./search-api";
 import type { Column, Row } from "./search-columns";
-import type { Values } from "./search-fields";
+import type { Draft, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
-import { Button, Table } from "./ui";
+import { Button, Chip, Chips, Table } from "./ui";
 import { ageText } from "./ui/time";
 
 const rowKey = (row: Row) => `${row.system_address}:${row.market_id ?? row.body_id ?? ""}`;
@@ -46,13 +46,24 @@ export type Answer = {
 	};
 };
 
-/** Says how far a search that ran out of time can be trusted. */
-function stoppedText({ search_complete: complete, searched_radius_ly: radius }: Answer) {
-	if (complete !== false) return undefined;
-	return typeof radius === "number" ?
-		`The search ran out of time. Only results within ${radius.toLocaleString("en-US", { maximumFractionDigits: 1 })} ly are complete.` :
-		"The search ran out of time, so results are incomplete.";
+/** Rounded down to a tenth, or to two digits below 1, because nothing is known beyond the exact radius. */
+export function roundDown(radius: number) {
+	const scale = 10 ** Math.max(1, 1 - Math.floor(Math.log10(radius)));
+	return Math.floor(radius * scale) / scale;
 }
+const plain = (radius: number) => radius.toLocaleString("en-US", { maximumFractionDigits: 20 });
+const ly = (radius: number) => `${plain(radius)} ly`;
+
+/** How far a search got that stopped early, or undefined if it finished. */
+function stoppedAt({ search_complete: complete, searched_radius_ly: radius }: Answer) {
+	if (complete !== false) return undefined;
+	const known = typeof radius === "number" && radius >= 0;
+	return { known, radius: known && radius > 0 ? roundDown(radius) : undefined };
+}
+
+/** How far the request looks, or undefined if it has no limit. */
+const askedFor = (mode: Mode, values: Values) => mode.reach ? mode.reach(values) : values.radius_ly as number;
+const isRanked = (mode: Mode, values: Values) => mode.order(values).sort?.column !== "distance";
 
 /** Says which center the API used. */
 function centerText(answer: Answer, center?: Center) {
@@ -63,29 +74,79 @@ function centerText(answer: Answer, center?: Center) {
 		(context.transport_gap ? " Some journal data is missing, so you may have moved since." : "");
 }
 
+/** What an answer says about the area that was searched, before what it found there. */
+function Found({ mode, values, center, answer }: { mode: Mode; values: Values; center?: Center; answer: Answer }) {
+	const { length } = mode.rows(answer, values);
+	const { text, note } = mode.order(values);
+	const count = `${length.toLocaleString("en-US")} ${mode.noun[length === 1 ? 0 : 1]} found`;
+	const more = length >= mode.limit(values) && " There may be more.";
+	const stopped = stoppedAt(answer);
+	const asked = askedFor(mode, values);
+	const within = stopped?.radius && ly(stopped.radius);
+	return <>
+		{!stopped ? <p>{length ? <><strong>{count}.</strong> {text}{more}</> : <><strong>No matches.</strong> {mode.widen} {mode.unknown}</>}</p> : within ? <>
+			<p className="search-stopped"><strong>Searched only {asked === undefined ? within : `${plain(stopped.radius!)} of ${ly(asked)}`}.</strong> The search ran out of time, so nothing is known farther out.</p>
+			<p>{length ? <><strong>{count} within {within}.</strong> {text}{isRanked(mode, values) && " Only that area was compared, so there may be better ones farther out."}{more}</> :
+				<><strong>No matches within {within}.</strong> {mode.unknown}</>}</p>
+		</> : <>
+			<p className="search-stopped"><strong>Coverage was not established.</strong> {stopped.known ?
+				`The search ran out of time before it finished any part of ${asked === undefined ? "the galaxy" : `the ${ly(asked)}`}.` : "The search ran out of time, and the answer does not say how far it got."}</p>
+			<p>{length ? <><strong>{count}.</strong> {text} Nearer or better ones may be missing.{more}</> : "Nothing was found, but there may be matches at any distance."}</p>
+		</>}
+		{length > 0 && note && <p className="search-note">{note}</p>}
+		{mode.near && <p>{centerText(answer, center)}</p>}
+	</>;
+}
+
 type Query = { data?: unknown; dataUpdatedAt: number; error: Error | null; fetchStatus: string; refetch: () => unknown };
 
 /** The state of a search whose request is known. */
 export function QueryStatus({ mode, values, center, query }: { mode: Mode; values: Values; center?: Center; query: Query }) {
+	const answer = query.data as Answer | undefined;
+	const earlier = answer && <p>These are the results from {ageText(new Date(query.dataUpdatedAt))}.</p>;
+	const found = answer && <Found mode={mode} values={values} center={center} answer={answer} />;
 	// A repeat waits while nobody sees the window. There is no answer yet then, and no failure either.
-	if (query.fetchStatus !== "idle") return <p>Searching…</p>;
+	if (query.fetchStatus !== "idle") return <><p>Searching…</p>{earlier}{found}</>;
 	if (query.error) {
 		const { reason, detail } = query.error instanceof SearchFailure ? query.error : new SearchFailure("unavailable");
 		const failure = failures[reason];
-		return <div className="search-failure"><p><strong>{failure.title}</strong> {detail ? `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.` : failure.next}</p>{" "}
-			{query.data !== undefined && <p>These are the results from {ageText(new Date(query.dataUpdatedAt))}.</p>}
-			{failure.retry && <Button icon="refresh-cw" onClick={() => void query.refetch()}>Try again</Button>}</div>;
+		return <><div className="search-failure"><p><strong>{failure.title}</strong> {detail ? `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.` : failure.next}</p>{" "}
+			{earlier}
+			{failure.retry && <Button icon="refresh-cw" onClick={() => void query.refetch()}>Try again</Button>}</div>{found}</>;
 	}
-	const { length } = mode.rows(query.data, values);
-	const { text, note } = mode.order(values);
-	const stopped = stoppedText(query.data as Answer);
-	return <>
-		<p>{length ? <><strong>{length.toLocaleString("en-US")} {mode.noun[length === 1 ? 0 : 1]} found.</strong> {text}
-			{length >= mode.limit(values) && " There may be more."}</> : <><strong>No matches.</strong> {mode.widen}</>}</p>
-		{length > 0 && note && <p className="search-note">{note}</p>}
-		{stopped && <p className="search-stopped">{stopped}</p>}
-		{mode.near && <p>{centerText(query.data as Answer, center)}</p>}
-	</>;
+	return found;
+}
+
+/** Where to begin if not even the first part of the area was finished. */
+const smallRadius = 10;
+
+/**
+ * What to change after a search that stopped early. Like a preset, it only fills in the form, and a second click takes
+ * that back. Put it outside of the live region, which would read the buttons out with each change.
+ */
+export function Recovery({ mode, values, answer, form, submitted, fill, retry }: {
+	mode: Mode; values: Values; answer: Answer; form: Draft; submitted: Draft; fill: (fields: Draft) => void;
+	/** Left out after a failure, which has a button of its own. */
+	retry?: () => void;
+}) {
+	const stopped = stoppedAt(answer);
+	if (!stopped) return null;
+	const asked = askedFor(mode, values) ?? Infinity;
+	const radius = stopped.radius ?? smallRadius;
+	// In an area without matches there is nothing to put in another order.
+	const nearest = isRanked(mode, values) && (!stopped.radius || mode.rows(answer, values).length > 0) ? mode.nearest?.(form) : undefined;
+	const choices: [string, Draft][] = [
+		...radius < asked ? [[`Search only within ${ly(radius)}`, { radius_ly: String(radius) }] as [string, Draft]] : [],
+		...nearest ? [["Order by nearest first", nearest] as [string, Draft]] : [],
+	];
+	return <div className="search-recovery">
+		{choices.length > 0 && <Chips label="Change the search">{choices.map(([label, fields]) => {
+			const pressed = Object.entries(fields).every(([key, value]) => form[key] === value);
+			return <Chip key={label} pressed={pressed} onClick={() => fill(pressed ? Object.fromEntries(Object.keys(fields).map(key => [key, submitted[key]])) : fields)}>{label}</Chip>;
+		})}</Chips>}
+		{!stopped.radius && retry && <Button icon="refresh-cw" onClick={retry}>Try the same search again</Button>}
+		<p>{choices.length > 0 && "A change fills in the form and keeps the center and the other filters. It runs when you choose Search again. "}Stricter filters can help a search get farther.</p>
+	</div>;
 }
 
 export function Limitations({ answer }: { answer: Answer }) {

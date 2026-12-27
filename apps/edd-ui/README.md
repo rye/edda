@@ -994,8 +994,7 @@ tiles.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
-  blank radius means 100 ly, or no limit with a name. When the search runs out
-  of time, the page says within which distance the results are complete.
+  blank radius means 100 ly, or no limit with a name.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
   estimated scan value, biological signals or of one type of planet, through
   `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
@@ -1011,6 +1010,14 @@ the earlier results visible with a reminder to search again. Reverting the
 edits or submitting the new search clears the reminder. Back and forward show
 the earlier answer. Results start in the API's order, and each column header
 sorts the rows already loaded. Unknown values sort last.
+
+A search that runs out of time leads with the radius it covered out of the one that was
+asked for, rounded down. Its matches and their order count only for that area. If no part
+was finished, the page says that coverage was not established. Below that are changes to
+try: a smaller radius, and nearest first where the search can rank by something else. They
+fill in the form, like a quick pick, and run with "Search again". The page suggests a
+larger radius only when the whole area was searched. A full list of the nearest ends a
+search early too, but nothing nearer is missing then, so it counts as complete.
 
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is

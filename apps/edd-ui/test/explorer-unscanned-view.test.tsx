@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import { act } from "react";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
 import { unknownDay } from "../src/next/explorer/tile-format";
-import { buildPyramid, type SyntheticSystem } from "./explorer-fixtures";
+import { buildPyramid, routeRow, type SyntheticSystem } from "./explorer-fixtures";
 import { explorer, today, type Explorer } from "./explorer-page";
 import { estimatesAnswer, neighborhood } from "./potential-fixtures";
 
@@ -15,7 +16,9 @@ const readSystems = (asked: string[][] = [], scanned: readonly string[] = []) =>
 	const addresses = body.systems as string[];
 	asked.push(addresses);
 	return Response.json({ systems: addresses.map(address => ({
-		address, name: `Synthuea ${address}`, position_ly: [0, 0, 0], star_class: address === "3002" ? "TTS" : "K",
+		...routeRow(address), star_class: address === "3002" ? "TTS" : "K",
+		// An undated one that a carrier names too.
+		known_stations: address === "3004" ? 1 : 0,
 		body_count: scanned.includes(address) ? 4 : null, updated_at: Number(address) % 2 ? "2026-11-02T12:00:00Z" : null,
 	})) });
 };
@@ -38,6 +41,7 @@ test("the panel lists the nearest stars without a scan, says what they are and l
 		expect(first).toContain("10 ly");
 		expect(first).toContain("K star · visited");
 		expect(second).toContain("known only from a plotted route");
+		expect(list(page)[2].textContent).toContain("no dated visit");
 		expect(second).toContain("T Tauri");
 		expect(page.get(".explorer-nearest")!.textContent).toContain("a first discovery is a chance and not a promise");
 		expect(page.get(".explorer-nearest")!.textContent).not.toContain("The map wasn’t updated");
@@ -94,6 +98,89 @@ test("a link to a star lists what is around it, also if the commander is elsewhe
 	});
 });
 
+const wait = (ms: number) => act(async () => { await Bun.sleep(ms); });
+const live = ({ get }: Page) => get(".explorer-nearest > [role=status]")!;
+
+test("a list of which nearly all have a scan by now goes on, and says none only if the map has no more", async () => {
+	const all = systems.filter(({ flags }) => flags & 4).map(({ address }) => String(address));
+	await explorer(view, { explorer: tiles(), readSystems: readSystems([], all.slice(0, 9)) }, async page => {
+		await page.waitFor(() => list(page).length === 3);
+		expect(status(page)).toBe("The 3 nearest to the middle of the view");
+	});
+	await explorer(view, { explorer: tiles(), readSystems: readSystems([], all) }, async page => {
+		await page.waitFor(() => status(page) === "There is none on the map.");
+	});
+	// The map has a part that could not be read, so nobody knows.
+	const root = () => new Response(null, { status: 404 });
+	await explorer(view, { explorer: tiles(), readSystems: readSystems(), tile: root }, async page => {
+		await page.waitFor(() => status(page) === "None found, but a part of the map could not be read.");
+	});
+});
+
+test("the catalog is read once the view is still, not while the panel is folded, and only results are announced", async () => {
+	const asked: string[][] = [];
+	await explorer(view, { explorer: tiles(), readSystems: readSystems(asked) }, async page => {
+		const { waitFor, key, click, all } = page;
+		const said: string[] = [];
+		await waitFor(() => list(page).length === 10);
+		new page.window.MutationObserver(() => said.push(live(page).textContent!)).observe(live(page) as never, { childList: true, characterData: true, subtree: true });
+		for (let i = 0; i < 5; i++) {
+			await key("ArrowRight");
+			await wait(250);
+		}
+		expect(asked).toHaveLength(1);
+		await waitFor(() => asked.length === 2 && list(page).length === 10);
+		await waitFor(() => live(page).textContent !== "");
+		expect(said.filter(Boolean)).toEqual(["The 10 nearest to the middle of the view"]);
+		expect(page.get(".explorer-nearest")!.textContent).not.toContain("Looking for");
+		// The marks of the last list stay on the map.
+		await click(all(".explorer-nearest h2 button")[0]);
+		for (let i = 0; i < 2; i++) await key("ArrowLeft");
+		await wait(1100);
+		expect(asked).toHaveLength(2);
+		expect(live(page).textContent).toBe("");
+		await click(all(".explorer-nearest h2 button")[0]);
+		await waitFor(() => asked.length === 3);
+	});
+});
+
+test("Look farther stays when the same position of the commander arrives again", async () => {
+	// Groups far apart with one star without a scan in each, so that the nearest ones are behind many tiles.
+	const groups: SyntheticSystem[] = Array.from({ length: 2000 }, (_, i) => ({
+		address: BigInt(10_000 + i), x: 170 * (Math.floor(i / 5) % 20 - 10) + 3 * (i % 5), y: 0, z: 170 * (Math.floor(i / 100) - 10), seenDay: today - 40, flags: i % 5 ? 0 : 4,
+	}));
+	const commander = () => ({ confirmed_location: { system_name: "Synthuea Start", system_address: "1", star_pos_ly: [0, 0, 0], observation: { observed_at: "2026-12-01T00:00:00Z" } } });
+	await explorer(view, { explorer: { status: "available", pyramid: buildPyramid(groups, { format: 3, leafCap: 4 }), format: 3 }, readSystems: readSystems(), commander }, async page => {
+		await page.waitFor(() => button(page, "Look farther"));
+		const reached = () => Number(status(page)?.match(/([\d,]+) ly/)?.[1].replace(",", "") ?? NaN);
+		const before = reached();
+		await page.click(button(page, "Look farther"));
+		await page.waitFor(() => reached() > before);
+		const farther = reached();
+		await act(async () => { await page.client.refetchQueries({ queryKey: ["explorer-commander"] }); await Bun.sleep(50); });
+		expect(reached()).toBe(farther);
+	});
+});
+
+test("a page keeps its tiles, or falls back to older ones, while an older server answers", async () => {
+	// A fresh page takes the format that the server knows.
+	await explorer(view, { explorer: tiles(2), readSystems: readSystems(), knownFormats: ["1", "2"] }, async page => {
+		await page.waitFor(() => list(page).length > 0);
+		expect(page.get(".explorer-nearest")!.textContent).toContain("The map wasn’t updated for this yet");
+	});
+	// An open map does not go back.
+	const options: Parameters<typeof explorer>[1] = { explorer: { ...tiles(), generation: "9" } as Explorer, readSystems: readSystems() };
+	await explorer(view, options, async page => {
+		await page.waitFor(() => list(page).length === 10);
+		options.knownFormats = ["1", "2"];
+		options.explorer = { ...tiles(2), generation: "8" } as Explorer;
+		await act(async () => { await page.client.refetchQueries({ queryKey: ["explorer-manifest"] }); });
+		expect(page.fetched.filter(({ path }) => path.includes("formats=")).map(({ path }) => path.split("=")[1])).toEqual(["1,2,3", "1,2,3"]);
+		expect(page.get(".explorer-nearest")!.textContent).not.toContain("The map wasn’t updated");
+		expect(page.fetched.some(({ path }) => path.includes("/tiles/8/"))).toBe(false);
+	});
+});
+
 test("the estimates of unlisted systems open when asked for, and the browser remembers it", async () => {
 	await explorer(view, { explorer: tiles(), readSystems: readSystems(), potential: (_, body) => Response.json(estimatesAnswer(body, neighborhood)) }, async page => {
 		await page.waitFor(() => list(page).length === 10);
@@ -112,7 +199,7 @@ test("a map from before the count says that it knows only stars from plotted rou
 	await explorer(view, { explorer: tiles(2), readSystems: readSystems() }, async page => {
 		await page.waitFor(() => list(page).length > 0);
 		expect(names(page)).toEqual([2, 4, 6, 8, 10, 12].map((n, i) => `${i + 1}. Synthuea ${3000 + n}`));
-		expect(page.get(".explorer-nearest")!.textContent).toContain("The map wasn’t updated for this yet. It shows only the stars that are known from plotted routes alone");
+		expect(page.get(".explorer-nearest")!.textContent).toContain("The map wasn’t updated for this yet. It shows only the stars without a dated visit, most of them known from plotted routes");
 	});
 });
 

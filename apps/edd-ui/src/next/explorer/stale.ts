@@ -137,7 +137,7 @@ export const compareRows = (a: StaleRow, b: StaleRow) => a.distance - b.distance
 const compareEntries = (a: FrontierEntry, b: FrontierEntry) => a.bound - b.bound || a.level - b.level || a.z - b.z || a.x - b.x;
 
 /** X/Z distance from a point to a tile square: a lower bound on the 3D distance to anything inside. */
-function squareDistance(manifest: Manifest, center: Vec3, tile: TileId) {
+export function distanceToTile(manifest: Manifest, center: Vec3, tile: TileId) {
 	const { minX, maxX, minZ, maxZ } = tileBounds(manifest, tile);
 	const dx = Math.max(minX - center.x, 0, center.x - maxX);
 	const dz = Math.max(minZ - center.z, 0, center.z - maxZ);
@@ -216,7 +216,7 @@ export async function searchTiles(search: TileSearch, { quadrants, matches }: Fi
 	const tileBudget = search.tileBudget ?? defaultStaleTileBudget;
 	const root = { level: 0, x: 0, z: 0 };
 	const resumed = search.frontier;
-	const heap = new Heap(resumed ? resumed.queue : intersects(manifest, root, box) ? [{ ...root, bound: squareDistance(manifest, center, root) }] : []);
+	const heap = new Heap(resumed ? resumed.queue : intersects(manifest, root, box) ? [{ ...root, bound: distanceToTile(manifest, center, root) }] : []);
 	let pending = resumed ? [...resumed.pending] : [];
 	let emitted = resumed?.emitted ?? 0;
 	let lastDistance = resumed?.lastDistance ?? 0;
@@ -258,7 +258,7 @@ export async function searchTiles(search: TileSearch, { quadrants, matches }: Fi
 				if (!(tile.childMask & 1 << i) || !found[i]) continue;
 				const child = childId(tile, i);
 				if (!intersects(manifest, child, box)) continue;
-				const bound = squareDistance(manifest, center, child);
+				const bound = distanceToTile(manifest, center, child);
 				if (bound <= cutoff()) heap.push({ ...child, bound });
 			}
 			continue;

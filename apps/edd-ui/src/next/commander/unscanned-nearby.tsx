@@ -5,11 +5,9 @@ import { useContext, useMemo } from "react";
 import { ly, nameOf, plural } from "../explorer/expedition/words";
 import { pocketLy, pocketsNear, type NamedPocket } from "../explorer/pockets";
 import { TileCache } from "../explorer/tile-cache";
-import { explorerFeedPath, tileFetcher } from "../explorer/tile-fetch";
-import { parseExplorerFeed } from "../explorer/tile-format";
+import { readExplorerFeed, tileFetcher } from "../explorer/tile-fetch";
 import { knowsScans } from "../explorer/unscanned";
 import { encodeViewSearch } from "../explorer/url-state";
-import { readJson } from "../feeds";
 import { useCommanderPlace } from "../places/api";
 import { runSearch } from "../search-api";
 import { sessionContext } from "../access";
@@ -24,7 +22,7 @@ export function UnscannedNearby() {
 	const { data } = useQuery({
 		queryKey: ["unscanned-nearby", credentials.revision, center?.x, center?.y, center?.z], enabled: !!center,
 		queryFn: async ({ signal }) => {
-			const feed = parseExplorerFeed(await readJson<unknown>(explorerFeedPath, signal, credentials.token));
+			const feed = await readExplorerFeed(signal, credentials.token);
 			if (feed.status !== "available") return null;
 			// The browser keeps the tiles, so nothing is read twice while the commander moves around.
 			const cache = new TileCache(feed.generation, feed.format, tileFetcher(credentials.token, () => {}));
@@ -39,7 +37,7 @@ export function UnscannedNearby() {
 	return <Panel title="Unscanned nearby" note="Nobody has shared a scan of these stars. Others may have been there, so a first discovery is a chance and not a promise.">
 		{data.pockets.length ? <ul className={styles.tasks}>{data.pockets.map(pocket => <Spot key={pocket.target.address} pocket={pocket} />)}</ul>
 			: <p className={styles.quiet}>None within {ly(Math.floor(data.withinLy))} of you. <Link to="/explorer" search={{ layer: "potential" } as never}>Look on the map</Link> for places farther away.</p>}
-		{!data.whole && <p className={styles.trust}>The map wasn’t updated for this yet, so only stars that are known from plotted routes are here.</p>}
+		{!data.whole && <p className={styles.trust}>The map wasn’t updated for this yet, so only stars without a dated visit are here.</p>}
 	</Panel>;
 }
 

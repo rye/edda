@@ -63,5 +63,5 @@ test("nothing nearby is said with the distance that was looked at, and an older 
 	await old.until(() => !!card(old));
 	expect(card(old)!.textContent).toContain("8 stars without a scan");
 	expect(card(old)!.querySelectorAll("li")).toHaveLength(1);
-	expect(card(old)!.textContent).toContain("only stars that are known from plotted routes are here");
+	expect(card(old)!.textContent).toContain("only stars without a dated visit are here");
 });

@@ -265,6 +265,12 @@ export function withUnscanned(systems: readonly SyntheticSystem[], seed = 11): S
 	});
 }
 
+/** What `read-systems` answers for a system of which only a plotted route is known. */
+export const routeRow = (address: string) => ({
+	address, name: `Synthuea ${address}`, position_ly: [0, 0, 0], star_class: "K", body_count: null, population: null,
+	updated_at: null, society_at: null, factions_at: null, power_at: null, known_bodies: 0, bodies: null, known_stations: 0, stations: null,
+});
+
 let shared: Pyramid | undefined;
 /** 200,000 synthetic systems with a 512-system leaf cap, built once per test process. */
 export const sharedPyramid = () => shared ??= buildPyramid(syntheticGalaxy(200_000), { leafCap: 512 });

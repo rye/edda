@@ -66,7 +66,7 @@ export async function pocketsNear(search: Pick<TileSearch, "center" | "manifest"
 	return {
 		withinLy: Math.min(coveredRadiusLy, pocketReachLy),
 		pockets: pockets.flatMap(pocket => {
-			const star = middle(pocket).find(({ address }) => !read?.get(address)?.scanned);
+			const star = middle(pocket).find(({ address }) => read?.get(address)?.unscanned !== false);
 			if (!star) return [];
 			const { address, x, y, z, distance } = star;
 			return [{ ...pocket, distanceLy: distance, target: { address, name: read?.get(address)?.lead.name, position: { x, y, z } as Vec3 } }];

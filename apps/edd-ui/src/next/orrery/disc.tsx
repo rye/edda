@@ -1,11 +1,12 @@
 /** Small pictures of bodies for lists, and for the map of a browser that can't draw the others. */
-import { Planet, Star } from "../ui/art";
-import { compressedRadius } from "./layout";
+import { Star } from "../ui/art";
+import { Planet } from "../ui/system-art";
+import { compressedRadius, radiusKm } from "./layout";
 import type { Entry, SystemModel } from "./system";
 
 /** A body at a place in a drawing. */
 export const BodyArt = ({ entry, ...place }: { entry: Entry; x?: number; y?: number; r: number; glow?: number }) =>
-	entry.kind === "star" ? <Star type={entry.body.class} {...place} /> : <Planet kind={entry.body.class} ring={entry.rings.length > 0} x={place.x} y={place.y} r={place.r} />;
+	entry.kind === "star" ? <Star type={entry.body.class} {...place} /> : <Planet look={entry.look} rings={entry.ringLooks} radius={radiusKm(entry)} x={place.x} y={place.y} r={place.r} />;
 
 /** How large the picture of a body is, in units of the font size of the list. */
 export const discSize = (entry: Entry) => entry.kind === "star" ? 1.5 + 0.35 * Math.min(2, compressedRadius(entry))

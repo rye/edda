@@ -2,11 +2,14 @@ import { useMemo, type ReactNode } from "react";
 import { shipValue, type CommanderReads, type ShipRow } from "../commander-api";
 import { gradeCaps, materials, type Material } from "../names/materials";
 import { shipName } from "../names/ships";
+import { pictureOf } from "../orrery/looks";
+import type { SystemBody } from "../orrery/system";
 import { useSystemRecord } from "../system-directory";
 import {
-	Ago, ButtonLink, Empty, Facts, Hero, Icon, Loading, Meter, Panel, Rank, Ring, ShipArt, Stat, StatStrip, SystemArt, SystemName, starClass, useNow, type IconName,
+	Ago, ButtonLink, Empty, Facts, Hero, Icon, Loading, Meter, Panel, Rank, Ring, ShipArt, Stat, StatStrip, SystemName, starClass, useNow, type IconName,
 } from "../ui";
 import { LineChart, type Series } from "../ui/chart";
+import { SystemArt } from "../ui/system-art";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { Dated, Loaded, maybeChanged, serviceSearch, StationLink, SystemLinks, Trust, usable } from "./parts";
@@ -25,8 +28,8 @@ export function useSystemArt(address?: string | null, name?: string | null) {
 		const star = bodies?.find(({ kind }) => kind === "star");
 		// "Osk Tarrin 4 a" is a moon, and there is no room for those.
 		const planets = bodies?.filter(body => body.kind === "planet" && !/ [a-z]$/.test(body.name ?? "")) ?? [];
-		return <SystemArt name={name} star={starClass(star?.class)} planets={planets.map(body => ({ kind: body.class }))} />;
-	}, [bodies, name]);
+		return <SystemArt name={name} star={starClass(star?.class)} planets={planets.map(body => ({ kind: body.class, picture: pictureOf(body as SystemBody, address ?? undefined) }))} />;
+	}, [bodies, name, address]);
 }
 
 interface Task { key: string; icon: IconName; title: ReactNode; detail: ReactNode; link: ReactNode }

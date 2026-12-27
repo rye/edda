@@ -109,7 +109,8 @@ hashes open their React routes.
 
 | Part | For |
 | --- | --- |
-| `Hero`, `SystemArt`, `StarField`, `Star`, `Planet` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
+| `Hero`, `StarField`, `Star` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
+| `SystemArt`, `Planet` | A system or a planet as artwork. From `../ui/system-art`, because the looks of planets are not in what every page loads first |
 | `Banner` | The top of a page about a person: an insignia, a name and a few facts |
 | `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
 | `Stat`, `StatStrip`, `Ring`, `Meter`, `Scale`, `FillBox` | Single numbers, shares, values on both sides of zero, and counts |
@@ -188,6 +189,13 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   its barycenter. Its facts have a button that picks the speed at which one can see the two move. Two stars that would then
   turn more than once in a second are one point on their barycenter (`setPace` in `scene.ts`), and planets that are too fast
   leave only their orbit. As long as the time is another one than now, each panel has a way back, and phones keep the time bar.
+- `looks.ts` decides what a planet and its rings look like, in the orrery and in every small picture. The colors are made up,
+  but follow from what is reported: the class, the temperature, the helium and the rotation of a giant, and the class, the
+  size and the mass of a ring. `giants.ts` has the palettes and bands, and by hand the four giants of Sol, by their numbers
+  in that system. `profiles.ts` turns both into strips of colors once per body, which the shaders and the pictures share. A
+  ring that weighs little for its size is a faint veil. `ringSolidity` is how much an ordinary one hides of what is behind it.
+  `pictureOf` is worked out once per record of a body and address, and every page asks it, so a planet looks the same
+  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc

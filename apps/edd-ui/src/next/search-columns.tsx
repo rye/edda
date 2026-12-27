@@ -1,6 +1,7 @@
 // What a search result holds, and the columns that show it.
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import type { Body } from "./places/api";
 import { BodyArt } from "./places/bodies";
 import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
 import { StationLink } from "./places/stations";
@@ -87,6 +88,8 @@ export interface Row {
 	body_id?: string;
 	body_name?: string | null;
 	sub_type?: string | null;
+	/** What its picture needs. */
+	body?: Body;
 	landable?: boolean | null;
 	terraforming?: string | null;
 	value_cr?: number | null;
@@ -176,7 +179,7 @@ const station: Column = {
 };
 const body: Column = {
 	id: "body", label: "Body", value: row => row.body_name ?? null,
-	cell: row => named(<BodyArt body={{ body_id: Number(row.body_id), kind: "planet", class: row.sub_type }} size="2rem" tight />,
+	cell: row => named(<BodyArt body={row.body ?? { body_id: Number(row.body_id), name: row.body_name, kind: "planet", class: row.sub_type }} address={row.system_address} size="2rem" tight />,
 		<Link to="/system/$address" params={{ address: row.system_address }} search={{ tab: "bodies" } as never}>{row.body_name ?? "Unnamed body"}</Link>, classWords({ class: row.sub_type })),
 };
 

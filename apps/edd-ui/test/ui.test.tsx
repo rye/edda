@@ -6,10 +6,12 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Choices, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Star, Stat, StationArt, StationIcon, SystemArt, Table, Tabs, careers, planetLook, planetLooks,
+	Ago, Choices, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, Rank, Ring, Scale, Segments, ShipArt, Slot, Star, Stat, StationArt, StationIcon, Table, Tabs, careers,
 	relativeTime, starClass, useChoice, useTab,
 	type Career, type Column, type Grade, type Option, type Segment, type Tab,
 } from "../src/next/ui";
+import { Planet, SystemArt } from "../src/next/ui/system-art";
+import { classKey, planets } from "../src/next/orrery/looks";
 import { LineChart, spread, valueAt, type Series } from "../src/next/ui/chart";
 import { shipSymbols } from "../src/next/names/ships";
 import { drawnShips } from "../src/next/ui/ship-art";
@@ -92,11 +94,11 @@ test("every body class in the galaxy vocabulary has a look, and a new one does n
 	const bodies = lists.slice(lists.indexOf('"metal_rich"'), lists.indexOf('"helium_gas_giant"') + 20);
 	const names = [...bodies.matchAll(/"([^"]+)"/g)].map(match => match[1]);
 	expect(names.length).toBeGreaterThan(30);
-	const plain = planetLook("something new");
-	expect(names.filter(name => planetLook(name) === plain)).toEqual([]);
-	for (const [name, look] of [["earth_like", "earthlike_world"], ["Class I gas giant", "class_i_gas_giant"], ["gas_giant_class_4", "class_iv_gas_giant"], ["Class V gas giant", "class_v_gas_giant"],
-		["Gas giant with water based life", "gas_giant_with_water_life"], ["water_giant", "water_giant"], ["helium_gas_giant", "helium_gas_giant"], ["rocky_ice", "rocky_ice_world"]] as const) {
-		expect([name, planetLook(name)]).toEqual([name, planetLooks[look]]);
+	expect(names.filter(name => !(classKey(name) in planets))).toEqual([]);
+	for (const [name, key] of [["Earth-like world", "earth_like"], ["Class I gas giant", "gas_giant_class_1"], ["Class IV gas giant", "gas_giant_class_4"], ["Sudarsky class V gas giant", "gas_giant_class_5"],
+		["Gas giant with water based life", "gas_giant_with_water_life"], ["Water giant", "water_giant"], ["Helium gas giant", "helium_gas_giant"], ["Rocky ice body", "rocky_ice"], ["High metal content body", "high_metal_content"]] as const) {
+		expect([name, classKey(name)]).toEqual([name, key]);
+		expect(planets).toHaveProperty(key);
 	}
 	for (const kind of ["something new", null, undefined]) expect(renderToStaticMarkup(<svg><Planet kind={kind} r={20} /></svg>)).toContain("<circle");
 	expect(["K_giant", "B_supergiant", "DAB", "WNC", "CHd", "MS", "S", "TTS", "AeBe", "neutron_star", "N", "black_hole", "supermassive_black_hole", "nebula", "exotic", null].map(starClass))

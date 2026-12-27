@@ -3,6 +3,7 @@
  * `/v1/galaxy/system/{address}` in the order of its orbits, with short names, and
  * with the stations and moons of each body.
  */
+import { hasSize, isRing, pictureOf, type Look, type RingLook } from "./looks";
 import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
 
 export type Ring = {
@@ -12,6 +13,8 @@ export type Ring = {
 	class?: string | null;
 	inner_radius_km?: number | null;
 	outer_radius_km?: number | null;
+	/** Millions of tons. */
+	mass_mt?: number | null;
 };
 export type Signal = { name: string; count?: number | null; ring?: number | null };
 export type SystemBody = OrbitBody & {
@@ -24,6 +27,8 @@ export type SystemBody = OrbitBody & {
 	gravity_g?: number | null;
 	temperature_k?: number | null;
 	atmosphere?: string | null;
+	gas_helium_pct?: number | null;
+	rotation_days?: number | null;
 	volcanism?: string | null;
 	terraforming?: string | null;
 	landable?: boolean | null;
@@ -63,6 +68,9 @@ export type Entry = {
 	/** Rings, without the belts of a star. */
 	readonly rings: readonly Ring[];
 	readonly belts: readonly Ring[];
+	/** What it looks like, and each of its rings. */
+	readonly look: Look;
+	readonly ringLooks: readonly RingLook[];
 	/** For the barycenter of two stars: both of them, the heavier one first. Each can be the barycenter of another pair. */
 	readonly pair?: readonly [number, number];
 };
@@ -88,10 +96,6 @@ export type SystemModel = {
 	/** How many have an orbit, but an unknown place on it. */
 	readonly withoutPlace: number;
 };
-
-const firstBelt = 101;
-/** A belt with a name of its own, such as Sol's Asteroid Belt, has the ordinal of a ring. */
-const isBelt = ({ ordinal, name }: Ring) => ordinal >= firstBelt || /\bbelt$/i.test(name ?? "");
 
 const kindOf = (body: SystemBody): Entry["kind"] =>
 	body.kind === "star" || body.kind === "planet" || body.kind === "barycenter" ? body.kind : "unknown";
@@ -136,13 +140,16 @@ export function readSystem(record: OrreryRecord): SystemModel {
 		const kind = kindOf(body);
 		const parent = entries[node.parent];
 		const fullName = body.name ?? (kind === "barycenter" ? "Barycenter" : `Body ${body.body_id}`);
-		const rings = (body.rings ?? []).filter(ring => ring.inner_radius_km && ring.outer_radius_km && ring.outer_radius_km > ring.inner_radius_km);
+		const rings = (body.rings ?? []).filter(isRing);
 		entries.push({
 			index, body, kind, fullName, name: shortName(fullName, record.name),
 			// A pair of planets has a barycenter in between, and is not a moon for that.
 			moon: !!parent && (parent.kind === "planet" || parent.kind === "unknown" || parent.moon),
 			children: children[index]!, stations: stations.get(index) ?? [],
-			rings: rings.filter(ring => !isBelt(ring)), belts: rings.filter(isBelt),
+			rings, belts: (body.rings ?? []).filter(ring => hasSize(ring) && !isRing(ring)),
+			// Only what somebody sees is worked out.
+			get look() { return pictureOf(body, record.address).look; },
+			get ringLooks() { return pictureOf(body, record.address).rings!; },
 		});
 	}
 	// What orbits something comes after it, so the innermost pairs are first here.

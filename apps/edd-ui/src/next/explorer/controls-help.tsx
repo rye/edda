@@ -11,10 +11,11 @@ const pointer: readonly (readonly [string, string])[] = [
 	["Scroll in at the closest view", "Go into the selected system, or the one at the pointer"],
 ];
 const touch: readonly (readonly [string, string])[] = [
-	["One finger", "Pan in 2D, orbit in 3D"],
-	["Two fingers", "Pan"],
-	["Pinch", "Zoom, and at the closest view go into a system"],
-	["Twist", "Turn in 3D"],
+	["Finger or pen", "Drag to pan, flick to glide, touch to stop"],
+	["Two fingers side by side", "Slide up toward the horizon or down toward overhead in 3D. Lift before switching between tilt and other gestures. In 2D, pan."],
+	["Map buttons", "Turn on in Options. Tap or hold a button to zoom, turn or tilt."],
+	["Pinch", "Zoom around the midpoint and, at the closest view, go into a system"],
+	["Twist", "Turn around the midpoint in 3D"],
 	["Tap", "Select a system or open a cell"],
 ];
 const keys: readonly (readonly [string, string])[] = [

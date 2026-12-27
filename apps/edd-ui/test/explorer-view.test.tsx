@@ -2,6 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { expect, test } from "bun:test";
 import { act } from "react";
 import { commanderContextPath } from "../src/next/explorer-view";
+import { project, projection, type Camera } from "../src/next/explorer/camera";
 import { commanderLocation, commanderPollMs, commanderRefetchMs, commanderRetryMs } from "../src/next/explorer/commander";
 import { slowTileMs } from "../src/next/explorer/tile-notice";
 import { FeedHttpError, ReaderRefused } from "../src/next/feeds";
@@ -749,7 +750,7 @@ test("map help lists touch and keyboard controls with the legend, and the map ke
 		await click(button);
 		expect(button.getAttribute("aria-pressed")).toBe("true");
 		const text = get(".explorer-help")!.textContent!;
-		for (const part of ["Touch", "Pinch", "EnterSelect at the ring in the center", "Known systems"]) expect(text).toContain(part);
+		for (const part of ["Touch", "Pinch", "Two fingers side by side", "Tap or hold", "EnterSelect at the ring in the center", "Known systems"]) expect(text).toContain(part);
 		await click(get('[aria-label="Close map help"]')!);
 		expect(get(".explorer-help")).toBeNull();
 		// The menu that it was opened from has closed, so its button gets the focus.
@@ -895,7 +896,11 @@ test("a small nudge selects without rotating, while dragging moves the camera", 
 			await pointer(canvas, "pointerdown", 480, 320);
 			await pointer(canvas, "pointermove", 500, 320);
 			await pointer(canvas, "pointerup", 500, 320);
-			await waitFor(() => search().yaw === 25);
+			await waitFor(() => search().yaw !== 30);
+			const pose: Camera = { mode: "3d", target: { x: 100, y: 10, z: 200 }, distance: 100, yaw: 30, pitch: 45 };
+			const near = { x: 90, y: 10, z: 183 };
+			const screenX = (yaw: number) => project(projection({ ...pose, yaw }, { width: 960, height: 640 }), near)!.x;
+			expect(screenX(Number(search().yaw))).toBeGreaterThan(screenX(pose.yaw));
 		});
 });
 
@@ -958,4 +963,156 @@ test("a parked camera retries a busy root and reports completion without input",
 			expect(get(".explorer-status")!.textContent).toContain("1 tile · 4 points");
 			expect(fetched.filter(r => r.path.endsWith("/tiles/7/0/0/0"))).toHaveLength(2);
 		});
+});
+
+test("a pen flick glides until a touch interrupts it", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=800&yaw=30&pitch=45", { explorer: notBuilt },
+		async ({ get, waitFor, window, search }) => {
+			await waitFor(() => get(".explorer-map"));
+			const canvas = get(".explorer-map")!;
+			const frames = new Map<number, FrameRequestCallback>();
+			let id = 0;
+			Object.defineProperty(window, "requestAnimationFrame", { value: (callback: FrameRequestCallback) => {
+				frames.set(++id, callback);
+				return id;
+			}, configurable: true });
+			Object.defineProperty(window, "cancelAnimationFrame", { value: (n: number) => frames.delete(n), configurable: true });
+			const send = (type: string, x: number, time: number, pointerType = "pen") => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 5, pointerType, clientX: x, clientY: 320, button: 0 });
+				Object.defineProperty(event, "timeStamp", { value: time });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			await send("pointerdown", 480, 1);
+			await send("pointermove", 505, 20);
+			await send("pointermove", 530, 40);
+			await send("pointerup", 530, 42);
+			expect(frames.size).toBe(1);
+			await act(async () => {
+				const pending = [...frames.values()];
+				frames.clear();
+				for (const frame of pending) frame(90);
+			});
+			expect(frames.size).toBe(1);
+			await send("pointerdown", 535, 95, "touch");
+			expect(frames.size).toBe(0);
+			await send("pointercancel", 535, 110, "touch");
+			await waitFor(() => search().t !== "100,10,200");
+			expect(search()).toMatchObject({ yaw: 30, pitch: 45, d: 800 });
+		});
+});
+
+for (const stop of [true, false]) test(stop ? "a tap to stop a glide does not select" : "a pen side button does not select", async () => {
+	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, waitFor, window }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get(".explorer-map")!;
+			const send = (type: string, x: number, time: number, button = 0) => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: stop ? "touch" : "pen", clientX: x, clientY: 320, button });
+				Object.defineProperty(event, "timeStamp", { value: time });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			if (stop) {
+				Object.defineProperty(window, "requestAnimationFrame", { value: () => 123, configurable: true });
+				await send("pointerdown", 460, 1);
+				await send("pointermove", 480, 30);
+				await send("pointerup", 480, 35);
+			}
+			await send("pointerdown", 480, 95, stop ? 0 : 2);
+			await send("pointerup", 480, 145, stop ? 0 : 2);
+			expect(!!get('[aria-label="Systems in cell"]')).toBe(false);
+			await send("pointerdown", 480, 200);
+			await send("pointerup", 480, 235);
+			expect(get('[aria-label="Systems in cell"]')).not.toBeNull();
+		});
+});
+
+test("drawing a box ignores a second contact", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=30&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, waitFor, window, search, setRange, click }) => {
+			await waitFor(() => get(".explorer-notice"));
+			await setRange(get(".explorer-age input")!, "3");
+			await click(get(".explorer-region button")!);
+			const canvas = get(".explorer-map")!;
+			await waitFor(() => canvas.hasAttribute("data-drawing"));
+			const send = (type: string, pointerId: number, clientY: number) => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId, pointerType: "touch", clientX: 300 + pointerId * 140, clientY, button: 0 });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			await send("pointerdown", 1, 320);
+			await send("pointerdown", 2, 320);
+			await send("pointermove", 2, 415);
+			await send("pointerup", 2, 415);
+			await send("pointermove", 1, 340);
+			await send("pointerup", 1, 340);
+			await act(async () => { await Bun.sleep(350); });
+			expect(search()).toMatchObject({ yaw: 30, pitch: 45, d: 9000 });
+		});
+});
+
+for (const mode of ["2d", "3d"]) test(`Map buttons toggles repeatable on-map controls in ${mode}`, async () => {
+	await explorer(`/explorer?m=${mode}&d=9000&yaw=30&pitch=45`, { explorer: notBuilt },
+		async ({ all, waitFor, window, click, search }) => {
+			await waitFor(() => all(".explorer-notice").length);
+			const options = all(".explorer-toolbar button").find(button => button.textContent === "Options")!;
+			await click(options);
+			const toggle = all(".explorer-toolbar button").find(button => button.textContent === "Map buttons")!;
+			expect(toggle.getAttribute("aria-pressed")).toBe("false");
+			expect(all('[aria-label="Move the map"]')).toHaveLength(0);
+			await click(toggle);
+			expect(options.getAttribute("aria-expanded")).toBe("false");
+			expect(window.localStorage.getItem("eddington.explorer.mapButtons")).toBe("true");
+			const buttons = all('.explorer-stage [aria-label="Move the map"] button');
+			for (const b of buttons) expect(b.getAttribute("title")).toBe(b.getAttribute("aria-label"));
+			expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Toward overhead", "Toward horizon"].slice(0, mode === "3d" ? 6 : 2));
+			const press = (type: string) => act(async () => {
+				buttons[0].dispatchEvent(new window.PointerEvent(type, { isPrimary: true, bubbles: true, pointerId: 3, button: 0 }) as unknown as Event);
+			});
+			await press("pointerdown");
+			await act(async () => { await Bun.sleep(630); });
+			await press("pointerup");
+			await waitFor(() => Number(search().d) < 7200);
+			expect(options.getAttribute("aria-expanded")).toBe("false");
+			const distance = Number(search().d);
+			await act(async () => {
+				buttons[0].dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event);
+			});
+			await waitFor(() => Number(search().d) < distance);
+			await click(buttons[1]);
+			await click(options);
+			await click(toggle);
+			expect(window.localStorage.getItem("eddington.explorer.mapButtons")).toBe("false");
+			expect(all('[aria-label="Move the map"]')).toHaveLength(0);
+		});
+});
+
+for (const sign of [-1, 1]) test(`map buttons describe their destination and disable at limits on side ${sign}`, async () => {
+	await explorer(`/explorer?m=3d&t=0,0,0&d=2&pitch=${5 * sign}&yaw=30`, { explorer: notBuilt }, async ({ all, waitFor, click, search, window }) => {
+		await waitFor(() => all(".explorer-notice").length);
+		for (const label of ["Options", "Map buttons"]) await click(all(".explorer-toolbar button").find(b => b.textContent === label)!);
+		const [zoom, , left, , overhead, horizon] = all('.explorer-stage [aria-label="Move the map"] button') as HTMLButtonElement[];
+		expect(isOff(zoom)).toBe(true);
+		expect(isOff(horizon)).toBe(true);
+		await click(overhead);
+		await waitFor(() => search().pitch === 15 * sign);
+		await click(horizon);
+		await waitFor(() => search().pitch === 5 * sign);
+		overhead.focus();
+		for (let i = 0; i < 9; i++) await click(overhead);
+		expect(overhead.disabled).toBe(false);
+		expect(overhead.ownerDocument.activeElement).toBe(overhead);
+		expect(isOff(overhead)).toBe(true);
+		// Capture delivers moves and the click even outside the button.
+		for (const type of ["pointerdown", "pointermove", "pointerup", "click"]) {
+			await act(async () => {
+				left.dispatchEvent(new window.PointerEvent(type, { clientX: type === "pointerdown" ? 1 : 300,
+					bubbles: true, isPrimary: true, button: 0, buttons: type === "pointermove" ? 1 : 0, pointerId: 7, detail: 1 }) as unknown as Event);
+			});
+		}
+		await act(async () => { await Bun.sleep(300); });
+		expect(search().yaw).toBe(30);
+		await act(async () => {
+			left.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event);
+		});
+		await waitFor(() => search().yaw === 15);
+	});
 });

@@ -732,10 +732,13 @@ hue shows:
 
 - **Density**: one hue.
 - **Last seen**: the mean age of the systems under a pixel, on a sequential
-  ramp from recent to the oldest age bucket.
-- **Stale share**: the share of systems older than the "Not seen in"
-  threshold, from none to all. Setting a threshold selects this reading, and
+  ramp from yellow for recent to purple for the oldest age bucket.
+- **Stale share**: the share of dated systems older than the "Not seen in"
+  threshold, on the same ramp from yellow for none to purple for all. Setting a threshold selects this reading, and
   leaving it turns the threshold off.
+
+Both readings share one ramp, so yellow always marks recent reports and a
+dense but old route does not look like recent activity.
 
 Systems with no known age are gray in both hue readings. A star takes the
 hue of its own system. The legend names the reading, both ends of the ramp

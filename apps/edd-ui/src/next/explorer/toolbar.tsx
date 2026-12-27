@@ -15,8 +15,8 @@ import styles from "./toolbar.module.css";
 const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
-	["age", "Last seen", "Hue shows how long ago systems were last seen. Brightness shows how many there are."],
-	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time. Brightness shows how many there are."],
+	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
+	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }

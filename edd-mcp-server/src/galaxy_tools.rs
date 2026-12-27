@@ -1,9 +1,9 @@
 //! Tools for the searches in the typed galaxy tables.
 use crate::{Bridge, tools::json_result};
 use edd_galaxy_search::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, HistorySearch, HotspotSearch,
-	MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead, SystemSearch,
-	TradeSearch,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, GapSearch, HistorySearch,
+	HotspotSearch, MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead,
+	SystemSearch, TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
@@ -189,6 +189,23 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("changes", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find names to try in the galaxy map of the game: systems that are probably missing in the records, from gaps in the numbers of a boxel (the cube that the end of a generated name spells, such as Wregoe BC-D d12-). If numbers 0, 1, 3 and 5 are known, 2 and 4 are candidates. Give boxel (its name, or the name or address of any system in it) or bounds (low_ly and high_ly corners in light-years from Sol, at most 1280 along each edge), which means every boxel that the box touches, optionally of some size_classes (a is 10 light-years wide, each class doubles, h is 1280). Each boxel has its bounds, the evidence (known_systems, own_names, route_only, highest_number) and candidates with number, address, proposed_names and reason. A number is a candidate only after a lookup of its exact address found no record. That proves neither that the system exists nor where it is: say that it is unverified and could be anywhere in the bounds, and let the commander look for the name in the game. Numbers above highest_number and boxels without a known system are unknown, not empty. If continue_at is set, ask again with it and the same request for the next page. unread lists parts that took too long. Addresses are decimal strings.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_boxel_gaps(
+		&self,
+		Parameters(args): Parameters<GapSearch>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("boxel-gaps", &args, ctx).await
 	}
 
 	#[tool(

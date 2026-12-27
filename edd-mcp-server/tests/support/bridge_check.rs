@@ -10,7 +10,7 @@ use tokio::{
 };
 
 pub(crate) const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub(crate) const TOOLS: [&str; 45] = [
+pub(crate) const TOOLS: [&str; 46] = [
 	"list_commanders",
 	"get_construction_depot",
 	"suggest_construction_haul",
@@ -52,6 +52,7 @@ pub(crate) const TOOLS: [&str; 45] = [
 	"galaxy_materials",
 	"galaxy_carrier_materials",
 	"galaxy_changes",
+	"galaxy_boxel_gaps",
 	"galaxy_read_systems",
 	"galaxy_read_station",
 	"galaxy_history",

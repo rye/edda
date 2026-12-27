@@ -22,8 +22,9 @@ pub enum Reader {
 	Construction,
 	/// Whether a `Scan` named a body: [`crate::body_scans::BodyScans::scanned`].
 	BodyScans,
-	/// How much of the current system is surveyed:
-	/// [`crate::body_scans::BodyScans::current`].
+	/// How much of the current system is surveyed, and what an expedition found:
+	/// [`crate::body_scans::BodyScans::current`] and
+	/// [`crate::body_scans::BodyScans::trail`].
 	SystemSurvey,
 	/// [`crate::route_journal::RouteJournal`].
 	Routes,
@@ -68,7 +69,7 @@ impl Reader {
 			Self::BodyContext => "body context",
 			Self::Construction => "construction",
 			Self::BodyScans => "body scans",
-			Self::SystemSurvey => "system survey",
+			Self::SystemSurvey => "survey and trips",
 			Self::Routes => "routes",
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
@@ -421,7 +422,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Disembark",
 		3,
-		&[UnsoldData, OwnedShips, Vouchers, Trades],
+		&[SystemSurvey, UnsoldData, OwnedShips, Vouchers, Trades],
 		&[Alerts, Narrated],
 		Some(FOOTFALL),
 	),
@@ -569,6 +570,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		1,
 		&[
 			Profile,
+			SystemSurvey,
 			Vouchers,
 			CrimeDebts,
 			Trades,
@@ -749,7 +751,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"ScanOrganic",
 		3,
-		&[UnsoldData, AnalyzedOrganics],
+		&[SystemSurvey, UnsoldData, AnalyzedOrganics],
 		&[Alerts, Narrated],
 		Some(SAMPLES),
 	),
@@ -796,7 +798,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("ShipyardSell", 3, &[OwnedShips], &[], None),
 	modeled("ShipyardSwap", 3, &[OwnedShips], &[LoadSize], None),
 	modeled("ShipyardTransfer", 3, &[OwnedShips], &[], None),
-	modeled("Shutdown", 1, &[Construction], &[], None),
+	modeled("Shutdown", 1, &[Construction, SystemSurvey], &[], None),
 	raw("SquadronCreated", 3, SOCIAL),
 	raw("SquadronStartup", 3, SOCIAL),
 	modeled("StartJump", 1, &[BodyContext, Construction], &[], None),

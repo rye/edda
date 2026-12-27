@@ -30,7 +30,7 @@ pub struct Span {
 
 impl Span {
 	/// A record can arrive long after its event, so the time decides as well.
-	fn holds(&self, entry: &Entry) -> bool {
+	pub(super) fn holds(&self, entry: &Entry) -> bool {
 		if entry.sequence <= self.after_sequence {
 			return false;
 		}
@@ -44,7 +44,7 @@ impl Span {
 		}
 	}
 
-	fn follows(&self, entry: &Entry) -> bool {
+	pub(super) fn follows(&self, entry: &Entry) -> bool {
 		entry.sequence <= self.after_sequence
 			|| entry
 				.at
@@ -152,6 +152,7 @@ impl Part {
 				class,
 				was_discovered,
 				was_mapped,
+				..
 			} => {
 				let (body, seen) = self.body(body);
 				body.scan(revealed, class);
@@ -165,18 +166,18 @@ impl Part {
 					seen.was_mapped = was_mapped;
 				}
 			}
-			Fact::Mapped { body, class } => {
+			Fact::Mapped { body, class, .. } => {
 				let (body, seen) = self.body(body);
 				body.map(class);
 				seen.mapped = true;
 			}
-			Fact::Discovery { bodies, others } => {
+			Fact::Discovery { bodies, others, .. } => {
 				self.system.discovery = stated(bodies).map(|stated| (stated, others));
 				self.honked_at.extend(entry.at);
 			}
 			Fact::AllFound(count) => self.system.all_found = stated(count),
 			Fact::NavBeacon(count) => self.system.nav_beacon = stated(count),
-			Fact::Lost | Fact::LostHere | Fact::LostArrival | Fact::LostLine | Fact::Reset => {}
+			_ => {}
 		}
 	}
 
@@ -211,16 +212,16 @@ fn evidence(entry: &Entry) -> Evidence {
 
 /// Where the commander is, as far as the journal says.
 #[derive(Clone, Copy, Default)]
-struct Place {
+pub(super) struct Place {
 	/// `None` when a lost record may have been an arrival.
-	here: Option<u64>,
+	pub(super) here: Option<u64>,
 	/// The last place that is known, for the scope of a lost record.
 	last: Option<u64>,
 	previous: Option<u64>,
 }
 
 impl Place {
-	fn follow(&mut self, entry: &Entry) {
+	pub(super) fn follow(&mut self, entry: &Entry) {
 		match entry.fact {
 			Fact::Arrived { .. } => {
 				if self.last != Some(entry.system) {
@@ -249,26 +250,12 @@ impl BodyScans {
 			return trip;
 		};
 		trip.truncated = self.log.forgot_after(first);
-		let (before, after) = self.log.split(first);
-		let mut place = Place::default();
-		// The last arrivals before the trip are enough to know where it began.
-		let mut arrivals = 0;
-		let before: Vec<_> = before
-			.rev()
-			.take_while(|entry| {
-				let go_on = arrivals < 2 && entry.fact != Fact::Reset;
-				arrivals += usize::from(matches!(entry.fact, Fact::Arrived { .. }));
-				go_on
-			})
-			.collect();
-		for entry in before.into_iter().rev() {
-			place.follow(entry);
-		}
+		let (mut place, after) = self.place_before(first);
 		let mut parts = BTreeMap::<u64, Part>::new();
 		let mut began: Vec<_> = spans.iter().map(|_| place.here).collect();
 		// A record lost while the place was unknown is of the next arrival.
 		let mut pending = None;
-		for entry in after {
+		for entry in after.filter(|entry| !entry.fact.is_aside()) {
 			let counts = spans.iter().any(|span| span.holds(entry));
 			place.follow(entry);
 			for (span, began) in spans.iter().zip(&mut began) {

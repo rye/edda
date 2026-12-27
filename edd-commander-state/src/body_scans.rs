@@ -1,7 +1,7 @@
 //! The bodies that the commander's journal reports as scanned, and how much of
 //! each system the commander has surveyed.
 //!
-//! One index serves three reads, so a scan is counted once:
+//! One index serves four reads, so a scan is counted once:
 //!
 //! - [`BodyScans::scanned`] says whether any `Scan` named a body, over the whole
 //!   journal. Commander resets don't clear it.
@@ -9,17 +9,22 @@
 //!   and mapped since the last `ClearSavedGame` or `NewCommander`.
 //! - [`BodyScans::trip`] says the same for each system of one trip, from its
 //!   start to its end.
+//! - [`BodyScans::trail`] says where that trip went, in order, and what the
+//!   commander found at each place.
 //!
 //! Built from the processed journal prefix, independent of parser checkpoints.
 mod log;
 #[cfg(test)]
 mod tests;
+mod trail;
 mod trip;
 
+pub use trail::{Findings, Flown, LegStart, Sample, Step, Trail};
 pub use trip::{BodySeen, MARGIN_SECONDS, Span, SystemTrip, Trip};
 
 use crate::event::starts_over;
 use crate::fields::{decimal, label};
+use crate::unsold_data::held;
 use crate::{Evidence, Source};
 use log::{Fact, Log};
 use serde::Serialize;
@@ -35,7 +40,7 @@ pub struct Limits {
 	pub body_keys: usize,
 	/// Systems with at least one fact kept.
 	pub systems: usize,
-	/// Facts kept in their order, for the trips.
+	/// Facts kept in their order, for the trips, and names of systems.
 	pub facts: usize,
 }
 
@@ -319,7 +324,7 @@ pub struct Current {
 	pub survey: Option<Survey>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BodyScans {
 	limits: Limits,
 	systems: HashMap<u64, System>,
@@ -395,6 +400,18 @@ impl BodyScans {
 			"FSSAllBodiesFound" => self.all_found(event, sequence),
 			"NavBeaconScan" => self.nav_beacon(event, sequence),
 			"FSDJump" | "Location" | "CarrierJump" => self.arrive(kind, event, sequence),
+			"Disembark" | "ScanOrganic" => {
+				self.outside(kind, event, sequence);
+				Some(())
+			}
+			"LoadGame" => {
+				self.log.add(event, sequence, 0, Fact::GameStarted);
+				Some(())
+			}
+			"Shutdown" => {
+				self.log.add(event, sequence, 0, Fact::GameEnded);
+				Some(())
+			}
 			// Another commander has surveyed nothing yet.
 			kind if starts_over(kind) => {
 				self.epoch = self.epoch.saturating_add(1);
@@ -417,6 +434,49 @@ impl BodyScans {
 				self.lose(event, sequence, address(event));
 			}
 		}
+	}
+
+	/// What the commander does on foot, for the trail of a trip alone. A survey has none
+	/// of it, so an event that can't be used is not missing from one.
+	fn outside(&mut self, kind: &str, event: &Value, sequence: u64) {
+		let Some(system) = address(event) else {
+			return;
+		};
+		let fact = if kind == "Disembark" {
+			event["BodyID"]
+				.as_u64()
+				.filter(|_| event["OnPlanet"] == true)
+				.map(|body| Fact::Landed { body })
+		} else {
+			// `Log` and `Sample` are unfinished.
+			let body = event["Body"]
+				.as_u64()
+				.filter(|_| event["ScanType"] == "Analyse");
+			body.and_then(|body| {
+				Some(Fact::Sampled {
+					body,
+					species: self.log.species_index(event)?,
+					was_logged: event["WasLogged"].as_bool(),
+				})
+			})
+		};
+		if let Some(fact) = fact {
+			self.log.add(event, sequence, system, fact);
+		}
+	}
+
+	/// The survey of a system since the last commander reset.
+	fn known(&self, system: u64) -> Option<&System> {
+		self.systems
+			.get(&system)
+			.filter(|system| system.epoch == self.epoch)
+	}
+
+	fn known_body(&self, system: u64, body: u64) -> Option<&Body> {
+		self.known(system)?
+			.bodies
+			.get(&body)
+			.filter(|body| body.epoch == self.epoch)
 	}
 
 	/// Counts a journal line that holds no readable event. It may have been a
@@ -503,6 +563,11 @@ impl BodyScans {
 		}
 		let revealed = Revealed::of(event["ScanType"].as_str());
 		let class = Class::of_scan(event);
+		// What a navigation beacon hands out can't be sold.
+		let again = self.known_body(system, body_id).is_some_and(|body| {
+			body.revealed
+				.is_some_and(|revealed| revealed != Revealed::NavBeacon)
+		});
 		self.log.add(
 			event,
 			sequence,
@@ -513,6 +578,10 @@ impl BodyScans {
 				class,
 				was_discovered: event["WasDiscovered"].as_bool(),
 				was_mapped: event["WasMapped"].as_bool(),
+				was_footfalled: event["WasFootfalled"].as_bool(),
+				value: held::scan_value(event),
+				arrival_star: held::is_arrival_star(event),
+				again,
 			},
 		);
 		let Some(body) = self.body_mut(system, body_id, true) else {
@@ -528,8 +597,20 @@ impl BodyScans {
 	fn mapped(&mut self, event: &Value, sequence: u64) -> Option<()> {
 		let (system, body) = address(event).zip(event["BodyID"].as_u64())?;
 		let class = Class::of_mapping(event);
-		self.log
-			.add(event, sequence, system, Fact::Mapped { body, class });
+		let again = self
+			.known_body(system, body)
+			.is_some_and(|body| body.mapped);
+		self.log.add(
+			event,
+			sequence,
+			system,
+			Fact::Mapped {
+				body,
+				class,
+				efficient: held::is_efficient(event),
+				again,
+			},
+		);
 		if let Some(body) = self.body_mut(system, body, false) {
 			body.map(class);
 		}
@@ -544,6 +625,9 @@ impl BodyScans {
 			count: Some(body_count),
 			evidence: Evidence::new(event, sequence),
 		};
+		let again = self
+			.known(system)
+			.is_some_and(|system| system.discovery.is_some());
 		self.log.add(
 			event,
 			sequence,
@@ -551,6 +635,7 @@ impl BodyScans {
 			Fact::Discovery {
 				bodies: body_count,
 				others: non_body_count,
+				again,
 			},
 		);
 		if let Some(system) = self.system_mut(system) {
@@ -600,6 +685,7 @@ impl BodyScans {
 			return None;
 		};
 		let jump = kind == "FSDJump";
+		self.log.learn(event, system_address);
 		self.log
 			.add(event, sequence, system_address, Fact::Arrived { jump });
 		self.current = Some(Arrival {

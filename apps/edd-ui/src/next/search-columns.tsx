@@ -55,6 +55,33 @@ export interface Survey {
 	oldest_claim: string | null;
 }
 
+export type CatalogState = "undated" | "no_total" | "zero_total" | "missing_bodies" | "count_matches" | "inconsistent";
+
+/** How the cataloged stars, planets and moons compare with the reported number of them. */
+export interface Catalog {
+	state: CatalogState;
+	reported_total: number | null;
+	cataloged: number;
+	stars: number;
+	planets: number;
+	/** Null unless the total is above what is cataloged. */
+	gap: number | null;
+	/** So many of the gap have no record at all. */
+	no_record_at_least: number | null;
+	/** Cataloged ones without a class or a scan. */
+	lacking_detail: number;
+	/** Records of which nobody said whether they are a star or a planet. */
+	unknown_kind: number;
+	/** Undated, and nothing but plotted routes names it. */
+	route_only: boolean;
+	newest_scan_at: string | null;
+	oldest_scan_at: string | null;
+	unmapped: number;
+	/** Null where people live. */
+	footfalls: number | null;
+	oldest_claim_at: string | null;
+}
+
 /** One result, as any search reports it. Absent and null fields are unknown. */
 export interface Row {
 	presence?: Presence;
@@ -64,6 +91,7 @@ export interface Row {
 	power_at?: string | null;
 	powers?: string[] | null;
 	survey?: Survey;
+	catalog?: Catalog;
 	departure?: Neighbor;
 	support?: Neighbor;
 	system_address: string;
@@ -274,6 +302,41 @@ const surveyColumns = [pocket, ...inGroup("Survey", [
 	seen("claim", "Oldest claim report", row => row.survey?.oldest_claim),
 ])];
 
+const catalogText: Record<CatalogState, string> = {
+	undated: "No dated visit", no_total: "No body total", zero_total: "Reported as zero", missing_bodies: "Bodies missing",
+	count_matches: "Total matches", inconsistent: "More known than reported",
+};
+/** What a visit could add first. */
+const catalogStep: Record<CatalogState, string> = {
+	undated: "A honk gives a date and a total", no_total: "A honk gives the total", zero_total: "A honk can correct the total",
+	missing_bodies: "FSS scans identify bodies", count_matches: "No body is missing", inconsistent: "A honk can correct the total",
+};
+const catalogColumns = (survey: boolean): Column[] => [
+	{
+		...text("catalog", "Catalog", ({ catalog }) => catalog && catalogText[catalog.state]), big: true,
+		cell: ({ catalog }) => catalog && <>{catalog.route_only ? "Known only from routes" : catalogText[catalog.state]}<small>{catalogStep[catalog.state]}</small></>,
+	},
+	{ ...amount("gap", "Bodies not cataloged", row => row.catalog?.gap), big: true },
+	...inGroup("Catalog", [
+		// The survey has this one already.
+		...(survey ? [] : [amount("bodies", "Reported total", row => row.catalog?.reported_total)]),
+		{
+			...amount("cataloged", "Stars and planets known", row => row.catalog?.cataloged),
+			cell: ({ catalog }) => catalog && <>{digits(catalog.cataloged)}{catalog.cataloged > 0 && <small>{digits(catalog.stars)} stars, {digits(catalog.planets)} planets and moons</small>}</>,
+		},
+		amount("detail", "Known without details", row => row.catalog?.lacking_detail),
+		amount("kind", "Signals from an unidentified body", row => row.catalog?.unknown_kind),
+		seen("newest_scan", "Newest scan", row => row.catalog?.newest_scan_at),
+		seen("oldest_scan", "Oldest scan", row => row.catalog?.oldest_scan_at),
+		{ ...observed, label: "System last seen" },
+	]),
+	...(survey ? [] : inGroup("Mapping and footfall", [
+		amount("unmapped", "Unmapped", row => row.catalog?.unmapped),
+		amount("leads", "First-footfall leads", row => row.catalog?.footfalls),
+		seen("claim", "Oldest claim report", row => row.catalog?.oldest_claim_at),
+	])),
+];
+
 const star: Column = {
 	...text("star", "Main star", row => row.star_class && classWords({ kind: "star", class: row.star_class })),
 	cell: row => row.star_class && <span className="search-star"><BodyArt body={{ body_id: 0, kind: "star", class: row.star_class }} size="1.5rem" tight />{classWords({ kind: "star", class: row.star_class })}</span>,
@@ -286,7 +349,8 @@ export const systemColumns = (values: Values): Column[] => [
 	...(values.faction ? influenceColumns : []),
 	...(values.power_states ? powerColumns : []),
 	...(values.acquisition_power ? supportColumns : []),
-	...(values.survey ? surveyColumns : [
+	...(values.catalog ? catalogColumns(Boolean(values.survey)) : []),
+	...(values.survey ? surveyColumns : values.catalog ? [] : [
 		star, amount("bodies", "Bodies", row => row.body_count),
 		{ ...amount("population", "Population", row => row.population), cell: row => row.population == null ? undefined : row.population === 0 ? "None" : people(row.population) } satisfies Column,
 		text("allegiance", "Allegiance", row => row.allegiance && words(row.allegiance)),

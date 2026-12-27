@@ -6,7 +6,7 @@ import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
 import { patience } from "../src/next/private-reads";
-import { atmospheres, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
+import { atmospheres, catalogStates, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
 import { starClasses } from "../src/next/explorer/stellar";
 import { dashboardRouter } from "../src/next/shell";
 import { ageText } from "../src/next/ui/time";
@@ -174,6 +174,9 @@ test("option lists match the Rust lists", async () => {
 	const report = await Bun.file(`${import.meta.dir}/../../../edd-galaxy-model/src/report.rs`).text();
 	const materials = report.match(/pub const MATERIALS: \[&str; 25\] = \[([^\]]*)\]/)![1];
 	expect([...materials.matchAll(/"([a-z]+)"/g)].map(match => match[1])).toEqual([...rawMaterials]);
+	const catalog = await Bun.file(`${import.meta.dir}/../../../edd-galaxy-search/src/system/catalog.rs`).text();
+	const states = catalog.match(/fn name\(self\)[^{]*\{([\s\S]*?)\n\t\}/)![1];
+	expect([...states.matchAll(/=> "([a-z_]+)"/g)].map(match => match[1]).sort()).toEqual(Object.keys(catalogStates).sort());
 });
 
 test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
@@ -192,6 +195,7 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		[systems, { q: address }, `?mode=systems&q=%22${address}%22`],
 		[systems, { star_classes: "K,DA", min_population: "1", max_population: "5000", allegiances: "Pilots Federation", min_bodies: "0", min_age_days: "30", radius_ly: "500", system: address },
 		`?mode=systems&min_population=1&max_population=5000&min_bodies=0&min_age_days=30&radius_ly=500&star_classes=K%2CDA&allegiances=Pilots+Federation&system=${address}`],
+		[systems, { catalog: "missing_bodies,undated", radius_ly: "50" }, "?mode=systems&catalog=missing_bodies%2Cundated&radius_ly=50"],
 		[exploration, { kind: "biology", genus: "Brain Trees", include_unconfirmed: "true", max_gravity_g: "0.4" },
 		"?mode=exploration&kind=biology&genus=Brain+Trees&include_unconfirmed=true&max_gravity_g=0.4"],
 	] as const) {
@@ -218,6 +222,7 @@ test("unusable URL values are reported instead of sent or dropped", () => {
 	expect(invalid({ mode: "stations", services: "Repair,Moon Landing" })).toEqual(["services"]);
 	expect(invalid({ mode: "treasure", commodity: "Gold" })).toEqual(["mode"]);
 	expect(invalid({ mode: "systems", star_classes: "K5" })).toEqual(["star_classes"]);
+	expect(invalid({ mode: "systems", catalog: "unvisited" })).toEqual(["catalog"]);
 	expect(invalid({ mode: "systems", min_population: 2, max_population: 1, min_bodies: 3, max_bodies: 3, min_age_days: 9, max_age_days: 8 })).toEqual(["max_population", "max_age_days"]);
 	// Parameters of the other side or mode do not apply.
 	expect(invalid({ commodity: "Gold", min_demand: -1, services: "Moon Landing" })).toEqual([]);
@@ -286,6 +291,8 @@ test("each mode builds the request its route accepts", () => {
 	});
 	expect(request(systems, { survey: "scanned_only" }).body!.filter).toEqual({ survey: "scanned_only" });
 	expect(request(systems, { survey: "", min_leads: "9", rocky: "true" }).body!.filter).toEqual({});
+	expect(request(systems, { catalog: "undated,no_total,missing_bodies", survey: "overview" }).body!.filter)
+		.toEqual({ catalog: ["missing_bodies", "no_total", "undated"], survey: "overview" });
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
 	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { limit: 20, filter: { name_prefix: "Col 285 & more" } } });
 	expect(request(systems, {
@@ -615,6 +622,69 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 		await waitFor(() => text(status).startsWith("No matches."));
 		expect(text(status)).not.toContain("ran out of time");
 		expect(text(status)).toContain("unknown values never match");
+	});
+});
+
+test("gaps in the catalog keep known bodies apart from missing ones and never claim an unvisited system", async () => {
+	let made = 0;
+	const row = (name: string, body_count: number | null, updated_at: string | null, catalog: object) => ({
+		address: String(++made), name, position_ly: [1, 2, 3], distance_ly: 3.74, body_count, population: null, updated_at,
+		catalog: {
+			reported_total: body_count, cataloged: 0, stars: 0, planets: 0, gap: null, no_record_at_least: null, lacking_detail: 0, unknown_kind: 0,
+			route_only: false, newest_scan_at: null, oldest_scan_at: null, unmapped: 0, footfalls: 0, oldest_claim_at: null, ...catalog,
+		},
+	});
+	const answers = [
+		{ search_complete: false, searched_radius_ly: 41.26, rows: [
+			row("Thirty-seven", 37, days(400), { state: "missing_bodies", cataloged: 6, stars: 1, planets: 5, gap: 31, no_record_at_least: 31, lacking_detail: 2, newest_scan_at: days(9), oldest_scan_at: days(400), unmapped: 2, footfalls: 1, oldest_claim_at: days(8) }),
+			row("Lone star", 3, days(1), { state: "missing_bodies", cataloged: 1, stars: 1, gap: 2, no_record_at_least: 1, unknown_kind: 1 }),
+			row("No total", null, days(2), { state: "no_total", cataloged: 1, stars: 1 }),
+			row("Plotted", null, null, { state: "undated", route_only: true }),
+			row("Carrier", null, null, { state: "undated" }),
+		] },
+		{ search_complete: true, searched_radius_ly: 100, rows: [
+			row("Zero", 0, days(1), { state: "zero_total" }),
+			row("Too many", 1, days(1), { state: "inconsistent", cataloged: 2, stars: 1, planets: 1 }),
+			row("Counted", 1, days(1), { state: "count_matches", cataloged: 1, stars: 1 }),
+		] },
+		{ search_complete: false, searched_radius_ly: 12, rows: [] },
+	];
+	let asked = 0;
+	await page("/search?mode=systems&catalog=missing_bodies,no_total,undated", () => Response.json({ center_context: confirmed, ...answers[asked++] }), async page => {
+		const { all, calls, click, submit, text, waitFor } = page;
+		const card = (at: number) => all(".search-card")[at].textContent!;
+		await waitFor(() => all(".search-card").length === 5);
+		expect(calls[0].body).toEqual({ limit: 20, filter: { catalog: ["missing_bodies", "no_total", "undated"] } });
+		expect(text(status)).toContain("Only results within 41.3 ly are complete.");
+		for (const words of ["A honk supplies the body total", "FSS scans identify the bodies", "Mapping is a separate opportunity", "your own scans are on the Commander page"]) expect(text(status)).toContain(words);
+		expect(text("main")).not.toMatch(/unvisited|never visited|undiscovered/i);
+		expect(facts(page)).toMatchObject({
+			"Catalog": "Bodies missingFSS scans identify bodies", "Bodies not cataloged": "31", "Reported total": "37",
+			"Stars and planets known": "61 stars, 5 planets and moons", "Known without details": "2", "Signals from an unidentified body": "0",
+			"Newest scan": "9 days ago", "System last seen": "1 year ago", "Unmapped": "2", "First-footfall leads": "1", "Oldest claim report": "8 days ago",
+		});
+		expect(facts(page, 1)).toMatchObject({ "Bodies not cataloged": "2", "Stars and planets known": "11 stars, 0 planets and moons", "Signals from an unidentified body": "1" });
+		expect(facts(page, 2).Catalog).toBe("No body totalA honk gives the total");
+		expect(card(2)).toMatch(/Unknown: .*reported total/);
+		expect(facts(page, 3).Catalog).toBe("Known only from routesA honk gives a date and a total");
+		expect(facts(page, 4).Catalog).toBe("No dated visitA honk gives a date and a total");
+		expect(card(4)).toMatch(/Unknown: .*system last seen/);
+
+		for (const label of ["Fewer bodies", "No body total", "No dated visit", "reported as zero", "More bodies known", "Total matches"]) await click(".search-options label", label);
+		await submit();
+		await waitFor(() => calls.length === 2 && all(".search-card").length === 3);
+		expect(calls[1].body).toEqual({ limit: 20, filter: { catalog: ["zero_total", "inconsistent", "count_matches"] } });
+		expect<(string | undefined)[][]>([0, 1, 2].map(at => [facts(page, at).Catalog, facts(page, at)["Reported total"], facts(page, at)["Bodies not cataloged"]])).toEqual([
+			["Reported as zeroA honk can correct the total", "0", undefined],
+			["More known than reportedA honk can correct the total", "1", undefined],
+			["Total matchesNo body is missing", "1", undefined],
+		]);
+
+		// Time that ran out is not an answer about the systems that were not reached.
+		await click(".search-options label", "reported as zero");
+		await submit();
+		await waitFor(() => calls.length === 3 && text(status).startsWith("No matches."));
+		expect(text(status)).toContain("Only results within 12 ly are complete.");
 	});
 });
 

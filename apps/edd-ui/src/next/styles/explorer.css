@@ -88,3 +88,32 @@
 .explorer-spectrum { display: flex; justify-content: space-between; margin-top: .5rem; font: bold .8rem monospace; }
 .explorer-spectrum span { text-shadow: 0 0 8px currentColor; }
 .explorer-frame-times { width: 100%; height: 2.7rem; display: block; color: var(--accent); background: var(--background); margin-top: .5rem; }
+
+/* The grip moves relative to the press. Leave room for edge navigation,
+   the inspector on wide displays and the optional button pad below. */
+.explorer-height {
+	position: absolute; right: 20px; top: max(50px, min(30%, calc(100% - 252px))); translate: 0 -50%;
+	width: 44px; height: 88px; display: grid; place-items: center; touch-action: none;
+	cursor: ns-resize; user-select: none; -webkit-user-select: none; border-radius: 1rem;
+}
+.explorer-height rect { fill: var(--sunken); stroke: var(--line-strong); }
+.explorer-height path { stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.explorer-height:not(:active) path { transition: transform .15s ease-out; }
+.explorer-height span {
+	display: none; position: absolute; right: 100%; white-space: nowrap; padding: .3rem .55rem;
+	background: var(--sunken); color: var(--accent); border-radius: var(--radius); font-variant-numeric: tabular-nums;
+}
+.explorer-height:is(:active, :focus, :hover) span { display: block; }
+@media (width >= 52rem) {
+	.explorer-panels:not(:empty) ~ .explorer-height { right: 24.5rem; }
+}
+@media (width < 52rem) {
+	.explorer-panels:not(:empty) ~ .explorer-height { top: 22%; }
+	.explorer-panels:not(:empty) ~ [aria-label="Move the map"] ~ .explorer-height { right: 116px; }
+}
+@media (height <= 30rem) {
+	.explorer-height { top: 54px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.explorer-height:not(:active) path { transition: none; }
+}

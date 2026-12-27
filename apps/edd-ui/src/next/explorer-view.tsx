@@ -21,6 +21,7 @@ import { spectrum, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
+import { HeightGrip } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
 import { ExplorerToolbar, MapButtons, useMapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
@@ -829,21 +830,24 @@ function Explorer({ coverage, explorer, credentials }: {
 			return;
 		}
 	};
+	const glide = (step: (now: number) => { camera: Camera; done: boolean }) => {
+		gliding.current = true;
+		const tick = (now: number) => {
+			const next = step(now);
+			moveCamera(next.camera, true);
+			gliding.current = !next.done;
+			if (!next.done) flight.current = window.requestAnimationFrame(tick);
+		};
+		flight.current = window.requestAnimationFrame(tick);
+	};
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (touch.has(event.pointerId)) {
 			flushTouch();
 			const { tap, coast } = touch.end(event.pointerId, touchPixel(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
 			if (tap) activate(tap);
 			if (coast && !orrery.moving) {
-				gliding.current = true;
 				const from = cameraRef.current;
-				const tick = (now: number) => {
-					const step = coast(from, viewport, now);
-					moveCamera(step.camera, true);
-					gliding.current = !step.done;
-					if (!step.done) flight.current = window.requestAnimationFrame(tick);
-				};
-				flight.current = window.requestAnimationFrame(tick);
+				glide(now => coast(from, viewport, now));
 			}
 			return;
 		}
@@ -1071,7 +1075,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
 				Pinch to zoom and, at the closest view, enter a system. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Lift before switching between tilt and other gestures. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
-				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
+				In 3D, drag the height grip to move vertically. Double-tap it to return to the galactic plane.
+				Keys: arrows pan, Page Up and Page Down change height, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets, O goes into the selected system,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
 			</p>
@@ -1121,6 +1126,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
 				if (next) moveCamera(next, true);
 			}} />}
+			{camera.mode === "3d" && !orrery.covered && !orrery.moving && <HeightGrip camera={camera} viewport={viewport}
+				start={() => { cancelFlight(); return cameraRef.current; }} move={next => moveCamera(next, true)} glide={glide} />}
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
 					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>

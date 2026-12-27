@@ -1021,6 +1021,7 @@ Turn on **Map buttons** in
 The same switch is in the orrery options and next to Names on the flat map.
 Hold a button to repeat. Zoom out past the system to return to the galaxy.
 The browser remembers the choice. On small screens, close the facts panel to make room for the buttons.
+In 3D, drag the height grip to move vertically or use Page Up and Page Down. Double-tap the grip to return to the galactic plane.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,

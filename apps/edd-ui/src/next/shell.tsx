@@ -49,7 +49,8 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 
 function Dashboard() {
 	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
-	const path = useRouterState({ select: state => state.location.pathname });
+	// The page that shows. The router's address is already the next one's while the script of that page loads.
+	const path = useRouterState({ select: state => state.matches.at(-1)?.pathname ?? state.location.pathname });
 	// The map fills the window below the header and has its own search box.
 	const explorer = path === "/explorer";
 	// Whoever opens a link may have no session.

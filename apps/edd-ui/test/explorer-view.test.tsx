@@ -1,5 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
-import { expect, test } from "bun:test";
+import { mock, expect, test } from "bun:test";
 import { act } from "react";
 import { commanderContextPath } from "../src/next/explorer-view";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
@@ -1314,4 +1314,41 @@ test("the height grip shares zoom keys, the wheel and a pinch with the map", asy
 			await send(map, "pointerup", 2, 560);
 			await waitFor(() => Number(search().d) < distance * .8);
 		});
+});
+
+test("the layout changes together with the page that shows", async () => {
+	// Tests have no class names from style sheets.
+	await mock.module("../src/next/shell.module.css", () => ({ default: { fill: "fill", main: "main" } }));
+	await explorer("/explorer?m=3d&t=0,0,0&d=400&pitch=40&yaw=30", { explorer: notBuilt }, async ({ get, all, waitFor, router }) => {
+		await waitFor(() => all(".explorer-notice").length);
+		const component = router.routesByPath["/search"].options.component as { preload?: () => Promise<void> };
+		const load = component.preload ?? (async () => {});
+		const held = Promise.withResolvers<void>();
+		component.preload = () => held.promise.then(load);
+		const main = get<HTMLElement>("main")!;
+		const shows = (selector: string) => all(selector).some(element => {
+			for (let at: HTMLElement | null = element as HTMLElement; at; at = at.parentElement) if (at.style.display === "none") return false;
+			return true;
+		});
+		const seen: string[] = [];
+		const look = () => {
+			const now = [shows(".explorer-map") && "map", shows("main > [role=status]") && "loading", shows(".search-form") && "form",
+				main.className, shows('header [placeholder="Search systems"]') && "box"].filter(Boolean).join(" ");
+			if (seen.at(-1) !== now) seen.push(now);
+		};
+		const observer = new window.MutationObserver(look);
+		observer.observe(get("header")!.parentElement!, { subtree: true, childList: true, attributes: true });
+		look();
+		let arrived: Promise<void>;
+		await act(async () => { arrived = router.navigate({ to: "/search" }); });
+		expect([router.state.location.pathname, ...seen]).toEqual(["/search", "map fill"]);
+		await waitFor(() => shows("main > [role=status]"));
+		held.resolve();
+		await act(async () => { await arrived; });
+		await waitFor(() => shows(".search-form"));
+		await act(async () => { await router.navigate({ to: "/explorer" }); });
+		await waitFor(() => shows(".explorer-map"));
+		observer.disconnect();
+		expect(seen).toEqual(["map fill", "loading main box", "form main box", "map fill"]);
+	});
 });

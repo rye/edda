@@ -795,7 +795,7 @@ gzip copy of each file that the server chooses from by `Accept-Encoding`.
 The first load has React, the shell and the galaxy map. Everything behind an `import()` is a part that loads when somebody
 needs it: Search, Commander, Maintenance with its charts, the pages of systems and stations, and the orrery. Give a new page
 in `shell.tsx` a `lazyRouteComponent`. `test/parts.ts` loads all parts before the tests. `page.html` names every
-script that the first load needs, so that the browser asks for them all at once, and shows the header until they are there. After 15 seconds it also shows a link that reloads it.
+script that the first load needs, so that the browser asks for them all at once, and shows the header until they are there. After 15 seconds it also asks to reload the page. That is text and not a link, which would drop the token from the address of an invitation.
 
 | Path | Kept by the browser |
 | --- | --- |

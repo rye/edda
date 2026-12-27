@@ -6,13 +6,16 @@ import type { Viewport } from "../explorer/camera";
 import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
 import { offsetAt } from "./orbits";
-import { clearOf, drawnSize, enlarged, firstFrame, pixelScale, sizesOf, standsForPair, whole, type Frame, type Sizes } from "./sizes";
+import { clearOf, drawnPart, drawnSize, enlarged, firstFrame, grownAt, pixelScale, sizesOf, standsForPair, starRings, whole, type Frame, type Sizes } from "./sizes";
+import { sharesOf, type Shares } from "./settings";
 import { hostOf, kmPerAu, type SystemModel } from "./system";
 
 /** Pixels that a body has at least, however far away it is. */
 const leastRadius = { star: 5, planet: 2.6, moon: 1.7 };
-/** The size of an orbit on the screen, in pixels, at which it and its body appear, and at which they are all there. */
-export const orbitAppears = [7, 22] as const;
+/** The radius in pixels of the point that marks a body at true scale as long as its real disc is smaller. */
+export const markerRadius = { star: 3, planet: 2.5, moon: 1.8 } as const;
+/** The size of an orbit on the screen, in pixels, at which it and its body appear, and at which they are all there. Points need less room. */
+const orbitAppears = { larger: [7, 22], exact: [5, 12] } as const;
 
 const smooth = (from: number, to: number, value: number) => {
 	const share = Math.min(1, Math.max(0, (value - from) / (to - from)));
@@ -24,8 +27,10 @@ export type Shown = {
 	readonly place: Float64Array;
 	/** Across the screen, down it, and the distance along the view. */
 	readonly screen: Float64Array;
-	/** How large the body is drawn, in units of the scene: never less than a few pixels, and larger than it is from afar. */
+	/** How large the body is drawn, in units of the scene: never less than a few pixels. */
 	readonly size: Float64Array;
+	/** The radius that its rings go with. A point that marks a body is larger than that. */
+	readonly disc: Float64Array;
 	/** The same in pixels. */
 	readonly pixels: Float64Array;
 	/** From 0 for a moon that is too close to its planet to tell apart, to 1. */
@@ -72,8 +77,7 @@ export class Scene {
 	private readonly mixed: Layout;
 	private readonly places: Float64Array;
 	private readonly sizes: Sizes;
-	/** From 1 for enlarged bodies to 0 for the sizes of the compressed layout. */
-	private larger = 1;
+	private shares: Shares = sharesOf("true");
 
 	constructor(readonly model: SystemModel) {
 		const { nodes } = model.orrery;
@@ -86,7 +90,7 @@ export class Scene {
 		this.places = new Float64Array(this.count * 3);
 		this.shown = {
 			place: new Float64Array(this.count * 3), screen: new Float64Array(this.count * 3),
-			size: new Float64Array(this.count), pixels: new Float64Array(this.count), visible: new Float64Array(this.count), clear: new Float64Array(this.count),
+			size: new Float64Array(this.count), disc: new Float64Array(this.count), pixels: new Float64Array(this.count), visible: new Float64Array(this.count), clear: new Float64Array(this.count),
 		};
 		this.stars = model.entries.filter(({ kind }) => kind === "star").map(({ index }) => index);
 		this.poles = nodes.map(({ axes, body, orbit }) => {
@@ -108,10 +112,15 @@ export class Scene {
 		return this.layout.extent[index] ?? 0;
 	}
 
-	/** From 0 at true scale to 1 for compressed. */
-	compress(share: number) {
-		this.layout = mixLayouts(this.real, this.compressed, share, this.mixed);
-		this.larger = 1 - share;
+	/** Chooses the scale, or something on the way between two of them. */
+	rescale(shares: Shares) {
+		this.layout = mixLayouts(this.real, this.compressed, shares.compressed, this.mixed);
+		this.shares = shares;
+	}
+
+	/** How much of what is drawn is true to scale. */
+	private get exact() {
+		return Math.max(0, 1 - this.shares.larger - this.shares.compressed);
 	}
 
 	/** Works out where all bodies are at a time. */
@@ -154,13 +163,15 @@ export class Scene {
 	/**
 	 * Puts the bodies in front of a camera. Their places are relative to the middle of the
 	 * view, so nothing loses digits. `grown` is the part of their least size that stars
-	 * have, which are dots among others on the galaxy map, and `most` the pixels that an enlarged one has.
+	 * have, which are dots among others on the galaxy map, `most` the pixels that an enlarged one has,
+	 * and `full` the distance from which enlarged bodies have all of their size.
 	 */
-	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity): Lens {
+	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity, full = Infinity): Lens {
 		const view = lens(camera, viewport, center);
 		const middle = this.middle(camera);
 		const { nodes } = this.model.orrery;
-		const { places, layout, sizes, larger, shown: { place, screen, size, pixels, visible, clear } } = this;
+		const { places, layout, sizes, shares: { larger }, shown: { place, screen, size, disc, pixels, visible, clear } } = this;
+		const { exact } = this;
 		const scale = view.focal / view.distance, by = pixelScale(viewport);
 		for (let index = 0; index < this.count; index++) {
 			const at = index * 3;
@@ -169,13 +180,22 @@ export class Scene {
 			const seen = projectTo(view, place[at]!, place[at + 1]!, place[at + 2]!, screen, at);
 			const depth = screen[at + 2]!;
 			const known = Number.isFinite(depth) && entry.kind !== "barycenter";
-			const share = entry.kind === "star" ? by * grown : by;
+			const kind = entry.kind === "star" ? "star" : "planet";
+			const part = drawnPart(kind, viewport), wish = by * grownAt(kind, view.distance, full);
+			// A star next to a close planet is small already, so only the size that it wants gets smaller, and not its room.
+			const large = larger * (!larger ? 0 : kind === "star" ? enlarged(this.model, sizes, index, scale, wish * part, most) : enlarged(this.model, sizes, index, scale, wish) * part);
 			// What is in front would be enlarged twice, by this and by being near.
 			const near = depth > 0 && depth < view.distance ? Math.sqrt(Math.max(0.2, depth / view.distance)) : 1;
-			const drawn = drawnSize(layout.radius[index]!, larger && enlarged(this.model, sizes, index, scale, share, entry.kind === "star" ? most : undefined) * larger * near);
-			const least = entry.kind === "star" ? leastRadius.star * grown : entry.moon ? leastRadius.moon : leastRadius.planet;
-			pixels[index] = known && seen ? drawnSize(drawn * view.focal / depth, least) : 0;
-			size[index] = seen ? pixels[index]! * depth / view.focal : 0;
+			const drawn = drawnSize(layout.radius[index]!, large * near);
+			const sort = entry.kind === "star" ? "star" : entry.moon ? "moon" : "planet", dot = sort === "star" ? grown : 1;
+			const pixel = depth / view.focal, real = layout.radius[index]!;
+			// At true scale it is the real disc or, while that is too small to see, a point.
+			const mixed = (free: number, just: number) => exact >= 1 ? just : exact <= 0 ? free : free ** (1 - exact) * just ** exact;
+			const free = drawnSize(drawn / pixel, leastRadius[sort] * dot);
+			pixels[index] = known && seen ? mixed(free, Math.max(real / pixel, markerRadius[sort] * dot)) : 0;
+			size[index] = seen ? pixels[index]! * pixel : 0;
+			const tight = sizes.ringRoom[index]! < Infinity ? starRings(sizes, index, free * pixel, real) ** larger : 1;
+			disc[index] = known && seen ? mixed(free * pixel * tight, real) : 0;
 		}
 		for (let index = 0; index < this.count; index++) {
 			const { parent } = nodes[index]!;
@@ -193,17 +213,19 @@ export class Scene {
 	flatten(view: Lens, { at: spots }: Spots, share: number, longest = mapLens): Lens {
 		const by = longest ** share;
 		const flat = { ...view, distance: view.distance * by, focal: view.focal * by };
-		const { place, screen, size, pixels, visible } = this.shown;
+		const { place, screen, size, disc, pixels, visible } = this.shown;
 		for (let index = 0; index < this.count; index++) {
 			const at = index * 3;
 			const [x, y, radius] = [spots[at]!, spots[at + 1]!, spots[at + 2]!];
 			const placed = pixels[index]! > 0;
+			let part = placed ? disc[index]! / size[index]! : 1;
 			if (!(radius > 0)) {
 				visible[index] = visible[index]! * (1 - share);
 				if (!placed) continue;
 			} else if (placed) {
 				screen[at] = screen[at]! + (x - screen[at]!) * share;
 				screen[at + 1] = screen[at + 1]! + (y - screen[at + 1]!) * share;
+				part **= 1 - share;
 				pixels[index] = pixels[index]! ** (1 - share) * radius ** share;
 				visible[index] = visible[index]! + (1 - visible[index]!) * share;
 			} else {
@@ -217,6 +239,7 @@ export class Scene {
 			for (let axis = 0; axis < 3; axis++) place[at + axis] = flat.right[axis]! * across + flat.up[axis]! * high + flat.forward[axis]! * (depth - flat.distance);
 			screen[at + 2] = depth;
 			size[index] = pixels[index]! * depth / flat.focal;
+			disc[index] = size[index]! * part;
 		}
 		return flat;
 	}
@@ -260,7 +283,8 @@ export class Scene {
 		if (standsForPair(this.model, layout.radius, index)) return 1;
 		const by = layout.orbit[index]!;
 		let away = sizes.nearest[index]! * by;
-		let covered = size[parent]! * this.ringed(parent), real = layout.radius[parent]! * this.ringed(parent);
+		// Real rings cover nothing that is not inside of them. Enlarged ones would be drawn over it.
+		let covered = size[parent]! + (this.drawnReach(parent) - size[parent]!) * (1 - this.exact), real = layout.radius[parent]! * this.ringed(parent);
 		if (partner >= 0) {
 			away += sizes.nearest[partner]! * layout.orbit[partner]!;
 			[covered, real] = [size[partner]!, layout.radius[partner]!];
@@ -271,8 +295,8 @@ export class Scene {
 				[covered, real] = [Math.max(covered, out + size[child]!), Math.max(real, out + layout.radius[child]!)];
 			}
 		}
-		// Next to a body of its real size, everything is where it is.
-		const enlarged = real > 0 ? covered / real : 1;
+		// Next to a body of its real size, everything is where it is, even inside of its rings.
+		const enlarged = Math.max(real > 0 ? covered / real : 1, layout.radius[parent]! > 0 ? size[parent]! / layout.radius[parent]! : 1);
 		return Math.max(clearOf(away, covered + size[index]!), Math.min(1, Math.max(0, (1.25 - enlarged) / 0.2)));
 	}
 
@@ -295,7 +319,8 @@ export class Scene {
 		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!)) return 0;
 		const depth = Math.max(screen[node.parent * 3 + 2]!, view.distance * 0.05);
 		const across = node.semiMajorAxis * this.layout.orbit[index]! * view.focal / depth;
-		return smooth(orbitAppears[0], orbitAppears[1], across) * this.shown.clear[index]!;
+		const [from, to] = orbitAppears.larger.map((pixels, end) => pixels + (orbitAppears.exact[end]! - pixels) * this.exact);
+		return smooth(from!, to!, across) * this.shown.clear[index]!;
 	}
 
 	/** How far the rings of a body reach, in radii of it. */
@@ -303,9 +328,14 @@ export class Scene {
 		return Math.max(1, ...this.model.entries[index]!.rings.map(ring => 1 + (ring.outer_radius_km! / kmPerAu / this.real.radius[index]! - 1) * this.layout.ring[index]!));
 	}
 
+	/** How far from its middle a body is drawn with its rings, in units of the scene. */
+	drawnReach(index: number) {
+		return Math.max(this.shown.size[index]!, this.shown.disc[index]! * this.ringed(index));
+	}
+
 	/** The first view of the system, or of a planet with its moons: all of it, or most if that would be tiny. */
 	frame(within: number, { width, height }: Viewport): Frame {
-		if (!this.larger) return { focus: within, limit: Infinity };
+		if (this.shares.compressed >= 1) return { focus: within, limit: Infinity };
 		// How far from the middle an orbit at the usual slant can reach.
 		return firstFrame(this.model, this.sizes, within, Math.min(width * 0.45, height * 0.68), pixelScale({ width, height }));
 	}
@@ -372,15 +402,22 @@ export class Scene {
 	/** The pixels of the enlarged main star in a view where one astronomical unit has `scale` pixels. */
 	starPixels(scale: number, viewport: Viewport) {
 		const main = this.model.order[0];
-		return main === undefined ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport)) * scale;
+		return main === undefined ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport) * drawnPart("star", viewport)) * scale;
 	}
 
 	/** How much larger than it is a body is drawn. */
 	enlargement(index: number): number {
-		const { kind, children } = this.model.entries[index]!;
-		if (kind === "barycenter") return Math.max(1, ...children.map(child => this.enlargement(child)));
 		const real = this.layout.radius[index]!;
 		return real > 0 ? this.shown.size[index]! / real : 1;
+	}
+
+	/** Whether everything that shows on the screen has its real size. */
+	lifelike({ width, height }: Viewport) {
+		const { screen, pixels, visible } = this.shown;
+		return this.model.order.every(index => {
+			const [x, y, reach] = [screen[index * 3]!, screen[index * 3 + 1]!, pixels[index]!];
+			return !(reach > 0) || visible[index]! < 0.05 || x < -reach || x > width + reach || y < -reach || y > height + reach || this.enlargement(index) < 1.02;
+		});
 	}
 
 	/** How close the camera may come to a body. */

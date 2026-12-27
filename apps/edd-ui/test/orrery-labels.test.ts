@@ -69,7 +69,9 @@ test("a pixel picks the frontmost body, then a name, then the nearest edge", () 
 	expect(at(105, 100)).toBe(2);
 	expect(at(82, 100)).toBe(1);
 	expect(at(300, 101)).toBe(3);
-	expect(at(300, 108)).toBe(7);
+	expect(at(300, 110)).toBe(7);
+	// Next to a small body, a name that happens to be there is not meant.
+	expect(at(300, 107)).toBe(3);
 	expect(at(300, 92)).toBe(3);
 	expect(at(300, 92, 2)).toBe(-1);
 	expect(at(600, 500)).toBe(-1);

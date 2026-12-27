@@ -3,7 +3,7 @@ import type { Toggle } from "../explorer/toolbar";
 import { Menu, MenuItem } from "../ui";
 import type { Engine, Report } from "./engine";
 import { exactTime, fromNow, howLong } from "./facts";
-import { lightSeconds, speeds, type Clock, type Options, type View } from "./settings";
+import { lightSeconds, speeds, type Clock, type Options, type Scale, type View } from "./settings";
 import { oldPlaces, type SystemModel } from "./system";
 
 /** Takes the reports of the engine without drawing anything else again. */
@@ -17,8 +17,9 @@ export function ViewSwitch({ view, setView, noOrrery }: { view: View; setView: (
 }
 
 const scales = [
-	[false, "To scale", "Every orbit and place at its real distance. Bodies are drawn larger until you are close."],
-	[true, "Compressed", "Moves everything closer together, so that you can see all of it."],
+	["true", "To scale", "Real distances and real sizes. Dots mark bodies too small to see."],
+	["larger", "Larger bodies", "Real distances. Bodies are drawn larger until you are close."],
+	["compressed", "Compressed", "Moves everything closer together, so that you can see all of it."],
 ] as const;
 const marks = [
 	["names", "Names", "Names of the bodies."], ["grid", "Grid", "The plane of reference."], ["stalks", "Height lines", "How far above or below the plane each body is."],
@@ -29,9 +30,9 @@ export function ViewOptions({ options, setOptions, mapButtons }: { mapButtons: T
 	const set = (change: Partial<Options>) => setOptions(before => ({ ...before, ...change }));
 	return <>
 		<div className="orr-options">
-			<div className="orr-segments" role="group" aria-label="Distances">
-				{scales.map(([compressed, label, title]) =>
-					<button key={label} type="button" aria-pressed={options.compressed === compressed} title={title} onClick={() => set({ compressed })}>{label}</button>)}
+			<div className="orr-segments" role="group" aria-label="Scale">
+				{scales.map(([scale, label, title]) =>
+					<button key={scale} type="button" aria-pressed={options.scale === scale} title={title} onClick={() => set({ scale })}>{label}</button>)}
 			</div>
 			<div className="orr-toggles" role="group" aria-label="Show">
 				<button type="button" aria-pressed={mapButtons.on} onClick={mapButtons.toggle}>Map buttons</button>
@@ -39,8 +40,8 @@ export function ViewOptions({ options, setOptions, mapButtons }: { mapButtons: T
 			</div>
 		</div>
 		<Menu className="orr-more" icon="sliders-horizontal" label="Options">
-			<div role="group" aria-label="Distances">
-				{scales.map(([compressed, label, note]) => <MenuItem key={label} pressed={options.compressed === compressed} note={note} onClick={() => set({ compressed })}>{label}</MenuItem>)}
+			<div role="group" aria-label="Scale">
+				{scales.map(([scale, label, note]) => <MenuItem key={scale} pressed={options.scale === scale} note={note} onClick={() => set({ scale })}>{label}</MenuItem>)}
 			</div>
 			<h3>Show</h3>
 			<MenuItem pressed={mapButtons.on} stay onClick={mapButtons.toggle}>Map buttons</MenuItem>
@@ -81,7 +82,7 @@ export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) 
 }
 
 /** What the picture leaves out: how distances and sizes are drawn, and how old the places are. */
-export function ScaleNote({ model, engine, compressed, grid, listen }: { model: SystemModel; engine: Engine; compressed: boolean; grid: boolean; listen: Listen }) {
+export function ScaleNote({ model, engine, scale, grid, listen }: { model: SystemModel; engine: Engine; scale: Scale; grid: boolean; listen: Listen }) {
 	const [cell, setCell] = useState(0);
 	const [real, setReal] = useState(false);
 	const [outside, setOutside] = useState(0);
@@ -96,8 +97,8 @@ export function ScaleNote({ model, engine, compressed, grid, listen }: { model: 
 	return <div className="orr-scale">
 		<button type="button" hidden={!outside} className="orr-outside" onClick={() => engine.visit(-1)}>{outside} farther out <span aria-hidden="true">·</span> Show all</button>
 		<p>
-			{compressed ? "Distances and sizes are compressed." : real ? "To scale." : "Distances are to scale. Bodies are drawn larger."}
-			{!compressed && grid && cell > 0 && <span className="orr-cell"> Bright grid lines are {lightSeconds(cell)} apart.</span>}
+			{scale === "compressed" ? "Distances and sizes are compressed." : real ? "To scale." : scale === "true" ? "To scale. Dots mark bodies too small to see." : "Distances are to scale. Bodies are drawn larger."}
+			{scale !== "compressed" && grid && cell > 0 && <span className="orr-cell"> Bright grid lines are {lightSeconds(cell)} apart.</span>}
 			{old && <span className="orr-old"> The scans are up to {old} away from this time.</span>}
 		</p>
 	</div>;

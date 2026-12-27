@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { bodiesPath } from "../src/next/bodies";
 import { homeCamera } from "../src/next/explorer/camera";
-import { drawOverlay } from "../src/next/explorer/overlay";
+import { drawOverlay, landmarks, pickMark, pressReach, sides } from "../src/next/explorer/overlay";
 import { parseTargets, shortBodyName, targetLimit, targetRequest } from "../src/next/explorer/targets";
 
 const at = (address: unknown, name: string | null, position_ly: unknown) => ({ address, name, position_ly });
@@ -182,4 +182,70 @@ test.each(["2d", "3d"] as const)("a selected landmark has its name once in %s", 
 		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
 	});
 	expect(labels).toEqual(["Sol"]);
+});
+
+test.each(["2d", "3d"] as const)("a press on a landmark or its name selects it in %s, unless a star is much nearer", mode => {
+	const viewport = { width: 390, height: 600 };
+	const camera = { ...homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, mode), target: { x: 0, y: 0, z: 0 } };
+	const ctx = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+		get: (target, key: string) => target[key] ?? (() => {}),
+	}) as unknown as CanvasRenderingContext2D;
+	const colors = { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" };
+	// From this near, the other landmarks are out of the view.
+	const marks = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors });
+	expect(marks.map(({ address, x, y }) => [address, Math.round(x), Math.round(y)])).toEqual([["10477373803", 195, 300]]);
+	const press = (dx: number, dy: number, reach: number, star?: number) => pickMark(marks, { x: 195 + dx, y: 300 + dy }, reach, star)?.address;
+	const { finger, mouse } = pressReach;
+	expect(press(-15, 15, finger)).toBe("10477373803");
+	expect(press(-15, 15, mouse)).toBeUndefined();
+	expect(press(-20, 20, finger)).toBeUndefined();
+	// The name is to the right of the mark and above it.
+	expect(press(26, -10, mouse, 1)).toBe("10477373803");
+	expect(press(-11, 0, finger, 1)).toBe("10477373803");
+	expect(press(-16, 0, finger, 9)).toBe("10477373803");
+	expect(press(-16, 0, finger, 7)).toBeUndefined();
+	expect(press(-7, 0, mouse, 2)).toBeUndefined();
+	// A finger can also land beside the name, but not when it is on a star.
+	expect(press(26, 8, finger, 9)).toBe("10477373803");
+	expect(press(26, 8, finger, 5)).toBeUndefined();
+	expect(press(26, 8, mouse)).toBeUndefined();
+	// The name of the selection means that system as well, so a second press finds it again.
+	const selected = drawOverlay(ctx, { camera, viewport, dpr: 2, landmarks, colors, selected: { position: landmarks[0]!.position, address: "10477373803", label: "Sol" } });
+	const { left, right, baseline } = selected.findLast(({ name }) => name)!.name!;
+	// Later, a star under that long name can be selected.
+	const onName = (star: number, again: boolean) => pickMark(selected, { x: (left + right) / 2, y: baseline - 4 }, mouse, star, again)?.address;
+	expect([onName(1, true), onName(1, false), onName(8, false)]).toEqual(["10477373803", undefined, "10477373803"]);
+});
+
+test("a press on a mark means that mark, even under the name of another", () => {
+	const at = (address: string, x: number, name?: { left: number; right: number; baseline: number }) => ({ address, position: { x: 0, y: 0, z: 0 }, x, y: 100, name });
+	const marks = [at("1", 100, { left: 107, right: 180, baseline: 104 }), at("2", 140)];
+	expect(pickMark(marks, { x: 143, y: 102 }, pressReach.finger)?.address).toBe("2");
+	expect(pickMark(marks, { x: 160, y: 100 }, pressReach.finger)?.address).toBe("1");
+});
+
+test("names take the side where they cover nothing, and stay there", () => {
+	const name = (x: number, wasLeft = false, width = 60) => ({ x, baseline: 100, width, wasLeft });
+	expect(sides([name(200), name(210)])).toEqual([true, false]);
+	expect(sides([name(200, true), name(210)])).toEqual([true, false]);
+	expect(sides([name(200, false), name(210, true)])).toEqual([true, false]);
+	expect(sides([name(200, true), name(400)])).toEqual([true, false]);
+	// No room to the left of the first.
+	expect(sides([name(40), name(120)])).toEqual([false, false]);
+	expect(sides([name(40), name(90)])).toEqual([false, false]);
+	expect(sides([])).toEqual([]);
+});
+
+test("in 3D the names of the commander and of a landmark close by go to both sides", () => {
+	const viewport = { width: 390, height: 600 };
+	const camera = { ...homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, "3d"), target: { x: 0, y: 0, z: 0 } };
+	const ctx = new Proxy({ measureText: (text: string) => ({ width: 7 * text.length }) } as Record<string, unknown>, {
+		get: (target, key: string) => target[key] ?? (() => {}),
+	}) as unknown as CanvasRenderingContext2D;
+	const [sol, commander] = drawOverlay(ctx, {
+		camera, viewport, dpr: 2, colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+		landmarks: [landmarks[0]!, { name: "Commander", position: { x: 3, y: 0, z: 0 }, address: "7" }],
+	});
+	expect(sol!.name!.left).toBeGreaterThan(sol!.x);
+	expect(commander!.name!.right).toBeLessThan(commander!.x);
 });

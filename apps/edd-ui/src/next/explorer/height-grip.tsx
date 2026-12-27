@@ -17,7 +17,7 @@ type Props = {
 	viewport: Viewport;
 	start: () => Camera;
 	move: (camera: Camera) => void;
-	glide: (step: (now: number) => { camera: Camera; done: boolean }) => void;
+	glide: (step: (now: number) => { camera: Camera; left: number; done: boolean }) => void;
 };
 
 const point = (event: PointerEvent) => ({ x: event.clientX, y: event.clientY });
@@ -62,8 +62,8 @@ export function HeightGrip({ ref, current, fly, focusMap, mapKey, join, camera, 
 			if (last && event.timeStamp - last.time < 350 && Math.abs(last.y - tap.y) < 28) fly({ ...camera, target: { ...camera.target, y: 0 } });
 			else tapped.current = { y: tap.y, time: event.timeStamp };
 		} else if (coast) glide(now => {
-			const { origin, vy, travel, done } = coast(now);
-			return { camera: at(origin.y + vy * travel), done };
+			const { origin, vy, travel, left, done } = coast(now);
+			return { camera: at(origin.y + vy * travel), left, done };
 		});
 	};
 	return <div className="explorer-height" data-map-controls="" data-active={pull !== undefined || undefined} tabIndex={0} role="slider" aria-label="Galactic height"
@@ -77,7 +77,9 @@ export function HeightGrip({ ref, current, fly, focusMap, mapKey, join, camera, 
 				case "Home": reset(-heightStepLimit); break;
 				case "End": reset(heightStepLimit); break;
 				case "Enter": case " ": reset(); break;
-				default: return mapKey(event);
+				default:
+					if (event.key === "2") focusMap();
+					return mapKey(event);
 			}
 			event.preventDefault();
 		}}

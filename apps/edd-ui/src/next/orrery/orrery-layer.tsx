@@ -249,7 +249,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			const tap = touch.end(event);
 			if (event.type === "pointercancel") undoPan.current?.();
 			if (!touch.input.active || event.type === "pointercancel") undoPan.current = undefined;
-			if (tap) engine.current?.tap(tap);
+			if (tap) engine.current?.tap(tap, true);
 			return;
 		}
 		if (event.type !== "lostpointercapture") event.currentTarget.releasePointerCapture?.(event.pointerId);
@@ -305,7 +305,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	const controls = <div ref={foot} className="orr-foot">
 		{shown === "orrery" && state === "ready" && engine.current && drawable && <div className="orr-bar">
 			<TimeBar engine={engine.current} listen={listen} />
-			<ScaleNote model={drawable} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
+			<ScaleNote model={drawable} engine={engine.current} scale={options.scale} grid={options.grid} listen={listen} />
 		</div>}
 		{(shown === "orrery" || embedded) && drawable && <BodyStrip model={drawable} selected={selected} select={select} />}
 	</div>;

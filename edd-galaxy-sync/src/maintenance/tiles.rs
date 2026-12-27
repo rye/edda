@@ -391,7 +391,11 @@ impl Worker {
 			.as_ref()
 			.is_some_and(|back| back.of == of && back.at.elapsed() < Duration::from_secs(60));
 		if !known {
-			let pair = generations::can_roll_back(self.db().await?).await?;
+			let pair = match generations::can_roll_back(self.db().await?).await {
+				// A slow answer must not keep everything else from going on.
+				Err(error) if Cause::of(&error) == Some(Cause::Canceled) => None,
+				pair => pair?,
+			};
 			let at = Instant::now();
 			self.back = Some(Back { of, at, pair });
 		}

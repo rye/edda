@@ -421,6 +421,20 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 	assert_eq!(kept.refusal, Some(Reason::Interrupted));
 	assert!(!kept.is_pending(&command));
 
+	// A failing build is not the fault of the command that waits for its end.
+	let mut kept = Kept {
+		is_wanted: true,
+		attempts: ATTEMPTS - 1,
+		..Kept::default()
+	};
+	let command = ask(Discard, Some(5), at(1));
+	kept.fail(Some(&command), Reason::BuildFailed, false);
+	assert_eq!(
+		(kept.failure, kept.refusal),
+		(Some(Reason::BuildFailed), None)
+	);
+	assert!(kept.is_pending(&command));
+
 	// A lack of space does not pass by itself.
 	let mut kept = Kept {
 		is_wanted: true,

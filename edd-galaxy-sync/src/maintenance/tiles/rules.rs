@@ -277,7 +277,8 @@ impl Kept {
 			return;
 		}
 		self.attempts = 0;
-		match command.filter(|command| self.is_pending(command)) {
+		// A build has answered its command by now, and another one may wait for its end.
+		match command.filter(|command| self.is_pending(command) && !self.is_wanted) {
 			Some(command) => self.answer(command, Some(reason)),
 			None => self.give_up(reason),
 		}
@@ -310,8 +311,8 @@ impl Kept {
 				self.is_wanted = false;
 				self.wanted_generation = None;
 				self.failure = None;
-				self.tried_at = Some(now);
 				let asked = if job == Job::Discard {
+					self.tried_at = Some(now);
 					Asked::Discard
 				} else {
 					Asked::Publish

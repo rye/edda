@@ -405,12 +405,15 @@ void main() {
 		if (way == 1) {
 			// Wide cracks and a net of narrow ones, both only where the ground is active.
 			vec3 bent = q + 0.12 * vec3(small, wide, -small);
-			float open = smoothstep(0.36 - 0.6 * fresh.a, 0.62 - 0.6 * fresh.a, wide + 0.3 * small + 0.12);
+			float calm = 1. - smoothstep(0.05, 0.35, fresh.a), spread = wide + 0.3 * small + 0.12;
+			// The few places of a calm world are smaller and closer to each other, so that every side of it has some.
+			if (calm > 0.) spread = mix(spread, 1.22 * noise(q * 2.7 + 19.) + 0.25 * small, calm) / length(vec2(calm, 1. - calm));
+			float open = smoothstep(0.36 - 0.6 * fresh.a, 0.62 - 0.12 * calm - 0.6 * fresh.a, spread);
 			float line = pow(cracks(bent * 2.3 + 5., min(octaves, 5), 17. - 5. * fresh.a), 2.);
 			// Where it is wide it has a crust, which breaks into plates.
 			line *= mix(1., 0.12 + 0.88 * smoothstep(0.3, 0.02, abs(noise(bent * 15.) + 0.5 * noise(bent * 33.))), smoothstep(0.3, 0.8, line));
-			float net = pow(cracks(bent * 6.1 + 11., min(octaves, 4), 15.), 2.) * 0.4;
-			float melt = open * max(line, net * (0.35 + 0.65 * fresh.a));
+			float net = pow(cracks(bent * 6.1 + 11., min(octaves, 4), 15.), 2.);
+			float melt = open * max(line, net * mix(0.14 + 0.26 * fresh.a, 0.7, calm));
 			ground *= 1. - 0.6 * open;
 			burning = fresh.rgb * (0.012 * open * fresh.a + 1.1 * melt) + vec3(0.35, 0.2, 0.03) * melt * melt * melt;
 		} else if (way == 2) {

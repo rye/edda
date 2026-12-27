@@ -76,7 +76,7 @@ type Program = { use: () => void; at: (name: string) => WebGLUniformLocation | n
 type Target = { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };
 
 /** As the shader numbers what volcanoes bring up. */
-const ways = { lava: 1, vents: 2, flow: 3, frost: 4 } as const;
+const ways = { scars: 0, lava: 1, vents: 2, flow: 3, frost: 4 } as const;
 
 /** Undefined if the browser can't do it. */
 export function createRenderer(canvas: HTMLCanvasElement) {

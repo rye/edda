@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 /// The one commander of the fixture.
 const COMMANDER: &str = "synthetic";
 
-fn press(name: &str, was: Option<&str>, stance: Option<&str>) -> Value {
+fn press(name: &str, was: Option<&str>, side: Option<&str>) -> Value {
 	let kind = if name.contains('_') {
 		"power"
 	} else {
 		"faction"
 	};
-	json!({"commander": COMMANDER, "changes": [{"kind": kind, "name": name, "was": was, "stance": stance}]})
+	json!({"commander": COMMANDER, "changes": [{"kind": kind, "name": name, "was": was, "side": side}]})
 }
 
 async fn list(setup: &Setup, cookie: &str) -> Result<Value> {
@@ -45,8 +45,8 @@ async fn stances_belong_to_one_account_and_one_commander() -> Result<()> {
 		assert_eq!(status, StatusCode::OK, "{answer}");
 	}
 	let kept = json!([
-		{"kind": "power", "name": "edmund_mahon", "stance": "support"},
-		{"kind": "faction", "name": "Étoile Test Union", "stance": "oppose"},
+		{"kind": "power", "name": "edmund_mahon", "side": "support"},
+		{"kind": "faction", "name": "Étoile Test Union", "side": "oppose"},
 	]);
 	assert_eq!(list(&setup, &user).await?, kept);
 
@@ -111,16 +111,16 @@ async fn a_press_from_an_old_page_changes_nothing() -> Result<()> {
 		assert_eq!((status.as_u16(), &answer["error"]), (code, &json!(error)));
 		anyhow::Ok(())
 	};
-	let change = async |name: &str, was, stance| {
+	let change = async |name: &str, was, side| {
 		let (status, answer) = setup
-			.send(&user, Method::PATCH, PATH, &press(name, was, stance))
+			.send(&user, Method::PATCH, PATH, &press(name, was, side))
 			.await?;
 		assert_eq!(status, StatusCode::OK, "{answer}");
 		anyhow::Ok(answer["stances"].clone())
 	};
 	change("edmund_mahon", None, Some("support")).await?;
 	let kept = change("edmund_mahon", Some("support"), Some("neither")).await?;
-	assert_eq!(kept[0]["stance"], "neither");
+	assert_eq!(kept[0]["side"], "neither");
 	expect(
 		press("edmund_mahon", None, Some("support")),
 		409,

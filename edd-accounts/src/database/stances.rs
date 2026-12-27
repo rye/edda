@@ -13,7 +13,7 @@ async fn read(
 	commander: &str,
 ) -> Result<Vec<Stance>, Failure> {
 	let list: Vec<Json<Stance>> = sqlx::query_scalar(
-		"SELECT jsonb_build_object('kind', kind, 'name', name, 'stance', stance)
+		"SELECT jsonb_build_object('kind', kind, 'name', name, 'side', side)
 		FROM edd_account.stance WHERE account_id = $1 AND commander = $2
 		ORDER BY array_position(ARRAY['power', 'superpower', 'faction'], kind), name COLLATE \"C\"",
 	)
@@ -55,9 +55,9 @@ impl Database {
 			.await
 			.map_err(unavailable)?;
 		sqlx::query(
-			"INSERT INTO edd_account.stance(account_id, commander, kind, name, stance)
-			SELECT $1, $2, kind, name, stance
-			FROM jsonb_to_recordset($3) AS new(kind text, name text, stance text)",
+			"INSERT INTO edd_account.stance(account_id, commander, kind, name, side)
+			SELECT $1, $2, kind, name, side
+			FROM jsonb_to_recordset($3) AS new(kind text, name text, side text)",
 		)
 		.bind(account)
 		.bind(commander)

@@ -34,10 +34,10 @@ enum Side {
 pub struct Stance {
 	kind: Kind,
 	name: String,
-	stance: Side,
+	side: Side,
 }
 
-/// One change. Without a `stance`, the name leaves the list.
+/// One change. Without a `side`, the name leaves the list.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StanceChange {
@@ -45,7 +45,7 @@ struct StanceChange {
 	name: String,
 	/// What the page showed. The change is refused if another device has chosen something else.
 	was: Option<Side>,
-	stance: Option<Side>,
+	side: Option<Side>,
 }
 
 /// Changes to the list of one commander, all or none.
@@ -88,21 +88,21 @@ fn changed(mut list: Vec<Stance>, changes: Vec<StanceChange>) -> Result<Vec<Stan
 		kind,
 		name,
 		was,
-		stance,
+		side,
 	} in changes
 	{
 		let same = name.to_lowercase();
 		let place = list
 			.iter()
 			.position(|one| one.kind == kind && one.name.to_lowercase() == same);
-		let now = place.map(|index| list[index].stance);
-		if now != was && now != stance {
+		let now = place.map(|index| list[index].side);
+		if now != was && now != side {
 			return Err(Failure::ChangedElsewhere);
 		}
-		match (place, stance) {
-			(Some(index), Some(stance)) => list[index].stance = stance,
+		match (place, side) {
+			(Some(index), Some(side)) => list[index].side = side,
 			(Some(index), None) => drop(list.swap_remove(index)),
-			(None, Some(stance)) => list.push(Stance { kind, name, stance }),
+			(None, Some(side)) => list.push(Stance { kind, name, side }),
 			(None, None) => {}
 		}
 	}
@@ -153,8 +153,9 @@ mod tests {
 	use serde_json::{Value, json};
 
 	fn after(list: Value, changes: Value) -> Result<Vec<Stance>, Failure> {
-		let changes = json!({"account": Uuid::nil(), "commander": "one", "changes": changes});
-		let changes = serde_json::from_value::<StanceChanges>(changes)
+		let mut request = json!({"account": Uuid::nil(), "commander": "one"});
+		request["changes"] = changes;
+		let changes = serde_json::from_value::<StanceChanges>(request)
 			.map_err(|_invalid| Failure::Invalid)?
 			.checked()?;
 		changed(serde_json::from_value(list).unwrap(), changes)
@@ -163,20 +164,20 @@ mod tests {
 	#[test]
 	fn a_press_changes_one_name_and_no_other() {
 		let list = json!([
-			{"kind": "power", "name": "edmund_mahon", "stance": "support"},
-			{"kind": "faction", "name": "Étoile Test Union", "stance": "oppose"},
+			{"kind": "power", "name": "edmund_mahon", "side": "support"},
+			{"kind": "faction", "name": "Étoile Test Union", "side": "oppose"},
 		]);
 		let after = |changes| after(list.clone(), changes);
 		let names = |list: Vec<Stance>| {
 			list.into_iter()
-				.map(|one| (one.name, one.stance))
+				.map(|one| (one.name, one.side))
 				.collect::<Vec<_>>()
 		};
 		let mahon = |side| ("edmund_mahon".to_owned(), side);
 		let union = |side| ("Étoile Test Union".to_owned(), side);
 
 		// The name keeps its spelling, whatever its case in another place.
-		let turned = json!([{"kind": "faction", "name": "étoile test UNION ", "was": "oppose", "stance": "support"}]);
+		let turned = json!([{"kind": "faction", "name": "étoile test UNION ", "was": "oppose", "side": "support"}]);
 		assert_eq!(
 			names(after(turned).unwrap()),
 			[mahon(Side::Support), union(Side::Support)]
@@ -184,23 +185,23 @@ mod tests {
 		let gone = json!([{"kind": "faction", "name": "Étoile Test Union", "was": "oppose"}]);
 		assert_eq!(names(after(gone).unwrap()), [mahon(Side::Support)]);
 		// A faction can have the name of a power.
-		let same = json!([{"kind": "faction", "name": "edmund_mahon", "stance": "oppose"}]);
+		let same = json!([{"kind": "faction", "name": "edmund_mahon", "side": "oppose"}]);
 		assert_eq!(after(same).unwrap().len(), 3);
 		// The same press, sent again because its answer was lost.
-		let again = json!([{"kind": "faction", "name": "Étoile Test Union", "was": null, "stance": "oppose"}]);
+		let again = json!([{"kind": "faction", "name": "Étoile Test Union", "was": null, "side": "oppose"}]);
 		assert_eq!(after(again).unwrap().len(), 2);
 		let stale =
-			json!([{"kind": "power", "name": "edmund_mahon", "was": null, "stance": "oppose"}]);
+			json!([{"kind": "power", "name": "edmund_mahon", "was": null, "side": "oppose"}]);
 		assert_eq!(after(stale), Err(Failure::ChangedElsewhere));
 	}
 
 	#[test]
 	fn names_have_limits() {
-		let faction = |name: String| json!([{"kind": "faction", "name": name, "stance": "oppose"}]);
+		let faction = |name: String| json!([{"kind": "faction", "name": name, "side": "oppose"}]);
 		assert_eq!(after(json!([]), faction("é".repeat(128))).unwrap().len(), 1);
 		let many: Vec<_> = (0..=MOST_STANCES)
 			.map(
-				|index| json!({"kind": "faction", "name": format!("Test {index}"), "stance": "support"}),
+				|index| json!({"kind": "faction", "name": format!("Test {index}"), "side": "support"}),
 			)
 			.collect();
 		let full = after(json!([]), json!(many[1..])).unwrap();
@@ -215,9 +216,9 @@ mod tests {
 			faction("\u{200b}".to_owned()),
 			faction("two\nlines".to_owned()),
 			faction("\u{0}".to_owned()),
-			json!([{"kind": "power", "name": "Edmund Mahon", "stance": "support"}]),
-			json!([{"kind": "system", "name": "Test", "stance": "support"}]),
-			json!([{"kind": "faction", "name": "Test", "stance": "love"}]),
+			json!([{"kind": "power", "name": "Edmund Mahon", "side": "support"}]),
+			json!([{"kind": "system", "name": "Test", "side": "support"}]),
+			json!([{"kind": "faction", "name": "Test", "side": "love"}]),
 			json!([{"kind": "faction", "name": "Test", "note": "x"}]),
 			json!([]),
 			json!(many),

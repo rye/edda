@@ -7,6 +7,6 @@ CREATE TABLE edd_account.stance (
 	-- The game's name of a minor faction, or else the name that the searches take, such as 'edmund_mahon'.
 	name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
 	-- 'neither' is an answer too: nobody is to suggest that name again.
-	stance TEXT NOT NULL CHECK (stance IN ('support', 'oppose', 'neither')),
+	side TEXT NOT NULL CHECK (side IN ('support', 'oppose', 'neither')),
 	PRIMARY KEY (account_id, commander, kind, name)
 );

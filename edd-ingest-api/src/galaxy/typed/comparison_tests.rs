@@ -6,7 +6,6 @@ use crate::{
 	search_metrics::{Comparisons, Limits, SearchMetrics},
 	tests::{Temp, query_test_app, typed_galaxy},
 };
-use axum::body::Bytes;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;

@@ -73,7 +73,8 @@ gets from a question to a search, see
 The answer has `rows`, nearest first unless the search ranks them. With
 `search_complete: false` the time was up: nothing is missing nearer than
 `searched_radius_ly`, and nothing is known beyond it. Ask again with a smaller
-radius or more filters, not with a higher limit. A module or ship that at
+radius or more filters, not with a higher limit, or
+[continue the search](#continue-a-partial-search). A module or ship that at
 most 1,000 stations sell is found in the whole radius, however large. `markets`
 reads the offers of the commodity from an index when the stations near the point
 take too long, and in order of price before them from a radius of 10 light-years.
@@ -92,6 +93,63 @@ as `pressure_atm`, its pressure at the ground, where that of Earth is 1. Times s
 dated visit evidence. Plotted routes and some carrier reports can name a
 system without establishing a visit. A search with no matches does not
 establish absence.
+
+### Continue a partial search
+
+Add `?resumable=true` to a search. If the time is up, the answer then has
+`continuation`:
+
+```json
+{"token": "…", "expires_in_seconds": 598, "requests_left": 14}
+```
+
+`POST /v1/galaxy/search/continue` with `{"token": "…"}` goes on from the last shell that
+was finished, and returns the answer for the larger radius. That answer replaces the
+earlier one: its rows are the best of the whole radius searched so far, not only the new
+ones. It has another `continuation` if the time was up again. Without `resumable` nothing
+changes, and a complete answer never has a `continuation`. The dashboard has the same
+route under its own prefix. A token works only under the prefix that it came from.
+
+**Consistency.** When the last part is done, the rows and their order are those of one
+search that was never interrupted. Shells that were finished are not read again, and the
+one that was not is read again from its start. All parts must see the same data, so the
+server compares the PostgreSQL snapshot and the start time of the server before and after
+each part. If any transaction ended in between, the search doesn't go on, and the answer
+is an error, never a mix. This counts writes in every database of that PostgreSQL server,
+also those that have nothing to do with the search. **While reports are being imported,
+most searches therefore can't go on.** The center, the filters, the radius and the limit
+stay those of the first request, also if the commander has moved since.
+
+**What can go on.** `systems`, `bodies`, `stations`, `markets` and `carrier-materials`.
+Otherwise `continuation` is `{"unavailable": "…"}` with a reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `unsupported_search` | `trades`, `hotspots`, `materials` and `changes` are not one walk from the center outward. A filter that nobody has checked for this counts too. |
+| `relative_time` | What matches depends on the time of the request: `max_age_hours`, `min_age_hours`, `max_market_age_hours`, `no_footfall`, `survey` and `catalog`. A row could stop matching between two parts. |
+| `private_evidence` | What matches depends on the commander's journal: `hide_completed`, `technology_broker_type` and `max_broker_evidence_age_hours`. |
+| `data_changed` | Something was written while the first part ran. |
+| `not_verified` | The version of the data could not be read. |
+| `no_progress` | This part finished no shell, so the next would not either. |
+| `work_limit`, `expired` | The search had all its requests, or all its time. |
+| `too_large`, `busy` | The server can't keep these rows, or not one more search. |
+
+The faster ways to an answer, such as the index of a commodity or of the most valuable
+bodies, are tried only in the first part. The later parts go from shell to shell.
+
+**Limits.** A search can go on for 10 minutes after its first request, and going on does
+not extend that. It can take 15 requests, those that failed included, each with the time,
+the slots and the checks of any other search. The server keeps up to 4 searches per
+caller, where a new one replaces the oldest, 64 in all, 2 MiB of rows for one and 32 MiB
+for all. They are in the memory of the API process, so a restart ends them. No connection
+or transaction is open between two requests.
+
+**Who can go on.** Only the caller that got the token, with the same commander. With
+[accounts](ACCOUNTS.md) that is the session, and signing out ends its searches. In
+trusted-device mode and with the reader token there are no sessions, so everybody with
+access is the same caller and only the token, which is random, tells searches apart. A
+token works once. If a request fails, times out or is given up, the same token still
+works. If the answer was sent but lost on the way, start the search again.
 
 ### Rings with a sell nearby
 
@@ -658,6 +716,11 @@ fewer systems.
 | --- | --- | --- |
 | 400 | `refused` | `detail` says what is wrong with the request |
 | 409 | `center_unavailable` | There is no confirmed place of the commander |
+| 410 | `search_continuation_gone` | The token was used, has expired, belongs to another caller, or is not one. Start the search again |
+| 409 | `search_continuation_stale` | The data changed since the search began. Start it again |
+| 409 | `search_continuation_running` | Another request goes on with this search right now |
+| 409 | `search_continuation_other_commander` | The search was for another commander |
+| 409 | `search_continuation_work_limit` | The search had all the requests that one may take |
 | 400 | `invalid_system_query`, `invalid_system_limit` | The directory takes either `q` or all four edges of an area, and a limit above 0 |
 | 400 | `invalid_galaxy_batch` | The batch has no address, too many, or one that is not a number |
 | 404 | `system_not_found` | Nobody reported the system |

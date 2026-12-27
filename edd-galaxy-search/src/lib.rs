@@ -26,6 +26,7 @@ mod names;
 mod near;
 mod place;
 pub mod qualify;
+mod resume;
 mod rings;
 mod station;
 mod system;
@@ -62,6 +63,9 @@ pub use names::{Named, find_names};
 pub use near::Near;
 pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,
+};
+pub use resume::{
+	Checkpoint, DataVersion, Obstacle, RESUMABLE_KINDS, data_version, obstacle, resumable,
 };
 pub use rings::SellCoverage;
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};

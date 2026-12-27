@@ -15,6 +15,13 @@ request that searches again around each result, as `hotspots` with `sell_radius_
 does, is still one sample. `searches` says how many searches it ran. Requests to
 [public search](PUBLIC-SEARCH.md) count among the others once they are admitted.
 
+Each request that [continues a partial search](GALAXY-SEARCH.md#continue-a-partial-search)
+is a sample too, with the kind and the shape of the first request. So a search that needs
+three requests counts as two partial answers and a complete one. If the data have changed,
+the request counts as `refused`. A token that doesn't work is not counted.
+Only the first request can be selected for a longer comparison. A later step
+uses work already done, which a fresh search would have to repeat.
+
 Not counted: reads of one system or station, market history, `terms`, the directory,
 batches, and the searches that construction plans run. Requests that fail
 authentication are not counted either.

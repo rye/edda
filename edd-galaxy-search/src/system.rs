@@ -5,7 +5,7 @@ use crate::{
 	directory::{match_names, pattern},
 	measure::{self, Stop, Strategy},
 	near::{Best, Shell, run, walk},
-	refuse,
+	refuse, resume,
 	terms::{codes, faction, name_of, names_of},
 };
 use anyhow::{Result, ensure};
@@ -149,7 +149,12 @@ async fn search_systems(
 	search.check()?;
 	let start = Instant::now();
 	let plan = Plan::new(db, search, near.limit).await?;
-	if let Some(prefix) = &search.name_prefix {
+	// One that goes on has looked for the name already.
+	if let Some(prefix) = search
+		.name_prefix
+		.as_ref()
+		.filter(|_| !resume::is_resumed())
+	{
 		measure::strategy(Strategy::Names);
 		// Half of the time is left to look around if too many have such a name.
 		let named = match_names(db, prefix, MOST_NAMED, time / 2).await?;
@@ -335,9 +340,9 @@ impl<'a> Plan<'a> {
 		}
 		self.filter(&mut query);
 		query
-			.push(" ORDER BY distance LIMIT ")
+			.push(" ORDER BY distance, s.address LIMIT ")
 			.push_bind(self.limit);
-		query.push(") AS f ORDER BY f.distance");
+		query.push(") AS f ORDER BY f.distance, f.address");
 		query
 	}
 

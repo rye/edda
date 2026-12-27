@@ -195,7 +195,8 @@ async fn only_public_additions_matching_the_journal_are_confirmed() -> anyhow::R
 	assert_eq!(found[4], Vec::<String>::new());
 	assert_eq!(before(&trip), compared, "the start stays as it was");
 
-	drop(server);
+	server.own.check();
+	close_for_restart(server).await;
 	publish_after_the_end(
 		catalog,
 		&temp,
@@ -203,6 +204,20 @@ async fn only_public_additions_matching_the_journal_are_confirmed() -> anyhow::R
 		vec![public_honk(&honk_5, 5), public_scan(&scan_5, 5)],
 	)
 	.await
+}
+
+/// Dropping the routes closes the queues, but the workers can still publish
+/// through .incoming. The next server will have a different writer lock.
+async fn close_for_restart(server: Server) {
+	let writers = Arc::downgrade(&server.own.files.lock);
+	drop(server);
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while writers.upgrade().is_some() {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.expect("previous companion writers did not exit before restart");
 }
 
 /// The server starts again, and the trip ends before the last reports are public.

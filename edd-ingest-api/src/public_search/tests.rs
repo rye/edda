@@ -346,6 +346,13 @@ async fn unapproved_requests_are_refused_before_the_database_is_used() {
 			"invalid_request",
 		),
 		("systems", json!("Sol"), 400, "invalid_request"),
+		// The public route cannot start or resume a private search.
+		(
+			"systems?resumable=true",
+			json!({"center": sol}),
+			400,
+			"invalid_request",
+		),
 		(
 			"systems",
 			json!({"center": sol, "limit": 101}),
@@ -409,6 +416,12 @@ async fn unapproved_requests_are_refused_before_the_database_is_used() {
 			assert_eq!(alternatives[0]["kind"], "stations", "its own kind first");
 		}
 	}
+	assert_eq!(
+		fixture
+			.reason("continue", &json!({"token": "synthetic"}))
+			.await,
+		(StatusCode::NOT_FOUND, json!("unknown_search"))
+	);
 	for other in [
 		"names",
 		"terms",

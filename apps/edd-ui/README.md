@@ -1041,6 +1041,14 @@ fill in the form, like a quick pick, and run with "Search again". The page sugge
 larger radius only when the whole area was searched. A full list of the nearest ends a
 search early too, but nothing nearer is missing then, so it counts as complete.
 
+"Continue searching" goes on from the radius that was covered, if the server
+[can do that](../../docs/GALAXY-SEARCH.md#continue-a-partial-search). The results stay
+while it runs, and the longer answer takes their place. "Stop", a new search, another
+commander or leaving the page calls it off, and the results stay as they are. If the
+search has expired or the data have changed, the page says so and offers to start again.
+If it could never go on, the page gives the reason instead of the button. While new
+reports are imported that is common. `search-continue.tsx` has all of this.
+
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is
 the center's address. A link with an unusable value shows the problem and waits

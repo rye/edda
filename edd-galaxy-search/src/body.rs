@@ -3,7 +3,7 @@ use crate::{
 	Found, Near,
 	analyzed::AnalyzedGenera,
 	near::{Best, MIN_SHELL_TIME, Otherwise, Shell, run, walk, walk_or},
-	refuse,
+	refuse, resume,
 	terms::{codes, name_of},
 };
 use anyhow::{Result, ensure};
@@ -169,18 +169,19 @@ pub(crate) async fn find_ordered(
 		Order::Distance => Best::Nearest,
 		_ => Best::Ranked,
 	};
-	let (time, whole) =
-		if search.order == Order::Value && near.radius_ly >= WIDE && time >= MIN_SHELL_TIME {
-			near.check()?;
-			let start = Instant::now();
-			let ready = has_value_index(db, (time / 4).min(Duration::from_millis(100))).await?;
-			let remaining = time.saturating_sub(start.elapsed());
-			let whole = (ready && remaining >= MIN_SHELL_TIME)
-				.then(|| Otherwise::Whole(filter.best_values(limit, near)));
-			(remaining, whole)
-		} else {
-			(time, None)
-		};
+	// One that goes on has tried the index already.
+	let may_use_index = search.order == Order::Value && !resume::is_resumed();
+	let (time, whole) = if may_use_index && near.radius_ly >= WIDE && time >= MIN_SHELL_TIME {
+		near.check()?;
+		let start = Instant::now();
+		let ready = has_value_index(db, (time / 4).min(Duration::from_millis(100))).await?;
+		let remaining = time.saturating_sub(start.elapsed());
+		let whole = (ready && remaining >= MIN_SHELL_TIME)
+			.then(|| Otherwise::Whole(filter.best_values(limit, near)));
+		(remaining, whole)
+	} else {
+		(time, None)
+	};
 	walk_or(db, near, best, time, whole, |shell| {
 		filter.statement(&rank, limit, shell, false)
 	})

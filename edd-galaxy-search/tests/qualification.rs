@@ -39,16 +39,16 @@ fn criteria() -> Criteria {
 /// searches. If a change to a search alters these numbers, raise its number in
 /// `REVISIONS` in `src/qualify.rs` too, because evidence from before is void then.
 const COSTS: [(&str, u32, [u32; 3]); 18] = [
-	("systems", 1, [3, 1, 1]),
-	("systems", 1, [6, 4, 1]),
-	("systems", 1, [7, 5, 1]),
+	("systems", 2, [3, 1, 1]),
+	("systems", 2, [6, 4, 1]),
+	("systems", 2, [7, 5, 1]),
 	("bodies", 2, [4, 2, 1]),
 	("bodies", 2, [12, 10, 1]),
 	("bodies", 2, [12, 10, 1]),
 	("bodies", 2, [3, 1, 1]),
 	("bodies", 2, [13, 10, 1]),
 	("bodies", 2, [7, 5, 1]),
-	("systems", 1, [4, 2, 1]),
+	("systems", 2, [4, 2, 1]),
 	("stations", 1, [4, 2, 1]),
 	("markets", 1, [3, 0, 1]),
 	("trades", 1, [5, 2, 1]),

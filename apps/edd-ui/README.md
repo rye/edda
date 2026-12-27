@@ -165,7 +165,12 @@ in the dashboard defines it, and no address can.
 
 ### A system
 
-Zooming in on a star of the galaxy map goes on into its system, and zooming out goes back. `src/next/orrery` has all of it:
+Zooming in on a star of the galaxy map goes on into its system, and zooming out goes back.
+On the orrery and the flat map, drag one finger or a pen to pan, flick to glide, tap to select and pinch to zoom.
+In the orrery, twist to turn or slide two fingers side by side up toward the horizon or down toward overhead.
+Lift before switching between tilt and the other gestures. The flat map keeps its orientation.
+
+`src/next/orrery` has all of it:
 
 - `handoff.ts` says what shows at each part of the way, and `use-orrery.tsx` moves the camera of the galaxy map and that
   of the orrery along it. Both use one real distance, so the bar with the scale is right from light-years to light-seconds.

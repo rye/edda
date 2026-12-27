@@ -16,6 +16,7 @@ import { css, ringLook } from "./looks";
 import { chartOf, groundText, namesOn, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
 import { beyond, bringIn, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
+import { useSystemTouch } from "./use-system-touch";
 import { StationIcon } from "./station-icon";
 import type { Entry, SystemModel } from "./system";
 
@@ -244,6 +245,10 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		if (smooth) glide(next);
 		else halt(), show(next);
 	};
+	const touch = useSystemTouch(true, ({ from, to, factor }) => {
+		panBy(to.x - from.x, to.y - from.y);
+		if (factor !== 1) zoomBy(Math.log(factor), to);
+	});
 	const pixelOf = (event: { clientX: number; clientY: number }) => {
 		const rect = box.current!.getBoundingClientRect();
 		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -251,6 +256,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	useEffect(() => {
 		const element = box.current!;
 		const wheel = (event: WheelEvent) => {
+			touch.stop();
 			event.preventDefault();
 			const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
 			if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) panBy(-(event.deltaX || event.deltaY) * scale, 0);
@@ -263,6 +269,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	const pointers = useRef(new Map<number, { x: number; y: number }>());
 	const drag = useRef({ moved: false, x: 0, y: 0 });
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+		if (touch.input.has(event.pointerId)) return touch.move(event);
 		const before = pointers.current.get(event.pointerId);
 		if (!before) return;
 		const now = pixelOf(event);
@@ -272,14 +279,14 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 			setPointed(undefined);
 			event.currentTarget.setPointerCapture?.(event.pointerId);
 		}
-		const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
 		pointers.current.set(event.pointerId, now);
-		if (!other) return panBy(now.x - before.x, now.y - before.y);
-		panBy((now.x - before.x) / 2, (now.y - before.y) / 2);
-		const apart = (p: { x: number; y: number }) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
-		zoomBy(Math.log(apart(now) / apart(before)), { x: (now.x + other.x) / 2, y: (now.y + other.y) / 2 });
+		panBy(now.x - before.x, now.y - before.y);
 	};
-	const pointerEnd = (event: PointerEvent) => { pointers.current.delete(event.pointerId); };
+	const pointerEnd = (event: PointerEvent) => {
+		if (touch.input.has(event.pointerId)) {
+			if (!touch.end(event)) drag.current.moved = true;
+		} else pointers.current.delete(event.pointerId);
+	};
 	const spotOf = (target: EventTarget | null): Pointed | undefined => {
 		const { index, station, belt } = (target as HTMLElement | null)?.closest<HTMLElement>("[data-index], [data-station], [data-belt]")?.dataset ?? {};
 		return index !== undefined ? { body: Number(index) } : station !== undefined ? { station: Number(station) } : belt !== undefined ? { belt: Number(belt) } : undefined;
@@ -299,6 +306,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	};
 	const pointAt = (next: Pointed | undefined) => setPointed(before => JSON.stringify(before) === JSON.stringify(next) ? before : next);
 	const onKeyDown = (event: KeyboardEvent) => {
+		touch.stop();
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const { key } = event;
 		const zoom = key === "+" || key === "=" ? keyZoom : key === "-" || key === "−" || key === "_" ? -keyZoom : 0;
@@ -343,13 +351,21 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		</div>
 		<div ref={box} className="orr-map" role="group" aria-label="Flat map" aria-describedby="orr-map-help" onKeyDown={onKeyDown}
 			onPointerDown={event => {
-				if (!pointers.current.size) press.current = undefined;
+				if (!pointers.current.size && !touch.input.active) press.current = undefined;
 				if (event.button !== 0 || (event.target as HTMLElement).closest(".orr-map-more")) return;
 				const pixel = pixelOf(event);
-				if (!pointers.current.size) {
+				if (!pointers.current.size && !touch.input.active) {
 					drag.current = { moved: false, ...pixel };
-					press.current = { body: event.pointerType === "touch" ? closeTo(pixel) : undefined };
+					press.current = { body: event.pointerType === "touch" || event.pointerType === "pen" ? closeTo(pixel) : undefined };
 				}
+				if (event.pointerType === "touch" || event.pointerType === "pen") {
+					halt();
+					setPointed(undefined);
+					// Preserve the original click target and capture owner for the return pinch.
+					(event.target as Element).setPointerCapture?.(event.pointerId);
+					return touch.down(event);
+				}
+				touch.stop();
 				pointers.current.set(event.pointerId, pixel);
 			}}
 			onPointerMove={onPointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}
@@ -377,7 +393,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				if (index >= 0 && model.entries[index]!.kind !== "barycenter") select(index);
 			}}
 			onDoubleClick={event => { if (!spotOf(event.target)) glide(firstView(chart, areaOf(frame, false))); }}>
-			<p id="orr-map-help" className="visually-hidden">Arrow keys go along the lines from body to body. Enter tells more about one. Plus and minus zoom, 0 shows the whole system.</p>
+			<p id="orr-map-help" className="visually-hidden">Drag to pan, flick to glide and pinch to zoom. Arrow keys go along the lines from body to body. Enter tells more about one. Plus and minus zoom, 0 shows the whole system.</p>
 			<div ref={over} className="orr-map-over"><Buttons chart={chart} model={model} selected={selected} tab={tab} all={names} /></div>
 			{(["left", "right", "top", "bottom"] as const).map(side => edges[side] > 0 && <button key={side} type="button" className="orr-map-more" data-side={side} style={side === "top" ? { top: above } : side === "bottom" ? { bottom: below } : side === "right" ? { right: frame.right } : undefined}
 				aria-label={`${edges[side]} more ${side === "left" || side === "right" ? `to the ${side}` : side === "top" ? "above" : "below"}`} onClick={() => page(side)}>

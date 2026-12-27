@@ -6,7 +6,8 @@
  * keep up with the real time.
  */
 import { clamp, clampPitch, normalizeYaw, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
-import { add, flight, minus, none, pan, pointAt, refocus, tanHalf, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import type { TouchMotion } from "../explorer/touch";
+import { add, flight, moveByTouch, minus, none, pan, pointAt, refocus, tanHalf, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { held } from "./held";
 import { auPerLy, leaveFactor, mixAt, usualEnd } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
@@ -494,7 +495,7 @@ export class Engine {
 
 	// Pointers and keys. `at` is in CSS pixels of the canvas.
 
-	private stop() {
+	stop() {
 		this.flight = undefined;
 	}
 
@@ -562,20 +563,14 @@ export class Engine {
 			this.camera = gesture.pan ? pan(this.camera, view, dx, dy) : turn(this.camera, -dx * 0.25, dy * 0.25);
 			return this.draw();
 		}
-		// Two fingers zoom, move and turn at once.
-		const [one, two] = [...this.pointers.keys()];
-		const pair = () => [this.pointers.get(one!)!, this.pointers.get(two!)!] as const;
-		const [a, b] = pair();
-		this.pointers.set(id, pixel);
-		const [c, d] = pair();
-		const apart = (p: ScreenPoint, q: ScreenPoint) => Math.hypot(p.x - q.x, p.y - q.y);
-		const angle = (p: ScreenPoint, q: ScreenPoint) => Math.atan2(q.y - p.y, q.x - p.x);
-		const middle = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
-		if (this.approach.share === 1) {
-			this.camera = pan(this.camera, view, middle.x - (a.x + b.x) / 2, middle.y - (a.y + b.y) / 2);
-			this.camera = turn(this.camera, (angle(c, d) - angle(a, b)) * 180 / Math.PI, 0);
+	}
+
+	touch(motion: TouchMotion) {
+		if (this.view && this.approach.share === 1) {
+			this.camera = moveByTouch(this.camera, this.view, motion);
+			this.draw();
 		}
-		if (apart(a, b) > 0 && apart(c, d) > 0) this.zoomBy(Math.log(apart(c, d) / apart(a, b)), middle);
+		if (motion.factor !== 1) this.zoomBy(Math.log(motion.factor), motion.to);
 	}
 
 	pointerUp(id: number, pixel: ScreenPoint, click: boolean) {
@@ -583,7 +578,10 @@ export class Engine {
 		const { gesture } = this;
 		if (!known || !gesture || this.pointers.size) return;
 		this.gesture = undefined;
-		if (gesture.moved || !click) return;
+		if (!gesture.moved && click) this.tap(pixel);
+	}
+
+	tap(pixel: ScreenPoint) {
 		const index = this.at(pixel, 14);
 		const twice = this.clicked.index === index && performance.now() - this.clicked.at < doubleClickMs;
 		this.clicked = { index, at: performance.now() };

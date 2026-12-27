@@ -715,7 +715,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Pointer, wheel and touch input.
 	const [touch] = useState(() => new MapTouch());
 	const touchFrame = useRef(0);
-	const returning = useRef(new Map<number, { source: Element; pixel: ScreenPoint }>());
+	const touchOrigin = useRef({ left: 0, top: 0 });
+	const returning = useRef(new Map<number, { source: Element; clientX: number; clientY: number }>());
+	const touchPixel = ({ clientX, clientY }: { clientX: number; clientY: number }) =>
+		({ x: clientX - touchOrigin.current.left, y: clientY - touchOrigin.current.top });
 	const pointers = useRef(new Map<number, ScreenPoint>());
 	const clearInput = useCallback(() => {
 		window.cancelAnimationFrame(touchFrame.current);
@@ -735,16 +738,27 @@ function Explorer({ coverage, explorer, credentials }: {
 		};
 	}, [location.pathname, clearInput]);
 	useLayoutEffect(() => {
+		// Keep the orrery in control until the pinch finishes crossing, so it
+		// can reverse. The flat map can unmount before then and must hand off early.
+		if ((orrery.moving || orrery.covered) && [...returning.current.values()].some(({ source }) => source.matches(".orr-ink"))) return;
 		if (orrery.covered) return clearInput();
-		if (orrery.moving) return;
-		// A pinch out can finish crossing while the system canvas still
-		// owns both contacts. Resume from their current positions.
 		const canvas = canvasRef.current;
-		if (canvas && returning.current.size === 2 && [...returning.current].every(([id, { source }]) => source.hasPointerCapture(id))) {
+		// Reduced motion may remove the source in this same commit, releasing
+		// capture. Pointer up and cancel already remove ended contacts.
+		if (canvas && returning.current.size === 2 && [...returning.current].every(([id, { source }]) =>
+			!source.isConnected || source.hasPointerCapture(id))) {
 			const contacts = new Map<number, ScreenPoint>();
-			for (const [id, { pixel }] of returning.current) {
-				canvas.setPointerCapture(id);
-				contacts.set(id, pixel);
+			touchOrigin.current = canvas.getBoundingClientRect();
+			for (const [id, contact] of returning.current) {
+				try {
+					canvas.setPointerCapture(id);
+				} catch (error) {
+					// A removed button may have lost the release outside the explorer.
+					if (!(error instanceof Error) || error.name !== "NotFoundError") throw error;
+					for (const captured of contacts.keys()) canvas.releasePointerCapture(captured);
+					return returning.current.clear();
+				}
+				contacts.set(id, touchPixel(contact));
 			}
 			touch.resumePinch(contacts, performance.now());
 		}
@@ -756,7 +770,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		const next = touch.frame(cameraRef.current, viewport, zoomInto);
 		if (!next) return;
 		if (orrery.moving) {
-			if (touch.single) orrery.leave();
+			if (touch.dragged) orrery.leave();
 			return;
 		}
 		moveCamera(next, true);
@@ -776,7 +790,9 @@ function Explorer({ coverage, explorer, credentials }: {
 		cancelFlight();
 		if (!drawing && (event.pointerType === "touch" || event.pointerType === "pen")) {
 			flushTouch();
-			touch.down(event.pointerId, pixel, event.timeStamp, select);
+			// A loading notice may move the stage during this gesture.
+			if (!touch.active) touchOrigin.current = event.currentTarget.getBoundingClientRect();
+			touch.down(event.pointerId, touchPixel(event), event.timeStamp, select);
 			return;
 		}
 		pointers.current.set(event.pointerId, pixel);
@@ -791,7 +807,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		const pixel = pixelOf(event);
 		if (touch.has(event.pointerId)) {
-			touch.move(event.pointerId, pixel, event.timeStamp);
+			touch.move(event.pointerId, touchPixel(event), event.timeStamp);
 			if (!touchFrame.current) touchFrame.current = window.requestAnimationFrame(flushTouch);
 			return;
 		}
@@ -823,7 +839,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (touch.has(event.pointerId)) {
 			flushTouch();
-			const { tap, coast } = touch.end(event.pointerId, pixelOf(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
+			const { tap, coast } = touch.end(event.pointerId, touchPixel(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
 			if (tap) activate(tap);
 			if (coast && !orrery.moving) {
 				gliding.current = true;
@@ -984,12 +1000,13 @@ function Explorer({ coverage, explorer, credentials }: {
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
 		onPointerDownCapture={event => {
 			if (!orrery.covered || event.pointerType === "mouse") return;
-			const source = (event.target as Element).closest(".orr-ink, .orr-map");
-			if (source) returning.current.set(event.pointerId, { source, pixel: pixelOf(event) });
+			const target = event.target as Element;
+			if (!target.closest(".orr-ink, .orr-map") || target.closest(".orr-map-more")) return;
+			returning.current.set(event.pointerId, { source: target, clientX: event.clientX, clientY: event.clientY });
 		}}
 		onPointerMoveCapture={event => {
 			const contact = returning.current.get(event.pointerId);
-			if (contact) contact.pixel = pixelOf(event);
+			if (contact) Object.assign(contact, { clientX: event.clientX, clientY: event.clientY });
 		}}
 		onPointerUpCapture={event => returning.current.delete(event.pointerId)}
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}

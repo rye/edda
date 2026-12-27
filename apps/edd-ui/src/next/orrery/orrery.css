@@ -249,7 +249,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr.orr-below { position: static; overflow: visible; }
 .orr-below .orr-foot { position: static; background: none; }
 .orr-below .orr-bar { padding-inline: 0; }
-/* A finger that goes up or down scrolls the page. Sideways it turns, and two zoom. */
+/* A finger that goes up or down scrolls the page. Sideways it pans the view. Two fingers pinch to zoom. */
 .orr[data-embedded] :is(.orr-ink, .orr-map) { touch-action: pan-y; }
 .orr-hint { position: absolute; z-index: 6; inset: auto 0 50%; width: max-content; margin-inline: auto; padding: .5rem 1rem; border-radius: 999px; background: rgb(8 6 5 / 85%); color: var(--text); opacity: 0; transition: opacity .25s; pointer-events: none; }
 .orr-hint[data-on] { opacity: 1; }

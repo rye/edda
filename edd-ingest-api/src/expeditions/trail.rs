@@ -1,8 +1,8 @@
 //! Where a trip went, what each of its legs brought, and what is still unsold.
-use super::{during, view::time};
+use super::{span, view::time};
 use chrono::DateTime;
 use edd_commander::{
-	body_scans::{Findings, Flown, Step, Trail},
+	body_scans::{Findings, Flown, MARGIN_SECONDS, Step, Trail},
 	unsold_data::UnsoldData,
 };
 use edd_journal_protocol::expeditions::{Expedition, ExpeditionLeg};
@@ -166,12 +166,23 @@ fn sold(own: &Expedition, unsold: &UnsoldData) -> Value {
 		.sales()
 		.filter(|sale| {
 			let at = sale.evidence.observed_at.as_deref();
-			at.and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-				.is_some_and(|at| during(own, at.timestamp()))
+			let at = at.and_then(|at| DateTime::parse_from_rfc3339(at).ok());
+			let at = at.map(|at| at.timestamp());
+			let sequence = sale.evidence.sequence;
+			let mut parts = own.parts.iter().map(span);
+			parts.any(|part| part.holds_record(sequence, at))
 		})
 		.map(|sale| sale.reported.total_earnings.or(sale.reported.value))
 		.collect();
-	json!({"sales": paid.len(), "credits": sum(paid.into_iter().flatten())})
+	// Only the newest sales are kept, and some of the others may be of this trip.
+	let start = own.parts.first().map_or(0, |part| part.started_at);
+	let latest = unsold.latest_omitted_sale();
+	let is_before = latest.is_some_and(|at| at.timestamp() < start - MARGIN_SECONDS);
+	json!({
+		"sales": paid.len(),
+		"credits": sum(paid.into_iter().flatten()),
+		"may_lack_sales": unsold.omissions().sales > 0 && !is_before,
+	})
 }
 
 /// What the commander would lose with the ship now, from this trip or not.
@@ -195,10 +206,32 @@ pub(super) fn place(step: &Step) -> Value {
 	})
 }
 
-/// The stays, the oldest first. What is none or zero is left out.
-pub(super) fn steps(own: &Expedition, trail: &Trail, unsold: &UnsoldData) -> Value {
+/// The first stay that a page lacks or has as it was before, if the page has all that the
+/// journal said up to a record. A sale can give a value to every sample before it.
+fn first_new(trail: &Trail, unsold: &UnsoldData, known: u64) -> usize {
+	let has_sold = |sequence| {
+		let mut sales = unsold.sales();
+		sales.any(|sale| sale.evidence.sequence > sequence)
+	};
+	if trail.through.is_none_or(|through| through < known) || has_sold(known) {
+		return 0;
+	}
+	let first = trail.steps.iter().position(|step| step.through > known);
+	first.unwrap_or(trail.steps.len())
+}
+
+/// The stays, the oldest first, or only what is new since a record. What is none or zero
+/// is left out.
+pub(super) fn steps(
+	own: &Expedition,
+	trail: &Trail,
+	unsold: &UnsoldData,
+	known: Option<u64>,
+) -> Value {
 	let omitted = trail.steps.len().saturating_sub(MOST_STEPS);
-	let steps = trail.steps[omitted..].iter().map(|step| {
+	let first = known.map_or(0, |known| first_new(trail, unsold, known));
+	let first = first.max(omitted);
+	let steps = trail.steps[first..].iter().map(|step| {
 		let mut row = json!(counts(&step.found, unsold));
 		row["address"] = json!(step.system.to_string());
 		row["leg"] = json!(step.leg);
@@ -237,6 +270,7 @@ pub(super) fn steps(own: &Expedition, trail: &Trail, unsold: &UnsoldData) -> Val
 		"expedition": own.id,
 		"through": trail.through.map(|sequence| sequence.to_string()),
 		"omitted": omitted,
+		"first": first,
 		"steps": steps.collect::<Vec<_>>(),
 	})
 }

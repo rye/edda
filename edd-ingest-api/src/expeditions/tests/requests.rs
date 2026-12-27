@@ -9,6 +9,7 @@ use axum::{
 	body::{Body, to_bytes},
 	http::Request,
 };
+use edd_commander::unsold_data::UnsoldData;
 use tower::ServiceExt;
 
 pub(super) const READER: &str = "synthetic-reader-audience-token";
@@ -620,7 +621,7 @@ async fn a_new_aim_keeps_what_was_done_and_drops_or_keeps_the_rest() {
 }
 
 #[tokio::test]
-async fn stops_that_were_left_out_make_room_and_a_full_trip_says_so() {
+async fn stops_that_were_left_out_make_room_and_only_those_ahead_have_a_limit() {
 	let temp = Temp::new();
 	let server = Server::open(&temp, None);
 	server.play(&[soon(-900, jump(0, HOME))]);
@@ -633,7 +634,6 @@ async fn stops_that_were_left_out_make_room_and_a_full_trip_says_so() {
 	};
 	let (_, answer) = server.change(&many(1000)).await;
 	let trip = &answer["selected"];
-	server.play(&[soon(1, jump(0, 1000))]);
 	let more =
 		json!({"action": "add_stops", "expedition": trip["id"], "stops": many(5000)["stops"]});
 	assert_eq!(
@@ -641,6 +641,7 @@ async fn stops_that_were_left_out_make_room_and_a_full_trip_says_so() {
 		(StatusCode::CONFLICT, json!({"error": "expedition_full"}))
 	);
 	assert_eq!(server.trip().await["progress"]["stops"], 64);
+	server.play(&[soon(1, jump(0, 1000))]);
 	for from in [2000, 3000, 4000] {
 		let (status, _) = server
 			.change(&change_aim(trip, "payday", &many(from)["stops"], false))
@@ -662,4 +663,293 @@ async fn stops_that_were_left_out_make_room_and_a_full_trip_says_so() {
 		json!({"all": 64, "done": 0, "left_out": 64})
 	);
 	assert_eq!(trip["progress"]["remaining"], 64);
+}
+
+/// A trip with this aim and nothing else, after the first record.
+fn wandering(aim: Aim) -> (Expeditions, String) {
+	let mut kept = Expeditions::default();
+	let position = Position::at(1, 1, false);
+	let id = start(&mut kept, aim, Vec::new(), &[], START, position);
+	(kept, id.unwrap().unwrap())
+}
+
+fn waypoints(from: i64, count: usize) -> Vec<ExpeditionStop> {
+	let stops = (from..).map(|address| stop(StopKind::Waypoint, address));
+	stops.take(count).collect()
+}
+
+/// The trip as a page shows it, and all of its stops of every leg, with those forgotten.
+fn shown(kept: &Expeditions, scans: &BodyScans, position: Position) -> (Value, u64) {
+	let unsold = UnsoldData::default();
+	let journal = view::Journal {
+		scans,
+		unsold: &unsold,
+		position,
+	};
+	let trip = view::view(kept, Some(0), journal, false)["selected"].clone();
+	let legs = trip["legs"].as_array().unwrap();
+	let all = legs.iter().map(|leg| leg["stops"]["all"].as_u64().unwrap());
+	let all = all.sum();
+	(trip, all)
+}
+
+#[test]
+fn a_long_trip_can_always_go_on() {
+	let (mut kept, id) = wandering(Aim::Payday);
+	let mut events = vec![jump(-900, HOME)];
+	// Every stop is reached, on more legs than the stops of a trip have room for, and then
+	// on one leg alone.
+	for round in 0..8_i64 {
+		let from = 1000 * (round + 1);
+		let scans = journal(&events);
+		let last = u64::try_from(events.len()).unwrap();
+		let at = START + 1000 * round;
+		let stops = waypoints(from, MAX_EXPEDITION_STOPS);
+		let action = if round < 4 {
+			Action::ChangeAim {
+				aim: Aim::Payday,
+				stops,
+				keep: true,
+			}
+		} else {
+			Action::AddStops { stops, next: false }
+		};
+		let position = Position::at(last, last, false);
+		alter(&mut kept, id.clone(), action, at, &scans, position).unwrap();
+		let flown = (0..64).map(|index| jump(1000 * round + 100 + index, from + index));
+		events.extend(flown);
+		assert!(kept.valid());
+	}
+	let scans = journal(&events);
+	let last = u64::try_from(events.len()).unwrap();
+	let (trip, all) = shown(&kept, &scans, Position::at(last, last, false));
+	assert_eq!(
+		trip["stops"].as_array().unwrap().len(),
+		MAX_EXPEDITION_KEPT_STOPS
+	);
+	assert_eq!(all, 8 * 64);
+	assert_eq!(
+		trip["progress"],
+		json!({"stops": 320, "done": 320, "skipped": 0, "passed": 0, "remaining": 0})
+	);
+	assert_eq!(
+		trip["legs"][1]["stops"],
+		json!({"all": 64, "done": 64, "left_out": 0})
+	);
+}
+
+#[test]
+fn a_survey_with_many_stops_counts_those_that_it_forgets() {
+	let mut kept = Expeditions::default();
+	let mut events = vec![jump(-900, HOME)];
+	let position = |events: &[Value]| {
+		let last = u64::try_from(events.len()).unwrap();
+		Position::at(last, last, false)
+	};
+	let stops = |round: i64| waypoints(1000 * round, MAX_EXPEDITION_STOPS);
+	let id = start(
+		&mut kept,
+		Aim::Survey,
+		stops(1),
+		&[],
+		START,
+		position(&events),
+	);
+	let id = id.unwrap().unwrap();
+	for round in 2..6 {
+		// Half of them are skipped.
+		for stop in kept.expeditions[0].stops.iter_mut().rev().take(32) {
+			stop.skipped = true;
+		}
+		let flown = (0..32).map(|index| jump(100 * round + index, 1000 * (round - 1) + index));
+		events.extend(flown);
+		let scans = journal(&events);
+		let action = Action::AddStops {
+			stops: stops(round),
+			next: false,
+		};
+		let at = START + 100 * round + 50;
+		alter(&mut kept, id.clone(), action, at, &scans, position(&events)).unwrap();
+		assert!(kept.valid());
+	}
+	let (trip, all) = shown(&kept, &journal(&events), position(&events));
+	assert_eq!(all, 5 * 64);
+	let progress = &trip["progress"];
+	let count = |key: &str| progress[key].as_u64().unwrap();
+	assert_eq!(
+		["stops", "done", "skipped", "remaining"].map(count),
+		[320, 128, 128, 64]
+	);
+}
+
+#[test]
+fn what_was_found_on_routes_takes_no_room_from_the_stops() {
+	let (mut kept, id) = wandering(Aim::ScenicRoute);
+	let new = BeforePlot {
+		class: "not_in_catalog".into(),
+		uncertain_because: None,
+		plotted_at: START,
+	};
+	let routes: Vec<_> = (0..4_u64)
+		.map(|route| Plot {
+			plotted_at: START + 1,
+			systems: (0..64)
+				.map(|index| (10_000 + 64 * route + index, Some(new.clone())))
+				.collect(),
+		})
+		.collect();
+	evidence::plotted(&mut kept.expeditions[0], &routes);
+	let found = |kept: &Expeditions| kept.expeditions[0].others().len();
+	assert_eq!(found(&kept), MAX_EXPEDITION_SYSTEMS);
+	let scans = journal(&[jump(-900, HOME)]);
+	let position = Position::at(1, 1, false);
+	for from in [1000, 2000, 3000, 4000] {
+		let action = Action::ChangeAim {
+			aim: Aim::Payday,
+			stops: waypoints(from, MAX_EXPEDITION_STOPS),
+			keep: false,
+		};
+		alter(&mut kept, id.clone(), action, START + 2, &scans, position).unwrap();
+		evidence::plotted(&mut kept.expeditions[0], &routes);
+		assert!(kept.valid());
+		assert_eq!(found(&kept), MAX_EXPEDITION_SYSTEMS);
+	}
+}
+
+#[tokio::test]
+async fn a_repeated_change_is_made_once() {
+	let temp = Temp::new();
+	let server = Server::open(&temp, None);
+	server.play(&[soon(-900, jump(0, HOME))]);
+	let named = |mut change: Value, name: &str| {
+		change["request_id"] = json!(name);
+		change
+	};
+	let start = named(json!({"action": "start", "aim": "free"}), "first");
+	let (_, answer) = server.change(&start).await;
+	let id = answer["selected"]["id"].clone();
+	// Without its ID, it would be refused, because the first one started a trip.
+	let (status, again) = server.change(&start).await;
+	assert_eq!((status, &again["selected"]["id"]), (StatusCode::OK, &id));
+	let add = json!({"action": "add_stops", "expedition": id, "stops": plan(&[place("lead", FIRST)])["stops"]});
+	for (name, stops) in [("second", 1), ("second", 1), ("third", 2)] {
+		let (status, answer) = server.change(&named(add.clone(), name)).await;
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(answer["selected"]["progress"]["stops"], stops, "{name}");
+	}
+	let aim = named(
+		change_aim(&answer["selected"], "payday", &json!([]), false),
+		"fourth",
+	);
+	for _ in 0..2 {
+		let (_, answer) = server.change(&aim).await;
+		assert_eq!(answer["selected"]["legs"].as_array().unwrap().len(), 2);
+	}
+	// A change that was refused was not made.
+	let wrong = named(
+		json!({"action": "skip", "expedition": id, "stop": 0, "name": "other", "skipped": true}),
+		"fifth",
+	);
+	for _ in 0..2 {
+		assert_eq!(server.change(&wrong).await.0, StatusCode::CONFLICT);
+	}
+	let delete = named(json!({"action": "delete", "expedition": id}), "sixth");
+	for _ in 0..2 {
+		let (status, answer) = server.change(&delete).await;
+		assert_eq!(
+			(status, &answer["selected"]),
+			(StatusCode::OK, &Value::Null)
+		);
+	}
+	// The trip that the first one showed is gone.
+	let (status, answer) = server.change(&start).await;
+	assert_eq!(
+		(status, &answer["selected"]),
+		(StatusCode::OK, &Value::Null)
+	);
+	for name in ["", &"x".repeat(65)] {
+		let (status, _) = server.change(&named(start.clone(), name)).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+	}
+}
+
+#[tokio::test]
+async fn a_sale_just_before_the_start_is_not_of_the_trip() {
+	let temp = Temp::new();
+	let server = Server::open(&temp, None);
+	let sale = |seconds, credits: u64| {
+		soon(
+			seconds,
+			json!({"event": "MultiSellExplorationData", "Discovered": [], "BaseValue": credits, "Bonus": 0, "TotalEarnings": credits}),
+		)
+	};
+	server.play(&[soon(-900, jump(0, HOME)), sale(-30, 5_000_000)]);
+	server
+		.change(&json!({"action": "start", "aim": "payday"}))
+		.await;
+	let sold = |trip: &Value| trip["total"]["sold"].clone();
+	assert_eq!(
+		sold(&server.trip().await),
+		json!({"sales": 0, "credits": null, "may_lack_sales": false})
+	);
+	// The clocks may differ, but this one came after the start.
+	server.play(&[sale(-20, 3_000_000)]);
+	assert_eq!(
+		sold(&server.trip().await),
+		json!({"sales": 1, "credits": 3_000_000, "may_lack_sales": false})
+	);
+	// Only the newest are kept, so the sum is too low, and says so.
+	let many: Vec<_> = (0..300).map(|_| sale(5, 1000)).collect();
+	for some in many.chunks(100) {
+		server.play(some);
+	}
+	assert_eq!(sold(&server.trip().await)["may_lack_sales"], true);
+}
+
+#[tokio::test]
+async fn a_page_that_has_the_trail_gets_what_is_new() {
+	let temp = Temp::new();
+	let server = Server::open(&temp, None);
+	server.play(&[soon(-900, jump(0, HOME))]);
+	server
+		.change(&json!({"action": "start", "aim": "free"}))
+		.await;
+	server.play(&[
+		soon(1, jump(0, FIRST)),
+		soon(2, scan(0, FIRST, 1)),
+		soon(3, jump(0, SECOND)),
+	]);
+	let (_, whole) = server.get("/trail").await;
+	assert_eq!((&whole["first"], &whole["omitted"]), (&json!(0), &json!(0)));
+	let through = whole["through"].as_str().unwrap().to_owned();
+	let since = format!("/trail?after={through}");
+	let part = |trail: &Value| {
+		let steps = trail["steps"].as_array().unwrap().iter();
+		let steps: Vec<_> = steps.map(|step| step["address"].clone()).collect();
+		(trail["first"].as_u64().unwrap(), steps)
+	};
+	assert_eq!(part(&server.get(&since).await.1), (3, vec![]));
+	server.play(&[soon(4, scan(0, SECOND, 1)), soon(5, jump(0, THIRD))]);
+	let address = |system: i64| json!(system.to_string());
+	let (_, tail) = server.get(&since).await;
+	assert_eq!(part(&tail), (2, vec![address(SECOND), address(THIRD)]));
+	assert_eq!(tail["steps"][0]["bodies"], 1);
+	// A record that names an earlier system changes its stay.
+	server.play(&[soon(6, scan(0, FIRST, 2))]);
+	assert_eq!(part(&server.get(&since).await.1).0, 1);
+	// A sale can give a value to all samples before it, and a page can know more than the
+	// server, for example after the journal was read again.
+	assert_eq!(part(&server.get("/trail?after=999").await.1).0, 0);
+	let through = server.get("/trail").await.1["through"].clone();
+	let through = through.as_str().unwrap();
+	server.play(&[soon(
+		7,
+		json!({"event": "SellOrganicData", "BioData": [{"Species": "$Synthetic_Moss;", "Value": 1, "Bonus": 0}]}),
+	)]);
+	let since = format!("/trail?after={through}");
+	assert_eq!(part(&server.get(&since).await.1).0, 0);
+	let (status, _) = server.get("/trail?after=x").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	let (status, _) = server.get("?after=1").await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
 }

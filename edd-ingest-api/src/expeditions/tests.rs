@@ -10,7 +10,7 @@ use super::{
 	*,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use edd_commander::body_scans::{BodyScans, Span};
+use edd_commander::body_scans::BodyScans;
 use edd_galaxy_search::{CatalogBody, CatalogEntry, CatalogRead, CatalogState};
 use edd_journal_protocol::expeditions::{BeforePlot, SystemEvidence};
 use plotted_routes::reconnaissance::Plot;

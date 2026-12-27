@@ -9,6 +9,7 @@ import { freshOf, heatOf, knownGrounds, lavaField, type Fresh } from "./fires";
 import { cloudsOf, color, known } from "./giants";
 import { blend, giantStrip, shorten } from "./profiles";
 import type { Ring, SystemBody } from "./system";
+import { knownWorlds, worldOf, type World } from "./worlds";
 
 export type Color = readonly [red: number, green: number, blue: number];
 /** As the shaders number them. */
@@ -39,6 +40,8 @@ export type Look = {
 	readonly heat?: { readonly color: Color; readonly much: number };
 	/** From 0 for ground that is as old as most to 1 for ground without craters. */
 	readonly young?: number;
+	/** Of one with seas. */
+	readonly world?: World;
 };
 export type Air = {
 	/** Its clouds or its haze, and the darker parts of them. */
@@ -149,7 +152,14 @@ export function lookOf(body: SystemBody, address?: string): Look {
 		// The haze at its edge has its color.
 		return { ...look, glow, base, second: base, air: glow ? blend(base, [1, 0.5, 0.31], 0.5) : base };
 	}
-	// Worlds of water, land and clouds have an air of their own.
+	if (found.surface === surface.land || found.surface === surface.water) {
+		const look = { ...found, seed, ...worldOf(body, seed, found.surface === surface.water) };
+		// Under a lot of air nobody sees the sea.
+		const cover = Math.min(1, Math.max(0, Math.log10(body.pressure_atm || 1) - 1)), sky = cover ? airOf(body, seed) : undefined;
+		if (sky) return { ...look, sky: { ...sky, cover }, air: sky.rim };
+		return { ...look, ...address === sol ? knownWorlds[body.body_id]?.(look.world) : undefined };
+	}
+	// Worlds of clouds have an air of their own.
 	const bare = found.surface === surface.rock || found.surface === surface.ice;
 	const air = bare ? airOf(body, seed) : undefined, sky = air && address === sol && knownAirs[body.body_id] || air;
 	// The same class in a slightly different shade.
@@ -166,8 +176,8 @@ export function lookOf(body: SystemBody, address?: string): Look {
 }
 
 /** The color of a body that is only a speck, which is bright enough to be found. */
-export function speckOf({ base, second, sky, fresh, heat }: Pick<Look, "base" | "second" | "sky" | "fresh" | "heat">): Color {
-	const cold = blend(base, second, 0.55), molten = fresh?.kind === "lava" ? blend(cold, color(0xff6a24), 0.3 * lavaField(fresh.much) + 0.3 * fresh.much) : cold;
+export function speckOf({ base, second, sky, fresh, heat, world, surface: kind }: Pick<Look, "base" | "second"> & Partial<Look>): Color {
+	const cold = world ? blend(blend(base, second, kind === surface.land ? 0.55 : 0.1), color(0xe6f0f6), Math.min(1, Math.max(0, 1 - world.ice)) * 0.8) : blend(base, second, 0.55), molten = fresh?.kind === "lava" ? blend(cold, color(0xff6a24), 0.3 * lavaField(fresh.much) + 0.3 * fresh.much) : cold;
 	// Air hides the ground, but glows as much where it is hot.
 	const hidden = sky ? blend(molten, sky.haze, sky.cover) : molten;
 	const mixed = (heat ? blend(hidden, heat.color.map(part => part ** 0.45) as unknown as Color, heat.much) : hidden).map(part => part * 1.15);

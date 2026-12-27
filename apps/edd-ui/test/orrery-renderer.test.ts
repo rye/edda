@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { createRenderer, longestPreparation } from "../src/next/orrery/renderer";
+import { earthHeight, earthMap, earthWidth } from "../src/next/orrery/earth";
 import { fitDistance } from "../src/next/orrery/camera";
 import { giantStrip, ringStrip, stripLength } from "../src/next/orrery/profiles";
 import { Scene } from "../src/next/orrery/scene";
@@ -12,7 +13,7 @@ import { singleStar } from "./orrery-fixtures";
 
 /** A graphics card that draws nothing, but keeps the strips it gets and says what each body and ring is drawn with: the layer, the program and all other values. */
 function recorder() {
-	const strips: Uint8Array[] = [], bodies: { layer: number; ring?: number; kind: number; program: number; values: Values }[] = [], rings: number[] = [];
+	const strips: Uint8Array[] = [], pictures: Uint8Array[] = [], bodies: { layer: number; ring?: number; kind: number; program: number; values: Values }[] = [], rings: number[] = [];
 	let layer = -1, first = -1, count = 0, kind = -1, used: string[] = [];
 	// Every program has its own.
 	const all = new Map<string[], Values>(), keep = (name: string, value: number | number[]) => { all.set(used, { ...all.get(used), [name]: value }); };
@@ -20,6 +21,8 @@ function recorder() {
 		getUniformLocation: (_: object, name: string) => name,
 		getParameter: () => 256, getShaderInfoLog: () => "", checkFramebufferStatus: () => "FRAMEBUFFER_COMPLETE",
 		isContextLost: () => false, getSyncParameter: () => "SIGNALED",
+		// One of a single point only keeps the place until the real one is there.
+		texImage2D: (...given: unknown[]) => { const last = given.at(-1); if (last instanceof Uint8Array && last.length > 4) pictures.push(last); },
 		texImage3D: (...given: unknown[]) => { strips.push(given.at(-1) as Uint8Array); },
 		uniform1f: (name: string, value: number) => { keep(name, value); if (name === "layer") layer = value; },
 		uniform1i: (name: string, value: number) => { keep(name, value); if (name === "ringCount") count = value; else if (name === "kind") kind = value; },
@@ -40,13 +43,13 @@ function recorder() {
 	};
 	const gl = new Proxy({}, { get: (_, name: string) => name in own ? own[name] : /^[A-Z]/.test(name) ? name : () => ({}) });
 	const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement;
-	return { canvas, strips, bodies, rings };
+	return { canvas, strips, pictures, bodies, rings };
 }
 type Values = Record<string, number | number[]>;
 
 /** The values that a planet gets which fills the view, if it is alone with the star that is in the first place. */
 function given(planet: Partial<SystemBody>, record: Partial<Parameters<typeof readSystem>[0]> = {}) {
-	const { canvas, bodies } = recorder(), renderer = createRenderer(canvas)!;
+	const { canvas, bodies, pictures } = recorder(), renderer = createRenderer(canvas)!;
 	const [star, , first] = singleStar.bodies as SystemBody[];
 	const { rings, ...orbit } = first!, body = { ...orbit, signals: [], ...planet };
 	const scene = new Scene(readSystem({ ...singleStar, bodies: [star!, body], ...record })), viewport = { width: 1200, height: 900 };
@@ -57,7 +60,7 @@ function given(planet: Partial<SystemBody>, record: Partial<Parameters<typeof re
 	renderer.draw({ scene, camera, view: scene.view(camera, viewport), viewport, ratio: 1, time: 0, backdrop: 0, star: 1, detail: 1, grown: 1, grid: 0, measured: true, stalks: false, plane: 0, selected: -1, hovered: -1, flat: { share: 0 } } as unknown as Parameters<typeof renderer.draw>[0]);
 	renderer.dispose();
 	const { look } = scene.model.entries[focus]!;
-	return { look, values: bodies.find(({ kind }) => kind === look.surface)!.values };
+	return { look, pictures, values: bodies.find(({ kind }) => kind === look.surface)!.values };
 }
 /** As the shaders get them. */
 const about = (values: readonly number[]) => values.map(value => expect.closeTo(value, 5));
@@ -161,6 +164,31 @@ test("there is a program for each kind of ground, and the one with it draws it",
 	expect([gas, cloud, star, hole].map(drawnBy)).toEqual([0, 0, 0, 0]);
 	expect([rock, ice, land, water].map(drawnBy)).toEqual([1, 1, 2, 2]);
 	for (const [index, name] of ["glowing", "bare", "living"].entries()) expect(bodyFragments.map(fragment => fragment.includes(`${name} = true`))).toEqual([0, 1, 2].map(program => program === index));
+});
+
+test("only Earth gets its map, with the east on the right and the north up", () => {
+	const earth = { body_id: 3, class: "earth_like", landable: false, temperature_k: 288, pressure_atm: 1 }, sol = { address: "10477373803" };
+	const { pictures, values } = given(earth, sol), map = earthMap();
+	expect(pictures).toEqual([map]);
+	expect(values.way).toBe(5);
+	for (const [planet, record] of [[earth, {}], [{ ...earth, body_id: 5 }, sol], [{ ...earth, class: "water_world" }, {}]] as const) {
+		const other = given(planet, record);
+		expect(other.pictures).toEqual([]);
+		expect(other.values.way).toBe(0);
+	}
+	// Where the shader looks for a place on the ground, in the words of the shader.
+	const living = bodyFragments[2]!, [, across, up] = /textureLod\(chart, vec2\((atan\(.*?\) \/ [\d.]+ \+ 0\.5), (asin\(clamp\(.*?\)\) \/ [\d.]+ \+ 0\.5)\)/.exec(living)!;
+	const clamp = (value: number, from: number, to: number) => Math.min(to, Math.max(from, value));
+	const find = new Function("s", "atan", "asin", "clamp", `return [${across}, ${up}]`) as (s: object, ...rest: unknown[]) => [number, number];
+	expect(living).toContain("vec3 s = vec3(dot(n, prime), dot(n, cross(pole, prime)), dot(n, pole));");
+	const land = (longitude: number, latitude: number) => {
+		const [turn, up] = [longitude * Math.PI / 180, latitude * Math.PI / 180];
+		const [x, y] = find({ x: Math.cos(up) * Math.cos(turn), y: Math.cos(up) * Math.sin(turn), z: Math.sin(up) }, Math.atan2, Math.asin, clamp);
+		return map[(Math.floor(y * earthHeight) * earthWidth + Math.floor(x * earthWidth)) * 4]! > 127;
+	};
+	// Australia and Siberia, and the sea at their places in a mirror.
+	expect([land(135, -25), land(100, 60)]).toEqual([true, true]);
+	expect([land(-135, -25), land(100, -60)]).toEqual([false, false]);
 });
 
 test("no shader has a smooth step with the larger edge first, which can be anything", () => {

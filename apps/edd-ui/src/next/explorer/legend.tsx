@@ -3,22 +3,18 @@ import { useId } from "react";
 import { number } from "../feeds";
 import { Icon } from "../ui";
 import type { Camera } from "./camera";
-import type { SizeClass } from "./potential";
-import { PotentialKey, PotentialLegend, potentialRamp } from "./potential-panel";
 import type { AgeStep } from "./region";
 import {
-	ageStops, brightDensity, densityStops, diskStops, hazeLift, hazeLimit, hazeOpacity, populatedColor, starColor, toneRange, unknownColor, type FrameMode,
+	ageStops, brightDensity, densityStops, diskStops, hazeLift, hazeLimit, hazeOpacity, populatedColor, shareStops, starColor, toneRange, unknownColor, type FrameMode,
 } from "./splat";
 import { spectrum } from "./stellar";
 import type { Toggle } from "./toolbar";
-
-/** What the colors can mean. Exploration potential lies over the realistic map, so the map itself does not know it. */
-export type MapReading = FrameMode | "potential";
+import { UnscannedLegend, unscannedRamp } from "./unscanned-panel";
 
 export interface Reading {
-	mode: MapReading;
-	/** The size class of the cubes that have estimates now. */
-	size?: SizeClass;
+	mode: FrameMode;
+	/** Whether the map knows every system without a scan (`knowsScans`). */
+	scans: boolean;
 	step?: AgeStep;
 	steps: readonly AgeStep[];
 	camera: Camera;
@@ -35,7 +31,7 @@ const perArea = (density: number) => density >= 1 ? `${number(Math.round(density
 
 /** The title of a reading, its colors and what the two ends of them stand for. */
 function ramp({ mode, step, steps, camera }: Reading): { title: string; stops: readonly string[]; opacity?: number; ends: readonly string[] } {
-	if (mode === "potential") return potentialRamp;
+	if (mode === "potential") return unscannedRamp;
 	if (mode === "realistic") {
 		const haze = hazeLimit(hazeLift(camera.distance), camera.mode === "3d" ? camera.pitch : 90);
 		return { title: "Known systems", stops: diskStops, opacity: 0.5 + hazeOpacity / 2, ends: [perArea(haze / toneRange), `${perArea(haze)} or more`] };
@@ -56,20 +52,20 @@ const Classes = () => <div className="explorer-spectrum">{Object.entries(spectru
 /** The box beside the map. All of it is one button that folds it to its title and colors, except for the one that explains more. */
 export function LegendBox({ folded, help, ...reading }: Reading & { folded: Toggle; help: Toggle }) {
 	const { title, stops, opacity, ends } = ramp(reading);
-	const aged = reading.mode === "age" || reading.mode === "stale";
+	const aged = reading.mode === "age" || reading.mode === "stale", potential = reading.mode === "potential";
 	const keys = useId(), marked = aged || reading.points;
 	return <div className="explorer-legend" role="group" aria-label="Legend" data-folded={folded.on || undefined}>
 		<button type="button" className="explorer-legend-title" aria-expanded={!folded.on} aria-controls={keys} title={folded.on ? "Open the legend" : "Fold the legend"}
 			onClick={folded.toggle}><span>{title}</span><Icon name={folded.on ? "chevron-up" : "chevron-down"} /></button>
 		<Ramp stops={stops} opacity={opacity} />
 		<div id={keys} hidden={folded.on}>
-			{reading.mode === "potential" ? <PotentialKey size={reading.size} /> : <Ends ends={ends} />}
+			<Ends ends={ends} />
 			{reading.classified > 0 && <Classes />}
 			<div className="explorer-legend-foot">
 				{marked && <p className="readout explorer-legend-keys">
 					{aged && <span><Swatch color={unknownColor} />Never dated</span>}
-					{reading.points && <span><Swatch point color={aged ? ageStops[0] : starColor} />One system</span>}
-					{reading.points && !aged && <span><Swatch point color={populatedColor} />Populated</span>}
+					{reading.points && <span><Swatch point color={aged ? ageStops[0] : potential ? shareStops.at(-1)! : starColor} />{potential ? "No scan" : "One system"}</span>}
+					{reading.points && !aged && <span><Swatch point color={potential ? shareStops[0] : populatedColor} />{potential ? "Scanned" : "Populated"}</span>}
 				</p>}
 				{/* Without marks to name, it has room for its words. */}
 				<button type="button" className="explorer-legend-help" aria-label="Explain the legend" title="Explain the legend" aria-expanded={help.on} onClick={help.toggle}>
@@ -86,7 +82,9 @@ export function Legend(reading: Reading) {
 	const aged = mode === "age" || mode === "stale";
 	if (mode === "potential") return <>
 		<p className="readout explorer-legend-title">{title}</p>
-		<PotentialLegend size={reading.size} />
+		<Ramp stops={stops} />
+		<Ends ends={ends} />
+		<UnscannedLegend known={reading.scans} />
 	</>;
 	return <>
 		<p className="readout explorer-legend-title">{title}</p>

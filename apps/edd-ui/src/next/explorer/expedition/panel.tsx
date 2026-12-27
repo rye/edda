@@ -122,8 +122,10 @@ const Explanation = () => <details className={styles.more}>
 	<p className="readout">Neutron boosts, heat, dangerous stars, permits and damage are not looked at. Plot each leg in the galaxy map of the game before you go.</p>
 </details>;
 
-export function ExpeditionPanel({ area, reading, credentials, commander, selected, show, fly, started, close }: {
+export function ExpeditionPanel({ area, goals, reading, credentials, commander, selected, show, fly, started, close }: {
 	area: Plan;
+	/** Targets that somebody chose already. What a search of the area finds comes on top. */
+	goals?: readonly Lead[];
 	/** The estimates for the same area, while the map shows them. */
 	reading: PotentialReading;
 	credentials: Credentials;
@@ -149,7 +151,7 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 	useEffect(() => setAlone(false), [selected?.address]);
 	const [formOpen, setFormOpen] = useState(true);
 	const [asked, setAsked] = useState<Asked>();
-	const [added, setAdded] = useState<readonly Lead[]>([]);
+	const [added, setAdded] = useState<readonly Lead[]>(goals ?? []);
 	const from: From | undefined = chosen === "selected" && selected || chosen === "commander" && commander ? chosen : commander ? "commander" : selected ? "selected" : undefined;
 	const place: Place | undefined = from === "commander" ? { address: commander!.address, name: commander!.name, position: commander!.position }
 		: from === "selected" ? { address: selected!.address, name: selected!.label, position: selected!.position } : undefined;
@@ -273,7 +275,7 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 			<Explanation />
 		</>}
 		{/* It stays while another plan is made, so that names that somebody is looking at do too. */}
-		{result && <Areas reading={reading} size={area.size} credentials={credentials} rangeLy={result.asked.rules.rangeLy} planned={new Set(result.leads.map(({ address }) => address))}
+		{result && !goals && <Areas reading={reading} size={area.size} credentials={credentials} rangeLy={result.asked.rules.rangeLy} planned={new Set(result.leads.map(({ address }) => address))}
 			from={[{ place: result.asked.start, label: "the start" }, ...(result.itinerary?.leads ?? []).map((place, i) => ({ place, label: `stop ${i + 1}` }))]}
 			add={lead => setAdded(added => [...added, lead])} />}
 		</div>

@@ -10,7 +10,7 @@ import { layerFromAggregate } from "../src/next/explorer/layers";
 import { decodeTile, parseExplorerFeed, parseTileKey, tileBounds, tilePath, type Tile } from "../src/next/explorer/tile-format";
 
 const viewport = { width: 1280, height: 661 };
-const endpoint = "/v1/dashboard/galaxy/explorer?formats=1,2";
+const endpoint = "/v1/dashboard/galaxy/explorer?formats=1,2,3";
 
 async function get(path: string) {
 	const response = await fetch(path, { credentials: "omit", redirect: "error" });
@@ -36,7 +36,7 @@ async function measure(stop: number | Camera) {
 	const { manifest, generation } = feed;
 	const tiles = new Map<string, Tile>();
 	const fetched = new Map<string, Tile>();
-	const select = (motion: boolean) => selectTiles(manifest, camera, viewport, key => tiles.get(key), motion ? movingBudgets(camera.distance, feed.format === 2) : diskBudgets);
+	const select = (motion: boolean) => selectTiles(manifest, camera, viewport, key => tiles.get(key), motion ? movingBudgets(camera.distance, feed.format >= 2) : diskBudgets);
 	const load = async (key: string) => {
 		const cached = fetched.get(key);
 		if (cached) {

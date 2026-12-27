@@ -5,11 +5,12 @@
 // brightness. Pure functions over caller-owned buffers; hot loops allocate
 // nothing.
 import { drawFadeFrom, projection, unproject, type Camera, type Projection, type ScreenPoint, type Vec3, type Viewport } from "./camera";
-import { ageValue, cellAt, cellCenter, cellQuadrant, layerFromAggregate, staleCount, unknownCount, type AgeThreshold, type CellLayer } from "./layers";
+import { ageValue, cellAt, cellCenter, cellQuadrant, layerFromAggregate, staleCount, unknownCount, unscannedCounts, type AgeThreshold, type CellLayer } from "./layers";
 import { bandBlock, type BandWindow } from "./band-window";
 import type { DrawTile } from "./select";
 import { bands, dayMs, heightEdges, tileEdge, unknownDay, type LeafTile, type Manifest } from "./tile-format";
 import type { StellarLight } from "./stellar";
+import { withoutScan } from "./unscanned";
 import type { Layer } from "./url-state";
 
 export type FrameSource =
@@ -21,9 +22,10 @@ export type FrameSource =
  * a faint haze where they are too many to tell apart. In the others
  * brightness is the density of systems and the hue is a reading of it:
  * `density`: one hue. `age`: how long ago systems were last seen.
- * `stale`: the share of systems older than the threshold.
+ * `stale`: the share of systems older than the threshold. `potential`: the
+ * systems without a scan on file, by their number and their share.
  */
-export type FrameMode = "realistic" | "density" | "age" | "stale";
+export type FrameMode = "realistic" | "density" | "age" | "stale" | "potential";
 /** Modes that draw one channel: the number of systems. */
 const plain = (mode: FrameMode) => mode === "density" || mode === "realistic";
 export interface FrameStyle {
@@ -36,11 +38,13 @@ export interface FrameStyle {
 
 /** A threshold selects the stale share whatever the layer; without one the layer decides. */
 export const frameMode = ({ layer, threshold }: Pick<FrameStyle, "layer" | "threshold">): FrameMode =>
-	threshold ? "stale" : layer === "age" ? "age" : layer === "density" ? "density" : "realistic";
+	threshold ? "stale" : layer;
 
 interface BandProfile {
 	bandWindow?: BandWindow;
 	counts: Uint32Array;
+	/** The part of `counts` without a scan on file. */
+	unscanned?: Uint32Array;
 	capacity: number;
 	mergeLy: number;
 	range: Manifest["y"];
@@ -51,7 +55,7 @@ export function frameSources(manifest: Manifest, draws: readonly DrawTile[]): Fr
 	return draws.map(({ key, tile, hidden, detail, mergeLy, bandWindow, points }) => {
 		if (tile.kind === "aggregate") return {
 			kind: "cells", key, layer: layerFromAggregate(manifest, tile), hidden,
-			profile: tile.heights && mergeLy !== undefined ? { bandWindow, counts: tile.heights, capacity: points, mergeLy, range: manifest.y } : undefined,
+			profile: tile.heights && mergeLy !== undefined ? { bandWindow, counts: tile.heights, unscanned: tile.unscanned, capacity: points, mergeLy, range: manifest.y } : undefined,
 		};
 		const edgeLy = tileEdge(manifest, tile.level);
 		return {
@@ -66,8 +70,8 @@ export const gridSource = (layer: CellLayer): FrameSource => ({ kind: "cells", k
 /**
  * World items with their weights: one per leaf system and one per visible
  * aggregate cell or merged band. Channels are
- * density `[systems]`, age `[systems, known, known × age]` and stale
- * `[systems, known, stale]`.
+ * density `[systems]`, age `[systems, known, known × age]`, stale
+ * `[systems, known, stale]` and potential `[systems, systems, unscanned]`.
  */
 export interface Frame {
 	mode: FrameMode;
@@ -286,8 +290,9 @@ function leafAgeWeights(edges: readonly number[]) {
  * only while the whole group projects below one pixel. Accumulate moments
  * before rounding to the frame buffers. A single occupied band already
  * has an exact mean and deviation in the shared summary. */
-function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandProfile, crowd: Float32Array, hidden: number) {
-	const { range, counts, mergeLy } = profile;
+function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandProfile, crowd: Float32Array, hidden: number, potential: boolean) {
+	const { range, counts, unscanned, mergeLy } = profile;
+	const totals = potential ? unscannedCounts(layer) : undefined;
 	const centers = new Float64Array(bands), variances = new Float64Array(bands);
 	for (let b = 0; b < bands; b++) {
 		const low = Math.max(range.min, heightEdges[b - 1] ?? range.min);
@@ -304,10 +309,11 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 		for (let b = profile.bandWindow?.first[block] ?? 0; b < end;) {
 			if (!counts[base + b]) { b++; continue; }
 			const first = b;
-			let weight = 0, sum = 0, square = 0;
+			let weight = 0, sum = 0, square = 0, without = 0;
 			do {
 				const count = counts[base + b], y = centers[b];
 				weight += count;
+				if (potential && unscanned) without += unscanned[base + b];
 				sum += count * y;
 				square += count * (variances[b] + y * y);
 				b++;
@@ -320,6 +326,11 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 			frame.size[n] = size;
 			frame.crowd[n] = crowd[i];
 			frame.record[n] = i;
+			if (totals) {
+				frame.c1[n] = weight;
+				// Older tiles have only a number for the whole cell. Spread it over the heights of its systems.
+				frame.c2[n] = unscanned ? without : weight * totals[i] / layer.systems[i];
+			}
 			frame.c0[n++] = weight;
 		}
 	}
@@ -330,7 +341,8 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 export function buildFrame(frame: Frame, sources: readonly FrameSource[], style: FrameStyle): Frame {
 	const mode = frameMode(style);
 	frame.revision++;
-	frame.measured = mode === "realistic" && sources.some(source => source.kind === "cells" && source.profile);
+	const potential = mode === "potential";
+	frame.measured = (mode === "realistic" || potential) && sources.some(source => source.kind === "cells" && source.profile);
 	frame.lights.clear();
 	const threshold = style.threshold;
 	let total = 0;
@@ -379,6 +391,11 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 				record[n] = i;
 				c0[n] = 1;
 				if (plain(mode)) continue;
+				if (potential) {
+					c1[n] = 1;
+					c2[n] = Number(withoutScan(tile, i));
+					continue;
+				}
 				const day = days[i];
 				if (day === unknownDay) c1[n] = c2[n] = 0;
 				else {
@@ -387,13 +404,13 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 				}
 			}
 		} else if (frame.measured && source.profile) {
-			n = appendBands(frame, n, source.layer, source.profile, cellCrowding(source.layer), source.hidden);
+			n = appendBands(frame, n, source.layer, source.profile, cellCrowding(source.layer), source.hidden, potential);
 		} else {
 			const { layer, hidden } = source;
 			const size = layer.cellLy;
 			const crowding = cellCrowding(layer);
 			const deviations = mode === "realistic" ? hazeSpread(layer) : layer.stdY;
-			const weights = plain(mode) ? undefined : cellAgeWeights(layer, threshold);
+			const weights = plain(mode) ? undefined : potential ? unscannedCounts(layer) : cellAgeWeights(layer, threshold);
 			for (let i = 0; i < layer.count; i++) {
 				if (hidden && hidden & 1 << cellQuadrant(layer, i)) continue;
 				const systems = layer.systems[i];
@@ -406,7 +423,7 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 				record[n] = i;
 				c0[n] = systems;
 				if (weights) {
-					c1[n] = systems - unknownCount(layer, i);
+					c1[n] = potential ? systems : systems - unknownCount(layer, i);
 					c2[n] = weights[i];
 				}
 				n++;
@@ -462,6 +479,10 @@ export const maxCellStars = 8;
 export const densityStops = ["#113a38", "#1a6452", "#2a9577", "#3fd3a8", "#8df3d6"];
 /** Sequential ramp for both age readings, newest or none (yellow) to oldest or all (purple); lightness falls along it, so old reports recede. */
 export const ageStops = ["#fbd46d", "#f07a4a", "#c9477a", "#8a3fa6", "#4b3a9e"];
+/** Share of the known systems without a scan on file, none to all. Its low end is dark, so that a crowded place where most is scanned stays in the background. */
+export const shareStops = ["#2b3642", "#2f5a66", "#2f9488", "#8fcf6a", "#f4f58a"];
+/** What a scanned system adds to the brightness of the unscanned ones, so that the shape of the galaxy still shows. */
+export const scannedLight = 0.03;
 export const unknownColor = "#6b7785";
 /** A resolved system in the density reading: lighter than the top of the ramp, so points read as points. */
 export const starColor = "#ffffff";
@@ -525,6 +546,7 @@ const over = (color: number, alpha: number, r: number, g: number, b: number) => 
 	Math.round(r + ((color & 0xff) - r) * alpha), Math.round(g + ((color >> 8 & 0xff) - g) * alpha), Math.round(b + ((color >> 16 & 0xff) - b) * alpha));
 export const diskTable = new Uint32Array(256).map((_, i) => over(diskRamp[i], hazeAlphas[i], nightR, nightG, nightB));
 export const ageTable = lookupTable(ageStops);
+export const shareTable = lookupTable(shareStops);
 export const backgroundPixel = pack(bgR, bgG, bgB);
 export const starPixel = pack(...channelsOf(starColor) as [number, number, number]);
 export const populatedPixel = pack(...channelsOf(populatedColor) as [number, number, number]);
@@ -810,9 +832,12 @@ function pushStar(state: SplatState, x: number, y: number, opacity: number, radi
 	state.starCount = n + 1;
 }
 
-/** Color of a resolved item: the star color for density, else its place on the age ramp, gray when unknown. */
+/** Color of a resolved item: the star color for density, else its place on the ramp of the mode, gray when unknown. */
 export const itemColor = (mode: FrameMode, known: number, value: number) =>
-	plain(mode) ? starPixel : known > 0 ? ageTable[Math.max(0, Math.min(255, Math.round(255 * value / known)))] : unknownPixel;
+	plain(mode) ? starPixel : known > 0 ? (mode === "potential" ? shareTable : ageTable)[Math.max(0, Math.min(255, Math.round(255 * value / known)))] : unknownPixel;
+
+/** How large a resolved item is drawn next to those of the other modes: a star without a scan stands out from the scanned ones. */
+export const itemRadius = (mode: FrameMode, value: number) => mode !== "potential" ? 1 : value > 0 ? 1.3 : 0.7;
 
 /** Pyramid level whose pixels are the cloud's kernel at this many cloud pixels per CSS pixel. */
 const kernelLevel = (cloudPerCss: number) => Math.max(0, Math.min(cloudLevels - 1, Math.ceil(Math.log2(cloudKernel * cloudPerCss) - 0.01)));
@@ -1020,7 +1045,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 			}
 			if (star > faintStar) {
 				const nearness = flat ? 1 : Math.sqrt(p.distance / depth);
-				const radius = starRadius(spacing) * dpr * (nearness < starDepthScale[0] ? starDepthScale[0] : nearness > starDepthScale[1] ? starDepthScale[1] : nearness);
+				const radius = starRadius(spacing) * itemRadius(mode, w2) * dpr * (nearness < starDepthScale[0] ? starDepthScale[0] : nearness > starDepthScale[1] ? starDepthScale[1] : nearness);
 				const color = itemColor(mode, w1, w2);
 				if (!cells) {
 					const light = frame.lights.get(i);
@@ -1084,7 +1109,8 @@ export const toneOf = (density: number) => Math.min(1, Math.log1p(density * tone
 export function toneMap(state: SplatState, mode: FrameMode) {
 	const { cloudWidth, cloudHeight, cloudScale, channels, width, height, pixels } = state;
 	const cloud = state.levels[0], stride = state.levelWidth[0];
-	const real = mode === "realistic";
+	const real = mode === "realistic", potential = mode === "potential";
+	const hues = potential ? shareTable : ageTable;
 	const lift = real ? state.lift : 0;
 	const gain = toneRange / (real ? hazeLimit(lift, state.pitch) : brightDensity), scale = 255 / Math.log1p(toneRange);
 	const lifted = 1 + (hazeGlow[1] - 1) * lift;
@@ -1122,7 +1148,8 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 				pixel = pack(Math.round(groundR), Math.round(groundG), Math.round(groundB));
 			}
 			if (density > 0) {
-				const tone = Math.min(255, Math.log1p(density * gain) * scale) | 0;
+				const amount = potential ? cloud[o + 3] + scannedLight * (density - cloud[o + 3]) : density;
+				const tone = Math.min(255, Math.log1p(amount * gain) * scale) | 0;
 				const resolved = cloud[o + 1];
 				// The cloud dims toward `cloudFloor` where the systems under the pixel are drawn as stars.
 				const dim = (resolved > 0 ? 1 - fade * Math.min(1, resolved / density) : 1) * opacity;
@@ -1133,7 +1160,7 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 					const known = cloud[o + 2];
 					let r = unknownR, g = unknownG, b = unknownB;
 					if (known > 0) {
-						const color = ageTable[Math.max(0, Math.min(255, Math.round(255 * cloud[o + 3] / known)))];
+						const color = hues[Math.max(0, Math.min(255, Math.round(255 * cloud[o + 3] / known)))];
 						const share = Math.min(1, known / density);
 						r += ((color & 0xff) - r) * share;
 						g += ((color >> 8 & 0xff) - g) * share;

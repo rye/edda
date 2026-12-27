@@ -41,11 +41,11 @@ export const fixtureSystems = [
 	{ address: 1004n, x: 400, y: 20, z: 600, seenDay: today - 500, flags: 0 },
 ];
 
-export type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid; generation?: string; format?: 1 | 2 };
+export type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid; generation?: string; format?: 1 | 2 | 3 };
 export type Fetched = { path: string; signal: AbortSignal };
 export type TileTraffic = { inflight: number; max: number };
 
-export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response>; /** Systems by address. */ readSystems?: (body: Record<string, unknown>) => Response; /** The trips of a commander. `body` is there for a change. */ expeditions?: (url: URL, body?: Record<string, unknown>) => Response | Promise<Response>; /** IDs of the commanders, if there are several. */ commanders?: readonly string[] },
+export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; /** The estimates of unlisted systems are switched on in this browser. */ estimates?: boolean; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response>; /** Systems by address. */ readSystems?: (body: Record<string, unknown>) => Response; /** The trips of a commander. `body` is there for a change. */ expeditions?: (url: URL, body?: Record<string, unknown>) => Response | Promise<Response>; /** IDs of the commanders, if there are several. */ commanders?: readonly string[] },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -66,6 +66,7 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 	}) => Promise<void>) {
 	const window = new Window({ url: `http://fixture.test${path}` });
 	window.HTMLCanvasElement.prototype.getContext = () => null;
+	if (options.estimates) window.localStorage.setItem("eddington.explorer.estimates", "true");
 	// All windows share what their elements inherit.
 	const { prototype } = window.HTMLElement, unmeasured = Object.getOwnPropertyDescriptor(prototype, "getBoundingClientRect");
 	if (options.boxes) prototype.getBoundingClientRect = function () { return new window.DOMRect(...options.boxes!(this as never)); };

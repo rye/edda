@@ -7,7 +7,7 @@ import type { TileImages } from "./tile-fade";
 import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import {
 	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
-	flatHazeSpacing, flatHazeMax, maxCellStars, diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, heightSpan, itemColor, unknownColor,
+	flatHazeSpacing, flatHazeMax, maxCellStars, diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, heightSpan, itemColor, itemRadius, scannedLight, shareStops, unknownColor,
 	closeStarGain, closeStarRadius, skyGlow, splitHeight, splitJitter, splitVariance,
 	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
 } from "./splat";
@@ -23,7 +23,7 @@ layout(location=0) in vec4 item; // position, cell edge
 layout(location=1) in vec4 stats; // crowding, sigma Y, system count or -(source index + 1), star radius
 layout(location=2) in vec4 tint;
 layout(location=3) in uint seed;
-layout(location=4) in vec2 ages; // known count and sum of age values or stale count
+layout(location=4) in vec2 ages; // known count and sum of age values, stale count or count without a scan
 uniform bool orthographic, realistic;
 uniform mat3 basis;
 uniform vec3 eye;
@@ -220,7 +220,7 @@ const screenFragment = header + `
 uniform highp sampler2D cloud;
 uniform float lift, closeUp, gain;
 uniform vec4 sky; // half-angle tangents, forward Y and up Y
-uniform bool realistic, hued;
+uniform bool realistic, hued, potential;
 uniform vec3 ramp[5];
 in vec2 uv;
 out vec4 color;
@@ -243,7 +243,8 @@ void main() {
 		color = vec4(ground, 1.);
 		return;
 	}
-	float tone = min(1., log(1. + sums.r * gain) / ${number(Math.log1p(toneRange))});
+	float amount = potential ? mix(sums.a, sums.r, ${number(scannedLight)}) : sums.r;
+	float tone = min(1., log(1. + amount * gain) / ${number(Math.log1p(toneRange))});
 	float t = pow(tone, ${number(toneGamma)});
 	vec3 hue = shade(t);
 	float alpha;
@@ -263,7 +264,8 @@ void main() {
 
 const ramp = (stops: readonly string[]) =>
 	new Float32Array(stops.flatMap(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)));
-const disk = ramp(diskStops), density = ramp(densityStops), age = ramp(ageStops);
+const disk = ramp(diskStops), density = ramp(densityStops), age = ramp(ageStops), share = ramp(shareStops);
+const isHued = (mode: Frame["mode"]) => mode !== "realistic" && mode !== "density";
 
 // Leaf systems precede cells so the two groups can use different point counts.
 export const instanceStride = 12;
@@ -271,7 +273,7 @@ const zero = { x: 0, y: 0, z: 0 };
 export function packInstances(frame: Frame, buffer: Float32Array, origin: Vec3 = zero) {
 	const bits = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.length);
 	let cell = frame.count - frame.cells, leaf = 0;
-	const hued = frame.mode === "age" || frame.mode === "stale";
+	const hued = isHued(frame.mode);
 	const lights = frame.lights.size ? frame.lights : undefined;
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
@@ -286,7 +288,7 @@ export function packInstances(frame: Frame, buffer: Float32Array, origin: Vec3 =
 			buffer[o + 4] = frame.crowd[i];
 			buffer[o + 5] = frame.spread[i];
 			buffer[o + 6] = cells ? frame.c0[i] : -(s + 1);
-			buffer[o + 7] = light?.radius ?? 1;
+			buffer[o + 7] = light?.radius ?? itemRadius(frame.mode, frame.c2[i]);
 			bits[o + 8] = hued ? itemColor(frame.mode, frame.c1[i], frame.c2[i])
 				: light?.pixel ?? (!cells && source.tile.systemFlags[frame.record[i]] & 2 ? populatedPixel : starPixel);
 			buffer[o + 10] = hued ? frame.c1[i] : 0;
@@ -444,7 +446,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			if (gl.isContextLost()) return false;
 			const size = deviceSize(viewport, dpr);
 			const flat = camera.mode === "2d", real = frame.mode === "realistic";
-			const hued = frame.mode === "age" || frame.mode === "stale";
+			const hued = isHued(frame.mode), potential = frame.mode === "potential";
 			const targetFormat = real ? gl.R16F : gl.RGBA16F;
 			// Keep the projection, spacing and integrated weights in CSS pixels.
 			// Rasterize flat and moving haze at half resolution. Stars remain sharp.
@@ -515,9 +517,10 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.viewport(0, 0, size.width, size.height);
 			gl.disable(gl.BLEND);
 			screen.use();
-			gl.uniform3fv(screen.uniform("ramp[0]"), real ? disk : hued ? age : density);
+			gl.uniform3fv(screen.uniform("ramp[0]"), real ? disk : potential ? share : hued ? age : density);
 			gl.uniform1i(screen.uniform("realistic"), +real);
 			gl.uniform1i(screen.uniform("hued"), +hued);
+			gl.uniform1i(screen.uniform("potential"), +potential);
 			const lift = hazeLift(camera.distance);
 			gl.uniform1f(screen.uniform("lift"), lift);
 			gl.uniform1f(screen.uniform("gain"), toneRange / (real ? hazeLimit(lift, flat ? 90 : camera.pitch) : brightDensity));

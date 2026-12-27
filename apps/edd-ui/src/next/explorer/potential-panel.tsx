@@ -1,4 +1,4 @@
-// The "Exploration potential" panel: reads the estimates of the cubes in view or in a
+// The "Estimated unlisted systems" panel, an advanced part of the exploration potential: reads the estimates of the cubes in view or in a
 // box, explains them in words, and looks up names for the gaps when asked.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -106,19 +106,10 @@ export const PotentialKey = ({ size }: { size?: SizeClass }) => <div className="
 	</p>
 </div>;
 
-/** The title and colors of the legend: three steps, not a ramp. */
-export const potentialRamp = {
-	title: "Exploration potential",
-	stops: [`${bandColors.low} 0 33%`, `${bandColors.some} 33% 67%`, `${bandColors.high} 67%`],
-	ends: ["Low", "High"],
-};
-
-/** The explanation in the help. */
-export const PotentialLegend = ({ size }: { size?: SizeClass }) => <>
-	<PotentialKey size={size} />
+/** What the numbers mean. */
+const Explanation = () => <>
 	<p className="readout">Color estimates how many systems are missing from this catalog. It uses gaps in numbered names and reports in nearby cubes. A missing system may already have visitors.</p>
 	<p className="readout">An estimate does not prove that a system exists. Gray and broken outlines do not mean that a cube is empty. Systems of other size classes share the same space and are not in the number.</p>
-	<p className="readout">Points and haze are the systems on the map, as in the realistic reading.</p>
 </>;
 
 function Names({ where, size, credentials }: { where: Cube; size: SizeClass; credentials: Credentials }) {
@@ -222,7 +213,7 @@ export function PotentialPanel({ plan, reading, credentials, region, choice, cho
 	const searchable = !!plan && plan.high[0] - plan.low[0] <= longestGapEdge && plan.high[2] - plan.low[2] <= longestGapEdge;
 	return <section className="panel explorer-potential" aria-labelledby={heading}>
 		<h2 id={heading}><button type="button" aria-expanded={open} aria-controls={details} onClick={() => setOpen(!open)}>
-			Exploration potential<Icon name={open ? "chevron-up" : "chevron-down"} /></button></h2>
+			Estimated unlisted systems<Icon name={open ? "chevron-up" : "chevron-down"} /></button></h2>
 		<PotentialKey size={plan?.size} />
 		<p className="caption" role="status">{status}
 			{plan?.clipped && <> · Center only</>}
@@ -231,6 +222,7 @@ export function PotentialPanel({ plan, reading, credentials, region, choice, cho
 		</p>
 		{!waiting && (error || sum && (!read || sum.unavailable > 0)) && <Button onClick={retry}>Try again</Button>}
 		<div id={details} hidden={!open}>{open && <>
+			<Explanation />
 			<RegionChoice {...region} />
 			<div className="controls">
 				<label>Size class <select value={choice ?? ""} onChange={event => choose(event.target.value ? event.target.value as SizeClass : undefined)}>

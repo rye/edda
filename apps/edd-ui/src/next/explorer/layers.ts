@@ -2,7 +2,7 @@
 // height summary and an age histogram: an explorer aggregate tile or the
 // coverage snapshot's galaxy grid (the fallback when no tiles are built).
 import type { CoverageData, DensityGrid } from "../feeds";
-import { aggregateBuckets, cellEdge, gridSize, tileBounds, tileKey, unknownBucket, type AggregateTile, type Manifest } from "./tile-format";
+import { aggregateBuckets, bands, cellEdge, gridSize, tileBounds, tileKey, unknownBucket, type AggregateTile, type Manifest } from "./tile-format";
 
 export interface AgeThreshold {
 	/** Threshold in `unit`s, e.g. 12 months or 30 days. */
@@ -43,6 +43,8 @@ export interface CellLayer {
 	meanY: Float32Array;
 	stdY: Float32Array;
 	heights?: Uint32Array;
+	/** The part of `heights` without a scan on file, from tile format 3 on. */
+	unscanned?: Uint32Array;
 	/** Bucket-major `buckets × count`, or null without ages. */
 	ages: Counts | null;
 	scheme: AgeScheme;
@@ -142,7 +144,7 @@ export function layerFromAggregate(manifest: Manifest, tile: AggregateTile): Cel
 	layer = {
 		key: tileKey(tile), originX: minX, originZ: minZ, cellLy: cellEdge(manifest, tile.level), width: gridSize, height: gridSize,
 		count: tile.count, cellX, cellZ, systems: tile.counts, populated: tile.populated, meanY: tile.meanY, stdY: tile.stdY,
-		heights: tile.heights, ages: tile.ages, scheme: manifestScheme(manifest),
+		heights: tile.heights, unscanned: tile.unscanned, ages: tile.ages, scheme: manifestScheme(manifest),
 	};
 	aggregateLayers.set(tile, layer);
 	return layer;
@@ -162,6 +164,22 @@ export function staleCount(layer: CellLayer, i: number, threshold: AgeThreshold)
 
 export const unknownCount = (layer: CellLayer, i: number) =>
 	layer.ages && layer.scheme.unknownBucket !== null ? layer.ages[layer.scheme.unknownBucket * layer.count + i] : layer.systems[i];
+
+const unscannedTotals = new WeakMap<CellLayer, Counts>();
+/**
+ * Systems without a scan on file, by record. Tiles before format 3 and snapshots do not know
+ * them all, only those that nobody ever dated, because they are known from plotted routes alone.
+ */
+export function unscannedCounts(layer: CellLayer) {
+	let totals = unscannedTotals.get(layer);
+	if (totals) return totals;
+	const { unscanned, count, ages, scheme } = layer;
+	totals = new Float64Array(count);
+	if (unscanned) for (let i = 0; i < count; i++) for (let b = bands * i; b < bands * (i + 1); b++) totals[i] += unscanned[b];
+	else if (ages && scheme.unknownBucket !== null) for (let i = 0; i < count; i++) totals[i] = unknownCount(layer, i);
+	unscannedTotals.set(layer, totals);
+	return totals;
+}
 
 /** Mean age position 0 (newest bucket) … 1 (oldest known bucket), or NaN without known ages. */
 export function ageValue(layer: CellLayer, i: number) {

@@ -23,28 +23,31 @@ import { SystemTuning, TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
-import { Legend, LegendBox, type MapReading, type Reading } from "./explorer/legend";
+import { Legend, LegendBox, type Reading } from "./explorer/legend";
 import { Icon } from "./ui";
-import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
+import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons, useRemembered } from "./explorer/toolbar";
 import { useClearView } from "./explorer/clear-view";
 import { drawRoute, type Route } from "./explorer/expedition/draw";
+import type { Lead } from "./explorer/expedition/leads";
 import { ExpeditionPanel } from "./explorer/expedition/panel";
 import { isMissing, useExpeditions } from "./explorer/expedition/progress";
 import { ExpeditionProgress } from "./explorer/expedition/progress-panel";
 import { drawPotential, pickCube, planCubes, type Plan, type Potential, type SizeClass } from "./explorer/potential";
 import { cubeText, PotentialPanel, usePotential } from "./explorer/potential-panel";
+import { areaOf, knowsScans, withoutScan, type Near, type Unscanned } from "./explorer/unscanned";
+import { UnscannedPanel } from "./explorer/unscanned-panel";
 import { RegionChoice, type RegionControl } from "./explorer/region-choice";
 import { holdSelection } from "./explorer/hold-selection";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
-import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
+import { cellCenter, layerFromAggregate, unscannedCounts, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, pickMark, pressReach, scaleBar, type Mark } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
 import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	buildFrame, createFrame, createSplatState, deviceSize, frameMode, frameSources, gridSource, pickCell, pickSystem, renderFrame, type FrameSource, type PickedCell,
+	buildFrame, createFrame, createSplatState, deviceSize, frameMode, frameSources, gridSource, pickCell, pickSystem, renderFrame, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
 import { slowTileMs, tileNotice } from "./explorer/tile-notice";
@@ -245,14 +248,14 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [step, age]);
 	// What the hue shows. A threshold always means the stale share, so the control and the map cannot disagree.
 	const colorMode = frameMode({ layer, threshold: step?.threshold ?? null });
-	// Estimates of unreported systems lie over the realistic map.
-	const showsPotential = layer === "potential" && !step;
-	const mapReading: MapReading = showsPotential ? "potential" : colorMode;
+	const showsPotential = colorMode === "potential";
+	/** Both are drawn as volumes of light with single systems in them, and with less detail while the view moves. */
+	const volume = colorMode === "realistic" || showsPotential;
 	const lastAge = useRef(initial.age);
 	useEffect(() => {
 		if (age !== null) lastAge.current = age;
 	}, [age]);
-	const chooseColor = (mode: MapReading) => {
+	const chooseColor = (mode: FrameMode) => {
 		if (mode === "stale") setAge(stepFor(steps, lastAge.current ?? 12)?.months ?? null);
 		else {
 			setLayer(mode);
@@ -420,26 +423,26 @@ function Explorer({ coverage, explorer, credentials }: {
 	const { x, y, z } = settled.target;
 	const nearby = useQuery({
 		queryKey: ["explorer-stars", revision, generation, x, y, z],
-		// The tints of the classes would look like estimates.
-		enabled: !!generation && mapReading === "realistic" && settled.mode === "3d" && settled.distance <= 250,
+		enabled: !!generation && colorMode === "realistic" && settled.mode === "3d" && settled.distance <= 250,
 		queryFn: async ({ signal }) => stellarResults(await runSearch({
 			path: "/v1/dashboard/search/galaxy/systems",
 			body: { center: [x, y, z], radius_ly: 250, limit: 100, filter: { star_classes: starClasses } },
 		}, signal, credentials)),
 		staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
 	});
-	const lights = camera.mode === "3d" && camera.distance <= 250 && mapReading === "realistic" ? nearby.data : undefined;
+	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
-	const moving = colorMode === "realistic" && !orbitAnchor && (!!projectionGoal.current || diskMoving(camera, settled, format === 2));
-	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? (moving ? flatMotionBudgets : hazeBudgets)
-		: moving ? movingBudgets(camera.distance, format === 2) : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
+	const measured = format !== undefined && format >= 2;
+	const moving = volume && !orbitAnchor && (!!projectionGoal.current || diskMoving(camera, settled, measured));
+	const budget = !volume ? undefined : camera.mode === "2d" ? (moving ? flatMotionBudgets : hazeBudgets)
+		: moving ? movingBudgets(camera.distance, measured) : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
 	// A new camera always selects against the latest cache. Hold the last
 	// moving map still during the debounce, even as more tiles arrive.
 	const selectionVersion = moving ? -1 : tileVersion;
 	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection; dust?: CellLayer } => {
 		if (source.kind === "tiles") {
-			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, budget, colorMode === "realistic");
+			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, budget, volume);
 			const root = source.cache.lookup("0/0/0");
 			return {
 				dust: root !== "absent" && root?.kind === "aggregate" ? layerFromAggregate(source.manifest, root) : undefined,
@@ -449,7 +452,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		if (source.kind === "snapshot") return { sources: [gridSource(source.choice.layer)], requests: [], signature: source.choice.layer.key };
 		return { sources: [], requests: [], signature: "" };
-	}, [source, camera, viewport, selectionVersion, budget, colorMode]);
+	}, [source, camera, viewport, selectionVersion, budget, volume]);
 	useEffect(() => {
 		if (source.kind !== "tiles") return;
 		source.cache.want(scene.requests, moving);
@@ -535,6 +538,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	/** The cube of the exploration potential that is selected, and the one at a point. */
 	const [cubeId, setCubeId] = useState<string>();
 	const cubeAt = useRef<(pixel: ScreenPoint) => Potential | undefined>(() => undefined);
+	/** Where the list of the exploration potential begins. */
+	const [spot, setSpot] = useState<Vec3>();
+	const [near, setNear] = useState<Near>();
 	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse, names = true) => {
 		const system = systemAt(pixel, reach, names);
 		if (system) {
@@ -545,6 +551,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		const cube = cubeAt.current(pixel);
 		if (cube) return void setCubeId(cube.id);
 		const hit = pickCell(frame, cameraRef.current, viewport, pixel);
+		if (frame.mode === "potential") {
+			const { mode, target } = cameraRef.current, point = unproject(projection(cameraRef.current, viewport), pixel);
+			// Flat, the map has no height of its own, so the list begins in the middle of the systems there.
+			if (point) setSpot({ x: point.x, y: mode === "2d" && hit ? hit.center.y : target.y, z: point.z });
+			return void setNear("spot");
+		}
 		if (hit) openPickedCell(hit);
 	}, [systemAt, frame, viewport, selectAddress, openPickedCell]);
 
@@ -601,6 +613,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	const covered = orrery.covered || orrery.moving;
 	/** The area of the expedition that somebody plans, which stays the same wherever the map goes, and the trip through it. */
 	const [expedition, setExpedition] = useState<Plan>();
+	/** The stars that it is planned to, if they are from the list of those without a scan. */
+	const [goals, setGoals] = useState<readonly Lead[]>();
+	const estimates = useRemembered("estimates", false);
+	const [unscanned, setUnscanned] = useState<readonly Unscanned[]>([]);
 	const [planned, setPlanned] = useState<Route>();
 	/** The trip that the commander follows. Nobody asks for it on a first visit, so an active one shows by itself. */
 	const trips = useExpeditions(credentials);
@@ -611,11 +627,11 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Not even one frame may show a stop of the commander who was chosen before.
 	const route = expedition ? planned : tripShown && followed?.revision === revision ? followed.route : undefined;
 	const plan = useMemo(() => {
-		if (!showsPotential || covered) return;
+		if (!showsPotential || !estimates.on || covered || goals) return;
 		if (expedition) return expedition;
 		const drawn = region === "box" && box;
 		return planCubes(searchBox, settled.target.y, drawn ? { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 } : settled.target, sizeClass);
-	}, [showsPotential, covered, searchBox, region, box, settled, sizeClass, expedition]);
+	}, [showsPotential, covered, searchBox, region, box, settled, sizeClass, expedition, estimates.on, goals]);
 	const potential = usePotential(plan, credentials);
 	const cube = potential.cubes.find(({ id }) => id === cubeId);
 	cubeAt.current = pixel => pickCube(potential.cubes, projection(cameraRef.current, viewport), pixel);
@@ -637,11 +653,12 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [targetsOpen, setTargetsOpen] = useState(false);
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
 	const targetMarks = useMemo(() => [
-		...targets.map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
-	], [targets, route]);
+		...[...targets, ...showsPotential && !expedition ? unscanned : []].map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
+	], [targets, unscanned, showsPotential, expedition, route]);
 	const commanderAt = commander.location?.position;
-	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : landmarks,
-		[commanderAt?.x, commanderAt?.y, commanderAt?.z, commander.location?.address]);
+	const pressed = showsPotential && near === "spot" ? spot : undefined;
+	const marks = useMemo(() => [...landmarks, ...pressed ? [{ name: "Chosen spot", priority: true, position: pressed }] : [], ...commanderAt ? [{ name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : []],
+		[pressed, commanderAt?.x, commanderAt?.y, commanderAt?.z, commander.location?.address]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
 	const [landing] = useState(() => new LandingTimer());
 	const [tileFade] = useState(() => new TileFade());
@@ -672,7 +689,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		const start = performance.now();
 		const canvas = canvasRef.current!, glCanvas = glRef.current!;
 		const size = deviceSize(viewport, dpr);
-		const canFade = scene.selection && frame.count && colorMode === "realistic"
+		const canFade = scene.selection && frame.count && volume
 			&& size.width * size.height <= maxFadePixels && !reducedMotion();
 		const fade = canFade && camera === settled;
 		tileFade.before(fade ? fadeView : undefined, scene.signature, start);
@@ -759,7 +776,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				const seen = day === undefined ? "" : ` · last seen ${formatDay(day, source.manifest.dayEpochMs) ?? "unknown"} (${formatAge(day, source.manifest.dayEpochMs, Date.now())})`;
 				const light = lights?.get(BigInt(hit.address));
 				const spectral = light ? ` · ${light.label}${light.observed ? " (system observed " + light.observed.slice(0, 10) + ")" : ""}` : "";
-				return `System ${hit.address}${spectral} · X ${number(hit.position.x)} Y ${number(hit.position.y)} Z ${number(hit.position.z)}${seen}`;
+				const scan = frame.mode !== "potential" || found?.kind !== "points" || found.tile.format < 3 ? "" : withoutScan(found.tile, hit.index) ? " · no scan on file" : " · scanned";
+				return `System ${hit.address}${spectral}${scan} · X ${number(hit.position.x)} Y ${number(hit.position.y)} Z ${number(hit.position.z)}${seen}`;
 			}
 		}
 		const estimated = cubeAt.current(pixel);
@@ -769,6 +787,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
 		const stale = threshold && found?.kind === "cells" && found.layer.ages
 			? ` · ${number(threshold.older.reduce((total, b) => total + found.layer.ages![b * found.layer.count + hit.index], 0))} not seen in ${threshold.label}` : "";
+		if (frame.mode === "potential" && found?.kind === "cells")
+			return `${where} · ${number(unscannedCounts(found.layer)[hit.index])} of ${number(hit.systems)} systems without a scan in ${ly(hit.sizeLy)} cell`;
 		return `${where} · ${number(hit.systems)} systems in ${ly(hit.sizeLy)} cell${stale}`;
 	}, [source, frame, viewport, threshold, lights]);
 	const queueHover = (pixel: ScreenPoint | null) => {
@@ -1030,14 +1050,18 @@ function Explorer({ coverage, explorer, credentials }: {
 		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, location.position));
 	}, [commander.latest, directory, selectAddress, fly]);
 	/** Selects a target's system and flies to it; without the directory there is no inspector to open. */
-	const chooseTarget = useCallback((system: TargetSystem) => {
+	const chooseTarget = useCallback((system: Pick<TargetSystem, "address" | "position">) => {
 		if (directory) selectAddress(system.address, system.position, true);
 		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, system.position));
 	}, [directory, selectAddress, fly]);
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
+	const planTrip = (area?: Plan, leads?: readonly Lead[]) => {
+		setExpedition(area);
+		setGoals(area && leads);
+	};
 	const closeExpedition = () => {
-		setExpedition(undefined);
+		planTrip();
 		window.requestAnimationFrame(() => {
 			const opener = stageRef.current?.querySelector<HTMLElement>("[data-plan-trip]");
 			(opener?.checkVisibility() ? opener : canvasRef.current)?.focus({ preventScroll: opener === null });
@@ -1151,7 +1175,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
 	const specks = !cpuOnly && !glUnavailable && !!scene.dust && !scene.dust.heights && camera.distance > 3000
 		&& (camera.mode === "3d" || scene.dust.cellLy * projection(camera, viewport).scale < 60);
-	const reading: Reading = { specks, camera, points: frame.count > frame.cells, classified: frame.lights.size, mode: mapReading, size: plan?.size, step, steps };
+	const reading: Reading = { specks, camera, points: frame.count > frame.cells, classified: frame.lights.size, mode: colorMode, scans: knowsScans(manifest), step, steps };
 	const trouble = source.kind === "tiles" ? source.cache.trouble(scene.requests) : undefined;
 	// Time only a view that stands still. A moving one asks for new tiles all the time.
 	const slow = useOverdue(loading && viewCamera === settled, slowTileMs, settled);
@@ -1198,12 +1222,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}
 		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={mapReading} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			trip={isMissing(trips.error) ? undefined : { on: tripShown, toggle: () => {
 				if (tripShown) return hideTrip();
-				setExpedition(undefined);
+				planTrip();
 				setTripAsked(true);
 			} }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -1274,10 +1298,13 @@ function Explorer({ coverage, explorer, credentials }: {
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
 				{targetsOpen && <TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
 					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
-				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setPlanned}
-					fly={flyToPlace} started={() => { setExpedition(undefined); setTripAsked(true); }} close={closeExpedition} />}
+				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} goals={goals} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setPlanned}
+					fly={flyToPlace} started={() => { planTrip(); setTripAsked(true); }} close={closeExpedition} />}
 				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={address} show={follow} fly={flyToPlace} close={hideTrip} />}
-				{showsPotential && <div hidden={!!expedition}><PotentialPanel plan={plan} reading={potential} credentials={credentials} region={{ ...regionControl, planTrip: plan && (() => setExpedition(plan)) }} choice={sizeClass} choose={setSizeClass}
+				{showsPotential && <div hidden={!!expedition}><UnscannedPanel tiles={source.kind === "tiles" ? { generation: source.feed.generation, manifest: source.manifest, cache: source.cache } : undefined}
+					places={{ spot, commander: commanderAt, view: settled.target }} near={near} setNear={setNear} credentials={credentials} show={setUnscanned} fly={chooseTarget}
+					plan={stars => planTrip(areaOf(stars), stars)} estimates={estimates} /></div>}
+				{showsPotential && estimates.on && <div hidden={!!expedition}><PotentialPanel plan={plan} reading={potential} credentials={credentials} region={{ ...regionControl, planTrip: plan && (() => planTrip(plan)) }} choice={sizeClass} choose={setSizeClass}
 					selected={cube} select={found => setCubeId(found?.id)} mapSource={source.kind === "tiles" ? `generation ${source.feed.generation} of ${source.feed.startedAt.slice(0, 10)}` : "a coarse snapshot"}
 					changeHeight={by => {
 						const from = projectionGoal.current ?? cameraRef.current;

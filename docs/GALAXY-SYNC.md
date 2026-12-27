@@ -1393,6 +1393,11 @@ memory and writes nothing: no scratch, no tiles, no generation.
 "$EDDINGTON" galaxy --root "$ROOT" explorer-tiles build --dry-run --limit-ranges 64
 ```
 
+The map's [stars without a scan](EXPLORATION-POTENTIAL.md) need tiles of format 3, and
+a volume in 3D needs at least format 2. The build makes format 1 unless `--format`
+says otherwise. Formats 2 and 3 stop before they are published, for a check.
+[Build and publish them](plans/EXPLORER-HEIGHT-BUILD.md) has the steps, the time and the space.
+
 It prints the heap size, bytes and rows read, the measured read rate, the
 projected rows, systems, scan time and scratch bytes, and the
 sample's leaf payload per system. A sample's tile counts and aggregate sizes do

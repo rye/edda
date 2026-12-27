@@ -2,7 +2,7 @@
 import { json } from "../src/http";
 import { outcomes } from "../test/eddn-fixtures";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
-import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
+import { buildPyramid, encodeLeaf, random, syntheticGalaxy, withUnscanned, type Pyramid } from "../test/explorer-fixtures";
 import { comparisonFixture, feedFixtures } from "../test/next-fixtures";
 import { largeSystem, missingElements } from "../test/orrery-fixtures";
 import { expeditionsPath, type ExpeditionsFeed } from "../src/next/explorer/expedition/progress";
@@ -100,7 +100,7 @@ const galaxy = () => {
 			z: Math.fround(25_900 + radius * Math.sin(angle)),
 		};
 	});
-	pyramid = buildPyramid(systems, { leafCap: 128, weight: clusterSize });
+	pyramid = buildPyramid(withUnscanned(systems), { format: 3, leafCap: 128, weight: clusterSize });
 	pyramid.manifestJson.leaf_cap = 128 * clusterSize;
 	return pyramid;
 };
@@ -120,7 +120,16 @@ function galaxyTile(key: string) {
 			x: scatter(tile.positions[i * 3]), y: tile.positions[i * 3 + 1], z: scatter(tile.positions[i * 3 + 2]),
 			seenDay: tile.seenDays[i], flags: tile.systemFlags[i],
 		};
-	}));
+	}), { format: 3 });
+};
+
+/** What the catalog has about a system of the map, as if every seventh had a scan by now. */
+const readUnscanned = (address: string, i: number) => {
+	const code = Number(BigInt(address) >> 16n & 0xffffn), letter = (at: number) => String.fromCharCode(65 + (code >> at) % 26);
+	return {
+		address, name: `Synthuea ${letter(0)}${letter(3)}-${letter(6)} d${code % 14}-${code % 97}`, position_ly: [0, 0, 0], star_class: ["K", "M", "G", "F", "TTS", "N", undefined][code % 7],
+		body_count: i % 7 === 6 ? 9 : null, updated_at: code % 3 ? ago(30 + code % 900) : null,
+	};
 };
 
 /** The answer to a request, or undefined if the server has none. */
@@ -153,7 +162,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.endsWith("/galaxy/systems") && Array.isArray(center) && (filter?.catalog || filter?.survey === "overview" || filter?.star_classes?.includes("B_supergiant"))) {
 		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
 	}
-	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(() => null) });
+	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(readUnscanned) });
 	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -162,7 +171,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	}
 	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system].filter(({ name }) => name.toLowerCase().startsWith((searchParams.get("q") ?? "").toLowerCase())), search_complete: true }) : reply({ error: "missing_query" }, 400);
 	if (pathname === "/v1/dashboard/galaxy/explorer") return reply({
-		status: "available", generation: "7", format: 1, started_at: ago(.6), completed_at: ago(.5), manifest: galaxy().manifestJson,
+		status: "available", generation: "7", format: 3, started_at: ago(.6), completed_at: ago(.5), manifest: galaxy().manifestJson,
 	});
 	const tile = pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/\d+\/(\d+\/\d+\/\d+)$/);
 	if (tile) {
@@ -215,13 +224,15 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 
 const inside = (address: string, view: string) => `/explorer?m=3d&t=${system.position_ly.join(",")}&d=2&yaw=20&pitch=30&system=${address}${view && `&view=${view}`}`;
 
+/** The estimates of unlisted systems are an advanced part, which this browser has switched on. */
+const estimates = 'localStorage.setItem("eddington.explorer.estimates", "true");';
 /** Opens the planner of a trip, plans one for a ship with this range, and shows its names to try if asked to. */
 const planTrip = (range = "", then = "") => `(async () => {
 	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
 	const button = text => () => [...document.querySelectorAll(".explorer-panels button")].find(button => button.textContent.startsWith(text) && !button.disabled);
-	if (document.querySelector(".explorer-potential h2 [aria-expanded=false]")) button("Exploration")().click();
+	if (document.querySelector(".explorer-potential h2 [aria-expanded=false]")) button("Estimated")().click();
 	// The start is the selected system, which is there once its record is.
-	(await wait(button("Plan expedition"))).click();
+	(await wait(() => [...document.querySelectorAll(".explorer-potential button")].find(button => button.textContent === "Plan expedition"))).click();
 	const form = await wait(() => document.querySelector(".explorer-panels form"));
 	// The system's own panel would hide the plan on a phone.
 	const set = (field, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };
@@ -285,8 +296,8 @@ export const pages: Page[] = [
 	...["2d", "3d"].flatMap((mode): Page[] => {
 		const path = `/explorer?m=${mode}&t=100,0,250&d=1100&yaw=20&pitch=50&layer=potential`;
 		return [
-			{ name: `galaxy-potential-${mode}`, path, low: true },
-			{ name: `galaxy-potential-cube-${mode}`, path, low: true, act: `(async () => {
+			{ name: `galaxy-potential-${mode}`, path, before: estimates, low: true },
+			{ name: `galaxy-potential-cube-${mode}`, path, before: estimates, low: true, act: `(async () => {
 				// The panel waits until the map is still before it asks.
 				const press = async text => {
 					for (let i = 0; i < 100; i++) {
@@ -295,22 +306,22 @@ export const pages: Page[] = [
 						await new Promise(done => setTimeout(done, 50));
 					}
 				};
-				if (document.querySelector(".explorer-potential h2 [aria-expanded=false]")) await press("Exploration");
+				if (document.querySelector(".explorer-potential h2 [aria-expanded=false]")) await press("Estimated");
 				await press("About");
 				await press("Find names");
 				for (let i = 0; i < 100 && !document.querySelector(".explorer-names ul"); i++) await new Promise(done => setTimeout(done, 50));
 				document.querySelector(".explorer-cube").scrollIntoView();
 			})()` },
-			{ name: `galaxy-potential-unread-${mode}`, path, state: "old" },
-			{ name: `galaxy-potential-missing-${mode}`, path, state: "down" },
+			{ name: `galaxy-potential-unread-${mode}`, path, before: estimates, state: "old" },
+			{ name: `galaxy-potential-missing-${mode}`, path, before: estimates, state: "down" },
 		];
 	}),
-	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-expedition-${mode}`, path: `/explorer?m=${mode}&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001`, low: true, act: planTrip("20"), quiet: 1500 })),
-	{ name: "galaxy-expedition-form", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", low: true, act: planTrip() },
-	{ name: "galaxy-expedition-names", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", act: planTrip("20", "names") },
-	...["stops", "trip"].map((part): Page => ({ name: `galaxy-expedition-${part}`, path: "/explorer?m=3d&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001", act: planTrip("20", part), quiet: 1500 })),
-	{ name: "galaxy-expedition-none", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", act: planTrip("2") },
-	{ name: "galaxy-expedition-unread", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", state: "old", act: planTrip("20") },
+	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-expedition-${mode}`, path: `/explorer?m=${mode}&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001`, before: estimates, low: true, act: planTrip("20"), quiet: 1500 })),
+	{ name: "galaxy-expedition-form", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", before: estimates, low: true, act: planTrip() },
+	{ name: "galaxy-expedition-names", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", before: estimates, act: planTrip("20", "names") },
+	...["stops", "trip"].map((part): Page => ({ name: `galaxy-expedition-${part}`, path: "/explorer?m=3d&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001", before: estimates, act: planTrip("20", part), quiet: 1500 })),
+	{ name: "galaxy-expedition-none", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", before: estimates, act: planTrip("2") },
+	{ name: "galaxy-expedition-unread", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", before: estimates, state: "old", act: planTrip("20") },
 	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-trip-${mode}`, path: `/explorer?m=${mode}&t=45,0,20&d=200&yaw=20&pitch=50`, low: true, before: following(activeExpedition), act: openTrip(), quiet: 1000 })),
 	{ name: "galaxy-trip-folded", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), quiet: 1000 },
 	{ name: "galaxy-trip-stops", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(activeExpedition), act: openTrip('panel.querySelectorAll("ol details").forEach(details => { details.open = true; }); panel.querySelector("ol").scrollIntoView();'), quiet: 1000 },
@@ -318,7 +329,10 @@ export const pages: Page[] = [
 	{ name: "galaxy-trip-map", path: "/explorer?m=3d&t=45,0,20&d=200&yaw=20&pitch=50", before: following(activeExpedition), act: openTrip('button("Show the trip").click();'), quiet: 1500 },
 	{ name: "galaxy-trip-unchecked", path: "/explorer?m=2d&t=45,0,20&d=200", as: "user", before: following(uncheckedExpedition), act: openTrip(), quiet: 1000 },
 	{ name: "galaxy-trip-finished", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(finishedExpedition), act: openTrip('button("Delete").click();'), quiet: 1000 },
-	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential" },
+	...[["whole", "m=2d"], ["whole-3d", "m=3d&d=70000&t=0,0,20000&yaw=20&pitch=45"], ["pockets", "m=2d&t=3000,0,9000&d=9000"], ["pockets-3d", "m=3d&t=3000,0,9000&d=9000&yaw=20&pitch=35"],
+		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3000,0,9000&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
+		.map(([part, view]): Page => ({ name: `galaxy-unscanned-${part}`, path: `/explorer?${view}&layer=potential`, quiet: 1500 })),
+	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	...(["", "?m=3d&t=0,0,25000&d=6600&yaw=0&pitch=30", `?m=3d&system=${system.address}`] as const).flatMap((view, index) => ["", slowTiles].map((slow): Page => ({

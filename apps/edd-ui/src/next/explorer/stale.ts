@@ -83,7 +83,6 @@ export interface Box { minX: number; maxX: number; minZ: number; maxZ: number; m
 export interface FrontierEntry extends TileId { bound: number }
 export interface StaleFrontier {
 	center: Vec3;
-	months: number;
 	box?: Box;
 	queue: FrontierEntry[];
 	/** Found but not yet confirmed rows, nearest first. */
@@ -92,16 +91,23 @@ export interface StaleFrontier {
 	emitted: number;
 	lastDistance: number;
 }
-export interface StaleSearch {
+export interface TileSearch {
 	center: Vec3;
-	months: number;
 	limit?: number;
 	tileBudget?: number;
 	manifest: Manifest;
 	loadTile: (key: string) => Promise<Tile | "absent">;
 	box?: Box;
-	/** Continue an earlier search; center, months, box and limit must be the same. */
+	/** Nothing farther away than this is looked for, in light years. */
+	reachLy?: number;
+	/** Continue an earlier search; its center, box, limit and what it looks for must be the same. */
 	frontier?: StaleFrontier;
+}
+export interface StaleSearch extends TileSearch { months: number }
+/** What a search looks for: how many there are per quadrant of an aggregate tile, and whether a record of a leaf is one. */
+export interface Finder {
+	quadrants: (tile: AggregateTile) => readonly number[];
+	matches: (tile: LeafTile, record: number) => boolean;
 }
 export interface StaleResult {
 	/** Newly confirmed rows, nearest first (distance, then address). */
@@ -109,7 +115,7 @@ export interface StaleResult {
 	/** True when every row of the full answer has been returned. */
 	complete: boolean;
 	/**
-	 * Every stale system nearer than this has been returned across the chain:
+	 * Every matching system nearer than this has been returned across the chain:
 	 * the frontier's nearest bound after a budget stop, the last row's
 	 * distance once `limit` rows are held, or Infinity when the tree is exhausted.
 	 */
@@ -187,19 +193,27 @@ class Heap {
 	}
 }
 
+/** Nearest systems to `center` that were last seen more than `months` ago. */
+export async function searchStale({ months, ...search }: StaleSearch): Promise<StaleResult> {
+	const threshold = staleThreshold(search.manifest, months);
+	if (!threshold) throw new Error(`${months} months is not one of the manifest's age steps.`);
+	return searchTiles(search, {
+		quadrants: tile => staleByQuadrant(tile, threshold),
+		matches: (tile, i) => isStaleDay(tile.seenDays[i], threshold.edgeDay),
+	});
+}
+
 /**
- * Nearest stale systems to `center`, best-first over the quadtree. Loads
+ * Nearest matching systems to `center`, best-first over the quadtree. Loads
  * tiles one at a time, at most `tileBudget` per call. Children whose
- * quadrant of the parent's cells holds no stale system are pruned. When
+ * quadrant of the parent's cells holds no match are pruned. When
  * the budget stops the walk, `frontier` resumes it and the next call
  * returns the following rows; `limit` counts rows across the whole chain.
  */
-export async function searchStale(search: StaleSearch): Promise<StaleResult> {
-	const { center, months, manifest, loadTile, box } = search;
+export async function searchTiles(search: TileSearch, { quadrants, matches }: Finder): Promise<StaleResult> {
+	const { center, manifest, loadTile, box, reachLy = Infinity } = search;
 	const limit = search.limit ?? defaultStaleLimit;
 	const tileBudget = search.tileBudget ?? defaultStaleTileBudget;
-	const threshold = staleThreshold(manifest, months);
-	if (!threshold) throw new Error(`${months} months is not one of the manifest's age steps.`);
 	const root = { level: 0, x: 0, z: 0 };
 	const resumed = search.frontier;
 	const heap = new Heap(resumed ? resumed.queue : intersects(manifest, root, box) ? [{ ...root, bound: squareDistance(manifest, center, root) }] : []);
@@ -219,7 +233,7 @@ export async function searchStale(search: StaleSearch): Promise<StaleResult> {
 		emitted += taken;
 	};
 	// Rows beyond the `limit − emitted` nearest pending ones can never be returned.
-	const cutoff = () => emitted + pending.length >= limit ? pending[limit - emitted - 1].distance : Infinity;
+	const cutoff = () => emitted + pending.length >= limit ? Math.min(reachLy, pending[limit - emitted - 1].distance) : reachLy;
 	while (heap.size && emitted < limit) {
 		const next = heap.peek();
 		confirm(next.bound);
@@ -227,7 +241,7 @@ export async function searchStale(search: StaleSearch): Promise<StaleResult> {
 		if (tilesLoaded >= tileBudget) {
 			return {
 				rows, complete: false, coveredRadiusLy: next.bound, tilesLoaded, absent, truncated,
-				frontier: { center, months, box, queue: [...heap.items], pending, emitted, lastDistance },
+				frontier: { center, box, queue: [...heap.items], pending, emitted, lastDistance },
 			};
 		}
 		heap.pop();
@@ -239,9 +253,9 @@ export async function searchStale(search: StaleSearch): Promise<StaleResult> {
 			continue;
 		}
 		if (tile.kind === "aggregate") {
-			const stale = staleByQuadrant(tile, threshold);
+			const found = quadrants(tile);
 			for (let i = 0; i < 4; i++) {
-				if (!(tile.childMask & 1 << i) || !stale[i]) continue;
+				if (!(tile.childMask & 1 << i) || !found[i]) continue;
 				const child = childId(tile, i);
 				if (!intersects(manifest, child, box)) continue;
 				const bound = squareDistance(manifest, center, child);
@@ -252,12 +266,11 @@ export async function searchStale(search: StaleSearch): Promise<StaleResult> {
 		truncated ||= tile.truncated;
 		const found: StaleRow[] = [];
 		for (let i = 0; i < tile.count; i++) {
-			const seenDay = tile.seenDays[i];
-			if (!isStaleDay(seenDay, threshold.edgeDay)) continue;
+			if (!matches(tile, i)) continue;
 			const x = tile.positions[3 * i], y = tile.positions[3 * i + 1], z = tile.positions[3 * i + 2];
 			if (!inBox(box, x, y, z)) continue;
 			const distance = Math.hypot(x - center.x, y - center.y, z - center.z);
-			found.push({ address: tile.addresses[i].toString(), x, y, z, seenDay, distance });
+			if (distance <= reachLy) found.push({ address: tile.addresses[i].toString(), x, y, z, seenDay: tile.seenDays[i], distance });
 		}
 		if (found.length) {
 			pending = pending.concat(found).sort(compareRows);
@@ -266,7 +279,7 @@ export async function searchStale(search: StaleSearch): Promise<StaleResult> {
 	}
 	confirm(Infinity);
 	return {
-		rows, complete: true, coveredRadiusLy: emitted >= limit ? lastDistance : Infinity, frontier: null,
+		rows, complete: true, coveredRadiusLy: emitted >= limit ? lastDistance : reachLy, frontier: null,
 		tilesLoaded, absent, truncated,
 	};
 }

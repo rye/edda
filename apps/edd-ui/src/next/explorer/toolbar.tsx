@@ -8,16 +8,16 @@ import { commanderPlace, unavailableText, type CommanderLocation } from "./comma
 import type { MapAudio } from "./audio/controls";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
-import type { MapReading } from "./legend";
+import type { FrameMode } from "./splat";
 import styles from "./toolbar.module.css";
 
 /** What the hue can show, with what each one means. */
-const colorModes: readonly (readonly [MapReading, string, string])[] = [
+const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
 	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
-	["potential", "Exploration potential", "Estimated systems missing from this catalog. Yellow means many, purple means few and gray means too little evidence."],
+	["potential", "Exploration potential", "Stars that nobody has shared a scan of. Brightness shows how many there are, and yellow that most of the known stars there have none."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }
@@ -119,8 +119,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
-	color: MapReading;
-	setColor: (mode: MapReading) => void;
+	color: FrameMode;
+	setColor: (mode: FrameMode) => void;
 	/** The ages that the map can compare with, and the chosen one. */
 	steps: readonly AgeStep[];
 	step?: AgeStep;

@@ -14,8 +14,8 @@ import { hostOf, kmPerAu, type SystemModel } from "./system";
 const leastRadius = { star: 5, planet: 2.6, moon: 1.7 };
 /** The radius in pixels of the point that marks a body at true scale as long as its real disc is smaller. */
 export const markerRadius = { star: 3, planet: 2.5, moon: 1.8 } as const;
-/** The size of an orbit on the screen, in pixels, at which it and its body appear, and at which they are all there. */
-export const orbitAppears = [7, 22] as const;
+/** The size of an orbit on the screen, in pixels, at which it and its body appear, and at which they are all there. Points need less room. */
+const orbitAppears = { larger: [7, 22], exact: [5, 12] } as const;
 
 const smooth = (from: number, to: number, value: number) => {
 	const share = Math.min(1, Math.max(0, (value - from) / (to - from)));
@@ -118,6 +118,11 @@ export class Scene {
 		this.shares = shares;
 	}
 
+	/** How much of what is drawn is true to scale. */
+	private get exact() {
+		return Math.max(0, 1 - this.shares.larger - this.shares.compressed);
+	}
+
 	/** Works out where all bodies are at a time. */
 	move(time: number) {
 		const { nodes } = this.model.orrery;
@@ -165,8 +170,8 @@ export class Scene {
 		const view = lens(camera, viewport, center);
 		const middle = this.middle(camera);
 		const { nodes } = this.model.orrery;
-		const { places, layout, sizes, shares: { larger, compressed }, shown: { place, screen, size, disc, pixels, visible, clear } } = this;
-		const exact = Math.max(0, 1 - larger - compressed);
+		const { places, layout, sizes, shares: { larger }, shown: { place, screen, size, disc, pixels, visible, clear } } = this;
+		const { exact } = this;
 		const scale = view.focal / view.distance, by = pixelScale(viewport);
 		for (let index = 0; index < this.count; index++) {
 			const at = index * 3;
@@ -278,7 +283,8 @@ export class Scene {
 		if (standsForPair(this.model, layout.radius, index)) return 1;
 		const by = layout.orbit[index]!;
 		let away = sizes.nearest[index]! * by;
-		let covered = this.drawnReach(parent), real = layout.radius[parent]! * this.ringed(parent);
+		// Real rings cover nothing that is not inside of them. Enlarged ones would be drawn over it.
+		let covered = size[parent]! + (this.drawnReach(parent) - size[parent]!) * (1 - this.exact), real = layout.radius[parent]! * this.ringed(parent);
 		if (partner >= 0) {
 			away += sizes.nearest[partner]! * layout.orbit[partner]!;
 			[covered, real] = [size[partner]!, layout.radius[partner]!];
@@ -313,7 +319,8 @@ export class Scene {
 		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!)) return 0;
 		const depth = Math.max(screen[node.parent * 3 + 2]!, view.distance * 0.05);
 		const across = node.semiMajorAxis * this.layout.orbit[index]! * view.focal / depth;
-		return smooth(orbitAppears[0], orbitAppears[1], across) * this.shown.clear[index]!;
+		const [from, to] = orbitAppears.larger.map((pixels, end) => pixels + (orbitAppears.exact[end]! - pixels) * this.exact);
+		return smooth(from!, to!, across) * this.shown.clear[index]!;
 	}
 
 	/** How far the rings of a body reach, in radii of it. */

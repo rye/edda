@@ -275,7 +275,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 }
 
 /* All of the options in a row would push each other down onto the panel. */
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
 	.orr-tools { flex: none; flex-wrap: nowrap; }
 	.orr .orr-more { display: block; }
 	.orr-options { display: none; }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { lens, projectTo, type OrreryCamera } from "../src/next/orrery/camera";
 import { barOf } from "../src/next/orrery/engine";
+import { lookOf, speckOf } from "../src/next/orrery/looks";
 import { markerRadius, Scene } from "../src/next/orrery/scene";
 import { drawnPart, grownAt, wishedPixels } from "../src/next/orrery/sizes";
 import { sharesOf, type Scale } from "../src/next/orrery/settings";
@@ -132,6 +133,39 @@ test("bodies are drawn with less of their size on a large window than on a phone
 	const port = { width: 1_440, height: 900 };
 	scene.view(first(scene, port), port);
 	expect(scene.shown.pixels[at(0)]!).toBeCloseTo(Math.max(5, 0.72 * 1.15 * wishedPixels("star", scene.model.entries[at(0)]!.body.radius_km!)), 0);
+});
+
+test("the star on the way in has the size that it ends up with", () => {
+	for (const port of [{ width: 1_440, height: 900 }, { width: 900, height: 700 }, phone]) {
+		const { scene, at } = made(compact);
+		const from = first(scene, port), { focal } = scene.view(from, port);
+		const ends = scene.starPixels(focal / from.distance, port);
+		expect(scene.shown.pixels[at(0)]!).toBeCloseTo((ends ** 4 + 5 ** 4) ** 0.25, 1);
+	}
+});
+
+test("to scale, a planet shows once its orbit is a few pixels away from the star", () => {
+	const { scene, at } = made(wide, "true"), larger = made(wide);
+	for (const [across, shows] of [[7, false], [10, true], [14, true]] as const) {
+		// The third planet is one astronomical unit away.
+		const from = camera(at(0), 260 / Math.tan(Math.PI / 8) * 1.04 / across, { pitch: 90 });
+		scene.view(from, viewport);
+		expect([across, scene.shown.visible[at(3)]! === 1]).toEqual([across, shows]);
+		larger.scene.view(from, viewport);
+		expect([across, larger.scene.shown.visible[at(3)]! === 1]).toEqual([across, false]);
+	}
+});
+
+test("a dark world is still bright enough to be found when it is only a speck", () => {
+	const classes = ["earth_like", "rocky", "water_world", "metal_rich", "gas_giant_class_5", "icy", "something new"];
+	for (const name of classes) for (let id = 0; id < 20; id++) {
+		const { base, second } = lookOf({ body_id: id, kind: "planet", class: name });
+		const speck = speckOf({ base, second });
+		expect(Math.max(...speck)).toBeGreaterThan(0.749);
+		// It keeps its hue.
+		const mixed = base.map((part, index) => part * 0.45 + second[index]! * 0.55);
+		speck.forEach((part, index) => expect(part / speck[1]).toBeCloseTo(mixed[index]! / mixed[1]!, 6));
+	}
 });
 
 test("a belt with a name of its own is no ring of the star, and hides none of its planets", () => {
@@ -301,7 +335,7 @@ test("to scale, a moon inside the point of its planet waits until it is clear of
 	expect([seen.has(0), seen.has(1)]).toEqual([true, true]);
 });
 
-test("a star with wide rings leaves room for the planets outside of them, and hides those inside", () => {
+test("a star with wide rings leaves room for the planets outside of them, and enlarged ones hide those inside", () => {
 	const kmPerAu = 149_597_870.7;
 	const ringed = (radius: number, reach: number): OrreryRecord => ({ ...wide, bodies: [...wide.bodies!.map(body => body.body_id ? body
 		: { ...body, radius_km: radius, rings: [{ ordinal: 1, name: "Larkspur Reach A Ring", class: "rocky", inner_radius_km: reach * 0.6, outer_radius_km: reach }] }),
@@ -314,7 +348,7 @@ test("a star with wide rings leaves room for the planets outside of them, and hi
 		const outside = planets.filter(id => !(inside as readonly number[]).includes(id));
 		for (const distance of [first(scene).distance, first(scene).distance / 4]) {
 			scene.view(camera(at(0), distance), viewport);
-			for (const id of planets) expect([radius, reach, scale, id, visible[at(id)]!]).toEqual([radius, reach, scale, id, +outside.includes(id)]);
+			for (const id of planets) expect([radius, reach, scale, id, visible[at(id)]!]).toEqual([radius, reach, scale, id, +(scale === "true" || outside.includes(id))]);
 			// What is drawn of the rings ends before the nearest orbit outside of them.
 			expect(scene.drawnReach(at(0)) + size[at(outside[0]!)]!).toBeLessThan(inside.length ? 0.74 * 0.99 : 0.4 * 0.81);
 		}

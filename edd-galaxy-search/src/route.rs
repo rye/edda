@@ -28,7 +28,7 @@ pub const MOST_LEG_LY: f64 = 5_000.0;
 /// The most stops that several legs or a table of jumps can have.
 pub const MOST_ROUTE_STOPS: usize = 64;
 /// The most jumps that a leg may need at least.
-const MOST_JUMPS: usize = 500;
+const MOST_JUMPS: usize = 300;
 /// The most systems to read from one map cell, which is 32 light-years wide. More of
 /// them hardly ever save a jump, except with boosts, because those need rare stars.
 const PER_CELL: usize = 96;
@@ -298,26 +298,27 @@ pub async fn plot_legs(
 	for leg in &legs {
 		leg.check(rules)?;
 	}
-	let mut plotted = Vec::new();
+	let mut plots = Vec::new();
 	let mut used = 0;
 	for (rest, mut leg) in (1..=u32::try_from(legs.len())?).rev().zip(legs.drain(..)) {
 		leg.used = used;
-		let share = plotter.left() / rest;
+		// Most legs need little, so one that needs more can have it.
+		let share = plotter.left() / rest.min(4);
 		let plot = plotter.plot(&leg, share).await?;
 		let end = plot.path.as_ref().map(|path| path.used);
-		plotted.push((leg, plot));
+		plots.push((leg, plot));
 		let Some(end) = end else {
 			break;
 		};
 		used = end;
 	}
-	let addresses = plotted.iter().flat_map(|(_, plot)| {
+	let addresses = plots.iter().flat_map(|(_, plot)| {
 		let path = plot.path.iter().flat_map(|path| &path.stars);
 		path.chain(plot.nearest.iter().map(|(star, _)| star))
 			.map(|star| star.address)
 	});
 	let facts = read_facts(db, addresses.collect()).await?;
-	let legs: Vec<Route> = plotted
+	let legs: Vec<Route> = plots
 		.into_iter()
 		.map(|(leg, plot)| plot.answer(&leg, rules, &facts))
 		.collect();
@@ -551,13 +552,13 @@ impl<'a> Plotter<'a> {
 		};
 		if fewest <= 1 {
 			// Nothing is on the way.
-			let stars = if fewest == 0 {
+			let ends = if fewest == 0 {
 				vec![leg.from]
 			} else {
 				vec![leg.from, leg.to]
 			};
 			let tank = self.rules.tank();
-			let path = Path::direct(stars, leg.used, tank);
+			let path = Path::direct(ends, leg.used, tank);
 			if path.used < tank || (path.used == tank && !leg.goes_on) {
 				return Ok(Plot {
 					status: RouteStatus::Found,
@@ -576,7 +577,11 @@ impl<'a> Plotter<'a> {
 			// A route is there already, so finding a better one gets less of the time.
 			let time = if plot.path.is_some() { time / 2 } else { time };
 			let end = start + time;
-			let read = self.atlas.read(self.db, corridor.cells(), end).await?;
+			let extra = plot.path.is_some();
+			let read = self
+				.atlas
+				.read(self.db, corridor.cells(), extra, end)
+				.await?;
 			if read != Read::Done {
 				if plot.path.is_none() {
 					plot.status = match read {
@@ -718,7 +723,7 @@ impl<'a> Plotter<'a> {
 				.collect::<HashSet<_>>();
 			// Counting takes the rest.
 			let end = start + time.mul_f64(0.6);
-			match self.atlas.read(self.db, cells, end).await? {
+			match self.atlas.read(self.db, cells, false, end).await? {
 				Read::Done => {}
 				// What was read may be enough for some of them.
 				Read::OutOfTime => table.status = RouteStatus::OutOfTime,
@@ -751,6 +756,11 @@ impl<'a> Plotter<'a> {
 	async fn fill(&mut self, stops: &[Star], table: &mut JumpTable) -> Result<bool> {
 		let atlas = std::mem::take(&mut self.atlas);
 		let (rules, stops, end) = (self.rules.clone(), stops.to_vec(), self.end);
+		// Somebody can name a system twice.
+		let all = (0..stops.len()).flat_map(|from| (0..stops.len()).map(move |to| (from, to)));
+		let same: Vec<_> = all
+			.filter(|&(from, to)| stops[from].address == stops[to].address)
+			.collect();
 		let work = tokio::task::spawn_blocking(move || {
 			let graph = Graph::new(&stops, atlas.stars.iter().copied(), &rules, [0.0; 3]);
 			let counted = count(&graph, &rules, end);
@@ -763,6 +773,9 @@ impl<'a> Plotter<'a> {
 				// More systems never make a route longer.
 				*jumps = counted.or(*jumps);
 			}
+		}
+		for (from, to) in same {
+			table.jumps[from][to] = Some(0);
 		}
 		Ok(is_late)
 	}

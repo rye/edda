@@ -104,7 +104,7 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 	};
 	let route = plot_route(&mut db, from, to, &careful, TIME).await?;
 	assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
-	assert!(route.stops.is_empty());
+	assert_eq!(route.stops.len(), 0);
 	assert_eq!(route.cut_off, Some(RouteEnd::Start));
 	let nearest = route.nearest_reached.unwrap();
 	assert_eq!((nearest.system.position_ly[0], nearest.jumps), (50.0, 2));
@@ -208,8 +208,9 @@ async fn legs_and_tables(db: &mut PgConnection) -> Result<()> {
 		]
 	);
 	assert_eq!(table.status, RouteStatus::NotFoundInCorridor);
-	let table = count_jumps(db, &[stops[8], stops[0], stops[3]], &rules, TIME).await?;
+	let table = count_jumps(db, &[stops[8], stops[0], stops[8]], &rules, TIME).await?;
 	assert_eq!(table.status, RouteStatus::Found);
+	assert_eq!(table.jumps[0], [Some(0), Some(8), Some(0)]);
 	for stops in [&stops[..1], &[stops[0]; 65]] {
 		let refused = plot_legs(db, stops, &rules, TIME).await.unwrap_err();
 		assert!(refused.is::<Refused>(), "{refused}");
@@ -301,7 +302,6 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 	let from = place(1, [0.0; 3]);
 	let plain = RouteRules::new(50.0);
 	let limit = edd_galaxy_search::DEFAULT_TIME;
-	let mut out = String::new();
 	for (length, what, rules) in [
 		(500.0, "50 ly", plain.clone()),
 		(1000.0, "50 ly", plain.clone()),
@@ -349,8 +349,8 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 		let start = Instant::now();
 		let to = place(2, [length, 0.0, 0.0]);
 		let route = plot_route(&mut db, from, to, &rules, limit).await?;
-		out += &format!(
-			"{name:8} {length:5} ly {what:14} {:5} ms {:?} jumps {:?}/{} sure {} corridor {:.0} systems {} crowded {}\n",
+		println!(
+			"{name:8} {length:5} ly {what:14} {:5} ms {:?} jumps {:?}/{} sure {} corridor {:.0} systems {} crowded {}",
 			start.elapsed().as_millis(),
 			route.status,
 			route.jumps,
@@ -361,6 +361,13 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 			route.searched.crowded_cells,
 		);
 	}
+	measure_tables(name, wide, &mut db).await
+}
+
+/// Prints the same for the jumps between stops in a cube.
+async fn measure_tables(name: &str, wide: f64, db: &mut PgConnection) -> Result<()> {
+	let plain = RouteRules::new(50.0);
+	let limit = edd_galaxy_search::DEFAULT_TIME;
 	for (stops, spread) in [(16_u32, 300.0), (64, 300.0), (64, 1000.0)] {
 		let stops: Vec<Place> = (0..stops)
 			.map(|number| {
@@ -387,7 +394,7 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 			),
 		] {
 			let start = Instant::now();
-			let table = count_jumps(&mut db, &stops, &rules, limit).await?;
+			let table = count_jumps(db, &stops, &rules, limit).await?;
 			let missing = table
 				.jumps
 				.iter()
@@ -395,8 +402,8 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 				.filter(|jumps| jumps.is_none())
 				.count();
 			let most = table.jumps.iter().flatten().flatten().max();
-			out += &format!(
-				"{name:8} {} stops in {spread} ly {what:8} {:5} ms {:?} missing {missing} most {most:?} corridor {:.0} systems {} crowded {}\n",
+			println!(
+				"{name:8} {} stops in {spread} ly {what:8} {:5} ms {:?} missing {missing} most {most:?} corridor {:.0} systems {} crowded {}",
 				stops.len(),
 				start.elapsed().as_millis(),
 				table.status,
@@ -406,7 +413,6 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 			);
 		}
 	}
-	println!("{out}");
 	Ok(())
 }
 

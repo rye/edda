@@ -371,14 +371,14 @@ impl Graph {
 			}
 			onward.push(found);
 		}
-		let mut stars = Vec::with_capacity(onward.len());
+		let mut route = Vec::with_capacity(onward.len());
 		let mut place = 0;
 		for layer in onward.iter().rev() {
 			let stop = layer.get(place)?;
-			stars.push(stop.visit.star as usize);
+			route.push(stop.visit.star as usize);
 			place = stop.next;
 		}
-		Some(stars)
+		Some(route)
 	}
 
 	/// The system that a search reached nearest to a stop, and how many jumps it took.

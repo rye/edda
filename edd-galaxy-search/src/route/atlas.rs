@@ -52,11 +52,13 @@ impl Atlas {
 		}
 	}
 
-	/// Reads those of some cells that are not read yet.
+	/// Reads those of some cells that are not read yet. An answer can do without what
+	/// is `extra`, so that is left alone if it is likely to be too much.
 	pub(super) async fn read(
 		&mut self,
 		db: &mut PgConnection,
 		cells: impl IntoIterator<Item = Cell>,
+		extra: bool,
 		end: Instant,
 	) -> Result<Read> {
 		let mut cells: Vec<Cell> = cells
@@ -68,9 +70,9 @@ impl Atlas {
 		if self.cells.len() + cells.len() > MOST_CELLS {
 			return Ok(Read::TooWide);
 		}
-		// What the cells so far had says whether it is worth beginning.
+		// As many as the cells so far had.
 		let expected = self.stars.len() * cells.len() / self.cells.len().max(1);
-		if self.stars.len() + expected > MOST_SYSTEMS {
+		if extra && self.stars.len() + expected > MOST_SYSTEMS {
 			return Ok(Read::TooMany);
 		}
 		let mut cells = &cells[..];

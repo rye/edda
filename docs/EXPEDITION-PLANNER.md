@@ -68,7 +68,8 @@ The calculation has a fixed budget of steps. If that runs out, the panel says so
 
 - **Jumps are lower bounds.** They are the distance in a straight line divided by the range. A leg
   over one jump is marked **Way not checked**, because it needs systems in between and the planner
-  does not look for them. The map draws it as a broken line.
+  does not look for them. The map draws it as a broken line. The search for a [route](ROUTES.md)
+  does, but the planner doesn't use it yet.
 - **The tank** starts full. Every jump counts as one of full range. The number of jumps per tank
   is yours to set. Four is only a guess.
 - **Stars that give fuel** are those of class O, B, A, F, G, K and M, with their giants and

@@ -117,6 +117,24 @@ async fn a_search_for_gaps_is_checked_before_the_database_is() {
 }
 
 #[tokio::test]
+async fn a_route_needs_a_start_before_the_database() {
+	let temp = Temp::new();
+	let router = routes(&query_test_app(&temp), None);
+	for path in [API, DASHBOARD] {
+		let path = format!("{path}/route");
+		let mut query = json!({"to_system": "Sol", "rules": {"jump_range_ly": 40}});
+		let refused = request(&path, "another-token-that-is-wrong", query.to_string());
+		let response = router.clone().oneshot(refused).await.unwrap();
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		let response = call(&router, &path, &query).await;
+		assert_eq!(response.status(), StatusCode::CONFLICT);
+		query["from_system"] = json!("Sol");
+		let response = call(&router, &path, &query).await;
+		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+	}
+}
+
+#[tokio::test]
 async fn an_estimate_is_authorized_and_checked_before_the_database_is() {
 	let temp = Temp::new();
 	let router = routes(&query_test_app(&temp), None);
@@ -497,6 +515,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	every_kind(&router, &query).await;
 	boxel_gaps(&router).await;
 	boxel_estimates(&router).await;
+	routes_to_a_system(&router).await;
 	valuable_bodies(&router, &mut writer).await?;
 	names_by_their_start(&router).await;
 	readers_with_other_rights_are_refused(&database, &mut db, &app, &query).await?;
@@ -744,6 +763,63 @@ async fn boxel_estimates(router: &Router) {
 			(around(-1, 1, "z"), "a to h"),
 			(around(1, 1, "d"), "longer than 0"),
 			(around(-5_000, 5_000, "d"), "at most 512 boxels"),
+		] {
+			let response = call(router, &path, &query).await;
+			assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+			let value = json_body(response).await;
+			assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
+		}
+	}
+}
+
+async fn routes_to_a_system(router: &Router) {
+	for path in [API, DASHBOARD] {
+		let path = format!("{path}/route");
+		// The commander is in a system that the catalog doesn't have.
+		let query = json!({"to_system": "sol", "rules": {"jump_range_ly": 40}});
+		let response = call(router, &path, &query).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		let value = json_body(response).await;
+		assert_eq!(value["status"], "found", "{value}");
+		assert_eq!(
+			(&value["jumps"], &value["is_fewest"]),
+			(&json!(1), &json!(true))
+		);
+		assert_eq!(value["start_context"]["kind"], "last_confirmed_commander");
+		assert_eq!(value["stops"][0]["name"], Value::Null);
+		assert_eq!(value["stops"][0]["position_ly"], json!([30.0, 4.0, 0.0]));
+		assert_eq!(value["stops"][1]["name"], "Sol");
+		assert_eq!(value["stops"][1]["address"], "10477373803");
+		// Nothing is known on the way, which is not to say that nothing is there.
+		let query = json!({"to_system": "Sol", "rules": {"jump_range_ly": 20}});
+		let value = json_body(call(router, &path, &query).await).await;
+		assert_eq!(value["status"], "not_found_in_corridor", "{value}");
+		assert_eq!(
+			(&value["stops"], &value["cut_off"]),
+			(&json!([]), &json!("start"))
+		);
+		assert_eq!(value["fewest_possible_jumps"], 2);
+		let query =
+			json!({"from_system": "Sol", "to_system": "Sol", "rules": {"jump_range_ly": 20}});
+		let value = json_body(call(router, &path, &query).await).await;
+		assert_eq!(
+			(&value["jumps"], &value["start_context"]["kind"]),
+			(&json!(0), &json!("system"))
+		);
+		for (query, hint) in [
+			(json!({"to_system": "Sol"}), "rules"),
+			(
+				json!({"to_system": "Nowhere", "rules": {"jump_range_ly": 20}}),
+				"unknown system",
+			),
+			(
+				json!({"to_system": "Sol", "rules": {"jump_range_ly": 0}}),
+				"1 to 500",
+			),
+			(
+				json!({"to_system": "Sol", "rules": {"jump_range_ly": 9, "speed": 1}}),
+				"speed",
+			),
 		] {
 			let response = call(router, &path, &query).await;
 			assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");

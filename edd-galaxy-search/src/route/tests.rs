@@ -1,5 +1,5 @@
 //! The search against one that tries everything, in small made-up regions.
-use super::*;
+use super::{graph::is_scoopable, *};
 
 /// Numbers from 0 to 1 that look random and are the same each time.
 struct Dice(u64);
@@ -83,8 +83,6 @@ fn try_all(stars: &[Star], rules: &RouteRules, goes_on: bool) -> Option<(usize, 
 	None
 }
 
-use graph::is_scoopable;
-
 fn search(stars: &[Star], rules: &RouteRules, goes_on: bool, end: Instant) -> Option<Path> {
 	let axis = [100.0, 20.0, -30.0];
 	let graph = Graph::new(&stars[..2], stars[2..].iter().copied(), rules, axis);
@@ -161,10 +159,10 @@ fn a_table_has_the_jumps_of_single_routes() {
 		let graph = Graph::new(&stars[..12], stars[12..].iter().copied(), &rules, [0.0; 3]);
 		let (table, is_late) = count(&graph, &rules, end);
 		assert!(!is_late);
-		for from in 0..12 {
-			for to in 0..12 {
+		for (from, row) in table.iter().enumerate() {
+			for (to, &counted) in row.iter().enumerate() {
 				if from == to {
-					assert_eq!(table[from][to], Some(0));
+					assert_eq!(counted, Some(0));
 					continue;
 				}
 				// The other stops are systems on the way like any other.
@@ -172,11 +170,7 @@ fn a_table_has_the_jumps_of_single_routes() {
 				let to_now = if to == 0 { from } else { to };
 				stars.swap(1, to_now);
 				let one = search(&stars, &rules, false, end).map(|path| path.jumps());
-				assert_eq!(
-					table[from][to].map(usize::from),
-					one,
-					"{from} {to} {rules:?}"
-				);
+				assert_eq!(counted.map(usize::from), one, "{from} {to} {rules:?}");
 				stars.swap(1, to_now);
 				stars.swap(0, from);
 			}

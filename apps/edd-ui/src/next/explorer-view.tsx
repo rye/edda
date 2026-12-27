@@ -1289,13 +1289,13 @@ function Legend({ mode, step, steps, classified, camera, specks }: { specks: boo
 			<p className="readout explorer-legend-title">{mode === "stale" && step ? `Share not seen in ${step.label}` : "Last seen"}</p>
 			<div className="density-ramp" style={gradient(ageStops)} aria-hidden="true" />
 			<p className="readout explorer-legend-ends">
-				{mode === "stale" ? <><span>None</span><span>All</span></> : <><span>Recently</span><span>{oldest ? `${oldest.label} ago or more` : "Long ago"}</span></>}
+				{mode === "stale" ? <><span>None stale</span><span>All stale</span></> : <><span>Recently</span><span>{oldest ? `${oldest.label} ago or more` : "Long ago"}</span></>}
 			</p>
 			<p className="readout explorer-legend-key"><span className="explorer-swatch" style={{ background: unknownColor }} aria-hidden="true" />Never dated</p>
 			<p className="readout">Brighter means more systems per square light year, on the same scale at every zoom.</p>
 		</>}
 		<p className="readout explorer-legend-key">
-			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" || mode === "realistic" ? starColor : ageStops.at(-1) }} aria-hidden="true" />
+			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" || mode === "realistic" ? starColor : ageStops[0] }} aria-hidden="true" />
 			A point is one system where stars resolve. Zoom in to separate them.
 		</p>
 		{(mode === "density" || mode === "realistic") && <p className="readout explorer-legend-key">

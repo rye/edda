@@ -1071,8 +1071,8 @@ tiles.
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
   blank radius means 100 ly, or no limit with a name.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
-  estimated scan value, biological signals or of one type of planet, through
-  `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
+  estimated scan value, biological signals, of one type of planet or with a mining
+  hotspot in a ring, through `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
   public scan of the last 180 days said at the time shown. Bodies with a public
   exobiology scan are left out. Someone may have landed since.
 
@@ -1273,14 +1273,25 @@ With reduced motion enabled, the camera goes straight to the system and
 stays there. A click can drift up to four CSS pixels without moving the map.
 The starting position determines which system you pick.
 
-**Fly to**, **Targets** and `T` open the nearest exploration targets: bodies with no
-footfall reported, with biological signals, or valuable to map. The list is
-measured from the commander's last confirmed position, the selected system or
-the view center, and groups bodies by system with the age of each report. The map
-numbers the listed systems, and a row flies to its system. "No footfall
-reported" is what one public scan said at that time, not proof that nobody has
-landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in the
-[typed galaxy tables](../../docs/GALAXY-SEARCH.md).
+**Fly to**, **Targets** and `T` open the nearest targets. **Find** has these groups:
+
+- Explore: bodies with no footfall reported, with biological signals, or valuable to map.
+- Sell discoveries: stations with Universal Cartographics or Vista Genomics.
+- Materials: places to farm a raw material, and raw, manufactured or encoded material traders.
+- Services: a large pad with repair and refuel, technology brokers and Interstellar Factors.
+- Mining: rings with a hotspot of a mineral.
+
+Each is a search of the [Search page](#search) with its form filled in
+(`src/next/explorer/targets.ts`), so both send the same request, and **Open on the Search
+page** goes there with the same choices. To add a target, add its fields to that list.
+
+The distances are measured from the commander's last confirmed position, the selected
+system or the view center. The list groups the results by system, with the age of each
+report. The map numbers the listed systems, the name of a system flies to it, and each
+result has a [bookmark](../../docs/BOOKMARKS.md) button. For a raw material, the farms that
+players reported come first, with their sources, and then the nearest bodies whose scans
+report it. "No footfall reported" is what one public scan said at that time, not proof that
+nobody has landed. A search that ran out of time says how far it got.
 
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. The

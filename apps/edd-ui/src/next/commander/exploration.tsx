@@ -75,7 +75,7 @@ function Body({ data, record }: { data: CommanderReads["bodyContext"]; /** Of th
 		const scan = reference?.dossier?.scan;
 		if (!reference || !scan?.planet_class) return undefined;
 		const reported = record && record.address === address ? record.bodies?.find(({ body_id, kind, class: of }) => String(body_id) === String(reference.body_id) && kind === "planet" && of) as SystemBody | undefined : undefined;
-		// The commander's own scan doesn't come with the pressure of its air, its rings or how fast it turns.
+		// The commander's own scan doesn't come with the pressure of its air, its volcanism, its rings or how fast it turns.
 		return pictureOf(reported ?? {
 			body_id: Number(reference.body_id), kind: "planet", class: scan.planet_class, landable: scan.landable, atmosphere: scan.atmosphere_type,
 			temperature_k: scan.temperature_k === null ? null : Number(scan.temperature_k),

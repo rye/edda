@@ -188,8 +188,9 @@ flat in float away;
 uniform vec3 forward, center, light, shine, pole;
 uniform vec3 base, second, detail, air, speck;
 uniform vec4 haze, wisps; // the air: its color and how much it hides, and its other color and how torn it is
-uniform float size, pixels, seed, rough, layer, glow, dense, share;
-uniform int kind;
+uniform vec4 fresh, heat; // what volcanoes bring up and how much, and the light of hot ground
+uniform float size, pixels, seed, rough, layer, glow, dense, young, share;
+uniform int kind, way;
 uniform vec4 rings[4]; // from, to, layer
 uniform int ringCount;
 uniform vec4 storms[${mostStorms}]; // the sine of its latitude, longitude, and size
@@ -234,7 +235,7 @@ vec4 craters(vec3 x, float pixel) {
 		float wide = 0.14 + 0.3 * r.x * r.x;
 		vec3 to = x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4;
 		float d = length(to) / wide;
-		if (r.z < 0.35 || d > 1.7) continue;
+		if (r.z < 0.35 + 0.65 * young || d > 1.7) continue;
 		float rim = 0.3 / 0.7 * exp(-9. * (d - 1.) * (d - 1.));
 		// The slope turns around at the rim, which would shimmer if it took less than a pixel or two.
 		float inside = clamp((1. - d) * wide / (2. * pixel) + 0.5, 0., 1.);
@@ -249,11 +250,19 @@ vec3 relief(vec3 q, out vec3 steep) {
 	for (int i = 0; i < 4; i++) {
 		float dense = i == 0 ? 2.3 : i == 1 ? 5.1 : i == 2 ? 11.7 : 27.;
 		float part = smoothstep(5., 16., pixels / dense);
-		if (part <= 0.) break;
+		if (part <= 0. || (i > 1 && young > 0.6)) break;
 		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * vec4(vec3(dense), 1.) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.), dense / pixels);
 	}
 	steep = 0.35 * 1.7 * wide.xyz + 0.22 * 5.3 * small.xyz + pits.xyz * rough;
 	return vec3(wide.w, small.w, pits.w);
+}
+/**
+ * Lines that wind over the ground, from 0 to 1 at their middle. The larger thin is, the thinner they are, but never
+ * thinner than some pixels, or they would break into dots that flicker. Those that had to get wider are fainter for that.
+ */
+float cracks(vec3 x, int octaves, float thin) {
+	float from = clouds(x, octaves), wide = max(1., 1.5 * fwidth(from) * thin), line = max(0., 1. - abs(from) * thin / wide);
+	return line * line / wide;
 }
 vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
 
@@ -314,6 +323,7 @@ void main() {
 
 	vec3 ground = vec3(0.);
 	float gloss = 0., veil = 0., ember = 0.;
+	vec3 burning = vec3(0.);
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (glowing && kind == ${surface.gas}) {
 		// Ovals, around which the bands part.
@@ -380,6 +390,43 @@ void main() {
 			gloss = 0.25;
 		}
 		ground *= 1. + 0.5 * clamp(here.z * rough, -0.35, 0.4);
+		if (way == 1) {
+			// Wide cracks and a net of narrow ones, both only where the ground is active.
+			vec3 bent = q + 0.12 * vec3(small, wide, -small);
+			// A calm world has a few small places close to each other, so that every side of it has some. Heat adds larger ones.
+			float calm = 1. - smoothstep(0.05, 0.35, fresh.a), quiet = 0.36 - 0.6 * min(fresh.a, 0.22), busy = 0.36 - 0.6 * fresh.a + 0.5 * calm;
+			float few = smoothstep(quiet, quiet + 0.14, 1.22 * noise(q * 2.7 + 19.) + 0.25 * small);
+			float open = max(few, smoothstep(busy, busy + 0.26, wide + 0.3 * small + 0.12));
+			float line = cracks(bent * 2.3 + 5., min(octaves, 5), 17. - 5. * fresh.a);
+			// Where it is wide it has a crust, which breaks into plates.
+			line *= mix(1., 1. - 0.88 * smoothstep(0.02, 0.3, abs(noise(bent * 15.) + 0.5 * noise(bent * 33.))), smoothstep(0.3, 0.8, line));
+			float net = cracks(bent * 6.1 + 11., min(octaves, 4), 15.);
+			float melt = max(open * max(line, net * (0.14 + 0.26 * fresh.a)), few * net * (0.7 - 0.3 * fresh.a));
+			ground *= 1. - 0.6 * open;
+			burning = fresh.rgb * (0.012 * open * fresh.a + 1.1 * melt) + vec3(0.35, 0.2, 0.03) * melt * melt * melt;
+		} else if (way == 2) {
+			// A few places in a field of ash, brighter with an orange ring around some.
+			vec3 x = q * 2.6 + 3. + 0.12 * vec3(small, wide, -small);
+			ivec3 cell = ivec3(floor(x - 0.5));
+			for (int n = 0; n < 8; n++) {
+				ivec3 one = cell + ivec3(n & 1, (n >> 1) & 1, n >> 2);
+				vec3 r = random3(one + 40);
+				float d = length(x - vec3(one) - 0.5 - (r.yzx - 0.5) * 0.5) / (0.1 + 0.16 * r.x);
+				if (r.z > 0.25 + 0.4 * fresh.a || d > 3.) continue;
+				ground = mix(ground, detail, 0.55 * exp(-2.5 * (d - 1.7) * (d - 1.7)) * step(0.4, r.y));
+				ground = mix(ground, vec3(0.1, 0.08, 0.07), 0.85 * (1. - smoothstep(0.5, 1.2, d)));
+				// No smaller than a pixel or so, but fainter.
+				float wider = max(1., 8. * aa / (0.1 + 0.16 * r.x));
+				burning += fresh.rgb * 1.6 * exp(-14. * d * d / (wider * wider)) / (wider * wider);
+			}
+		} else if (way > 2) {
+			// Fresh ice covers whole plains, or lies in streaks where it fell.
+			float bright = way == 3 ? smoothstep(0.12 - 0.4 * fresh.a, 0.55 - 0.4 * fresh.a, small + 0.5 * wide)
+				: max(cracks(q * vec3(3.4, 3.4, 1.1) + 0.35 * wide, min(octaves, 4), 3.2), smoothstep(0.62, 0.8, -s.z + 0.3 * small)) * (0.45 + 0.55 * fresh.a);
+			ground = mix(ground * 0.8, fresh.rgb * (0.93 + 0.2 * small), 0.85 * bright);
+		}
+		// Low ground is hotter than what sticks out.
+		if (heat.a > 0.) burning += heat.rgb * heat.a * mix(clamp(0.55 - 1.3 * small - 0.6 * wide, 0.08, 1.4), 1., heat.a * heat.a);
 		// One with fewer pixels has no room for shades.
 		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (1. - haze.a) * (steep * along);
 	}
@@ -417,6 +464,8 @@ void main() {
 	float rim = pow(1. - facing, mix(5.6, 1.6, dense));
 	float dusk = smoothstep(-0.28, 0.5, dot(n, light));
 	c += toLinear(air) * rim * dusk * mix(0.5, 1., dense) * (1. - 0.6 * haze.a);
+	// The more air there is, the more it glows itself instead of the ground below it.
+	c += mix(burning, heat.rgb * heat.a * 0.7 * (0.4 + 0.6 * facing), haze.a);
 	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
 	c = pow(max(c, 0.), vec3(1. / 2.2));
 	// A speck is a mark on the map and shows its color from any side.

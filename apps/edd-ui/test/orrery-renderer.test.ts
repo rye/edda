@@ -5,6 +5,7 @@ import { giantStrip, ringStrip, stripLength } from "../src/next/orrery/profiles"
 import { Scene } from "../src/next/orrery/scene";
 import { Engine, sample } from "../src/next/orrery/engine";
 import { bodyFragments, drawnBy } from "../src/next/orrery/shaders";
+import * as shaders from "../src/next/orrery/shaders";
 import { surface } from "../src/next/orrery/looks";
 import { readSystem, type SystemBody } from "../src/next/orrery/system";
 import { singleStar } from "./orrery-fixtures";
@@ -74,6 +75,27 @@ test("the shaders get the air of a world", () => {
 	expect((world(null, 90).values.haze as number[])[3]).toBe(0);
 });
 
+test("the shaders get what comes out of the ground, and how hot it is", () => {
+	const world = (volcanism: string | null, temperature_k: number, more: Partial<SystemBody> = {}) => given({ class: "rocky", landable: true, atmosphere: null, volcanism, temperature_k, ...more });
+	const ways = { major_rocky_magma: 1, minor_silicate_vapor_geysers: 2, water_magma: 3, major_nitrogen_geysers: 4 };
+	for (const [volcanism, way] of Object.entries(ways)) for (const kelvin of [130, 900]) {
+		const { look: { fresh, heat, young, base }, values } = world(volcanism, kelvin);
+		expect(values.way).toBe(way);
+		expect(values.fresh).toEqual(about([...fresh!.color, fresh!.much]));
+		expect(values.young).toBeCloseTo(young!);
+		expect(values.heat).toEqual(about(kelvin > 800 ? [...heat!.color, heat!.much] : [...base, 0]));
+	}
+	const { values } = world(null, 130);
+	expect([values.way, (values.fresh as number[])[3], (values.heat as number[])[3], values.young]).toEqual([0, 0, 0, 0]);
+	// The lines of Europa are part of its ground.
+	const europa = given({ body_id: 10, class: "icy", atmosphere: null }, { address: "10477373803" });
+	expect(europa.look.fresh!.kind).toBe("scars");
+	expect(europa.values.way).toBe(0);
+	const hot = world(null, 2_000, { atmosphere: "hot_thick_silicate_vapor", pressure_atm: 5.5, landable: false });
+	expect((hot.values.heat as number[])[3]).toBeGreaterThan(0.5);
+	expect((hot.values.haze as number[])[3]).toBeGreaterThan(0.9);
+});
+
 test("each giant and each ring is drawn with its own strip", () => {
 	const { canvas, strips, bodies, rings } = recorder(), renderer = createRenderer(canvas)!;
 	const scene = new Scene(readSystem(singleStar)), viewport = { width: 1200, height: 900 };
@@ -139,6 +161,15 @@ test("there is a program for each kind of ground, and the one with it draws it",
 	expect([gas, cloud, star, hole].map(drawnBy)).toEqual([0, 0, 0, 0]);
 	expect([rock, ice, land, water].map(drawnBy)).toEqual([1, 1, 2, 2]);
 	for (const [index, name] of ["glowing", "bare", "living"].entries()) expect(bodyFragments.map(fragment => fragment.includes(`${name} = true`))).toEqual([0, 1, 2].map(program => program === index));
+});
+
+test("no shader has a smooth step with the larger edge first, which can be anything", () => {
+	let steps = 0;
+	for (const [name, source] of Object.entries(shaders)) for (const text of [source].flat()) if (typeof text === "string") for (const [step, from, to] of text.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g)) {
+		steps++;
+		expect(Number(from), `${step} in ${name}`).toBeLessThan(Number(to));
+	}
+	expect(steps).toBeGreaterThan(100);
 });
 
 test("each body is drawn by the program for its ground, whatever was drawn before it", () => {

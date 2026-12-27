@@ -315,6 +315,7 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 		body_id: String(found.body_id),
 		body_name: found.name,
 		sub_type: found.class,
+		body: found,
 		landable: found.landable,
 		distance_to_arrival_ls: found.arrival_ls,
 		terraforming: found.terraforming && words(found.terraforming),

@@ -109,7 +109,8 @@ hashes open their React routes.
 
 | Part | For |
 | --- | --- |
-| `Hero`, `SystemArt`, `StarField`, `Star`, `Planet` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
+| `Hero`, `StarField`, `Star` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
+| `SystemArt`, `Planet` | A system or a planet as artwork. From `../ui/system-art`, because the looks of planets are not in what every page loads first |
 | `Banner` | The top of a page about a person: an insignia, a name and a few facts |
 | `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
 | `Stat`, `StatStrip`, `Ring`, `Meter`, `Scale`, `FillBox` | Single numbers, shares, values on both sides of zero, and counts |
@@ -193,6 +194,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   size and the mass of a ring. `giants.ts` has the palettes and bands, and by hand the four giants of Sol, by their numbers
   in that system. `profiles.ts` turns both into strips of colors once per body, which the shaders and the pictures share. A
   ring that weighs little for its size is a faint veil. `ringSolidity` is how much an ordinary one hides of what is behind it.
+  `pictureOf` is worked out once per record of a body and address, and every page asks it, so a planet looks the same
+  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
@@ -416,13 +419,18 @@ only when you enable it. As you zoom into a system, the sound clears as
 the planets appear. You can also start listening with **Sound** in the
 system header. The last sound continues while you visit other dashboard
 pages in the same tab. Use **Mute** in the system header, **Map sound** in
-the explorer or the speaker button on other pages to stop it. Hiding the
-tab suspends playback. Reloading starts with sound off.
+the explorer or the speaker button on other pages to stop it. After you
+mute from the dashboard header, the same button lets you resume the last
+mix until you leave that page. Hiding the tab suspends playback.
+Reloading starts with sound off.
 
 Tidal adds a slow pulse and sustained harmony inside a system. As a body
 fills the view, its chord blends in. On the flat map, selecting a body
 brings in its voice. Stars vary by class. Planet and moon voices draw
 on composition, rings, life-bearing classes and biological signals.
+Herbig Ae/Be, Wolf–Rayet, carbon, S and MS stars, black holes and other
+unassigned stellar classes keep the system harmony. Ammonia worlds share
+the Stone voice with rocky bodies.
 
 Administrators can choose **Maintenance → Map sound → Tune on the galaxy map**
 or **Options → Tune map sound**. Choose **Listen**, select a scale and fly to

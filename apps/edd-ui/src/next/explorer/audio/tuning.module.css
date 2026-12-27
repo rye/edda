@@ -23,5 +23,5 @@
 	background: var(--panel); padding: .5rem 1rem; color: var(--text);
 	font-size: var(--text-small); max-height: 25dvh; overflow: auto; overscroll-behavior: contain;
 }
-.system summary { color: var(--accent); cursor: pointer; }
+.system summary { min-height: 2.5rem; padding-block: .625rem; line-height: 1.25rem; color: var(--accent); cursor: pointer; }
 .system[open] summary { margin-bottom: .5rem; }

@@ -30,11 +30,13 @@ export function readTuning(text: string): Tuning {
 		throw new Error("Invalid map mix");
 	}
 	const tuning = structuredClone(parallax);
-	// Earlier exports have just the four Parallax stops.
+	// Older exports may omit some or all of the Tidal controls.
 	if (value.tidal !== undefined) {
+		if (!value.tidal || typeof value.tidal !== "object" || Array.isArray(value.tidal)) throw new Error("Invalid Tidal mix");
 		for (const key of tidalKeys) {
+			if (!Object.hasOwn(value.tidal, key)) continue;
 			const [, , min = 0, max = 100] = tidalControls[key];
-			const level = value.tidal?.[key];
+			const level = value.tidal[key];
 			if (!Number.isInteger(level) || level < min || level > max) throw new Error("Invalid Tidal mix");
 			tuning.tidal[key] = level;
 		}
@@ -127,7 +129,7 @@ export function TuningPanel({ settings, live, inert }: { inert?: boolean; settin
 		{live && <div className={styles.row}>
 			<h2>Map sound</h2>
 			<span>{Math.round(live.distance).toLocaleString()} ly · {scaleLabel(position)}</span>
-			<button type="button" onClick={live.audio.toggle}>{({ on: "Mute", loading: "Cancel", failed: "Retry sound", off: "Listen" })[live.audio.state]}</button>
+			<button type="button" onClick={live.audio.toggle}>{({ on: "Mute", loading: "Cancel", failed: "Retry sound", reload: "Reload page", off: "Listen" })[live.audio.state]}</button>
 			{live.audio.state === "on" && <label>Volume <input aria-label="Tuning volume" type="range" value={live.audio.volume}
 				onChange={e => live.audio.changeVolume(e.currentTarget.valueAsNumber)} /></label>}
 			<button type="button" onClick={live.close}>Close</button>

@@ -904,7 +904,7 @@ test("system links offer sound without autoplay and reserve the in-system mixer 
 	}
 });
 
-test("sound survives navigation and commander changes, and stops on mute or sign-out", async () => {
+test("playback follows navigation but failures stay on the page, and mute and sign-out stop sound", async () => {
 	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers, maintain: true }, async ({ get, click, waitFor, router, window, client, setSelect }) => {
 		const sound = await import("../src/next/explorer/audio/soundscape");
 		const fades: boolean[] = [];
@@ -920,18 +920,51 @@ test("sound survives navigation and commander changes, and stops on mute or sign
 			async close() { closed++; }
 		} });
 		let signedOut = false;
+		let pad: PromiseWithResolvers<Response> | undefined;
 		const request = globalThis.fetch;
 		globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) =>
 			signedOut && String(args[0]) === "/v1/account" ? new Response(null, { status: 401 }) :
+			pad && String(args[0]) === "/next/audio/pad.mp3" ? pad.promise :
 			String(args[0]).startsWith("/next/audio/") ? new Response("sample") : request(...args), request);
 		try {
-			const button = (action: string) => get(`[aria-label="${action} map sound"]`);
-			await waitFor(() => button("Play"));
-			await click(button("Play")!);
+			const button = (action: string) => get<HTMLButtonElement>(`[aria-label="${action} map sound"]`);
+			const search = () => act(async () => { await router.navigate({ to: "/search" }); });
+			const map = () => act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+			const commander = () => act(async () => { await router.navigate({ to: "/commander" }); });
+			const fail = async (action: "Play" | "Retry", page: "map" | "search") => {
+				pad = Promise.withResolvers<Response>();
+				await waitFor(() => get(".orr-head") && button(action));
+				await click(button(action)!);
+				await waitFor(() => button("Cancel"));
+				if (page === "search") {
+					await search();
+					await waitFor(() => !get(".explorer") && button("Cancel"));
+				}
+				const before = closed;
+				pad.resolve(new Response(null, { status: 404 }));
+				await waitFor(() => button("Retry") && closed === before + 1);
+				pad = undefined;
+			};
+			const notice = () => get('main [role="alert"]')?.textContent;
+			await fail("Play", "map");
+			await search();
+			await waitFor(() => !get(".explorer"));
+			expect(notice()).toBeUndefined();
+			expect(button("Retry")).toBeNull();
+
+			await map();
+			await fail("Retry", "search");
+			expect(notice()).toContain("Map sound unavailable");
+			await commander();
+			expect(notice()).toBeUndefined();
+			expect(button("Retry")).toBeNull();
+
+			await map();
+			await fail("Retry", "search");
+			expect(notice()).toContain("Map sound unavailable");
+			await click(button("Retry")!);
 			await waitFor(() => button("Mute"));
-			const leave = () => act(async () => { await router.navigate({ to: "/search" }); });
-			await leave();
-			await waitFor(() => !get(".explorer") && button("Mute"));
+			expect(notice()).toBeUndefined();
 			await act(async () => {
 				client.setQueriesData({ queryKey: ["commanders"] }, ["A", "B"].map(id => ({ id, name: id, is_available: true })));
 			});
@@ -940,32 +973,42 @@ test("sound survives navigation and commander changes, and stops on mute or sign
 			expect(window.localStorage.getItem("eddington.commander")).toBe("B");
 			const before = updates;
 			await waitFor(() => updates > before);
-			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+			await map();
 			await waitFor(() => get(".orr-head") && button("Mute"));
 			expect(graph).toHaveBeenCalledTimes(1);
 			expect(fades).toEqual([true]);
-			await leave();
+			await search();
 			await waitFor(() => !get(".explorer") && button("Mute"));
-			await click(button("Mute")!);
-			await waitFor(() => closed === 1);
+			const header = button("Mute")!;
+			header.focus();
+			await click(header);
+			await waitFor(() => closed === 4);
 			expect(fades).toEqual([true, false]);
-			expect(button("Mute")).toBeNull();
+			expect(button("Play")).toBe(header);
+			expect(document.activeElement).toBe(header);
+			await click(header);
+			await waitFor(() => button("Mute") === header);
+			expect(document.activeElement).toBe(header);
+			await click(header);
+			await waitFor(() => closed === 5);
+			await commander();
+			await waitFor(() => !button("Play"));
 
-			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+			await map();
 			await waitFor(() => button("Play"));
 			await click(button("Play")!);
 			await waitFor(() => button("Mute"));
 			signedOut = true;
 			await act(async () => { await client.refetchQueries({ queryKey: ["account"] }); });
-			await waitFor(() => closed === 2);
-			expect(fades).toEqual([true, false, true, false]);
+			await waitFor(() => closed === 6);
+			expect(fades).toEqual([true, false, true, false, true, false]);
 			expect(button("Mute")).toBeNull();
 		} finally {
 			graph.mockRestore();
 			globalThis.fetch = request;
 		}
 	});
-});
+}, 15_000);
 
 /** The triple as the system that the links here lead to: its pairs are the bodies 0 and 1. */
 const pairs = (url: URL) => /system\/\d/.test(url.pathname) ? Response.json({ ...triple, address: "1001", position_ly: [at.x, at.y, at.z] }) : answers(url);

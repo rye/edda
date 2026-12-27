@@ -6,7 +6,7 @@
 import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
 
 export type Ring = {
-	/** Belts of a star have ordinals from 101. */
+	/** Belts of a star have ordinals from 101, but only if a letter in their name says which one it is. */
 	ordinal: number;
 	name?: string | null;
 	class?: string | null;
@@ -84,6 +84,8 @@ export type SystemModel = {
 };
 
 const firstBelt = 101;
+/** A belt with a name of its own, such as Sol's Asteroid Belt, has the ordinal of a ring. */
+const isBelt = ({ ordinal, name }: Ring) => ordinal >= firstBelt || /\bbelt$/i.test(name ?? "");
 
 const kindOf = (body: SystemBody): Entry["kind"] =>
 	body.kind === "star" || body.kind === "planet" || body.kind === "barycenter" ? body.kind : "unknown";
@@ -123,7 +125,7 @@ export function readSystem(record: OrreryRecord): SystemModel {
 			// A pair of planets has a barycenter in between, and is not a moon for that.
 			moon: !!parent && (parent.kind === "planet" || parent.kind === "unknown" || parent.moon),
 			children: children[index]!, stations: stations.get(index) ?? [],
-			rings: rings.filter(ring => ring.ordinal < firstBelt), belts: rings.filter(ring => ring.ordinal >= firstBelt),
+			rings: rings.filter(ring => !isBelt(ring)), belts: rings.filter(isBelt),
 		});
 	}
 	const order: number[] = [];

@@ -87,6 +87,20 @@ test("the first view shows most planets of a wide system, as globes in the order
 	expect(wishedPixels("planet", 2_500)).toBeGreaterThan(wishedPixels("moon", 2_500));
 });
 
+test("a belt with a name of its own is no ring of the star, and hides none of its planets", () => {
+	const belt = { name: "Marlow's Belt", class: "rocky", inner_radius_km: 3e8, outer_radius_km: 5e8 };
+	const shown = (ordinal: number) => {
+		const { scene, at } = made({ ...wide, bodies: wide.bodies!.map(body => body.body_id ? body : { ...body, rings: [{ ...belt, ordinal }] }) });
+		const star = scene.model.entries[at(0)]!;
+		expect([star.rings.length, star.belts.length]).toEqual([0, 1]);
+		scene.view(first(scene), viewport);
+		return [...scene.shown.visible];
+	};
+	// Only the letter in a name such as `A Belt` gives it an ordinal from 101.
+	expect(shown(1)).toEqual(shown(101));
+	expect(shown(1).filter(share => share === 1).length).toBeGreaterThan(6);
+});
+
 test("the first view fits its kind of system", () => {
 	const seen = (record: OrreryRecord, port = viewport) => {
 		const { scene, at } = made(record);

@@ -168,7 +168,7 @@ requires the immediate predecessor and its snapshot to still be present.
 
 Whether a system has a scan is decided while the heap is read. `--unscanned-check` chooses how:
 
-- `bodies` (default) looks for a star or planet in `galaxy.body`, by primary key, and only for systems without a reported total.
+- `bodies` (default) looks for a star or planet in `galaxy.body`, by primary key, and only for systems without a reported total or a population.
 - `totals` skips that. It costs nothing more than format 2, and also counts systems whose bodies were scanned
   before anybody reported a total.
 

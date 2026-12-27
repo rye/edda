@@ -1371,7 +1371,7 @@ async fn report_bodies(db: &mut PgConnection, store: &Store) -> Result<[BTreeSet
 				.bind(total)
 				.execute(&mut *db)
 				.await?;
-		} else {
+		} else if !system.populated() {
 			by_totals.insert(system.address);
 			if !matches!(kind, Some(2 | 3)) {
 				by_bodies.insert(system.address);
@@ -1510,6 +1510,11 @@ async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
 		verify_coverage(&mut db, generation, &store).await?;
 	}
 	ensure!(expected[0].contains(&route));
+	let populated = |(i, s): (usize, &System)| i % 8 > 1 && s.populated();
+	ensure!(
+		store.systems.iter().enumerate().any(populated),
+		"no populated system lacks a total"
+	);
 	lower_format_only_when_asked(&url, dir, &mut db).await?;
 	remove_only_what_nobody_needs(&mut db).await?;
 	stored::rollback(&mut db, 3, 2).await?;

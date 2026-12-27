@@ -115,7 +115,7 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, bookmarks, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -132,6 +132,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	targets: Toggle;
 	/** The expedition that the commander follows. Undefined if the server keeps none. */
 	trip?: Toggle;
+	/** The marks of the player's bookmarks. Undefined for those who can't keep any. */
+	bookmarks?: Toggle;
 	orbit: Toggle;
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
@@ -201,12 +203,13 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 				<MenuFold icon="layers" label="Color by" value={shortColor}>{colors}</MenuFold>
 				<MenuFold icon="compass" label="Fly to">{places}</MenuFold>
 				<h3>Other pages</h3>
-				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
+				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="bookmark" to="/bookmarks">Bookmarks</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
 				<h3>Map</h3>
 				<div className={styles.wide}><MenuItem pressed={legend.on} hotkey="H" onClick={legend.toggle}>Legend and scale</MenuItem></div>
 			</>}
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
 				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
+			{bookmarks && <MenuItem icon="bookmark" pressed={bookmarks.on} onClick={bookmarks.toggle} note="Show them on the map.">Bookmarks</MenuItem>}
 			{/* Narrow windows have no room for the button beside this menu, nor for the legend. */}
 			<div className={styles.narrow}><MenuItem pressed={legend.on} onClick={legend.toggle} note="Show them at the bottom of the map.">Scale and position</MenuItem>
 				<MenuItem icon="layers" pressed={explain.on} onClick={explain.toggle} note="What the colors and points mean.">Legend</MenuItem></div>

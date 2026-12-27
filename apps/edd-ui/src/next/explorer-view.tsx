@@ -8,6 +8,8 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import { sessionContext } from "./access";
+import { bookmarkMarks, drawBookmarks, nameBookmarks } from "./bookmarks/map";
+import { useBookmarks } from "./bookmarks/state";
 import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
@@ -666,6 +668,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	const targetMarks = useMemo(() => [
 		...[...targets, ...listed].map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
 	], [targets, listed, route]);
+	const bookmarks = useBookmarks()?.bookmarks;
+	const bookmarksShown = useRemembered("bookmarks", true);
+	const kept = useMemo(() => bookmarksShown.on ? bookmarkMarks(bookmarks ?? []) : [], [bookmarks, bookmarksShown.on]);
 	const commanderAt = commander.location?.position;
 	const pressed = showsPotential && near === "spot" ? spot : undefined;
 	const marks = useMemo(() => [...landmarks, ...pressed ? [{ name: "Chosen spot", priority: true, position: pressed }] : [], ...commanderAt ? [{ name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : []],
@@ -743,13 +748,21 @@ function Explorer({ coverage, explorer, credentials }: {
 			}
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
-			spots.current = drawOverlay(context, {
-				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined), under: paintUnder,
+			const halo = token("--background", "#050403"), text = token("color", "#f6eee4");
+			let ribbons: ReturnType<typeof drawBookmarks> = [];
+			const others = drawOverlay(context, {
+				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+				under: (ctx, p) => {
+					const pressable = paintUnder?.(ctx, p);
+					if (kept.length) ribbons = drawBookmarks(ctx, p, viewport, kept, halo, dpr);
+					return pressable;
+				},
 				colors: {
-					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
+					text, halo, grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
 				},
 			});
+			spots.current = ribbons.length ? [...others, ...nameBookmarks(context, viewport, ribbons, others, { text, halo })] : others;
 		}
 		painted(camera, {
 			renderer: accelerated ? "WebGL2" : "CPU", draw: performance.now() - start,
@@ -763,7 +776,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			});
 		}
 	}, [frame, scene.dust, camera, viewport, dpr, moving, settled, tileFade, fadeView, landing, landed, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
-		marks, targetMarks, draft, box, region, paintUnder, cpuOnly, glUnavailable, painted]);
+		marks, targetMarks, kept, draft, box, region, paintUnder, cpuOnly, glUnavailable, painted]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -1237,7 +1250,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		<h1 className="visually-hidden">Galaxy explorer</h1>
 		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
-			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
+			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }} bookmarks={bookmarks && bookmarksShown}
 			trip={isMissing(trips.error) ? undefined : { on: tripShown, toggle: () => {
 				if (tripShown) return hideTrip();
 				planTrip();

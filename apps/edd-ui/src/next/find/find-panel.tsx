@@ -1,8 +1,10 @@
 // Below the search bar: the filters, what is set, and the matches.
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { sessionContext } from "../access";
+import { kindOf, pageOf } from "../bookmarks/api";
+import { useBookmarks } from "../bookmarks/state";
 import { materialCount } from "../commander-api";
 import { useRead } from "../commander/reads";
 import { FeedHttpError, ReaderRefused, readJson } from "../feeds";
@@ -15,7 +17,7 @@ import { Button, Icon } from "../ui";
 import { categories, categoryOf, chosen, nothing, type Category, type Find } from "./categories";
 import { carry, described, fullSearch, panelFields, searchOf } from "./filters";
 import type { FindKeys, FindList } from "./find-bar";
-import { plainText } from "./match";
+import { matches, plainText } from "./match";
 import { shortcuts, type Shortcut, type Sources } from "./shortcuts";
 import { modes } from "../search-modes";
 
@@ -98,11 +100,26 @@ export function FindPanel({ find, change, filtering, keys, input, onList, close 
 	}
 	const open = (to: string, params: object, search?: object) => () => { close(); void router.navigate({ to, params, search } as never); };
 
+	const onMap = useRouterState({ select: ({ location }) => location.pathname === "/explorer" });
+	const kept = useBookmarks()?.bookmarks;
+	const bookmarks = kept && usable && wants("bookmarks") ? matches(plainText(text), kept, ({ title, name, tags }) => [title, name, ...tags]).slice(0, limit) : [];
 	const found = systems.data?.systems ?? [], shown = category === "all" ? found.slice(0, 5) : found;
 	const hasFilters = Object.keys(filters).length > 0;
 	const unfiltered = hasFilters ? "Any with this name. The filters are for the full search." : undefined;
 	const more = "Type more of the name to narrow the list.";
 	const places: Partial<Record<Category, { options: Option[]; note?: string }>> = {
+		bookmarks: {
+			options: bookmarks.map(({ item }) => {
+				const page = pageOf(item), { system_address: address, system_name: name, position } = item;
+				return {
+					id: `bookmark ${item.place}`,
+					// The map selects its system, and every other page opens the place itself.
+					go: onMap && address && position ? () => { select({ address, name: name ?? `System ${address}`, position_ly: [...position], updated_at: null }); close(); }
+						: open(page.to, page.params, "search" in page ? page.search : undefined),
+					content: <span><strong>{item.title}</strong><small>{[item.title !== item.name && item.name, kindOf(item) !== "system" && item.system_name, ...item.tags].filter(Boolean).join(" · ") || "System"}</small></span>,
+				};
+			}),
+		},
 		systems: {
 			options: shown.map(row => ({ id: `system ${row.address}`, content: <span>{resultLabel(row)}</span>, go: () => { select(row); close(); } })),
 			note: unfiltered ?? (found.length > shown.length ? "The first 5. Choose Systems in the filters for more." : undefined),
@@ -210,7 +227,7 @@ export function FindPanel({ find, change, filtering, keys, input, onList, close 
 						if (row) setPicked(previous => new Map(previous).set(row.address, row));
 						set("system", row?.address ?? "");
 					}} />
-				</> : <p className="caption">{category === "engineers" ? "Engineers come from your own journal and have no filters." : "Choose what to look for to filter it."}</p>}
+				</> : <p className="caption">{category === "engineers" ? "Engineers come from your own journal and have no filters." : category === "bookmarks" ? "Your bookmarks have no filters here." : "Choose what to look for to filter it."}</p>}
 			</div>}
 			{chosen(find) > 0 && <div className="find-set">
 				<ul aria-label="Active filters">

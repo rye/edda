@@ -142,6 +142,10 @@ impl Accounts {
 		})))
 	}
 
+	pub(crate) fn database(&self) -> &Database {
+		&self.0.database
+	}
+
 	/// Ends event streams whose session another process has ended. Runs until shutdown.
 	pub async fn watch(self, shutdown: watch::Receiver<bool>) {
 		let inner = &self.0;

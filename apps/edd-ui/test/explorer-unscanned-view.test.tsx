@@ -256,6 +256,24 @@ test("bookmarks, the trail and the numbered stars have marks of their own, and h
 	});
 });
 
+test("found targets and the numbered stars each count from 1, and closing the targets leaves the stars", async () => {
+	const body = (address: string, x: number) => ({ system: { address, name: `Found ${address}`, position_ly: [x, 0, 60] }, body_id: 1, name: `Found ${address} 1`, distance_ly: x, class: "rocky", landable: true });
+	await explorer(view, { explorer: tiles(), readSystems: readSystems(), exploration: () => Response.json({ rows: [body("4001", 80), body("4002", 120)], search_complete: true }) }, async page => {
+		const { waitFor, click, key, all, get } = page, seen = recordOverlay(page);
+		await waitFor(() => list(page).length === 10);
+		await key("t");
+		await waitFor(() => get(".explorer-targets"));
+		await click(button(page, "Find targets"));
+		const numbers = () => seen.numbers.map(Number).toSorted((a, b) => a - b).join(" ");
+		await waitFor(() => numbers() === "1 1 2 2 3 4 5 6 7 8 9 10");
+		expect(seen.corners).toBe(10);
+		expect(all(".explorer-target-list > li")).toHaveLength(2);
+		await key("t");
+		await waitFor(() => numbers() === "1 2 3 4 5 6 7 8 9 10");
+		expect(seen.corners).toBe(10);
+	});
+});
+
 test("a system of the trail can be pressed on the map, with bookmarks around it", async () => {
 	const { address, position_ly } = changedTrail.steps[4];
 	const bookmark = { ...systemPlace({ address: "2001", name: "Kept", position: [100, 0, 103] }), title: "Kept", note: "", color: "blue" as const, tags: [], added_at_unix: 1 };

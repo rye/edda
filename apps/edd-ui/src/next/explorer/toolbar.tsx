@@ -5,6 +5,7 @@ import { SystemSearch } from "../system-directory";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
 import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
+import type { MapAudio } from "./audio/controls";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
 import type { FrameMode } from "./splat";
@@ -107,11 +108,16 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
 	help: Toggle;
-	/** The button of the menu that has the help, which gets the focus back. */
-	options: RefObject<HTMLButtonElement | null>;
+	options: {
+		/** Give focus back to this button when help or tuning closes. */
+		button: RefObject<HTMLButtonElement | null>;
+		audio: MapAudio;
+		tuning?: Toggle;
+	};
 	/** While something else covers the map. */
 	inert?: boolean;
 }) {
+	const { audio, tuning } = options;
 	const colorLabel = colorModes.find(([id]) => id === color)![1];
 	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls" inert={inert}>
 		<div className={styles.projection} role="group" aria-label="Projection">
@@ -141,12 +147,19 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			<h3>Landmarks</h3>
 			{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
 		</Menu>
-		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options}>
+		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options.button}>
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
 				note="Show zoom, turn and tilt controls on the map.">Map buttons</MenuItem>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>
+			<MenuItem pressed={audio.state === "on" || audio.state === "loading"} stay onClick={audio.toggle}
+				note={audio.state === "failed" ? "Sound unavailable. Select again to retry." : audio.state === "loading" ? "Loading…" : "Ambient sound and navigation cues."}>Map sound</MenuItem>
+			{audio.state === "on" && <label className={styles.age}>Volume
+				<input aria-label="Map sound volume" type="range" value={audio.volume} onChange={e => audio.changeVolume(e.currentTarget.valueAsNumber)} />
+				<output>{audio.volume}%</output>
+			</label>}
+			{tuning && <MenuItem pressed={tuning.on} onClick={tuning.toggle}>Tune map sound</MenuItem>}
 			<MenuItem icon="gauge" pressed={performance.on} disabled={performance.busy} onClick={performance.toggle} note="Choose the renderer and measure it.">Performance</MenuItem>
 			<MenuItem icon="info" hotkey="?" pressed={help.on} onClick={help.toggle} note="The map's controls and legend.">Help</MenuItem>
 		</Menu>

@@ -63,6 +63,10 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			if (read && path === "/next/app.css") {
 				return secured(head ? null : styles, 200, { "content-type": "text/css; charset=utf-8" });
 			}
+			if (read && /^\/next\/audio\/(bed|spark|flight|cello|pad|radio)\.mp3$/.test(path)) {
+				return secured(head ? null : Bun.file(`${import.meta.dir}/next/explorer/audio/${path.slice("/next/audio/".length)}`),
+					200, { "content-type": "audio/mpeg" });
+			}
 			if (read && path === "/next/app.js") {
 				return secured(head ? null : script, 200, { "content-type": "text/javascript; charset=utf-8" });
 			}

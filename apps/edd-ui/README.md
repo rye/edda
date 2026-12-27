@@ -452,6 +452,14 @@ mute from the dashboard header, the same button lets you resume the last
 mix until you leave that page. Hiding the tab suspends playback.
 Reloading starts with sound off.
 
+Choosing a system plays a short, soft chime, and so does landing there after a
+flight. Each system has its own: its address picks one to three notes and their
+order, spacing, brightness and place. If the class of the main star is known by
+then, cool stars sound warmer, and white dwarfs and neutron stars glassier.
+Choosing the same system again keeps the notes and varies only the touch. The
+notes are D, E, A and B, which fit every chord of the drone. They are in
+`src/next/explorer/audio/chime.ts`.
+
 Tidal adds a slow pulse and sustained harmony inside a system. As a body
 fills the view, its chord blends in. On the flat map, selecting a body
 brings in its voice. Stars vary by class. Planet and moon voices draw

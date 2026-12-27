@@ -26,14 +26,27 @@ const stepsByKey = [
 	["r", "Toward overhead", "chevron-up"], ["v", "Toward horizon", "chevron-down"],
 ] as const;
 
-export function MapButtons({ camera, step }: { camera: Camera; step: (key: string) => void }) {
-	const pitch = Math.abs(camera.pitch);
-	const limits = { "+": camera.distance <= minDistance, "-": camera.distance >= maxDistance,
+export const buttonsKey = "eddington.explorer.mapButtons";
+export function rememberedButtons() {
+	try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
+}
+
+type ButtonView = { camera: Camera; system?: never } | {
+	camera?: never;
+	system: { flat: boolean; right: number; below: number; compact: boolean };
+};
+
+export function MapButtons({ camera, system, step }: ButtonView & { step: (key: string) => void }) {
+	const pitch = Math.abs(camera?.pitch ?? 0);
+	const limits = camera && { "+": camera.distance <= minDistance, "-": camera.distance >= maxDistance,
 		r: pitch >= maxPitch, v: pitch <= minPitch, q: false, e: false };
-	return <div className={styles.camera} role="group" aria-label="Move the map">
-		{stepsByKey.slice(0, camera.mode === "3d" ? 6 : 2).map(([key, label, icon]) => {
-			const action = camera.pitch < 0 && key === "r" ? "v" : camera.pitch < 0 && key === "v" ? "r" : key;
-			return <CameraButton key={key} label={label} icon={icon} disabled={limits[key]} step={() => step(action)} />;
+	const flat = system ? system.flat : camera.mode === "2d";
+	return <div className={styles.camera} role="group" aria-label="Move the map" data-compact={system?.compact || undefined}
+		style={system && { right: system.right + 12, bottom: system.below + 10, zIndex: 2 }}>
+		{stepsByKey.slice(0, flat ? 2 : 6).map(([key, label, icon]) => {
+			const under = camera && camera.pitch < 0;
+			const action = under && key === "r" ? "v" : under && key === "v" ? "r" : key;
+			return <CameraButton key={key} label={label} icon={icon} disabled={limits?.[key] ?? false} step={() => step(action)} />;
 		})}
 	</div>;
 }
@@ -143,7 +156,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		</Menu>
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options}>
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
-				note="Show zoom, turn and tilt controls on the map.">Map buttons</MenuItem>
+				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>

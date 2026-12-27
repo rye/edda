@@ -20,7 +20,7 @@ import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { ControlsHelp } from "./explorer/controls-help";
-import { ExplorerToolbar, MapButtons } from "./explorer/toolbar";
+import { ExplorerToolbar, MapButtons, buttonsKey, rememberedButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -211,10 +211,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const flight = useRef(0);
 	const gliding = useRef(false);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
-	const buttonsKey = "eddington.explorer.mapButtons";
-	const [mapButtons, setMapButtons] = useState(() => {
-		try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
-	});
+	const [mapButtons, setMapButtons] = useState(rememberedButtons);
 	const toggleMapButtons = () => {
 		setMapButtons(!mapButtons);
 		try { window.localStorage.setItem(buttonsKey, String(!mapButtons)); } catch { /* Keep the in-memory choice. */ }
@@ -526,7 +523,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
 	}, [cancelReplay, cancelFlight, commit]);
 	const orrery = useOrrery({
-		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
+		mapButtons, available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
 		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
 		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),
 		starAt: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 24) ?? undefined : undefined, [source, frame, viewport]),
@@ -720,12 +717,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		};
 	}, [location.pathname, clearInput]);
 	useLayoutEffect(() => {
-		// Keep the orrery in control until the pinch finishes crossing, so it
-		// can reverse. The flat map can unmount before then and must hand off early.
-		if ((orrery.moving || orrery.covered) && [...returning.current.values()].some(({ source }) => source.matches(".orr-ink"))) return;
+		// Both system views keep the pinch through reversals. Transfer only
+		// once the galaxy has taken over, even if the flat map just unmounted.
+		if (returning.current.size && (orrery.moving || orrery.covered)) return;
 		if (orrery.covered) return clearInput();
 		const canvas = canvasRef.current;
-		// Reduced motion may remove the source in this same commit, releasing
+		// The transition may remove the source in this same commit, releasing
 		// capture. Pointer up and cancel already remove ended contacts.
 		if (canvas && returning.current.size === 2 && [...returning.current].every(([id, { source }]) =>
 			!source.isConnected || source.hasPointerCapture(id))) {

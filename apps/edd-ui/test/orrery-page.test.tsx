@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Window } from "happy-dom";
 import { act } from "react";
+import { lens } from "../src/next/orrery/camera";
 import { Engine, type Approach } from "../src/next/orrery/engine";
 import { waitShare } from "../src/next/orrery/handoff";
 import { engineVersion } from "../src/next/orrery/settings";
@@ -52,12 +53,13 @@ const wait = ({ waitFor }: Fixture, ms: number) => {
 /** The page fills the window, with the head and the foot of the orrery on top. */
 const boxes = (element: Element) => element.matches(".orr-head") ? [0, 0, 960, 70] as const : element.matches(".orr-foot") ? [0, 520, 960, 120] as const : element.matches(".orr-side") ? [0, 0, 0, 0] as const : [0, 0, 960, 640] as const;
 /** Lets windows draw, and gives the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. */
-async function withGraphics(readyMs: number, scenario: (seen: { approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>) {
+async function withGraphics(readyMs: number, scenario: (seen: { current: () => Engine | undefined; approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>) {
 	const approaches: Approach[] = [], marked: Approach["star"][] = [];
+	let current: Engine | undefined;
 	const { prototype } = Engine;
 	const replaced = {
 		working: { get: () => true },
-		prepare: { value: () => Bun.sleep(readyMs) },
+		prepare: { value(this: Engine) { current = this; return Bun.sleep(readyMs); } },
 		setApproach: { value(this: Engine, approach: Approach, ...rest: unknown[]) {
 			approaches.push(approach);
 			Reflect.apply(original.setApproach!.value, this, [approach, ...rest]);
@@ -66,7 +68,7 @@ async function withGraphics(readyMs: number, scenario: (seen: { approaches: Appr
 	const original = Object.fromEntries(Object.keys(replaced).map(key => [key, Object.getOwnPropertyDescriptor(prototype, key)]));
 	for (const [key, descriptor] of Object.entries(replaced)) Object.defineProperty(prototype, key, { ...descriptor, configurable: true });
 	try {
-		await scenario({ approaches, marked, drawable: window => {
+		await scenario({ current: () => current, approaches, marked, drawable: window => {
 			// The galaxy map draws the ring around the selected star right after the orrery is told where that is.
 			const context = new Proxy({}, { get: (_, key) => key === "measureText" ? () => ({ width: 10 }) : (x: number, y: number, radius: number) => {
 				if (key === "arc" && radius === 9) marked[approaches.length - 1] = { x, y };
@@ -641,8 +643,14 @@ test("a flat map pinch starting on a body and a station transfers both contacts 
 		expect(owners.get(2)).toBe(station);
 		await contact(fixture, button, "pointermove", 1, 440);
 		await contact(fixture, station, "pointermove", 2, 520);
+		await waitFor(() => where(fixture).orrery === "between");
+		expect(owners.get(1) === button && owners.get(2) === station).toBe(true);
+		await contact(fixture, button, "pointermove", 1, 370);
+		await contact(fixture, station, "pointermove", 2, 590);
+		await waitFor(() => where(fixture).orrery === "open");
+		await contact(fixture, button, "pointermove", 1, 440);
+		await contact(fixture, station, "pointermove", 2, 520);
 		await waitFor(() => owners.get(1) === galaxy && owners.get(2) === galaxy);
-		expect(get(".explorer")?.getAttribute("data-orrery")).toBe("between");
 		await waitFor(() => !get(".explorer")?.hasAttribute("data-orrery"));
 		await contact(fixture, galaxy, "pointermove", 1, 460);
 		await contact(fixture, galaxy, "pointermove", 2, 500);
@@ -747,4 +755,46 @@ test("resizing refits an untouched system but preserves a pan at the same zoom",
 			engine.dispose();
 		}
 	});
+});
+
+test("scrolling an embedded orrery cancels its initial pan and leaves it fitted", async () => {
+	await withGraphics(0, ({ current }) => explorer(page, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		await fixture.waitFor(() => current()?.end && fixture.get(".orr-strip"));
+		const ink = fixture.get(".orr-ink")!, engine = current()!;
+		engine["view"] = lens(engine["camera"], { width: 960, height: 640 });
+		const offset = engine["camera"].offset;
+		await contact(fixture, ink, "pointerdown", 1, 400);
+		await contact(fixture, ink, "pointermove", 1, 401, 331);
+		await fixture.waitFor(() => engine["camera"].offset !== offset);
+		await contact(fixture, ink, "pointercancel", 1, 401, 331);
+		expect(engine["camera"].offset).toEqual(offset);
+		expect(engine["fitted"]).toBe(true);
+	}));
+});
+
+test("Map buttons follow the galaxy preference inside a system and zoom out to the galaxy", async () => {
+	await withGraphics(0, ({ current }) => explorer(inside, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { all, click, get, key, waitFor } = fixture;
+		await drawn(fixture);
+		const controls = () => all('.orr [aria-label="Move the map"] button');
+		for (const label of ["Options", "Map buttons"]) await click(all(".explorer-toolbar button").find(b => b.textContent === label)!);
+		await click(button("Look at the system"));
+		await waitFor(() => controls().length === 6);
+		expect(controls().map(b => b.getAttribute("aria-label"))).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Toward overhead", "Toward horizon"]);
+		const engine = current()!;
+		engine["view"] = lens(engine["camera"], { width: 960, height: 640 });
+		const before = engine.direction;
+		await click(controls()[2]!);
+		expect(engine.direction.yaw).not.toBe(before.yaw);
+		await click(controls()[5]!);
+		expect(engine.direction.pitch).toBeLessThan(before.pitch);
+		await key("m", get(".orr-ink")!);
+		await waitFor(() => controls().length === 2);
+		const layer = get<HTMLElement>(".orr-map-over")!;
+		const initial = layer.style.transform;
+		await click(controls()[0]!);
+		expect(layer.style.transform).not.toBe(initial);
+		for (let i = 0; i < 20 && controls().length; i++) await click(controls()[1]!);
+		await waitFor(() => where(fixture).orrery === "galaxy");
+	}));
 });

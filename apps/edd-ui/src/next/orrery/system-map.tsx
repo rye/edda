@@ -16,6 +16,7 @@ import { css, ringLook } from "./looks";
 import { chartOf, groundText, namesOn, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
 import { beyond, bringIn, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
+import { MapButtons } from "../explorer/toolbar";
 import { useSystemTouch } from "./use-system-touch";
 import { StationIcon } from "./station-icon";
 import type { Entry, SystemModel } from "./system";
@@ -23,6 +24,8 @@ import type { Entry, SystemModel } from "./system";
 /** The size of the canvas, and what panels cover of it. */
 export type Frame = { width: number; height: number; above: number; below: number; right: number; /** The part of `below` that is there without a panel. */ low: number };
 type Props = {
+	moving?: boolean;
+	buttons?: Parameters<typeof MapButtons>[0]["system"];
 	model: SystemModel;
 	selected: number;
 	select: (index: number) => void;
@@ -151,7 +154,7 @@ function Card({ model, chart, pointed }: { model: SystemModel; chart: Chart; poi
 		{listed(entry.stations.map(({ name }) => name ?? "Unnamed station")).map((name, place) => <small key={place} className="orr-card-station">{name}</small>)}</>;
 }
 
-export function SystemMap({ model, selected, select, engine, drawn, frame, names, zoomOut, quiet }: Props) {
+export function SystemMap({ moving, buttons, model, selected, select, engine, drawn, frame, names, zoomOut, quiet }: Props) {
 	const { width, height, above, below, low } = frame;
 	const chart = useMemo(() => {
 		const area = areaOf({ width, height, above, below: low, right: 0, low });
@@ -247,6 +250,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		else halt(), show(next);
 	};
 	const touch = useSystemTouch(true, ({ from, to, factor }) => {
+		if (moving) return zoomOut(Math.log(factor));
 		panBy(to.x - from.x, to.y - from.y);
 		if (factor !== 1) zoomBy(Math.log(factor), to);
 	});
@@ -346,6 +350,10 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	const tab = chart.bodies.has(focused) ? focused : chart.bodies.has(selected) ? selected : model.order[0]!;
 	const page = (side: Side) => panBy(side === "left" ? width * 0.7 : side === "right" ? -width * 0.7 : 0, side === "top" ? height * 0.55 : side === "bottom" ? -height * 0.55 : 0, true);
 	return <>
+		{buttons && <MapButtons system={buttons} step={key => {
+			touch.stop();
+			zoomBy(key === "+" ? keyZoom : -keyZoom);
+		}} />}
 		<div className="orr-map-ground" aria-hidden="true">
 			<StarField className="orr-map-sky" seed={model.name} />
 			<svg className="orr-map-under"><g ref={under}><Under chart={chart} model={model} art={drawn === false} /></g></svg>

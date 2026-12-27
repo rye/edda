@@ -81,6 +81,8 @@
 .orr-date { margin-inline-start: .35rem; font-size: .86rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orr-estimated { color: var(--orr-muted); font-size: .8rem; }
 .orr-scale { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; color: var(--orr-muted); font-size: .8rem; }
+/* Keep zoom under a resting finger when the Show all action comes and goes. */
+.orr[data-buttons] .orr-scale { min-height: 2rem; align-content: end; }
 .orr-scale p { margin: 0; padding: .15rem .55rem; border-radius: var(--radius); background: rgb(8 6 5 / 78%); }
 .orr button.orr-outside { min-height: 0; padding: .2rem .7rem; pointer-events: auto; border-radius: 1rem; font-size: .8rem; color: var(--orr-accent); }
 /* The bar shows on all of the way from the galaxy map, whose own one goes. */
@@ -293,11 +295,16 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr[data-view=map] .orr-side { bottom: .5rem; }
 	.orr-bar { padding-inline: .7rem; }
 	.orr-scale { order: -1; flex-basis: 100%; }
+	.orr[data-buttons] .orr-scale { min-height: 3.75rem; }
 	.orr-scale .orr-cell { display: none; }
 	.orr-measure { left: .8rem; }
 	.orr:has(.orr-facts) .orr-measure { bottom: auto; top: calc(var(--orr-high, 7rem) + .5rem); }
 	.orr-date small, .orr-date[data-live] { display: none; }
 	.orr-time select { max-width: 9.5rem; }
+	/* Leave one row of map buttons between the header and the scrollable facts. */
+	.orr[data-buttons][data-view=orrery]:not([data-embedded]) .orr-facts {
+		max-height: min(38dvh, calc(var(--orr-height) - var(--orr-high) - 6.6rem - 72px));
+	}
 	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: 6.6rem; width: auto; }
 	.orr-facts, .orr[data-view=map] .orr-facts { max-height: calc(100dvh * .38); padding: .7rem .8rem; }
 	.orr-facts dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }

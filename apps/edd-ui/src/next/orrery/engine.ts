@@ -566,6 +566,15 @@ export class Engine {
 		}
 	}
 
+	/** An embedded drag may become a browser scroll after the first few pixels. */
+	rememberPan() {
+		const { offset } = this.camera;
+		return () => {
+			this.camera = { ...this.camera, offset };
+			this.draw();
+		};
+	}
+
 	touch(motion: TouchMotion) {
 		if (this.view && this.approach.share === 1) {
 			this.camera = moveByTouch(this.camera, this.view, motion);

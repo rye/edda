@@ -66,6 +66,29 @@ impl Cube {
 		.then_some(Self { size, position })
 	}
 
+	/// The cube of a size class that a position lies in. A position on the surface
+	/// between two cubes belongs to the one with the higher coordinates. `None`
+	/// means outside the grid.
+	#[must_use]
+	pub fn at(size: u8, position_ly: [f64; 3]) -> Option<Self> {
+		let edge = f64::from(10_u16 << Some(size).filter(|&size| size <= 7)?);
+		let mut position = [0; 3];
+		for (axis, at) in position.iter_mut().enumerate() {
+			let steps = ((position_ly[axis] - ORIGIN[axis]) / edge).floor();
+			if !(0.0..=f64::from(u16::MAX)).contains(&steps) {
+				return None;
+			}
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				reason = "a whole number in the range of the type"
+			)]
+			let steps = steps as u16;
+			*at = steps;
+		}
+		Self::new(size, position)
+	}
+
 	#[must_use]
 	pub fn size(self) -> u8 {
 		self.size
@@ -245,7 +268,24 @@ mod tests {
 				cube.corner_ly()
 			);
 			assert_eq!(SystemAddress::from_parts(cube, found), Some(address));
+			assert_eq!(Cube::at(*size, *position), Some(cube));
 		}
+	}
+
+	#[test]
+	fn a_position_is_in_one_cube_of_each_size() {
+		for size in 0..=7 {
+			let cube = Cube::new(size, [3, 2, 1]).unwrap();
+			assert_eq!(Cube::at(size, cube.corner_ly()), Some(cube));
+			assert_eq!(
+				Cube::at(size, cube.far_corner_ly()),
+				Cube::new(size, [4, 3, 2])
+			);
+			assert_eq!(Cube::at(size, ORIGIN.map(|at| at - 0.1)), None);
+			assert_eq!(Cube::at(size, [f64::NAN, 0.0, 0.0]), None);
+			assert_eq!(Cube::at(size, [1.0e9, 0.0, 0.0]), None);
+		}
+		assert_eq!(Cube::at(8, [0.0; 3]), None);
 	}
 
 	#[test]

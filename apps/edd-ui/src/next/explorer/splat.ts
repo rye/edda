@@ -460,8 +460,8 @@ export const flatHazeMax = 4;
 export const maxCellStars = 8;
 /** One hue for density, dark to light. Wider in lightness than the galaxy page's ramp, so dense regions stand out of the cloud. */
 export const densityStops = ["#113a38", "#1a6452", "#2a9577", "#3fd3a8", "#8df3d6"];
-/** Sequential ramp for both age readings, newest or none (violet) to oldest or all (yellow); lightness rises along it. */
-export const ageStops = ["#4b3a9e", "#8a3fa6", "#c9477a", "#f07a4a", "#fbd46d"];
+/** Sequential ramp for both age readings, newest or none (yellow) to oldest or all (purple); lightness falls along it, so old reports recede. */
+export const ageStops = ["#fbd46d", "#f07a4a", "#c9477a", "#8a3fa6", "#4b3a9e"];
 export const unknownColor = "#6b7785";
 /** A resolved system in the density reading: lighter than the top of the ramp, so points read as points. */
 export const starColor = "#ffffff";

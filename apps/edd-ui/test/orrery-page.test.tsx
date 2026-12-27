@@ -30,7 +30,7 @@ const answers = (url: URL) => {
 };
 const asked = (fetched: Fetched[]) => fetched.filter(({ path }) => path.startsWith("/v1/galaxy/system/")).map(({ path }) => path.split("/").at(-1));
 type Fixture = Parameters<Parameters<typeof explorer>[2]>[0];
-const drawn = ({ get, waitFor }: Fixture) => waitFor(() => /3 points/.test(get(".explorer-status")?.textContent ?? ""));
+const drawn = ({ get, waitFor }: Fixture) => waitFor(() => /3 points/.test(get(".explorer-about")?.textContent ?? ""));
 const press = async ({ get, pointer }: Fixture, [x, y]: readonly [number, number]) => {
 	await pointer(get("canvas.explorer-map")!, "pointerdown", x, y);
 	await pointer(get("canvas.explorer-map")!, "pointerup", x, y);
@@ -1092,3 +1092,11 @@ test("a finger beside the name of a pair on the flat map means the pair, and one
 		}
 	});
 }, 30_000);
+
+test("the name of the system and of the selected body can be copied", async () => {
+	await explorer(`${inside}&view=map&body=5`, { explorer: tiles, boxes, directory: answers }, async ({ get, waitFor }) => {
+		await waitFor(() => get(".orr-facts h3"));
+		const system = get(".orr-title h2")!, body = get(".orr-facts h3")!;
+		for (const name of [system, body]) expect(name.querySelector("button")!.getAttribute("aria-label")).toBe(`Copy ${name.textContent}`);
+	});
+});

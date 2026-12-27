@@ -1078,7 +1078,7 @@ The browser remembers the choice. On small screens, close the facts panel to mak
 In 3D, drag the height grip to move vertically or use Page Up and Page Down. Double-tap the grip to return to the galactic plane.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
-screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
+screen, `H` hides or shows the legend and scale, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
 the selection. Use `/` to search for a system and fly to it.
 
@@ -1086,6 +1086,17 @@ The toolbar has the projection, the search and three menus: the color reading,
 **Fly to** and **Options**. Escape, a press outside and moving the focus away
 close a menu. Choose **Options**, **Help** or press `?` with the map focused to
 see the controls and legend.
+
+The legend at the bottom left shows the title, the colors and the marks of the current reading.
+Press it to fold it to its title and colors, or **Explain the legend** for the sentences in the help.
+The scale, the position, the number of systems and the date of the map are at the bottom right.
+**Hide legend** in the toolbar or `H` hides and shows all of this, and the browser remembers both choices.
+Notices and the loading message stay. In windows narrower than 40rem the legend is only in the help, and the
+switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
+generation, tiles and points of the map.
+
+A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
+the names of systems and bodies and the coordinates of a system have a copy button.
 
 **Fly to**, **Commander** and `C` check the commander's last confirmed location in
 `/v1/dashboard/commander/context` and fly there. The notice gives the age
@@ -1115,7 +1126,8 @@ where they are far enough apart on screen to tell from one another. The
 analytical views show systems per square light year of the view on a fixed
 brightness scale. The color menu chooses what the hue shows: one hue, how long
 ago systems were last seen, or the share not seen within the "Not seen in"
-threshold. The legend names the current reading.
+threshold. In both age readings yellow means recent or none stale, purple means
+old or all stale, and gray means no known date. The legend names the current reading.
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.
@@ -1253,8 +1265,11 @@ frame and compares 72 pairs of views across a synthetic tile pyramid.
 It checks that a tall cell has structure at low pitch and returns to
 the same pixels after a tilt.
 It also checks Density, Last seen and Stale share pixels in both projections,
-including a mix of known and unknown ages. The CPU and WebGL tests use the
-same two eight-system profiles at 89.9°, 60°, 30°, 15° and ±5°, then reverse
+including a mix of known and unknown ages. Both renderers draw the
+[age color fixtures](test/explorer-age-colors.ts): recent, old, mixed and undated
+systems in haze and snapshot cells, and the unmixed ones as points. Their
+expected colors are written out rather than read from the palette.
+The CPU and WebGL tests also use the same two eight-system profiles at 89.9°, 60°, 30°, 15° and ±5°, then reverse
 the sweep. They verify the input weight before applying the same 10,000×
 exposure to both profiles so a single sparse root cell is visible in 8-bit
 pixels. The test compares the midplane and checks the return strip exactly.

@@ -15,8 +15,8 @@ import styles from "./toolbar.module.css";
 const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
-	["age", "Last seen", "Hue shows how long ago systems were last seen. Brightness shows how many there are."],
-	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time. Brightness shows how many there are."],
+	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
+	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }
@@ -27,18 +27,21 @@ const stepsByKey = [
 	["r", "Toward overhead", "chevron-up"], ["v", "Toward horizon", "chevron-down"],
 ] as const;
 
-const buttonsKey = "eddington.explorer.mapButtons";
-function rememberedButtons() {
-	try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
-}
-
-export function useMapButtons(): Toggle {
-	const [on, set] = useState(rememberedButtons);
+/** A choice that this browser keeps. */
+function useRemembered(name: string, first: boolean): Toggle {
+	const key = `eddington.explorer.${name}`;
+	const [on, set] = useState(() => {
+		try { return (window.localStorage.getItem(key) ?? String(first)) === "true"; } catch { return first; }
+	});
 	return { on, toggle: () => {
 		set(!on);
-		try { window.localStorage.setItem(buttonsKey, String(!on)); } catch { /* Keep the in-memory choice. */ }
+		try { window.localStorage.setItem(key, String(!on)); } catch { /* Keep the in-memory choice. */ }
 	} };
 }
+
+export const useMapButtons = () => useRemembered("mapButtons", false);
+/** `shown` is the switch for all that explains the map: the legend, the scale, the position and the date. */
+export const useLegendParts = () => ({ shown: useRemembered("legend", true), folded: useRemembered("legendFolded", false) });
 
 export type ButtonLimits = { "+"?: boolean; "-"?: boolean; r?: boolean; v?: boolean };
 type ButtonView = { camera: Camera; enter?: boolean; system?: never } | {
@@ -111,7 +114,7 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, legend, explain, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -130,16 +133,22 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
 	help: Toggle;
+	/** The legend, the scale and the position on the map. */
+	legend: Toggle;
+	/** The part of the help that explains the legend. */
+	explain: Toggle;
 	options: {
 		/** Give focus back to this button when help or tuning closes. */
 		button: RefObject<HTMLButtonElement | null>;
 		audio: MapAudio;
 		tuning?: Toggle;
+		/** How the map is stored, for the people who maintain it. */
+		about?: string;
 	};
 	/** While something else covers the map. */
 	inert?: boolean;
 }) {
-	const { audio, tuning } = options;
+	const { audio, tuning, about } = options;
 	const colorLabel = colorModes.find(([id]) => id === color)![1];
 	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls" inert={inert}>
 		<div className={styles.projection} role="group" aria-label="Projection">
@@ -172,6 +181,9 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options.button}>
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
 				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
+			{/* Narrow windows have no room for the button beside this menu, nor for the legend. */}
+			<div className={styles.narrow}><MenuItem pressed={legend.on} onClick={legend.toggle} note="Show them at the bottom of the map.">Scale and position</MenuItem>
+				<MenuItem icon="layers" pressed={explain.on} onClick={explain.toggle} note="What the colors and points mean.">Legend</MenuItem></div>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>
@@ -186,7 +198,10 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			{tuning && <MenuItem pressed={tuning.on} onClick={tuning.toggle}>Tune map sound</MenuItem>}
 			<MenuItem icon="gauge" pressed={performance.on} disabled={performance.busy} onClick={performance.toggle} note="Choose the renderer and measure it.">Performance</MenuItem>
 			<MenuItem icon="info" hotkey="?" pressed={help.on} onClick={help.toggle} note="The map's controls and legend.">Help</MenuItem>
+			{about && <><h3>About this map</h3><p className={`explorer-about ${styles.about}`}>{about}</p></>}
 		</Menu>
+		<button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
+			<Icon name={legend.on ? "eye-off" : "eye"} />{legend.on ? "Hide legend" : "Show legend"}</button>
 		<SystemSearch />
 	</div>;
 }

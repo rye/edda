@@ -4,6 +4,7 @@ import type { Listen } from "./controls";
 import { Disc, PairDisc } from "./disc";
 import { blurredPair, bodyFacts, kindName, onSurface, pairDistance, pairMoves, pairNote, pairOrbit, pairPeriod, placeNote, ringFacts, scanAge, stationType, surfaceSignals, type Fact } from "./facts";
 import { isLive, realTime, speedFor, type Clock } from "./settings";
+import { CopyButton } from "../ui/copy";
 import { StationIcon } from "./station-icon";
 import type { SystemModel, SystemStation } from "./system";
 
@@ -83,7 +84,7 @@ export function FactsPanel({ model, index, select, close, orrery, listen, setClo
 		<header>
 			{entry.pair ? <PairDisc model={model} index={index} size={3.2} /> : <Disc entry={entry} size={entry.rings.length ? 2.3 : 3.2} />}
 			<div>
-				<h3>{entry.fullName}</h3>
+				<h3>{entry.fullName}{!entry.pair && <CopyButton text={entry.fullName} />}</h3>
 				<p>{kindName(model, index)}</p>
 				{entry.pair && <p>Made of {link(entry.pair[0])} and {link(entry.pair[1])}</p>}
 				{host && <p>Orbits {host.pair?.includes(index) && "in "}{link(host.index)}</p>}

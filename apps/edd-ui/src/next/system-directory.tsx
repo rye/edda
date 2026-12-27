@@ -9,6 +9,7 @@ import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./
 import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import type { Body, Station, SystemRecord } from "./places/api";
+import { CopyButton } from "./ui/copy";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
 
@@ -270,10 +271,13 @@ export function SystemInspector({ address, summary, record, close, open }: {
 }) {
 	const data = record.data;
 	const observed = data?.updated_at ?? summary?.updated_at;
+	const name = data?.name ?? summary?.name;
+	const position = systemPosition(data, summary);
+	const pasted = [position.x, position.y, position.z];
 	const panel = useRef<HTMLElement>(null);
 	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
-		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
+		<div className="system-panel-header"><h2>{name ?? "System inspector"}{name && <CopyButton text={name} />}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
 			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}
@@ -284,7 +288,8 @@ export function SystemInspector({ address, summary, record, close, open }: {
 			</p>}
 			<dl className="system-facts">
 				<div><dt>Address</dt><dd>{address}</dd></div>
-				<div><dt>Coordinates</dt><dd>{coordinates(systemPosition(data, summary))}</dd></div>
+				<div><dt>Coordinates</dt><dd>{coordinates(position)}
+					{!pasted.includes(undefined) && <CopyButton text={pasted.join(" / ")} label="Copy coordinates as X / Y / Z" />}</dd></div>
 				<div><dt>Observed</dt><dd><Observed value={observed} /></dd></div>
 				{data?.population != null && <div><dt>Population</dt><dd>{number(data.population)}</dd></div>}
 				{data?.allegiance && <div><dt>Allegiance</dt><dd>{words(data.allegiance)}</dd></div>}

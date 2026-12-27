@@ -51,6 +51,7 @@ zeromq = "0.6"
 edd-collector = { path = "../edd-collector" }
 edd-test-support = { path = "../edd-test-support" }
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.29"
 
 [target.'cfg(unix)'.dev-dependencies]

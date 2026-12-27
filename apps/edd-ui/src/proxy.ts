@@ -18,7 +18,10 @@ function endToEnd(source: Headers) {
 /** Set for a dashboard route, which the browser reaches under this server's origin and access policy. */
 export interface Dashboard { authorization: string | null }
 
-function upstreamHeaders(request: Request, url: URL, dashboard?: Dashboard) {
+/** Below it, the API limits how much each caller may ask for. */
+const publicRoutes = "/v1/public/";
+
+function upstreamHeaders(request: Request, url: URL, dashboard?: Dashboard, caller?: string) {
 	const headers = endToEnd(request.headers);
 	for (const name of ["host", ...forwarded]) headers.delete(name);
 	// Preserve these fields after the edge check so Connection nominations cannot
@@ -31,16 +34,20 @@ function upstreamHeaders(request: Request, url: URL, dashboard?: Dashboard) {
 		headers.delete("authorization");
 		if (dashboard.authorization !== null) headers.set("authorization", dashboard.authorization);
 	}
+	// The first of these can be made up. The API believes only what proxies that it trusts have added.
+	if (caller && url.pathname.startsWith(publicRoutes)) {
+		headers.set("x-forwarded-for", [request.headers.get("x-forwarded-for"), caller].filter(Boolean).join(", "));
+	}
 	return headers;
 }
 
 export const upstreamUnavailable = () => json('{"error":"upstream_unavailable"}', 502);
 
-export async function proxyHttp(request: Request, url: URL, dashboard?: Dashboard) {
+export async function proxyHttp(request: Request, url: URL, dashboard?: Dashboard, /** The address that asked this server. */ caller?: string) {
 	try {
 		const response = await fetch(url, {
 			method: request.method,
-			headers: upstreamHeaders(request, url, dashboard),
+			headers: upstreamHeaders(request, url, dashboard, caller),
 			body: request.body,
 			signal: request.signal,
 			redirect: "manual",

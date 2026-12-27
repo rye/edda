@@ -45,7 +45,7 @@ export const failures: Record<FailureReason, { title: string; next: string; retr
 };
 
 /** Identities exceed 2^53, so they stay decimal strings even when sent as numbers. */
-const identities = new Set(["address", "system_address", "market_id"]);
+export const identities = new Set(["address", "system_address", "market_id"]);
 
 const continuationFailures: Readonly<Record<string, FailureReason>> = {
 	search_continuation_gone: "gone",

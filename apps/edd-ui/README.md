@@ -1054,6 +1054,13 @@ The URL holds the whole search, with defaults left out, for example
 the center's address. A link with an unusable value shows the problem and waits
 for a corrected search.
 
+Somebody who isn't signed in gets another page there if the API has a
+[search for visitors](../../docs/PUBLIC-SEARCH.md#the-page-for-visitors), and the sign-in page
+if not. `public-search.tsx` has that page. It uses the same form, with coordinates in place
+of the center system. `at` in the URL holds them. For the API's limits per
+visitor, this server adds the address that a request comes from to `X-Forwarded-For`, only below
+`/v1/public/`.
+
 The form shows the few fields that most searches need. The rest are under "More filters",
 and those that are set stay in view as chips that remove them. If a search that worked
 before fails, the earlier results stay with their age and the reason.

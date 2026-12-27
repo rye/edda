@@ -13,6 +13,8 @@ mod pairing;
 mod parser_upgrade;
 #[path = "sql_process_support/several_commanders.rs"]
 mod several_commanders;
+#[path = "sql_process_support/vouchers.rs"]
+mod vouchers;
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};

@@ -14,6 +14,23 @@ pub enum Vehicle {
 }
 
 impl Vehicle {
+	/// Whether events of this kind say something about the vehicle.
+	pub(crate) fn is_reported_by(kind: &str) -> bool {
+		matches!(
+			kind,
+			"Location"
+				| "FSDJump"
+				| "CarrierJump"
+				| "Embark"
+				| "Disembark"
+				| "LaunchSRV"
+				| "DockSRV"
+				| "SRVDestroyed"
+				| "Liftoff"
+				| "JoinACrew"
+		)
+	}
+
 	/// What they are in after an event.
 	pub(crate) fn after(self, kind: &str, event: &Value) -> Self {
 		let flag = |key: &str| event[key].as_bool();
@@ -35,4 +52,9 @@ impl Vehicle {
 			_ => self,
 		}
 	}
+}
+
+/// Whether this `Option` of `Resurrect` means that the ship was lost.
+pub(crate) fn ship_was_lost(option: &str) -> bool {
+	matches!(option, "rebuy" | "free")
 }

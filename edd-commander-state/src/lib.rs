@@ -69,6 +69,7 @@ mod source;
 pub mod technology_brokers;
 pub mod unsold_data;
 mod vehicle;
+pub mod vouchers;
 pub use checkpoint::{Checkpoint, CheckpointBounds};
 pub use commander::Commander;
 pub use disposition::Disposition;

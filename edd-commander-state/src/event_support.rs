@@ -33,6 +33,8 @@ pub enum Reader {
 	OwnedShips,
 	/// [`crate::missions::Missions`].
 	Missions,
+	/// [`crate::vouchers::Vouchers`].
+	Vouchers,
 	/// [`crate::ranks::Ranks`].
 	Ranks,
 	/// [`crate::faction_reputation::FactionReputation`].
@@ -67,6 +69,7 @@ impl Reader {
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
+			Self::Vouchers => "vouchers",
 			Self::Ranks => "ranks",
 			Self::FactionReputation => "faction reputation",
 			Self::Engineers => "engineers",
@@ -181,10 +184,6 @@ const TRADE: Gap = gap(
 	&[],
 );
 const MINING: Gap = gap("What did I mine, where, and at what rate?", &[203]);
-const VOUCHERS: Gap = gap(
-	"Which bounty vouchers and combat bonds are not redeemed yet?",
-	&[],
-);
 const CRIME: Gap = gap("Which fines and bounties do I owe, and to whom?", &[]);
 const POWERPLAY_GOODS: Gap = gap(
 	"Which Powerplay goods did I collect and deliver, and where?",
@@ -281,7 +280,7 @@ use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Engineers, Exploration,
 	FactionReputation, Location, Materials, Missions, OwnedShips, Powerplay, Profile, Ranks,
-	Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
+	Routes, SystemSurvey, TechnologyBrokers, UnsoldData, Vouchers,
 };
 
 /// Sorted by kind.
@@ -300,11 +299,12 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"The collector captures the contents from Backpack.json.",
 	),
 	raw("BookTaxi", 3, RUNNING_COST),
-	open("Bounty", 3, VOUCHERS).live(&[Narrated]),
+	modeled("Bounty", 3, &[Vouchers], &[Narrated], None),
 	raw("BuyAmmo", 3, RUNNING_COST),
 	raw("BuyDrones", 3, RUNNING_COST),
 	raw("BuyExplorationData", 3, RUNNING_COST),
 	raw("BuyMicroResources", 5, ON_FOOT),
+	index_only("CapShipBond", &[Vouchers]),
 	raw(
 		"Cargo",
 		3,
@@ -322,6 +322,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			Vouchers,
 			FactionReputation,
 			Powerplay,
 		],
@@ -343,6 +344,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			UnsoldData,
 			OwnedShips,
 			Missions,
+			Vouchers,
 			Ranks,
 			FactionReputation,
 			Engineers,
@@ -381,7 +383,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Commander",
 		1,
-		&[Profile, FactionReputation, Engineers],
+		&[Profile, Vouchers, FactionReputation, Engineers],
 		&[],
 		None,
 	),
@@ -410,16 +412,22 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Type of a scanned data link, without its contents.",
 	),
-	modeled("Died", 3, &[UnsoldData, OwnedShips], &[], None),
+	modeled("Died", 3, &[UnsoldData, OwnedShips, Vouchers], &[], None),
 	modeled(
 		"Disembark",
 		3,
-		&[UnsoldData, OwnedShips],
+		&[UnsoldData, OwnedShips, Vouchers],
 		&[Alerts, Narrated],
 		Some(FOOTFALL),
 	),
 	raw("DockFighter", 3, SRV_FIGHTER),
-	modeled("DockSRV", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
+	modeled(
+		"DockSRV",
+		3,
+		&[UnsoldData, OwnedShips, Vouchers],
+		&[Narrated],
+		None,
+	),
 	modeled("Docked", 3, &[Construction, OwnedShips], &[Narrated], None),
 	raw("DockingCancelled", 4, DOCKING),
 	raw(
@@ -435,7 +443,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Cargo lost in flight; Cargo.json has the resulting hold.",
 	),
-	modeled("Embark", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
+	modeled(
+		"Embark",
+		3,
+		&[UnsoldData, OwnedShips, Vouchers],
+		&[Narrated],
+		None,
+	),
 	modeled(
 		"EngineerContribution",
 		5,
@@ -467,6 +481,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			Vouchers,
 			FactionReputation,
 			Powerplay,
 		],
@@ -496,7 +511,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		None,
 	),
 	open("FSSSignalDiscovered", 3, SIGNALS),
-	open("FactionKillBond", 3, VOUCHERS),
+	modeled("FactionKillBond", 3, &[Vouchers], &[], None),
 	modeled("FetchRemoteModule", 3, &[OwnedShips], &[], None),
 	raw("FighterDestroyed", 3, SRV_FIGHTER),
 	raw("FighterRebuilt", 3, SRV_FIGHTER),
@@ -518,7 +533,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"FSDJump records whether the jump used a boost.",
 	),
-	index_only("JoinACrew", &[UnsoldData, OwnedShips]),
+	index_only("JoinACrew", &[UnsoldData, OwnedShips, Vouchers]),
 	raw("JoinedSquadron", 3, SOCIAL),
 	raw(
 		"LaunchDrone",
@@ -526,19 +541,25 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Limpet launch; Cargo.json has the remaining count.",
 	),
 	raw("LaunchFighter", 3, SRV_FIGHTER),
-	modeled("LaunchSRV", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
+	modeled(
+		"LaunchSRV",
+		3,
+		&[UnsoldData, OwnedShips, Vouchers],
+		&[Narrated],
+		None,
+	),
 	modeled("LeaveBody", 1, &[BodyContext], &[], None),
 	modeled(
 		"Liftoff",
 		1,
-		&[BodyContext, UnsoldData, OwnedShips],
+		&[BodyContext, UnsoldData, OwnedShips, Vouchers],
 		&[],
 		None,
 	),
 	modeled(
 		"LoadGame",
 		1,
-		&[Profile, FactionReputation, Engineers],
+		&[Profile, Vouchers, FactionReputation, Engineers],
 		&[],
 		None,
 	),
@@ -554,6 +575,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			Vouchers,
 			FactionReputation,
 			Powerplay,
 		],
@@ -614,6 +636,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			UnsoldData,
 			OwnedShips,
 			Missions,
+			Vouchers,
 			Ranks,
 			FactionReputation,
 			Engineers,
@@ -650,7 +673,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("Rank", 3, &[Ranks], &[], None),
 	raw("RebootRepair", 3, MODULE_HEALTH),
 	raw("ReceiveText", 3, "Private messages and NPC chatter."),
-	open("RedeemVoucher", 3, VOUCHERS),
+	modeled("RedeemVoucher", 3, &[Vouchers], &[], None),
 	open("RefuelAll", 3, ROUTE),
 	open("RefuelPartial", 4, ROUTE),
 	raw("Repair", 3, RUNNING_COST),
@@ -659,7 +682,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("Reputation", 3, &[Ranks], &[], None),
 	open("ReservoirReplenished", 3, ROUTE),
 	raw("RestockVehicle", 3, RUNNING_COST),
-	modeled("Resurrect", 3, &[UnsoldData, OwnedShips], &[], None),
+	modeled(
+		"Resurrect",
+		3,
+		&[UnsoldData, OwnedShips, Vouchers],
+		&[],
+		None,
+	),
 	modeled(
 		"SAAScanComplete",
 		1,
@@ -674,7 +703,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[Alerts, Narrated],
 		Some(GENERA),
 	),
-	modeled("SRVDestroyed", 4, &[UnsoldData, OwnedShips], &[], None),
+	modeled(
+		"SRVDestroyed",
+		4,
+		&[UnsoldData, OwnedShips, Vouchers],
+		&[],
+		None,
+	),
 	modeled(
 		"Scan",
 		1,
@@ -945,6 +980,7 @@ mod tests {
 			(UnsoldData, before.unsold_data() != after.unsold_data()),
 			(OwnedShips, before.ships() != after.ships()),
 			(Missions, before.missions() != after.missions()),
+			(Vouchers, before.vouchers() != after.vouchers()),
 			(Ranks, before.ranks() != after.ranks()),
 			(
 				FactionReputation,
@@ -991,6 +1027,8 @@ mod tests {
 			include_str!("technology_brokers.rs"),
 			include_str!("unsold_data.rs"),
 			include_str!("vehicle.rs"),
+			include_str!("vouchers.rs"),
+			include_str!("vouchers/holding.rs"),
 		]
 		.into_iter()
 		.flat_map(words)

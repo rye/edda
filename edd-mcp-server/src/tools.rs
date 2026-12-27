@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use edd_domain::query::{
 	ConstructionHaulQuery, ConstructionQuery, FactionReputationQuery, MissionsQuery,
-	OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, WealthQuery,
+	OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, VouchersQuery, WealthQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -119,6 +119,26 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/missions", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the bounty vouchers and combat bonds that the commander has not redeemed, rebuilt from their own journal. No event lists them, so amounts are what the game awarded minus what was redeemed. bounties and combat_bonds have the totals, always apart. view=held (default): the credits owed for each type and faction, the largest first. view=lost: what deaths took off that list, the latest death first. The game never says what a death cost: loss_is_certain is true only for bounties when the ship was lost, by player reports; combat bonds are never certain. credits null means unknown, not zero; known_credits is the part that is known. A broker pays less than a voucher is worth, so rows subtract the worth, not the payment, and credits_are_estimated says that the broker's rounding can put them off by a few credits. redeemed_without_faction is what redemptions that named no faction were worth; the rows still include it. Which stations redeem a faction's vouchers is not stated. Read may_be_outdated and reasons of each type first: start_unknown (vouchers from before the captured journal are missing), transport_gap, events_not_yet_processed, unreadable_line, malformed_event, limit_reached, redeemed_without_faction, redeemed_more_than_known (an award is missing, or the game added a bonus) and uncertain_death. A lost ship settles bounties, and a new commander settles both.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_vouchers(
+		&self,
+		Parameters(args): Parameters<VouchersQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/vouchers", &args) => result,
 		})
 	}
 

@@ -11,6 +11,7 @@ import { DeepOffer, DeepSearchList, useDeepSearches } from "./search-deep";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
 import { CenterControl, focusProblem, ModeTabs, SearchForm, useCenter, type Problems } from "./search-form";
 import { modes, type Mode } from "./search-modes";
+import { movedSearch } from "./search-moved";
 import { Limitations, QueryStatus, Recovery, Results, type Answer } from "./search-results";
 import type { DirectorySystem } from "./system-directory";
 import { Button, Empty, Hero, Icon, Loading, Panel } from "./ui";
@@ -29,7 +30,7 @@ export function SearchView() {
 	const client = useQueryClient();
 	const session = useContext(sessionContext);
 	const { token, commander, revision, onRefused } = session;
-	const url = usePageLocation().search as Readonly<Record<string, unknown>>;
+	const url = movedSearch(usePageLocation().search as Readonly<Record<string, unknown>>);
 	const address = JSON.stringify(url);
 	const { mode, draft: submitted, invalid } = decodeSearch(modes, url);
 

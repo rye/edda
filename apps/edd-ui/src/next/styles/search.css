@@ -58,6 +58,10 @@
 .search-toggle label { display: flex; align-items: center; gap: .7rem; min-height: 3rem; margin-top: 1.7rem; font-weight: 600; cursor: pointer; }
 .search-toggle input { width: 1.25rem; height: 1.25rem; margin: 0; }
 
+.search-slider { position: relative; }
+.search-slider output { position: absolute; inset: 0 0 auto auto; color: var(--accent-strong); font: 600 .9375rem/1.4 var(--font); font-variant-numeric: tabular-nums; }
+.search-form .search-slider input[type=range] { min-height: 1.75rem; padding: 0; border: 0; background: none; accent-color: var(--accent); cursor: pointer; }
+
 .search-found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .search-found[aria-busy] { min-height: 70vh; align-content: start; }
 .search-status { display: grid; gap: .15rem; color: var(--soft); scroll-margin-top: calc(var(--bar-height) + 1rem); }

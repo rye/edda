@@ -22,10 +22,34 @@ const claim = (index: number) => ({
 	...system(index), factions_at: ago(1 + index), controlling_faction: "Velloran Cooperative", power_state: "unoccupied", powers: [], power_at: ago(2),
 	factions: [{ name: "East India Company", influence_percent: 31.8 - index * 4.6, state: "boom", active_states: index % 2 ? [] : ["boom"], pending_states: index ? [] : ["expansion"] }],
 	survey: { rocky: 3 - index % 3, nearest_rocky: `${names[index]} 2 a`, nearest_rocky_ls: 312 + index * 95, classified: 9, high_metal_content: index % 4, unmapped: 6, unknown_claims: index, footfalls: 5 - index % 5, footfalls_within_30_ly: 23 - index * 3, systems_within_30_ly: 7, value_cr: index % 2 ? null : 4_310_000, oldest_claim: ago(31 + index) },
-	departure: { name: "Osk Tarrin", address: "7207301546732", distance_ly: 9.42 + index / 3, controlling_faction: "Free Haulers of Osk", factions_at: ago(1), power: "arissa_lavigny_duval", power_state: "fortified", power_at: ago(3),
-		claim_station: { id: "3700000002", name: "Merrin Hub", faction: "East India Company", largest_pad: "medium", arrival_ls: 1299, docked_at: ago(6) } },
 	support: { name: "Hiluwa", address: "7207301546733", distance_ly: 17.06, power_state: "stronghold", power: "arissa_lavigny_duval", power_at: ago(4), factions_at: null },
 });
+
+const inhabited = (index: number, distance_ly: number) => ({ ...place(index), distance_ly, population: 3_400_000, economy: "refinery", second_economy: "extraction", controlling_faction: "Free Haulers of Osk", factions_at: ago(1), power: "arissa_lavigny_duval", power_state: "fortified", power_at: ago(3) });
+/** The first has everything, the third no scan, the fourth no contact, and for the last there was no time. */
+const colony = (index: number) => {
+	const isKnown = index !== 2, amount = Math.max(1, 6 - index);
+	const reason = (fact: string, points: number, count = 1) => ({ fact, count, points });
+	const scores = {
+		supplies: isKnown ? [reason("landable_rocky", 45 + 5 * (amount - 1), amount), reason("near_landable_rocky", 10, 2), reason("landable_metal", 16, 2), reason("ore_rings", 5)] : [],
+		room: isKnown ? [reason("landable", 5 * amount + 10, amount + 3), reason("near_landable", 2 * amount, amount), reason("planets", 14, 14)] : [],
+		special: index % 2 === 0 && isKnown ? [reason("earth_like", 40), reason("terraformable", 7, 2), reason("pristine_rings", 5), reason("hotspots", 6, 3)] : [],
+		location: [{ fact: "home", distance_ly: 11.4 * (index + 1), points: 35.4 - 4 * index }, ...index === 3 ? [] : [{ fact: "supply_hub", distance_ly: 12.8, points: 17.2 }], reason("neighbors", 6, 3), reason("power_support", 20)],
+	};
+	const totals = Object.fromEntries(Object.entries(scores).map(([aspect, reasons]) => [aspect, { score: Math.min(100, reasons.reduce((sum, { points }) => sum + points, 0)), reasons }]));
+	return {
+		...place(index), name: index === 5 ? null : names[index], distance_ly: 11.4 * (index + 1), home_distance_ly: 11.4 * (index + 1), star_class: ["K", "F", null, "M", "G", null][index], body_count: isKnown ? 23 : null, updated_at: isKnown ? ago(4 + 90 * index) : null,
+		total: Object.values(totals).reduce((sum, { score }) => sum + score, 0) / 4, scores: totals,
+		scan: { state: ["complete", "partial", "none", "unknown_total", "partial"][index], reported_total: index === 3 || !isKnown ? null : 23, known: isKnown ? 23 : 0, scanned: isKnown ? 23 - index * 4 : 0 },
+		bodies: isKnown ? { stars: 2, planets: 21, landable: amount + 3, kinds: [{ class: "icy", count: 8, landable: 0 }, { class: "rocky", count: amount, landable: amount }, { class: "high_metal_content", count: 3, landable: 2 }, { class: "gas_giant_class_1", count: 2, landable: 0 }, { class: "earth_like", count: 1, landable: 0 }] } : { stars: 0, planets: 0, landable: 0, kinds: [] },
+		refinery_world: isKnown ? { body_id: 7, name: `${names[index]} 2 a`, arrival_ls: 312 + index * 950 } : null,
+		rings: isKnown ? [{ body_id: 4, ordinal: 1, name: `${names[index]} 3 A Ring`, class: "metallic", reserve: "pristine", hotspots: [{ name: "platinum", count: 2 }, { name: "painite", count: 1 }] }, { body_id: 4, ordinal: 2, name: `${names[index]} 3 B Ring`, class: "icy", reserve: "pristine", hotspots: [] }] : [],
+		port_economies: isKnown ? [{ economy: "refinery", bodies: amount }, { economy: "extraction", bodies: 3 }, { economy: "high_tech", bodies: 2 }, { economy: "industrial", bodies: 2 }] : [],
+		inhabited_within_15_ly: 3, nearest_inhabited: inhabited(6, 8.31), supply_hub: index === 3 ? null : inhabited(7, 12.8), power_support: inhabited(6, 8.31),
+		claim_station: index === 3 ? null : { id: "3700000002", name: "Merrin Hub", faction: "East India Company", allegiance: "empire", arrival_ls: 1299, docked_at: ago(6), largest_pad: "medium", distance_ly: 8.31, system: inhabited(6, 0) },
+		...index === 5 && { details_missing: true, scan: undefined, bodies: undefined, claim_station: null, rings: undefined, port_economies: undefined, refinery_world: undefined },
+	};
+};
 
 const classes = ["rocky", "high_metal_content", "earth_like", "icy", "water_world", "rocky_ice", "ammonia_world", "metal_rich"];
 const labels = ["A 3 a", "2", "B 4", "7 c", "1", "5 b", "C 1", "A 1"];
@@ -69,7 +93,8 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3, continuation: { token: "preview", expires_in_seconds: 600, requests_left: 14 } }) : ok(market);
 		case "continue": return ok(market);
 		case "stations": return ok(station);
-		case "systems": return filter.survey || filter.faction || filter.claim_faction ? ok(claim, 6) : ok(system);
+		case "systems": return filter.survey || filter.faction ? ok(claim, 6) : ok(system);
+		case "colonies": return Number(body.radius_ly) > 1_000 ? ok(colony, 3, { search_complete: false, searched_radius_ly: 211.7 }) : ok(colony, 6);
 		case "bodies": return ok(bodyRow);
 		case "materials": return ok(vein, 6, farming);
 		default: return undefined;
@@ -135,7 +160,10 @@ export const searchPages = [
 	{ name: "search-invalid", path: "/search?mode=commodities&commodity=Gold&radius_ly=-5&max_age_days=soon" },
 	{ name: "search-stations", path: "/search?mode=stations&services=Refuel,Repair" },
 	{ name: "search-systems", path: "/search?mode=systems&min_population=1" },
-	{ name: "search-colonies", path: "/search?mode=systems&survey=overview&colonizable=true&max_population=0&rocky=true&claim_faction=East+India+Company" },
+	{ name: "search-factions", path: "/search?mode=systems&survey=overview&faction=East+India+Company" },
+	{ name: "search-colonies", path: "/search?mode=colonies", act: press(".search-card details:nth-of-type(1) summary", ".search-card details:nth-of-type(2) summary", ".search-card details:nth-of-type(3) summary") },
+	// An old link, which used to be a search for systems.
+	{ name: "search-colonies-moved", path: "/search?mode=systems&survey=overview&colonizable=true&max_population=0&rocky=true&claim_faction=East+India+Company&radius_ly=2000" },
 	{ name: "search-footfall", path: "/search?mode=exploration" },
 	{ name: "search-life", path: "/search?mode=exploration&kind=biology" },
 	{ name: "search-value", path: "/search?mode=exploration&kind=value" },

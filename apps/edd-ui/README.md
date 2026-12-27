@@ -154,7 +154,7 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map or lie on the panel about a body in the orrery. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,

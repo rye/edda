@@ -108,6 +108,7 @@ Each ring with hotspots of the mineral is one row:
 - `ring` with `ordinal`, `name`, `class` and `signals_at`, the body's `reserve`,
   `arrival_ls`, `body_signals_at` and `scanned_at`, the `system` and `distance_ly`.
   A ring class or reserve that nobody reported is null.
+  `name` is null only if the name of the body is unknown too.
 - `sell`: the best result of the sell side of `markets` within `sell_radius_ly`
   of the ring's system, with the same `min_demand`, `max_market_age_hours` and
   `station`. `best` has the `station`, `sell_price`, `demand`, `distance_ly` from

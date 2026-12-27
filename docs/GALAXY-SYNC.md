@@ -1572,7 +1572,7 @@ projections before a build.
 | Heap read | About 14 GB | About 75 bytes per system, and more with rewritten rows. `pg_relation_size` gives the real figure |
 | Scan | 4 minutes, plus 1 minute of default pacing | Heap bytes ÷ 70 MB/s; one 25 ms pause per 8 MiB range |
 | Scratch | 4.4 GB, 8.8 GB at peak | 23 bytes per system; the `dedupe` phase holds raw and sorted copies |
-| Builder memory | About 100 bytes per system in the largest partition | `dedupe` and `partitions` hold one level-6 partition (2,048 ly square) and its tiles; 5 million systems in one partition need about 0.5 GB |
+| Builder memory | About 220 bytes per system in the largest partition | `dedupe` and `partitions` hold one level-6 partition (2,048 ly square), copies of it while its tiles are made, and the tiles. Builds of generated catalogs with 5.6 million systems in one partition peaked at 0.8–1.2 GB. A dry run estimates it for the real catalog |
 | Tile rows | About 80,000 leaves and 26,000 aggregates | 2,400 systems per leaf; 0.33 aggregates per leaf |
 | Payload per generation | About 4.7 GB | 3.5 GB of leaves and up to 1.2 GB of aggregates, stored out of line in the tile table's TOAST |
 | Explorer tables on disk | 9.4 GB steady, 14 GB during a build | Current and previous generations, plus the one being built. Pruned rows become free space that autovacuum makes reusable for the next build; the files do not shrink |

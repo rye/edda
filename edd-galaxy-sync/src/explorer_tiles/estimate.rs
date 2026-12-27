@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 /// Of a cell of an aggregate tile, if the sample is too small to have one.
 const CELL_BYTES: f64 = 64.;
+/// For memory that the allocator keeps after lists have grown or are dropped. Builds of
+/// partitions with millions of systems peaked above the sum of what they hold at once.
+const ALLOCATOR_FACTOR: f64 = 1.35;
 
 #[derive(Default)]
 pub(super) struct Sample {
@@ -107,21 +110,21 @@ impl Sample {
 			.unwrap_or(CELL_BYTES);
 		let system_bytes = self.leaf as f64 / systems.len().max(1) as f64;
 		// The builder holds the tiles of one partition or of all levels above, and with a
-		// partition its systems and the lists of one path down to a leaf. A list that grows
-		// can have twice the space that it needs.
+		// partition its file, its systems and the lists of one path down to a leaf. A list
+		// that grows can have twice the space that it needs.
 		let build = density
 			.partitions
 			.iter()
 			.map(|partition| {
 				(partition.systems + 2. * partition.path) * size_of::<System>() as f64
-					+ partition.systems * system_bytes
+					+ partition.systems * (LEAF_RECORD_BYTES as f64 + system_bytes)
 					+ partition.cells * cell_bytes
 			})
 			.fold(density.upper_cells * cell_bytes, f64::max)
 			+ 2. * WRITE_BATCH_BYTES as f64;
 		let scan = 2. * FLUSH_BYTES as f64 + 4. * range_bytes as f64;
 		let memory = scan
-			.max(build)
+			.max(build * ALLOCATOR_FACTOR)
 			.max(bucket * 4. * size_of::<System>() as f64)
 			+ 64. * 1_048_576.;
 		let aggregate =

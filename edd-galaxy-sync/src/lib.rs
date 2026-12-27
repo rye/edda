@@ -56,6 +56,13 @@ pub use performance::report::SQL as PERFORMANCE_REPORT_SQL;
 use anyhow::Result;
 use std::{fs, path::Path};
 
+/// The counts of a published map, for its report: `systems`, `tiles`, `payload_bytes`,
+/// `left_out` and `unscanned`, which is null before format 3.
+#[must_use]
+pub fn map_numbers(manifest: &serde_json::Value) -> serde_json::Value {
+	serde_json::json!(explorer_tiles::service::Numbers::of_manifest(manifest))
+}
+
 /// Creates the directories and the queue of a sync root.
 fn init(root: &Path) -> Result<()> {
 	fs::create_dir_all(root)?;

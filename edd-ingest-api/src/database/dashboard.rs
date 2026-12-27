@@ -11,12 +11,14 @@ use std::time::Duration;
 mod eddn;
 mod feeds;
 mod storage;
+mod tiles;
 
 pub(crate) use eddn::EddnWorker;
 pub(crate) use feeds::{Feed, Requested};
 #[cfg(test)]
 pub(crate) use storage::TABLES;
 pub(crate) use storage::{Command, Table};
+pub(crate) use tiles::TileCommand;
 
 /// It connects when first used.
 #[derive(Clone)]

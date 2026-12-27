@@ -1,5 +1,5 @@
 use super::*;
-use crate::database::{Feed, TABLES};
+use crate::database::{Feed, TABLES, TileCommand};
 use axum::{
 	body::{Body, to_bytes},
 	http::Request,
@@ -48,6 +48,46 @@ async fn maintenance_takes_one_command_and_one_typed_table() {
 		(r#"{"spansh":"full","apply":true}"#, false),
 		(r#"{"spansh":"month","apply":true}"#, true),
 		(r#"{"spansh":"day","apply":true,"url":"other"}"#, false),
+		(r#"{"tiles":"stop","apply":true}"#, true),
+		(r#"{"tiles":"stop"}"#, false),
+		(r#"{"tiles":"stop","apply":false}"#, false),
+		(r#"{"tiles":"stop","generation":"1","apply":true}"#, false),
+		(
+			r#"{"tiles":"build","unscanned_check":"bodies","apply":true}"#,
+			true,
+		),
+		(
+			r#"{"tiles":"measure","unscanned_check":"totals","apply":true}"#,
+			true,
+		),
+		(r#"{"tiles":"build","apply":true}"#, false),
+		(
+			r#"{"tiles":"build","unscanned_check":"none","apply":true}"#,
+			false,
+		),
+		(
+			r#"{"tiles":"build","unscanned_check":"bodies","format":1,"apply":true}"#,
+			false,
+		),
+		(
+			r#"{"tiles":"publish","generation":"12","apply":true}"#,
+			true,
+		),
+		(r#"{"tiles":"discard","generation":"0","apply":true}"#, true),
+		(
+			r#"{"tiles":"roll_back","generation":"12","apply":true}"#,
+			true,
+		),
+		(r#"{"tiles":"publish","apply":true}"#, false),
+		(
+			r#"{"tiles":"publish","generation":"-1","apply":true}"#,
+			false,
+		),
+		(r#"{"tiles":"publish","generation":12,"apply":true}"#, false),
+		(r#"{"tiles":"schedule","every_days":14,"apply":true}"#, true),
+		(r#"{"tiles":"schedule","every_days":0,"apply":true}"#, true),
+		(r#"{"tiles":"schedule","every_days":1,"apply":true}"#, false),
+		(r#"{"tiles":"schedule","apply":true}"#, false),
 		(r#"{"action":"vacuum","table":"system"}"#, true),
 		(
 			r#"{"action":"analyze","table":"market","apply":true}"#,
@@ -286,7 +326,7 @@ async fn a_request_needs_a_worker_with_a_current_lease() -> anyhow::Result<()> {
 	edd_galaxy::grant_dashboard(&mut db, "sync_dashboard").await?;
 	let feed = reader.feed(Feed::Progress).await?;
 	assert!(feed.get("spansh_dumps").is_some());
-	for feed in [Feed::Coverage, Feed::WriteTiming] {
+	for feed in [Feed::Coverage, Feed::Tiles, Feed::WriteTiming] {
 		reader.feed(feed).await?;
 	}
 	reader.storage().await?;
@@ -454,6 +494,119 @@ async fn every_dump_is_requested_and_reported_by_itself() -> anyhow::Result<()> 
 		);
 		assert_eq!(feed["spansh_worker_ready"], false);
 	}
+	pool.close().await;
+	pg.stop().await?;
+	Ok(())
+}
+
+/// The answer says no more than that, and the service finds only one of two requests.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn map_tiles_are_requested_once_and_only_with_the_grant() -> anyhow::Result<()> {
+	use Requested::{Pending, Queued, Unavailable};
+	const BUILD: TileCommand<'_> = TileCommand::Build { check: "bodies" };
+	let mut pg = edd_test_support::IsolatedPostgres::start().await?;
+	let cluster_database = pg.create_database().await?;
+	let mut db = cluster_database.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	run_sql(
+		&mut db,
+		r#"CREATE ROLE sync_dashboard LOGIN;
+		GRANT USAGE ON SCHEMA edda_galaxy TO sync_dashboard;
+		INSERT INTO edda_galaxy.explorer_generation (generation, started_at, completed_at, format, status, manifest)
+		SELECT generation, now(), now(), format, status, manifest::jsonb FROM (VALUES
+			(3, 1, 'ready', '{"systems":"5","tiles":{"aggregate":1,"leaf":1},"payload_bytes":"9"}'),
+			(4, 3, 'ready', '{"systems":"7","tiles":{"aggregate":1,"leaf":2},"payload_bytes":"10",
+				"unscanned":"2","unscanned_check":"bodies","without_coordinates":1}'),
+			(5, 3, 'ready', '{"systems":"8","withdrawn":true}'),
+			(2, 1, 'ready', '{"systems":"4"}'),
+			(6, 3, 'building', '{}')) AS made (generation, format, status, manifest)"#,
+	)
+	.await?;
+	let pool =
+		sqlx::PgPool::connect_with(cluster_database.options().username("sync_dashboard")).await?;
+	let database = DashboardDatabase::from(pool.clone());
+	assert_eq!(
+		database.feed(Feed::Tiles).await?["status"],
+		"permission_required"
+	);
+	assert_eq!(database.ask_for_tiles(BUILD).await?, Unavailable);
+	assert_eq!(database.schedule_tiles(Some(7)).await?, Unavailable);
+	edd_galaxy::grant_dashboard(&mut db, "sync_dashboard").await?;
+
+	let feed = database.feed(Feed::Tiles).await?;
+	assert_eq!(feed["status"], "available");
+	assert_eq!(feed["job"]["worker_ready"], false);
+	assert_eq!(feed["job"]["is_waiting"], false);
+	let states: Vec<_> = feed["maps"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|map| {
+			(
+				map["generation"].as_str().unwrap(),
+				map["state"].as_str().unwrap(),
+			)
+		})
+		.collect();
+	assert_eq!(
+		states,
+		[
+			("5", "withdrawn"),
+			("4", "live"),
+			("3", "kept"),
+			("2", "old")
+		]
+	);
+	assert_eq!(
+		feed["maps"][1]["numbers"],
+		json!({"systems":7,"tiles":3,"payload_bytes":10,"left_out":1,"unscanned":2})
+	);
+	assert_eq!(feed["maps"][2]["numbers"]["unscanned"], Value::Null);
+
+	// Nobody would take it. The choice about automatic builds can wait for the service.
+	assert_eq!(database.ask_for_tiles(BUILD).await?, Unavailable);
+	assert_eq!(database.schedule_tiles(Some(7)).await?, Queued);
+	run_sql(&mut db, WORKER).await?;
+	run_sql(
+		&mut db,
+		"UPDATE edda_galaxy.tile_job SET status = jsonb_build_object('holder', gen_random_uuid())",
+	)
+	.await?;
+	assert_eq!(database.ask_for_tiles(BUILD).await?, Unavailable);
+	run_sql(
+		&mut db,
+		"UPDATE edda_galaxy.tile_job SET status = jsonb_build_object('holder', holder)
+		FROM edda_galaxy.maintenance_lease",
+	)
+	.await?;
+
+	// Two administrators at once.
+	let (one, other) = tokio::join!(
+		database.ask_for_tiles(BUILD),
+		database.ask_for_tiles(TileCommand::RollBack { generation: 4 })
+	);
+	let mut both = [one?, other?];
+	both.sort_by_key(|requested| *requested == Pending);
+	assert_eq!(both, [Queued, Pending]);
+	let feed = database.feed(Feed::Tiles).await?;
+	assert_eq!(feed["job"]["is_waiting"], true);
+	assert_eq!(feed["job"]["worker_ready"], true);
+	assert_eq!(feed["job"]["every_days"], 7);
+	// Whatever waits can be withdrawn.
+	assert_eq!(database.ask_for_tiles(TileCommand::Stop).await?, Queued);
+	let answered = "UPDATE edda_galaxy.tile_job SET answered_at = commanded_at + interval '1 hour'";
+	run_sql(&mut db, answered).await?;
+	// Also if the clock was set back since the last answer.
+	let publish = TileCommand::Publish { generation: 6 };
+	assert_eq!(database.ask_for_tiles(publish).await?, Queued);
+	let waits: (String, i64, bool) = sqlx::query_as(
+		"SELECT command, generation, commanded_at > answered_at FROM edda_galaxy.tile_job",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!(waits, ("publish".into(), 6, true));
+	assert_eq!(database.schedule_tiles(None).await?, Queued);
 	pool.close().await;
 	pg.stop().await?;
 	Ok(())

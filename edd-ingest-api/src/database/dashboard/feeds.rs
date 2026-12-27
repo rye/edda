@@ -9,6 +9,8 @@ pub(crate) enum Feed {
 	Progress,
 	Coverage,
 	WriteTiming,
+	/// The map's tiles, and the work on them.
+	Tiles,
 }
 
 async fn can_request(db: &mut PgConnection) -> Result<bool> {
@@ -57,11 +59,11 @@ async fn worker(db: &mut PgConnection) -> Result<Worker> {
 	.await?)
 }
 
-/// What became of a request for a dump.
+/// What became of a request for a dump or for map tiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Requested {
 	Queued,
-	/// One for the same kind of dump waits or runs.
+	/// An earlier one waits, or runs for the same kind of dump.
 	Pending,
 	/// No worker takes it.
 	Unavailable,
@@ -126,6 +128,7 @@ impl DashboardDatabase {
 			Feed::Progress => read_progress(&mut tx).await?,
 			Feed::Coverage => read_coverage(&mut tx).await?,
 			Feed::WriteTiming => read_write_timing(&mut tx).await?,
+			Feed::Tiles => super::tiles::read(&mut tx).await?,
 		};
 		tx.commit().await?;
 		value["sampled_at_unix"] = json!(sampled_at);

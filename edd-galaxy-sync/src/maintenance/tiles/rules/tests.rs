@@ -68,8 +68,8 @@ fn seen(phase: Option<Phase>) -> Seen {
 	}
 }
 
-fn measured(check: UnscannedCheck, now: DateTime<Utc>) -> Option<Measured> {
-	Some(Measured {
+fn measured(check: UnscannedCheck, now: DateTime<Utc>) -> Measured {
+	Measured {
 		at: now,
 		check,
 		estimate: Estimate {
@@ -79,7 +79,7 @@ fn measured(check: UnscannedCheck, now: DateTime<Utc>) -> Option<Measured> {
 			database_bytes: GIB,
 			memory_bytes: GIB,
 		},
-	})
+	}
 }
 
 const PUBLISH: Job = Job::Publish {
@@ -98,7 +98,7 @@ fn a_requested_build_measures_first_and_waits_for_a_look_at_the_result() {
 	assert_eq!(next(&mut kept, &nothing), Next::Run(Job::Measure(Bodies)));
 	assert_eq!((kept.is_wanted, kept.answered_at), (true, Some(at(1))));
 
-	kept.estimate = measured(Bodies, at(1));
+	kept.estimate = Some(measured(Bodies, at(1)));
 	kept.finish(Job::Measure(Bodies), true, command, &nothing, at(1));
 	assert_eq!(next(&mut kept, &nothing), Next::Run(Job::Build(Bodies)));
 
@@ -130,7 +130,7 @@ fn a_requested_build_measures_first_and_waits_for_a_look_at_the_result() {
 #[test]
 fn a_build_that_does_not_fit_never_begins() {
 	let mut kept = Kept {
-		estimate: measured(Bodies, at(1)),
+		estimate: Some(measured(Bodies, at(1))),
 		..Kept::default()
 	};
 	let full = Seen {
@@ -156,7 +156,7 @@ fn a_stopped_build_stays_until_someone_continues_or_discards_it() {
 		is_wanted: true,
 		wanted_generation: Some(5),
 		check: Some(Bodies),
-		estimate: measured(Bodies, at(1)),
+		estimate: Some(measured(Bodies, at(1))),
 		..Kept::default()
 	};
 	let stop = ask(Stop, None, at(1));
@@ -268,6 +268,7 @@ fn automatic_builds_start_when_the_map_is_old_and_nothing_is_in_the_way() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one table of refusals")]
 fn commands_are_refused_for_what_is_not_there_any_more() {
 	let lost = Seen {
 		unfinished: vec![5],

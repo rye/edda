@@ -1,5 +1,6 @@
 //! The dashboard's commander fixtures: what the reads answer for three synthetic
 //! journals. The dashboard's type check then compares its types with real answers.
+use crate::plotted_routes;
 use crate::read_models::{Position, PrivateState};
 use crate::tests::rec;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
@@ -8,6 +9,7 @@ use edd_domain::query::{
 	FactionReputationQuery, MissionsQuery, MissionsView, OwnedShipsQuery, OwnedShipsView,
 	UnsoldDataQuery, WealthQuery,
 };
+use edd_journal_protocol::route_history::{RouteBaselines, RouteSnapshotHistory};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
@@ -75,6 +77,8 @@ fn missions(commander: &Commander, view: MissionsView, position: Position) -> Va
 struct Holds {
 	cargo: Option<Value>,
 	locker: Option<Value>,
+	routes: RouteSnapshotHistory,
+	baselines: RouteBaselines,
 }
 
 /// Every read of the page, by its name in `commanderPaths`.
@@ -101,6 +105,13 @@ fn reads(journal: &Journal, holds: &Holds) -> Map<String, Value> {
 	};
 	let (cargo, ship_locker) =
 		crate::companion::hold_views(holds.cargo.as_ref(), holds.locker.as_ref());
+	let route_check = plotted_routes::reconnaissance::view(
+		commander.routes(),
+		&holds.routes,
+		&plotted_routes::reconnaissance::Evidence::Stored(holds.baselines.clone()),
+		&plotted_routes::reconnaissance::Query::default(),
+		at,
+	);
 	let reads = json!({
 		"profile": crate::commander_profile::view(commander.profile(), at),
 		"wealth": crate::wealth::view(commander.profile(), &wealth, at).unwrap(),
@@ -122,6 +133,8 @@ fn reads(journal: &Journal, holds: &Holds) -> Map<String, Value> {
 		"opportunities": crate::application::opportunities_view(&state),
 		"bodyContext": crate::private_views::body_context(&state),
 		"unsold": crate::unsold_data::without_page(unsold),
+		"routes": plotted_routes::view(commander.routes(), &holds.routes, None, at),
+		"routeCheck": route_check.unwrap(),
 	});
 	let Value::Object(reads) = reads else {
 		unreachable!("an object above");
@@ -152,7 +165,10 @@ fn last_session() -> Vec<Value> {
 }
 
 fn rich_holds() -> Holds {
+	let (routes, baselines) = plots();
 	Holds {
+		routes,
+		baselines,
 		cargo: Some(
 			json!({"timestamp":"2026-01-02T08:30:00Z", "event":"Cargo", "Vessel":"Ship", "Count":21, "Inventory":[
 			{"Name":"beer", "Count":16, "Stolen":0, "MissionID":9002},
@@ -166,6 +182,70 @@ fn rich_holds() -> Holds {
 			"Data":[]}),
 		),
 	}
+}
+
+/// Two plots from the same place. The second goes through a system of every kind,
+/// and through one of them twice.
+fn plots() -> (RouteSnapshotHistory, RouteBaselines) {
+	let stop = |address: u64, name: &str, x: f64, class: &str| json!({"StarSystem": name, "SystemAddress": address, "StarPos": [x, -8.5, 41.75], "StarClass": class});
+	let start = stop(1002, "Synthetic Verge", 25.0, "K");
+	let named = stop(1003, "Sample Drift", 61.5, "M");
+	let missing = stop(1004, "Example Hollow", 98.0, "F");
+	let files = [
+		(
+			"2026-01-02T08:50:00Z",
+			json!([start, stop(1009, "Trial Deep", 40.0, "G"), missing]),
+		),
+		(
+			"2026-01-02T08:53:00Z",
+			json!([
+				start,
+				named,
+				missing,
+				named,
+				stop(1005, "Fixture Lantern", 121.25, "N"),
+				stop(1006, "Specimen Gate", 150.0, "G"),
+			]),
+		),
+	]
+	.map(|(timestamp, route)| {
+		let content = json!({"timestamp": timestamp, "event": "NavRoute", "Route": route});
+		let at: DateTime<Utc> = timestamp.parse().unwrap();
+		let at = u64::try_from(at.timestamp()).unwrap() + 2;
+		let snapshot = plotted_routes::baselines::tests::snapshot(&content.to_string(), at);
+		let id = format!("{timestamp}:{}", snapshot.sha256);
+		(
+			id,
+			at,
+			json!({"snapshot": snapshot, "received_at_unix": at}),
+		)
+	});
+	let old = 1_749_000_000;
+	let dated = |state: &str, total: i64, cataloged: i64| {
+		json!({"check": 0, "known": {"stored_before_plot": true, "updated_at": old, "oldest_report_at": old,
+			"state": state, "reported_total": total, "cataloged": cataloged, "lacking_detail": 0, "route_only": false}})
+	};
+	let unseen = |stored: bool| {
+		json!({"check": 0, "known": {"stored_before_plot": stored, "updated_at": null, "oldest_report_at": null,
+			"state": "undated", "reported_total": null, "cataloged": 0, "lacking_detail": 0, "route_only": true}})
+	};
+	let baseline = |(id, at, _): &(String, u64, Value), systems: Value| {
+		json!({"route_id": id, "plotted_at": at - 2, "systems": systems,
+			"checks": [{"at": at + 1, "dump_loaded_at": old, "merged_at": at}]})
+	};
+	let mut came_from_first = unseen(false);
+	came_from_first["absent_at"] = json!(files[0].1 + 1);
+	let baselines = json!({"routes": [
+		baseline(&files[0], json!({"1002": dated("count_matches", 5, 5), "1004": {"check": 0}, "1009": {"check": 0}})),
+		baseline(&files[1], json!({"1002": dated("count_matches", 5, 5), "1003": unseen(true), "1004": came_from_first,
+			"1005": {"check": 0}, "1006": dated("missing_bodies", 12, 3)})),
+	]});
+	let observations: Vec<_> = files.into_iter().map(|(_, _, file)| file).collect();
+	let history = json!({"truncated": false, "observations": observations});
+	(
+		serde_json::from_value(history).unwrap(),
+		serde_json::from_value(baselines).unwrap(),
+	)
 }
 
 /// What the game writes when it starts, and the lists at a station.

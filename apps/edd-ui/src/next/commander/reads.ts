@@ -17,7 +17,7 @@ const identifiers = new Set(["system_address", "body_id", "sequence", "source_se
 
 /** Lists that can be very long, or whose first page is enough. `useList` reads on when someone asks for it. */
 type LongList = "factions" | "endedMissions";
-const firstPageOnly: ReadonlySet<ReadName> = new Set(["wealth", "factions", "endedMissions"]);
+const firstPageOnly: ReadonlySet<ReadName> = new Set(["wealth", "factions", "endedMissions", "routeCheck"]);
 
 /** What makes a row of a paged list itself, because a list can change between two of its pages. */
 const rowKeys: Partial<Record<ReadName, string>> = {

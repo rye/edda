@@ -215,6 +215,27 @@ export function panBy(camera: Camera, viewport: Viewport, dx: number, dy: number
 	};
 }
 
+/** Change only galactic Y. Solve for the displacement that projects the
+ * original target dy pixels from center. Near overhead the Y axis points
+ * into the screen. Bound its gain and continue along the tangent before
+ * the perspective denominator can vanish. */
+export function panHeight(camera: Camera, viewport: Viewport, dy: number): Camera {
+	if (camera.mode !== "3d") return camera;
+	const { forward, up, focal } = projection(camera, viewport);
+	const pixels = focal * Math.max(0.25, up.y);
+	const ratio = -dy * forward.y / pixels;
+	const gain = ratio <= 0.5 ? 1 / (1 - ratio) : 4 - 1 / ratio;
+	const y = camera.target.y + camera.distance * dy * gain / pixels;
+	return { ...camera, target: { ...camera.target, y } };
+}
+
+/** Keyboard steps are symmetric, so the opposite key undoes a step. */
+export function stepHeight(camera: Camera, viewport: Viewport, direction: number): Camera {
+	const p = projection(camera, viewport);
+	const y = camera.target.y + direction * panStep / (p.scale * Math.max(0.25, p.up.y));
+	return { ...camera, target: { ...camera.target, y } };
+}
+
 /** Rotates about the target in degrees. Pitch stays on its side of the plane. */
 export function orbit(camera: Camera, dYaw: number, dPitch: number): Camera {
 	const side = camera.pitch < 0 ? -1 : 1;
@@ -246,6 +267,8 @@ export const pitchStep = 10;
 /** Camera after a navigation key, or undefined if the key is not a camera key. */
 export function keyStep(camera: Camera, viewport: Viewport, key: string, home: Camera): Camera | undefined {
 	switch (key) {
+		case "PageUp": return camera.mode === "3d" ? stepHeight(camera, viewport, 1) : undefined;
+		case "PageDown": return camera.mode === "3d" ? stepHeight(camera, viewport, -1) : undefined;
 		case "ArrowLeft": return panBy(camera, viewport, panStep, 0);
 		case "ArrowRight": return panBy(camera, viewport, -panStep, 0);
 		case "ArrowUp": return panBy(camera, viewport, 0, panStep);

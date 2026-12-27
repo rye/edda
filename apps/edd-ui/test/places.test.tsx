@@ -613,7 +613,8 @@ test("a stretch of 700 days without reports is dotted, and the page claims no re
 		const width = (path: Element) => { const x = [...path.getAttribute("d")!.matchAll(/[MH]\s*(-?[\d.]+)/g)].map(([, x]) => Number(x)); return x.length ? Math.max(...x) - Math.min(...x) : 0; };
 		const lines = [...mount.querySelectorAll("path")].filter(path => path.getAttribute("stroke") === "var(--series-1)");
 		const [solid, dotted] = [false, true].map(dots => Math.max(...lines.filter(path => (path.getAttribute("stroke-dasharray") === "1.5 5") === dots).map(width)));
-		expect(solid).toBe(0);
+		// The ends come from dates, so they can differ by a rounding error.
+		expect(solid).toBeCloseTo(0, 6);
 		expect(dotted).toBeGreaterThan(100);
 	}, (asked, answer) => asked.path.endsWith("/history") ? { status: 200, body: { history: { factions_at: at(1), influence_since: at(700), influence: [{ faction: "Rising", changes: [{ at: at(700), influence_percent: 20 }, { at: at(1), influence_percent: 44.5 }] }] } } } : usual(asked, answer));
 });

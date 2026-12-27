@@ -226,7 +226,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const body = chart.bodies.get(selected);
 		if (body) glide(bringIn(chart, areaOf(latest.current.frame), at.current.view, body));
 		else show(inArea(chart, areaOf(latest.current.frame), at.current.view));
-	}, [chart, selected, right, below, glide, show]);
+	}, [chart, selected, right, below, drawn, glide, show]);
 
 	const zoomBy = useCallback((amount: number, pixel?: { x: number; y: number }, smooth = false) => {
 		const { chart, frame, zoomOut } = latest.current;
@@ -284,8 +284,14 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const { index, station, belt } = (target as HTMLElement | null)?.closest<HTMLElement>("[data-index], [data-station], [data-belt]")?.dataset ?? {};
 		return index !== undefined ? { body: Number(index) } : station !== undefined ? { station: Number(station) } : belt !== undefined ? { belt: Number(belt) } : undefined;
 	};
+	/** The press that a focus and a click belong to. The browser may send both long after the finger is gone. */
+	const press = useRef<{ /** What a finger meant when it went down. */ body?: Pointed }>(undefined);
+	useEffect(() => {
+		const key = () => { press.current = undefined; };
+		window.addEventListener("keydown", key, true);
+		return () => window.removeEventListener("keydown", key, true);
+	}, []);
 	// The buttons are as small as what they are for, and a finger is not that exact.
-	const touched = useRef(false);
 	const closeTo = (pixel: { x: number; y: number }): Pointed | undefined => {
 		const { x, y, zoom } = at.current.view;
 		const [nearest] = [...chart.bodies.values()].map(body => ({ body: body.index, away: Math.hypot(body.x * zoom + x - pixel.x, body.y * zoom + y - pixel.y) - body.r * zoom })).sort((a, b) => a.away - b.away);
@@ -337,10 +343,13 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		</div>
 		<div ref={box} className="orr-map" role="group" aria-label="Flat map" aria-describedby="orr-map-help" onKeyDown={onKeyDown}
 			onPointerDown={event => {
-				touched.current = event.pointerType === "touch";
+				if (!pointers.current.size) press.current = undefined;
 				if (event.button !== 0 || (event.target as HTMLElement).closest(".orr-map-more")) return;
 				const pixel = pixelOf(event);
-				if (!pointers.current.size) drag.current = { moved: false, ...pixel };
+				if (!pointers.current.size) {
+					drag.current = { moved: false, ...pixel };
+					press.current = { body: event.pointerType === "touch" ? closeTo(pixel) : undefined };
+				}
 				pointers.current.set(event.pointerId, pixel);
 			}}
 			onPointerMove={onPointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}
@@ -351,8 +360,8 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				if (!spot || !("body" in spot)) return;
 				setFocused(spot.body);
 				if (event.target.matches(":focus-visible") && !quiet?.()) pointAt(spot);
-				// A press goes to what is already in sight.
-				if (pointers.current.size) return;
+				// A press goes to what is already in sight, which must not move away before the click.
+				if (press.current) return;
 				// At once, so that what has the focus is never out of sight.
 				halt();
 				show(bringIn(chart, areaOf(frame), at.current.view, chart.bodies.get(spot.body)!));
@@ -362,7 +371,8 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 			onBlur={() => pointAt(undefined)}
 			onClickCapture={event => { if (drag.current.moved && event.detail) event.stopPropagation(); }}
 			onClick={event => {
-				const spot = spotOf(event.target) ?? (touched.current && event.detail ? closeTo(pixelOf(event)) : undefined);
+				const spot = press.current?.body ?? spotOf(event.target);
+				press.current = undefined;
 				const index = !spot ? -1 : "body" in spot ? spot.body : "station" in spot ? chart.stations[spot.station]!.host : chart.belts[spot.belt]!.star;
 				if (index >= 0 && model.entries[index]!.kind !== "barycenter") select(index);
 			}}

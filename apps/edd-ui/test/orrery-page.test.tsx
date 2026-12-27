@@ -7,6 +7,7 @@ import { engineVersion } from "../src/next/orrery/settings";
 import { patience } from "../src/next/private-reads";
 import { buildPyramid } from "./explorer-fixtures";
 import { explorer, today, type Explorer, type Fetched } from "./explorer-page";
+import { readSystem } from "../src/next/orrery/system";
 import { missingElements } from "./orrery-fixtures";
 import { showcase } from "./orrery-showcase";
 
@@ -551,3 +552,37 @@ test("a page that is older than the orrery on the server shows the flat map and 
 	await expect(script.checked({ Engine, engineVersion: engineVersion + 1 })).rejects.toThrow("newer");
 	expect((await script.checked({ Engine, engineVersion })).Engine).toBe(Engine);
 });
+
+test("a finger on the flat map opens the nearest body, even where buttons overlap, and the map waits for it", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, all, search, waitFor, dispatch, key, window } = fixture;
+		await waitFor(() => all(".orr-spot[data-index]").length > 10);
+		const over = get<HTMLElement>(".orr-map-over")!;
+		const map = get(".orr-map")!;
+		const spots = all(".orr-spot[data-index]") as HTMLElement[];
+		const position = (spot: HTMLElement) => {
+			const [x, y, zoom] = /translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(over.style.transform)!.slice(1).map(Number) as [number, number, number];
+			return [parseFloat(spot.style.left) * zoom + x, parseFloat(spot.style.top) * zoom + y] as const;
+		};
+		const id = (spot: HTMLElement) => readSystem(record("1001")).entries[Number(spot.dataset.index)]!.body.body_id;
+		/** What a browser does with a tap: `hit` is the button on top, which gets the focus before the click. */
+		const tap = async ([x, y]: readonly [number, number], hit: HTMLElement) => {
+			for (const type of ["pointerdown", "pointerup"]) await dispatch(hit, Object.assign(new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }), { pointerId: 7, pointerType: "touch" }));
+			const before = over.style.transform;
+			await act(async () => hit.focus());
+			expect(over.style.transform).toBe(before);
+			await dispatch(hit, new window.MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 }));
+		};
+		for (const [index, spot] of spots.entries()) {
+			// Close to the edge, where a focus from the keyboard moves the map.
+			const [x, y] = position(spot);
+			await dispatch(map, Object.assign(new window.MouseEvent("wheel", { bubbles: true, cancelable: true, clientX: x, clientY: y }), { deltaX: 0, deltaY: -300, deltaMode: 0 }));
+			await tap(position(spot), spots[(index + 1) % spots.length]!);
+			await waitFor(() => search().body === id(spot));
+		}
+		const before = over.style.transform;
+		await key("Tab", map);
+		await act(async () => spots[0]!.focus());
+		expect(over.style.transform).not.toBe(before);
+	});
+}, 30_000);

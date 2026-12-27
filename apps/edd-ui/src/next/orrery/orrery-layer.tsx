@@ -301,7 +301,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}
 				{noOrrery && (drawable || !model) && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
-				{model && trouble && <p className="orr-missing">This couldn't be refreshed. It shows what was loaded before.</p>}
+				{model && trouble && <p className="orr-missing" data-failed>This couldn't be refreshed. It shows what was loaded before.</p>}
 				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}
 			</div>
 			{(model ? drawable : !trouble) && <div className="orr-tools">

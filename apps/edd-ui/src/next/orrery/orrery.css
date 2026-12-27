@@ -204,7 +204,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 /* On a phone it stands above what it is about, where there is little room to the side. */
 .orr-map-note[data-down] { width: 7.3rem; transform: translateY(calc(-100% - 10px)) scale(calc(1 / var(--zoom))); transform-origin: 0 100%; line-height: 1.25; white-space: normal; }
 /* The keys go on by themselves, and nothing may cover the body that they are at. */
-.orr-map:has(.orr-spot:focus-visible) .orr-map-more { opacity: 0; pointer-events: none; }
+.orr:not([data-quiet]) .orr-map:has(.orr-spot:focus-visible) .orr-map-more { opacity: 0; pointer-events: none; }
 .orr .orr-map-more {
 	position: absolute; z-index: 1; display: grid; place-items: center; align-content: center; gap: .15rem; min-height: 0; padding: .5rem; background: none; border: 0; color: var(--orr-muted); font-size: 12px; white-space: nowrap;
 }
@@ -322,14 +322,14 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 		.orr-title > * { white-space: nowrap; text-wrap: nowrap; }
 		.orr-title h2 { flex: none; max-width: 100%; font-size: 1.2rem; overflow: hidden; text-overflow: ellipsis; }
 		.orr-title p { overflow: hidden; text-overflow: ellipsis; font-size: .8rem; }
-		.orr-title .orr-missing + .orr-missing { display: none; }
+		.orr-title :is(p:has(~ [data-failed]), .orr-missing + .orr-missing) { display: none; }
 		.orr-tools { flex: none; flex-wrap: nowrap; }
 		.orr-side { top: var(--orr-high, 3.2rem); right: .5rem; bottom: .5rem; left: auto; width: var(--orr-aside); }
 		.orr-facts { max-height: 100%; padding: .7rem .8rem; }
 		.orr-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		&:has(.orr-facts) .orr-bar { display: none; }
 		&:has(.orr-facts) .orr-foot { right: calc(var(--orr-aside) + .5rem); }
-		&:has(.orr-facts) :is(.orr-measure, .orr-missing) { display: none; }
+		&:has(.orr-facts) :is(.orr-measure, .orr-missing:not([data-failed])) { display: none; }
 		.orr-measure { top: auto; bottom: calc(var(--orr-low, 7rem) + .4rem); }
 		.orr-legend { max-height: calc(100% - 4rem); overflow-y: auto; }
 	}

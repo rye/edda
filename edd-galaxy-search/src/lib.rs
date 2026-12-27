@@ -27,7 +27,9 @@ mod system;
 mod terms;
 
 pub use analyzed::{AnalyzedGenera, MAX_ANALYZED_BODIES};
-pub use batch::{BatchRead, read_batch};
+pub use batch::{
+	BatchRead, CatalogEntry, CatalogMark, CatalogRead, mark_catalog, read_batch, read_catalog,
+};
 pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
 };

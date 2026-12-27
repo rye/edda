@@ -246,6 +246,7 @@ export const pages: Page[] = [
 	{ name: "commander-goals", path: "/commander?tab=missions&view=goals" },
 	{ name: "commander-history", path: "/commander?tab=missions&view=history" },
 	{ name: "commander-travel", path: "/commander?tab=travel" },
+	{ name: "commander-routes", path: "/commander?tab=travel&view=routes" },
 	{ name: "commander-voice", path: "/commander", press: "[aria-label=Commander] + div > button" },
 	{ name: "commander-journal", path: "/commander?tab=travel&view=live", as: "user" },
 	...["", "ships", "inventory", "ranks", "missions", "exploration", "travel"].flatMap(tab => (["empty", "old", "failing", "down"] as const).flatMap((state): Page[] =>

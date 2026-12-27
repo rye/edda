@@ -30,6 +30,16 @@ function full(late: number): CommanderReads {
 		}
 	};
 	move(reads);
+	// Both plots stay as far apart as they are.
+	const later = now - hour * 2 * day - Date.parse("2026-01-02T08:53:00Z");
+	const shift = (value: unknown): void => {
+		if (value === null || typeof value !== "object") return;
+		for (const [key, child] of Object.entries(value)) {
+			if (/_at(_earlier_check)?$/.test(key) && typeof child === "string") Object.assign(value, { [key]: new Date(Date.parse(child) + later).toISOString() });
+			else shift(child);
+		}
+	};
+	shift([reads.routes.routes, reads.routeCheck]);
 	const roll = random(11);
 
 	const { profile } = reads;

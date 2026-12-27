@@ -1,12 +1,20 @@
 //! Private companion capture, retention, and authenticated reads.
-use crate::{App, Credentials, construction_haul, http_boundary, plotted_routes};
+use crate::failure::{Failure, FailureKind, fail};
+use crate::{
+	App, Credentials, construction_haul, http_boundary,
+	plotted_routes::{self, baselines::Baselines, reconnaissance},
+};
 use axum::{
 	Extension, Json, Router,
 	extract::{DefaultBodyLimit, Path, Query, State},
 	http::{HeaderMap, StatusCode},
 	routing::{get, post},
 };
-use edd_journal_protocol::{CompanionSnapshot, MAX_BATCH_BYTES, valid_companion_name};
+use edd_journal_protocol::{
+	CompanionSnapshot, MAX_BATCH_BYTES,
+	route_history::{ROUTE_BASELINES_FILE, ROUTE_HISTORY_FILE},
+	valid_companion_name,
+};
 use serde_json::{Value, json};
 use std::{
 	fs::{self, OpenOptions},
@@ -24,6 +32,7 @@ pub(crate) use holds::tests::views as hold_views;
 pub(crate) struct Companion {
 	/// For the API's own reader.
 	pub(crate) routes: Router,
+	app: App,
 	files: Files,
 }
 
@@ -32,7 +41,8 @@ impl Companion {
 	pub(crate) fn dashboard(&self, reader: crate::Credential) -> Router {
 		let mut files = self.files.clone();
 		files.credentials.reader = reader;
-		holds::router("/v1/dashboard/commander", files)
+		plotted_router("/v1/dashboard/commander", self.app.clone(), files.clone())
+			.merge(holds::router("/v1/dashboard/commander", files))
 	}
 }
 
@@ -44,6 +54,8 @@ struct Files {
 	collector: Arc<String>,
 	reads: Arc<tokio::sync::Semaphore>,
 	history: Arc<Mutex<crate::market_history::History>>,
+	/// None without a galaxy database.
+	baselines: Option<Baselines>,
 }
 
 #[cfg(test)]
@@ -58,21 +70,43 @@ pub(crate) fn routes(
 	app: &App,
 	galaxy: Option<crate::database::GalaxyReader>,
 ) -> anyhow::Result<Companion> {
-	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
+	let mut files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
+	files.baselines = galaxy.clone().map(|galaxy| {
+		let baselines = Baselines::new(&files.root, &files.collector, &files.lock, galaxy);
+		// Routes that arrived while no catalog could be read.
+		baselines.fill();
+		baselines
+	});
 	let haul = Router::new()
 		.route("/v1/commander/construction/haul", get(suggest_haul))
 		.route(
 			"/v1/commander/construction/sources",
 			get(construction_sources),
 		)
-		.route("/v1/commander/routes", get(route_history))
-		.route("/v1/commander/routes/current", get(current_route))
 		.layer(axum::middleware::map_response(no_store))
 		.with_state((app.clone(), files.clone(), galaxy));
 	let routes = file_routes(files.clone())
 		.merge(holds::router("/v1/commander", files.clone()))
+		.merge(plotted_router("/v1/commander", app.clone(), files.clone()))
 		.merge(haul);
-	Ok(Companion { routes, files })
+	Ok(Companion {
+		routes,
+		app: app.clone(),
+		files,
+	})
+}
+
+/// The plotted routes of one commander.
+fn plotted_router(prefix: &str, app: App, files: Files) -> Router {
+	Router::new()
+		.route(&format!("{prefix}/routes"), get(route_history))
+		.route(&format!("{prefix}/routes/current"), get(current_route))
+		.route(
+			&format!("{prefix}/routes/reconnaissance"),
+			get(route_reconnaissance),
+		)
+		.layer(axum::middleware::map_response(no_store))
+		.with_state((app, files))
 }
 
 fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> anyhow::Result<Files> {
@@ -99,6 +133,7 @@ fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> any
 		collector: Arc::new(collector),
 		reads: Arc::new(tokio::sync::Semaphore::new(4)),
 		history: Arc::new(Mutex::new(history)),
+		baselines: None,
 	})
 }
 
@@ -154,9 +189,7 @@ async fn gather_supply(
 	limits: construction_haul::Limits,
 	public: Option<construction_haul::PublicOptions>,
 	commodity: Option<&str>,
-) -> Result<Supply, crate::failure::Failure> {
-	use crate::failure::{FailureKind, fail};
-
+) -> Result<Supply, Failure> {
 	let view = app.construction(selector).await?;
 	let mut depot = construction_haul::Depot::from_view(view).map_err(|error| {
 		let code = "construction_report_unavailable";
@@ -197,7 +230,7 @@ async fn gather_supply(
 				depot.market(market, body.as_ref())
 			})
 			.collect();
-		Ok::<_, crate::failure::Failure>((depot, markets, truncated))
+		Ok::<_, Failure>((depot, markets, truncated))
 	})
 	.await
 	.map_err(|error| crate::failure::unavailable("market_history_unavailable", error))??;
@@ -223,8 +256,6 @@ async fn suggest_haul(
 	headers: HeaderMap,
 	Query(query): Query<edd_domain::query::ConstructionHaulQuery>,
 ) -> Result<Json<Value>, HaulError> {
-	use crate::failure::{FailureKind, fail};
-
 	private_reader(&state.1, &headers)?;
 	query
 		.validate()
@@ -262,8 +293,6 @@ async fn construction_sources(
 	headers: HeaderMap,
 	Query(query): Query<edd_domain::query::ConstructionSourcesQuery>,
 ) -> Result<Json<Value>, HaulError> {
-	use crate::failure::{FailureKind, fail};
-
 	private_reader(&state.1, &headers)?;
 	query
 		.validate()
@@ -338,7 +367,11 @@ async fn upload(
 	if !snapshot.valid() {
 		return Err((StatusCode::BAD_REQUEST, "invalid companion snapshot"));
 	}
-	tokio::task::spawn_blocking(move || {
+	let plotted = files
+		.baselines
+		.clone()
+		.filter(|_| snapshot.name == "NavRoute.json");
+	let stored = tokio::task::spawn_blocking(move || {
 		let _permit = permit;
 		let _lock = files.lock.lock().map_err(|_poisoned| unavailable())?;
 		let path = files.root.join(&snapshot.name);
@@ -352,7 +385,9 @@ async fn upload(
 				.map_err(internal)?
 				.filter(|entry| {
 					!entry.as_ref().is_ok_and(|entry| {
-						entry.file_name() == edd_journal_protocol::route_history::ROUTE_HISTORY_FILE
+						[ROUTE_HISTORY_FILE, ROUTE_BASELINES_FILE]
+							.iter()
+							.any(|name| entry.file_name() == *name)
 					})
 				})
 				.count();
@@ -387,7 +422,13 @@ async fn upload(
 		Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
 	})
 	.await
-	.map_err(internal)?
+	.map_err(internal)??;
+	if let Some(baselines) = plotted {
+		// Now, before a public report of the same route can hide what was missing.
+		// The collector doesn't wait for it.
+		baselines.fill();
+	}
+	Ok(stored)
 }
 
 pub(crate) fn publish(
@@ -413,55 +454,131 @@ pub(crate) fn publish(
 	Ok(())
 }
 
+type RouteState = (App, Files);
+
 async fn route_history(
-	State((app, files, _)): State<HaulState>,
+	State(state): State<RouteState>,
 	headers: HeaderMap,
 ) -> Result<Json<Value>, crate::routes::HttpError> {
-	read_routes(app, files, headers, Ok(None)).await
+	read_routes(state, headers, Ok(()), |stored, (), journal, position| {
+		Ok(plotted_routes::view(
+			journal,
+			&stored.history()?,
+			None,
+			position,
+		))
+	})
+	.await
 }
 
 async fn current_route(
-	State((app, files, _)): State<HaulState>,
+	State(state): State<RouteState>,
 	headers: HeaderMap,
 	page: Result<Query<plotted_routes::Page>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>, crate::routes::HttpError> {
-	read_routes(app, files, headers, page.map(|Query(page)| Some(page))).await
+	let page = page
+		.ok()
+		.map(|Query(page)| page)
+		.filter(plotted_routes::Page::valid)
+		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_route_page"));
+	read_routes(state, headers, page, |stored, page, journal, position| {
+		Ok(plotted_routes::view(
+			journal,
+			&stored.history()?,
+			Some(&page),
+			position,
+		))
+	})
+	.await
 }
 
-async fn read_routes(
-	app: App,
-	files: Files,
+/// What the public catalog had about each system of a route before it was plotted.
+async fn route_reconnaissance(
+	State(state): State<RouteState>,
 	headers: HeaderMap,
-	page: Result<Option<plotted_routes::Page>, axum::extract::rejection::QueryRejection>,
+	query: Result<Query<reconnaissance::Query>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>, crate::routes::HttpError> {
-	use crate::failure::{FailureKind, fail};
+	let is_configured = state.1.baselines.is_some();
+	let query = query
+		.ok()
+		.map(|Query(query)| query)
+		.filter(reconnaissance::Query::valid)
+		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_route_reconnaissance_query"));
+	read_routes(
+		state,
+		headers,
+		query,
+		move |stored, query, journal, position| {
+			let evidence = if is_configured {
+				reconnaissance::Evidence::from(stored.baselines())
+			} else {
+				reconnaissance::Evidence::NotConfigured
+			};
+			reconnaissance::view(journal, &stored.history()?, &evidence, &query, position)
+				.ok_or_else(|| fail(FailureKind::NotFound, "route_not_found"))
+		},
+	)
+	.await
+}
 
+/// The route files, read under the lock of their writers.
+struct StoredRoutes<'a> {
+	files: &'a Files,
+}
+
+impl StoredRoutes<'_> {
+	fn history(
+		&self,
+	) -> Result<edd_journal_protocol::route_history::RouteSnapshotHistory, Failure> {
+		let code = "route_history_unavailable";
+		let _lock = self
+			.files
+			.lock
+			.lock()
+			.map_err(|_poisoned| fail(FailureKind::Unavailable, code))?;
+		plotted_routes::load(&self.files.root, &self.files.collector)
+			.map_err(|error| crate::failure::unavailable(code, error))
+	}
+
+	/// None if they can't be read. Then every system is uncertain, and the routes are
+	/// still there.
+	fn baselines(&self) -> Option<edd_journal_protocol::route_history::RouteBaselines> {
+		let _lock = self.files.lock.lock().ok()?;
+		plotted_routes::baselines::load(&self.files.root)
+			.inspect_err(|error| {
+				eprintln!(
+					"route_baselines_unreadable: {}",
+					edd_pg_session::safe_cause(error)
+				);
+			})
+			.ok()
+	}
+}
+
+async fn read_routes<Q: Send + 'static>(
+	(app, files): RouteState,
+	headers: HeaderMap,
+	query: Result<Q, Failure>,
+	view: impl FnOnce(
+		&StoredRoutes<'_>,
+		Q,
+		&edd_commander::route_journal::RouteJournal,
+		crate::read_models::Position,
+	) -> Result<Value, Failure>
+	+ Send
+	+ 'static,
+) -> Result<Json<Value>, crate::routes::HttpError> {
 	if !files.credentials.reader.authorizes(&headers) {
 		return Err((
 			StatusCode::UNAUTHORIZED,
 			Json(json!({"error":"unauthorized"})),
 		));
 	}
-	let page = page
-		.ok()
-		.filter(|page| page.as_ref().is_none_or(plotted_routes::Page::valid))
-		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_route_page"))?;
+	let query = query?;
 	let result = app
 		.read_journal(move |commander, position| {
-			let history = {
-				let _lock = files.lock.lock().map_err(|_poisoned| {
-					fail(FailureKind::Unavailable, "route_history_unavailable")
-				})?;
-				plotted_routes::load(&files.root, &files.collector).map_err(|error| {
-					crate::failure::unavailable("route_history_unavailable", error)
-				})?
-			};
-			Ok(plotted_routes::view(
-				commander.routes(),
-				&history,
-				page.as_ref(),
-				position,
-			))
+			let stored = StoredRoutes { files: &files };
+			view(&stored, query, commander.routes(), position)
 		})
 		.await?;
 	Ok(Json(result))

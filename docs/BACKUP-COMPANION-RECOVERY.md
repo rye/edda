@@ -10,14 +10,19 @@ collector and, when present, the Commander profile. It preserves exact stored
 envelope bytes: game contents, capture clocks, original receipt clocks and
 retention labels. Latest snapshots and immutable `market-history/` observations
 have separate digests. If present, the bounded `.route-history` companion file
-is included in the summary digest and contributes to its byte count. Empty
+is included in the summary digest and contributes to its byte count. So is
+`.route-baselines`, with
+[what the catalog had about each route](COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot).
+It can't be made again after a loss, because the catalog changes. Versions without
+this read refuse to back up or restore a companion directory that has the file. Empty
 directory presence is preserved and bound
 by the manifest's structural/hash checks; hashes do not establish authenticity.
 
 Limits remain 64 latest filenames and 4,096 market observations / 256 MiB history,
 within the existing composite archive file/byte limits. Each envelope is bounded
 by the smaller of the configured file limit and 4 MiB. The route history file
-is additionally limited to 128 envelopes and 8 MiB total. Capture and restore reject
+is additionally limited to 128 envelopes and 8 MiB total, and the baseline file
+to 128 routes and 8 MiB. Capture and restore reject
 invalid JSON/envelopes, collector/name/hash mismatches, invalid market identity,
 wrong retention labels, scratch/unknown entries, nested directories, symlinks and
 hardlinks. Regular-file opening uses Unix no-follow/nonblocking checks. The

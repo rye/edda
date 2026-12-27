@@ -106,7 +106,8 @@ the collector default. Snapshot content stays private and is not published publi
 
 ## Plotted route history
 
-Two private reader endpoints return route evidence with `Cache-Control: no-store`.
+Three private reader endpoints return route evidence with `Cache-Control: no-store`.
+The third [compares a route with the catalog](#what-the-catalog-lacked-before-a-plot).
 
 - `GET /v1/commander/routes` lists the newest route plots first. Each entry
   includes plot time, file evidence, end time and reason, explicit clear time,
@@ -143,6 +144,89 @@ Two private reader endpoints return route evidence with `Cache-Control: no-store
   signals rebuild from the archive in either storage authority. The API
   seeds retention from an existing latest file and preserves the bounded
   companion history across restarts and runtime backup/restore.
+
+### What the catalog lacked before a plot
+
+`GET /v1/commander/routes/reconnaissance` compares a route with the public
+galaxy catalog as it was before the plot. It is private like the other two, and the
+dashboard has all three under `/v1/dashboard/commander/`, where Commander shows them in Travel.
+
+| Parameter | Meaning |
+| --- | --- |
+| `route_id` | A retained route. Without it, the active one |
+| `compare_to` | Another retained route, flown or not |
+| `offset`, `limit` | A page of the waypoints, 1–64 at a time |
+
+Each waypoint has one `class`:
+
+| Class | Before the plot, the catalog |
+| --- | --- |
+| `not_in_catalog` | Didn't have the system |
+| `route_only` | Had it only because plotted routes named it |
+| `survey_incomplete` | Had a dated report, with bodies or their number missing |
+| `count_matches` | Had as many bodies as somebody had counted. Scan details can still be missing |
+| `uncertain` | Isn't known. `uncertain_because` says why |
+
+| `uncertain_because` | Reason |
+| --- | --- |
+| `not_checked` | The catalog wasn't read for this system |
+| `catalog_incomplete` | The system was missing, but no whole galaxy dump was loaded by the time of the plot |
+| `may_have_come_from_plot` | The catalog had the system, and nothing proves that it did before the plot |
+| `reported_since_plot` | A report from the system came in between the plot and the check |
+| `undated_facts` | The catalog had facts about the system that carry no time |
+
+`summary` counts each class in `jumps` and in `systems`. A jump is an arrival, so a system
+that the route passes twice is two jumps and one system. The start is a system and not a
+jump. The totals are those of the whole route on every page. With `compare_to`, `compared_with`
+has the baseline and totals of the other route and `shared_systems`, and each waypoint has
+`on_other_route`. Both compare by system address.
+
+`baseline.status` is `complete`, `partial`, `pending`, `not_retained` (its baseline
+is gone), `not_configured` (the API has no galaxy database) or `unreadable`. In every
+one but the first, systems without a check are `uncertain` and never count as missing.
+`baseline.catalog` says when the whole dump was loaded and when the last reports were
+added, so the scope of a check stays visible.
+
+An unknown route returns 404 `route_not_found`, and an invalid query returns 400
+`invalid_route_reconnaissance_query`.
+
+#### How a baseline is made
+
+A public report of the same route can reach the catalog before or after the private file
+arrives, and the catalog doesn't store when it first got a system. So the API looks up
+the systems of each captured route once, right after the upload, and keeps the answer.
+
+- **Missing.** The catalog drops no system. One that is missing at the check was
+  missing before the plot too, and a later report can't change the stored answer.
+- **There.** This proves nothing by itself, because the report of this very route may
+  have been faster. It needs one of three proofs that the system is older than the plot: its row was
+  written before a mark that the API takes in memory each minute and keeps for a day,
+  it has a report dated before the plot, or the check of an earlier route found it. The mark
+  and the earlier check must be at least a minute older than the plot. A missing visit time is never taken as proof of absence.
+- **Older checks.** If the check of an earlier route didn't find a system, `absent_at_earlier_check`
+  has that time. It establishes absence only for then, so the class doesn't change.
+
+The API has no marks from before it started. For the first minutes after a start, a system that is
+known only from routes is therefore `uncertain`. The game writes the time
+of the player's computer. If that clock is visibly fast, the plot counts as earlier. A clock that is
+slow by more than a minute can go unnoticed.
+
+A lookup that fails is tried again for about twelve minutes, and then with the next upload or
+start. Routes captured before this version are looked up at the first start, so most of
+their systems that are there now are `uncertain`.
+
+Baselines are in `companion/.route-baselines`, for the routes in the retained history and up
+to 8 MiB. The oldest go first. Nothing of a private route is written to the
+public catalog.
+
+#### What a plot proves
+
+A plotted route proves that a system exists, with its name, address, position and the class of its
+main star. It takes a visit to learn how many bodies it has, and scans to learn what they are.
+
+A missing system doesn't show that nobody was there. People explore without sending reports, and
+the game doesn't say in a route who came first. So `not_in_catalog` promises no credit for a
+first discovery.
 
 ## Route scan evidence
 

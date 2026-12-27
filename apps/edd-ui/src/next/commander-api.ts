@@ -36,6 +36,8 @@ export const commanderPaths = {
 	opportunities: `${prefix}opportunities`,
 	bodyContext: `${prefix}body-context`,
 	unsold: `${prefix}unsold-data`,
+	routes: `${prefix}routes`,
+	routeCheck: `${prefix}routes/reconnaissance?limit=64`,
 } as const;
 
 /** One answer for each path in `commanderPaths`. */
@@ -60,6 +62,8 @@ export interface CommanderReads {
 	opportunities: Opportunities;
 	bodyContext: BodyContext;
 	unsold: UnsoldTotals;
+	routes: PlottedRoutes;
+	routeCheck: RouteCheck;
 }
 
 // Shared parts
@@ -860,5 +864,82 @@ export interface UnsoldTotals {
 	};
 	limits: Record<"unsold_bodies" | "unsold_organisms" | "sales" | "losses", Numeric>;
 	estimate_excludes: string[];
+	caveat: string;
+}
+
+// Plotted routes
+
+interface RouteEnd { star_system: string; system_address: string; star_pos: [Numeric, Numeric, Numeric]; star_class: string }
+export interface PlottedRoute {
+	/** `null` if only the journal says that there was a plot. Nobody knows its waypoints then. */
+	route_id: string | null;
+	status: string;
+	plotted_at: string | null;
+	plot_sequence: Numeric | null;
+	/** Of `NavRoute.json`: the time in it, when the collector read it, and when the server got it. */
+	file_timestamp: string | null;
+	captured_at_unix: Numeric | null;
+	received_at_unix: Numeric | null;
+	snapshot_sha256: string | null;
+	cleared_at: string | null;
+	ended_at: string | null;
+	end_reason: string | null;
+	/** With the system where the commander was. */
+	waypoint_count: Numeric | null;
+	first_system: RouteEnd | null;
+	last_system: RouteEnd | null;
+}
+type RouteCoverage = Coverage & { history_truncated: boolean };
+export interface PlottedRoutes {
+	/** The latest first. */
+	routes: PlottedRoute[];
+	/** The most that it returns. */
+	limit: Numeric;
+	coverage: RouteCoverage;
+}
+
+/** What the public catalog had about a system before the route was plotted. `uncertain` proves none of the others. */
+export type WaypointClass = "not_in_catalog" | "route_only" | "survey_incomplete" | "count_matches" | "uncertain";
+export type WaypointDoubt = "not_checked" | "catalog_incomplete" | "may_have_come_from_plot" | "reported_since_plot" | "undated_facts";
+/** Arrivals, and different systems. The start is a system and no jump. */
+export interface RouteCount { jumps: Numeric; systems: Numeric }
+export interface RouteSummary extends RouteCount {
+	classes: Record<WaypointClass, RouteCount>;
+	uncertain_because: Partial<Record<WaypointDoubt, RouteCount>>;
+	/** Missing when an earlier plot was checked, and not in `not_in_catalog`. */
+	absent_at_earlier_check: RouteCount;
+}
+export interface RouteBaseline {
+	/** `complete`, `partial`, `pending`, `not_retained`, `not_configured` or `unreadable`. */
+	status: string;
+	checked_systems: Numeric;
+	first_checked_at: string | null;
+	last_checked_at: string | null;
+	catalog: { dump_loaded_at: string | null; last_merged_at: string | null } | null;
+}
+export interface RouteWaypoint extends RouteEnd {
+	index: Numeric;
+	is_start: boolean;
+	class: string;
+	uncertain_because: string | null;
+	checked_at: string | null;
+	absent_at_earlier_check: string | null;
+	/** What the catalog had when it was checked. */
+	catalog: { state: string; route_only: boolean; last_reported_at: string | null; reported_total: Numeric | null; cataloged: Numeric; lacking_detail: Numeric } | null;
+	/** Only with another route to compare with. */
+	on_other_route?: boolean;
+}
+export interface CheckedRoute { route: PlottedRoute; baseline: RouteBaseline; summary: RouteSummary }
+export interface RouteCheck {
+	schema_version: Numeric;
+	/** Of the last plot: `active`, `unobserved`, `cleared` or `never_captured`. */
+	current_status: string;
+	/** The one that was asked for, or else the current one. */
+	route: PlottedRoute | null;
+	baseline: RouteBaseline | null;
+	summary: RouteSummary | null;
+	page: Page<string, RouteWaypoint> | null;
+	compared_with: CheckedRoute & { shared_systems: Numeric } | null;
+	coverage: RouteCoverage;
 	caveat: string;
 }

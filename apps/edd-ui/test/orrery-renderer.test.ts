@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { createRenderer, longestPreparation } from "../src/next/orrery/renderer";
+import { createRenderer, drawnPixels, longestPreparation } from "../src/next/orrery/renderer";
 import { earthHeight, earthMap, earthWidth } from "../src/next/orrery/earth";
 import { fitDistance } from "../src/next/orrery/camera";
 import { giantStrip, ringStrip, stripLength } from "../src/next/orrery/profiles";
@@ -13,7 +13,7 @@ import { singleStar } from "./orrery-fixtures";
 
 /** A graphics card that draws nothing, but keeps the strips it gets and says what each body and ring is drawn with: the layer, the program and all other values. */
 function recorder() {
-	const strips: Uint8Array[] = [], pictures: Uint8Array[] = [], bodies: { layer: number; ring?: number; kind: number; program: number; values: Values }[] = [], rings: number[] = [];
+	const strips: Uint8Array[] = [], pictures: Uint8Array[] = [], bodies: { layer: number; ring?: number; kind: number; program: number; values: Values }[] = [], rings: number[] = [], targets: number[][] = [], ratios: number[] = [];
 	let layer = -1, first = -1, count = 0, kind = -1, used: string[] = [];
 	// Every program has its own.
 	const all = new Map<string[], Values>(), keep = (name: string, value: number | number[]) => { all.set(used, { ...all.get(used), [name]: value }); };
@@ -22,9 +22,9 @@ function recorder() {
 		getParameter: () => 256, getShaderInfoLog: () => "", checkFramebufferStatus: () => "FRAMEBUFFER_COMPLETE",
 		isContextLost: () => false, getSyncParameter: () => "SIGNALED",
 		// One of a single point only keeps the place until the real one is there.
-		texImage2D: (...given: unknown[]) => { const last = given.at(-1); if (last instanceof Uint8Array && last.length > 4) pictures.push(last); },
+		texImage2D: (...given: unknown[]) => { const last = given.at(-1); if (last instanceof Uint8Array && last.length > 4) pictures.push(last); else if (last === null) targets.push(given.slice(3, 5) as number[]); },
 		texImage3D: (...given: unknown[]) => { strips.push(given.at(-1) as Uint8Array); },
-		uniform1f: (name: string, value: number) => { keep(name, value); if (name === "layer") layer = value; },
+		uniform1f: (name: string, value: number) => { keep(name, value); if (name === "layer") layer = value; else if (name === "ratio") ratios.push(value); },
 		uniform1i: (name: string, value: number) => { keep(name, value); if (name === "ringCount") count = value; else if (name === "kind") kind = value; },
 		createProgram: () => [],
 		createShader: () => ({}),
@@ -43,7 +43,7 @@ function recorder() {
 	};
 	const gl = new Proxy({}, { get: (_, name: string) => name in own ? own[name] : /^[A-Z]/.test(name) ? name : () => ({}) });
 	const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement;
-	return { canvas, strips, pictures, bodies, rings };
+	return { canvas, strips, pictures, bodies, rings, targets, ratios, own };
 }
 type Values = Record<string, number | number[]>;
 
@@ -118,6 +118,129 @@ test("each giant and each ring is drawn with its own strip", () => {
 	expect(rings.map(layerAt)).toEqual(ringLooks.map(ring => bytes(ringStrip(ring))));
 	expect(rings.length).toBeGreaterThan(0);
 	renderer.dispose();
+});
+
+test("fewer pixels are fewer everywhere, and everything keeps its size", () => {
+	const { canvas, targets, ratios } = recorder(), renderer = createRenderer(canvas)!;
+	const scene = new Scene(readSystem(singleStar)), viewport = { width: 1200, height: 900 };
+	scene.rescale({ larger: 0, compressed: 0 });
+	scene.move(Date.parse("2026-01-03T00:00:00Z"));
+	const camera = { focus: 0, offset: [0, 0, 0] as const, distance: fitDistance(scene.layout.radius[0]! / 0.3, viewport, 0), yaw: 40, pitch: 20 };
+	const draw = (sharp?: number) => {
+		targets.length = ratios.length = 0;
+		renderer.draw({ scene, camera, view: scene.view(camera, viewport), viewport, ratio: 2, sharp, time: 0, backdrop: 1, star: 1, detail: 1, grown: 1, grid: 0, measured: true, stalks: false, plane: 0, selected: -1, hovered: -1, flat: { share: 0 } } as unknown as Parameters<typeof renderer.draw>[0]);
+		return { drawn: [canvas.width, canvas.height], targets: [...targets], ratios: new Set(ratios) };
+	};
+	for (const sharp of [undefined, 0.8, 0.65, 1]) {
+		const { width, height, ratio } = drawnPixels(viewport, 2, sharp), seen = draw(sharp);
+		expect(width / viewport.width).toBeCloseTo(2 * (sharp ?? 1) * drawnPixels(viewport, 2).ratio / 2, 2);
+		expect(seen.drawn).toEqual([width, height]);
+		// The picture itself, and what shines on its surroundings, each half as large as the one before.
+		expect(seen.targets).toEqual([0, 1, 2, 3, 4, 5, 6].map(level => [width >> level, height >> level]));
+		expect(seen.ratios).toEqual(new Set([ratio]));
+	}
+	// Nothing new for one that is just as sharp.
+	expect(draw(1).targets).toEqual([]);
+	renderer.dispose();
+});
+
+/** A graphics card that is done with its pictures at these times, with a clock and a page that both do as they are told. */
+async function timing(done: (number | undefined)[], scenario: (page: { ask: (at: number) => void; until: (time: number) => Promise<void>; stall: (ms: number) => void; page: { hidden: boolean }; card: { lost: boolean }; told: (number | undefined)[]; kept: () => number; looks: () => number }) => Promise<void>) {
+	const { canvas, own } = recorder(), page = { hidden: false }, card = { lost: false }, told: (number | undefined)[] = [], fences = new Set<object>();
+	let now = 0, made = 0, timers: { at: number; go: () => void }[] = [];
+	own.fenceSync = () => { const fence = { at: done[made++] }; if (fence.at === undefined) return null; fences.add(fence); return fence; };
+	own.getSyncParameter = (fence: { at: number }) => fence.at <= now ? "SIGNALED" : "UNSIGNALED";
+	own.deleteSync = (fence: object) => { fences.delete(fence); };
+	own.isContextLost = () => card.lost;
+	const renderer = createRenderer(canvas)!, before = Object.getOwnPropertyDescriptor(globalThis, "document");
+	const clock = spyOn(performance, "now").mockImplementation(() => now), later = spyOn(globalThis, "setTimeout").mockImplementation(((go: () => void, after: number) => { timers.push({ at: now + after, go }); return 0; }) as never);
+	Object.defineProperty(globalThis, "document", { value: page, configurable: true, writable: true });
+	const until = async (time: number) => {
+		for (; now < time; now++) {
+			const due = timers.filter(({ at }) => at <= now);
+			timers = timers.filter(({ at }) => at > now);
+			for (const { go } of due) go();
+			await Promise.resolve();
+			await Promise.resolve();
+		}
+	};
+	try {
+		await scenario({
+			until, page, card, told, kept: () => fences.size, looks: () => timers.length, stall: ms => { now += ms; },
+			ask: at => { now = at; const index = made; told[index] = NaN; void renderer.timed().then(ms => { told[index] = ms; }); },
+		});
+		// It stops looking once there is nothing to wait for.
+		await until(now + 100);
+		expect(timers).toEqual([]);
+	} finally {
+		clock.mockRestore();
+		later.mockRestore();
+		if (before) Object.defineProperty(globalThis, "document", before); else Reflect.deleteProperty(globalThis, "document");
+	}
+}
+
+test("each picture is timed on its own, even if the card has several to draw", async () => {
+	await timing([40, 80, 120, 160, 300], async ({ ask, until, told, kept, looks }) => {
+		for (const at of [0, 16, 32]) {
+			await until(at);
+			ask(at);
+		}
+		await until(60);
+		expect(looks()).toBe(1);
+		expect(told.map(ms => ms! > 0)).toEqual([true, false, false]);
+		ask(60);
+		await until(280);
+		// The card had nothing to do before this one.
+		ask(280);
+		await until(320);
+		for (const [index, ms] of [40, 40, 40, 40, 20].entries()) expect(Math.abs(told[index]! - ms)).toBeLessThanOrEqual(3);
+		expect(kept()).toBe(0);
+	});
+	// Several that are done between two looks share the time.
+	await timing([30, 30], async ({ ask, until, told }) => {
+		ask(0);
+		ask(0);
+		await until(50);
+		expect(told[0]! + told[1]!).toBeGreaterThan(26);
+		expect(told[1]).toBeGreaterThan(0);
+	});
+});
+
+test("a picture has no time if the page was busy or hidden, or if the card is gone, and nothing is left of it", async () => {
+	await timing([40, 45, 200], async ({ ask, until, stall, told, kept }) => {
+		ask(0);
+		ask(1);
+		await until(10);
+		stall(80);
+		await until(100);
+		expect(told).toEqual([undefined, undefined]);
+		expect(kept()).toBe(0);
+		// The next one is as usual.
+		ask(180);
+		await until(220);
+		expect(Math.abs(told[2]! - 20)).toBeLessThanOrEqual(3);
+		expect(kept()).toBe(0);
+	});
+	await timing([40], async ({ ask, until, page, told, kept }) => {
+		ask(0);
+		page.hidden = true;
+		await until(60);
+		expect([told[0], kept()]).toEqual([undefined, 0]);
+	});
+	await timing([40], async ({ ask, until, card, told }) => {
+		ask(0);
+		card.lost = true;
+		await until(60);
+		expect(told[0]).toBeUndefined();
+	});
+	// Without a fence, it stops as soon as the card is gone or the page is busy, but never says a time.
+	await timing([undefined], async ({ ask, until, stall, told }) => {
+		ask(0);
+		await until(20);
+		stall(80);
+		await until(120);
+		expect(told[0]).toBeUndefined();
+	});
 });
 
 /** A card that says what a program is like once `ready`. */

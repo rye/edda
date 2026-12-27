@@ -1085,7 +1085,7 @@ test("somebody can watch a pair move and get back to now, from its panel and fro
 		await waitFor(() => get(".orr-facts") && current() && get(".orr-bar"));
 		// A card that takes every picture, so that the engine reports as usual.
 		const engine = current()!;
-		engine["renderer"] = { draw: () => true, dispose() {}, finish: async () => {} } as never;
+		engine["renderer"] = { draw: () => true, dispose() {}, finish: async () => {}, timed: async () => undefined } as never;
 		engine.draw();
 		const buttons = () => all(".orr-passing button").map(button => button.textContent);
 		const press = (words: string) => click(all(".orr-passing button").find(button => button.textContent === words)!);

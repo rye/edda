@@ -12,6 +12,7 @@ import { instanceStride, packInstances } from "../src/next/explorer/webgl";
 import { staleThreshold } from "../src/next/explorer/stale";
 import { decodeTile, parseManifest, unknownDay, type AggregateTile, type LeafTile, type TileId } from "../src/next/explorer/tile-format";
 import type { DensityGrid } from "../src/next/feeds";
+import { ageCases, ageColors, ageFixtures, ageStyles, ageView, brightCell, hazeCamera, snapshotHaze, tileHaze } from "./explorer-age-colors";
 import {
 	dayOf, encodeAggregate, encodeLeaf, fixtureMidnight, manifestJson, sharedPyramid, type SyntheticCell, type SyntheticSystem,
 } from "./explorer-fixtures";
@@ -797,6 +798,52 @@ describe("picking", () => {
 		expect(pickCell(cellFrame, center, view, { x: 45, y: 35 })).toEqual({ key: "0/0/0", index: 0, center: { x: 1024, y: 12, z: 1024 }, sizeLy: 2048, systems: 7 });
 		const covered = buildFrame(createFrame(), [{ ...source, hidden: 2 }], density);
 		expect(pickCell(covered, center, view, { x: 45, y: 35 })).toBeUndefined();
+	});
+});
+
+describe("colors of the age readings", () => {
+	const middle = 150 * ageView.width + 200;
+
+	test("yellow is recent or none stale, purple is old or all stale, and gray is undated, in haze, points and the snapshot", () => {
+		const frame = createFrame(), state = createSplatState();
+		for (const { name, source, style, camera, color } of ageCases()) {
+			renderFrame(state, buildFrame(frame, [source], style), camera, ageView);
+			const drawn = channelsOf(state.pixels[middle]);
+			expect({ name, drawn, close: drawn.every((value, c) => Math.abs(value - color[c]) <= 3) }).toEqual({ name, drawn, close: true });
+		}
+	});
+
+	test("the points of a sparse cell have the color of its haze", () => {
+		for (const style of Object.values(ageStyles)) for (const fixture of ageFixtures) {
+			const frame = buildFrame(createFrame(), [tileHaze(fixture, 2)], style);
+			const state = renderFrame(createSplatState(), frame, { ...hazeCamera("2d"), distance: 2000 }, ageView);
+			expect(state.starCount).toBeGreaterThan(0);
+			const data = new Float32Array(frame.count * instanceStride);
+			packInstances(frame, data);
+			for (const pixel of [state.starColors[0], new Uint32Array(data.buffer)[8]])
+				expect(Math.max(...channelsOf(pixel).map((value, c) => Math.abs(value - ageColors[fixture][c])))).toBeLessThanOrEqual(3);
+		}
+	});
+
+	test("age changes the hue and never the brightness of a density", () => {
+		const ground = channelsOf(backgroundPixel);
+		for (const mode of ["2d", "3d"] as const) for (const haze of [tileHaze, snapshotHaze]) {
+			const drawn = ageFixtures.map(fixture => {
+				const source = haze(fixture, brightCell / 512);
+				const frame = buildFrame(createFrame(), [source], ageStyles.age);
+				const state = renderFrame(createSplatState(), frame, hazeCamera(mode), ageView);
+				// How far the pixel is from the ground to the full color, in the channel that tells most.
+				const color = ageColors[fixture], pixel = channelsOf(state.pixels[middle]);
+				const c = [0, 1, 2].reduce((best, c) => Math.abs(color[c] - ground[c]) > Math.abs(color[best] - ground[best]) ? c : best);
+				return { density: cloudAt(state, 200, 150), opacity: (pixel[c] - ground[c]) / (color[c] - ground[c]) };
+			});
+			for (const { density, opacity } of drawn) {
+				expect(density).toBe(drawn[0].density);
+				expect(Math.abs(opacity - drawn[0].opacity)).toBeLessThan(0.02);
+				expect(opacity).toBeGreaterThan(0.2);
+				expect(opacity).toBeLessThan(0.9);
+			}
+		}
 	});
 });
 

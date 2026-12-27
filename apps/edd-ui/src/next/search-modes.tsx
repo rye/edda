@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
-import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
+import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
 import { colonyPresets, commodityPresets, stationPresets, type Preset } from "./search-presets";
 import { serviceLook } from "./places/names";
@@ -208,6 +208,21 @@ const stations: Mode = {
 	widen: "Try a larger radius or looser limits.",
 };
 
+// Each has to be a spelling of CatalogState in edd-galaxy-search/src/system/catalog.rs; a test compares them.
+// The first three are where a honk or FSS scans can add the most.
+export const catalogStates: Readonly<Record<CatalogState, { label: string; popular?: boolean }>> = {
+	missing_bodies: { label: "Fewer bodies known than reported", popular: true },
+	no_total: { label: "No body total reported", popular: true },
+	undated: { label: "No dated visit", popular: true },
+	zero_total: { label: "Total reported as zero" },
+	inconsistent: { label: "More bodies known than reported" },
+	count_matches: { label: "Total matches" },
+};
+
+const leadsNote = "Leads are landable bodies with no footfall reported in a scan within 180 days. Totals within 30 ly count the system itself and only the systems found here, so they overlap. Credits are an estimate for high-value bodies, without bonuses.";
+const catalogNote = "A honk supplies the body total, and FSS scans identify the bodies. Mapping is a separate opportunity. The total counts stars, planets and moons, not belt clusters, barycenters or rings, and nobody recorded when it was reported. " +
+	"These are gaps in public reports: others may have been there without reporting it, and your own scans are on the Commander page.";
+
 const systems: Mode = {
 	id: "systems", label: "Systems", icon: "orbit", near: true, noun: ["system", "systems"],
 	about: "Find systems by name, faction, power or what is left to explore.",
@@ -222,6 +237,10 @@ const systems: Mode = {
 			key: "survey", label: "Exploration", main: true, kind: "choice", initial: "",
 			options: [["", "Any activity"], ["overview", "Survey including unknown footfalls"], ["footfall", "First-footfall pockets"], ["scanned_only", "Scanned only"], ["no_activity_reported", "No maps or footfalls reported (includes gaps)"]],
 			hint: "Scanned only requires a full body count and explicit reports. Pockets can include mapped worlds.",
+		},
+		{
+			key: "catalog", label: "Gaps in the catalog", main: true, kind: "many", initial: "", options: Object.keys(catalogStates),
+			look: state => catalogStates[state as CatalogState], hint: "Any you choose matches. The first three are where a honk or FSS scans can add what nobody has reported.",
 		},
 		{ key: "faction", label: "Local faction", kind: "text", initial: "", maxBytes: 128,
 			hint: "Find systems where the faction is present and compare its influence with local control." },
@@ -287,12 +306,12 @@ const systems: Mode = {
 	},
 	limit: values => Number(values.limit),
 	columns: systemColumns,
-	order: values => values.survey ? {
+	order: values => values.survey || values.catalog ? {
 		sort: values.survey === "footfall" ? { column: "pocket", descending: true } : nearest.sort,
 		text: values.survey === "footfall" ? "Most leads first among the nearest matches." : "Nearest first.",
-		note: "Leads are landable bodies with no footfall reported in a scan within 180 days. Totals within 30 ly count the system itself and only the systems found here, so they overlap. Credits are an estimate for high-value bodies, without bonuses.",
+		note: [...(values.catalog ? [catalogNote] : []), ...(values.survey ? [leadsNote] : [])].join(" "),
 	} : nearest,
-	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match.",
+	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match a cutoff.",
 };
 
 const kind = (wanted: string) => (draft: Readonly<Record<string, string>>) => draft.kind === wanted;

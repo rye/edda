@@ -23,8 +23,17 @@ export function commanderReply(reads: CommanderReads, path: string) {
 	return { name, body: read.page ? { ...read, page: { ...read.page, offset, rows: read.page.rows.slice(offset, end), next_offset: end < read.page.rows.length ? end : null } } : read };
 }
 
-export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string, init?: RequestInit) => object | undefined = () => undefined) {
+interface Extras {
+	/** Runs before the page opens. */
+	before?: (window: Window) => void;
+	/** Who is signed in. The server has no accounts without it. */
+	account?: () => string;
+	/** Answers with a status. */
+	server?: (path: string, method: string, body: Record<string, any>) => { status: number; body: unknown } | undefined | Promise<{ status: number; body: unknown } | undefined>;
+}
+export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string, init?: RequestInit) => object | undefined = () => undefined, { before, account, server: serverAnswer }: Extras = {}) {
 	const window = new Window({ url: `http://fixture.test${address}` });
+	before?.(window);
 	const page = {
 		window, reads: structuredClone(richCommander), requests: [] as string[], /** The bodies of requests that had one. */ sent: [] as string[], spoken: [] as string[], copied: [] as string[],
 		/** What a read answers instead: a status, or a status with an error code. */
@@ -39,7 +48,8 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 	const line = (message: object) => new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`);
 	const answer = (path: string, init?: RequestInit) => {
 		const url = new URL(path, "http://fixture.test"), reply = commanderReply(page.reads, path);
-		if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: false });
+		if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: !account, accounts: Boolean(account) });
+		if (url.pathname === "/v1/account" && account) return Response.json({ account: { id: account(), email: "one@example.com", name: "Tester", is_admin: false }, can: {}, session: account(), recently_verified: true, sends_mail: false, passkeys: [], sessions: [] });
 		if (reply) {
 			const failure = page.broken.get(reply.name) ?? page.broken.get("all");
 			if (failure) return Response.json({ error: typeof failure === "number" ? "unavailable" : failure[1] }, { status: typeof failure === "number" ? failure : failure[0] });
@@ -68,6 +78,8 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 		fetch: async (path: string, init?: RequestInit) => {
 			page.requests.push(path);
 			if (typeof init?.body === "string") page.sent.push(init.body);
+			const found = await serverAnswer?.(path, init?.method ?? "GET", typeof init?.body === "string" ? JSON.parse(init.body) : {});
+			if (found) return Response.json(found.body, { status: found.status });
 			if (!path.startsWith("/v1/dashboard/commander/")) return answer(path, init);
 			if (server.busy >= server.places) { server.refused++; return Response.json({ error: "commander_reader_busy" }, { status: 503 }); }
 			server.most = Math.max(server.most, ++server.busy);

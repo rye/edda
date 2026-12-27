@@ -2,13 +2,13 @@
 //!
 //! The table's checks are only a last resort: PostgreSQL logs the whole row when one refuses it,
 //! with what its owner wrote. Everything is checked before it gets here.
-use super::{Database, lock_account, unavailable};
+use super::{Database, unavailable};
 use crate::{
 	bookmarks::{BookmarkEdit, MOST_BOOKMARKS},
 	failure::Failure,
 };
 use serde::Serialize;
-use sqlx::{FromRow, Postgres, Transaction, types::Json};
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 const BOOKMARK: &str = "b.place, b.name, b.system_address, b.system_name, b.position, b.title,
@@ -30,16 +30,6 @@ pub struct Bookmark {
 }
 
 impl Database {
-	/// Changes to one account's bookmarks happen one after another.
-	async fn own(&self, account: Uuid) -> Result<Transaction<'_, Postgres>, Failure> {
-		let mut tx = self.0.begin().await.map_err(unavailable)?;
-		lock_account(&mut tx, account)
-			.await
-			.map_err(unavailable)?
-			.ok_or(Failure::SignedOut)?;
-		Ok(tx)
-	}
-
 	pub(crate) async fn bookmarks(&self, account: Uuid) -> Result<Vec<Bookmark>, Failure> {
 		sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"SELECT {BOOKMARK} FROM edd_account.bookmark b WHERE account_id = $1

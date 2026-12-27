@@ -12,7 +12,7 @@ import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fix
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import type { Bookmark } from "../src/next/bookmarks/api";
 import { bookmarkServer, bookmarksNear, manyBookmarks, someBookmarks } from "./bookmarks";
-import { colony, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
+import { colony, colonyAnswer, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -156,7 +156,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
-	const body = request.method === "POST" || request.method === "PATCH" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
+	const body = request.method !== "GET" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
 	if (pathname === expeditionsPath) return reply(noExpeditions);
 	if (pathname.startsWith("/v1/galaxy/system/") && state === "down") return reply({ error: "unavailable" }, 503);
 	const known = orbits.get(pathname.slice("/v1/galaxy/system/".length));
@@ -173,6 +173,10 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.startsWith("/v1/dashboard/bookmarks")) {
 		const kept = persona === "open" ? { status: 200, body: { kept: "browser", most: 1000 } }
 			: bookmarkServer(state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks, 1000, "p1")(pathname, request.method, body)!;
+		return reply(kept.body, kept.status);
+	}
+	if (pathname.startsWith("/v1/dashboard/colony-plans")) {
+		const kept = persona === "open" ? { status: 200, body: { kept: "browser", most: 100 } } : colonyAnswer(state, pathname, request.method, body);
 		return reply(kept.body, kept.status);
 	}
 	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map((system, i) => system === colony.address ? colonyRecord : system === emptyColony.address ? emptyColonyRecord : readUnscanned(system, i)) });

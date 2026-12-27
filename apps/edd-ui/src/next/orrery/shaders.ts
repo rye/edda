@@ -2,6 +2,7 @@
  * The shaders of the orrery, for WebGL2. Lengths are in units of the distance from the
  * eye to the middle of the view, so that they stay small numbers at any zoom.
  */
+import { mostTowns } from "./lights";
 import { surface } from "./looks";
 import { stripLength } from "./profiles";
 
@@ -199,6 +200,9 @@ uniform int ringCount;
 uniform vec4 storms[${mostStorms}]; // the sine of its latitude, longitude, and size
 uniform vec3 eyes[${mostStorms}], edges[${mostStorms}]; // their colors
 uniform int stormCount;
+uniform vec4 towns[${mostTowns}]; // where they are and how far they reach
+uniform int townCount;
+uniform float spread; // how much of the land is lit
 out vec4 color;
 
 /** Noise and, in xyz, how steep it is in each direction. */
@@ -267,6 +271,20 @@ float cracks(vec3 x, int octaves, float thin) {
 	float from = clouds(x, octaves), wide = max(1., 1.5 * fwidth(from) * thin), line = max(0., 1. - abs(from) * thin / wide);
 	return line * line / wide;
 }
+/** Towns of all sizes, at most one in each cell of a lattice. */
+float cities(vec3 x, float many, float across) {
+	ivec3 i = ivec3(floor(x - 0.5));
+	float sum = 0.;
+	for (int n = 0; n < 8; n++) {
+		ivec3 cell = i + ivec3(n & 1, (n >> 1) & 1, n >> 2);
+		vec3 r = random3(cell + 90);
+		if (r.z > many) continue;
+		// One that is smaller than a pixel is as much darker as it is drawn larger.
+		float wide = 0.05 + 0.11 * r.x * r.x * r.x, seen = max(wide, 0.9 / across), d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.7) / seen;
+		sum += exp(-2.2 * d * d) * (0.5 + 0.8 * r.y) * wide * wide / (seen * seen);
+	}
+	return sum;
+}
 vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
 
 void main() {
@@ -325,7 +343,7 @@ void main() {
 	}
 
 	vec3 ground = vec3(0.);
-	float gloss = 0., veil = 0., ember = 0.;
+	float gloss = 0., veil = 0., ember = 0., home = 0.;
 	vec3 burning = vec3(0.), veiling = vec3(0.86, 0.89, 0.93);
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (glowing && kind == ${surface.gas}) {
@@ -390,6 +408,8 @@ void main() {
 			ground = mix(ground, mix(vec3(0.9, 0.94, 0.97) * (0.96 + 0.12 * mild), mix(base, vec3(0.6, 0.74, 0.82), 0.6), 0.7 * split), ice);
 		}
 		gloss = (1. - land) * (1. - ice);
+		// People live where it is green, and most of them near a coast.
+		home = land * (1. - ice) * (1. - 0.65 * smoothstep(0.03, 0.26, inland)) * (1. - smoothstep(0.02, 0.34, arid)) * (1. - 0.7 * smoothstep(-0.25, 0., cold));
 		if (world.w > 0.) {
 			// Winds along the parallels, and storms that turn the other way on the other half of the world.
 			vec3 drift = s;
@@ -508,6 +528,32 @@ void main() {
 	c += toLinear(air) * rim * dusk * mix(0.5, 1., dense) * (1. - 0.6 * haze.a);
 	// The more air there is, the more it glows itself instead of the ground below it.
 	c += mix(burning, heat.rgb * heat.a * 0.7 * (0.4 + 0.6 * facing), haze.a);
+	float night = 1. - smoothstep(-0.16, 0.04, dot(n, light));
+	if (!glowing && night > 0. && (townCount > 0 || spread > 0.)) {
+		float lamps = 0.;
+		if (living && spread > 0. && home > 0.) {
+			// More people live in more and larger towns, with villages and roads between them.
+			float busy = smoothstep(0.05, 0.7, home) * smoothstep(0.5 - 0.85 * spread, 0.8 - 0.7 * spread, noise(q * 3.7 + 60.) + 0.6 * noise(q * 9. + 20.) + 0.12);
+			float dense = busy * smoothstep(-0.25, 0.5, noise(q * 21.) + 0.5 * noise(q * 47.));
+			float bright = 0.05 + 1.9 * pow(spread, 4.);
+			lamps = 1.1 * cities(q * 23., 0.5 * busy, pixels / 23.) + cities(q * 53., 0.9 * dense, pixels / 53.) + 1.4 * cities(q * 110., 1.5 * dense, pixels / 110.);
+			lamps = (lamps + (0.05 + 0.1 * smoothstep(-0.2, 0.4, noise(q * 90.))) * dense * dense) * bright;
+			// A few towns are easy to see even where only a million people live. Fewer people than that leave them faint.
+			lamps += cities(q * 19. + 31., 0.21 * smoothstep(0.03, 0.3, home), pixels / 19.) * max(0., 0.62 * smoothstep(0.06, 0.18, spread) - bright);
+		}
+		vec3 eye = vec3(dot(ray, prime), dot(ray, side), dot(ray, pole)), middle = vec3(dot(toward, prime), dot(toward, side), dot(toward, pole));
+		for (int i = 0; bare && i < townCount; i++) {
+			// The body hides those behind its edge.
+			if (dot(towns[i].xyz, middle) * -away < 1.) continue;
+			// As far as the eye sees it, so that a port near the edge is no thinner than a pixel. One that is smaller fades.
+			vec3 aside = s - towns[i].xyz;
+			aside -= eye * dot(aside, eye);
+			float wide = max(towns[i].w, 0.9 * aa), d2 = dot(aside, aside) / (wide * wide);
+			if (d2 > 30.) continue;
+			lamps += (2.2 * exp(-1.4 * d2) + 0.09 * exp(-0.2 * d2)) * towns[i].w * towns[i].w / (wide * wide) * (0.6 + 100. * towns[i].w);
+		}
+		c += lamps * night * (1. - 0.97 * veil) * (1. - haze.a) * mix(vec3(1., 0.42, 0.1), vec3(1., 0.72, 0.36), min(lamps, 1.)) * 0.9 * (0.4 + 0.6 * facing);
+	}
 	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
 	c = pow(max(c, 0.), vec3(1. / 2.2));
 	// A speck is a mark on the map and shows its color from any side.

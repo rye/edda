@@ -8,7 +8,7 @@ import { Engine, sample } from "../src/next/orrery/engine";
 import { bodyFragments, drawnBy } from "../src/next/orrery/shaders";
 import * as shaders from "../src/next/orrery/shaders";
 import { surface } from "../src/next/orrery/looks";
-import { readSystem, type SystemBody } from "../src/next/orrery/system";
+import { readSystem, type SystemBody, type SystemStation } from "../src/next/orrery/system";
 import { singleStar } from "./orrery-fixtures";
 
 /** A graphics card that draws nothing, but keeps the strips it gets and says what each body and ring is drawn with: the layer, the program and all other values. */
@@ -59,8 +59,8 @@ function given(planet: Partial<SystemBody>, record: Partial<Parameters<typeof re
 	const camera = { focus, offset: [0, 0, 0] as const, distance: fitDistance(scene.layout.radius[focus]! / 0.3, viewport, 0), yaw: 40, pitch: 20 };
 	renderer.draw({ scene, camera, view: scene.view(camera, viewport), viewport, ratio: 1, time: 0, backdrop: 0, star: 1, detail: 1, grown: 1, grid: 0, measured: true, stalks: false, plane: 0, selected: -1, hovered: -1, flat: { share: 0 } } as unknown as Parameters<typeof renderer.draw>[0]);
 	renderer.dispose();
-	const { look } = scene.model.entries[focus]!;
-	return { look, pictures, values: bodies.find(({ kind }) => kind === look.surface)!.values };
+	const { look, lights } = scene.model.entries[focus]!;
+	return { look, lights, pictures, values: bodies.find(({ kind }) => kind === look.surface)!.values };
 }
 /** As the shaders get them. */
 const about = (values: readonly number[]) => values.map(value => expect.closeTo(value, 5));
@@ -189,6 +189,35 @@ test("only Earth gets its map, with the east on the right and the north up", () 
 	// Australia and Siberia, and the sea at their places in a mirror.
 	expect([land(135, -25), land(100, 60)]).toEqual([true, true]);
 	expect([land(-135, -25), land(100, -60)]).toEqual([false, false]);
+});
+
+test("the shaders get the ports and the towns of the world that they draw", () => {
+	const port = (id: string, body_id: number, type: string) => ({ id, name: id, type, body_id });
+	const stations = [port("1", 4, "settlement"), port("2", 4, "planetary_port"), port("3", 99, "planetary_port")] as unknown as SystemStation[];
+	const bare = given({ body_id: 4, class: "rocky", landable: true, atmosphere: null }, { stations, population: 5e9 });
+	const { towns } = bare.lights!;
+	expect(towns).toHaveLength(2);
+	expect(bare.values).toMatchObject({ townCount: 2, "towns[0]": about(towns.flat()), spread: 0 });
+	const living = given({ body_id: 4, class: "earth_like", landable: false, temperature_k: 288, pressure_atm: 1 }, { stations, population: 5e9 });
+	expect(living.lights!.spread).toBeGreaterThan(0.5);
+	expect(living.values).toMatchObject({ townCount: 0, spread: about([living.lights!.spread])[0] });
+	expect(given({ body_id: 4, class: "rocky", landable: true, atmosphere: null }).values).toMatchObject({ townCount: 0, spread: 0 });
+});
+
+test("lights are out by day, and those behind the edge of a world are hidden", () => {
+	for (const fragment of bodyFragments) {
+		const [, night] = /float night = ([^;]+);/.exec(fragment)!;
+		const at = (sun: number) => new Function("dot", "smoothstep", "n", "light", `return ${night}`)(() => sun, (from: number, to: number, value: number) => { const part = Math.min(1, Math.max(0, (value - from) / (to - from))); return part * part * (3 - 2 * part); }) as number;
+		expect([at(1), at(0.3), at(0.04)]).toEqual([0, 0, 0]);
+		expect([at(-0.16), at(-1)]).toEqual([1, 1]);
+		// Nothing else adds the lamps to the color.
+		expect(fragment.match(/c \+= [^;]*lamps[^;]*;/g)!.map(line => line.startsWith("c += lamps * night * "))).toEqual([true]);
+		expect(fragment).toContain("middle = vec3(dot(toward, prime), dot(toward, side), dot(toward, pole));");
+	}
+	const [, behind] = /if \((dot\(towns\[i\]\.xyz, middle\)[^)]*)\) continue;/.exec(bodyFragments[1]!)!;
+	// From three radii away in front, one sees as far as 70.5 degrees from the middle.
+	const hidden = (degrees: number) => new Function("dot", "towns", "i", "middle", "away", `return ${behind}`)(() => -Math.cos(degrees * Math.PI / 180), [{}], 0, 0, 3) as boolean;
+	expect([0, 60, 70, 71, 89, 120, 180].map(hidden)).toEqual([false, false, false, true, true, true, true]);
 });
 
 test("no shader has a smooth step with the larger edge first, which can be anything", () => {

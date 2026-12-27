@@ -4,9 +4,10 @@ export const earthWidth = 512, earthHeight = 256;
 /**
  * One text for each continent or island, on a grid of 1.5 degrees from the south pole at 180 degrees west. The first
  * four letters are where it starts, and each pair after that is a step to the east and to the north. The outlines are
- * simplified from those of Natural Earth, which are in the public domain.
+ * simplified from those of Natural Earth, which are in the public domain. Islands smaller than Sri Lanka
+ * are missing, and so are narrow straits.
  */
-const outlines = "W+_)SNKLZNQLTP[KZNNJDLJHMRTRKLKOMLFNIKRMMKFIOJLNNQKNNOKMRMKLPJJJHLPIKLKQMKQIKRMTLNLRGJMJMLJWMNKQFOKPPJQPPKKJFKHZNLMPTBPMRONMLJHHOGJKOKHHHMJYOSKTNQKPEMISNUUWXOOLTKOPWMOQHNMPSPTNJPPPKLKOMJJNNKHTQKMLISJMKIIONRSNLQVROPOLTNQQQOINQQLOHGLQKMMP[TYLNMINQMRONPPLWQTLLPRPNIPSOLQONORO!<)0)ILQJDLPMKM[LbOIPaSeNSOQMXQXMOKZRcMXOfJIKPLJMZLNJ(N(N(N(N(N(NCNORfMGOKPUNFQlPWMLPaMSONQ!7(](PMQOOMEJOKUMPKPRMRTMOLPOTIGLKLRPNLQNGLJJNOOLJKNJLQFMMJOLTOMKQMNKPMQNQPNLOPTMQKRMNKULRKKJMHILJHKNOLILOMIFKONRPQLMQ_JPKUQTMQLMJRCQFWRHEYNUGTEPKLOPDISQKNKPRPIORNKPQORO[LTOcLOQ!^(A)TFLFLMJOLPMMOPMMKPELLNMVSPQRPMPQQMMLQLPS!A*b(RMGN[MIMNKIKQNBKLJJOKRPPLMPOIQDPUQ!\\)E)OMPORLRJJPMMKNNPKOMOOOLN!Y+F)LJJONPNOSROM!:*a)SNDLKLHNQOMPQNHO!N)A)LFLNOTQQ!W+D(GVSJ!7*^)XMUKLLLOOKFPQPDP!]*R)KKJONLMORPRR!Z+F)KMOMOOMMOKMPMLNR!3(^)RMOORKDNPOIO";
+const outlines = "W+_)SNKLZNQLTP[KZNNJDLJHMRTRKLKOMLFNIKRMMKFIOJLNNQKNNOKMRMKLPJJJHLPIKLKQMKQIKRMTLNLRGJMJMLJWMNKQFOKPPJQPPKKJFKHZNLMPTBPMRONMLJHHOGJKOKHHHMJYOSKTNQKPEMISNUUWXOOLTKOPWMOQHNMPSPTNJPPPKLKOMJJNNKHTQKMLISJMKIIONRSNLQVROPOLTNQQQOINQQLOHGLQKMMP[TYLNMINQMRONPPLWQTLLPRPNIPSOLQONORO!<)0)ILQJDLPMKM[LbOIPaSeNSOQMXQXMOKZRcMXOfJIKPLJMZLNJ(N(N(N(N(N(NCNORfMGOKPUNFQlPWMLPaMSONQ!7(](PMQOOMEJOKUMPKPRMRTMOLPOTIGLKLRPNLQNGLJJNOOLJKNJLQFMMJOLTOMKQMNKPMQNQPNLOPTMQKRMNKULRKKJMHILJHKNOLILOMIFKONRPQLMQ_JPKUQTMQLMJRCQFWRHEYNUGTEPKLOPDISQKNKPRPIORNKPQORO[LTOcLOQ!^(A)TFLFLMJOLPMMOPMMKPELLNMVSPQRPMPQQMMLQLPS!A*b(RMGN[MIMNKIKQNBKLJJOKRPPLMPOIQDPUQ!\\)E)OMPORLRJJPMMKNNPKOMOOOLN!Y+F)LJJONPNOSROM!:*a)SNDLKLHNQOMPQNHO!N)A)LFLNOTQQ!W+D(GVSJ!7*^)XMUKLLLOOKFPQPDP!]*R)KKJONLMORPRR!Z+F)KMOMOOMMOKMPMLNR!3(^)RMOORKDNPOIO!c(:(PMONLKNOMONOMP!b+8)OMMMLLLN!C*\\(OMKMKOMNOOMN!8+M)RMKMKPLN!X(C)POQLGOOO!Z)L(OMMMPMNMKP![(I(NLLOMNQP!^)8)PNNLLN!E*Y)MMPNMMQLNMJMOOLOOOONLPOO!D+W)MMMOONNOPONM!^(T)OONMMNMMMNMNOOOO!S*H(MONPPL";
 /** Where it is dry: the longitude and the latitude in degrees, how far it reaches both ways, and how dry it is. */
 const deserts = [
 	[4, 23, 26, 11, 1], [24, 23, 16, 11, 1], [46, 24, 14, 11, 1], [60, 32, 13, 9, 0.8], [72, 28, 7, 6, 0.6], [62, 43, 17, 7, 0.65], [84, 39, 13, 6, 0.9], [103, 42, 14, 6, 0.8], [88, 33, 13, 5, 0.6],
@@ -25,9 +26,12 @@ export const earthOutlines = (): Outline[] => outlines.split("!").map(text => {
 });
 
 /** From the south pole up, with land, desert and ice as red, green and blue. Coasts go over a few points of it, so that the shader can fray them. */
-export function earthMap(): Uint8Array {
+function drawMap(): Uint8Array {
 	const land = new Float32Array(earthWidth * earthHeight), map = new Uint8Array(earthWidth * earthHeight * 4);
 	for (const outline of earthOutlines()) {
+		const high = outline.map(([, y]) => y);
+		// Making the coasts soft takes more from a small island, which would be gone.
+		const weight = Math.max(...high) - Math.min(...high) < 13 ? 1.7 : 1;
 		for (let row = 0; row < earthHeight; row++) {
 			const latitude = (row + 0.5) * 180 / earthHeight - 90, crossed: number[] = [];
 			outline.forEach(([x, y], index) => {
@@ -35,7 +39,7 @@ export function earthMap(): Uint8Array {
 				if (y > latitude !== toY > latitude) crossed.push((x + (toX - x) * (latitude - y) / (toY - y) + 180) * earthWidth / 360);
 			});
 			crossed.sort((one, other) => one - other);
-			for (let pair = 0; pair + 1 < crossed.length; pair += 2) land.fill(1, row * earthWidth + Math.round(crossed[pair]!), row * earthWidth + Math.round(crossed[pair + 1]!));
+			for (let pair = 0; pair + 1 < crossed.length; pair += 2) land.fill(weight, row * earthWidth + Math.round(crossed[pair]!), row * earthWidth + Math.round(crossed[pair + 1]!));
 		}
 	}
 	// The grid ends short of 180 degrees.
@@ -55,7 +59,10 @@ export function earthMap(): Uint8Array {
 		let dry = 0, ice = 0;
 		for (const one of deserts) dry = Math.max(dry, one[4] * Math.min(1, 1.25 * inside(one)));
 		for (const one of glaciers) ice = Math.max(ice, Math.min(1, 3 * inside(one)));
-		map.set([coast[index]! * 255, dry * 255, ice * 255, 255], index * 4);
+		map.set([Math.min(1, coast[index]!) * 255, dry * 255, ice * 255, 255], index * 4);
 	}
 	return map;
 }
+let drawn: Uint8Array | undefined;
+/** Drawn once, however often the graphics card has to get it. */
+export const earthMap = () => drawn ??= drawMap();

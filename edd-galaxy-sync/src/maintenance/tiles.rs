@@ -376,11 +376,12 @@ impl Worker {
 	async fn look(&mut self) -> Result<Seen> {
 		let is_building = matches!(
 			self.running.as_ref().map(|running| running.job),
-			Some(Job::Build(_) | Job::Publish { .. } | Job::Discard)
+			Some(Job::Build(_) | Job::Publish { .. } | Job::Discard | Job::Remove(_))
 		);
 		// The lock comes first. A build that starts after this is noticed by the builder.
 		let other_build = !is_building && generations::is_locked(self.db().await?).await?;
 		let visible = generations::visible(self.db().await?).await?;
+		let standings = service::standings(self.db().await?).await?;
 		let unfinished = generations::unfinished(self.db().await?).await?;
 		let of = (
 			visible.iter().map(|row| row.0).collect::<Vec<_>>(),
@@ -410,6 +411,7 @@ impl Worker {
 					numbers: Numbers::of_manifest(manifest),
 				}),
 			back: self.back.as_ref().and_then(|back| back.pair),
+			standings,
 			unfinished,
 			checkpoint: service::checkpoint(&service::scratch(&self.root)),
 			other_build,
@@ -501,10 +503,11 @@ impl Worker {
 						Job::Build(_) => Reason::BuildFailed,
 						Job::Publish { .. } => Reason::PublishFailed,
 						Job::Discard => Reason::DiscardFailed,
+						Job::Remove(_) => Reason::RemoveFailed,
 					};
 					(reason, false)
 				};
-				kept.fail(command, reason, is_final);
+				kept.fail(Some(job), command, reason, is_final);
 				return;
 			}
 		};
@@ -549,7 +552,17 @@ impl Worker {
 			Some(Job::Build(_)) => "building",
 			Some(Job::Publish { .. }) => "publishing",
 			Some(Job::Discard) => "discarding",
+			Some(Job::Remove(_)) => "removing",
 		};
+		let removable: Vec<_> = seen
+			.standings
+			.iter()
+			.filter(|found| found.can_go)
+			.map(|found| {
+				json!({"generation": found.generation.to_string(),
+					"last_of_format": found.last_of_format})
+			})
+			.collect();
 		json!({
 			"activity": activity,
 			"waiting": waiting,
@@ -560,6 +573,7 @@ impl Worker {
 			"room": room,
 			"next_automatic_at": next_automatic,
 			"back_to": seen.back.map(|(_, to)| to.to_string()),
+			"removable": removable,
 			"build": self.unfinished(seen),
 		})
 	}
@@ -634,6 +648,7 @@ async fn work(
 			check,
 		} => Done::Ended(need()?.publish(generation, format, check, stop).await?),
 		Job::Discard => Done::Ended(service::discard(url, root, stop).await?),
+		Job::Remove(generation) => Done::Ended(service::remove(url, generation, stop).await?),
 	})
 }
 

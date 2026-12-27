@@ -8,7 +8,7 @@ import { about, checks, differences, findings, lacking, phaseOf, reasonText, sha
 
 type Ask =
 	| { tiles: "measure" | "build"; unscanned_check: Check } | { tiles: "stop" }
-	| { tiles: "discard" | "publish" | "roll_back"; generation: string } | { tiles: "schedule"; every_days: number };
+	| { tiles: "discard" | "publish" | "roll_back" | "remove"; generation: string } | { tiles: "schedule"; every_days: number };
 type Send = (ask: Ask) => void;
 
 const answers: Record<string, string> = {
@@ -98,7 +98,7 @@ async function request(ask: Ask, token?: string): Promise<string> {
 }
 
 /** A button that asks once more, in its place, before anything happens. Escape takes it back. */
-function Confirm({ label, question, yes, disabled, look, onConfirm }: { label: string; question: ReactNode; yes: string; disabled: boolean; look?: "primary"; onConfirm: () => void }) {
+function Confirm({ label, name, question, yes, disabled, look, onConfirm }: { label: string; /** For screen readers, if several have the same label. */ name?: string; question: ReactNode; yes: string; disabled: boolean; look?: "primary"; onConfirm: () => void }) {
 	const [open, setOpen] = useState(false);
 	const id = useId();
 	const first = useRef<HTMLButtonElement>(null), group = useRef<HTMLDivElement>(null);
@@ -108,7 +108,7 @@ function Confirm({ label, question, yes, disabled, look, onConfirm }: { label: s
 		else if (was.current) first.current?.focus();
 		was.current = open;
 	}, [open]);
-	if (!open) return <Button ref={first} look={look} disabled={disabled} onClick={() => setOpen(true)}>{label}</Button>;
+	if (!open) return <Button ref={first} look={look} aria-label={name} disabled={disabled} onClick={() => setOpen(true)}>{label}</Button>;
 	return <div ref={group} className={styles.ask} role="group" aria-labelledby={id} tabIndex={-1} onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}>
 		<p id={id}>{question}</p>
 		<div className={styles.go}>
@@ -149,10 +149,24 @@ function LivePanel({ job, live, kept, others, send, disabled }: PanelProps & { k
 							question={<>Show the map from {relativeTime(Date.parse(kept.started_at), now)} again? The live one is withdrawn, and only a new build brings its data back.{lacking(kept.format) && ` ${lacking(kept.format)!.replace("This map", "The kept map").replace(/ A new build.*/, "")}`}</>} /></div>
 						: <p className={styles.quiet}>{build ? "Going back is possible when the new map is published or discarded." : "Going back to it is impossible, because the maps do not fit together."}</p>}
 				</>}
-				{others.length > 0 && <p className={styles.quiet}>{others.length === 1 ? "One more old map takes" : `${number(others.length)} more old maps take`} {bytes(others.reduce((sum, { numbers }) => sum + numbers.payload_bytes, 0))}. Nobody sees {others.length === 1 ? "it" : "them"}.</p>}
+				{others.length > 0 && <>
+					<p>{others.length === 1 ? "One more old map takes" : `${number(others.length)} more old maps take`} {bytes(others.reduce((sum, { numbers }) => sum + numbers.payload_bytes, 0))}.</p>
+					<ul className={styles.old}>{others.map(map => <OldMap key={map.generation} map={map} send={send} disabled={disabled || !isIdle}
+						found={status?.removable.find(({ generation }) => generation === map.generation)} />)}</ul>
+				</>}
 			</div>}
 		</div>
 	</Panel>;
+}
+
+function OldMap({ map, found, send, disabled }: { map: TileMap; found?: { last_of_format: boolean }; send: Send; disabled: boolean }) {
+	const size = bytes(map.numbers.payload_bytes);
+	return <li>
+		<span>Map {map.generation}, with data from <Ago time={map.started_at} />, format {map.format}, {size}</span>
+		{found ? <Confirm label="Remove" name={`Remove map ${map.generation}`} yes="Remove it" disabled={disabled} onConfirm={() => send({ tiles: "remove", generation: map.generation })}
+			question={<>Remove map {map.generation} for good? Later maps can use its {size}, but the free space on the disk does not grow.{found.last_of_format && " A page that was opened before the last update may still show it, and has no map until it is loaded again."}</>} />
+			: <span className={styles.quiet}>Can be removed after the next build has begun.</span>}
+	</li>;
 }
 
 const badges: Record<ReturnType<typeof phaseOf>, [string, Tone] | undefined> = {
@@ -178,14 +192,14 @@ function NewPanel({ job, live, send, disabled }: PanelProps) {
 	</Panel>;
 }
 
-const activities = { measuring: "Estimating time and space", building: "Building", publishing: "Publishing the new map", discarding: "Discarding the build" };
+const activities = { measuring: "Estimating time and space", building: "Building", publishing: "Publishing the new map", discarding: "Discarding the build", removing: "Removing an old map" };
 
 function Progress({ job, send, disabled }: Omit<PanelProps, "live">) {
 	const { status, command, is_waiting } = job;
 	const build = status?.build, step = build?.step;
 	const activity = status?.activity ?? "idle";
 	const isBuild = activity === "building" || job.is_wanted && (activity === "measuring" || activity === "idle");
-	const asked = { measure: "Estimate", build: "Build", stop: "Stop", discard: "Discard", publish: "Publish", roll_back: "Go back" };
+	const asked = { measure: "Estimate", build: "Build", stop: "Stop", discard: "Discard", publish: "Publish", roll_back: "Go back", remove: "Remove an old map" };
 	return <>
 		{activity === "idle" ? <p>{is_waiting && command && !job.is_wanted && <strong>{asked[command]}: </strong>}{build?.step === "prune" ? "The new map is live. Older ones are removed next." : waitText(job)}</p>
 			: <p role="status">{status?.is_stopping ? "It stops at the next safe point, within a minute or so." : job.is_automatic && isBuild ? "This is an automatic build." : `${activities[activity]}.`}</p>}

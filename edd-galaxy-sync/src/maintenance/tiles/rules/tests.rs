@@ -1,5 +1,5 @@
 use super::*;
-use Asked::{Build, Discard, Publish, RollBack, Stop};
+use Asked::{Build, Discard, Publish, Remove, RollBack, Stop};
 use UnscannedCheck::{Bodies, Totals};
 
 const GIB: u64 = 1 << 30;
@@ -53,6 +53,13 @@ fn seen(phase: Option<Phase>) -> Seen {
 	Seen {
 		live: Some(live(4, 3)),
 		back: phase.is_none().then_some((4, 3)),
+		standings: [(1, true), (3, false), (4, false)]
+			.map(|(generation, can_go)| Standing {
+				generation,
+				can_go,
+				last_of_format: false,
+			})
+			.into(),
 		unfinished: phase
 			.filter(|&phase| phase < Phase::Prune)
 			.map(|_| 5)
@@ -364,6 +371,14 @@ fn commands_are_refused_for_what_is_not_there_any_more() {
 			Some(4),
 			Reason::OtherBuild,
 		),
+		("kept", &seen(None), Remove, Some(3), Reason::Changed),
+		(
+			"command line",
+			&elsewhere,
+			Remove,
+			Some(1),
+			Reason::OtherBuild,
+		),
 		("no volume", &hosted, Build, None, Reason::NoVolume),
 	] {
 		let mut kept = Kept::default();
@@ -428,7 +443,12 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 		..Kept::default()
 	};
 	let command = ask(Discard, Some(5), at(1));
-	kept.fail(Some(&command), Reason::BuildFailed, false);
+	kept.fail(
+		Some(Job::Build(Bodies)),
+		Some(&command),
+		Reason::BuildFailed,
+		false,
+	);
 	assert_eq!(
 		(kept.failure, kept.refusal),
 		(Some(Reason::BuildFailed), None)
@@ -440,10 +460,52 @@ fn a_build_that_takes_the_service_down_is_given_up() {
 		is_wanted: true,
 		..Kept::default()
 	};
-	kept.fail(None, Reason::NoSpace, true);
+	kept.fail(Some(Job::Build(Bodies)), None, Reason::NoSpace, true);
 	assert_eq!(
 		(kept.is_wanted, kept.failure),
 		(false, Some(Reason::NoSpace))
+	);
+}
+
+#[test]
+fn an_old_map_is_removed_in_the_middle_of_a_build() {
+	let scanning = seen(Some(Phase::Scan));
+	let mut kept = Kept {
+		is_wanted: true,
+		wanted_generation: Some(5),
+		..Kept::default()
+	};
+	let command = ask(Remove, Some(1), at(1));
+	let remove = Next::Run(Job::Remove(1));
+	assert_eq!(kept.next(Some(&command), None, &scanning, at(1)), remove);
+	// Stopped by the end of the service, it begins again.
+	kept.finish(Job::Remove(1), false, Some(&command), &scanning, at(1));
+	assert_eq!(kept.next(Some(&command), None, &scanning, at(1)), remove);
+	// A failure of it is not one of the build.
+	let mut failing = kept.clone();
+	for _ in 0..ATTEMPTS {
+		failing.fail(
+			Some(Job::Remove(1)),
+			Some(&command),
+			Reason::RemoveFailed,
+			false,
+		);
+	}
+	assert_eq!(
+		(failing.is_wanted, failing.failure, failing.refusal),
+		(true, None, Some(Reason::RemoveFailed))
+	);
+	kept.finish(Job::Remove(1), true, Some(&command), &scanning, at(1));
+	assert!(!kept.is_pending(&command));
+	assert_eq!(
+		kept.next(Some(&command), None, &scanning, at(1)),
+		Next::Run(Job::Build(Bodies))
+	);
+	// One that is gone already needs nothing.
+	let gone = ask(Remove, Some(2), at(2));
+	assert_eq!(
+		Kept::default().next(Some(&gone), None, &seen(None), at(2)),
+		Next::Nothing
 	);
 }
 

@@ -78,6 +78,8 @@ async fn maintenance_takes_one_command_and_one_typed_table() {
 			r#"{"tiles":"roll_back","generation":"12","apply":true}"#,
 			true,
 		),
+		(r#"{"tiles":"remove","generation":"3","apply":true}"#, true),
+		(r#"{"tiles":"remove","apply":true}"#, false),
 		(r#"{"tiles":"publish","apply":true}"#, false),
 		(
 			r#"{"tiles":"publish","generation":"-1","apply":true}"#,

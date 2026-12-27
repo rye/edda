@@ -92,6 +92,26 @@ async fn build_and_publish(db: &mut PgConnection, generation: i64) -> Result<()>
 	Ok(())
 }
 
+/// After the map 2 was withdrawn and 3 published, which goes back to 1.
+async fn remove_a_withdrawn_map(db: &mut PgConnection) -> Result<()> {
+	reached(
+		db,
+		r#"status->'removable' = '[{"generation":"2","last_of_format":false}]'"#,
+	)
+	.await?;
+	ask(db, "remove", Some(1)).await?;
+	reached(db, "refusal = 'changed'").await?;
+	ask(db, "remove", Some(2)).await?;
+	reached(db, ANSWERED).await?;
+	let tiles: i64 =
+		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.explorer_tile WHERE generation = 2")
+			.fetch_one(&mut *db)
+			.await?;
+	ensure!(tiles == 0);
+	ensure!(stored_generations(db).await? == [(1, "ready".into()), (3, "ready".into())]);
+	Ok(())
+}
+
 async fn fixture(pg: &IsolatedPostgres) -> Result<(PgConnection, Service)> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
@@ -198,6 +218,7 @@ async fn requests_wait_build_publish_and_go_back() -> Result<()> {
 	)
 	.await?;
 	ensure!(newest_ready(&mut db).await? == Some(3));
+	remove_a_withdrawn_map(&mut db).await?;
 	reached(
 		&mut db,
 		"(status->>'next_automatic_at')::timestamptz > now() + interval '6 days'",

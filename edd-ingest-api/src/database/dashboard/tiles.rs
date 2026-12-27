@@ -14,6 +14,7 @@ pub(crate) enum TileCommand<'a> {
 	Discard { generation: i64 },
 	Publish { generation: i64 },
 	RollBack { generation: i64 },
+	Remove { generation: i64 },
 }
 
 impl<'a> TileCommand<'a> {
@@ -25,6 +26,7 @@ impl<'a> TileCommand<'a> {
 			Self::Discard { generation } => ("discard", Some(generation), None),
 			Self::Publish { generation } => ("publish", Some(generation), None),
 			Self::RollBack { generation } => ("roll_back", Some(generation), None),
+			Self::Remove { generation } => ("remove", Some(generation), None),
 		}
 	}
 }

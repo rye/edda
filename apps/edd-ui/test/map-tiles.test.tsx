@@ -17,7 +17,9 @@ const text = (scenario: TileScenario) => renderToStaticMarkup(view(tilesFeed(sce
 test.each<[TileScenario, string | undefined, string[]]>([
 	["tiles-none", "none", ["No map is published yet", "Build a new map", "Nothing is estimated for this choice yet"]],
 	["tiles-live", "none", ["89,700,000", "27,807,000 (31%)", "Go back to it"]],
-	["tiles-older", "none", ["lacks the 3D volume and the layer of unscanned systems", "Not in this format", "2 more old maps take"]],
+	["tiles-older", "none", ["lacks the 3D volume and the layer of unscanned systems", "Not in this format"]],
+	["tiles-old", "none", ["3 more old maps take 5 GiB", "Map 8, with data from", "after the next build has begun"]],
+	["tiles-removing", "running", ["Removing an old map."]],
 	["tiles-measured", "none", ["About 3.2 hours to read", "15 GiB of 74 GiB that may be used", "Estimate again"]],
 	["tiles-measuring", "running", ["Estimating time and space.", "Cancel"]],
 	["tiles-building", "running", ["Step 1 of 5: reading all systems", "37%, about 2 hours left in this step", "Stop the build"]],
@@ -43,7 +45,7 @@ test.each<[TileScenario, string | undefined, string[]]>([
 test("nothing that the page cannot do now is offered", () => {
 	const isOffered = (scenario: TileScenario, label: string) => renderToStaticMarkup(view(tilesFeed(scenario, now))).includes(`>${label}</button>`);
 	expect(isOffered("tiles-stopped", "Continue")).toBe(true);
-	for (const [scenario, label] of [["tiles-ready", "Go back to it"], ["tiles-ready", "Build a new map"], ["tiles-elsewhere", "Continue"],
+	for (const [scenario, label] of [["tiles-ready", "Go back to it"], ["tiles-ready", "Build a new map"], ["tiles-removing", "Stop the build"], ["tiles-elsewhere", "Continue"],
 		["tiles-publishing", "Stop the build"], ["tiles-measuring", "Stop the build"], ["tiles-building", "Discard"]] as const) expect(isOffered(scenario, label)).toBe(false);
 });
 
@@ -102,6 +104,7 @@ test.each<[TileScenario, string[], object]>([
 	["tiles-stopped", ["Continue"], { tiles: "build", unscanned_check: "bodies", apply: true }],
 	["tiles-stopped", ["Discard", "Discard it"], { tiles: "discard", generation: "13", apply: true }],
 	["tiles-ready", ["Publish", "Publish it"], { tiles: "publish", generation: "13", apply: true }],
+	["tiles-old", ["Remove", "Remove it"], { tiles: "remove", generation: "9", apply: true }],
 	["tiles-problems", ["Publish", "Publish it anyway"], { tiles: "publish", generation: "13", apply: true }],
 ])("%s: %p asks the service once, after a confirmation where it matters", async (scenario, labels, expected) => {
 	await open(scenario);
@@ -120,6 +123,18 @@ test("a confirmation can be taken back, and the keyboard stays where it was", as
 	expect(mount.querySelector("[role=group]")).toBe(window.document.activeElement as never);
 	await press("Cancel");
 	expect(window.document.activeElement).toBe(button("Discard") as never);
+	expect(sent).toEqual([]);
+});
+
+test("a map that old pages may need says so before it is removed", async () => {
+	await open("tiles-old");
+	await press("Remove");
+	expect(mount.querySelector("[role=group]")!.textContent).toContain("opened before the last update");
+	await press("Cancel");
+	const buttons = [...mount.querySelectorAll("button")].filter(({ textContent }) => textContent === "Remove");
+	expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual(["Remove map 9", "Remove map 8"]);
+	await act(async () => buttons[1]!.click());
+	expect(mount.querySelector("[role=group]")!.textContent).not.toContain("opened before the last update");
 	expect(sent).toEqual([]);
 });
 

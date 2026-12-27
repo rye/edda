@@ -3,9 +3,11 @@
 use super::{
 	builder::{self, build},
 	options::BuildOptions,
+	removal,
 	state::{Phase, STATE, State, current_state, stored_state},
 	stop::Stop,
 };
+use crate::database::{self, Connection, tiles as stored};
 use anyhow::Result;
 use edd_galaxy::explorer::v3::UnscannedCheck;
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,7 @@ use serde_json::{Value, json};
 use std::{
 	path::{Path, PathBuf},
 	sync::atomic::AtomicBool,
+	time::Duration,
 };
 
 /// What two generations are compared by.
@@ -169,6 +172,29 @@ pub(crate) async fn estimate(
 		database_bytes: number("projected_database_growth_bytes") + number("projected_wal_bytes"),
 		memory_bytes: number("projected_peak_memory_bytes"),
 	}))
+}
+
+/// How a generation in the database stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Standing {
+	pub(crate) generation: i64,
+	/// Neither readers nor a rollback need it.
+	pub(crate) can_go: bool,
+	/// A page from before the newer formats may still ask for it.
+	pub(crate) last_of_format: bool,
+}
+
+pub(crate) async fn standings(db: &mut Connection) -> Result<Vec<Standing>> {
+	Ok(removal::standings(&stored::brief(db).await?))
+}
+
+/// Deletes one generation that can go. Returns false if it was stopped.
+pub(crate) async fn remove(url: Option<&str>, generation: i64, stop: &AtomicBool) -> Result<bool> {
+	let mut db = database::connect(url).await?;
+	builder::preflight(&mut db).await?;
+	let delay = Duration::from_millis(BuildOptions::service(UnscannedCheck::Bodies).delay_ms);
+	let removed = removal::remove(&mut db, &[generation].into(), delay, stop).await?;
+	Ok(!removed.is_empty())
 }
 
 /// Returns false if it was stopped.

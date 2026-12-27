@@ -478,6 +478,8 @@ does the work, with its own login. It always builds format 3.
 
 - **Live map** has the age, the number of systems, the size and the format, and says what an
   older format lacks. The map before it is kept, and **Go back to it** withdraws the live one.
+  Older maps are listed with their size, and **Remove** deletes one of them. Nothing removes
+  the last two maps of an older format otherwise.
 - **New map** estimates time, disk space and memory from a sample, then builds. A build can
   be stopped and continued. It is never published by itself, except by an automatic build
   that finds nothing wrong.
@@ -487,7 +489,7 @@ does the work, with its own login. It always builds format 3.
 - **Automatic builds** are off at first. They publish themselves only if the live map has the
   same format and the check finds nothing. Otherwise the new map waits.
 
-Publishing, discarding and going back ask for a confirmation. All of it needs the
+Publishing, discarding, removing and going back ask for a confirmation. All of it needs the
 permission to change `Resource::Maintenance`.
 
 #### Ask for map tiles
@@ -502,6 +504,7 @@ Send one of these to the authenticated `POST /v1/dashboard/maintenance` of the R
 | `{"tiles":"discard","generation":"13","apply":true}` | Delete the unfinished build |
 | `{"tiles":"publish","generation":"13","apply":true}` | Verify the finished build once more and publish it |
 | `{"tiles":"roll_back","generation":"12","apply":true}` | Withdraw this live map, so that the one before it is live |
+| `{"tiles":"remove","generation":"9","apply":true}` | Delete an old map that `removable` in the state of the service names |
 | `{"tiles":"schedule","every_days":14,"apply":true}` | Build when the map is 7, 14 or 28 days old, or never with 0 |
 
 `generation` is what the administrator saw. If it has changed, nothing is done. The answers

@@ -11,6 +11,7 @@ enum Action {
 	Discard,
 	Publish,
 	RollBack,
+	Remove,
 	Schedule,
 }
 
@@ -67,6 +68,7 @@ impl TileRequest {
 			(Action::RollBack, Some(generation), None, None) => {
 				TileCommand::RollBack { generation }
 			}
+			(Action::Remove, Some(generation), None, None) => TileCommand::Remove { generation },
 			_ => return None,
 		};
 		Some(Request::Command(command))

@@ -5,7 +5,7 @@ const day = 86_400_000, GiB = 2 ** 30;
 const numbers = (systems: number, unscanned: number | null): MapNumbers =>
 	({ systems, tiles: Math.round(systems / 640), payload_bytes: systems * 21, left_out: Math.round(systems / 9000), unscanned });
 
-export const tileScenarios = ["tiles-none", "tiles-live", "tiles-older", "tiles-measured", "tiles-measuring", "tiles-building", "tiles-waiting", "tiles-ready", "tiles-first", "tiles-problems",
+export const tileScenarios = ["tiles-none", "tiles-live", "tiles-older", "tiles-old", "tiles-measured", "tiles-measuring", "tiles-removing", "tiles-building", "tiles-waiting", "tiles-ready", "tiles-first", "tiles-problems",
 	"tiles-failed", "tiles-stopped", "tiles-elsewhere", "tiles-publishing", "tiles-automatic", "tiles-full", "tiles-off", "tiles-migration"] as const;
 export type TileScenario = typeof tileScenarios[number];
 export const isTileScenario = (name: string): name is TileScenario => (tileScenarios as readonly string[]).includes(name);
@@ -16,7 +16,7 @@ export function tilesFeed(scenario: TileScenario, now: number): TilesFeed {
 		generation, state, format, started_at: at(age), completed_at: at(age - .4), unscanned_check: format === 3 ? "bodies" : null, numbers: numbers(systems, format === 3 ? Math.round(systems * .31) : null),
 	});
 	const status: TileStatus = {
-		activity: "idle", waiting: null, is_stopping: false, other_build: false, has_volume: true, room: null, next_automatic_at: null, back_to: "11", build: null,
+		activity: "idle", waiting: null, is_stopping: false, other_build: false, has_volume: true, room: null, next_automatic_at: null, back_to: "11", build: null, removable: [],
 	};
 	const estimate = { at: at(.1), check: "bodies" as const, systems: 90_400_000, read_seconds: 11_400, scratch_bytes: 9 * GiB, database_bytes: 6 * GiB, memory_bytes: 1.3 * GiB };
 	const room = { needed_bytes: 15 * GiB, free_bytes: 74 * GiB };
@@ -27,11 +27,15 @@ export function tilesFeed(scenario: TileScenario, now: number): TilesFeed {
 	const ready: TileBuild = { ...building, step: "publish", part: null, seconds_left: null, rows: 90_410_000, is_staged: true, numbers: numbers(90_400_000, 27_100_000), problems: [] };
 	const feed = (changes: Partial<TileJob> = {}, seen: Partial<TileStatus> = {}, maps = [map("12", "live", 3, 9, 89_700_000), map("11", "kept", 3, 23, 88_100_000)]): TilesFeed =>
 		({ status: "available", sampled_at_unix: Math.floor(now / 1000), job: { ...job, ...changes, status: { ...status, ...seen } }, maps });
+	const oldMaps = [map("13", "withdrawn", 3, 2, 90_000_000), map("12", "live", 3, 9, 89_700_000), map("11", "kept", 3, 23, 88_100_000), map("9", "old", 1, 41, 84_200_000), map("8", "old", 1, 55, 83_900_000)];
+	const old = { removable: [{ generation: "9", last_of_format: true }, { generation: "8", last_of_format: false }] };
 	const commanded = { commanded_at: at(.05) };
 	switch (scenario) {
 		case "tiles-none": return feed({}, { back_to: null }, []);
 		case "tiles-live": return feed();
-		case "tiles-older": return feed({}, {}, [map("12", "live", 1, 41, 84_200_000), map("11", "kept", 1, 55, 83_900_000), map("9", "old", 2, 60, 83_000_000), map("8", "withdrawn", 2, 61, 83_000_000)]);
+		case "tiles-older": return feed({}, {}, [map("12", "live", 1, 41, 84_200_000), map("11", "kept", 1, 55, 83_900_000)]);
+		case "tiles-old": return feed({}, old, oldMaps);
+		case "tiles-removing": return feed({ ...commanded, command: "remove", is_waiting: true }, { ...old, activity: "removing" }, oldMaps);
 		case "tiles-measured": return feed({ estimate }, { room });
 		case "tiles-measuring": return feed({ ...commanded, command: "measure", is_waiting: true }, { activity: "measuring" });
 		case "tiles-building": return feed({ ...commanded, command: "build", is_wanted: true, estimate }, { activity: "building", back_to: null, room, build: building });

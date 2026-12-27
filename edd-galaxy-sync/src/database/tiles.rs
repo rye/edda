@@ -225,6 +225,37 @@ pub(crate) struct Listed {
 	pub(crate) manifest: Value,
 }
 
+/// A generation without a count of its tiles, which would take long.
+#[derive(Clone, Copy, sqlx::FromRow)]
+pub(crate) struct Brief {
+	pub(crate) generation: i64,
+	pub(crate) format: i16,
+	pub(crate) is_ready: bool,
+	pub(crate) is_withdrawn: bool,
+}
+
+impl Listed {
+	pub(crate) fn brief(&self) -> Brief {
+		Brief {
+			generation: self.generation,
+			format: self.format,
+			is_ready: self.status == "ready",
+			is_withdrawn: self.manifest["withdrawn"] == true,
+		}
+	}
+}
+
+/// Every generation, oldest first.
+pub(crate) async fn brief(db: &mut Connection) -> Result<Vec<Brief>> {
+	Ok(sqlx::query_as(
+		"SELECT generation, format, status = 'ready' AS is_ready,
+			manifest @> '{\"withdrawn\":true}' AS is_withdrawn
+		FROM edda_galaxy.explorer_generation ORDER BY generation",
+	)
+	.fetch_all(db)
+	.await?)
+}
+
 /// The format of the generation that the newest readers see.
 pub(crate) async fn active_format(db: &mut Connection) -> Result<Option<i16>> {
 	Ok(sqlx::query_scalar(

@@ -1157,9 +1157,9 @@ Only one heavy job runs at a time:
 - A build waits until the running import or recovery has ended, while an
   [import hold](#hold-an-import) is in force, and while the command line imports,
   downloads or recovers in the same root.
-- Publishing and discarding take minutes, and are not stopped for an import that falls due.
-- Live messages are merged all the while. A build reads 128 blocks at a time and pauses for
-  50 ms after each.
+- Publishing, discarding and removing an old map take minutes, and are not stopped for an import that falls due.
+- Live messages are merged all the while. A build rests after each read for half the time that
+  the read took, and for at least 50 ms. The estimate of its time counts that.
 
 Each new build first reads a sample, and does not start if its files and tiles would not fit
 above `--disk-reserve-bytes`. `maintain` needs `--database-volume` for that. The service must

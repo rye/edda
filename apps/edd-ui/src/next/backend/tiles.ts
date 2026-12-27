@@ -23,14 +23,16 @@ export interface TileBuild {
 	rows?: number; is_staged?: boolean; numbers?: MapNumbers; problems?: string[];
 }
 export interface TileStatus {
-	activity: "idle" | "measuring" | "building" | "publishing" | "discarding";
+	activity: "idle" | "measuring" | "building" | "publishing" | "discarding" | "removing";
 	waiting: string | null; is_stopping: boolean; other_build: boolean; has_volume: boolean;
 	room: { needed_bytes: number; free_bytes: number } | null; next_automatic_at: string | null;
 	/** The generation that going back would show. Null if that is impossible now. */
 	back_to: string | null; build: TileBuild | null;
+	/** Old maps that nobody needs. Pages from before an update may still ask for the last one of a format. */
+	removable: { generation: string; last_of_format: boolean }[];
 }
 export interface TileJob {
-	command: "measure" | "build" | "stop" | "discard" | "publish" | "roll_back" | null;
+	command: "measure" | "build" | "stop" | "discard" | "publish" | "roll_back" | "remove" | null;
 	commanded_at: string | null; every_days: number | null; refusal: string | null; is_wanted: boolean; is_automatic: boolean; failure: string | null;
 	estimate: { at: string; check: Check; systems: number; read_seconds: number; scratch_bytes: number; database_bytes: number; memory_bytes: number } | null;
 	/** Null until a service that knows about tiles has run. */
@@ -78,8 +80,8 @@ export function lacking(format: number) {
 }
 
 export const checks: Record<Check, { label: string; text: string }> = {
-	bodies: { label: "Thorough", text: "A system counts as unscanned only if no star or planet in it is on file. This looks each one up, which can take hours." },
-	totals: { label: "Quick", text: "A system counts as unscanned if nobody reported how many bodies it has. Some that were scanned long ago count too." },
+	bodies: { label: "Thorough", text: "A system counts as unscanned only if nobody lives there and no star or planet in it is on file. This looks each one up, which can take hours." },
+	totals: { label: "Quick", text: "A system counts as unscanned if nobody lives there and nobody reported how many bodies it has. Some that were scanned long ago count too." },
 };
 
 const portion = (part: number, all: number) => all > 0 ? `${number(part / all * 100, part / all < .01 ? 2 : 1)}%` : undefined;
@@ -142,6 +144,7 @@ const reasons: Record<string, string> = {
 	build_failed: `The build failed three times and was given up. What is done is kept. ${log}`,
 	publish_failed: `The new map could not be published, and the live one stays. ${log}`,
 	discard_failed: `The build could not be discarded completely. Try again. ${log}`,
+	remove_failed: `The old map could not be removed completely. Try again. ${log}`,
 	roll_back_failed: `Going back failed, and the live map stays. ${log}`,
 };
 export const reasonText = (reason: string) => reasons[reason] ?? `This did not work. ${log}`;

@@ -4,8 +4,8 @@ CREATE TABLE edda_galaxy.tile_job (
 	singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
 	-- The dashboard writes these. `every_days` is how old the map may get before the next
 	-- build starts by itself. Null is never.
-	command text CHECK (command IN ('measure', 'build', 'stop', 'discard', 'publish', 'roll_back')),
-	-- The generation that the administrator saw, to discard, publish or go back from it.
+	command text CHECK (command IN ('measure', 'build', 'stop', 'discard', 'publish', 'roll_back', 'remove')),
+	-- The generation that the administrator saw, to discard, publish, remove or go back from it.
 	generation bigint,
 	unscanned_check text CHECK (unscanned_check IN ('bodies', 'totals')),
 	commanded_at timestamptz,

@@ -1,7 +1,7 @@
 //! What to do next with the map's tiles. Nothing here reads or writes anything.
 use crate::explorer_tiles::{
 	Phase,
-	service::{Checkpoint, Estimate, Numbers, Unfinished},
+	service::{Checkpoint, Estimate, Numbers, Standing, Unfinished},
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use edd_galaxy::explorer::{FORMAT, v3::UnscannedCheck};
@@ -28,6 +28,8 @@ pub(crate) enum Asked {
 	Discard,
 	Publish,
 	RollBack,
+	/// An old map that nobody sees.
+	Remove,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +69,7 @@ pub(crate) enum Reason {
 	PublishFailed,
 	DiscardFailed,
 	RollBackFailed,
+	RemoveFailed,
 }
 
 /// What the service remembers over a restart.
@@ -111,7 +114,9 @@ pub(super) struct Seen {
 	pub(super) live: Option<Live>,
 	/// The live generation and the one before it, if the first can be withdrawn.
 	pub(super) back: Option<(i64, i64)>,
-	/// Unfinished generations in the database.
+	/// All generations in the database.
+	pub(super) standings: Vec<Standing>,
+	/// The unfinished ones.
 	pub(super) unfinished: Vec<i64>,
 	/// What the service's own directory has.
 	pub(super) checkpoint: Option<Checkpoint>,
@@ -174,9 +179,24 @@ pub(super) enum Job {
 		check: UnscannedCheck,
 	},
 	Discard,
+	Remove(i64),
 }
 
 impl Job {
+	/// Whether `command` asked for this. A build has answered its command when it begins.
+	fn is_for(self, command: &Command) -> bool {
+		match self {
+			Self::Measure(check) => {
+				command.asked == Asked::Measure
+					&& command.check.unwrap_or(UnscannedCheck::Bodies) == check
+			}
+			Self::Build(_) => false,
+			Self::Publish { .. } => command.asked == Asked::Publish,
+			Self::Discard => command.asked == Asked::Discard,
+			Self::Remove(_) => command.asked == Asked::Remove,
+		}
+	}
+
 	/// Whether it stops for a pass over the dumps, or for a new command. The others take
 	/// minutes, and stopping them would only repeat work.
 	pub(super) fn gives_way(self) -> bool {
@@ -266,19 +286,26 @@ impl Kept {
 	/// After a start of the service. It was not told what became of a job that ran.
 	pub(super) fn recover(&mut self, command: Option<&Command>) {
 		if std::mem::take(&mut self.is_running) {
-			self.fail(command, Reason::Interrupted, false);
+			self.fail(None, command, Reason::Interrupted, false);
 		}
 	}
 
-	/// A job failed. `is_final` if another try can't help.
-	pub(super) fn fail(&mut self, command: Option<&Command>, reason: Reason, is_final: bool) {
+	/// A job failed, which is not known after a restart. `is_final` if another try can't help.
+	pub(super) fn fail(
+		&mut self,
+		job: Option<Job>,
+		command: Option<&Command>,
+		reason: Reason,
+		is_final: bool,
+	) {
 		self.attempts += 1;
 		if !is_final && self.attempts < ATTEMPTS {
 			return;
 		}
 		self.attempts = 0;
-		// A build has answered its command by now, and another one may wait for its end.
-		match command.filter(|command| self.is_pending(command) && !self.is_wanted) {
+		// Another command may wait for the end of the job that failed.
+		let is_for = |command: &Command| job.map_or(!self.is_wanted, |job| job.is_for(command));
+		match command.filter(|command| self.is_pending(command) && is_for(command)) {
 			Some(command) => self.answer(command, Some(reason)),
 			None => self.give_up(reason),
 		}
@@ -294,14 +321,14 @@ impl Kept {
 		now: DateTime<Utc>,
 	) {
 		self.attempts = 0;
-		let command = command.filter(|command| self.is_pending(command)).copied();
-		let is_for = |asked| command.filter(|command| command.asked == asked);
+		if is_complete
+			&& let Some(command) = command
+			&& self.is_pending(command)
+			&& job.is_for(command)
+		{
+			self.answer(command, None);
+		}
 		match job {
-			Job::Measure(_) => {
-				if is_complete && let Some(command) = is_for(Asked::Measure) {
-					self.answer(&command, None);
-				}
-			}
 			Job::Build(_) => {
 				if let Some(generation) = seen.unfinished_generation() {
 					self.wanted_generation = Some(generation);
@@ -311,17 +338,11 @@ impl Kept {
 				self.is_wanted = false;
 				self.wanted_generation = None;
 				self.failure = None;
-				let asked = if job == Job::Discard {
+				if job == Job::Discard {
 					self.tried_at = Some(now);
-					Asked::Discard
-				} else {
-					Asked::Publish
-				};
-				if let Some(command) = is_for(asked) {
-					self.answer(&command, None);
 				}
 			}
-			Job::Publish { .. } | Job::Discard => {}
+			Job::Measure(_) | Job::Publish { .. } | Job::Discard | Job::Remove(_) => {}
 		}
 	}
 
@@ -473,6 +494,22 @@ impl Kept {
 				}
 				let (from, to) = seen.back.ok_or(Reason::NothingToGoBackTo)?;
 				return Ok(Next::RollBack { from, to });
+			}
+			Asked::Remove => {
+				let generation = command.generation.ok_or(Reason::Changed)?;
+				if seen.other_build {
+					return Err(Reason::OtherBuild);
+				}
+				return match seen
+					.standings
+					.iter()
+					.find(|found| found.generation == generation)
+				{
+					Some(found) if found.can_go => Ok(Next::Run(Job::Remove(generation))),
+					Some(_) => Err(Reason::Changed),
+					// The service ended just after it.
+					None => Ok(Next::Nothing),
+				};
 			}
 		}
 		Ok(Next::Nothing)

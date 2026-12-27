@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { guestModes } from "../src/next/public-modes";
-import { mustHaves, powers } from "../src/next/search-colonies";
+import { powers } from "../src/next/powers";
+import { mustHaves } from "../src/next/search-colonies";
 import { aspects, best, checks, knownFacts, knownWarnings, reasonText, scanText, totalText, warningText, type Colony } from "../src/next/search-colony";
 import { modes } from "../src/next/search-modes";
 import { movedSearch } from "../src/next/search-moved";

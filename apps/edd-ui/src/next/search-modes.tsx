@@ -1,6 +1,7 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
+import { powerOf } from "./stances/api";
 import { biology, hotspotsReportedAt, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
@@ -8,6 +9,7 @@ import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationCo
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
 import { colonies } from "./search-colonies";
 import { politics } from "./search-politics";
+import { powerNames, type OwnPreset } from "./stances/fill";
 import { commodityPresets, stationPresets, systemPresets, type Preset } from "./search-presets";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import { planetClasses, serviceLook } from "./places/names";
@@ -23,7 +25,7 @@ export interface Mode extends FieldSet {
 	/** What to ask if the form lacks something. */
 	question?: string;
 	/** Shortcuts that fill the form. */
-	presets?: { label: string; items: readonly Preset[] };
+	presets?: { label: string; items: readonly (Preset | OwnPreset)[] };
 	/** Advice for what the form asks for. */
 	advice?: (draft: Draft) => string | undefined;
 	/** Singular and plural of a result. */
@@ -269,9 +271,9 @@ const systems: Mode = {
 			key: "catalog", label: "Gaps in the catalog", main: true, kind: "many", initial: "", options: Object.keys(catalogStates),
 			look: state => catalogStates[state as CatalogState], hint: "Any you choose matches. The first three are where a honk or FSS scans can add what nobody has reported.",
 		},
-		{ key: "faction", label: "Local faction", kind: "text", initial: "", maxBytes: 128,
+		{ key: "faction", label: "Local faction", whose: "faction", kind: "text", initial: "", maxBytes: 128,
 			hint: "Find systems where the faction is present and compare its influence with local control." },
-		{ key: "acquisition_power", label: "Powerplay support", kind: "text", initial: "", maxBytes: 128,
+		{ key: "acquisition_power", label: "Powerplay support", whose: "power", options: powerNames, kind: "text", initial: "", maxBytes: 128,
 			hint: "A Fortified system within 20 ly or a Stronghold within 30 ly." },
 		{ key: "power_states", label: "Target Powerplay state", kind: "many", initial: "",
 			options: ["unoccupied", "contested", "exploited", "fortified", "stronghold"],
@@ -295,12 +297,14 @@ const systems: Mode = {
 		{ key: "radius_ly", label: "Radius (ly)", main: true, hint: "Blank means 100 ly, or no limit with a name.", kind: "number", min: 0, max: 100_000, initial: "" },
 		limit,
 		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
-		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
+		{ key: "allegiances", label: "Allegiance", whose: "superpower", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
 		...earlier,
 	],
 	// A search without a radius is one for a name at any distance, or within 100 ly.
-	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, acquisition_power: power, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
 		...values,
+		// The form shows the name as people write it.
+		...(power !== undefined && { acquisition_power: powerOf(String(power)) ?? power }),
 		...((min_leads || metal || rocky) && { bodies: [
 			...(rocky ? [{ like: { classes: ["rocky"], landable: true } }] : []),
 			...(min_leads ? [{ like: { no_footfall: true }, min_count: min_leads }] : []),

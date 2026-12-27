@@ -11,8 +11,9 @@ import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./
 import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import type { Body, Station, SystemRecord } from "./places/api";
-import { portKind, stationName } from "./places/names";
+import { portKind, powerName, stationName } from "./places/names";
 import { placeWords, whereIs } from "./places/whereabouts";
+import { WithStance } from "./stances/button";
 import { CopyButton } from "./ui/copy";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
@@ -277,7 +278,9 @@ export function SystemInspector({ address, summary, record, close, open }: {
 					{!pasted.includes(undefined) && <CopyButton text={pasted.join(" / ")} label="Copy coordinates as X / Y / Z" />}</dd></div>
 				<div><dt>Observed</dt><dd><Observed value={observed} /></dd></div>
 				{data?.population != null && <div><dt>Population</dt><dd>{number(data.population)}</dd></div>}
-				{data?.allegiance && <div><dt>Allegiance</dt><dd>{words(data.allegiance)}</dd></div>}
+				{data?.allegiance && <div><dt>Allegiance</dt><dd><WithStance kind="superpower" name={data.allegiance}>{words(data.allegiance)}</WithStance></dd></div>}
+				{data?.controlling_faction && <div><dt>In charge</dt><dd><WithStance kind="faction" name={data.controlling_faction} /></dd></div>}
+				{data?.power && <div><dt>Power</dt><dd><WithStance kind="power" name={data.power}>{powerName(data.power)}</WithStance></dd></div>}
 			</dl>
 			{record.isPending && <p role="status">Loading system details…</p>}
 			{record.error && <p role="status">{failure(record.error)} <button type="button" onClick={() => void record.refetch()}>Retry</button></p>}

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { formerPowers, powers } from "../src/next/search-colonies";
+import { formerPowers, powers, superpowers } from "../src/next/powers";
 import { decodeSearch, encodeSearch, readDraft } from "../src/next/search-fields";
 import { modes } from "../src/next/search-modes";
 import { actionText, actionWords, caution, heading, kinds, reasons, side, task, type Opportunity } from "../src/next/search-opportunity";
-import { advice, causes, meaning, politics, superpowers } from "../src/next/search-politics";
+import { advice, causes, meaning, politics } from "../src/next/search-politics";
 
 const source = (path: string) => Bun.file(`${import.meta.dir}/../../../${path}`).text();
 const snake = (name: string) => name.replace(/(?<!^)[A-Z]/g, letter => `_${letter}`).toLowerCase();
@@ -117,7 +117,7 @@ test("influence says how it changed, if anybody knows", () => {
 
 test("a faction gains from what is done with it, and a power from anywhere in the system", () => {
 	const why = { faction: "Red", influence_percent: 2, change_in_a_week: null, state: null };
-	expect(actionText({ ...common, kind: "retreat", why }, "exploration_data")).toBe("Sell exploration data at its stations");
+	expect(actionText({ ...common, kind: "retreat", why }, "exploration_data")).toBe("Sell exploration data at its ports");
 	expect(actionText({ ...common, helps: [], kind: "retreat", why }, "missions")).toBe("Do missions for them");
 	const level = { power: "aisling_duval", state: "exploited", next_state: "fortified", progress_percent: 93, control_points: 1, is_below: false, reinforcement: null, undermining: null };
 	expect(actionText({ ...common, kind: "raise_system", why: level }, "exploration_data")).toBe("Sell exploration data from more than 20 ly away");

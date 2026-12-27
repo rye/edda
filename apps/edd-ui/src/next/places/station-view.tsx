@@ -16,6 +16,7 @@ import { ConstructionPanel } from "./construction";
 import { depotBuild, isSite } from "./construction-data";
 import { access, arrival, count, isCarrier, portKind, portLook, portNoun, serviceList, siteLook, siteType, stationName, stationStates } from "./names";
 import { mainStations, StationCard, StationCards, usePorts } from "./stations";
+import { WithStance } from "../stances/button";
 import styles from "./station-view.module.css";
 import { canMove, coordinates, guessText, placeWord, placeWords, whereIs } from "./whereabouts";
 import { SearchFailure } from "../search-api";
@@ -102,7 +103,7 @@ function Station({ record: reportedAs, depot, error, retry }: { record: StationR
 			<Services record={record} />
 			<Whereabouts station={placed} site={site} body={body} system={system} loaded={!!around.data} />
 			<Panel title={`About the ${noun}`}><Facts facts={[
-				[isCarrier(record.type) ? "Owner" : "Run by", record.faction], ["Government", record.government && words(record.government)], ["Allegiance", record.allegiance && words(record.allegiance)],
+				[isCarrier(record.type) ? "Owner" : "Run by", record.faction && (isCarrier(record.type) ? record.faction : <WithStance kind="faction" name={record.faction} />)], ["Government", record.government && words(record.government)], ["Allegiance", record.allegiance && <WithStance kind="superpower" name={record.allegiance}>{words(record.allegiance)}</WithStance>],
 				["Economies", record.economies?.length ? record.economies.map(words).join(", ") : record.economy && words(record.economy)],
 				...record.docking_access ? [["Who may dock", access[record.docking_access] ?? words(record.docking_access)] as const] : [],
 				["Last visit", record.docked_at && <Ago time={record.docked_at} />], ["Prices reported", record.market_at && <Ago time={record.market_at} />], ["Modules reported", record.modules_at && <Ago time={record.modules_at} />], ["Ships reported", record.ships_at && <Ago time={record.ships_at} />],

@@ -511,7 +511,7 @@ the dashboard it is **Search → Colonization**.
 ```json
 {"near_system": "Sol", "radius_ly": 150, "filter": {
 	"weights": {"supplies": 10, "room": 5, "special": 1, "location": 3},
-	"must_have": ["landable_rocky"], "claim_faction": "East India Company"}}
+	"must_have": ["landable_rocky"], "claim_faction": "Example Guild"}}
 ```
 
 | Filter | Meaning |
@@ -557,7 +557,8 @@ never lower it. The table is in `edd-galaxy-search/src/colony/points.rs`.
 These points are a judgment, not a rule of the game. Change the weights to rank by what
 matters to you. In the dashboard the presets **Self-sufficient**, **Sprawling**, **Showpiece**
 and **Frontline** each set the four weights. The others fill in who owns the claim station and
-which power is near, and leave the weights as they are.
+which power is near, and leave the weights as they are. They are for those that the commander
+[supports](STANCES.md#what-uses-it).
 
 ### What a row says
 
@@ -608,13 +609,14 @@ the server.
 ## Exploration pockets and influence
 
 Under **Search → Systems**, choose a preset or fill in the fields, and submit.
-Presets keep the center and radius, using 200 ly for a blank radius.
+Presets keep the center and radius, using 200 ly for a blank radius. They fill in whom the
+commander [supports](STANCES.md#what-uses-it), or ask for the name.
 
-- **EIC influence** uses `faction` on populated targets. Compare the faction's
+- **Influence of my faction** uses `faction` on populated targets. Compare the faction's
   reported influence, active and pending states with the system controller.
   A pending expansion doesn't establish which system it will reach.
-- **Arissa acquisition targets** combines `min_population: 1`,
-  `power_states: ["unoccupied"]` and `acquisition_power: "arissa_lavigny_duval"`.
+- **Systems my power can acquire** combines `min_population: 1`,
+  `power_states: ["unoccupied"]` and an `acquisition_power` such as `"edmund_mahon"`.
   Check the dates of both Powerplay reports and confirm available actions
   in the current [Powerplay cycle](https://newp.io/powerplay).
 
@@ -632,10 +634,10 @@ type, because its rows have no warnings:
 		"survey": "footfall",
 		"max_population": 0,
 		"colonizable": true,
-		"claim_faction": "East India Company",
-		"departure_faction": "East India Company",
-		"departure_power": "arissa_lavigny_duval",
-		"acquisition_power": "arissa_lavigny_duval",
+		"claim_faction": "Example Guild",
+		"departure_faction": "Example Guild",
+		"departure_power": "edmund_mahon",
+		"acquisition_power": "edmund_mahon",
 		"bodies": [
 			{"like": {"classes": ["rocky"], "landable": true}},
 			{"like": {"no_footfall": true}, "min_count": 3}
@@ -668,7 +670,7 @@ type, because its rows have no warnings:
 - The nearest inhabited `departure` must be **under** 15 ly away and satisfy
   both requested controlling identities. Faction or power presence alone
   is insufficient. Clear the departure power to allow a different local
-  Power while retaining the EIC requirement. Independent `support` checks
+  Power while retaining the faction requirement. Independent `support` checks
   [Powerplay acquisition range](https://edfieldmanual.com/wiki/PP2) from
   a Fortified system within 20 ly or Stronghold within 30 ly.
 - Check claims, available orbital and surface sites, the System Colonisation

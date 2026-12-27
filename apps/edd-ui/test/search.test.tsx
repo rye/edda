@@ -1000,23 +1000,27 @@ test("service choices change only the services, wait for a submit and mark the e
 });
 
 test("presets for systems find influence and possible acquisitions", async () => {
-	const arissa = "arissa_lavigny_duval";
+	const power = "edmund_mahon";
 	const row = {
 		address, name: "Target", distance_ly: 45, position_ly: [45, 0, 0],
 		support: { name: "Anchor", distance_ly: 18, power_state: "fortified" },
-		powers: [arissa], power_state: "unoccupied", controlling_faction: "Local faction",
-		factions: [{ name: "Local faction", influence_percent: 55 }, { name: "East India Company", influence_percent: 22.1, pending_states: ["expansion"] }],
+		powers: [power], power_state: "unoccupied", controlling_faction: "Local faction",
+		factions: [{ name: "Local faction", influence_percent: 55 }, { name: "Velloran Cooperative", influence_percent: 22.1, pending_states: ["expansion"] }],
 	};
 	await page("/search?mode=systems", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
 		async ({ click, submit, calls, text, waitFor, set }) => {
 			await set("radius_ly", "125");
-			for (const [label, filter, reported] of [
-				["EIC influence", { min_population: 1, faction: "East India Company" }, "Expansion"],
-				["Arissa acquisition targets", { min_population: 1, power_states: ["unoccupied"], acquisition_power: arissa }, "Unoccupied"],
+			for (const [label, field, name, filter, reported] of [
+				["Influence of my faction", "faction", "Velloran Cooperative", { min_population: 1, faction: "Velloran Cooperative" }, "Expansion"],
+				["Systems my power can acquire", "acquisition_power", "Edmund Mahon", { min_population: 1, power_states: ["unoccupied"], acquisition_power: power }, "Unoccupied"],
 			] as const) {
 				const before = calls.length;
 				await click("button", label);
 				expect(calls).toHaveLength(before);
+				// Nobody is on a list, so the preset asks.
+				expect(document.activeElement?.getAttribute("name")).toBe(field);
+				expect(document.querySelector(".search-form [role=alert]")).toBeNull();
+				await set(field, name);
 				await submit();
 				await waitFor(() => calls.length > before && text(".search-results").includes(reported));
 				expect(calls[before].body).toEqual({ filter, radius_ly: 125, limit: 100 });
@@ -1037,7 +1041,7 @@ const colonyRow = (name: string, supplies: number, fields: object = {}) => ({
 	bodies: { stars: 1, planets: 6, landable: 4, kinds: [{ class: "rocky", count: 2, landable: 2 }] },
 	refinery_world: { body_id: 3, name: `${name} 3`, arrival_ls: 640 }, rings: [], port_economies: [{ economy: "refinery", bodies: 2 }],
 	inhabited_within_15_ly: 1, nearest_inhabited: people, supply_hub: people, power_support: people,
-	claim_station: { id: market, name: "Claim Port", faction: "East India Company", allegiance: "empire", arrival_ls: 789, docked_at: days(6), largest_pad: "large", distance_ly: 9.5, system: people }, warnings: [],
+	claim_station: { id: market, name: "Claim Port", faction: "Velloran Cooperative", allegiance: "empire", arrival_ls: 789, docked_at: days(6), largest_pad: "large", distance_ly: 9.5, system: people }, warnings: [],
 	...fields,
 });
 const colonyPath = "/v1/dashboard/search/galaxy/colonies";
@@ -1062,12 +1066,12 @@ test("a colony search asks for what matters, and its cards say why, what is unkn
 		expect([value("supplies"), value("room"), value("special"), value("location")]).toEqual(["10", "5", "1", "3"]);
 		await click(".search-options label input", undefined);
 		await set("departure_power", "yuri_grom");
-		await set("claim_faction", "East India Company");
+		await set("claim_faction", "Velloran Cooperative");
 		expect(calls).toHaveLength(1);
 		await submit();
 		await waitFor(() => calls.length === 2 && all(".search-card").length === 3);
 		expect(calls[1].body).toEqual({ radius_ly: 100, limit: 20, filter: {
-			weights: { supplies: 10, room: 5, special: 1, location: 3 }, must_have: ["landable_rocky"], claim_faction: "East India Company", departure_power: "yuri_grom",
+			weights: { supplies: 10, room: 5, special: 1, location: 3 }, must_have: ["landable_rocky"], claim_faction: "Velloran Cooperative", departure_power: "yuri_grom",
 		} });
 
 		expect(names(fixture)).toEqual(["Rocky", "Empty", "Unnamed system"]);
@@ -1075,7 +1079,7 @@ test("a colony search asks for what matters, and its cards say why, what is unkn
 		expect(rocky).toContain("37 of 100");
 		// The reason with the most points comes first.
 		expect(rocky).toContain("Own supplies742 landable rocky worlds1 rocky world within 2,000 ls");
-		for (const said of ["6 of 9 bodies scanned", "20 ly from the start", "Claim Port in Source", "Owned by East India Company. Contact seen 6 days ago.", "Ports would lean toRefinery", "Rocky 3, 640 ls from the star, has a site for a Civilian surface port", "Yuri Grom", "2 landable rocky worlds +50", "(74 × 10 + 0 × 5 + 0 × 1 + 32 × 3) ÷ 19 = 37", "Special worlds0Nothing known that counts."]) expect(rocky).toContain(said);
+		for (const said of ["6 of 9 bodies scanned", "20 ly from the start", "Claim Port in Source", "Owned by Velloran Cooperative. Contact seen 6 days ago.", "Ports would lean toRefinery", "Rocky 3, 640 ls from the star, has a site for a Civilian surface port", "Yuri Grom", "2 landable rocky worlds +50", "(74 × 10 + 0 × 5 + 0 × 1 + 32 × 3) ÷ 19 = 37", "Special worlds0Nothing known that counts."]) expect(rocky).toContain(said);
 		// Nobody looked, which is not the same as nothing.
 		for (const said of ["Not scanned", "Own suppliesUnknownNobody scanned it.", "No contact known", "A colonization beacon was reported here. It belongs to a claim, which may have ended since. Reported 1 month ago.", "Nobody reported whether people live here."]) expect(empty).toContain(said);
 		expect(empty).not.toContain("landable world");
@@ -1102,14 +1106,14 @@ test("colony results can be sorted by each score", async () => {
 });
 
 test("an old link to a search for colonies among systems opens Colonization and says what is left out", async () => {
-	await page(`/search?mode=systems&survey=footfall&min_leads=3&colonizable=true&max_population=0&rocky=true&metal=true&claim_faction=East+India+Company&departure_power=Arissa+Lavigny-Duval&radius_ly=75&limit=100&system=${address}`,
+	await page(`/search?mode=systems&survey=footfall&min_leads=3&colonizable=true&max_population=0&rocky=true&metal=true&claim_faction=Velloran+Cooperative&departure_power=Arissa+Lavigny-Duval&radius_ly=75&limit=100&system=${address}`,
 		({ path }) => path.startsWith("/v1/galaxy/system") ? Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null }) : Response.json({ center_context: confirmed, search_complete: true, rows: [colonyRow("Rocky", 74)] }),
 		async ({ all, calls, get, submit, text, value, waitFor }) => {
 			expect(get(".search-modes [aria-current=page]").textContent).toBe("Colonization");
-			expect([value("claim_faction"), value("departure_power"), value("radius_ly")]).toEqual(["East India Company", "arissa_lavigny_duval", "75"]);
+			expect([value("claim_faction"), value("departure_power"), value("radius_ly")]).toEqual(["Velloran Cooperative", "arissa_lavigny_duval", "75"]);
 			await waitFor(() => calls.some(({ path }) => path === colonyPath) && all(".search-card").length === 1);
 			expect(calls.find(({ path }) => path === colonyPath)!.body).toMatchObject({ radius_ly: 75, limit: 100, filter: {
-				must_have: ["landable_rocky"], claim_faction: "East India Company", departure_power: "arissa_lavigny_duval",
+				must_have: ["landable_rocky"], claim_faction: "Velloran Cooperative", departure_power: "arissa_lavigny_duval",
 			} });
 			expect(text(status)).toContain("Left out: Exploration: First-footfall pockets; Minimum leads per system: 3; Require a high metal content world.");
 			await submit();
@@ -1118,13 +1122,13 @@ test("an old link to a search for colonies among systems opens Colonization and 
 });
 
 test("an old link that names a claim station stays a search for systems", async () => {
-	const claim = { id: "35", name: "Claim Port", faction: "East India Company", largest_pad: "large", arrival_ls: 789, docked_at: null };
+	const claim = { id: "35", name: "Claim Port", faction: "Velloran Cooperative", largest_pad: "large", arrival_ls: 789, docked_at: null };
 	const row = { address, name: "Target", distance_ly: 2, position_ly: [1, 2, 3], departure: { name: "Source", address: "77", distance_ly: 9, claim_station: claim } };
-	await page("/search?mode=systems&claim_faction=East+India+Company&survey=overview&metal=true&radius_ly=75", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
+	await page("/search?mode=systems&claim_faction=Velloran+Cooperative&survey=overview&metal=true&radius_ly=75", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
 		async ({ all, calls, get, set, text, waitFor }) => {
 			expect(get(".search-modes [aria-current=page]").textContent).toBe("Systems");
 			await waitFor(() => all(".search-results").length === 1);
-			expect(calls[0]).toMatchObject({ path: systemPath, body: { radius_ly: 75, filter: { survey: "overview", claim_faction: "East India Company", bodies: [{ like: { classes: ["high_metal_content"] } }] } } });
+			expect(calls[0]).toMatchObject({ path: systemPath, body: { radius_ly: 75, filter: { survey: "overview", claim_faction: "Velloran Cooperative", bodies: [{ like: { classes: ["high_metal_content"] } }] } } });
 			expect(text(".search-results")).toContain("Claim Port");
 			// Without a value it is gone, as for everybody else.
 			await set("claim_faction", "");
@@ -1321,7 +1325,7 @@ test("results are marked as outdated while the form asks for something else", as
 	// A preset fills the form without searching, and an empty answer is outdated too.
 	await page("/search?mode=systems&q=Nowhere", () => Response.json({ search_complete: true, rows: [] }), async ({ all, calls, click, text, waitFor }) => {
 		await waitFor(() => text(status).startsWith("No matches."));
-		await click(".search-form button", "EIC influence");
+		await click(".search-form button", "Influence of my faction");
 		expect([all(".search-outdated").length, calls.length]).toEqual([1, 1]);
 	});
 });

@@ -20,7 +20,7 @@ const fn compatible(version: i32, sql: &'static str) -> Migration {
 }
 
 /// In order. An applied file is never edited.
-const MIGRATIONS: [Migration; 7] = [
+const MIGRATIONS: [Migration; 8] = [
 	compatible(87, include_str!("../../../migrations/0087_accounts.sql")),
 	compatible(
 		88,
@@ -43,6 +43,7 @@ const MIGRATIONS: [Migration; 7] = [
 		97,
 		include_str!("../../../migrations/0097_colony_plans.sql"),
 	),
+	compatible(100, include_str!("../../../migrations/0100_stances.sql")),
 ];
 const LOCK: i64 = 0x0061_6363_6f75_6e74;
 
@@ -164,6 +165,7 @@ pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 		GRANT INSERT, UPDATE, DELETE ON edd_account.passkey, edd_account.session TO {role};
 		GRANT INSERT, UPDATE, DELETE ON edd_account.link, edd_account.bookmark TO {role};
 		GRANT INSERT, UPDATE, DELETE ON edd_account.colony_plan TO {role};
+		GRANT INSERT, DELETE ON edd_account.stance TO {role};
 		GRANT INSERT, UPDATE ON edd_account.collector, edd_account.collector_commander TO {role};
 		GRANT INSERT ON edd_account.event TO {role};
 		GRANT INSERT (email, name, is_admin) ON edd_account.account TO {role};

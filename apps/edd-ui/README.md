@@ -1127,6 +1127,8 @@ tiles.
   Both boxes take several names, a field of the kind `names`. `causes` in
   `search-politics.tsx` sorts them into powers, superpowers and minor factions, which are all
   the others. `search-opportunity.ts` describes a result and puts it into sentences.
+  `stances/` has [whom a commander supports and opposes](../../docs/STANCES.md). A field with `whose`
+  offers those on that list, and `stances/fill.tsx` fills in the form and the presets.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A

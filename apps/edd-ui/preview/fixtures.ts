@@ -15,6 +15,7 @@ import type { Bookmark } from "../src/next/bookmarks/api";
 import { bookmarkServer, bookmarksNear, manyBookmarks, someBookmarks } from "./bookmarks";
 import { colony, colonyAnswer, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
+import { someStances, stanceServer } from "./stances";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
 import { answerDeepSearch, answerPublic, answerSearch, find, searchPages } from "./search";
@@ -177,6 +178,10 @@ export async function answer(request: Request, persona: Persona, commanders: num
 			: bookmarkServer(state === "empty" ? [] : state === "long" ? manyBookmarks(500) : someBookmarks, 1000, "p1")(pathname, request.method, body)!;
 		return reply(kept.body, kept.status);
 	}
+	if (pathname === "/v1/dashboard/stances") {
+		const kept = persona === "open" ? { status: 200, body: { kept: "browser", commander: "synthetic", most: 200 } } : stanceServer(state === "empty" || state === "old" ? [] : someStances, 200, "p1")(pathname, request.method, body)!;
+		return reply(kept.body, kept.status);
+	}
 	if (pathname.startsWith("/v1/dashboard/colony-plans")) {
 		const kept = persona === "open" ? { status: 200, body: { kept: "browser", most: 100 } } : colonyAnswer(state, pathname, request.method, body);
 		return reply(kept.body, kept.status);
@@ -315,6 +320,8 @@ const openUnscanned = `(async () => {
 	fold.click();
 	for (let i = 0; i < 3; i++) document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
 })()`;
+/** Presses a shortcut of the search form. */
+const pressPreset = (label: string) => `[...document.querySelectorAll(".search-form button")].find(button => button.textContent.startsWith(${JSON.stringify(label)})).click()`;
 /** These bookmarks, wherever the page is. */
 const keeping = (bookmarks: readonly Bookmark[]) => `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).startsWith("/v1/dashboard/bookmarks")
 	? Promise.resolve(Response.json(${JSON.stringify({ kept: "account", account: "p1", most: 1000, bookmarks })})) : fetch(input, init); }`;
@@ -464,6 +471,13 @@ export const pages: Page[] = [
 	...["first_footfall", "genomics", "farm", "trader-raw", "repair", "hotspot"].map((kind): Page => ({ name: `targets-${kind}`, path: "/explorer?m=2d&t=425,-38,1908&d=120", act: findTargets(kind), quiet: 1000 })),
 	{ name: "targets-trip", path: "/explorer?m=2d&t=425,-38,1908&d=120", before: following(activeExpedition), act: findTargets("repair"), quiet: 1000 },
 	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
+	{ name: "stances", path: "/commander?tab=ranks&view=reputation" },
+	{ name: "stances-removed", path: "/commander?tab=ranks&view=reputation", act: `document.querySelector('[aria-label="Remove Alliance from your list"]').click(); document.querySelector('[aria-label="Oppose Aisling Duval"]').focus()` },
+	{ name: "stances-none", path: "/commander?tab=ranks&view=reputation", state: "old" },
+	{ name: "stances-form", path: "/search?mode=politics" },
+	{ name: "stances-presets-systems", path: "/search?mode=systems", act: pressPreset("Systems my power") },
+	{ name: "stances-presets-colonies", path: "/search?mode=colonies", act: pressPreset("Colonies from my faction") },
+	{ name: "stances-presets-ask", path: "/search?mode=colonies", state: "old", act: pressPreset("Colonies in my power") },
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-ships", path: "/commander?tab=ships" },
 	{ name: "commander-ship", path: "/commander?tab=ships&ship=21" },

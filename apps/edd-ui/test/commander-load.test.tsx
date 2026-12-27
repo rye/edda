@@ -21,7 +21,7 @@ const factions = (many: number) => (reads: CommanderReads) => {
 test("the reads of the overview wait for each other, with the top of the page first", async () => {
 	const page = await open("", () => {});
 	expect(page.server).toMatchObject({ refused: 0, most: 2 });
-	expect(new Set(reads(page)).size).toBe(11);
+	expect(new Set(reads(page)).size).toBe(12);
 	expect(reads(page).slice(0, 4)).toEqual(["profile", "ranks", "ships?view=ships", "context"]);
 	page.server.delay = 10;
 	page.requests.length = 0;

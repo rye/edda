@@ -4,6 +4,7 @@ Name the powers, minor factions and superpowers that you support or oppose. The 
 systems where something is at stake for them now, the most urgent first. In the dashboard it is
 **Search → Politics**, for agents it is `galaxy_opportunities`, and in the API it is
 `POST /v1/galaxy/search/opportunities`. It keeps nothing: the names are only in the request.
+The dashboard can keep [a list of them](STANCES.md) for each commander, and starts the form with it.
 
 ```json
 {"near_system": "Sol", "radius_ly": 100, "filter": {

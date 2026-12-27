@@ -10,19 +10,14 @@ import { aspectNames, aspects, best, checks, ly, reasonText, scanText, tenth, to
 import { explorerSearch, inSystem, type Column, type Row } from "./search-columns";
 import type { Field, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
+import { currentPowers, formerPowers } from "./powers";
 import { colonyPresets } from "./search-presets";
+import { StanceMark, WithStance } from "./stances/button";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import styles from "./search-colonies.module.css";
 import { Ago, Badge, ButtonLink, Meter, SystemName, type IconName } from "./ui";
 import { words } from "./words";
 
-// Each has to be a name in POWER in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them.
-export const powers = [
-	"aisling_duval", "archon_delaine", "arissa_lavigny_duval", "denton_patreus", "edmund_mahon", "felicia_winters", "jerome_archer",
-	"li_yong_rui", "nakato_kaine", "pranav_antal", "yuri_grom", "zachary_hudson", "zemina_torval",
-] as const;
-/** Those of them that the game no longer has, with who came after. */
-export const formerPowers: Readonly<Record<string, string>> = { zachary_hudson: "jerome_archer" };
 // Each has to be a name of MustHave in edd-galaxy-search/src/colony.rs; a test compares them.
 export const mustHaves: Readonly<Record<string, { label: string; icon?: IconName; popular?: boolean }>> = {
 	landable_rocky: { label: "Landable rocky world", popular: true },
@@ -37,7 +32,9 @@ export const mustHaves: Readonly<Record<string, { label: string; icon?: IconName
 };
 
 const slider = (key: typeof aspects[number], hint: string): Field => ({ key, label: aspectNames[key], hint, main: true, kind: "number", min: 0, max: 10, integer: true, initial: "5", slider: true });
-const powerOptions = [["", "Any"], ...powers.map(name => [name, powerName(name)] as const)] as const;
+const powerOptions = [["", "Any"], ...currentPowers.map(name => [name, powerName(name)] as const),
+	// Older links can have them.
+	...Object.keys(formerPowers).map(name => [name, `${powerName(name)} (no longer a power)`] as const)] as const;
 
 /** Buttons for one system. Whoever may search may also open the Commander page, and a plan needs no commander. */
 const Actions = ({ colony, row }: { colony: Colony; row: Row }) => <div className={styles.actions}>
@@ -60,7 +57,7 @@ function facts(colony: Colony): Facts {
 	return [
 		["Claim from", claim ? <>
 			<StationLink station={claim}>{stationName(claim)}</StationLink> in {system(claim.system)}
-			<small>{ly(claim.distance_ly)} away. {claim.faction ? `Owned by ${claim.faction}. ` : "Nobody reported its owner. "}{claim.docked_at ? <>Contact seen <Ago time={claim.docked_at} />.</> : "Nobody reported when."}</small>
+			<small>{ly(claim.distance_ly)} away. {claim.faction ? <>Owned by {claim.faction}<StanceMark kind="faction" name={claim.faction} />. </> : "Nobody reported its owner. "}{claim.docked_at ? <>Contact seen <Ago time={claim.docked_at} />.</> : "Nobody reported when."}</small>
 		</> : !isShort && <>No contact known<small>No port within 15 ly is known to have a colonization contact.</small></>],
 		["Bodies", bodies && bodies.stars + bodies.planets > 0 && <>{count(bodies.landable, "landable world")}
 			<small>{bodies.kinds.map(({ class: name, count }) => `${count} × ${classWords({ class: name }) ?? name}`).join(", ")}</small></>],
@@ -76,7 +73,7 @@ function neighbors({ nearest_inhabited: nearest, supply_hub: hub, power_support:
 		["Nearest people", nearest && <>{system(nearest)}
 			<small>{ly(nearest.distance_ly)} away{nearest.population ? `, ${people(nearest.population)} people` : ""}. {within > 1 && `${within} inhabited systems within 15 ly.`}</small></>],
 		["Supplies from", hub ? <>{system(hub)}<small>{ly(hub.distance_ly)} away. {economies(hub) && `${economies(hub)}.`}</small></> : <>None close by<small>No system with a million people that makes building materials is known within 30 ly.</small></>],
-		["Power", support ? <>{support.power ? powerName(support.power) : "Unknown"}<small>{support.power_state && `${words(support.power_state)} in `}{support.name ?? "a system"}, {ly(support.distance_ly)} away.</small></> : <>None in reach<small>No power is known to hold a Fortified system within 20 ly or a Stronghold within 30 ly.</small></>],
+		["Power", support ? <>{support.power ? <WithStance kind="power" name={support.power}>{powerName(support.power)}</WithStance> : "Unknown"}<small>{support.power_state && `${words(support.power_state)} in `}{support.name ?? "a system"}, {ly(support.distance_ly)} away.</small></> : <>None in reach<small>No power is known to hold a Fortified system within 20 ly or a Stronghold within 30 ly.</small></>],
 	];
 }
 const Facts = ({ facts }: { facts: Facts }) => <dl className={styles.facts}>{facts.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
@@ -138,15 +135,15 @@ export const colonies: Mode = {
 		slider("supplies", "Rocky and metal-rich worlds to land on."), slider("room", "Many worlds to build on."),
 		slider("special", "Rare worlds, life, rings and dark stars."), slider("location", "Near home, supplies, people and powers."),
 		{ key: "must_have", label: "Must have", main: true, kind: "many", initial: "", options: Object.keys(mustHaves), look: name => mustHaves[name], hint: "Leaves out systems where nobody has reported it." },
-		{ key: "claim_faction", label: "Claim from a faction", main: true, kind: "text", initial: "", maxBytes: 128, hint: "It must own a port with a colonization contact within 15 ly." },
-		{ key: "departure_power", label: "Claim from a power’s space", main: true, kind: "choice", options: powerOptions, initial: "", hint: "It must control the system with that port." },
+		{ key: "claim_faction", label: "Claim from a faction", whose: "faction", main: true, kind: "text", initial: "", maxBytes: 128, hint: "It must own a port with a colonization contact within 15 ly." },
+		{ key: "departure_power", label: "Claim from a power’s space", whose: "power", main: true, kind: "choice", options: powerOptions, initial: "", hint: "It must control the system with that port." },
 		radius,
 		{ key: "home_system", label: "Home or supply system", kind: "text", initial: "", maxBytes: 128, hint: "Location then counts the distance to it, not to the start." },
 		{ key: "min_landable", label: "Minimum landable worlds", kind: "number", min: 1, max: 512, integer: true, initial: "" },
-		{ key: "acquisition_power", label: "In reach of a power", kind: "choice", options: powerOptions, initial: "", hint: "Within 20 ly of its Fortified systems or 30 ly of its Strongholds." },
-		{ key: "claim_allegiance", label: "Allegiance of the claim port", kind: "choice", initial: "",
+		{ key: "acquisition_power", label: "In reach of a power", whose: "power", kind: "choice", options: powerOptions, initial: "", hint: "Within 20 ly of its Fortified systems or 30 ly of its Strongholds." },
+		{ key: "claim_allegiance", label: "Allegiance of the claim port", whose: "superpower", kind: "choice", initial: "",
 			options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
-		{ key: "departure_faction", label: "Faction in control there", kind: "text", initial: "", maxBytes: 128, hint: "It must control the system with the claim port." },
+		{ key: "departure_faction", label: "Faction in control there", whose: "faction", kind: "text", initial: "", maxBytes: 128, hint: "It must control the system with the claim port." },
 		limit,
 	],
 	request: ({ supplies, room, special, location, radius_ly, limit, ...filter }, center) =>

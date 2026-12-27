@@ -47,6 +47,7 @@ mod maintenance;
 mod own;
 mod pwa;
 mod search_requests;
+mod stances;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
 	pub trusted_devices: bool,
@@ -215,6 +216,7 @@ impl Dashboard {
 			.merge(deep_searches::router(reader, options.deep_searches.clone()))
 			.merge(bookmarks::router(reader, options.accounts.clone()))
 			.merge(colony_plans::router(reader, options.accounts.clone()))
+			.merge(stances::router(commanders, options.accounts.clone()))
 			.merge(maintenance::router(reader, database.clone()))
 			.merge(galaxy::router(commanders, root, database))
 			.route(
@@ -334,6 +336,8 @@ fn needs(method: &Method, path: &str, account: Uuid) -> (Operation, Resource) {
 		(operation, Resource::Bookmarks(account))
 	} else if is_below(colony_plans::PATH) {
 		(operation, Resource::ColonyPlans(account))
+	} else if is_below(stances::PATH) {
+		(operation, Resource::Stances(account))
 	} else if is_read || path.starts_with("/v1/dashboard/search/") {
 		(Operation::Read, Resource::Dashboard)
 	} else {

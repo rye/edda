@@ -20,7 +20,7 @@ const system = (index: number) => ({
 });
 const claim = (index: number) => ({
 	...system(index), factions_at: ago(1 + index), controlling_faction: "Velloran Cooperative", power_state: "unoccupied", powers: [], power_at: ago(2),
-	factions: [{ name: "East India Company", influence_percent: 31.8 - index * 4.6, state: "boom", active_states: index % 2 ? [] : ["boom"], pending_states: index ? [] : ["expansion"] }],
+	factions: [{ name: "Velloran Cooperative", influence_percent: 31.8 - index * 4.6, state: "boom", active_states: index % 2 ? [] : ["boom"], pending_states: index ? [] : ["expansion"] }],
 	survey: { rocky: 3 - index % 3, nearest_rocky: `${names[index]} 2 a`, nearest_rocky_ls: 312 + index * 95, classified: 9, high_metal_content: index % 4, unmapped: 6, unknown_claims: index, footfalls: 5 - index % 5, footfalls_within_30_ly: 23 - index * 3, systems_within_30_ly: 7, value_cr: index % 2 ? null : 4_310_000, oldest_claim: ago(31 + index) },
 	support: { name: "Hiluwa", address: "7207301546733", distance_ly: 17.06, power_state: "stronghold", power: "arissa_lavigny_duval", power_at: ago(4), factions_at: null },
 });
@@ -46,7 +46,7 @@ const colony = (index: number) => {
 		rings: isKnown ? [{ body_id: 4, ordinal: 1, name: `${names[index]} 3 A Ring`, class: "metallic", reserve: "pristine", hotspots: [{ name: "platinum", count: 2 }, { name: "painite", count: 1 }] }, { body_id: 4, ordinal: 2, name: `${names[index]} 3 B Ring`, class: "icy", reserve: "pristine", hotspots: [] }] : [],
 		port_economies: isKnown ? [{ economy: "refinery", bodies: amount }, { economy: "extraction", bodies: 3 }, { economy: "high_tech", bodies: 2 }, { economy: "industrial", bodies: 2 }] : [],
 		inhabited_within_15_ly: 3, nearest_inhabited: inhabited(6, 8.31), supply_hub: index === 3 ? null : inhabited(7, 12.8), power_support: inhabited(6, 8.31),
-		claim_station: index === 3 ? null : { id: "3700000002", name: "Merrin Hub", faction: "East India Company", allegiance: "empire", arrival_ls: 1299, docked_at: ago(6), largest_pad: "medium", distance_ly: 8.31, system: inhabited(6, 0) },
+		claim_station: index === 3 ? null : { id: "3700000002", name: "Merrin Hub", faction: "Velloran Cooperative", allegiance: "empire", arrival_ls: 1299, docked_at: ago(6), largest_pad: "medium", distance_ly: 8.31, system: inhabited(6, 0) },
 		warnings: index === 1 ? [{ kind: "colonization_beacon", name: null, seen_at: ago(40) }] : index === 2 ? [{ kind: "unknown_population", name: null, seen_at: null }] : index === 3 ? [{ kind: "construction_site", name: "Orbital Construction Site: Tamsin Relay", seen_at: ago(130) }] : index === 4 ? [{ kind: "unknown_station", name: "Merrin Landing", seen_at: ago(12) }] : [],
 		...index === 5 && { details_missing: true, warnings: undefined, scan: undefined, bodies: undefined, claim_station: null, rings: undefined, port_economies: undefined, refinery_world: undefined },
 	};
@@ -190,10 +190,10 @@ export const searchPages = [
 	{ name: "search-invalid", path: "/search?mode=commodities&commodity=Gold&radius_ly=-5&max_age_days=soon" },
 	{ name: "search-stations", path: "/search?mode=stations&services=Refuel,Repair" },
 	{ name: "search-systems", path: "/search?mode=systems&min_population=1" },
-	{ name: "search-factions", path: "/search?mode=systems&survey=overview&faction=East+India+Company" },
+	{ name: "search-factions", path: "/search?mode=systems&survey=overview&faction=Velloran+Cooperative" },
 	{ name: "search-colonies", path: "/search?mode=colonies", act: press(".search-card details:nth-of-type(1) summary", ".search-card details:nth-of-type(2) summary", ".search-card details:nth-of-type(3) summary") },
 	// An old link, which used to be a search for systems.
-	{ name: "search-colonies-moved", path: "/search?mode=systems&survey=overview&colonizable=true&max_population=0&rocky=true&claim_faction=East+India+Company&radius_ly=2000" },
+	{ name: "search-colonies-moved", path: "/search?mode=systems&survey=overview&colonizable=true&max_population=0&rocky=true&claim_faction=Velloran+Cooperative&radius_ly=2000" },
 	{ name: "search-politics-form", path: "/search?mode=politics", act: press(".search-submit") },
 	{ name: "search-politics", path: "/search?mode=politics&support=Aisling+Duval;Velloran+Cooperative;&oppose=Archon+Delaine;Free+Haulers+of+Osk;" },
 	{ name: "search-politics-none", path: "/search?mode=politics&support=Nobody;" },

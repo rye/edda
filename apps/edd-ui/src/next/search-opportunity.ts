@@ -80,20 +80,21 @@ export function heading(found: Opportunity) {
 }
 
 /** What to do there. */
-export function task(found: Opportunity) {
+export function task(found: Opportunity, /** To name the system, where the sentence is not under its name. */ place?: string) {
+	const there = place ? ` in ${place}` : "", it = place ?? "it";
 	switch (found.kind) {
 		case "hold_system":
-		case "raise_system": return `Reinforce it for ${power(found.why.power)}.`;
-		case "undermine_system": return `Undermine ${power(found.why.power)} here.`;
-		case "acquire_system": return `Help ${power(found.why.power)} win it.`;
+		case "raise_system": return `Reinforce ${it} for ${power(found.why.power)}.`;
+		case "undermine_system": return `Undermine ${power(found.why.power)}${there || " here"}.`;
+		case "acquire_system": return `Help ${power(found.why.power)} win ${it}.`;
 		case "conflict": {
 			const { conflict, work_for: ours, against: theirs } = found.why;
 			const verb = conflict === "election" ? "Campaign" : "Fight";
-			return `${verb}${ours ? ` for ${faction(ours.faction)}` : ""}${theirs ? ` against ${faction(theirs.faction)}` : ""}.`;
+			return `${verb}${ours ? ` for ${faction(ours.faction)}` : ""}${theirs ? ` against ${faction(theirs.faction)}` : ""}${there}.`;
 		}
-		case "control": return `Work for ${faction(found.why.work_for)} against ${faction(found.why.against)}.`;
-		case "retreat": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)} so that it can stay.` : `Work for the others so that ${faction(found.why.faction)} has to leave.`;
-		case "expansion": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)} so that it expands.` : `Work for the others so that ${faction(found.why.faction)} can’t expand.`;
+		case "control": return `Work for ${faction(found.why.work_for)} against ${faction(found.why.against)}${there}.`;
+		case "retreat": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)}${there} so that it can stay.` : `Work for the others${there} so that ${faction(found.why.faction)} has to leave.`;
+		case "expansion": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)}${there} so that it expands.` : `Work for the others${there} so that ${faction(found.why.faction)} can’t expand.`;
 	}
 }
 
@@ -176,10 +177,15 @@ export function side(found: Opportunity) {
 		default: return found.helps.length ? `for ${faction(found.why.faction)}` : "for the other factions";
 	}
 }
-/** With whom it counts, because a faction only gains from what is done for it or at its own stations. */
+/** The other side in a conflict or a contest for control, if it is not one that the player opposes. */
+export function rival(found: Opportunity) {
+	const name = found.kind === "conflict" ? found.why.against?.faction : found.kind === "control" ? found.why.against : null;
+	return name && !found.hinders.some(party => party.type === "faction" && party.name === name) ? name : undefined;
+}
+/** With whom it counts, because a faction only gains from what is done for it or at its own ports. */
 const atFactions: Readonly<Record<string, readonly [one: string, others: string]>> = {
-	exploration_data: ["at its stations", "at their stations"], bounties: ["and hand them in at its stations", "and hand them in at their stations"],
-	trade: ["at its stations", "at their stations"], missions: ["for it", "for them"],
+	exploration_data: ["at its ports", "at their ports"], bounties: ["and hand them in at its ports", "and hand them in at their ports"],
+	trade: ["at its ports", "at their ports"], missions: ["for it", "for them"],
 };
 export function actionText(found: Opportunity, code: string) {
 	if (isAboutPower(found) && code === "exploration_data") return "Sell exploration data from more than 20 ly away";

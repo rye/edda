@@ -6,6 +6,8 @@ import { BookmarkButton } from "./bookmarks/button";
 import type { Body } from "./places/api";
 import { BodyArt } from "./places/bodies";
 import { hotspots } from "./places/body-tree";
+import { nameOf, type Kind } from "./stances/api";
+import { WithStance } from "./stances/button";
 import { arrival as lightSeconds, classWords, people, portKind, portLook, powerName, stationName } from "./places/names";
 import { StationLink } from "./places/stations";
 import type { Colony } from "./search-colony";
@@ -188,6 +190,11 @@ const amount = (id: string, label: string, value: (row: Row) => unknown, { unit 
 });
 const percent = (id: string, label: string, value: (row: Row) => unknown) => amount(id, label, value, { unit: "%", most: 1 });
 const text = (id: string, label: string, value: (row: Row) => string | null | undefined): Column => ({ id, label, value: row => value(row) || null });
+/** The names of powers or factions, each with the buttons for its side. */
+const parties = (kind: Kind, id: string, label: string, names: (row: Row) => readonly (string | null | undefined)[] | null | undefined): Column => ({
+	...text(id, label, row => names(row)?.filter(Boolean).map(name => nameOf({ kind, name: name! })).join(", ")),
+	cell: row => { const all = names(row)?.filter(Boolean); return all?.length ? all.map(name => <WithStance key={name} kind={kind} name={name}>{nameOf({ kind, name: name! })}</WithStance>) : undefined; },
+});
 const inGroup = (group: string, columns: readonly Column[]): Column[] => columns.map(column => ({ ...column, group }));
 
 /**
@@ -285,7 +292,7 @@ export const pocket: Column = { ...amount("pocket", "Leads within 30 ly", row =>
 const claimColumns = inGroup("Claim from", [
 	{ ...text("claim_port", "Claim port", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
 		cell: row => row.departure?.claim_station && <StationLink station={row.departure.claim_station}>{stationName(row.departure.claim_station)}</StationLink> },
-	text("claim_owner", "Port owner", row => row.departure?.claim_station?.faction),
+	parties("faction", "claim_owner", "Port owner", row => [row.departure?.claim_station?.faction]),
 	text("claim_pad", "Port’s largest pad", row => row.departure?.claim_station?.largest_pad && words(row.departure.claim_station.largest_pad)),
 	{ ...amount("claim_arrival", "Port arrival", row => row.departure?.claim_station?.arrival_ls, { descending: false }), cell: row => lightSeconds(row.departure?.claim_station?.arrival_ls) },
 	seen("claim_age", "Contact reported", row => row.departure?.claim_station?.docked_at),
@@ -294,9 +301,9 @@ const departureColumns = inGroup("Depart from", [
 	{ ...text("departure", "Departure system", row => row.departure && (row.departure.name ?? "Unnamed system")),
 		cell: row => row.departure && <SystemName name={row.departure.name ?? "Unnamed system"} address={row.departure.address} /> },
 	amount("leg", "Jump from there", row => row.departure?.distance_ly, { unit: " ly", most: 2, descending: false }),
-	text("origin_owner", "In charge there", row => row.departure?.controlling_faction),
+	parties("faction", "origin_owner", "In charge there", row => [row.departure?.controlling_faction]),
 	seen("control", "Leader reported", row => row.departure?.factions_at),
-	text("power", "Departure power", row => row.departure?.power && powerName(row.departure.power)),
+	parties("power", "power", "Departure power", row => [row.departure?.power]),
 	seen("power_age", "Departure power reported", row => row.departure?.power_at),
 ]);
 const influenceColumns: Column[] = [
@@ -307,7 +314,7 @@ const influenceColumns: Column[] = [
 ];
 const powerColumns = inGroup("Powerplay", [
 	text("state", "Powerplay state", row => row.power_state && words(row.power_state)),
-	text("powers", "Powers", row => row.powers?.map(powerName).join(", ")),
+	parties("power", "powers", "Powers", row => row.powers),
 	seen("target_power_age", "Powers reported", row => row.power_at),
 ]);
 const supportColumns = inGroup("Powerplay", [
@@ -375,7 +382,7 @@ export const systemColumns = (values: Values): Column[] => [
 	system, { ...distance, big: true },
 	...(values.claim_faction || values.claim_allegiance ? claimColumns : []),
 	...(values.departure_faction || values.departure_power || values.claim_faction || values.claim_allegiance ? departureColumns : []),
-	...(values.faction || values.power_states ? [text("target_owner", "In charge", row => row.controlling_faction)] : []),
+	...(values.faction || values.power_states ? [parties("faction", "target_owner", "In charge", row => [row.controlling_faction])] : []),
 	...(values.faction ? influenceColumns : []),
 	...(values.power_states ? powerColumns : []),
 	...(values.acquisition_power ? supportColumns : []),
@@ -383,7 +390,7 @@ export const systemColumns = (values: Values): Column[] => [
 	...(values.survey ? surveyColumns : values.catalog ? [] : [
 		star, amount("bodies", "Bodies", row => row.body_count),
 		{ ...amount("population", "Population", row => row.population), cell: row => row.population == null ? undefined : row.population === 0 ? "None" : people(row.population) } satisfies Column,
-		text("allegiance", "Allegiance", row => row.allegiance && words(row.allegiance)),
+		{ ...text("allegiance", "Allegiance", row => row.allegiance && words(row.allegiance)), cell: row => row.allegiance ? <WithStance kind="superpower" name={row.allegiance}>{words(row.allegiance)}</WithStance> : undefined } satisfies Column,
 		observed,
 	]),
 ];

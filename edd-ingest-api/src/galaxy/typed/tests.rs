@@ -620,7 +620,13 @@ async fn boxel_gaps(router: &Router) {
 			assert_eq!(response.status(), StatusCode::OK, "{query}");
 			let value = json_body(response).await;
 			assert_eq!(value.pointer(pointer), Some(&expected), "{value}");
-			assert_eq!(value["search_complete"], true, "{value}");
+			let limited = if query.get("bounds").is_some() {
+				json!(["g", "h"])
+			} else {
+				json!([])
+			};
+			assert_eq!(value["limited_size_classes"], limited, "{value}");
+			assert_eq!(value["search_complete"], limited == json!([]), "{value}");
 		}
 		for (query, hint) in [
 			(json!({}), "either boxel or bounds"),

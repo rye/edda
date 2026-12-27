@@ -113,7 +113,10 @@ pub struct Gaps {
 	pub finished: Finished,
 	/// Parts that took too long to read. Nothing is known about gaps in them.
 	pub unread: Vec<Unread>,
-	/// Whether this page is the last and has nothing unread.
+	/// Classes for which the search can only see the first 4,096 numbers.
+	/// This applies even when no candidates were found.
+	pub limited_size_classes: Vec<SizeClass>,
+	/// Whether this page is the last and has no unread or truncated coverage.
 	pub search_complete: bool,
 	pub stopped_by: Option<Stop>,
 	/// The address where the next page starts.
@@ -164,8 +167,8 @@ pub struct Evidence {
 	pub known_systems: u64,
 	/// Known systems that have a name of their own.
 	pub own_names: u64,
-	/// Known systems that nobody reported from, which only plotted routes name.
-	pub route_only: u64,
+	/// Systems without a dated visit, including those known only from routes.
+	pub undated: u64,
 	/// Null if no system is known. The numbers above it are unknown, not missing.
 	pub highest_number: Option<u64>,
 	/// Whether only the lowest numbers were read, so a higher one can be known.
@@ -204,7 +207,7 @@ pub struct Candidate {
 const NOTE: &str = "A candidate is a number without a public record, not proof that the system \
 	exists. Its position is unknown apart from the bounds of the boxel. Look for the name in the \
 	galaxy map of the game. Numbers above the highest known one and boxels without a known system \
-	are unknown.";
+	are unknown. For limited_size_classes only numbers 0 through 4095 are checked.";
 
 /// Finds numbers that are missing below the highest known one of each boxel.
 ///
@@ -305,6 +308,7 @@ async fn search(
 			boxels: Vec::new(),
 			finished: Finished::default(),
 			unread: Vec::new(),
+			limited_size_classes: scope.limited_size_classes(),
 			search_complete: false,
 			stopped_by: None,
 			continue_at: None,
@@ -344,6 +348,12 @@ async fn search(
 				_ => 0,
 			};
 			if let Some((stop, at)) = check(records, &mut page, &found, start, scope, end).await? {
+				// A retry of the same batch with a fresh budget still timed out.
+				// Leave this part explicitly unread instead of returning a stuck cursor.
+				if stop == Stop::Time && from == Some(at) {
+					page.answer.unread.push(step.unread());
+					break;
+				}
 				return Ok(page.stop(stop, at));
 			}
 			if found.evidence.known_systems > 0 {
@@ -354,7 +364,8 @@ async fn search(
 			}
 		}
 	}
-	page.answer.search_complete = page.answer.unread.is_empty();
+	page.answer.search_complete =
+		page.answer.unread.is_empty() && page.answer.limited_size_classes.is_empty();
 	Ok(page.answer)
 }
 
@@ -503,7 +514,7 @@ impl Found {
 			evidence: Evidence {
 				known_systems,
 				own_names: sum(|group| if group.own_name { group.systems } else { 0 }),
-				route_only: sum(|group| group.route_only),
+				undated: sum(|group| group.undated),
 				highest_number,
 				highest_is_minimum: scope::is_large(cube.size()),
 				missing_numbers: highest_number

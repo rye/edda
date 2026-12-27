@@ -29,7 +29,7 @@ pub(super) struct Group {
 	pub region: Option<RegionId>,
 	pub own_name: bool,
 	pub systems: u64,
-	pub route_only: u64,
+	pub undated: u64,
 }
 
 /// The public records, or a test's own.
@@ -59,7 +59,7 @@ impl Records for Stored<'_> {
 		// has the highest number.
 		let mut query = QueryBuilder::new(
 			"SELECT max(s.address) AS highest, s.region, s.name IS NOT NULL AS own_name,
-				count(*) AS systems, count(*) FILTER (WHERE s.updated_at IS NULL) AS route_only
+				count(*) AS systems, count(*) FILTER (WHERE s.updated_at IS NULL) AS undated
 			FROM ",
 		);
 		push_cells(&mut query, cells_between([(bounds.low_ly, bounds.high_ly)]));
@@ -79,7 +79,7 @@ impl Records for Stored<'_> {
 					region: row.try_get::<Option<i16>, _>("region")?.map(RegionId),
 					own_name: row.try_get("own_name")?,
 					systems: row.try_get::<i64, _>("systems")?.try_into()?,
-					route_only: row.try_get::<i64, _>("route_only")?.try_into()?,
+					undated: row.try_get::<i64, _>("undated")?.try_into()?,
 				})
 			})
 			.collect::<Result<_>>()
@@ -115,7 +115,7 @@ impl Stored<'_> {
 		run(self.0, query, time).await
 	}
 
-	/// Looks up the lowest numbers of a boxel, as long as each lookup finds some.
+	/// Read the full bounded prefix. An empty batch says nothing about the next one.
 	async fn lowest(&mut self, cube: Cube, time: Duration) -> Result<Option<Vec<Group>>> {
 		let end = Instant::now() + time;
 		let mut groups = Vec::new();
@@ -125,7 +125,7 @@ impl Stored<'_> {
 				.collect();
 			let mut query = QueryBuilder::new(
 				"SELECT s.address, s.region, s.name IS NOT NULL AS own_name,
-					s.updated_at IS NULL AS route_only
+					s.updated_at IS NULL AS undated
 				FROM galaxy.system AS s WHERE ",
 			);
 			push_addresses(&mut query, &addresses);
@@ -133,16 +133,13 @@ impl Stored<'_> {
 			let Some(rows) = self.read(query, left).await? else {
 				return Ok(None);
 			};
-			if rows.is_empty() {
-				break;
-			}
 			for row in rows {
 				groups.push(Group {
 					highest: system(row.try_get("address")?)?,
 					region: row.try_get::<Option<i16>, _>("region")?.map(RegionId),
 					own_name: row.try_get("own_name")?,
 					systems: 1,
-					route_only: u64::from(row.try_get::<bool, _>("route_only")?),
+					undated: u64::from(row.try_get::<bool, _>("undated")?),
 				});
 			}
 		}

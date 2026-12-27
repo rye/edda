@@ -46,13 +46,14 @@ much larger than your area.
 		"name": "Wregoe BC-D d12-",
 		"size_class": "d",
 		"bounds": {"low_ly": [x, y, z], "high_ly": [x, y, z]},
-		"evidence": {"known_systems": 4, "own_names": 0, "route_only": 1, "highest_number": 5,
+		"evidence": {"known_systems": 4, "own_names": 0, "undated": 1, "highest_number": 5,
 			"highest_is_minimum": false, "missing_numbers": 2, "names": "reported"},
 		"candidates": [{"number": 2, "address": "…", "proposed_names": ["Wregoe BC-D d12-2"],
 			"reason": "No public record has the address of number 2, but number 5 of the same boxel is known."}]
 	}],
 	"finished": {"boxels": 1, "known_systems": 4, "missing_numbers": 2},
 	"unread": [],
+	"limited_size_classes": [],
 	"search_complete": true,
 	"stopped_by": null,
 	"continue_at": null,
@@ -66,7 +67,8 @@ much larger than your area.
   coordinates.
 - `address` is a decimal string, because it can be too large for a JavaScript number.
 - `own_names` counts known systems with a name that the rule does not give, and
-  `route_only` those that only plotted routes name. Both fill their number.
+  `undated` those without a dated visit, including systems known only from
+  routes. Both fill their number.
 - `evidence.names` says where `proposed_names` come from. `reported`: known systems
   of the boxel are named like this. A boxel that a named region such as
   `Col 359 Sector` cuts through can have two names, the more common one first.
@@ -98,7 +100,7 @@ candidates are right regardless, because each has its own lookup.
 
 ## Limits and further pages
 
-An answer ends after `limit` candidates, 16,384 lookups or about four seconds, and
+An answer ends after `limit` candidates, 16,384 candidate checks or about four seconds, and
 `stopped_by` says which: `limit`, `lookups` or `time`. Ask again with `continue_at`
 to go on. It is the address of the next number to check. The order is always the
 same, so with unchanged records the pages together have every candidate once:
@@ -107,16 +109,20 @@ same, so with unchanged records the pages together have every candidate once:
    `a` to `f` in each: by class, then by position, then by number.
 2. The boxels of class `g`, then `h`, in the same way.
 
-Boxels of classes `g` and `h` take up too much space to read all their systems, so
-the search looks up their numbers from zero, 1,024 at a time, until such a range
-has no known system, and no further than 4,095. `highest_is_minimum` is true for
-them: a higher number can be known.
+For classes `g` and `h`, the search reads numbers 0 through 4,095 in four
+indexed batches per boxel to bound the cost of gathering evidence. An empty
+batch does not rule out later numbers. Higher numbers may exist in the catalog,
+so `highest_is_minimum` is true. The response lists these classes in
+`limited_size_classes` and keeps `search_complete` false even on the last page
+and even if no candidates were found.
 
 A block that takes longer than a page allows is in `unread` with its bounds and
-size classes, and the search goes on after it. Nothing is known about gaps there.
-Ask for smaller bounds or fewer classes. A search has seen everything only if its
-last page has no `continue_at` and no page has anything in `unread`.
-`search_complete` says this for the last page alone.
+size classes. This includes a batch of address checks that still timed out
+when retried with a fresh budget. The next page advances past that block.
+Only the candidates already checked there have evidence.
+Ask for smaller bounds or fewer classes. For complete coverage, check that the
+last page has no `continue_at` and that every page has empty `unread` and
+`limited_size_classes`. The flag `search_complete` describes this page only.
 
 ## Check a candidate in the game
 

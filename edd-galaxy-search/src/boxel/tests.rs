@@ -23,7 +23,7 @@ struct Synthetic {
 struct System {
 	region: Option<RegionId>,
 	own_name: bool,
-	route_only: bool,
+	undated: bool,
 	/// Reported at a position far from its boxel, so the map does not show it.
 	is_misplaced: bool,
 }
@@ -77,7 +77,7 @@ impl Records for Synthetic {
 					region: system.region,
 					own_name: system.own_name,
 					systems: 1,
-					route_only: system.route_only.into(),
+					undated: system.undated.into(),
 				})
 				.collect(),
 		))
@@ -134,7 +134,10 @@ async fn all(records: &mut Synthetic, scope: &Scope, limit: usize) -> (Vec<Strin
 		finished.known_systems += gaps.finished.known_systems;
 		finished.missing_numbers += gaps.finished.missing_numbers;
 		assert_eq!(gaps.stopped_by.is_some(), gaps.continue_at.is_some());
-		assert_ne!(gaps.continue_at.is_some(), gaps.search_complete);
+		assert_eq!(
+			gaps.search_complete,
+			gaps.continue_at.is_none() && gaps.limited_size_classes.is_empty()
+		);
 		let Some(next) = gaps.continue_at else {
 			return (found, finished);
 		};
@@ -173,7 +176,7 @@ async fn numbers_between_known_systems_are_candidates() {
 		Evidence {
 			known_systems: 4,
 			own_names: 0,
-			route_only: 0,
+			undated: 0,
 			highest_number: Some(5),
 			highest_is_minimum: false,
 			missing_numbers: 2,
@@ -206,16 +209,15 @@ async fn any_record_of_an_address_removes_the_candidate() {
 		own_name: true,
 		..System::default()
 	};
-	let route_only = System {
-		route_only: true,
+	let undated = System {
+		undated: true,
 		..System::default()
 	};
 	let is_misplaced = System {
 		is_misplaced: true,
 		..System::default()
 	};
-	for (system, own_names, routes) in [(own_name, 1, 0), (route_only, 0, 1), (is_misplaced, 0, 0)]
-	{
+	for (system, own_names, routes) in [(own_name, 1, 0), (undated, 0, 1), (is_misplaced, 0, 0)] {
 		let mut records = Synthetic::with("Wregoe BC-D d12-", [0, 1, 3, 5]);
 		let two = address_of("Wregoe BC-D d12-2").unwrap();
 		records.systems.insert(two, system);
@@ -224,10 +226,7 @@ async fn any_record_of_an_address_removes_the_candidate() {
 			.unwrap();
 		assert_eq!(candidates(&gaps), ["Wregoe BC-D d12-4"]);
 		let evidence = &gaps.boxels[0].evidence;
-		assert_eq!(
-			(evidence.own_names, evidence.route_only),
-			(own_names, routes)
-		);
+		assert_eq!((evidence.own_names, evidence.undated), (own_names, routes));
 	}
 }
 
@@ -293,7 +292,8 @@ async fn zero_can_be_missing_and_a_sequence_can_be_whole() {
 
 	let mut records = Synthetic::with(name, 0..=2);
 	let gaps = page(&mut records, &named(name), None, 20).await.unwrap();
-	assert!(gaps.search_complete);
+	assert!(!gaps.search_complete);
+	assert_eq!(gaps.limited_size_classes, [SizeClass::H]);
 	assert_eq!(gaps.boxels[0].candidates, []);
 	assert_eq!(gaps.boxels[0].evidence.missing_numbers, 0);
 	assert_eq!(records.looked_up, []);
@@ -304,6 +304,8 @@ async fn zero_can_be_missing_and_a_sequence_can_be_whole() {
 		.unwrap();
 	assert_eq!(gaps.boxels[0].candidates, []);
 	assert_eq!(gaps.boxels[0].evidence.highest_number, None);
+	assert!(!gaps.search_complete);
+	assert_eq!(gaps.limited_size_classes, [SizeClass::H]);
 	assert_eq!(gaps.finished, Finished::default());
 }
 
@@ -480,8 +482,9 @@ async fn what_could_not_be_looked_up_is_no_gap() {
 	let from = gaps.continue_at.unwrap();
 	let gaps = page(&mut records, &scope, Some(&from), 100).await.unwrap();
 	assert_eq!(candidates(&gaps), [] as [String; 0]);
-	assert_eq!(gaps.stopped_by, Some(Stop::Time));
-	assert_eq!(gaps.continue_at.as_deref(), Some(&*from));
+	assert_eq!(gaps.stopped_by, None);
+	assert_eq!(gaps.continue_at, None);
+	assert_eq!(gaps.unread.len(), 1);
 	assert!(!gaps.search_complete);
 
 	records.is_broken = true;

@@ -72,6 +72,15 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+	pub(super) fn limited_size_classes(&self) -> Vec<SizeClass> {
+		self.cubes
+			.iter()
+			.map(|cubes| cubes.low.size())
+			.filter(|&size| is_large(size))
+			.map(SizeClass::of)
+			.collect()
+	}
+
 	pub(super) fn named(cube: Cube) -> Self {
 		Self {
 			cubes: vec![Cubes {

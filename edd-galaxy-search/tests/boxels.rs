@@ -68,7 +68,7 @@ fn route(names: &[&str]) -> Result<Vec<SystemReport>> {
 		.collect();
 	let envelope = json!({
 		"$schemaRef": "https://eddn.edcd.io/schemas/navroute/1",
-		"header": {"uploaderID": "synthetic", "softwareName": "synthetic", "softwareVersion": "1",
+		"header": {"gameversion": "4.5.0.0", "uploaderID": "synthetic", "softwareName": "synthetic", "softwareVersion": "1",
 			"gatewayTimestamp": "2026-01-02T00:00:00Z"},
 		"message": {"timestamp": "2026-01-02T00:00:00Z", "event": "NavRoute", "Route": hops},
 	});
@@ -92,6 +92,23 @@ fn names(gaps: &Gaps) -> Vec<&str> {
 		.filter_map(|candidate| candidate.proposed_names.first())
 		.map(String::as_str)
 		.collect()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn large_boxels_report_the_limit_even_when_the_first_batch_is_empty() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let reports = vec![
+		generated("Wregoe AA-A h2048")?,
+		generated("Wregoe AA-A h4096")?,
+	];
+	let (_database, mut db) = galaxy(&server, reports).await?;
+	let gaps = find_gaps(&mut db, &boxel("Wregoe AA-A h"), TIME).await?;
+	assert_eq!(gaps.boxels[0].evidence.highest_number, Some(2048));
+	assert_eq!(gaps.boxels[0].candidates[0].number, 0);
+	assert_eq!(gaps.limited_size_classes, [SizeClass::H]);
+	assert!(!gaps.search_complete);
+	Ok(())
 }
 
 #[tokio::test]
@@ -138,7 +155,7 @@ async fn gaps_are_numbers_without_any_record() -> Result<()> {
 		assert!(gaps.search_complete);
 		let evidence = &gaps.boxels[0].evidence;
 		assert_eq!(evidence.known_systems, 6);
-		assert_eq!((evidence.own_names, evidence.route_only), (1, 1));
+		assert_eq!((evidence.own_names, evidence.undated), (1, 1));
 		assert_eq!(evidence.highest_number, Some(7));
 		assert_eq!(evidence.names, NameBasis::Reported);
 	}
@@ -182,7 +199,8 @@ async fn bounded(db: &mut PgConnection, cube: Cube) -> Result<()> {
 	];
 	assert_eq!(names(&gaps), expected);
 	assert_eq!(gaps.finished.boxels, 2);
-	assert!(gaps.search_complete);
+	assert!(!gaps.search_complete);
+	assert_eq!(gaps.limited_size_classes, [SizeClass::G, SizeClass::H]);
 
 	// One at a time, the pages give the same.
 	let mut paged = GapSearch {
@@ -204,7 +222,10 @@ async fn bounded(db: &mut PgConnection, cube: Cube) -> Result<()> {
 		size_classes: vec![SizeClass::A, SizeClass::D],
 		..request.clone()
 	};
-	assert_eq!(names(&find_gaps(db, &small, TIME).await?), expected[..2]);
+	let small = find_gaps(db, &small, TIME).await?;
+	assert_eq!(names(&small), expected[..2]);
+	assert!(small.search_complete);
+	assert_eq!(small.limited_size_classes, [] as [SizeClass; 0]);
 
 	// Without any time nothing is known, and nothing is a gap.
 	let gaps = find_gaps(db, &request, Duration::ZERO).await?;

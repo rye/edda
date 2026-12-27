@@ -2,7 +2,10 @@
 use super::{Connection, coverage};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
-use edd_galaxy::explorer::{Encoded, FORMAT, MAX_PAYLOAD_BYTES, TileId, v2};
+use edd_galaxy::explorer::{
+	Encoded, FORMAT, MAX_PAYLOAD_BYTES, TileId, v2,
+	v3::{self, UnscannedCheck},
+};
 use futures_util::TryStreamExt;
 use serde_json::Value;
 use sqlx::{Connection as _, Row};
@@ -49,7 +52,7 @@ pub(crate) async fn heap_blocks(db: &mut Connection) -> Result<(u64, u64)> {
 	Ok((u64::try_from(blocks)?, u64::try_from(size)?))
 }
 
-/// The columns of `explorer_scan.sql`.
+/// The columns of `explorer_scan.sql` and `explorer_scan_unscanned.sql`.
 pub(crate) struct ScannedSystem {
 	pub(crate) address: i64,
 	pub(crate) x: Option<f32>,
@@ -59,10 +62,12 @@ pub(crate) struct ScannedSystem {
 	pub(crate) flags: i16,
 }
 
-/// The systems in some blocks of the table.
+/// The systems in some blocks of the table, with the flag for those without a scan if
+/// `check` says how to find them.
 pub(crate) async fn scan(
 	db: &mut Connection,
 	blocks: Range<u64>,
+	check: Option<UnscannedCheck>,
 	timeout_seconds: u64,
 ) -> Result<Vec<ScannedSystem>> {
 	let mut tx = db.begin().await?;
@@ -73,9 +78,20 @@ pub(crate) async fn scan(
 		.bind(format!("{timeout_seconds}s"))
 		.execute(&mut *tx)
 		.await?;
-	let rows = sqlx::query(include_str!("explorer_scan.sql"))
-		.bind(format!("({},0)", blocks.start))
-		.bind(format!("({},0)", blocks.end))
+	let (start, end) = (
+		format!("({},0)", blocks.start),
+		format!("({},0)", blocks.end),
+	);
+	let query = match check {
+		None => sqlx::query(include_str!("explorer_scan.sql"))
+			.bind(start)
+			.bind(end),
+		Some(check) => sqlx::query(include_str!("explorer_scan_unscanned.sql"))
+			.bind(start)
+			.bind(end)
+			.bind(check == UnscannedCheck::Bodies),
+	};
+	let rows = query
 		.try_map(|row: sqlx::postgres::PgRow| {
 			Ok(ScannedSystem {
 				address: row.try_get(0)?,
@@ -192,6 +208,17 @@ pub(crate) struct Listed {
 	pub(crate) completed_at: Option<String>,
 	pub(crate) tiles: i64,
 	pub(crate) manifest: Value,
+}
+
+/// The format of the generation that the newest readers see.
+pub(crate) async fn active_format(db: &mut Connection) -> Result<Option<i16>> {
+	Ok(sqlx::query_scalar(
+		"SELECT format FROM edda_galaxy.explorer_generation
+		WHERE status = 'ready' AND NOT (manifest @> '{\"withdrawn\":true}')
+		ORDER BY generation DESC LIMIT 1",
+	)
+	.fetch_optional(db)
+	.await?)
 }
 
 /// Every generation, oldest first.
@@ -329,7 +356,7 @@ pub(crate) async fn obsolete(db: &mut Connection, newest: i64) -> Result<Vec<i64
 		"WITH ranked AS (
 			SELECT generation, manifest @> '{\"withdrawn\":true}' AS withdrawn,
 				row_number() OVER (PARTITION BY format, (manifest @> '{\"withdrawn\":true}') ORDER BY generation DESC) AS n
-			FROM edda_galaxy.explorer_generation WHERE status='ready' AND format IN (1,2)
+			FROM edda_galaxy.explorer_generation WHERE status='ready' AND format IN (1,2,3)
 		) SELECT generation FROM ranked WHERE generation < $1 AND n > CASE WHEN withdrawn THEN 1 ELSE 2 END",
 	)
 	.bind(newest)
@@ -358,6 +385,19 @@ pub(crate) async fn delete_generation(db: &mut Connection, generation: i64) -> R
 		.execute(db)
 		.await?;
 	Ok(())
+}
+
+/// Hides a ready generation from new readers. Pages that loaded it keep finding its tiles.
+/// Returns whether there is such a generation.
+pub(crate) async fn withdraw(db: &mut Connection, generation: i64) -> Result<bool> {
+	let withdrawn = sqlx::query(
+		"UPDATE edda_galaxy.explorer_generation SET manifest=manifest || '{\"withdrawn\":true}'::jsonb
+		WHERE generation=$1 AND status='ready'",
+	)
+	.bind(generation)
+	.execute(db)
+	.await?;
+	Ok(withdrawn.rows_affected() == 1)
 }
 
 /// The two newest generations that readers see: generation, format, matching snapshot
@@ -402,8 +442,8 @@ pub(crate) async fn rollback(db: &mut Connection, from: i64, to: i64) -> Result<
 	coverage::lock(&mut tx).await?;
 	let pair = active_snapshots(&mut tx).await?;
 	let [
-		(current, v2::FORMAT, id, true),
-		(previous, FORMAT | v2::FORMAT, _, true),
+		(current, FORMAT | v2::FORMAT | v3::FORMAT, id, true),
+		(previous, FORMAT | v2::FORMAT | v3::FORMAT, _, true),
 	] = pair.as_slice()
 	else {
 		bail!(
@@ -419,15 +459,8 @@ pub(crate) async fn rollback(db: &mut Connection, from: i64, to: i64) -> Result<
 			.bind(id)
 			.execute(&mut *tx)
 			.await?;
-	let withdrawn = sqlx::query(
-		"UPDATE edda_galaxy.explorer_generation SET manifest=manifest || '{\"withdrawn\":true}'::jsonb
-		WHERE generation=$1 AND status='ready'",
-	)
-	.bind(from)
-	.execute(&mut *tx)
-	.await?;
 	ensure!(
-		deleted.rows_affected() == 1 && withdrawn.rows_affected() == 1,
+		withdraw(&mut tx, from).await? && deleted.rows_affected() == 1,
 		"rollback pair changed"
 	);
 	tx.commit().await?;

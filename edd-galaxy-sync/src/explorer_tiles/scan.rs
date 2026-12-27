@@ -1,7 +1,9 @@
 //! The first phase: read the stored systems in heap order into address buckets.
 use super::{
 	builder::Builder,
+	format::Format,
 	options::BuildOptions,
+	pacing::Ranges,
 	scratch::{self, partition_file},
 	state::{Phase, State},
 };
@@ -72,12 +74,19 @@ pub(super) async fn read_range(
 	db: &mut Connection,
 	start: u64,
 	mut end: u64,
+	codec: Format,
 	options: &BuildOptions,
 	stop: &AtomicBool,
 ) -> Result<(Vec<ScannedSystem>, u64)> {
 	let mut retries = 0;
 	loop {
-		let read = stored::scan(db, start..end, options.statement_timeout_seconds).await;
+		let read = stored::scan(
+			db,
+			start..end,
+			codec.unscanned_check(),
+			options.statement_timeout_seconds,
+		)
+		.await;
 		let cause = read.as_ref().err().and_then(Cause::of);
 		match read {
 			Err(_)
@@ -168,10 +177,24 @@ impl Builder<'_> {
 		let resumed_at = state.next_block;
 		let started = Instant::now();
 		let base_seconds = state.scan_seconds;
+		let timeout = Duration::from_secs(self.options.statement_timeout_seconds);
+		let mut ranges = Ranges::new(self.options.blocks(), state.range_blocks);
 		while state.next_block < state.end_block && !self.stopped() && self.ranges < limit {
 			let start = state.next_block;
-			let end = (start + self.options.range_blocks).min(state.end_block);
-			let (rows, end) = read_range(&mut self.db, start, end, self.options, self.stop).await?;
+			let asked = (start + ranges.blocks()).min(state.end_block);
+			let read = Instant::now();
+			let (rows, end) = read_range(
+				&mut self.db,
+				start,
+				asked,
+				state.codec,
+				self.options,
+				self.stop,
+			)
+			.await?;
+			let read = read.elapsed();
+			ranges.note(asked - start, end - start, read, timeout);
+			state.range_blocks = ranges.reduced();
 			for row in &rows {
 				state.rows += 1;
 				match classify(row)? {
@@ -211,7 +234,7 @@ impl Builder<'_> {
 				);
 			}
 			if state.next_block < state.end_block {
-				self.delay().await;
+				self.rest_after(read).await;
 			}
 		}
 		self.checkpoint(state, &mut buffers)?;

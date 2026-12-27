@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	alignedAggregateOffset, cellBounds, childId, childIds, childIndex, childQuadrant, decodeTile, parentId, parseExplorerFeed,
-	parseManifest, parseTileKey, quadrantOfCell, tileAt, tileBounds, tileKey, TileFormatError, unknownDay, type Tile,
+	alignedAggregateOffset, cellBounds, childId, childIds, childIndex, childQuadrant, decodeTile, heightEdges, parentId, parseExplorerFeed,
+	parseManifest, parseTileKey, quadrantOfCell, tileAt, tileBounds, tileKey, TileFormatError, unknownDay, type Tile, type TileFormat,
 } from "../src/next/explorer/tile-format";
 import { encodeAggregate, encodeLeaf, fixtureMidnight, manifestJson, monthsBefore, random, type SyntheticSystem } from "./explorer-fixtures";
 
@@ -170,6 +170,11 @@ describe("manifest feed", () => {
 
 	test("rejects bad feeds and manifests", () => {
 		expect(() => parseExplorerFeed({ status: "ready" })).toThrow();
+		const latest = { ...manifestJson(), height_edges_ly: heightEdges, unscanned: "12", unscanned_check: "totals" };
+		expect(parseManifest(latest, 3).unscanned).toEqual({ systems: "12", check: "totals" });
+		expect(parseManifest(latest, 2).unscanned).toBeUndefined();
+		expect(() => parseManifest({ ...latest, unscanned_check: "guess" }, 3)).toThrow();
+		expect(() => parseManifest({ ...latest, unscanned: undefined }, 3)).toThrow();
 		expect(() => parseExplorerFeed({ status: "available", generation: 5, format: 2, started_at: "2026-12-13T01:00:00Z", manifest: manifestJson() })).toThrow();
 		expect(() => parseManifest({ ...manifestJson(), grid: 32 })).toThrow();
 		expect(() => parseManifest({ ...manifestJson(), age_months: [1, 2] })).toThrow();
@@ -192,7 +197,7 @@ describe("manifest feed", () => {
 // uncompressed contract bytes gzip-compressed; the full deepest-level leaf is
 // listed by generator and SHA-256 only.
 interface GoldenRecord { address: string; x: number; y: number; z: number; day: number; flags: number }
-interface GoldenCell { index: number; mean_y: number; std_y: number; systems: number; populated: number; ages: number[]; heights?: number[] }
+interface GoldenCell { index: number; mean_y: number; std_y: number; systems: number; populated: number; ages: number[]; heights?: number[]; unscanned?: number[] }
 interface GoldenTile {
 	file: string; kind: "leaf" | "aggregate"; level: number; x: number; z: number; systems: string; truncated: boolean;
 	child_mask: number; count: number; records?: GoldenRecord[]; cells?: GoldenCell[];
@@ -207,7 +212,7 @@ const fixtureBytes = (file: string) => {
 	return file.endsWith(".gz") ? new Uint8Array(Bun.gunzipSync(bytes)) : bytes;
 };
 const syntheticRecord = (r: GoldenRecord): SyntheticSystem => ({ address: BigInt(r.address), x: r.x, y: r.y, z: r.z, seenDay: r.day, flags: r.flags });
-const syntheticCell = (c: GoldenCell) => ({ index: c.index, meanY: c.mean_y, stdY: c.std_y, systems: c.systems, populated: c.populated, ages: c.ages, ...c.heights && { heights: c.heights } });
+const syntheticCell = (c: GoldenCell) => ({ index: c.index, meanY: c.mean_y, stdY: c.std_y, systems: c.systems, populated: c.populated, ages: c.ages, ...c.heights && { heights: c.heights }, ...c.unscanned && { unscanned: c.unscanned } });
 const leafRecords = (tile: Tile): SyntheticSystem[] => tile.kind !== "leaf" ? [] : [...tile.addresses].map((address, i) => ({
 	address, x: tile.positions[3 * i], y: tile.positions[3 * i + 1], z: tile.positions[3 * i + 2],
 	seenDay: tile.seenDays[i], flags: tile.systemFlags[i],
@@ -215,10 +220,11 @@ const leafRecords = (tile: Tile): SyntheticSystem[] => tile.kind !== "leaf" ? []
 const aggregateCells = (tile: Tile) => tile.kind !== "aggregate" ? [] : [...tile.cells].map((index, i) => ({
 	index, meanY: tile.meanY[i], stdY: tile.stdY[i], systems: tile.counts[i], populated: tile.populated[i],
 	...tile.heights && { heights: [...tile.heights.subarray(i * 24, (i + 1) * 24)] },
+	...tile.unscanned && { unscanned: [...tile.unscanned.subarray(i * 24, (i + 1) * 24)] },
 	ages: Array.from({ length: 13 }, (_, b) => tile.ages[b * tile.count + i]),
 }));
 /** Re-encodes a decoded tile with the test encoders. */
-const reencode = (tile: Tile, format: 1 | 2 = 1) => new Uint8Array(tile.kind === "leaf"
+const reencode = (tile: Tile, format: TileFormat = 1) => new Uint8Array(tile.kind === "leaf"
 	? encodeLeaf(tile, leafRecords(tile), { systems: tile.systems, format })
 	: encodeAggregate(tile, tile.childMask, aggregateCells(tile)));
 /** Record `i` of the full deepest-level leaf; `max_leaf_record` in the Rust test. */
@@ -228,11 +234,11 @@ const maxLeafRecord = (i: number): SyntheticSystem => ({
 });
 
 describe("Rust encoder conformance", () => {
-	for (const format of [1, 2] as const) test(`decodes and re-encodes all format ${format} golden tiles`, () => {
-		const fixture = format === 1 ? expected : JSON.parse(readFileSync(join(golden, "golden-v2.json"), "utf8")) as typeof expected;
+	for (const format of [1, 2, 3] as const) test(`decodes and re-encodes all format ${format} golden tiles`, () => {
+		const fixture = format === 1 ? expected : JSON.parse(readFileSync(join(golden, `golden-v${format}.json`), "utf8")) as typeof expected;
 		expect(fixture.format).toBe(format);
 		parseManifest(fixture.manifest, format);
-		expect(fixture.tiles.map(tile => tile.file).sort()).toEqual(format === 2 ? [
+		expect(fixture.tiles.map(tile => tile.file).sort()).toEqual(format === 3 ? ["aggregate-full-v3.bin.gz", "aggregate-v3.bin", "leaf-v3.bin"] : format === 2 ? [
 			"aggregate-center-v2.bin", "aggregate-full-v2.bin.gz", "aggregate-layers-v2.bin", "aggregate-sparse-v2.bin.gz", "leaf-truncated-v2.bin",
 		] : [
 			"aggregate-max-v1.bin.gz", "aggregate-v1.bin", "leaf-corner-v1.bin", "leaf-empty-root-v1.bin", "leaf-max-v1",
@@ -248,7 +254,7 @@ describe("Rust encoder conformance", () => {
 				expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(want.sha256);
 			} else bytes = fixtureBytes(want.file);
 			const tile = decodeTile(bytes, { level: want.level, x: want.x, z: want.z }, format);
-			expect(() => decodeTile(bytes, undefined, format === 1 ? 2 : 1)).toThrow(TileFormatError);
+			for (const other of [1, 2, 3] as const) if (other !== format) expect(() => decodeTile(bytes, undefined, other)).toThrow(TileFormatError);
 			expect(tile.kind).toBe(want.kind);
 			expect(tile.systems).toBe(BigInt(want.systems));
 			expect(tile.truncated).toBe(want.truncated);
@@ -290,11 +296,11 @@ describe("Rust encoder conformance", () => {
 		expect([...kinds].sort()).toEqual(["aggregate", "leaf", "leaf truncated"]);
 	});
 
-	for (const format of [1, 2] as const) test(`rejects every format ${format} variant the Rust decoder rejects`, () => {
+	for (const format of [1, 2, 3] as const) test(`rejects every format ${format} variant the Rust decoder rejects`, () => {
 		const { cases } = JSON.parse(readFileSync(join(golden, `reject-v${format}.json`), "utf8")) as {
 			cases: { name: string; base: string; length: number | null; set: [number, number[]][] }[];
 		};
-		expect(cases.length).toBeGreaterThan(format === 1 ? 40 : 20);
+		expect(cases.length).toBeGreaterThan([40, 20, 5][format - 1]);
 		for (const { name, base, length, set } of cases) {
 			const source = fixtureBytes(base);
 			expect(() => decodeTile(source.slice(), undefined, format), base).not.toThrow();

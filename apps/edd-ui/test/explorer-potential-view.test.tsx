@@ -21,7 +21,7 @@ const facts = (panel: Element) => Object.fromEntries([...panel.querySelectorAll(
 
 for (const mode of ["2d", "3d"]) test(`choosing the exploration potential reads estimates of the view once, says what they are and names candidates in ${mode}`, async () => {
 	const asked: Asked[] = [];
-	await explorer(view(mode), { explorer: tiles(), potential: server(asked) }, async ({ get, all, click, waitFor, search, key, pointer, text }) => {
+	await explorer(view(mode), { estimates: true, explorer: tiles(), potential: server(asked) }, async ({ get, all, click, waitFor, search, key, pointer, text }) => {
 		await waitFor(() => get(".explorer-about")!.textContent!.includes("4 points"));
 		await act(async () => { await Bun.sleep(600); });
 		// Nothing is read before somebody chooses it.
@@ -42,9 +42,9 @@ for (const mode of ["2d", "3d"]) test(`choosing the exploration potential reads 
 		expect(Number(more.replaceAll(",", ""))).toBeCloseTo(Number(gaps.replaceAll(",", "")) + Number(beyond.replaceAll(",", "")), 0);
 		expect(panel.textContent).toContain("Ranges of several cubes cannot be added");
 		expect(panel.textContent).toMatch(/Records read .*newest report .*calculation 1\..*generation 7/);
-		// The legend has the unit and tells each state in words.
-		const legend = get(".explorer-legend")!.textContent!;
-		for (const part of ["Exploration potential", "More systems likely per 80 ly cube, class d", "Low, under 2", "Some, 2 to under 10", "High, 10 or more", "Little evidence", "No estimate", "Not read"]) expect(legend).toContain(part);
+		// The key has the unit and tells each state in words.
+		const legend = get(".explorer-potential-key")!.textContent!;
+		for (const part of ["More systems likely per 80 ly cube, class d", "Low, under 2", "Some, 2 to under 10", "High, 10 or more", "Little evidence", "No estimate", "Not read"]) expect(legend).toContain(part);
 		expect(panel.textContent).toContain("Accuracy in the galaxy is unknown");
 		expect(legend).not.toContain("Last seen");
 		// The best cube, with a keyboard or a press in the list. Its names are only read when asked for.
@@ -84,7 +84,7 @@ test("a new view drops the answer for the last one, however late that comes", as
 		return held.at(-1)!.promise;
 	};
 	const one = (value: number) => () => ({ beyond: value });
-	await explorer(view("2d", "&layer=potential"), { explorer: tiles(), potential }, async ({ get, key, waitFor }) => {
+	await explorer(view("2d", "&layer=potential"), { estimates: true, explorer: tiles(), potential }, async ({ get, key, waitFor }) => {
 		await waitFor(() => asked.length === 1);
 		expect(status(get)).toBe("Estimating…");
 		for (let i = 0; i < 4; i++) await key("ArrowRight");
@@ -107,7 +107,7 @@ test("a new view drops the answer for the last one, however late that comes", as
 
 test("zoom, size class, height and a drawn box change what is asked, and nothing adds up between them", async () => {
 	const asked: Asked[] = [];
-	await explorer(view("2d", "&layer=potential"), { explorer: tiles(), potential: server(asked, () => ({ numbers: [0, 2], beyond: 4 })) },
+	await explorer(view("2d", "&layer=potential"), { estimates: true, explorer: tiles(), potential: server(asked, () => ({ numbers: [0, 2], beyond: 4 })) },
 		async ({ get, all, key, click, waitFor, setSelect, pointer }) => {
 			await waitFor(() => status(get).startsWith("About"));
 			const panel = get(".explorer-potential")!;
@@ -180,7 +180,7 @@ test("partial coverage stays visible with the panel closed and an unread search 
 				return { numbers: [0, 2], beyond: 3 };
 			}));
 	};
-	await explorer(view("2d", "&layer=potential"), { explorer: tiles(), potential }, async ({ get, click, waitFor }) => {
+	await explorer(view("2d", "&layer=potential"), { estimates: true, explorer: tiles(), potential }, async ({ get, click, waitFor }) => {
 		await waitFor(() => get(".explorer-potential-list button"));
 		const toggle = get(".explorer-potential h2 button")!;
 		await click(toggle);
@@ -201,7 +201,7 @@ test("more names follow page by page without a repeated one, and a failed page k
 	const numbers = () => ({ numbers: [0, 45], beyond: 1 });
 	const potential = (kind: string, body: Record<string, unknown>, signal: AbortSignal) =>
 		down && kind === "boxel-gaps" ? Response.json({ error: "galaxy_query_timeout" }, { status: 503 }) : server(asked, numbers)(kind, body, signal);
-	await explorer(view("2d", "&layer=potential"), { explorer: tiles(), potential }, async ({ get, all, click, waitFor }) => {
+	await explorer(view("2d", "&layer=potential"), { estimates: true, explorer: tiles(), potential }, async ({ get, all, click, waitFor }) => {
 		await waitFor(() => get(".explorer-potential-list button"));
 		await click(get(".explorer-potential-list button")!);
 		await click(button(get(".explorer-cube")!, "Find names"));
@@ -225,7 +225,7 @@ test("more names follow page by page without a repeated one, and a failed page k
 
 test("a server without estimates, one that is down and records that took too long all leave the map as it is", async () => {
 	// This fixture's server does not know the route.
-	await explorer(view("2d", "&layer=potential"), { explorer: tiles() }, async ({ get, all, click, waitFor, search, fetched }) => {
+	await explorer(view("2d", "&layer=potential"), { estimates: true, explorer: tiles() }, async ({ get, all, click, waitFor, search, fetched }) => {
 		await waitFor(() => status(get) === "This search is not available yet. The server needs an update first.");
 		expect(get(".explorer-potential-facts")).toBeNull();
 		expect(get(".explorer-caption")!.textContent).toContain("4 systems");
@@ -240,7 +240,7 @@ test("a server without estimates, one that is down and records that took too lon
 		(body: Record<string, unknown>) => Response.json(estimatesAnswer(body, () => ({ state: "insufficient" }))),
 		(body: Record<string, unknown>) => Response.json(estimatesAnswer(body, () => ({ numbers: [0], beyond: 0 }))),
 	];
-	await explorer(view("3d", "&layer=potential"), { explorer: tiles(), potential: (_, body) => answers.shift()!(body) }, async ({ get, click, waitFor }) => {
+	await explorer(view("3d", "&layer=potential"), { estimates: true, explorer: tiles(), potential: (_, body) => answers.shift()!(body) }, async ({ get, click, waitFor }) => {
 		const again = () => click(button(get(".explorer-potential")!, "Try again"));
 		await waitFor(() => status(get).startsWith("Search is unavailable."));
 		await again();
@@ -253,13 +253,13 @@ test("a server without estimates, one that is down and records that took too lon
 		expect(facts(get(".explorer-potential")!)["Estimated additional systems"]).toBeUndefined();
 	});
 	// Low potential is a statement of its own.
-	await explorer(view("3d", "&layer=potential"), { explorer: tiles(), potential: (_, body) => Response.json(estimatesAnswer(body, () => ({ numbers: [0], beyond: 0 }))) },
+	await explorer(view("3d", "&layer=potential"), { estimates: true, explorer: tiles(), potential: (_, body) => Response.json(estimatesAnswer(body, () => ({ numbers: [0], beyond: 0 }))) },
 		async ({ get, waitFor }) => waitFor(() => /^Fewer than 1 more system of class d in \d+ cubes$/.test(status(get))));
 });
 
 test("the other readings keep their colors, words and stale threshold after the exploration potential", async () => {
 	const asked: Asked[] = [];
-	await explorer(view("2d", "&age=6"), { explorer: tiles(), potential: server(asked) }, async ({ get, all, click, waitFor, search }) => {
+	await explorer(view("2d", "&age=6"), { estimates: true, explorer: tiles(), potential: server(asked) }, async ({ get, all, click, waitFor, search }) => {
 		await waitFor(() => get(".explorer-age output")?.textContent === "6 months");
 		const shown = () => [get(".explorer-legend")!.textContent, (get(".explorer-legend .density-ramp") as HTMLElement).style.background, all(".explorer-legend .explorer-swatch").map(swatch => (swatch as HTMLElement).style.background)];
 		const stale = shown();
@@ -285,7 +285,7 @@ test("the other readings keep their colors, words and stale threshold after the 
 test("a system in front of a cube is still what a press selects", async () => {
 	const camera: Camera = { mode: "2d", target: { x: 100, y: 10, z: 200 }, distance: 600, yaw: 0, pitch: 60 };
 	const { x, y } = project(projection(camera, { width: 960, height: 640 }), { x: 140, y: -5, z: 230 })!;
-	await explorer(view("2d", "&layer=potential"), { explorer: tiles(), potential: server([]) }, async ({ get, waitFor, pointer, search }) => {
+	await explorer(view("2d", "&layer=potential"), { estimates: true, explorer: tiles(), potential: server([]) }, async ({ get, waitFor, pointer, search }) => {
 		await waitFor(() => status(get).startsWith("About") && get(".explorer-about")!.textContent!.includes("4 points"));
 		await pointer(get(".explorer-map")!, "pointerdown", x, y);
 		await pointer(get(".explorer-map")!, "pointerup", x, y);
@@ -296,7 +296,7 @@ test("a system in front of a cube is still what a press selects", async () => {
 
 test("the panel starts folded in a narrow window, and its title and result stay", async () => {
 	const { matchMedia } = globalThis;
-	await explorer(view("2d"), { explorer: tiles(), potential: server([]) }, async ({ get, all, click, waitFor, window }) => {
+	await explorer(view("2d"), { estimates: true, explorer: tiles(), potential: server([]) }, async ({ get, all, click, waitFor, window }) => {
 		window.matchMedia = ((query: string) => ({ matches: query.includes("width < 52rem"), addEventListener() {}, removeEventListener() {} })) as never;
 		await click(option(all, "Exploration potential"));
 		await waitFor(() => status(get).startsWith("About"));

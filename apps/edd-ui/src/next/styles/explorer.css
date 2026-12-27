@@ -65,13 +65,15 @@
 :is(.explorer-potential-key, .explorer-potential-list) i[data-mark] { background: none; }
 .explorer-potential-key i[data-mark=insufficient] { background: linear-gradient(to top right, transparent 44%, currentColor 44% 56%, transparent 56%); }
 .explorer-potential-key i[data-mark=unavailable] { border-style: dashed; }
-.explorer-potential { font-size: .85rem; }
-.explorer-potential h2 { font-size: 1.05rem; }
+:is(.explorer-potential, .explorer-nearest) { font-size: .85rem; }
+:is(.explorer-potential, .explorer-nearest) h2 { font-size: 1.05rem; }
 .explorer-potential h3 { font-size: .9rem; margin: .7rem 0 .2rem; }
-.explorer-potential h2 > button {
+:is(.explorer-potential, .explorer-nearest) h2 > button {
 	display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; min-height: 2rem; padding: 0; border: 0; background: none; font: inherit; text-align: start;
 }
-.explorer-potential .caption { white-space: normal; color: var(--text); }
+:is(.explorer-potential, .explorer-nearest) .caption { white-space: normal; color: var(--text); }
+.explorer-nearest .caption:empty { margin: 0; min-height: 0; }
+.explorer-nearest:has(> .caption:empty) h2 { margin-bottom: 0; }
 .explorer-potential-height { display: inline-flex; gap: .4rem; }
 .explorer-potential-facts { margin: .5rem 0; }
 .explorer-potential-facts > div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .6rem; }
@@ -87,11 +89,16 @@
 .explorer-names-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6rem; overflow-wrap: anywhere; }
 .explorer-names-list li > span { display: inline-flex; align-items: center; gap: .3rem; }
 @media (pointer: coarse) {
-	.explorer-potential h2 > button, .explorer-names-list li { min-height: 2.75rem; }
+	:is(.explorer-potential, .explorer-nearest) h2 > button, .explorer-names-list li { min-height: 2.75rem; }
 	.explorer-names-list li button { min-width: 2.75rem; min-height: 2.75rem; }
 }
-/* The legend says it too, where there is room for one. */
-.explorer-potential > .explorer-potential-key { display: none; }
+.explorer-unscanned { margin: .5rem 0; padding: 0; list-style: none; }
+.explorer-unscanned li { padding-block: .4rem; border-top: 1px solid var(--line); }
+.explorer-unscanned li > div { display: flex; align-items: center; gap: 0 .3rem; overflow-wrap: anywhere; }
+.explorer-unscanned li > div > * { flex: none; }
+.explorer-unscanned li > div > strong { flex: 0 1 auto; min-width: 0; }
+.explorer-unscanned li > div > small { flex: 1; min-width: 0; color: var(--muted); }
+.explorer-unscanned-more { display: flex; align-items: center; gap: .5rem; margin-top: .7rem; }
 /* The whole box folds and opens it. What explains more lies above that. */
 .explorer-legend {
 	position: absolute; left: .75rem; bottom: .75rem; width: 15.5rem; padding: .5rem .65rem; touch-action: pan-y;
@@ -150,7 +157,6 @@
 	.explorer-corner { left: .5rem; max-width: calc(100% - 1rem); }
 	/* The panels take the whole width, and the legend's place. */
 	.explorer-panels:not(:empty) ~ .explorer-legend, .explorer-panels:not(:empty) ~ .explorer-status > .explorer-caption { display: none; }
-	.explorer-potential > .explorer-potential-key { display: block; }
 	/* The scale beside it says how far away the camera is. */
 	.explorer-distance { display: none; }
 }

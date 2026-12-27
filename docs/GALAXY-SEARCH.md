@@ -17,6 +17,7 @@ has their limits and how to switch them on.
 | `galaxy_changes` | `changes` | What changed near me since my last visit? |
 | `galaxy_boxel_gaps` | `boxel-gaps` | Which systems are probably missing in the records? ([guide](BOXEL-GAPS.md)) |
 | – | `boxel-estimates` | How many systems are probably missing in each cube? ([guide](BOXEL-ESTIMATES.md)) |
+| `galaxy_route` | `route` | How does my ship get there in few jumps? ([guide](ROUTES.md)) |
 | `galaxy_read_systems` | `read-systems` | What is in these systems? |
 | `galaxy_read_station` | `read-station` | What does this station have? |
 | `galaxy_history` | `history` | How did population, influence or prices change? |
@@ -589,6 +590,9 @@ Every system is in exactly one state. `catalog` accepts any of those it lists:
 | `zero_total` | The reported total is 0, and nothing is cataloged. Every system has a star at which ships arrive, so doubt the total. | A honk can correct it |
 | `inconsistent` | More stars and planets are cataloged than the reported total. | A honk can correct it |
 | `count_matches` | The total equals the number of cataloged stars and planets. | See `lacking_detail` |
+
+The [exploration potential](EXPLORATION-POTENTIAL.md#what-counts-as-a-star-without-a-scan) on the galaxy map shows the
+systems with `reported_total` null and `cataloged` 0. Those are the `undated` and `no_total` ones without a known star or planet.
 
 Mapping is a separate opportunity, whatever the state. A gap doesn't mean that
 nobody has been there: people explore without sending reports. So neither an

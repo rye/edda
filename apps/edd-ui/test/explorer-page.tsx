@@ -4,6 +4,7 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
+import { browserKey, type Bookmark } from "../src/next/bookmarks/api";
 import { commandersPath } from "../src/next/commander-choice";
 import { commanderContextPath } from "../src/next/explorer-view";
 import { expeditionsPath } from "../src/next/explorer/expedition/progress";
@@ -41,11 +42,11 @@ export const fixtureSystems = [
 	{ address: 1004n, x: 400, y: 20, z: 600, seenDay: today - 500, flags: 0 },
 ];
 
-export type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid; generation?: string; format?: 1 | 2 };
+export type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid; generation?: string; format?: 1 | 2 | 3 };
 export type Fetched = { path: string; signal: AbortSignal };
 export type TileTraffic = { inflight: number; max: number };
 
-export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** The searches for stations and materials. */ searches?: (kind: string, body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response>; /** Systems by address. */ readSystems?: (body: Record<string, unknown>) => Response; /** The trips of a commander. `body` is there for a change. */ expeditions?: (url: URL, body?: Record<string, unknown>) => Response | Promise<Response>; /** Where a trip went. */ trail?: (url: URL) => Response; /** IDs of the commanders, if there are several. */ commanders?: readonly string[] },
+export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; /** The estimates of unlisted systems are switched on in this browser. */ estimates?: boolean; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** The searches for stations and materials. */ searches?: (kind: string, body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response>; /** The tile formats that the server knows. */ knownFormats?: readonly string[]; /** Systems by address. */ readSystems?: (body: Record<string, unknown>) => Response; /** The trips of a commander. `body` is there for a change. */ expeditions?: (url: URL, body?: Record<string, unknown>) => Response | Promise<Response>; /** Where a trip went. */ trail?: (url: URL) => Response; /** What this browser keeps. Without it, the server has none. */ bookmarks?: readonly Bookmark[]; /** IDs of the commanders, if there are several. */ commanders?: readonly string[] },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -66,6 +67,8 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 	}) => Promise<void>) {
 	const window = new Window({ url: `http://fixture.test${path}` });
 	window.HTMLCanvasElement.prototype.getContext = () => null;
+	if (options.bookmarks) window.localStorage.setItem(browserKey, JSON.stringify(options.bookmarks));
+	if (options.estimates) window.localStorage.setItem("eddington.explorer.estimates", "true");
 	// All windows share what their elements inherit.
 	const { prototype } = window.HTMLElement, unmeasured = Object.getOwnPropertyDescriptor(prototype, "getBoundingClientRect");
 	if (options.boxes) prototype.getBoundingClientRect = function () { return new window.DOMRect(...options.boxes!(this as never)); };
@@ -91,9 +94,11 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 			}
 			if (url.pathname === expeditionsPath && options.expeditions) return options.expeditions(url, init.method === "POST" ? JSON.parse(String(init.body)) : undefined);
 			if (url.pathname === `${expeditionsPath}/trail` && options.trail) return options.trail(url);
+			if (url.pathname === "/v1/dashboard/bookmarks" && options.bookmarks) return Response.json({ kept: "browser", most: 1000 });
 			if (url.pathname === commandersPath && options.commanders) return Response.json({ commanders: options.commanders.map(id => ({ id, name: `Fixture ${id}`, is_available: true })) });
 			if (url.pathname === "/v1/dashboard/galaxy/explorer") {
-				const feed = options.explorer;
+				const feed = options.explorer, asked = url.searchParams.get("formats")?.split(",") ?? ["1"];
+				if (options.knownFormats && !asked.every(format => options.knownFormats!.includes(format))) return Response.json({ error: "invalid_formats" }, { status: 400 });
 				if (feed.status !== "available") return Response.json(feed);
 				return Response.json({
 					status: "available", generation: feed.generation ?? "7", format: feed.format ?? 1, started_at: "2026-12-12T10:00:00.000000Z",

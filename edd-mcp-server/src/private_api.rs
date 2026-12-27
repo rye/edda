@@ -127,7 +127,7 @@ fn search_error(status: StatusCode, body: Option<&Value>) -> String {
 			format!("refused: {detail}")
 		}
 		(StatusCode::CONFLICT, _) => "center_unavailable: no confirmed commander coordinates; \
-			supply center [x,y,z] or near_system"
+			supply center [x,y,z] or near_system, or from_system for a route"
 			.to_owned(),
 		(
 			StatusCode::SERVICE_UNAVAILABLE,

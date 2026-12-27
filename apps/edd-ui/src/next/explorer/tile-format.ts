@@ -1,7 +1,7 @@
-// Explorer tile formats 1 and 2, and pyramid geometry (docs/design/GALAXY-EXPLORER.md,
+// Explorer tile formats 1 to 3, and pyramid geometry (docs/design/GALAXY-EXPLORER.md,
 // "Tile pyramid", "Tile format 1" and "Manifest"). Pure: no DOM, no fetch.
 
-export type TileFormat = 1 | 2;
+export type TileFormat = 1 | 2 | 3;
 export const heightEdges = [
 	-4096, -2048, -1536, -1024, -896, -768, -640, -512, -384, -256, -128,
 	0, 128, 256, 384, 512, 640, 768, 896, 1024, 1536, 2048, 4096,
@@ -42,6 +42,8 @@ export interface Manifest {
 	y: { min: number; max: number };
 	tiles: { aggregate: number; leaf: number };
 	payloadBytes: string;
+	/** Format 3 only: how many systems have no scan on file, and what tells them from the others. */
+	unscanned?: { systems: string; check: "bodies" | "totals" };
 }
 
 export type ExplorerStatus = "available" | "not_built" | "migration_required" | "not_configured" | "unavailable";
@@ -51,6 +53,7 @@ export type ExplorerFeed =
 
 interface TileHeader extends TileId {
 	key: string;
+	format: TileFormat;
 	flags: number;
 	truncated: boolean;
 	childMask: number;
@@ -67,14 +70,16 @@ export interface LeafTile extends TileHeader {
 	positions: Float32Array;
 	/** Days since `manifest.dayEpoch`; `unknownDay` when unknown. */
 	seenDays: Uint16Array;
-	/** Bit 0 population known, bit 1 population ≥ 1. */
+	/** Bit 0 population known, bit 1 population ≥ 1. From format 3 on, bit 2 no scan on file. */
 	systemFlags: Uint8Array;
 }
 
 export interface AggregateTile extends TileHeader {
 	kind: "aggregate";
-	/** Format 2 only. Cell-major, 24 unsigned counts per record. */
+	/** From format 2 on. Cell-major, 24 unsigned counts per record. */
 	heights?: Uint32Array;
+	/** From format 3 on. The part of `heights` without a scan on file. */
+	unscanned?: Uint32Array;
 	/** Ascending cell indices `cz·64 + cx`. */
 	cells: Uint16Array;
 	meanY: Float32Array;
@@ -128,7 +133,7 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 		fail(`Tile ${level}/${x}/${z} does not match the requested ${tileKey(expected)}.`);
 	if (flags & ~1) fail(`Tile flags ${flags} set reserved bits.`);
 	if (view.getUint8(29) | view.getUint8(30) | view.getUint8(31)) fail("Tile header reserved bytes are not zero.");
-	const header = { key: `${level}/${x}/${z}`, level, x, z, flags, truncated: (flags & 1) === 1, childMask, systems, count, buckets };
+	const header = { key: `${level}/${x}/${z}`, format, level, x, z, flags, truncated: (flags & 1) === 1, childMask, systems, count, buckets };
 	const base = offset + headerBytes;
 	if (kindCode === 2) {
 		if (childMask !== 0) fail("Leaf tile has a child mask.");
@@ -145,7 +150,8 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 		// NaN would pass every screen bound and distance test downstream.
 		for (let i = 0; i < positions.length; i++) if (!Number.isFinite(positions[i])) fail(`Leaf record ${Math.floor(i / 3)} has a non-finite coordinate.`);
 		const systemFlags = new Uint8Array(buffer, base + 22 * count, count);
-		for (let i = 0; i < count; i++) if (systemFlags[i] & ~3) fail(`Leaf record ${i} sets reserved flag bits.`);
+		const flagBits = format >= 3 ? 7 : 3;
+		for (let i = 0; i < count; i++) if (systemFlags[i] & ~flagBits) fail(`Leaf record ${i} sets reserved flag bits.`);
 		return {
 			...header, kind: "leaf", addresses, positions,
 			seenDays: new Uint16Array(buffer, base + 20 * count, count),
@@ -159,8 +165,10 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 	if (count === 0 || count > gridCells) fail(`Aggregate tile has ${count} records, not 1–${gridCells}.`);
 	const a = alignedAggregateOffset(count);
 	const expectedLength = a + aggregateRecordBytes * count;
-	if (format === 2) {
-		if (length < expectedLength + 7 * count || length > expectedLength + 99 * count) fail("Invalid height profile length.");
+	if (format >= 2) {
+		// The profile of the systems without a scan can be empty.
+		const least = format === 2 ? 7 : 8, most = format === 2 ? 99 : 198;
+		if (length < expectedLength + least * count || length > expectedLength + most * count) fail("Invalid height profile length.");
 	} else if (length !== expectedLength) fail(`Aggregate tile of ${count} records needs ${expectedLength} bytes, got ${length}.`);
 	for (let i = headerBytes + 2 * count; i < a; i++) if (view.getUint8(i)) fail("Aggregate padding is not zero.");
 	const column = offset + a;
@@ -190,16 +198,17 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 		total += BigInt(systemsInCell);
 	}
 	if (total !== systems) fail(`Aggregate cells sum to ${total} systems, header says ${systems}.`);
-	if (format === 2) tile.heights = decodeHeights(view, expectedLength, tile.counts);
+	if (format >= 2) decodeHeights(view, expectedLength, tile, format >= 3);
 	return tile;
 }
 
-function decodeHeights(view: DataView, offset: number, counts: Uint32Array) {
-	const heights = new Uint32Array(counts.length * bands);
-	for (let i = 0; i < counts.length; i++) {
+/** Reads the height profiles behind the columns: one per cell, or with `scans` a second one of its systems without a scan. */
+function decodeHeights(view: DataView, offset: number, tile: AggregateTile, scans: boolean) {
+	const heights = new Uint32Array(tile.count * bands), unscanned = scans ? new Uint32Array(tile.count * bands) : undefined;
+	const profile = (into: Uint32Array, base: number, least: number) => {
 		if (offset >= view.byteLength) fail("Missing height profile.");
 		const runs = view.getUint8(offset++);
-		if (!runs || runs > bands / 2) fail("Invalid height run count.");
+		if (runs < least || runs > bands / 2) fail("Invalid height run count.");
 		let end = -1, sum = 0;
 		for (let r = 0; r < runs; r++) {
 			if (offset + 2 > view.byteLength) fail("Short height run.");
@@ -210,14 +219,22 @@ function decodeHeights(view: DataView, offset: number, counts: Uint32Array) {
 			for (let b = start; b < end; b++, offset += 4) {
 				const weight = view.getUint32(offset, true);
 				if (!weight) fail("Empty band inside height run.");
-				heights[i * bands + b] = weight;
+				into[base + b] = weight;
 				sum += weight; // At most 24 u32s, exact in a JS number.
 			}
 		}
-		if (sum !== counts[i]) fail("Height profile total differs from cell count.");
+		return sum;
+	};
+	for (let i = 0; i < tile.count; i++) {
+		const base = i * bands;
+		if (profile(heights, base, 1) !== tile.counts[i]) fail("Height profile total differs from cell count.");
+		if (!unscanned) continue;
+		profile(unscanned, base, 0);
+		for (let b = base; b < base + bands; b++) if (unscanned[b] > heights[b]) fail("More systems without a scan than systems.");
 	}
 	if (offset !== view.byteLength) fail("Trailing height profile data.");
-	return heights;
+	tile.heights = heights;
+	tile.unscanned = unscanned;
 }
 
 /** Offset `a` of the first aggregate f32 column: `32 + 2n` rounded up to 4. */
@@ -317,8 +334,10 @@ const instant = (value: unknown, name: string) => {
 export function parseManifest(value: unknown, format: TileFormat = 1): Manifest {
 	if (!isObject(value) || !isObject(value.root) || !isObject(value.y)) throw new TileFormatError("Manifest is not an object with root and y.");
 	const heights = value.height_edges_ly;
-	if (format === 2 && (!Array.isArray(heights) || heights.length !== heightEdges.length || heightEdges.some((edge, i) => edge !== heights[i])))
-		fail("Unexpected format 2 height_edges_ly.");
+	if (format >= 2 && (!Array.isArray(heights) || heights.length !== heightEdges.length || heightEdges.some((edge, i) => edge !== heights[i])))
+		fail("Unexpected height_edges_ly.");
+	const check = value.unscanned_check;
+	if (format >= 3 && check !== "bodies" && check !== "totals") fail("Unknown unscanned_check.");
 	const root = { x0: finite(value.root.x0, "root.x0"), z0: finite(value.root.z0, "root.z0"), edgeLy: finite(value.root.edge_ly, "root.edge_ly") };
 	if (root.edgeLy <= 0) throw new TileFormatError("Manifest root.edge_ly is not positive.");
 	const grid = integer(value.grid, "grid", gridSize, gridSize);
@@ -349,6 +368,7 @@ export function parseManifest(value: unknown, format: TileFormat = 1): Manifest 
 		withoutCoordinates: count(value.without_coordinates ?? "0", "without_coordinates"), y,
 		tiles: { aggregate: integer(tiles.aggregate ?? 0, "tiles.aggregate", 0, Number.MAX_SAFE_INTEGER), leaf: integer(tiles.leaf ?? 0, "tiles.leaf", 0, Number.MAX_SAFE_INTEGER) },
 		payloadBytes: count(value.payload_bytes ?? "0", "payload_bytes"),
+		...format >= 3 && { unscanned: { systems: count(value.unscanned, "unscanned"), check: check as "bodies" } },
 	};
 }
 
@@ -361,7 +381,7 @@ export function parseExplorerFeed(value: unknown): ExplorerFeed {
 	if (status !== "available") return { status };
 	const generation = count(value.generation, "generation");
 	if (generation === "0") throw new TileFormatError("Explorer generation is zero.");
-	const format = integer(value.format, "format", 1, 2) as TileFormat;
+	const format = integer(value.format, "format", 1, 3) as TileFormat;
 	const startedAt = typeof value.started_at === "string" ? value.started_at : "";
 	instant(startedAt, "started_at");
 	const completedAt = typeof value.completed_at === "string" ? value.completed_at : null;

@@ -26,8 +26,10 @@
 	pointer-events: none;
 }
 .explorer-map:focus-visible ~ .explorer-reticle { display: block; }
-.explorer-notices {
-	position: absolute; top: .75rem; left: .75rem; display: grid; gap: .5rem;
+.explorer-notices { display: grid; justify-items: start; gap: .5rem; }
+.explorer-notices:not(:empty) + .explorer-loading { margin-top: .5rem; }
+.explorer-corner {
+	position: absolute; top: .75rem; left: .75rem;
 	/* Clear of the panel column on the right. */
 	max-width: min(30rem, calc(100% - 25.5rem)); pointer-events: none;
 }
@@ -100,10 +102,13 @@
 .explorer-legend[data-folded] { display: flex; align-items: center; gap: .6rem; width: auto; min-height: 2.5rem; padding-block: 0; }
 .explorer-legend[data-folded] > button { flex: none; order: 1; width: auto; }
 .explorer-legend[data-folded] > .density-ramp { width: 3.5rem; margin: 0; }
-.explorer-legend-keys { display: flex; flex-wrap: wrap; gap: 0 .75rem; padding-inline-end: 2rem; }
+/* The button at its end has a place of its own, up to the edges of the box. */
+.explorer-legend-foot { display: flex; align-items: center; margin: 0 -.65rem -.5rem 0; }
+.explorer-legend-keys { display: flex; flex-wrap: wrap; gap: 0 .75rem; }
 .explorer-legend-keys > span { display: inline-flex; align-items: center; gap: .3rem; }
 .explorer-legend-help {
-	position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; min-height: 0; padding: 0; border: 0; background: none; color: var(--accent);
+	position: relative; flex: none; display: flex; align-items: center; justify-content: end; gap: .4rem; min-width: 2.5rem; height: 2.5rem; min-height: 0; margin-inline-start: auto; padding: 0 .65rem;
+	border: 0; background: none; color: var(--accent); font-size: 12px;
 }
 .explorer .readout { height: auto; scrollbar-gutter: auto; margin-top: 0; }
 :is(.explorer-legend, .explorer-help-legend) .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
@@ -131,12 +136,12 @@
 .explorer-scale { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
 .explorer-scale span { display: inline-block; height: .45rem; border: 1px solid var(--soft); border-top: 0; }
 /* Most tiles are there at once. */
-.explorer-loading { order: -1; animation: late 0s .4s backwards; }
+.explorer-loading { width: fit-content; padding: .1rem .45rem; background: rgb(5 4 3 / 80%); border-radius: var(--radius); font-size: 12px; animation: late 0s .4s backwards; }
 @media (width < 52rem) {
 	.explorer-panels { top: auto; left: .5rem; right: .5rem; width: auto; bottom: 2.75rem; max-height: 48%; }
-	.explorer-notices { left: .5rem; max-width: calc(100% - 1rem); }
+	.explorer-corner { left: .5rem; max-width: calc(100% - 1rem); }
 	/* The panels take the whole width, and the legend's place. */
-	.explorer-panels:not(:empty) ~ .explorer-legend { display: none; }
+	.explorer-panels:not(:empty) ~ .explorer-legend, .explorer-panels:not(:empty) ~ .explorer-status > .explorer-caption { display: none; }
 	/* The scale beside it says how far away the camera is. */
 	.explorer-distance { display: none; }
 }
@@ -146,7 +151,9 @@
 }
 @media (pointer: coarse) {
 	.explorer-legend[data-folded] { min-height: 2.75rem; }
-	.explorer-legend-help { width: 2.75rem; height: 2.75rem; }
+	.explorer-legend-help { min-width: 2.75rem; height: 2.75rem; }
+	.system-panel-header > button { min-width: 2.75rem; min-height: 2.75rem; }
+	.system-open { min-height: 2.75rem; }
 }
 
 .explorer-performance { display: grid; gap: .75rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
@@ -186,6 +193,8 @@
 @media (height <= 30rem) {
 	.explorer-height { top: 54px; }
 }
+/* Like the map buttons, it makes room for the panel in a low window. */
+@media (width < 52rem) and (height <= 30rem) { .explorer-panels:not(:empty) ~ .explorer-height { display: none; } }
 @media (prefers-reduced-motion: reduce) {
 	.explorer-height:not([data-active]) path { transition: none; }
 }

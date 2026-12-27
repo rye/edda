@@ -2,8 +2,8 @@
 use crate::{Bridge, tools::json_result};
 use edd_galaxy_search::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, GapSearch,
-	HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, StationRead, StationSearch,
-	SystemRead, SystemSearch, TradeSearch,
+	HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, RouteSearch, StationRead,
+	StationSearch, SystemRead, SystemSearch, TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
@@ -223,6 +223,23 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("boxel-gaps", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Plot a route for a ship from one system to another, up to 5000 ly in a straight line, with the fewest jumps that the search finds, through systems that somebody reported. rules.jump_range_ly is needed: ask the player for the range with a full tank and the cargo aboard, and don't guess it. Optional rules: first_jump_range_ly, scoopable_every (at least one star that gives fuel in so many jumps, with a full tank at the start), avoid_remnants (no stop at neutron stars and white dwarfs), and neutron_boost (four times the range from neutron stars) or white_dwarf_boost (one and a half times), which damage the drive, so set them only if the player wants that. Without from_system it starts at the last confirmed system of the commander. Each stop has address, name, position, star_class, scoopable (null if the class is unknown), jump_ly from the stop before, boost if one is needed for that jump, and updated_at (null if only plotted routes name the system). is_fewest says whether fewer jumps are ruled out through the reported systems. fewest_possible_jumps is only the straight line. status not_found_in_corridor, out_of_time and read_limit mean that no route was found, never that none exists: many systems are not reported. searched has the corridor in light-years around the straight line that was read, and crowded_cells: the map cells there of which only some systems were read, so with any of those a route through the others is possible. cut_off names the end from which nothing more can be reached under the given rules, so a wider search does not help: the cause can be that systems are missing in the records, but also the range, the fuel rule or avoided stars, so another rule can help. nearest_reached says how far the ship gets. Permits, heat, damage and exact fuel use are not looked at, so let the player check the route in the galaxy map of the game. This is not the route that the player has plotted in the game, which get_current_route has. Addresses are decimal strings.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_route(
+		&self,
+		Parameters(args): Parameters<RouteSearch>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("route", &args, ctx).await
 	}
 
 	#[tool(

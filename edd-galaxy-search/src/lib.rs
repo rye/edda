@@ -29,6 +29,7 @@ mod place;
 pub mod qualify;
 mod resume;
 mod rings;
+mod route;
 mod station;
 mod system;
 mod terms;
@@ -70,6 +71,10 @@ pub use resume::{
 	Checkpoint, DataVersion, Obstacle, RESUMABLE_KINDS, data_version, obstacle, resumable,
 };
 pub use rings::SellCoverage;
+pub use route::{
+	JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached, Route, RouteEnd, RouteLegs,
+	RouteRules, RouteSearch, RouteStatus, RouteStop, Searched, count_jumps, plot_legs, plot_route,
+};
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, CatalogState, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;

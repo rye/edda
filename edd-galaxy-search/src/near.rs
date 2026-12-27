@@ -16,7 +16,7 @@ use std::{
 pub(crate) const MIN_SHELL_TIME: Duration = Duration::from_millis(50);
 
 /// Edge of a map cell in light-years, as in `galaxy.cell`.
-const CELL: f64 = 32.0;
+pub(crate) const CELL: f64 = 32.0;
 /// About how many cells one statement may read.
 const MOST_CELLS: f64 = 20_000.0;
 
@@ -186,7 +186,7 @@ pub(crate) fn cell_at(at: [f64; 3]) -> i32 {
 	clippy::cast_possible_truncation,
 	reason = "the center is checked to be in the galaxy, and the function in SQL wraps too"
 )]
-fn number(x: f64, y: f64, z: f64) -> i32 {
+pub(crate) fn number(x: f64, y: f64, z: f64) -> i32 {
 	((x as i32 & 4095) << 20) | ((z as i32 & 4095) << 8) | ((y as i32 + 128) & 255)
 }
 

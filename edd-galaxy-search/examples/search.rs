@@ -1,9 +1,10 @@
 //! Runs one search from the command line: `search body '{"landable": true}' 0 0 0 100`.
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use edd_galaxy_search::{
-	DEFAULT_TIME, Near, find_bodies, find_carrier_materials, find_changes, find_colonies,
-	find_gaps, find_markets, find_materials, find_stations, find_systems, find_trades, list_terms,
-	read_history, read_station, read_systems, search_hotspots,
+	DEFAULT_TIME, Near, RouteSearch, find_bodies, find_carrier_materials, find_changes,
+	find_colonies, find_gaps, find_markets, find_materials, find_stations, find_systems,
+	find_trades, list_terms, locate, plot_route, read_history, read_station, read_systems,
+	search_hotspots,
 };
 use sqlx::{Connection, PgConnection};
 use std::time::Instant;
@@ -45,6 +46,18 @@ async fn main() -> Result<()> {
 		"boxel-gap" => serde_json::to_value(
 			find_gaps(&mut db, &serde_json::from_str(search)?, DEFAULT_TIME).await?,
 		)?,
+		"route" => {
+			// It has its own start and end, and does not need a place.
+			let search: RouteSearch = serde_json::from_str(search)?;
+			let from = search.from_system.as_deref().unwrap_or_default();
+			let (from, to) = (
+				locate(&mut db, from).await?.context("unknown start")?,
+				locate(&mut db, &search.to_system)
+					.await?
+					.context("unknown end")?,
+			);
+			serde_json::to_value(plot_route(&mut db, from, to, &search.rules, DEFAULT_TIME).await?)?
+		}
 		"history" => run!(read_history, ()),
 		"read-system" => run!(read_systems, ()),
 		"read-station" => run!(read_station, ()),

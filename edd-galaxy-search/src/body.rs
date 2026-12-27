@@ -2,7 +2,8 @@
 use crate::{
 	Found, Near,
 	analyzed::AnalyzedGenera,
-	near::{Best, Shell, walk},
+	measure,
+	near::{Best, Otherwise, Shell, walk, walk_or},
 	refuse,
 	terms::{codes, name_of},
 };
@@ -164,10 +165,32 @@ pub(crate) async fn find_ordered(
 		Order::Distance => Best::Nearest,
 		_ => Best::Ranked,
 	};
-	walk(db, near, best, time, |shell| {
+	let best_first =
+		search.order == Order::Value && near.radius_ly >= WIDE && has_value_index(db).await?;
+	let whole = best_first.then(|| Otherwise::Whole(filter.best_values(limit, near)));
+	walk_or(db, near, best, time, whole, |shell| {
 		filter.statement(&rank, limit, shell, false)
 	})
 	.await
+}
+
+/// From this radius in light-years the most valuable bodies are looked for in the
+/// order of their value, before a walk. Up to about here each shell is wider than
+/// the one before, so a walk needs less than ten statements. Farther out a shell
+/// has only as many cells as one statement may read, and their number grows with
+/// the cube of the radius.
+const WIDE: f64 = 500.0;
+
+/// Whether the index `body_value_best` is there and can be used. Without it a
+/// statement for the whole radius would read and sort every value.
+async fn has_value_index(db: &mut PgConnection) -> Result<bool> {
+	let _measured = measure::statement();
+	Ok(sqlx::query_scalar(
+		"SELECT EXISTS (SELECT FROM pg_catalog.pg_index
+			WHERE indexrelid = to_regclass('galaxy.body_value_best') AND indisvalid AND indisready)",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 /// Finds bodies with a ring hotspot of the first signal, the body with the best
@@ -353,6 +376,39 @@ impl Filter {
 		}
 		self.push_facts(&mut query);
 		query.push(" ORDER BY rank DESC, distance, b.system_address, b.body_id LIMIT ");
+		query.push_bind(limit);
+		query.push(
+			") AS f JOIN galaxy.body AS b USING (system_address, body_id)
+			ORDER BY f.rank DESC, f.distance, f.system_address, f.body_id",
+		);
+		query
+	}
+
+	/// The most valuable bodies of the whole radius. It goes down the index of the
+	/// values, which also has the places, and ends as soon as no later value can be
+	/// in the answer. Of equal values it keeps only as many as the answer has.
+	fn best_values(&self, limit: i64, near: &Near) -> QueryBuilder<Postgres> {
+		let whole = Shell::whole(near);
+		let mut query = QueryBuilder::new("SELECT f.distance, f.rank, ");
+		query.push(body_row("f", false));
+		query.push(
+			" AS row FROM (SELECT b.system_address, b.body_id, s.region, s.name AS system_name, s.x, s.y, s.z,
+				v.value_cr::float8 AS rank, ",
+		);
+		whole.distance(&mut query, "v");
+		query.push(
+			" AS distance FROM galaxy.body_value AS v
+			JOIN galaxy.system AS s ON s.address = v.system_address
+			JOIN galaxy.body AS b ON b.system_address = v.system_address AND b.body_id = v.body_id
+			WHERE ",
+		);
+		whole.bound(&mut query, "v");
+		if let Some(least) = self.search.min_value_cr {
+			query.push(" AND v.value_cr >= ").push_bind(least);
+		}
+		self.push_facts(&mut query);
+		// Not as a float, which the index does not have.
+		query.push(" ORDER BY v.value_cr DESC, distance, v.system_address, v.body_id LIMIT ");
 		query.push_bind(limit);
 		query.push(
 			") AS f JOIN galaxy.body AS b USING (system_address, body_id)

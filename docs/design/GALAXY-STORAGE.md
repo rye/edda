@@ -151,7 +151,7 @@ Indexes should stay below a quarter of the data.
 | Systems in an area of the map | Map cells, from the center of the area outward |
 | Systems near a point by population, allegiance, government, economy, power or star class | Map cell of `system` |
 | Bodies near a point by class, landing, materials, atmosphere, volcanism or terraforming | Map cell, then `body` |
-| Valuable bodies near a point | Map cell of `body_value`, which has the position, then `body` |
+| Valuable bodies near a point | Map cell of `body_value`, which has the position, then `body`; [an optional index](#the-most-valuable-bodies-of-a-wide-radius) by value for a wide radius |
 | Rings, hotspots and biology near a point | Map cell, then `ring` and `body_signal`; `body_signal` by signal for rare ones |
 | Buy or sell a commodity near a point; trade loops | Map cell of `station`, then `market`; `market` by commodity and price for the best in the galaxy |
 | Stations by service, module, ship, pad, type, owner or distance | Map cell of `station`; module and ship arrays for rare items |
@@ -160,6 +160,59 @@ Indexes should stay below a quarter of the data.
 | Material traders and brokers; farming sites paired with the nearest trader | `station` by service; ranked in memory |
 | Prices, influence and population over time | Primary keys of the history tables |
 | Studies of all bodies | Scan of `body` |
+
+### The most valuable bodies of a wide radius
+
+A search for bodies by value has to see its whole radius, because the best one can be
+at the edge. Beyond about 500 light-years a shell has as many map cells as one
+statement may read, so a radius of 10,000 light-years needs about 6,400 statements.
+
+With the index `body_value_best` such a search is one statement. It goes down the
+values of the whole galaxy, passes those that are too far away or that a filter
+refuses, and ends when no later value can be in the answer. Equal values rank by
+distance, address and body ID, as in a walk. The statement gets half of the time. If
+that is not enough, its rows are dropped and the walk gets the rest, so
+`searched_radius_ly` never says more than the walk has seen. Searches of less than
+500 light-years and those for the nearest bodies always walk.
+
+No migration creates the index, and without it every search walks.
+[`body_value_best.sql`](../../edd-galaxy-search/sql/body_value_best.sql) builds it beside
+running work, and the searches use it as soon as it is valid. If the build is
+interrupted, drop the index with `DROP INDEX CONCURRENTLY galaxy.body_value_best` before
+the next try. Dropping it is also the way back to the walk.
+
+Measured with a limit of 20 on 300,000 generated values, of which a fifth are within 500
+light-years of the center, and 1.2 million bodies. The server and the optimized
+program ran on one busy laptop, with the pages in memory:
+
+| Search | Radius, ly | Walk: statements | ms | Pages | Index: statements | ms | Pages |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Any | 100 | 5 | 9 | 8,511 | as the walk | | |
+| Any | 500 | 11 | 220 | 457,730 | 2 | 1.3 | 523 |
+| Any | 2,000 | 61 | 2,901 | 603,001 | 2 | 1.4 | 523 |
+| Any | 10,000 | 75, to 2,173 ly | 3,987 | 632,563 | 2 | 1.2 | 522 |
+| Earthlike, 1 in 100 | 10,000 | 76, to 2,173 ly | 4,015 | 396,621 | 2 | 7.2 | 10,381 |
+| No match | 10,000 | 76, to 2,173 ly | 4,030 | 421,783 | 2 | 281 | 666,169 |
+| Any, with nothing near | 500 | 11 | 18 | 112 | 2 | 27 | 1,821 |
+| Any, with nothing near | 2,000 | 61 | 2,545 | 672 | 2 | 27 | 1,821 |
+
+One of the statements looks for the index. The walks to 10,000 light-years ended at the
+usual limit of 4 seconds. Much of a walk's time goes to its lists of map cells, also
+where they are empty.
+
+The two cases to watch are a filter that almost nothing passes and a place with
+nothing near it. The first reads the body of every value in the radius, the second the
+whole index, so both grow with the table. On a large one they can use up their
+half of the time, up to 2 seconds, and leave the walk the other half.
+
+The index takes 49 bytes per value, against 120 for the table with its other two
+indexes. Changing 10,000 scattered values right after a checkpoint took 237 and 564 ms in
+two runs and 67 MB of write-ahead log with it, and 136 ms and 33 MB without it. Most of
+that log is whole pages, so changes to neighboring rows cost less. To measure again:
+
+```sh
+cargo test --release -p edd-galaxy-search --test body_value -- --ignored --nocapture manual_
+```
 
 ### History
 

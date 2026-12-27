@@ -164,7 +164,8 @@ const mapOverlaps = `() => {
 	compare([".explorer-legend", ".explorer-position", ".explorer-caption", ".explorer-panels > *", "[data-map-controls]", ".explorer-notices p"].map(boxes));
 	compare([".explorer-legend-title", ".explorer-legend .density-ramp", ".explorer-legend-ends span", ".explorer-legend .explorer-spectrum", ".explorer-legend-keys", ".explorer-legend-help"].map(selector => boxes(selector)));
 	const header = document.querySelector("header");
-	if (header.offsetHeight < 20 && [...header.children].some(part => part.matches("a") && part.checkVisibility())) found.push("the logo shows without its header");
+	// Without its links and fields, it is only as high as the logo.
+	if (header.offsetHeight < 40 && [...header.children].some(part => part.matches("a") && part.checkVisibility())) found.push("the logo shows without its header");
 	return found;
 }`;
 

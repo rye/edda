@@ -106,7 +106,8 @@ the collector default. Snapshot content stays private and is not published publi
 
 ## Plotted route history
 
-Two private reader endpoints return route evidence with `Cache-Control: no-store`.
+Three private reader endpoints return route evidence with `Cache-Control: no-store`.
+The third [compares a route with the catalog](#what-the-catalog-lacked-before-a-plot).
 
 - `GET /v1/commander/routes` lists the newest route plots first. Each entry
   includes plot time, file evidence, end time and reason, explicit clear time,
@@ -143,6 +144,96 @@ Two private reader endpoints return route evidence with `Cache-Control: no-store
   signals rebuild from the archive in either storage authority. The API
   seeds retention from an existing latest file and preserves the bounded
   companion history across restarts and runtime backup/restore.
+
+### What the catalog lacked before a plot
+
+`GET /v1/commander/routes/reconnaissance` compares a route with the public
+galaxy catalog as it was before the plot. It is private like the other two, and the
+dashboard has all three under `/v1/dashboard/commander/`, where Commander shows them in Travel.
+
+| Parameter | Meaning |
+| --- | --- |
+| `route_id` | A retained route. Without it, the active one |
+| `compare_to` | Another retained route, flown or not |
+| `offset`, `limit` | A page of the waypoints, 1–64 at a time |
+
+Each waypoint has one `class`:
+
+| Class | Before the plot, the catalog |
+| --- | --- |
+| `not_in_catalog` | Didn't have the system |
+| `route_only` | Had it only because plotted routes named it |
+| `survey_incomplete` | Had a dated report, with bodies or their number missing |
+| `count_matches` | Had as many bodies as somebody had counted. Scan details can still be missing |
+| `uncertain` | Isn't known. `uncertain_because` says why |
+
+| `uncertain_because` | Reason |
+| --- | --- |
+| `not_checked` | The catalog wasn't read for this system |
+| `catalog_incomplete` | The check predates the plot or a verified full import by plot time could not be established |
+| `may_have_come_from_plot` | The catalog had the system, and nothing proves that it did before the plot |
+| `reported_since_plot` | A report from the system came in between the plot and the check |
+| `undated_facts` | The catalog had facts about the system that carry no time |
+
+`summary` counts each class in `jumps` and in `systems`. A jump is an arrival, so a system
+that the route passes twice is two jumps and one system. The start is a system and not a
+jump. The totals are those of the whole route on every page. With `compare_to`, `compared_with`
+has the baseline and totals of the other route and `shared_systems`, and each waypoint has
+`on_other_route`. Both compare by system address.
+
+`baseline.status` is `complete`, `partial`, `pending`, `not_retained` (its baseline
+is gone), `not_configured` (the API has no galaxy database) or `unreadable`. In every
+one but the first, systems without a check are `uncertain` and never count as missing.
+`baseline.catalog` describes the first check. It gives the full import verification time,
+when available, and the last merge time. A complete check can still have uncertain results.
+
+An unknown route returns 404 `route_not_found`, and an invalid query returns 400
+`invalid_route_reconnaissance_query`.
+
+#### How a baseline is made
+
+A public report of the same route can reach the catalog before or after the private file
+arrives, and the catalog doesn't store when it first got a system. So the API looks up
+the systems of each captured route once, right after the upload, and keeps the answer.
+
+- **Missing.** The catalog retains systems. An absence at or after plot time counts
+  only if the loader verified the full import by plot time. A later report cannot
+  change the saved result. The API checks for one `verified-stream` receipt matching
+  the contiguous load batches in `galaxy.progress`. An interrupted load can have
+  contiguous batches too. Older or manual loads without a receipt leave missing
+  systems uncertain. Import verification says nothing about unexplored space.
+- **Present.** A public report of this route may have arrived first. A system counts
+  as previously known only if its row predates a database snapshot mark or another
+  route check already found it. That mark or check must precede the plot by at least
+  one minute. The API takes marks every minute and keeps them in memory for a day.
+  An old report may arrive late, so its date alone cannot prove membership. A missing
+  visit time never establishes absence.
+- **Older checks.** If the check of an earlier route didn't find a system, `absent_at_earlier_check`
+  has that time. It establishes absence only for then, so the class doesn't change.
+
+The galaxy reader needs read access to `galaxy.progress` and `galaxy.source_position`
+as well as the catalog tables. The API loses its marks on restart. For the first
+minutes, even dated systems can be `uncertain` without a prior check. The game writes the time
+of the player's computer. If that clock is visibly fast, the plot counts as earlier. A clock that is
+slow by more than a minute can go unnoticed.
+
+One worker per commander checks pending routes. After a failure it retries for about
+thirteen minutes. New uploads can wake it sooner. A later upload or restart also retries
+outstanding work. Routes captured before this version are looked up at the first start, so most of
+their systems that are there now are `uncertain`.
+
+Baselines are in `companion/.route-baselines`, for the routes in the retained history and up
+to 8 MiB. The oldest go first. Nothing of a private route is written to the
+public catalog.
+
+#### What a plot proves
+
+A plotted route proves that a system exists, with its name, address, position and the class of its
+main star. It takes a visit to learn how many bodies it has, and scans to learn what they are.
+
+A missing system doesn't show that nobody was there. People explore without sending reports, and
+the game doesn't say in a route who came first. So `not_in_catalog` promises no credit for a
+first discovery.
 
 ## Route scan evidence
 

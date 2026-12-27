@@ -15,6 +15,7 @@ import { placeAt } from "./orbits";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, longestPreparation, type Renderer } from "./renderer";
 import { bodyFragments } from "./shaders";
+import { Sharpness } from "./sharpness";
 import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, sharesOf, stillMotion, usualOptions, type Clock, type Options } from "./settings";
@@ -65,6 +66,8 @@ const flattenMs = 850;
 /** How long it takes from the star alone to its whole system, once that is known. */
 const arriveMs = 1_300;
 const idleMs = 400;
+/** Without a change for so long, nothing moves any more. The next picture of something that moves may take longer. */
+const stillMs = 300, lateMs = 1_500;
 const reportMs = 200;
 const labelFade = 4;
 /** As long as the system grows, only this many of the largest have names. */
@@ -159,6 +162,10 @@ export class Engine {
 	private frame = 0;
 	private timer = 0;
 	private last = 0;
+	private readonly sharpness = new Sharpness();
+	/** All that moves the picture, when that last changed, and whether it did so more than once in a row. */
+	private motion = { pose: [] as readonly number[], at: -Infinity, goes: false };
+	private timing = false;
 	private started = false;
 	private reported = 0;
 	private labels: Label[] = [];
@@ -832,8 +839,11 @@ export class Engine {
 		const detail = mix.detail * appear * arrived;
 		const host = hostOf(scene.model, camera.focus);
 		const ground = scene.placeOf(host) ?? none;
+		const { yaw, pitch, distance } = camera;
+		const goes = this.moves(now, [yaw, pitch, distance, camera.focus, ...camera.offset, middle.x, middle.y, share, flat, arrived, this.shares.larger, this.shares.compressed, clock.playing && clock.rate > 1 ? clock.time : 0]);
+		const sharp = goes ? this.sharpness.share : 1;
 		const drawn = renderer.draw({
-			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
+			scene, camera, view, viewport: this.viewport, ratio: this.ratio, sharp, time: clock.time,
 			backdrop: mix.backdrop * (1 - flat), star: mix.star * this.lit, grown: mix.grown, detail, flat: { share: flat, spots },
 			// Beside a body, the grid would be in front of what somebody came for. It comes with the orbits, and not before.
 			grid: this.options.grid && this.known ? 0.3 + 0.55 * clamp(1 + Math.log10(view.distance / whole) / 1.5, 0, 1) : 0, measured: this.shares.compressed < 0.02, stalks: this.options.stalks,
@@ -854,10 +864,34 @@ export class Engine {
 			this.reported = now;
 			this.events.report(this.reportOf(scene, camera, view));
 		}
+		if (goes) this.time(renderer, sharp, elapsed);
+		// In full again as soon as it rests.
+		if (sharp < 1) this.timer = window.setTimeout(() => this.draw(), stillMs);
 		// On the way, every step of it draws.
 		if (share > 0 && share < 1) return;
 		if (moving) this.draw();
-		else if (clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
+		else if (sharp === 1 && clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
+	}
+
+	/** Whether the picture has been changing for more than a moment. */
+	private moves(now: number, pose: readonly number[]) {
+		const { motion } = this, moved = pose.some((value, index) => value !== motion.pose[index]);
+		const goes = !held() && (motion.goes || moved) && now - motion.at < (motion.goes && moved ? lateMs : stillMs);
+		this.motion = { pose, at: moved ? now : motion.at, goes };
+		return goes;
+	}
+
+	/**
+	 * Pictures also come late if somebody drags slowly, or if the device saves power. The graphics card also takes long if it
+	 * works on several at once. It only has too much to do if both are so.
+	 */
+	private time(renderer: Renderer, sharp: number, elapsed: number) {
+		if (this.timing) return;
+		this.timing = true;
+		void renderer.timed().then(ms => {
+			this.timing = false;
+			if (ms !== undefined) this.sharpness.note(Math.min(ms, elapsed), sharp);
+		});
 	}
 
 	private reportOf(scene: Scene, { focus, distance, pitch }: OrreryCamera, view: Lens): Report {

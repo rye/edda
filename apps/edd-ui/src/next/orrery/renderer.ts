@@ -45,6 +45,8 @@ export type Picture = {
 	hovered: number;
 	/** How far along the way to the flat map, where all light comes from the side of the star and rings show the same tilt. */
 	flat: { share: number; spots?: Spots };
+	/** Draws this share of the pixels both ways, or all of them. */
+	sharp?: number;
 	/** Leaves out the bodies that another program draws. */
 	only?: number;
 };
@@ -67,13 +69,15 @@ export function gridCell(distance: number) {
 	return { ls: 10 ** Math.floor(power), fine: 1 - (power - Math.floor(power)) };
 }
 
-export const drawnPixels = ({ width, height }: Viewport, ratio: number) => {
-	const by = Math.min(ratio, Math.sqrt(mostPixels / Math.max(1, width * height)));
+export const drawnPixels = ({ width, height }: Viewport, ratio: number, sharp = 1) => {
+	const by = Math.min(ratio, Math.sqrt(mostPixels / Math.max(1, width * height))) * sharp;
 	return { width: Math.max(1, Math.round(width * by)), height: Math.max(1, Math.round(height * by)), ratio: by };
 };
 
 /** Milliseconds after which the orrery opens even if the graphics card never says that it is ready. */
 export const longestPreparation = 2_000;
+/** Milliseconds between two looks at whether a picture is there after which nobody knows when it was. */
+const longestLook = 50;
 
 type Program = { use: () => void; at: (name: string) => WebGLUniformLocation | null };
 type Target = { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };
@@ -268,10 +272,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 		};
 
-		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, grown, detail, plane, selected, hovered, flat, only, ...options }: Picture) => {
+		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, grown, detail, plane, selected, hovered, flat, sharp, only, ...options }: Picture) => {
 			if (gl.isContextLost() || !right()) return false;
 			if (!hazed) spread();
-			const { width, height, ratio } = drawnPixels(viewport, wanted);
+			const { width, height, ratio } = drawnPixels(viewport, wanted, sharp);
 			if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
 			if (size(main, width, height)) {
 				gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
@@ -622,7 +626,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 			look();
 		});
-		return { draw, compiled, finish, dispose };
+		/**
+		 * How many milliseconds the graphics card takes for the picture that it was just asked for. Undefined if nobody can say
+		 * because the page did something else in between, or nobody looks at it.
+		 */
+		const timed = () => new Promise<number | undefined>(resolve => {
+			const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), started = performance.now();
+			gl.flush();
+			let looked = started;
+			const look = () => {
+				const now = performance.now(), busy = now - looked > longestLook;
+				looked = now;
+				if (done && !busy && !document.hidden && !gl.isContextLost() && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) return void setTimeout(look, 2);
+				resolve(done && !busy && !document.hidden && !gl.isContextLost() ? now - started : undefined);
+				gl.deleteSync(done);
+			};
+			setTimeout(look, 2);
+		});
+		return { draw, compiled, finish, timed, dispose };
 	} catch (error) {
 		dispose();
 		console.warn(error);

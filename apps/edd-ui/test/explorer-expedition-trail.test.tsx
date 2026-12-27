@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { projection } from "../src/next/explorer/camera";
 import { drawRoute } from "../src/next/explorer/expedition/draw";
-import { expeditionsPath, placeOf, routeOf, stopsLeft, stopWord, type ExpeditionsFeed, type TrailStep } from "../src/next/explorer/expedition/progress";
+import { expeditionsPath, joinTrail, placeOf, routeOf, stopsLeft, stopWord, type ExpeditionsFeed, type TrailFeed, type TrailStep } from "../src/next/explorer/expedition/progress";
 import { awayText, foundText, isGood, legText, playedText, stepText, todoText, tripTitle, wayBack } from "../src/next/explorer/expedition/trail";
 import { activeExpedition, changedExpedition, changedTrail, noExpeditions, pastExpeditions } from "./expedition-progress-fixtures";
 import { buildPyramid } from "./explorer-fixtures";
@@ -13,11 +13,17 @@ type Options = Partial<Parameters<typeof explorer>[1]>;
 type Page = Parameters<Parameters<typeof explorer>[2]>[0];
 const trip = changedExpedition.selected!, id = trip.id;
 
+/** A change without its ID, which is a new one each time. */
+function withoutId({ request_id, ...rest }: Record<string, unknown>) {
+	expect(request_id).toMatch(/^[0-9a-f]{32}$/);
+	return rest;
+}
+
 async function opened(options: Options, scenario: (page: Page & { panel: () => Element | undefined; button: (label: string) => HTMLButtonElement; changes: Record<string, unknown>[] }) => Promise<void>, at = "/explorer?m=2d&t=30,0,30&d=110&trip=open") {
 	const changes: Record<string, unknown>[] = [];
 	await explorer(at, {
 		explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, maintain: true, trail: () => Response.json(changedTrail),
-		expeditions: (_, body) => { if (body) changes.push(body); return Response.json(changedExpedition); }, ...options,
+		expeditions: (_, body) => { if (body) changes.push(withoutId(body)); return Response.json(changedExpedition); }, ...options,
 	}, async page => {
 		const panel = () => page.all("h2").find(({ textContent }) => textContent === "Expedition")?.closest("section") ?? undefined;
 		await page.waitFor(panel);
@@ -59,6 +65,37 @@ test("a trail says what was found, and leads back through each system once", () 
 	expect(back[0]).toEqual({ kind: "waypoint", address: "90000000503", name: "Synthuea Bend 3", position_ly: [52, 6, 31] });
 	expect(wayBack(steps, undefined, 2).map(({ name }) => name)).toEqual(["Synthuea Bend 4", "Synthuea Bend 3"]);
 	expect(wayBack([{ address: "7", leg: 0, by: "jump" }], undefined, 64)).toEqual([]);
+});
+
+test("the way back goes on toward the start, also when a part of it was flown already", () => {
+	const at = (n: number): TrailStep => ({ address: String(n), leg: 0, by: "jump", position_ly: [n, 0, 0] });
+	const out = Array.from({ length: 200 }, (_, i) => at(i + 1));
+	const numbers = (steps: TrailStep[]) => wayBack(steps, steps.at(-1)!.address, 64).map(({ address }) => Number(address));
+	const first = numbers(out);
+	expect([first[0], first.at(-1), first.length]).toEqual([199, 136, 64]);
+	const flown = [...out, ...first.map(at)], second = numbers(flown);
+	expect([second[0], second.at(-1), second.length]).toEqual([135, 72, 64]);
+	const third = numbers([...flown, ...second.map(at)]), last = numbers([...flown, ...second.map(at), ...third.map(at)]);
+	expect([third[0], third.at(-1), last]).toEqual([71, 8, [7, 6, 5, 4, 3, 2, 1]]);
+	// A detour from the way out isn't flown again, and neither is a circle.
+	expect(numbers([1, 2, 3, 2, 4].map(at))).toEqual([2, 1]);
+	expect(numbers([1, 2, 3, 1].map(at))).toEqual([]);
+});
+
+test("only the end of a trail that is new is put in its place", () => {
+	const step = (address: string, bodies = 0): TrailStep => ({ address, leg: 0, by: "jump", bodies });
+	const feed = (first: number, omitted: number, ...steps: TrailStep[]): TrailFeed => ({ schema_version: 1, expedition: id, through: "9", first, omitted, steps });
+	const known = feed(0, 0, step("1"), step("2"), step("3"));
+	const names = (trail?: TrailFeed) => trail?.steps.map(({ address, bodies }) => `${address} ${bodies}`);
+	expect(names(joinTrail(known, feed(2, 0, step("3", 5), step("4"))))).toEqual(["1 0", "2 0", "3 5", "4 0"]);
+	expect(names(joinTrail(known, feed(3, 0)))).toEqual(["1 0", "2 0", "3 0"]);
+	// All of it, and one whose oldest part is no longer sent.
+	expect(names(joinTrail(known, feed(0, 0, step("7"))))).toEqual(["7 0"]);
+	const later = joinTrail(known, feed(3, 1, step("4")))!;
+	expect([names(later), later.first]).toEqual([["2 0", "3 0", "4 0"], 1]);
+	expect(names(joinTrail(later, feed(4, 2, step("5"))))).toEqual(["3 0", "4 0", "5 0"]);
+	expect(joinTrail(known, feed(4, 0, step("5")))).toBeUndefined();
+	expect(joinTrail({ ...known, expedition: "other" }, feed(3, 0))).toBeUndefined();
 });
 
 test("the map draws where the commander went, and only there", () => {
@@ -157,7 +194,7 @@ test("a trip starts without a stop, and the refusal of a change is said", async 
 	await opened({
 		expeditions: (_, body) => {
 			if (!body) return Response.json(kept);
-			changes.push(body);
+			changes.push(withoutId(body));
 			if (refuse) return Response.json({ error: refuse }, { status: 409 });
 			return Response.json(kept = changedExpedition);
 		},
@@ -170,7 +207,7 @@ test("a trip starts without a stop, and the refusal of a change is said", async 
 		await click(button("Change aim"));
 		await click(button("Survey"));
 		await waitFor(() => panel()!.querySelector("[role=alert]"));
-		expect(panel()!.querySelector("[role=alert]")!.textContent).toContain("no room for more stops");
+		expect(panel()!.querySelector("[role=alert]")!.textContent).toContain("An expedition can have 64 stops ahead. Skip some that are left");
 	});
 });
 
@@ -183,6 +220,106 @@ test("who may not change a trip still sees all of it, and a trail that cannot be
 	await opened({ maintain: false, expeditions: () => Response.json(noExpeditions) }, async ({ button, panel, waitFor }) => {
 		await waitFor(() => panel()!.textContent!.includes("Nothing is under way."));
 		expect(button("Payday")).toBeUndefined();
+	});
+});
+
+test("the trail grows by what is new, is read again after a new aim, and stays if that fails", async () => {
+	let kept: ExpeditionsFeed = changedExpedition, answer: () => Response = () => Response.json(changedTrail);
+	const asked: (string | null)[] = [];
+	const news = { ...changedTrail, through: "40", first: 8, steps: [{ ...changedTrail.steps[2], address: "7", name: "Synthuea New" }] };
+	await opened({
+		trail: url => { asked.push(url.searchParams.get("after")); return answer(); },
+		expeditions: (_, body) => Response.json(body?.action === "change_aim" ? kept = { ...kept, selected: { ...kept.selected!, legs: [...kept.selected!.legs, { ...kept.selected!.legs[1], aim: "free" }] } }
+			: body ? kept = { ...kept, selected: { ...kept.selected!, trail_through: "40" } } : kept),
+	}, async ({ panel, button, click, waitFor }) => {
+		const names = () => [...panel()!.querySelectorAll("ol[aria-label^=Trail] > li > div button:first-child")].map(({ textContent }) => textContent);
+		await waitFor(() => names().length === 8);
+		answer = () => Response.json(news);
+		// Any answer that has more of the trail does.
+		await click(button("Skip Synthuea Bend 5"));
+		await waitFor(() => names().length === 9);
+		expect(names().slice(0, 2)).toEqual(["Synthuea New", "Synthuea Bend 4"]);
+		expect(asked).toEqual([null, changedTrail.through]);
+		answer = () => new Response(null, { status: 500 });
+		await click(button("Change aim"));
+		await click(button("Free flight"));
+		await waitFor(() => panel()!.textContent!.includes("The trail is from before."));
+		// All of it, because the new leg divides it anew.
+		expect(asked.at(-1)).toBeNull();
+		expect(names()).toHaveLength(9);
+	});
+});
+
+test("a change without an answer goes out again with the same ID", async () => {
+	const ids: unknown[] = [];
+	let answers = [Response.json({ error: "store_read_timeout" }, { status: 503 }), Response.json({ error: "store_read_busy" }, { status: 503 })];
+	await opened({
+		expeditions: (_, body) => {
+			if (!body) return Response.json(changedExpedition);
+			ids.push(body.request_id);
+			return answers.shift() ?? Response.json(changedExpedition);
+		},
+	}, async ({ button, click, panel, waitFor }) => {
+		const said = () => panel()!.querySelector("[role=alert]")?.textContent ?? "";
+		await waitFor(() => button("Skip Synthuea Bend 5"));
+		await click(button("Skip Synthuea Bend 5"));
+		await waitFor(() => said().includes("nobody knows whether this was saved until the expedition is read again"));
+		await click(button("Skip Synthuea Bend 5"));
+		await waitFor(() => said().includes("The change was not accepted."));
+		await click(button("Skip Synthuea Bend 5"));
+		await waitFor(() => !said());
+		expect(new Set(ids).size).toBe(1);
+		// Now it is known, so another press means one more.
+		await click(button("Skip Synthuea Bend 5"));
+		await waitFor(() => ids.length === 4);
+		expect(ids[3]).not.toBe(ids[0]);
+	});
+});
+
+test("the keyboard keeps its place when a stop is skipped", async () => {
+	let kept: ExpeditionsFeed = changedExpedition, go: (() => void) | undefined;
+	await opened({
+		expeditions: async (_, body) => {
+			if (!body) return Response.json(kept);
+			await new Promise<void>(done => { go = done; });
+			const stops = kept.selected!.stops.map((stop, i) => i === body.stop ? { ...stop, is_skipped: body.skipped as boolean } : stop);
+			return Response.json(kept = { ...kept, selected: { ...kept.selected!, stops } });
+		},
+	}, async ({ button, click, window, waitFor }) => {
+		const focused = () => { const { activeElement } = window.document; return activeElement?.getAttribute("aria-label") ?? activeElement?.textContent; };
+		const skip = async (label: string) => {
+			go = undefined;
+			button(label).focus();
+			await click(button(label));
+			await waitFor(() => go);
+			expect(focused()).toBe(label);
+			go!();
+		};
+		await waitFor(() => button("Skip Synthuea Bend 5"));
+		await skip("Skip Synthuea Bend 5");
+		await waitFor(() => focused() === "Skip Synthuea Start");
+		// The last one takes the button away.
+		await skip("Skip Synthuea Start");
+		await waitFor(() => focused() === "Expedition");
+	});
+});
+
+test("an earlier trip that was deleted somewhere else leads back to the active one", async () => {
+	await opened({
+		expeditions: url => url.searchParams.has("expedition") ? Response.json({ error: "expedition_not_found" }, { status: 404 })
+			: Response.json({ ...changedExpedition, expeditions: [...changedExpedition.expeditions, { ...pastExpeditions.expeditions[0], id: "gone" }] }),
+	}, async ({ button, click, panel, waitFor }) => {
+		await waitFor(() => button("Synthuea North 1 to Synthuea Start"));
+		await click(button("Synthuea North 1 to Synthuea Start"));
+		await waitFor(() => panel()!.textContent!.includes("That expedition is no longer there."));
+		await waitFor(() => panel()!.textContent!.includes("Next stop"));
+	});
+});
+
+test("sales that are no longer listed make the sum a lower limit", async () => {
+	const sold = (sold: object) => ({ ...changedExpedition, selected: { ...trip, total: { ...trip.total, sold } } });
+	await opened({ expeditions: () => Response.json(sold({ sales: 256, credits: 12_000_000, may_lack_sales: true })) }, async ({ panel, waitFor }) => {
+		await waitFor(() => panel()!.textContent!.includes("Sold on the way: at least 12M Cr. Your older sales are no longer listed."));
 	});
 });
 

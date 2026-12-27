@@ -29,7 +29,7 @@ function Changes({ changes }: { changes: readonly PublicChange[] }) {
 const tones: Record<string, Tone> = { done: "ok", honked: "info", visited: "info", "not tracked": "warn" };
 const pressed = ["surveyed", "honked", "visited"];
 
-export function Stop({ stop, title, fly, skip }: { stop: TripStop; title: string; fly: (to: Vec3) => void; skip?: (skipped: boolean) => void }) {
+export function Stop({ stop, title, fly, skip, busy }: { stop: TripStop; title: string; fly: (to: Vec3) => void; skip?: (skipped: boolean) => void; busy: boolean }) {
 	const { name, status, comparison: { start, latest, before_plot }, changes } = stop;
 	const word = stopWord(stop), seen = observedText(stop);
 	return <li data-kind={stop.kind} data-word={word}>
@@ -46,7 +46,7 @@ export function Stop({ stop, title, fly, skip }: { stop: TripStop; title: string
 				{before_plot && <>Before you plotted a route there: {beforePlotText(before_plot.class)}.</>}</p>
 			{changes.length > 0 && <Changes changes={changes} />}
 		</details>}
-		{skip && !stop.is_done && !stop.is_left_out && <Button look="quiet" onClick={() => skip(!stop.is_skipped)}>{stop.is_skipped ? "Do not skip" : "Skip"}</Button>}
+		{skip && !stop.is_done && !stop.is_left_out && <Button look="quiet" aria-disabled={busy || undefined} onClick={() => skip(!stop.is_skipped)}>{stop.is_skipped ? "Do not skip" : "Skip"}</Button>}
 	</li>;
 }
 

@@ -2,7 +2,7 @@
 // is known to be new in the public records. docs/EXPEDITION-PROGRESS.md
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { number, type Credentials } from "../../feeds";
+import { FeedHttpError, number, type Credentials } from "../../feeds";
 import { Ago, Badge, Button, Icon } from "../../ui";
 import type { Vec3 } from "../camera";
 import { overview, type Route } from "./draw";
@@ -30,9 +30,9 @@ function Earlier({ trips, chosen, choose }: { trips: readonly TripSummary[]; cho
 }
 
 /** The stops of each leg, the current leg first. */
-function Stops({ trip, fly, skip }: { trip: TripProgress; fly: Fly; skip?: (stop: TripStop, skipped: boolean) => void }) {
+function Stops({ trip, fly, skip, busy }: { trip: TripProgress; fly: Fly; skip?: (stop: TripStop, skipped: boolean) => void; busy: boolean }) {
 	const titles = titlesOf(trip.stops), last = trip.legs.length - 1;
-	const list = (leg: number, label: string) => <ol className={styles.stops} aria-label={label}>{trip.stops.map((stop, i) => stop.leg === leg && <Stop key={i} stop={stop} title={titles[i]} fly={fly}
+	const list = (leg: number, label: string) => <ol className={styles.stops} aria-label={label}>{trip.stops.map((stop, i) => stop.leg === leg && <Stop key={i} stop={stop} title={titles[i]} fly={fly} busy={busy}
 		skip={skip && leg === last ? skipped => skip(stop, skipped) : undefined} />)}</ol>;
 	return <>
 		{trip.legs[last].stops.all > 0 && <><h3>Stops in order</h3>{list(last, "Stops of the expedition")}
@@ -59,7 +59,7 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 	close: () => void;
 }) {
 	const client = useQueryClient();
-	const [viewed, setViewed] = useState<string>();
+	const [viewed, setViewed] = useState<string>(), [notice, setNotice] = useState<string>();
 	const { feed, error, refetch } = useExpeditions(credentials, viewed);
 	const trip = feed?.selected ?? undefined, id = trip?.id;
 	const { trail, error: trailError, refetch: retryTrail } = useTrail(credentials, trip);
@@ -68,13 +68,23 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 	useEffect(() => { if (asked) heading.current?.focus(); }, [asked]);
 	useEffect(() => setAlone(false), [selected?.address]);
 	useEffect(() => setAsking(undefined), [id]);
+	const isDeleted = viewed !== undefined && error instanceof FeedHttpError && error.code === "expedition_not_found";
+	useEffect(() => {
+		if (!isDeleted) return;
+		setViewed(undefined);
+		setNotice("That expedition is no longer there. It was deleted somewhere else.");
+		// The list still has it.
+		void client.invalidateQueries({ queryKey: ["expeditions", credentials.revision] });
+	}, [isDeleted, client, credentials.revision]);
 
 	const route = useMemo(() => trip && { ...routeOf(trip), trail: trail?.steps }, [trip, trail]);
 	useEffect(() => show(route), [route, show]);
 	useEffect(() => () => show(), [show]);
 
+	const section = useRef<HTMLElement>(null), hadFocus = useRef(false);
 	const change = useMutation({
 		mutationFn: (change: TripChange) => changeTrip(change, credentials),
+		onMutate: () => { hadFocus.current = !!section.current?.contains(document.activeElement); setNotice(undefined); },
 		onSuccess: async (answer, { action }) => {
 			await keepAnswer(client, credentials.revision, answer);
 			// A finished one stays on the screen. The active one is what is shown without a choice.
@@ -85,6 +95,11 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 		},
 		onError: () => client.invalidateQueries({ queryKey: ["expeditions", credentials.revision] }),
 	});
+	// What was pressed can be gone or disabled by now. Whoever uses the keyboard goes on from the heading, and not from the top of the page.
+	useEffect(() => {
+		if (!change.isPending && hadFocus.current && !section.current?.contains(document.activeElement)) heading.current?.focus();
+		if (!change.isPending) hadFocus.current = false;
+	}, [change.isPending]);
 	const busy = change.isPending, may = credentials.canMaintain !== false;
 	const places = route ? [route.start, ...route.legs.map(({ to }) => to.position), ...route.marks.map(({ position }) => position), ...(route.trail ?? []).map(({ position_ly }) => pointOf(position_ly))].filter(place => place !== undefined) : [];
 	const showTrip = () => {
@@ -95,21 +110,23 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 		const { center, distance } = overview(places);
 		fly(center, distance);
 	};
-	const skip = trip?.is_active && may && !busy ? (stop: TripStop, skipped: boolean) =>
-		change.mutate({ action: "skip", expedition: trip.id, stop: trip.stops.indexOf(stop), name: stop.name, skipped }) : undefined;
+	const skip = trip?.is_active && may ? (stop: TripStop, skipped: boolean) => {
+		if (!busy) change.mutate({ action: "skip", expedition: trip.id, stop: trip.stops.indexOf(stop), name: stop.name, skipped });
+	} : undefined;
 	const ask = (question: Asking) => ({ "aria-expanded": asking === question, disabled: busy, onClick: () => setAsking(asking === question ? undefined : question) });
 	const gone = error && !isMissing(error) ? "The expedition could not be read." : undefined;
 	const status = trip ? `${trip.is_active ? "" : "Finished · "}${progressText(trip)}`
 		: isMissing(error) ? "This server keeps no expeditions." : gone ?? (!feed ? "Loading…" : "No expedition is active.");
 	const missing = trip && journalText(trip), current = trip?.legs.at(-1);
-	return <section className={`panel ${styles.expedition}`} data-alone={alone || undefined} aria-labelledby={headingId} aria-busy={busy}>
+	return <section ref={section} className={`panel ${styles.expedition}`} data-alone={alone || undefined} aria-labelledby={headingId} aria-busy={busy}>
 		<div className="system-panel-header"><h2 id={headingId} ref={heading} tabIndex={-1}>Expedition</h2>
 			{current && <Badge tone="accent">{aimTitle(current.aim)}</Badge>}
 			<button type="button" aria-expanded={open} aria-controls={contentId} aria-label={open ? "Fold the expedition" : "Unfold the expedition"} onClick={() => { setOpen(!open); setAlone(false); }}><Icon name={open ? "chevron-down" : "chevron-up"} /></button>
 			<button type="button" onClick={close} aria-label="Hide the expedition">×</button></div>
 		<p className={styles.status} role="status">{status}</p>
+		{notice && <p className={styles.warning} role="alert">{notice}</p>}
 		{change.error && <p className={styles.warning} role="alert">{change.error.message}</p>}
-		{trip?.is_active && <NextStop trip={trip} fly={fly} skip={open && skip ? stop => skip(stop, true) : undefined} />}
+		{trip?.is_active && <NextStop trip={trip} fly={fly} busy={busy} skip={open && skip ? stop => skip(stop, true) : undefined} />}
 		<div id={contentId} hidden={!open}>
 			{gone && <><p className="readout">{trip ? "This is from before. It is read again by itself." : "Try again in a moment."}</p><Button onClick={() => void refetch()}>Try again</Button></>}
 			{trip && <>
@@ -125,7 +142,7 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 				{asking === "back" && trail && <WayBack trail={trail} trip={trip} left={stopsLeft(trip).length} disabled={busy} cancel={() => setAsking(undefined)}
 					go={stops => change.mutate({ action: "change_aim", expedition: trip.id, aim: current!.aim, stops })} />}
 				<TrailLog key={trip.id} trail={trail} trip={trip} failed={!!trailError} retry={() => void retryTrail()} choose={choose} />
-				<Stops trip={trip} fly={fly} skip={skip} />
+				<Stops trip={trip} fly={fly} skip={skip} busy={busy} />
 				<details className={styles.more}><summary>Compared with the public records</summary><Records trip={trip} /><h3>What this proves</h3><p className="readout">{feed!.caveat}</p></details>
 				<p className="readout">Started <Ago time={trip.started_at} />{trip.ended_at && <> · finished <Ago time={trip.ended_at} /></>}{trip.parts.length > 1 && ` · resumed ${trip.parts.length === 2 ? "once" : `${number(trip.parts.length - 1)} times`}`}{trip.progress.passed > 0 && ` · went past ${plural(trip.progress.passed, "stop")}`}</p>
 				<div className="controls">
@@ -142,7 +159,7 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 				<p className="readout">For a list of stops with gaps in the public records, choose “Color by”, then “Exploration potential”, then “Plan expedition”, and start it there.</p>
 			</> : <p>Nothing is under way.</p>)}
 			{!may && <p className="readout">Only an administrator can start or change an expedition.</p>}
-			{feed && <Earlier trips={feed.expeditions} chosen={id} choose={({ id, is_active }) => { setViewed(is_active ? undefined : id); heading.current?.focus(); }} />}
+			{feed && <Earlier trips={feed.expeditions} chosen={id} choose={({ id, is_active }) => { setNotice(undefined); setViewed(is_active ? undefined : id); heading.current?.focus(); }} />}
 		</div>
 	</section>;
 }

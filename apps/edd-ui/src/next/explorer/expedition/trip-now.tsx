@@ -8,7 +8,7 @@ import { aims, awayText, todoText } from "./trail";
 import { plural } from "./words";
 import styles from "./panel.module.css";
 
-export function NextStop({ trip, skip, fly }: { trip: TripProgress; skip?: (stop: TripStop) => void; fly: (to: Vec3) => void }) {
+export function NextStop({ trip, skip, busy, fly }: { trip: TripProgress; skip?: (stop: TripStop) => void; busy: boolean; fly: (to: Vec3) => void }) {
 	const [next, after] = stopsLeft(trip), { remaining, stops } = trip.progress;
 	if (!next) return <p>{remaining ? "The stops that are left have no address, so your journal cannot be matched with them." : stops ? "Every stop is done or skipped. Add one, change the aim, or finish." : "Fly where you like. Every system that you visit goes on the trail."}</p>;
 	const away = awayText(trip, next);
@@ -17,7 +17,7 @@ export function NextStop({ trip, skip, fly }: { trip: TripProgress; skip?: (stop
 		<div className={`${styles.name} ${styles.big}`}><button type="button" onClick={() => fly(placeOf(next))}>{next.name}</button><CopyButton text={next.name} /></div>
 		<p>{todoText(next)}</p>
 		<div className={styles.after}>{after ? <span>Then {after.name}{remaining > 2 && `, and ${number(remaining - 2)} more`}</span> : <span>The last stop</span>}
-			{skip && <Button look="quiet" aria-label={`Skip ${next.name}`} onClick={() => skip(next)}>Skip</Button>}</div>
+			{skip && <Button look="quiet" aria-label={`Skip ${next.name}`} aria-disabled={busy || undefined} onClick={() => skip(next)}>Skip</Button>}</div>
 	</div>;
 }
 

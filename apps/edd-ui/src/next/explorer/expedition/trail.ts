@@ -48,13 +48,21 @@ export const legText = ({ aim, jumps, credits }: Pick<Found, "jumps" | "credits"
 export const tripTitle = ({ first_stop, last_stop, aims }: TripSummary) => first_stop && last_stop
 	? first_stop === last_stop ? first_stop : `${first_stop} to ${last_stop}` : aims.map(aimTitle).join(", then ");
 
-/** The systems of the trail in reverse, from where the commander is. Each comes once, where they would reach it first. */
+/**
+ * The systems from where the commander is back to the start. What they flew out and back again is left out, so on the
+ * way back it goes on toward the start, and never out again. Each system comes once.
+ */
 export function wayBack(steps: readonly TrailStep[], here: string | undefined, most: number): NewStop[] {
-	const seen = new Set([here]), stops: NewStop[] = [];
-	for (const { address, name, position_ly } of steps.toReversed()) {
+	const way: TrailStep[] = [], places = new Map<string, number>();
+	for (const step of steps) {
+		const before = places.get(step.address);
+		if (before === undefined) places.set(step.address, way.push(step) - 1);
+		else for (const { address } of way.splice(before + 1)) places.delete(address);
+	}
+	const stops: NewStop[] = [];
+	for (const { address, name, position_ly } of way.reverse()) {
 		if (stops.length === most) break;
-		if (seen.has(address) || !position_ly) continue;
-		seen.add(address);
+		if (address === here || !position_ly) continue;
 		stops.push({ kind: "waypoint", address, name: name ?? `System ${address}`, position_ly: [position_ly[0], position_ly[1], position_ly[2]] });
 	}
 	return stops;

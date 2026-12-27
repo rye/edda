@@ -12,7 +12,7 @@ import type { Field, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { currentPowers, formerPowers } from "./powers";
 import { colonyPresets } from "./search-presets";
-import { WithStance } from "./stances/button";
+import { StanceMark, WithStance } from "./stances/button";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import styles from "./search-colonies.module.css";
 import { Ago, Badge, ButtonLink, Meter, SystemName, type IconName } from "./ui";
@@ -57,7 +57,7 @@ function facts(colony: Colony): Facts {
 	return [
 		["Claim from", claim ? <>
 			<StationLink station={claim}>{stationName(claim)}</StationLink> in {system(claim.system)}
-			<small>{ly(claim.distance_ly)} away. {claim.faction ? `Owned by ${claim.faction}. ` : "Nobody reported its owner. "}{claim.docked_at ? <>Contact seen <Ago time={claim.docked_at} />.</> : "Nobody reported when."}</small>
+			<small>{ly(claim.distance_ly)} away. {claim.faction ? <>Owned by {claim.faction}<StanceMark kind="faction" name={claim.faction} />. </> : "Nobody reported its owner. "}{claim.docked_at ? <>Contact seen <Ago time={claim.docked_at} />.</> : "Nobody reported when."}</small>
 		</> : !isShort && <>No contact known<small>No port within 15 ly is known to have a colonization contact.</small></>],
 		["Bodies", bodies && bodies.stars + bodies.planets > 0 && <>{count(bodies.landable, "landable world")}
 			<small>{bodies.kinds.map(({ class: name, count }) => `${count} × ${classWords({ class: name }) ?? name}`).join(", ")}</small></>],

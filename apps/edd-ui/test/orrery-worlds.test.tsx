@@ -62,6 +62,10 @@ describe("the map of Earth", () => {
 		for (const [x, y] of [[20, 5], [100, 60], [-100, 45], [-60, -10], [135, -25], [47, -20], [10, 50]]) expect(land(x!, y!)).toBe(true);
 		for (const [x, y] of [[-30, 30], [-150, 0], [80, -30], [-20, -30], [170, 30]]) expect(land(x!, y!)).toBe(false);
 	});
+	test("has the larger islands, too, and is drawn only once", () => {
+		for (const [x, y] of [[175.5, -39], [170.5, -44], [-19, 65], [-79, 22], [110, -7.3], [121, 16], [125, 7.5], [146.5, -42]]) expect(land(x!, y!), `${x}, ${y}`).toBe(true);
+		expect(earthMap()).toBe(map);
+	});
 	test("has a third of the planet as land", () => {
 		let above = 0, all = 0;
 		for (let y = 0; y < earthHeight; y++) for (let x = 0; x < earthWidth; x++) {

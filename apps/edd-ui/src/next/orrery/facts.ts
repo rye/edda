@@ -1,4 +1,5 @@
 /** What is known about a body, in words. Whatever nobody reported is left out, and never shown as 0. */
+import { ringName } from "../places/body-tree";
 import { words } from "../words";
 import { classKey } from "./looks";
 import { KNOWN_DAYS, offsetAt, placeAt } from "./orbits";
@@ -74,10 +75,6 @@ export function stationType(station: SystemStation) {
 export const onSurface = (station: SystemStation) => /^(planetary_|settlement|surface_|dockable_planet)/.test(station.type ?? "");
 
 export const ringClass = (ring: Ring) => ring.class ? words(ring.class).replace("Metal rich", "Metal-rich") : "Unknown material";
-/** What is left of the name of a ring without that of its body. */
-export const ringName = (ring: Ring, body: string) =>
-	ring.name?.startsWith(`${body} `) ? ring.name.slice(body.length + 1) : ring.name ?? `Ring ${ring.ordinal}`;
-
 export type RingFacts = { name: string; kind: string; span: string; hotspots: string[] };
 export function ringFacts({ body, rings, fullName }: Entry): RingFacts[] {
 	return rings.map(ring => ({

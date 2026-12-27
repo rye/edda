@@ -35,6 +35,7 @@
 	border: 1px solid var(--orr-line); border-radius: var(--radius, .19rem); padding: .32rem .75rem; background: var(--orr-panel); color: var(--orr-text); font-size: .86rem; cursor: pointer;
 }
 .orr button:hover:not(:disabled) { border-color: var(--orr-accent); }
+.orr :is(h1, h2, h3) button { min-height: 0; padding: 0; border: 0; background: none; }
 .orr button:disabled { opacity: .45; cursor: default; }
 .orr button[aria-pressed=true] { background: color-mix(in srgb, var(--orr-accent) 16%, var(--orr-ground)); border-color: rgb(255 154 46 / 65%); color: var(--orr-accent); }
 .orr small { color: var(--orr-muted); font-size: .78rem; }
@@ -49,6 +50,7 @@
 .orr-title { min-width: 0; margin-inline-end: auto; pointer-events: none; text-shadow: 0 0 .5rem var(--orr-ground); }
 .orr-title h2 { font-family: var(--display); font-size: clamp(1.35rem, 2.6vw, 2.1rem); font-weight: 700; line-height: 1.12; letter-spacing: .01em; overflow-wrap: anywhere; }
 .orr-title h2 a { text-decoration-color: transparent; pointer-events: auto; }
+.orr-title h2 button { pointer-events: auto; }
 .orr-title h2 a:hover { text-decoration-color: currentColor; }
 .orr-title p { color: var(--orr-muted); font-size: .86rem; }
 .orr-title .orr-missing { font-size: .78rem; opacity: .85; }
@@ -134,7 +136,8 @@
 
 .orr-side { position: absolute; z-index: 3; top: 5.6rem; right: 1.1rem; width: min(21rem, max(34vw, 18rem)); pointer-events: none; }
 .orr-facts {
-	pointer-events: auto; max-height: calc(100dvh - 21rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
+	/* The time and the notes below it can take several lines. */
+	pointer-events: auto; max-height: min(100dvh - 21rem, var(--orr-height, 100dvh) - var(--orr-low, 0px) - 6.1rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
 	background: var(--orr-panel); border: 1px solid var(--orr-line); border-radius: var(--radius); backdrop-filter: blur(10px);
 }
 .orr[data-view=map] .orr-facts { max-height: calc(100dvh - 11.5rem); }
@@ -181,7 +184,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-lands { fill: none; stroke: var(--orr-second); stroke-width: 1.4; opacity: .85; stroke-linecap: round; }
 .orr-ports { stroke-linecap: butt; stroke-width: 1.6; opacity: 1; transform: translateY(var(--at)) scale(max(1 / var(--zoom, 1), var(--least))); }
 .orr-lives { fill: rgb(95 208 143 / 35%); stroke: var(--ok, #5fd08f); stroke-width: 1; stroke-linejoin: round; }
-.orr-map { z-index: 1; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.orr-map { z-index: 1; touch-action: none; cursor: grab; }
 .orr-map:active { cursor: grabbing; }
 .orr-map-over { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
 .orr .orr-spot {
@@ -260,7 +263,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr[data-embedded] .orr-measure { left: var(--orr-edge); bottom: 1rem; }
 .orr[data-embedded] .orr-legend { left: var(--orr-edge); }
 .orr[data-embedded] .orr-title h1 { font-size: clamp(1.7rem, 3vw, 2.5rem); line-height: 1.05; letter-spacing: -.01em; }
-.orr[data-embedded] .orr-title h1 button { pointer-events: auto; background: none; border-color: transparent; }
+.orr[data-embedded] .orr-title h1 button { pointer-events: auto; }
 .orr[data-embedded] .orr-title > p { margin-top: .3rem; }
 .orr[data-embedded] .orr-title > p + p { margin-top: 0; }
 /* The time and the list of bodies, further down on the page. */
@@ -274,7 +277,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 
 /* What belongs to the galaxy map makes room. */
 .explorer:has(> .orr) { position: relative; }
-.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-notices) { opacity: calc(1 - var(--orr-away, 0)); pointer-events: none; }
+.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-corner) { opacity: calc(1 - var(--orr-away, 0)); pointer-events: none; }
 .system-open { margin-top: .6rem; width: 100%; border-color: var(--accent); color: var(--accent); }
 .explorer[data-fullscreen=filled]:has(> .orr) { position: fixed; }
 /* Nobody used a key to come back here, and a ring in the middle would look like another selected system. */
@@ -299,8 +302,13 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 /* Keep the time and scale on one row even as the scale description changes. */
 @media (width > 960px) {
 	.orr[data-buttons] .orr-bar { flex-wrap: nowrap; }
-	.orr[data-buttons] .orr-scale { flex: 1; min-width: 0; flex-wrap: nowrap; justify-content: end; height: 3.75rem; }
-	.orr[data-buttons] .orr-scale p { max-height: 100%; overflow: auto; }
+	/* What is beside the time goes below it before this gets too narrow for its text. */
+	.orr[data-buttons] .orr-time { row-gap: .1rem; }
+	.orr[data-buttons] .orr-scale { flex: 1 0 20rem; flex-wrap: nowrap; justify-content: end; height: 3.75rem; }
+	.orr[data-buttons] .orr-scale:has(.orr-outside:not([hidden])) { flex-basis: 30rem; }
+	.orr[data-buttons] .orr-scale p { max-height: 100%; overflow: auto; line-height: 1.4; }
+	.orr[data-buttons] .orr-outside { flex: none; min-width: 0; }
+	.orr[data-buttons] .orr-outside[hidden] { display: none; }
 }
 
 /* All of the options in a row would push each other down onto the panel. */
@@ -360,9 +368,11 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr:not([data-embedded]) {
 		--orr-aside: min(21rem, 46vw);
 		.orr-head { flex-wrap: nowrap; align-items: center; gap: .7rem; padding: .45rem .7rem; }
-		.orr-title { flex: 1; display: flex; align-items: baseline; gap: .7rem; overflow: hidden; }
+		.orr-title { flex: 1; display: flex; align-items: baseline; gap: .7rem; overflow-x: clip; }
 		.orr-title > * { white-space: nowrap; text-wrap: nowrap; }
-		.orr-title h2 { flex: none; max-width: 100%; font-size: 1.2rem; overflow: hidden; text-overflow: ellipsis; }
+		.orr-title h2 { flex: none; display: flex; align-items: center; max-width: 100%; font-size: 1.2rem; }
+		.orr-title h2 > a { overflow: hidden; text-overflow: ellipsis; }
+		.orr-title h2 > button { flex: none; }
 		.orr-title p { overflow: hidden; text-overflow: ellipsis; font-size: .8rem; }
 		.orr-title :is(p:has(~ [data-failed]), .orr-missing + .orr-missing) { display: none; }
 		.orr-tools { flex: none; flex-wrap: nowrap; }

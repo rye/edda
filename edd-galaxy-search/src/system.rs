@@ -35,7 +35,9 @@ fn one() -> i64 {
 	1
 }
 
+mod catalog;
 mod survey;
+pub use catalog::CatalogState;
 pub use survey::Survey;
 
 /// What a system must be like. A filter that is left out accepts everything, and
@@ -89,6 +91,12 @@ pub struct SystemSearch {
 	/// Adds survey evidence and counts of leads within 30 ly among returned systems.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub survey: Option<Survey>,
+	/// Any of these states of the public catalog of bodies. Each result then has
+	/// `catalog` with its state, the reported total, the cataloged stars and planets,
+	/// the gap between them and the ages of the scans. Undated, `no_total` and
+	/// `missing_bodies` are where a visit can add the most.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub catalog: Vec<CatalogState>,
 	/// Only destinations strictly under 15 ly from another inhabited system
 	/// controlled by this minor faction. Returns the nearest such departure.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -273,6 +281,11 @@ impl<'a> Plan<'a> {
 		if self.search.survey.is_some() {
 			query.push(" || jsonb_build_object('survey', f.survey)");
 		}
+		if !self.search.catalog.is_empty() {
+			// Out here it is read for the rows of the answer only.
+			query.push(" || jsonb_build_object('catalog', ");
+			query.push(catalog::evidence("f")).push(")");
+		}
 		if self.has_departure() {
 			query.push(" || jsonb_build_object('departure', f.departure)");
 		}
@@ -345,6 +358,10 @@ impl<'a> Plan<'a> {
 			query.push(" AND s.body_count <= ").push_bind(most);
 		}
 		self.push_age(query);
+		if !search.catalog.is_empty() {
+			query.push(" AND ");
+			query.push(catalog::any_of(&search.catalog, "s"));
+		}
 		for (condition, codes) in [
 			("s.allegiance = ANY($)", &self.allegiances),
 			("s.government = ANY($)", &self.governments),

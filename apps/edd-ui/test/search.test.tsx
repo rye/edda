@@ -6,7 +6,8 @@ import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
 import { patience } from "../src/next/private-reads";
-import { atmospheres, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
+import { roundDown } from "../src/next/search-api";
+import { atmospheres, catalogStates, genera, modes, rawMaterials, stationServices } from "../src/next/search-modes";
 import { starClasses } from "../src/next/explorer/stellar";
 import { dashboardRouter } from "../src/next/shell";
 import { ageText } from "../src/next/ui/time";
@@ -174,6 +175,9 @@ test("option lists match the Rust lists", async () => {
 	const report = await Bun.file(`${import.meta.dir}/../../../edd-galaxy-model/src/report.rs`).text();
 	const materials = report.match(/pub const MATERIALS: \[&str; 25\] = \[([^\]]*)\]/)![1];
 	expect([...materials.matchAll(/"([a-z]+)"/g)].map(match => match[1])).toEqual([...rawMaterials]);
+	const catalog = await Bun.file(`${import.meta.dir}/../../../edd-galaxy-search/src/system/catalog.rs`).text();
+	const states = catalog.match(/fn name\(self\)[^{]*\{([\s\S]*?)\n\t\}/)![1];
+	expect([...states.matchAll(/=> "([a-z_]+)"/g)].map(match => match[1]).sort()).toEqual(Object.keys(catalogStates).sort());
 });
 
 test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
@@ -192,6 +196,7 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		[systems, { q: address }, `?mode=systems&q=%22${address}%22`],
 		[systems, { star_classes: "K,DA", min_population: "1", max_population: "5000", allegiances: "Pilots Federation", min_bodies: "0", min_age_days: "30", radius_ly: "500", system: address },
 		`?mode=systems&min_population=1&max_population=5000&min_bodies=0&min_age_days=30&radius_ly=500&star_classes=K%2CDA&allegiances=Pilots+Federation&system=${address}`],
+		[systems, { catalog: "missing_bodies,undated", radius_ly: "50" }, "?mode=systems&catalog=missing_bodies%2Cundated&radius_ly=50"],
 		[exploration, { kind: "biology", genus: "Brain Trees", include_unconfirmed: "true", max_gravity_g: "0.4" },
 		"?mode=exploration&kind=biology&genus=Brain+Trees&include_unconfirmed=true&max_gravity_g=0.4"],
 	] as const) {
@@ -218,6 +223,7 @@ test("unusable URL values are reported instead of sent or dropped", () => {
 	expect(invalid({ mode: "stations", services: "Repair,Moon Landing" })).toEqual(["services"]);
 	expect(invalid({ mode: "treasure", commodity: "Gold" })).toEqual(["mode"]);
 	expect(invalid({ mode: "systems", star_classes: "K5" })).toEqual(["star_classes"]);
+	expect(invalid({ mode: "systems", catalog: "unvisited" })).toEqual(["catalog"]);
 	expect(invalid({ mode: "systems", min_population: 2, max_population: 1, min_bodies: 3, max_bodies: 3, min_age_days: 9, max_age_days: 8 })).toEqual(["max_population", "max_age_days"]);
 	// Parameters of the other side or mode do not apply.
 	expect(invalid({ commodity: "Gold", min_demand: -1, services: "Moon Landing" })).toEqual([]);
@@ -231,6 +237,7 @@ test("handwritten links keep search text as written and small numbers survive", 
 	const read = (url: string) => decodeSearch(modes, parseSearch(url));
 	expect(read("?commodity=1e3").draft.commodity).toBe("1e3");
 	expect(read("?commodity=null").draft.commodity).toBe("null");
+	expect(read("?mode=stations&name=007").draft.name).toBe("007");
 	expect(read(`?mode=systems&q=${address}`).draft.q).toBe(address);
 	expect(Object.keys(read("?commodity=Gold&commodity=Silver").invalid)).toEqual(["commodity"]);
 	const small = read(stringifySearch(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", radius_ly: "0.0000001" })));
@@ -258,6 +265,7 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
 		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
 	});
+	expect(request(stations, { name: "Fixture", material_trader: "raw" }).body!.filter).toEqual({ name: "Fixture", material_trader: "raw", include_carriers: false });
 	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
 	const bodies = (filter: object) => ({ path: explorationPath, body: { radius_ly: 100, limit: 20, filter } });
@@ -271,6 +279,8 @@ test("each mode builds the request its route accepts", () => {
 	] as const) expect(request(exploration, { ...everything, kind })).toEqual(bodies({ ...filter, max_age_hours: 24 }));
 	expect(request(exploration, {})).toEqual(bodies({ no_footfall: true }));
 	expect(request(exploration, { kind: "value" })).toEqual(bodies({ min_value_cr: 0, order: "distance" }));
+	expect(request(exploration, { ...everything, kind: "class", body_class: "water_world" })).toEqual(bodies({ classes: ["water_world"], order: "value", landable: true, max_age_hours: 24 }));
+	expect(request(exploration, { kind: "class" })).toEqual(bodies({ classes: ["earth_like"], order: "distance" }));
 	for (const [fields, signals] of [
 		[{}, [{ name: "biological" }]],
 		[{ min_bio_count: "3" }, [{ name: "biological", min_count: 3 }]],
@@ -286,6 +296,8 @@ test("each mode builds the request its route accepts", () => {
 	});
 	expect(request(systems, { survey: "scanned_only" }).body!.filter).toEqual({ survey: "scanned_only" });
 	expect(request(systems, { survey: "", min_leads: "9", rocky: "true" }).body!.filter).toEqual({});
+	expect(request(systems, { catalog: "undated,no_total,missing_bodies", survey: "overview" }).body!.filter)
+		.toEqual({ catalog: ["missing_bodies", "no_total", "undated"], survey: "overview" });
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
 	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { limit: 20, filter: { name_prefix: "Col 285 & more" } } });
 	expect(request(systems, {
@@ -579,7 +591,7 @@ test("a sale in order of price shows whether demand covers the cargo", async () 
 		rows, search_complete: false, searched_radius_ly: 130.04, center_context: confirmed,
 	}), async ({ all, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
-		expect(text(status)).toStartWith("2 markets found. Highest price first.The search ran out of time. Only results within 130 ly are complete.");
+		expect(text(status)).toStartWith("Searched only 130 of 500 ly. The search ran out of time, so nothing is known farther out.2 markets found within 130 ly. Highest price first. Only that area was compared, so there may be better ones farther out.");
 		expect(all("tbody tr").map(row => [...row.children].slice(2, 5).map(cell => cell.textContent))).toEqual([["Highest60,000 Cr", "700 t", "Yes"], ["50,000 Cr", "100 t", "No"]]);
 	});
 	expect(commodities.order({ side: "buy", buy_order: "price" }).text).toBe("Lowest price first.");
@@ -605,7 +617,7 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 	}), async ({ all, calls, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(calls[0]).toMatchObject({ path: systemPath, body: { filter: { star_classes: ["K"], min_population: 1 } } });
-		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
+		expect(text(status)).toStartWith("Searched only 41.2 of 100 ly. The search ran out of time, so nothing is known farther out.2 systems found within 41.2 ly. Nearest first.Centered on your last");
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
 			["AsterOn the map", "3.7 ly", "K star", "12", "45,000", "Pilots federation", "1 year ago"],
 			["Unnamed systemOn the map", "9 ly", "K giant", "Unknown", "1", "Unknown", "Unknown"],
@@ -615,6 +627,194 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 		await waitFor(() => text(status).startsWith("No matches."));
 		expect(text(status)).not.toContain("ran out of time");
 		expect(text(status)).toContain("unknown values never match");
+	});
+});
+
+const stopped = (radius: number | null | undefined, rows: object[] = []) => ({ rows, search_complete: false, searched_radius_ly: radius, center_context: confirmed });
+const recovery = ".search-recovery";
+const chips = ({ all }: Page) => all(`${recovery} [aria-pressed]`).map(chip => [chip.textContent, chip.getAttribute("aria-pressed")]);
+
+test("a covered radius is never rounded up", () => {
+	expect(roundDown(0)).toBe(0);
+	expect(roundDown(0.29999999999999993)).toBeLessThanOrEqual(0.29999999999999993);
+	expect([482, 481.96, 482.04, 99.99, 1, 0.999, 0.046, 0.0000001].map(roundDown)).toEqual([482, 481.9, 482, 99.9, 1, 0.99, 0.046, 0.0000001]);
+});
+
+test("a search that stopped early leads with the area it covered and never suggests a wider one", async () => {
+	const url = "/search?commodity=Gold&side=sell&radius_ly=10000&min_pad=large";
+	await page(url, () => Response.json(stopped(482, [marketRow("Rich", { sell_price: 60_000 })])), async fixture => {
+		await fixture.waitFor(() => fixture.all("tbody tr").length === 1);
+		expect(fixture.text(status)).toStartWith("Searched only 482 of 10,000 ly. The search ran out of time, so nothing is known farther out." +
+			"1 market found within 482 ly. Highest price first. Only that area was compared, so there may be better ones farther out.Centered on");
+		expect(chips(fixture)).toEqual([["Search only within 482 ly", "false"], ["Order by nearest first", "false"]]);
+		expect(fixture.text("main")).not.toMatch(/larger|wider/);
+	});
+	await page(url, () => Response.json(stopped(482.96)), async fixture => {
+		await fixture.waitFor(() => fixture.text(status).startsWith("Searched only 482.9 of 10,000 ly."));
+		expect(fixture.text(status)).toContain("No matches within 482.9 ly.");
+		// No order brings up a market where there is none.
+		expect(chips(fixture)).toEqual([["Search only within 482.9 ly", "false"]]);
+		expect(fixture.text("main")).not.toMatch(/larger|wider|No matches\./);
+	});
+	for (const [radius, reason] of [[0, "before it finished any part of the 10,000 ly."], [null, "does not say how far it got."], [undefined, "does not say how far it got."]] as const) {
+		for (const rows of [[], [marketRow("Rich")]]) await page(url, () => Response.json(stopped(radius, rows)), async fixture => {
+			await fixture.waitFor(() => fixture.text(status).startsWith("Coverage was not established."));
+			expect(fixture.text(status)).toContain(reason);
+			expect(fixture.text(status)).toContain(rows.length ? "1 market found. Highest price first. Nearer or better ones may be missing." : "there may be matches at any distance.");
+			expect(fixture.text(status)).not.toMatch(/larger|wider|No matches|within \d/);
+			expect(chips(fixture)).toEqual([["Search only within 10 ly", "false"], ["Order by nearest first", "false"]]);
+			await fixture.click(`${recovery} button`, "Try the same search again");
+			await fixture.waitFor(() => fixture.calls.length === 2);
+			expect(fixture.calls[1].body).toEqual(fixture.calls[0].body!);
+			expect(document.activeElement).toBe(fixture.get(".search-found"));
+		});
+	}
+	// A name is looked for everywhere, and other searches of systems within 100 ly.
+	for (const [query, asked] of [["q=Nowhere", "Searched only 482 ly."], ["min_population=1", "Searched only 82 of 100 ly."]] as const) {
+		await page(`/search?mode=systems&${query}`, () => Response.json(stopped(query.startsWith("q") ? 482 : 82)), async ({ text, waitFor }) => {
+			await waitFor(() => text(status).startsWith(asked));
+			expect(text(status)).toContain("unknown values never match");
+		});
+	}
+});
+
+test("a complete search does not mention coverage, even if the nearest filled the list early", async () => {
+	const rows = Array.from({ length: 20 }, (_, index) => marketRow(`Market ${index}`, { id: String(index) }));
+	for (const [found, said] of [[rows, "20 markets found. Nearest first. There may be more."], [[], "No matches. Try a larger radius and looser limits."]] as const) {
+		await page("/search?commodity=Gold&radius_ly=10000", () => Response.json({ rows: found, search_complete: true, searched_radius_ly: 16, center_context: confirmed }), async ({ all, text, waitFor }) => {
+			await waitFor(() => text(status).startsWith(said));
+			expect(text(status)).not.toMatch(/16|ran out|Coverage/);
+			expect(all(recovery)).toHaveLength(0);
+		});
+	}
+});
+
+test("changes after a stopped search only fill in the form until the search is asked for", async () => {
+	await page(`/search?commodity=Gold&side=sell&radius_ly=10000&min_pad=large&system=${address}`, call => call.path.startsWith("/v1/galaxy/system/") ?
+		Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null }) :
+		Response.json(call.body!.radius_ly === 482 ? { rows: [marketRow("Near")], search_complete: true, searched_radius_ly: 482 } : stopped(482, [marketRow("Rich")])), async fixture => {
+		const { all, calls, click, get, text, value, waitFor } = fixture;
+		await waitFor(() => all("tbody tr").length === 1);
+		// The buttons stay out of what is read out with each change.
+		expect(all(`${status} [aria-pressed]`)).toHaveLength(0);
+		await click(`${recovery} button`, "Order by nearest first");
+		await click(`${recovery} button`, "Search only within 482 ly");
+		expect(chips(fixture).map(([, pressed]) => pressed)).toEqual(["true", "true"]);
+		expect([value("radius_ly"), value("sell_order"), value("min_pad"), calls.length]).toEqual(["482", "distance", "large", 1]);
+		expect(text(status)).toStartWith("Searched only 482 of 10,000 ly.");
+		expect(text(status)).toContain("These results are for the previous search.");
+		await click(`${recovery} button`, "Order by nearest first");
+		expect(value("sell_order")).toBe("price");
+		await click(`${recovery} button`, "Order by nearest first");
+		await click(`${status} button`, "Search again");
+		await waitFor(() => calls.length === 2 && text(status).startsWith("1 market found. Nearest first."));
+		const [first, second] = calls.map(call => call.body!);
+		expect(second).toEqual({ ...first, radius_ly: 482, filter: { ...first.filter as object, order: "distance" } });
+		expect(second.center).toEqual([1, 2, 3]);
+		expect(all(recovery)).toHaveLength(0);
+		expect(document.activeElement).toBe(get(".search-found"));
+	});
+	for (const [url, field] of [["mode=exploration&kind=value&sort=value", "sort"], ["mode=farming", "farming_order"]]) {
+		await page(`/search?${url}`, () => Response.json(stopped(0)), async ({ calls, click, value, waitFor, all }) => {
+			await waitFor(() => all(recovery).length);
+			await click(`${recovery} button`, "Order by nearest first");
+			expect([value(field), calls.length]).toEqual(["distance", 1]);
+		});
+	}
+});
+
+test("a repeat keeps the coverage of the earlier results while it runs and when it fails", async () => {
+	for (const [error, title] of [["galaxy_query_busy", "Search is busy."], ["galaxy_query_timeout", "The search timed out."]]) {
+		let answer = () => Promise.resolve(Response.json(stopped(482, [marketRow("Rich")])));
+		await page("/search?commodity=Gold&radius_ly=10000", () => answer(), async ({ all, submit, text, waitFor }) => {
+			await waitFor(() => all("tbody tr").length === 1);
+			let fail = () => {};
+			const held = new Promise<void>(done => { fail = done; });
+			answer = () => held.then(() => Response.json({ error }, { status: 503 }));
+			await submit();
+			const kept = "These are the results from just now.";
+			await waitFor(() => text(status).startsWith(`Searching…${kept}Searched only 482 of 10,000 ly.`));
+			fail();
+			await waitFor(() => text(status).startsWith(title));
+			expect(text(status)).toContain(kept);
+			expect(text(status)).toContain("Searched only 482 of 10,000 ly.");
+			expect(all("tbody tr")).toHaveLength(1);
+		});
+	}
+});
+
+test("a failed repeat of a search without coverage offers one way to try again", async () => {
+	let fail = false;
+	await page("/search?commodity=Gold", () => fail ? new Response(null, { status: 502 }) : Response.json(stopped(0)), async ({ all, click, text, waitFor }) => {
+		await waitFor(() => all(recovery).length);
+		fail = true;
+		await click(`${recovery} button`, "Try the same search again");
+		await waitFor(() => text(status).startsWith("Search is unavailable."));
+		expect(text(status)).toContain("Coverage was not established.");
+		expect(all("button").filter(({ textContent }) => /^Try .*again$/.test(textContent!)).map(({ textContent }) => textContent)).toEqual(["Try again"]);
+	});
+});
+
+test("gaps in the catalog keep known bodies apart from missing ones and never claim an unvisited system", async () => {
+	let made = 0;
+	const row = (name: string, body_count: number | null, updated_at: string | null, catalog: object) => ({
+		address: String(++made), name, position_ly: [1, 2, 3], distance_ly: 3.74, body_count, population: null, updated_at,
+		catalog: {
+			reported_total: body_count, cataloged: 0, stars: 0, planets: 0, gap: null, no_record_at_least: null, lacking_detail: 0, unknown_kind: 0,
+			route_only: false, newest_scan_at: null, oldest_scan_at: null, unmapped: 0, footfalls: 0, oldest_claim_at: null, ...catalog,
+		},
+	});
+	const answers = [
+		{ search_complete: false, searched_radius_ly: 41.26, rows: [
+			row("Thirty-seven", 37, days(400), { state: "missing_bodies", cataloged: 6, stars: 1, planets: 5, gap: 31, no_record_at_least: 31, lacking_detail: 2, newest_scan_at: days(9), oldest_scan_at: days(400), unmapped: 2, footfalls: 1, oldest_claim_at: days(8) }),
+			row("Lone star", 3, days(1), { state: "missing_bodies", cataloged: 1, stars: 1, gap: 2, no_record_at_least: 1, unknown_kind: 1 }),
+			row("No total", null, days(2), { state: "no_total", cataloged: 1, stars: 1 }),
+			row("Plotted", null, null, { state: "undated", route_only: true }),
+			row("Carrier", null, null, { state: "undated" }),
+		] },
+		{ search_complete: true, searched_radius_ly: 100, rows: [
+			row("Zero", 0, days(1), { state: "zero_total" }),
+			row("Too many", 1, days(1), { state: "inconsistent", cataloged: 2, stars: 1, planets: 1 }),
+			row("Counted", 1, days(1), { state: "count_matches", cataloged: 1, stars: 1 }),
+		] },
+		{ search_complete: false, searched_radius_ly: 12, rows: [] },
+	];
+	let asked = 0;
+	await page("/search?mode=systems&catalog=missing_bodies,no_total,undated", () => Response.json({ center_context: confirmed, ...answers[asked++] }), async page => {
+		const { all, calls, click, submit, text, waitFor } = page;
+		const card = (at: number) => all(".search-card")[at].textContent!;
+		await waitFor(() => all(".search-card").length === 5);
+		expect(calls[0].body).toEqual({ limit: 20, filter: { catalog: ["missing_bodies", "no_total", "undated"] } });
+		expect(text(status)).toContain("Searched only 41.2 of 100 ly.");
+		for (const words of ["A honk supplies the body total", "FSS scans identify the bodies", "Mapping is a separate opportunity", "your own scans are on the Commander page"]) expect(text(status)).toContain(words);
+		expect(text("main")).not.toMatch(/unvisited|never visited|undiscovered/i);
+		expect(facts(page)).toMatchObject({
+			"Catalog": "Bodies missingFSS scans identify bodies", "Bodies not cataloged": "31", "Reported total": "37",
+			"Stars and planets known": "6 (1 star, 5 planets and moons)", "Known without details": "2", "Bodies of unknown type": "0", "Minimum bodies without a record": "31",
+			"Newest scan": "9 days ago", "System last seen": "1 year ago", "Unmapped": "2", "First-footfall leads": "1", "Oldest claim report": "8 days ago",
+		});
+		expect(facts(page, 1)).toMatchObject({ "Bodies not cataloged": "2", "Stars and planets known": "1 (1 star, 0 planets and moons)", "Bodies of unknown type": "1", "Minimum bodies without a record": "1" });
+		expect(facts(page, 2).Catalog).toBe("No body totalA honk gives the total");
+		expect(card(2)).toMatch(/Unknown: .*reported total/);
+		expect(facts(page, 3).Catalog).toBe("Known only from routesA honk gives a date and a total");
+		expect(facts(page, 4).Catalog).toBe("No dated visitA honk gives a date and a total");
+		expect(card(4)).toMatch(/Unknown: .*system last seen/);
+
+		for (const label of ["Fewer bodies", "No body total", "No dated visit", "reported as zero", "More bodies known", "Total matches"]) await click(".search-options label", label);
+		await submit();
+		await waitFor(() => calls.length === 2 && all(".search-card").length === 3);
+		expect(calls[1].body).toEqual({ limit: 20, filter: { catalog: ["zero_total", "inconsistent", "count_matches"] } });
+		expect<(string | undefined)[][]>([0, 1, 2].map(at => [facts(page, at).Catalog, facts(page, at)["Reported total"], facts(page, at)["Bodies not cataloged"]])).toEqual([
+			["Reported as zeroA honk can correct the total", "0", undefined],
+			["More known than reportedA honk can correct the total", "1", undefined],
+			["Total matchesCheck for missing scan details", "1", undefined],
+		]);
+
+		// Time that ran out is not an answer about the systems that were not reached.
+		await click(".search-options label", "reported as zero");
+		await submit();
+		await waitFor(() => calls.length === 3 && text(status).startsWith("Searched only 12 of 100 ly."));
+		expect(text(status)).toContain("No matches within 12 ly.");
 	});
 });
 

@@ -1,0 +1,48 @@
+/** What the controls and the drawing both need. */
+import { zoomStep } from "../explorer/camera";
+
+/**
+ * What a page and the engine expect of each other. Raise it when a change to either needs
+ * the other one: a page that is still open after an update gets the new `/next/orrery.js`.
+ */
+export const engineVersion = 1;
+
+export type Options = { compressed: boolean; grid: boolean; stalks: boolean; names: boolean };
+export const usualOptions: Options = { compressed: false, grid: true, stalks: false, names: true };
+
+/** Simulated seconds in a second. 1 is the real time. */
+export const speeds = [
+	{ rate: 1, name: "Real time" }, { rate: 3_600, name: "1 hour a second" }, { rate: 21_600, name: "6 hours a second" }, { rate: 86_400, name: "1 day a second" },
+	{ rate: 604_800, name: "1 week a second" }, { rate: 2_592_000, name: "30 days a second" }, { rate: 31_536_000, name: "1 year a second" },
+] as const;
+
+/** Milliseconds, like `Date.now()`, and simulated seconds in a second. */
+export type Clock = { time: number; rate: number; playing: boolean };
+
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
+/** Light-seconds in a few digits. */
+export const lightSeconds = (value: number) => `${value >= 10 ? number.format(value) : small.format(value)} ls`;
+
+export type View = "orrery" | "map";
+/** What the URL says about the view of a system. */
+export const readPlace = ({ view, body }: Record<string, unknown>): { view?: View; body?: number } => ({
+	view: view === "orrery" || view === "map" ? view : undefined, body: /^\d{1,6}$/.test(String(body ?? "")) ? Number(body) : undefined,
+});
+
+/** Whether somebody asked their device for less motion. */
+export const stillMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+/** The zoom of one press of a key, as the logarithm of its factor. */
+export const keyZoom = Math.log(zoomStep) * 1.6;
+
+const rememberedScale = "edda.orrery.compressed";
+/** The usual options, with the scale that somebody chose before. */
+export function rememberedOptions(): Options {
+	try { return { ...usualOptions, compressed: window.localStorage.getItem(rememberedScale) === "1" }; } catch { return usualOptions; }
+}
+export function rememberOptions({ compressed }: Options) {
+	try {
+		if (compressed) window.localStorage.setItem(rememberedScale, "1");
+		else window.localStorage.removeItem(rememberedScale);
+	} catch { /* The browser may disable persistence. */ }
+}

@@ -4,6 +4,8 @@ import { outcomes } from "../test/eddn-fixtures";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
+import { largeSystem, missingElements } from "../test/orrery-fixtures";
+import { binary, scanned, showcase, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
@@ -16,6 +18,14 @@ const now = Date.now();
 const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
 const seconds = (days: number) => Math.floor((now - days * 86_400_000) / 1000);
 const system = { address: "7207301546731", name: "Velloran Reach", position_ly: [412.5, -38.25, 1907.75], updated_at: ago(5) };
+
+/** Systems with orbits, all of them in the same place and as if scanned a few days ago. */
+const unplaced = { ...missingElements, bodies: missingElements.bodies.map(({ body_id, parent_id, name, kind, class: type }) => ({ body_id, parent_id, name, kind, class: type })) };
+const lone = { address: "7207301546790", name: "Cinder Post", body_count: 1, bodies: [{ body_id: 0, name: "Cinder Post", kind: "star" as const, class: "M", subclass: 5, luminosity: "V", radius_km: 251_000, arrival_ls: 0, scanned_at: scanned }] };
+/** Somebody was there, and nobody has reported what they found. */
+const unseen = { address: "7207301546999", name: "Hollow Meridian", bodies: null };
+const orbits = new Map([wide, showcase, binary, largeSystem, unplaced, lone, unseen].map(record =>
+	[record.address, { ...JSON.parse(JSON.stringify(record).replaceAll(scanned, ago(5))) as object, position_ly: system.position_ly, updated_at: ago(5) }]));
 
 const person = (admin: boolean) => ({
 	account: { id: "p1", name: admin ? "Maren Holt" : "Tobin Ames", email: admin ? "maren@example.test" : "tobin@example.test", is_admin: admin },
@@ -123,6 +133,8 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	].slice(0, commanders) });
 	const body = request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
 	if (pathname.startsWith("/v1/galaxy/system/") && state === "down") return reply({ error: "unavailable" }, 503);
+	const known = orbits.get(pathname.slice("/v1/galaxy/system/".length));
+	if (known) return reply(known);
 	const place = answerPlace(pathname, searchParams, body) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -168,7 +180,17 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 	/** A script that does something else on the page first. */
 	act?: string;
 	/** How long nothing may change before the picture, in milliseconds. */
-	quiet?: number }
+	quiet?: number;
+	/** Wider windows have no such state. */
+	widest?: number;
+	/** Also in windows that are wide and low, such as those of a phone on its side. */
+	low?: boolean;
+	/** Shows only what is in the window without scrolling, and not the whole page. */
+	fold?: boolean;
+	/** Stops at this part of the way from the galaxy map, 0, into the selected system, 1. */
+	share?: number }
+
+const inside = (address: string, view: string) => `/explorer?m=3d&t=${system.position_ly.join(",")}&d=2&yaw=20&pitch=30&system=${address}${view && `&view=${view}`}`;
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
@@ -180,6 +202,20 @@ export const pages: Page[] = [
 	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
 	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
+	{ name: "orrery-on-the-way", path: inside(wide.address, ""), share: 0.55 },
+	{ name: "orrery", path: inside(wide.address, "orrery") },
+	{ name: "orrery-body", path: inside(showcase.address, "orrery&body=5"), low: true },
+	{ name: "orrery-none", path: inside(unseen.address, "orrery") },
+	{ name: "orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1100 },
+	{ name: "orrery-stars", path: inside(binary.address, "orrery") },
+	{ name: "orrery-large", path: inside(largeSystem.address, "orrery") },
+	{ name: "orrery-map", path: inside(showcase.address, "map") },
+	{ name: "orrery-map-body", path: inside(showcase.address, "map&body=3"), low: true },
+	{ name: "orrery-map-stars", path: inside(binary.address, "map") },
+	{ name: "orrery-map-unplaced", path: inside(missingElements.address, "orrery") },
+	...[["", showcase.address], ["-body", `${showcase.address}?body=5`], ["-map", `${showcase.address}?view=map`], ["-one-star", lone.address], ["-large", largeSystem.address], ["-unplaced", unplaced.address], ["-none", "7207301546800"]]
+		.map(([more, where]): Page => ({ name: `system-view${more}`, path: `/system/${where}${where.includes("?") ? "&" : "?"}tab=map`, quiet: 2000 })),
+	{ name: "system-view-fold", path: `/system/${showcase.address}?tab=map`, quiet: 2000, fold: true }, { name: "system-view-body-fold", path: `/system/${showcase.address}?body=5&tab=map`, quiet: 2000, fold: true },
 	...searchPages,
 	...placePages,
 	{ name: "commander", path: "/commander" },

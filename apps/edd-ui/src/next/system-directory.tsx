@@ -53,7 +53,8 @@ function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSign
 		queryKey: ["system-directory", revision, path],
 		enabled: path !== undefined,
 		queryFn: ({ signal }) => read(signal, token),
-		...patient ? whenBusy : { retry: false },
+		// The map and the page of a system share one answer, and whoever comes back finds it there.
+		...patient ? { ...whenBusy, staleTime: 300_000, gcTime: 300_000 } : { retry: false },
 	});
 	const refused = query.error instanceof ReaderRefused;
 	useEffect(() => {
@@ -258,20 +259,23 @@ function Bodies({ bodies, total }: { bodies: Body[]; total?: number | null }) {
 	</details>;
 }
 
-export function SystemInspector({ address, summary, record, close }: {
+export function SystemInspector({ address, summary, record, close, open }: {
 	address?: string;
 	summary?: DirectorySystem;
 	record: ReturnType<typeof useSystemRecord>;
 	close: () => void;
+	/** Goes into the system, where the page can do that. */
+	open?: () => void;
 }) {
 	const data = record.data;
 	const observed = data?.updated_at ?? summary?.updated_at;
 	const panel = useRef<HTMLElement>(null);
-	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [address]);
+	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
 		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
+			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}
 			{validSearchCenter(address) && <p className="controls">
 				<Link to="/system/$address" params={{ address }}>Open system page</Link>
 				<Link to="/search" search={{ mode: "stations", system: address }}>Find stations nearby</Link>
@@ -304,7 +308,7 @@ export function CellSystems({ cell, select, close }: {
 	})}`;
 	const results = useDirectoryQuery(path, (signal, token) => readJson<DirectoryAnswer>(path, signal, token));
 	const panel = useRef<HTMLElement>(null);
-	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [path]);
+	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [path]);
 	return <section ref={panel} className="panel system-panel" aria-label="Systems in cell">
 		<div className="system-panel-header"><h2>Systems in cell</h2>
 			<button type="button" onClick={close} aria-label="Close cell results">×</button></div>

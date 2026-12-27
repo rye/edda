@@ -4,7 +4,7 @@
 const CACHE_PREFIX = "edd-react-shell-";
 const CACHE_NAME = CACHE_PREFIX + "v6";
 const SHELL_PATHS = [
-	"/", "/next/app.js", "/next/app.css",
+	"/", "/next/app.js", "/next/app.css", "/next/orrery.js",
 	"/manifest.webmanifest", "/dashboard/icons/icon.svg",
 	"/dashboard/icons/icon-192.png", "/dashboard/icons/icon-512.png",
 ];

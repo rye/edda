@@ -1,8 +1,9 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
+import { SystemInPage } from "../orrery/embedded";
 import type { SystemRecord } from "./api";
 
 /**
- * The drawing of a system with its orbits. The system page has a "System view" tab, before "Bodies", as soon as this is set.
- * Load the component on demand with `lazy`, because it needs much more code than the rest of the page.
+ * The drawing of a system with its orbits, for the "System view" tab of its page. Its engine loads when somebody opens the tab.
+ * It fills the box that it is in, with `title` in a corner, and puts its time and its list of bodies into `controls`.
  */
-export const systemMap: ComponentType<{ record: SystemRecord }> | undefined = undefined;
+export const SystemMap: ComponentType<{ record: SystemRecord; title: ReactNode; controls: HTMLElement | null }> = SystemInPage;

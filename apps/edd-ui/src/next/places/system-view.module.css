@@ -1,7 +1,18 @@
 .title { display: inline; }
 .title > button { font-size: 1.25rem; margin-inline-start: .4rem; width: 2.5rem; height: 2.5rem; }
+.room { position: absolute; top: 0; left: 0; width: 1px; pointer-events: none; visibility: hidden; }
 .section { display: grid; gap: .9rem; }
 .section > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .position { display: flex; flex-wrap: wrap; gap: 0 .8rem; }
 .position span { white-space: nowrap; }
 .position small { color: var(--muted); font-weight: 400; }
+/* On the drawing of the system, where little room is left for them. */
+.eyebrow { display: flex; flex-wrap: wrap; gap: 0 .8rem; margin-top: .3rem; color: var(--accent-strong); font-size: .875rem; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; pointer-events: none; text-shadow: none; }
+.actions > * { min-height: 2.3rem; padding: .35rem .7rem; font-size: .8125rem; pointer-events: auto; }
+/* All of them in two rows on a phone. */
+@media (max-width: 480px) {
+	.actions > * { padding-inline: .55rem; }
+	.actions > :not(:first-child) { font-size: .75rem; }
+	.actions > :not(:first-child) svg { display: none; }
+}

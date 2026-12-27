@@ -1,13 +1,13 @@
 import { dashboardAccess } from "./access";
 import { movedSections, sectionSlug } from "./backend-paths";
-import { bundle } from "./bundle";
+import { bundle, bundleOrrery } from "./bundle";
 import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
 import { dashboardAsset, json, originRefused, secured } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
-// The Rust server (edd-ui) compiles in the same two files.
+// The Rust server (edd-ui) compiles in the same files.
 const manifest = await Bun.file(`${import.meta.dir}/next/manifest.json`).text();
 const nextPage = await Bun.file(`${import.meta.dir}/next/page.html`).text();
 
@@ -29,6 +29,7 @@ function isSection(path: string) {
 export async function start(config: Config, explorer?: ExplorerReader) {
 	const access = await dashboardAccess(config);
 	const { script, styles } = await bundle();
+	const orrery = await bundleOrrery();
 	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs, explorer);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
@@ -64,6 +65,9 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			}
 			if (read && path === "/next/app.js") {
 				return secured(head ? null : script, 200, { "content-type": "text/javascript; charset=utf-8" });
+			}
+			if (read && path === "/next/orrery.js") {
+				return secured(head ? null : orrery, 200, { "content-type": "text/javascript; charset=utf-8" });
 			}
 			if (read && path === "/next/legacy-bridge.js") {
 				return secured(head ? null : Bun.file(`${import.meta.dir}/next/legacy-bridge.js`), 200,

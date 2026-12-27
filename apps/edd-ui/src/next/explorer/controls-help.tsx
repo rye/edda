@@ -7,11 +7,13 @@ const pointer: readonly (readonly [string, string])[] = [
 	["Shift-drag or right-drag", "Pan in 3D"],
 	["Scroll", "Zoom"],
 	["Click", "Select a system or open a cell"],
+	["Double-click", "Go into a system"],
+	["Scroll in at the closest view", "Go into the selected system, or the one at the pointer"],
 ];
 const touch: readonly (readonly [string, string])[] = [
 	["One finger", "Pan in 2D, orbit in 3D"],
 	["Two fingers", "Pan"],
-	["Pinch", "Zoom"],
+	["Pinch", "Zoom, and at the closest view go into a system"],
 	["Twist", "Turn in 3D"],
 	["Tap", "Select a system or open a cell"],
 ];
@@ -27,6 +29,7 @@ const keys: readonly (readonly [string, string])[] = [
 	["/", "Search for a system"],
 	["C", "Fly to your last confirmed position"],
 	["T", "Nearest targets"],
+	["O", "Go into the selected system"],
 	["[ and ]", "Change the age threshold"],
 	["F", "Full screen"],
 	["?", "Show or hide this help"],

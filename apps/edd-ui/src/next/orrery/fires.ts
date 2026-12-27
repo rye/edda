@@ -4,8 +4,8 @@ import type { SystemBody } from "./system";
 import { color } from "./giants";
 import { blend } from "./profiles";
 
-/** What comes out of the ground: lava in cracks, lava at single vents, ice that flows or ice that falls as frost. */
-export type Fresh = { readonly kind: "lava" | "vents" | "flow" | "frost"; readonly color: Color; /** From 0 to 1. */ readonly much: number };
+/** What comes out of the ground: lava in cracks, lava at single vents, ice that flows or ice that falls as frost. Or only the lines where ice broke. */
+export type Fresh = { readonly kind: "lava" | "vents" | "flow" | "frost" | "scars"; readonly color: Color; /** From 0 to 1. */ readonly much: number };
 
 const part = (from: number, to: number, at: number) => Math.min(1, Math.max(0, (at - from) / (to - from)));
 /** How something glows that is this hot, by kelvin. */
@@ -21,16 +21,27 @@ export function heatOf(kelvin: number | null | undefined): { color: Color; much:
 
 const ices: readonly (readonly [RegExp, Color])[] = [[/ammonia/, color(0xf4ead0)], [/methane/, color(0xf0dcd2)], [/nitrogen/, color(0xf6e4e6)], [/./, color(0xf4fbff)]];
 
-export function freshOf({ volcanism }: SystemBody): Fresh | undefined {
+/**
+ * How much of a world is under lava, from 0 to 1, by how much volcanism is reported and how hot it is. Cold ground has a
+ * few small cracks, and hot ground has whole fields. Without a reported temperature it counts as cold.
+ */
+export function lavaOf(level: "minor" | "plain" | "major", kelvin: number | null | undefined) {
+	const [cold, hot] = ({ minor: [0.01, 0.35], plain: [0.08, 0.65], major: [0.16, 1] } as const)[level], warm = part(350, 720, kelvin ?? 0);
+	return cold + (hot - cold) * warm * warm * (3 - 2 * warm);
+}
+/** From 0 for lava that is only in a few cracks to 1 for lava that makes the ground. */
+export const lavaField = (much: number) => part(0.02, 0.35, much);
+
+export function freshOf({ volcanism, temperature_k: kelvin }: SystemBody): Fresh | undefined {
 	const name = volcanism?.toLowerCase().replace(/[^a-z]+/g, "_") ?? "";
 	if (!/magma|geyser/.test(name)) return undefined;
-	const much = /minor/.test(name) ? 0.35 : /major/.test(name) ? 1 : 0.65, magma = /magma/.test(name);
-	if (/rocky|metallic|silicate/.test(name)) return { kind: magma ? "lava" : "vents", much, color: /metallic/.test(name) ? [1, 0.4, 0.1] : [1, 0.24, 0.035] };
+	const level = /minor/.test(name) ? "minor" : /major/.test(name) ? "major" : "plain", much = { minor: 0.35, plain: 0.65, major: 1 }[level], magma = /magma/.test(name);
+	if (/rocky|metallic|silicate/.test(name)) return { kind: magma ? "lava" : "vents", much: magma ? lavaOf(level, kelvin) : much, color: /metallic/.test(name) ? [1, 0.4, 0.1] : [1, 0.24, 0.035] };
 	return { kind: magma ? "flow" : "frost", much, color: ices.find(([pattern]) => pattern.test(name))![1] };
 }
 
 /** Io and Europa after their pictures, by the numbers of their bodies in Sol. */
 export const knownGrounds: Record<number, Partial<Look>> = {
 	9: { base: color(0xab8748), second: color(0xd2c39a), detail: color(0x9a4f22), rough: 0.2, young: 1, fresh: { kind: "vents", much: 1, color: [1, 0.24, 0.035] } },
-	10: { base: color(0xdcd3c0), second: color(0xf4f1e8), detail: color(0x8a5434), rough: 0.2, young: 1, fresh: undefined },
+	10: { base: color(0xdcd3c0), second: color(0xf4f1e8), detail: color(0x8a5434), rough: 0.2, young: 1, fresh: { kind: "scars", much: 1, color: color(0x8a5434) } },
 };

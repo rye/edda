@@ -1,6 +1,7 @@
 /** Pictures of planets. They need the looks of the orrery, so they are not in what every page loads first. */
 import { useId, useMemo, type ReactNode } from "react";
 import { css, pictureOf, surface, type Color, type Picture } from "../orrery/looks";
+import { lavaField } from "../orrery/fires";
 import { blend, giantStrip, ringStrip, shorten } from "../orrery/profiles";
 import { dice, Star, type StarClass } from "./art";
 
@@ -27,6 +28,8 @@ const streaks = "M-.95-.12C-.6-.34-.4-.02-.08-.2S.3-.36.5-.24M-.5.42C-.2.24.1.5.
 const africa = "M.23-.94 .12-1.01 .29-.98 .43-.92 .26-.99 .44-.92 .59-.83 .73-.71 .83-.6 .93-.41 .98-.21 1.0-.01 .94-.23 .86-.06 .76-.21 .52-.27 .58-.09 .42 .01 .25-.28 .4 .01 .53-.0 .5 .13 .36 .3 .37 .47 .28 .6 .13 .73 .0 .75-.1 .53-.16 .26-.23 .13-.45 .14-.55-.01-.52-.19-.33-.39-.12-.4 .02-.28 .24-.31 .13-.38 .3-.49 .14-.54 .06-.38-.06-.52-.19-.5-.27-.39-.33-.51-.11-.65 .05-.7-.11-.7 .03-.83 .18-.8 .33-.83ZM-.07-.95-.24-.86-.44-.78-.31-.89-.13-.96Z";
 /** Lava and what is fresh, as lines on a planet with a radius of 1, and vents by their place and size. */
 const veins = ["M-1-.25-.62-.3-.45-.02-.1-.08.08.24.45.2.62.5 1 .55M-.45-.02-.55.4-.3.62-.32 1M.08.24-.02.6", "M-.35-1-.2-.62.1-.55.22-.2.6-.28 1-.2M.22-.2.45.2M.1-.55.4-.9M-.62-.3-.75-.7M.45.2.85.1"] as const;
+/** The cracks of a cold world with lava. */
+const short = ["M-.42-.3-.24-.08-.28.14-.1.3", "M.2-.42.34-.24.3-.06"] as const;
 const spots = [[-.35, -.3, .13], [.25, .1, .16], [-.1, .55, .1], [.5, -.4, .09]];
 /** As the eye sees light that is given as energy. */
 const lightOfHot = (light: Color) => light.map(part => Math.max(0, part) ** .45) as unknown as Color;
@@ -60,6 +63,9 @@ export function Planet({ kind, look, rings, radius, x = 0, y = 0, r, sun = 215 }
 				</radialGradient>}
 			{clouds && <radialGradient id={`${id}shine`} cx={fx} cy={fy} r=".5"><stop offset="0" stopColor="#fff" stopOpacity=".28" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></radialGradient>}
 			<radialGradient id={`${id}night`} cx={fx} cy={fy} r=".9"><stop offset=".45" stopColor="#000" stopOpacity="0" /><stop offset="1" stopColor="#000" stopOpacity=".82" /></radialGradient>
+			{/* Lines end before the dark edge, where they would look as if they were beside the planet. */}
+			{fresh && fresh.kind !== "vents" && <radialGradient id={`${id}lines`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1">{[[.7, 1], [.97, 0]].map(([at, much]) =>
+				<stop key={at} offset={at} stopColor={css(fresh.kind === "lava" ? lightOfHot(fresh.color) : fresh.color)} stopOpacity={much} />)}</radialGradient>}
 			<clipPath id={`${id}disk`}><circle r={r} /></clipPath>
 			{drawn.map(({ from, to, colors }, ring) => <radialGradient key={ring} id={`${id}ring${ring}`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r={to} gradientTransform={`scale(1 ${flat})`}>{colors.map(([red, green, blue, dense], strand) =>
 				// A thin one would be lost in a small picture.
@@ -80,12 +86,14 @@ export function Planet({ kind, look, rings, radius, x = 0, y = 0, r, sun = 215 }
 				{ices > 0 && [-1, 1].map(end => <ellipse key={end} cy={end * r} rx={r * Math.min(1.1, Math.sqrt(ices * (2 - Math.min(1, ices))) * 1.15)} ry={r * ices * 1.1} fill={css(frozen)} opacity={.88 * shown} />)}
 				<path transform={`scale(${r}) rotate(-14)`} d={streaks} fill="none" stroke="#fff" strokeLinecap="round" strokeWidth={.04 + .09 * world.cloud} opacity={(.9 * world.cloud * shown).toFixed(2)} />
 			</>}
-			{fresh && (fresh.kind === "flow" || fresh.kind === "frost") && <path transform={`scale(${r})`} fill="none" stroke={css(fresh.color)} strokeWidth={fresh.kind === "flow" ? .16 : .07} strokeLinecap="round" opacity={(.4 + .5 * fresh.much) * shown} d={veins[1]} />}
+			{fresh && (fresh.kind === "flow" || fresh.kind === "frost") && <path transform={`scale(${r})`} fill="none" stroke={`url(#${id}lines)`} strokeWidth={fresh.kind === "flow" ? .16 : .07} strokeLinecap="round" opacity={(.4 + .5 * fresh.much) * shown} d={veins[1]} />}
+			{fresh?.kind === "scars" && <path transform={`scale(${r})`} fill="none" stroke={`url(#${id}lines)`} strokeWidth=".035" opacity=".75" d={veins.join("")} />}
 			<circle r={r} fill={`url(#${id}night)`} />
 			{heat && <circle r={r} fill={css(lightOfHot(heat.color))} opacity={(heat.much ** .6 * .8 * Math.max(.5, shown)).toFixed(2)} />}
 			{fresh?.kind === "vents" && spots.map(([x, y, wide]) => <g key={x} transform={`translate(${x! * r} ${y! * r})`} opacity={shown}><circle r={wide! * r} fill="#1c1512" opacity=".8" /><circle r={wide! * r * .4} fill={css(lightOfHot(fresh.color))} /></g>)}
-			{fresh?.kind === "lava" && <g transform={`rotate(${Math.round(seed * 360)}) scale(${r})`} fill="none" stroke={css(lightOfHot(fresh.color))} strokeLinejoin="round" opacity={shown}>
-				<path d={veins[0]} strokeWidth={.045 + .03 * fresh.much} />{fresh.much > .5 && <path d={veins[1]} strokeWidth={.02 + .03 * fresh.much} />}</g>}
+			{fresh?.kind === "lava" && <g transform={`rotate(${Math.round(seed * 360)}) scale(${r})`} fill="none" stroke={`url(#${id}lines)`} strokeLinejoin="round" opacity={shown}>
+				{lavaField(fresh.much) < .5 ? <path d={fresh.much > .05 ? short.join("") : short[0]} strokeWidth={.05 + .15 * fresh.much} />
+					: <><path d={veins[0]} strokeWidth={.045 + .03 * fresh.much} />{fresh.much > .5 && <path d={veins[1]} strokeWidth={.02 + .03 * fresh.much} />}</>}</g>}
 		</g>}
 		{half(true)}
 	</g>;

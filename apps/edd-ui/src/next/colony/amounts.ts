@@ -1,8 +1,8 @@
 /**
- * About how many tonnes of what each kind of building asks for. The amounts are derived from the
- * numbers that Raven Colonial publishes: rounded to two digits and regrouped by kinds of buildings
- * that ask for the same. They are all here and nowhere else, so that they can be replaced. The
- * names are those in the game's files. A settlement is listed at its small size.
+ * About how many tonnes of what each kind of building asks for, by the list that DaftMav's
+ * spreadsheet, Raven Colonial, BGS-Tally and ED Colonisation Planner share. The amounts are rounded
+ * to two digits and grouped by kinds of buildings that ask for the same. They are all here and
+ * nowhere else. The names are those in the game's files. A settlement is listed at its small size.
  */
 export const amounts = {
 	outpost: "steel 5600, titanium 4800, cmmcomposite 3900, liquidoxygen 1600, water 620, ceramiccomposites 500, polymers 500, insulatingmembrane 310, copper 220, superconductors 100, foodcartridges 94, semiconductors 56, computercomponents 50, fruitandvegetables 50, waterpurifiers 38, powergenerators 19, medicaldiagnosticequipment 13, nonlethalweapons 13",

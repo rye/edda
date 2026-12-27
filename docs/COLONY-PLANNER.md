@@ -74,19 +74,25 @@ many building sites a body has is only shown in the game, so the player enters t
 A construction site that the player links to a step counts more than any table: its own
 list of needs replaces the usual amounts, and its progress replaces the noted state.
 
+## Amounts of materials
+
+`amounts.ts` has the usual amounts, rounded to two digits. They come from one list that
+several community tools share: DaftMav's spreadsheet, Raven Colonial, BGS-Tally and ED
+Colonisation Planner. That they agree is therefore no proof. Real sites differ by a few
+percent, so the pages say "about" until the player docks at the site.
+
 ## Sources and licenses
 
 | Source | Read as of | License | Used for |
 | --- | --- | --- | --- |
 | Frontier's patch notes | 2026-12-17 | Not stated; cited | Links, boosts, economies of bodies |
-| [Raven Colonial](https://github.com/njthomson/RavenColonialWeb) | 2026-12-23 | GPL-3.0 | Strength of links and boosts, costs, effects, materials |
-| [ED Colonisation Planner](https://github.com/gaborauth/ed-colonisation-planner) | 2026-08-31 | GPL-3.0 | Second opinion, readings from the game, price of ports |
+| [Raven Colonial](https://github.com/njthomson/RavenColonialWeb) | 2026-12-23 | GPL-3.0 | Strength of links and boosts, points, effects |
+| [ED Colonisation Planner](https://github.com/gaborauth/ed-colonisation-planner) | 2026-08-31 | GPL-3.0 | Second opinion, readings from the game |
+| [DaftMav's Colonization Construction](https://forums.frontier.co.uk/threads/v3-of-the-colonization-construction-spreadsheet-is-now-available.635762/), version 3.4 | 2026-08-31 | Not stated; cited | Amounts of materials, points, effects, who sells what |
 | [EDColonisation wiki](https://wiki.herzbube.ch/wiki/EDColonisation) | 2026-10-12 | CC BY-SA 4.0 | Check on who sells what |
 | [Mechan's guide](https://svbkresearchinstitute.com/colonization) | Game version 4.2.2 | Not stated; cited | Check on strengths and prices |
 
-No code or data file of these projects is in this repository. Facts about the game are
-in tables of our own, and amounts of materials are rounded to two digits, because real
-sites differ by a few percent.
+No code or data file of these projects is in this repository.
 
 ## When the game changes
 

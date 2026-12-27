@@ -1,7 +1,5 @@
 /**
- * Where the rules and numbers come from. The code was written for Eddington, and no file of these
- * projects is here. The amounts of materials in `amounts.ts` are derived from the numbers that
- * Raven Colonial publishes, rounded to two digits and regrouped by kinds of buildings.
+ * Where the rules and numbers come from. What isn't in Frontier's notes was measured by players.
  */
 export interface Source {
 	name: string;
@@ -23,11 +21,15 @@ export const sources: readonly Source[] = [
 	},
 	{
 		name: "Raven Colonial", url: "https://github.com/njthomson/RavenColonialWeb", date: "2026-12-23", license: "GPL-3.0",
-		gives: "How much each link and boost counts, compared with real stations, what buildings cost and do, and about what sites ask for.",
+		gives: "How much each link and boost counts, compared with real stations, and what buildings cost in points and do for a system.",
 	},
 	{
 		name: "ED Colonisation Planner", url: "https://github.com/gaborauth/ed-colonisation-planner", date: "2026-08-31", license: "GPL-3.0",
-		gives: "A second set of numbers with readings from the game, the rising price of ports, and the totals of materials.",
+		gives: "A second set of numbers with readings from the game.",
+	},
+	{
+		name: "DaftMav's Colonization Construction, version 3.4", url: "https://forums.frontier.co.uk/threads/v3-of-the-colonization-construction-spreadsheet-is-now-available.635762/", date: "2026-08-31", license: "Not stated, only cited",
+		gives: "What construction sites usually ask for. Raven Colonial, BGS-Tally and ED Colonisation Planner have the same list. Also points, effects and who sells what.",
 	},
 	{
 		name: "EDColonisation wiki by herzbube", url: "https://wiki.herzbube.ch/wiki/EDColonisation", date: "2026-10-12", license: "CC BY-SA 4.0",
@@ -40,6 +42,6 @@ export const doubts: readonly string[] = [
 	"Players measured how much links and boosts count. Frontier publishes only which there are, and patches can change them.",
 	"Sources disagree about the price of the fifth and later large ports. The plan uses the higher one.",
 	"Small and medium research settlements cost a tier 2 point here. Older lists say that they give one.",
-	"Real construction sites ask for a few percent more or less than the shopping list. Once you dock at a site, its own list counts.",
+	"The amounts on the shopping list come from one list that several community tools share. Real construction sites ask for a few percent more or less. Once you dock at a site, its own list counts.",
 	"How much a market has in stock depends on its population and grows over weeks. The plan doesn't estimate it.",
 ];

@@ -459,6 +459,186 @@ async fn a_failure_at_any_point_loses_no_message_and_no_dump() -> Result<()> {
 	Ok(())
 }
 
+/// A scan with an ID that no body can have.
+fn impossible_scan(number: u64) -> Value {
+	let mut scan = jump(number, "2026-12-10T12:00:00Z", 1_000);
+	scan["message"] = json!({"event": "Scan", "timestamp": "2026-12-10T12:00:00Z",
+		"StarSystem": name(number), "SystemAddress": address(number),
+		"StarPos": [-251.25, 130.75, 294.6875], "BodyID": -1, "BodyName": "Example",
+		"StarType": "K"});
+	scan
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL fixture"]
+async fn an_archive_goes_on_past_records_that_cannot_be_stored() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut fixture = Fixture::start(&pg).await?;
+	let good = |number| jump(number, "2026-12-10T12:00:00Z", 1_000);
+	// The reader lets a NUL through, and the database refuses it.
+	let mut refused = good(21);
+	refused["message"]["Factions"] = json!([{"Name": "Example\0Club", "Influence": 0.5}]);
+	let records = [good(20), refused, impossible_scan(22), good(23)];
+	let archive = fixture.artifact("archive", &records)?;
+	fixture.import(&archive).await?;
+	let progress = fixture.progress(&archive)?;
+	assert!(progress.complete);
+	assert_eq!((progress.ordinal, progress.selected), (4, 2));
+	assert_eq!(progress.implausible, 2);
+	let stored = fixture.galaxy().await?;
+	let systems = stored["systems"].as_array().context("systems")?;
+	let systems: Vec<_> = systems.iter().map(|system| &system["address"]).collect();
+	assert_eq!(systems, [address(20), address(23)]);
+
+	// Neither another run nor a root without the checkpoint changes anything.
+	for forget in [false, true] {
+		if forget {
+			for checkpoint in fs::read_dir(fixture.root().join("imports"))? {
+				fs::remove_file(checkpoint?.path())?;
+			}
+		}
+		fixture.import(&archive).await?;
+		let again = fixture.progress(&archive)?;
+		assert!(again.complete);
+		assert_eq!((again.selected, again.implausible), (2, 2));
+		assert_eq!(fixture.galaxy().await?, stored);
+	}
+	drop(fixture);
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL fixture"]
+async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
+	const POISON: i64 = 13;
+	let mut pg = IsolatedPostgres::start().await?;
+	let refusals = |numbers: std::ops::Range<u64>| {
+		numbers.map(|number| jump(number, "2026-12-10T12:00:00Z", POISON))
+	};
+	let accepted = |numbers: std::ops::Range<u64>| {
+		numbers.map(|number| jump(number, "2026-12-10T12:00:00Z", 1_000))
+	};
+	let run = u64::from(crate::refusal::MAX_RUN);
+	for (what, records, decided, unreadable) in [
+		(
+			"less than one merge",
+			refusals(100..100 + run).collect::<Vec<_>>(),
+			0,
+			0,
+		),
+		(
+			"a record that the database is not asked about",
+			refusals(100..150)
+				.chain([impossible_scan(99)])
+				.chain(refusals(150..100 + run))
+				.collect(),
+			0,
+			1,
+		),
+		(
+			"a run over the end of a merge",
+			accepted(1_000..2_950)
+				.chain(refusals(100..100 + run))
+				.collect(),
+			1_000,
+			0,
+		),
+	] {
+		let mut fixture = Fixture::start(&pg).await?;
+		let archive = fixture.artifact("archive", &records)?;
+		sqlx::raw_sql(
+			"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT FROM 13)",
+		)
+		.execute(&mut fixture.db)
+		.await?;
+		// The next attempt meets the same run again.
+		for _ in 0..2 {
+			let error = fixture.import(&archive).await.expect_err(what);
+			let error = format!("{error:#}");
+			assert!(
+				error.contains(&format!("refused {run} records")),
+				"{what}: {error}"
+			);
+			let progress = fixture.progress(&archive)?;
+			assert!(!progress.complete, "{what}");
+			assert_eq!(progress.ordinal, decided, "{what}");
+			assert_eq!(progress.implausible, 0, "{what}");
+		}
+		sqlx::raw_sql("ALTER TABLE galaxy.system DROP CONSTRAINT refuse")
+			.execute(&mut fixture.db)
+			.await?;
+		fixture.import(&archive).await?;
+		let progress = fixture.progress(&archive)?;
+		assert!(progress.complete, "{what}");
+		assert_eq!(progress.implausible, unreadable, "{what}");
+		let systems = fixture.count("SELECT count(*) FROM galaxy.system").await?;
+		assert_eq!(
+			systems,
+			i64::try_from(records.len())? - i64::try_from(unreadable)?
+		);
+	}
+
+	// Shorter runs with an accepted record in between are faults of the records.
+	let mut fixture = Fixture::start(&pg).await?;
+	sqlx::raw_sql(
+		"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT FROM 13)",
+	)
+	.execute(&mut fixture.db)
+	.await?;
+	let records: Vec<_> = refusals(100..99 + run)
+		.chain(accepted(1_000..1_001))
+		.chain(refusals(2_000..1_999 + run))
+		.collect();
+	let archive = fixture.artifact("archive", &records)?;
+	fixture.import(&archive).await?;
+	let progress = fixture.progress(&archive)?;
+	assert!(progress.complete);
+	assert_eq!(
+		(progress.selected, progress.implausible),
+		(1, 2 * (run - 1))
+	);
+	drop(fixture);
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL fixture"]
+async fn a_lost_connection_stops_an_archive_and_the_next_run_goes_on() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut fixture = Fixture::start(&pg).await?;
+	let records: Vec<_> = (100..1_600)
+		.map(|number| jump(number, "2026-12-10T12:00:00Z", 1_000))
+		.collect();
+	let archive = fixture.artifact("archive", &records)?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE FUNCTION public.fail() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$;
+		CREATE TRIGGER fail BEFORE INSERT ON galaxy.system FOR EACH ROW
+			WHEN (NEW.address = {}) EXECUTE FUNCTION public.fail()",
+		address(1_300)
+	)))
+	.execute(&mut fixture.db)
+	.await?;
+	fixture.import(&archive).await.unwrap_err();
+	let progress = fixture.progress(&archive)?;
+	assert!(!progress.complete);
+	assert_eq!((progress.ordinal, progress.implausible), (1_000, 0));
+	recover(&mut fixture.db).await?;
+
+	// Records that are read again would come back.
+	sqlx::raw_sql("DELETE FROM galaxy.system")
+		.execute(&mut fixture.db)
+		.await?;
+	fixture.import(&archive).await?;
+	let progress = fixture.progress(&archive)?;
+	assert!(progress.complete);
+	assert_eq!((progress.ordinal, progress.selected), (1_500, 1_500));
+	let systems = "SELECT count(*) FROM galaxy.system";
+	assert_eq!(fixture.count(systems).await?, 500);
+	drop(fixture);
+	pg.stop().await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit isolated PostgreSQL fixture"]
 async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {

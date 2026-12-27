@@ -1,22 +1,21 @@
-//! The bookmarks of whoever is signed in. The session says whose they are, and no request can
-//! name another account. Without accounts, the browser keeps them itself.
+//! The bookmarks of whoever is signed in. The session says whose they are. A change also names
+//! the account that it is meant for, and is refused if somebody else has signed in meanwhile.
+//! Without accounts, the browser keeps them itself.
 use super::secured;
 use crate::{Credential, http_boundary};
 use axum::{
 	Extension, Json, Router,
 	body::Bytes,
 	extract::{DefaultBodyLimit, State},
-	http::StatusCode,
 	response::{IntoResponse, Response},
 	routing::{get, post},
 };
-use edd_accounts::{Accounts, Failure, MOST_BOOKMARKS, NewBookmark, Session};
-use serde::{Deserialize, de::DeserializeOwned};
+use edd_accounts::{Accounts, Failure, MOST_BOOKMARKS, Session};
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 pub(super) const PATH: &str = "/v1/dashboard/bookmarks";
-/// Enough for as many as an account may keep, which come back at once if somebody takes back
-/// that they were removed.
+/// A page that adds more sends it in several requests.
 const MOST_BODY: usize = 1 << 20;
 
 type Own = (State<Option<Accounts>>, Option<Extension<Session>>);
@@ -62,25 +61,18 @@ async fn list(own_request: Own) -> Response {
 			let (accounts, session) = own(own_request)?;
 			let bookmarks = accounts.bookmarks(&session).await?;
 			Ok(Json(
-				json!({"kept": "account", "most": MOST_BOOKMARKS, "bookmarks": bookmarks}),
+				json!({"kept": "account", "account": session.account(), "most": MOST_BOOKMARKS, "bookmarks": bookmarks}),
 			))
 		}
 		.await,
 	)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct New {
-	bookmarks: Vec<NewBookmark>,
-}
-
 async fn add(own_request: Own, body: Bytes) -> Response {
 	respond(
 		async {
 			let (accounts, session) = own(own_request)?;
-			let new: New = read(&body)?;
-			let kept = accounts.add_bookmarks(&session, new.bookmarks).await?;
+			let kept = accounts.add_bookmarks(&session, read(&body)?).await?;
 			Ok(Json(json!({"bookmarks": kept})))
 		}
 		.await,
@@ -102,8 +94,8 @@ async fn remove(own_request: Own, body: Bytes) -> Response {
 	respond(
 		async {
 			let (accounts, session) = own(own_request)?;
-			accounts.remove_bookmarks(&session, read(&body)?).await?;
-			Ok(StatusCode::NO_CONTENT)
+			let removed = accounts.remove_bookmarks(&session, read(&body)?).await?;
+			Ok(Json(json!({"bookmarks": removed})))
 		}
 		.await,
 	)

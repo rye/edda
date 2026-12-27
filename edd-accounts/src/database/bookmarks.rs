@@ -1,4 +1,7 @@
 //! Bookmarks. Each statement names the account whose bookmarks it reads or changes.
+//!
+//! The table's checks are only a last resort: PostgreSQL logs the whole row when one refuses it,
+//! with what its owner wrote. Everything is checked before it gets here.
 use super::{Database, lock_account, unavailable};
 use crate::{
 	bookmarks::{BookmarkEdit, MOST_BOOKMARKS},
@@ -12,26 +15,18 @@ const BOOKMARK: &str = "b.place, b.name, b.system_address, b.system_name, b.posi
 	b.note, b.color, b.tags, extract(epoch FROM b.added_at)::bigint AS added_at_unix";
 
 /// A bookmark, as its owner sees it.
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Default, Serialize, FromRow)]
 pub struct Bookmark {
 	place: String,
 	name: String,
 	system_address: Option<String>,
 	system_name: Option<String>,
 	position: Option<Vec<f64>>,
-	title: String,
-	note: String,
-	color: String,
-	tags: Vec<String>,
+	pub(crate) title: String,
+	pub(crate) note: String,
+	pub(crate) color: String,
+	pub(crate) tags: Vec<String>,
 	added_at_unix: i64,
-}
-
-/// The table refuses what no single request shows, such as one tag too many.
-fn refused(error: sqlx::Error) -> Failure {
-	match error.as_database_error() {
-		Some(cause) if cause.is_check_violation() => Failure::Invalid,
-		_ => unavailable(error),
-	}
 }
 
 impl Database {
@@ -77,7 +72,7 @@ impl Database {
 		.bind(Json(new))
 		.execute(&mut *tx)
 		.await
-		.map_err(refused)?;
+		.map_err(unavailable)?;
 		let count: i64 =
 			sqlx::query_scalar("SELECT count(*) FROM edd_account.bookmark WHERE account_id = $1")
 				.bind(account)
@@ -105,43 +100,48 @@ impl Database {
 		edit: &BookmarkEdit,
 	) -> Result<Vec<Bookmark>, Failure> {
 		let mut tx = self.own(account).await?;
-		let changed = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-			"UPDATE edd_account.bookmark b SET title = coalesce($3, title), note = coalesce($4, note),
-				color = coalesce($5, color),
-				tags = ARRAY(SELECT tag FROM (
-						SELECT DISTINCT ON (lower(tag)) tag, at
-						FROM unnest(b.tags || $6::text[]) WITH ORDINALITY AS t(tag, at)
-						WHERE lower(tag) <> ALL(SELECT lower(gone) FROM unnest($7::text[]) AS gone)
-						ORDER BY lower(tag), at) AS kept
-					ORDER BY at)
-			WHERE account_id = $1 AND place = ANY($2) RETURNING {BOOKMARK}"
+		let mut bookmarks: Vec<Bookmark> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT {BOOKMARK} FROM edd_account.bookmark b WHERE account_id = $1 AND place = ANY($2)"
 		)))
 		.bind(account)
 		.bind(&edit.places)
-		.bind(&edit.title)
-		.bind(&edit.note)
-		.bind(edit.color)
-		.bind(&edit.add_tags)
-		.bind(&edit.remove_tags)
 		.fetch_all(&mut *tx)
 		.await
-		.map_err(refused)?;
+		.map_err(unavailable)?;
+		for bookmark in &mut bookmarks {
+			edit.apply(bookmark)?;
+		}
+		sqlx::query(
+			"UPDATE edd_account.bookmark b
+			SET title = new.title, note = new.note, color = new.color, tags = new.tags
+			FROM jsonb_to_recordset($2) AS new(place text, title text, note text, color text, tags text[])
+			WHERE b.account_id = $1 AND b.place = new.place",
+		)
+		.bind(account)
+		.bind(Json(&bookmarks))
+		.execute(&mut *tx)
+		.await
+		.map_err(unavailable)?;
 		tx.commit().await.map_err(unavailable)?;
-		Ok(changed)
+		Ok(bookmarks)
 	}
 
 	pub(crate) async fn remove_bookmarks(
 		&self,
 		account: Uuid,
 		places: &[String],
-	) -> Result<(), Failure> {
+	) -> Result<Vec<Bookmark>, Failure> {
 		let mut tx = self.own(account).await?;
-		sqlx::query("DELETE FROM edd_account.bookmark WHERE account_id = $1 AND place = ANY($2)")
-			.bind(account)
-			.bind(places)
-			.execute(&mut *tx)
-			.await
-			.map_err(unavailable)?;
-		tx.commit().await.map_err(unavailable)
+		let removed = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"DELETE FROM edd_account.bookmark b WHERE account_id = $1 AND place = ANY($2)
+			RETURNING {BOOKMARK}"
+		)))
+		.bind(account)
+		.bind(places)
+		.fetch_all(&mut *tx)
+		.await
+		.map_err(unavailable)?;
+		tx.commit().await.map_err(unavailable)?;
+		Ok(removed)
 	}
 }

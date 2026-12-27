@@ -23,7 +23,7 @@ mod service;
 #[cfg(test)]
 mod tests;
 
-pub use bookmarks::{BookmarkChange, BookmarkRemoval, MOST_BOOKMARKS, NewBookmark};
+pub use bookmarks::{BookmarkChange, BookmarkRemoval, MOST_BOOKMARKS, NewBookmarks};
 pub use cli::run_cli;
 pub use config::Config;
 pub use database::{bookmarks::Bookmark, install};

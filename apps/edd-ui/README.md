@@ -1128,6 +1128,13 @@ ago systems were last seen, or the share not seen within the "Not seen in"
 threshold. In both age readings yellow means recent or none stale, purple means
 old or all stale, and gray means no known date. The legend names the current reading.
 
+**Exploration potential**, the last choice in the color menu, draws cubes over the map with
+an estimate of the systems that nobody reported: yellow for many, orange for some, purple for
+few, gray without enough evidence. Its panel covers the view or a drawn box, and a cube
+in it can suggest names to search for in the game.
+[How to read it and check a name](../../docs/EXPLORATION-POTENTIAL.md). It needs
+`boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is chosen.
+
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.
 A notice warns when the view is missing detail because a tile failed or the

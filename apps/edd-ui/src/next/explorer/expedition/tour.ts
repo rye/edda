@@ -230,7 +230,8 @@ const mostNote = 500;
 /** The plan as stops of a trip. Only a stop where every body is to be found is done by finding them. */
 export function tourStops({ stops }: GrandTour): NewStop[] {
 	return stops.map(({ role, address, name, position_ly: [x, y, z], tasks, sell_at }) => {
-		const does = tasks.map(task => `${taskTitle(task, name)} (${taskReason(task)})`).join("; ");
+		// The trip says by itself that every body of a lead is to be found.
+		const does = tasks.map(task => task.what === "find" ? taskReason(task) : `${taskTitle(task, name)} (${taskReason(task)})`).join("; ");
 		const note = role === "sell" ? `Sell your data${sell_at?.name ? ` at ${sell_at.name}` : ""}` : role === "destination" ? "Your destination" : does;
 		return {
 			kind: tasks.some(({ what }) => what === "find") ? "lead" as const : "waypoint" as const, address, name: placeName({ name, address }), position_ly: [x, y, z] as [number, number, number],

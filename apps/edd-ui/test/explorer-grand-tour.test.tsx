@@ -91,6 +91,8 @@ test("a plan never promises a first, and becomes stops that say what to do", () 
 	expect(stops.at(-1)!.note).toBe("Sell your data at Calloway Dock");
 	const stop = changedExpedition.selected!.stops[0];
 	expect(todoText({ ...stop, kind: "waypoint", note: stops.at(-1)!.note! })).toBe("Sell your data at Calloway Dock.");
+	const [lead] = tourStops(tourAnswer({ aim: "first_light" }));
+	expect([lead.kind, lead.note]).toEqual(["lead", "9 of 14 bodies are missing from the public records"]);
 	const many = { ...pay.stops[0], tasks: Array.from({ length: 12 }, (): Task => pay.stops[0].tasks[0]) };
 	expect(tourStops({ ...pay, stops: [many] })[0].note!.length).toBe(500);
 

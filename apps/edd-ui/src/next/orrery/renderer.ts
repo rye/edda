@@ -13,7 +13,7 @@ import { lightOf, ringColors, speckOf, starLook, surface, type Color, type Look 
 import { giantStrip, ringStrip, stripLength } from "./profiles";
 import type { Scene, Spots } from "./scene";
 import {
-	beltFragment, beltRocks, beltVertex, bodyFragment, bodyVertex, downFragment, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment, mostStorms,
+	beltFragment, beltRocks, beltVertex, bodyFragments, bodyVertex, downFragment, drawnBy, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment, mostStorms,
 	orbitFragment, orbitSegments, orbitVertex, pointFragment, ringFragment, ringSegments, ringVertex, screenVertex, skyFragment, skyVertex, stalkFragment, stalkVertex, upFragment,
 } from "./shaders";
 import { kmPerAu, lightSecondsPerAu, orbitOf } from "./system";
@@ -43,6 +43,8 @@ export type Picture = {
 	hovered: number;
 	/** How far along the way to the flat map, where all light comes from the side of the star and rings show the same tilt. */
 	flat: { share: number; spots?: Spots };
+	/** Leaves out the bodies that another program draws. */
+	only?: number;
 };
 
 /** At most this many pixels are computed. A larger canvas gets a coarser picture. */
@@ -68,8 +70,8 @@ export const drawnPixels = ({ width, height }: Viewport, ratio: number) => {
 	return { width: Math.max(1, Math.round(width * by)), height: Math.max(1, Math.round(height * by)), ratio: by };
 };
 
-/** Milliseconds after which it goes on even if the graphics card never says that it is done. */
-const longestFinish = 2_000;
+/** Milliseconds after which the orrery opens even if the graphics card never says that it is ready. */
+export const longestPreparation = 2_000;
 
 type Program = { use: () => void; at: (name: string) => WebGLUniformLocation | null };
 type Target = { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };
@@ -100,12 +102,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			},
 		};
 	};
+	/** Many browsers complete programs next to everything else, as long as nobody asks how they turned out. */
+	const parallel = gl.getExtension("KHR_parallel_shader_compile");
 	const check = () => {
 		for (const program of programs) {
 			if (gl.getProgramParameter(program, gl.LINK_STATUS)) continue;
 			const logs = gl.getAttachedShaders(program)?.map(shader => gl.getShaderInfoLog(shader));
 			throw new Error(`Orrery shader: ${logs?.join(" ")} ${gl.getProgramInfoLog(program)}`);
 		}
+	};
+	let checked: boolean | undefined;
+	const right = () => {
+		if (checked === undefined) {
+			try {
+				check();
+				checked = true;
+			} catch (error) {
+				console.warn(error);
+				checked = false;
+			}
+		}
+		return checked;
 	};
 	const texture = (kind: number, wrap: number) => {
 		const made = gl.createTexture()!;
@@ -160,11 +177,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 	try {
 		const sky = link(skyVertex, skyFragment), points = link(farStarVertex, pointFragment), grid = link(skyVertex, gridFragment);
-		const body = link(bodyVertex, bodyFragment), glow = link(glowVertex, glowFragment), orbit = link(orbitVertex, orbitFragment);
+		const balls = bodyFragments.map(fragment => link(bodyVertex, fragment)), glow = link(glowVertex, glowFragment), orbit = link(orbitVertex, orbitFragment);
 		const ring = link(ringVertex, ringFragment), belt = link(beltVertex, beltFragment), stalk = link(stalkVertex, stalkFragment);
 		const down = link(screenVertex, downFragment), up = link(screenVertex, upFragment), last = link(screenVertex, finalFragment);
 		const hazy = link(screenVertex, hazeFragment);
-		check();
 		const empty = gl.createVertexArray()!;
 		arrays.push(empty);
 		const main = target();
@@ -172,7 +188,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 		depthBuffer = gl.createRenderbuffer();
 		const orbits = instances([3, 3, 3, 4, 4], 1), stalks = instances([3, 4], 2), stars = instances([4], 0);
 
-		// The far stars and the haze between them, once and for all.
+		// The far stars, once and for all.
 		const sprinkled = new Float32Array(farStars * 4);
 		let seed = 20_011;
 		const next = () => (seed = seed * 16_807 % 2_147_483_647) / 2_147_483_647;
@@ -184,17 +200,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 		const haze = texture(gl.TEXTURE_CUBE_MAP, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
 		gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.RGBA16F, hazeSize, hazeSize);
-		const side = gl.createFramebuffer();
-		gl.bindFramebuffer(gl.FRAMEBUFFER, side);
-		gl.bindVertexArray(empty);
-		gl.viewport(0, 0, hazeSize, hazeSize);
-		hazy.use();
-		for (let index = 0; index < 6; index++) {
-			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + index, haze, 0);
-			gl.uniform1i(hazy.at("side"), index);
-			gl.drawArrays(gl.TRIANGLES, 0, 3);
-		}
-		gl.deleteFramebuffer(side);
+		let hazed = false;
+		/** Draws the haze between the far stars, once and for all. Not before the first picture, because it has to wait for its program. */
+		const spread = () => {
+			hazed = true;
+			const side = gl.createFramebuffer();
+			gl.bindFramebuffer(gl.FRAMEBUFFER, side);
+			gl.bindVertexArray(empty);
+			gl.viewport(0, 0, hazeSize, hazeSize);
+			hazy.use();
+			for (let index = 0; index < 6; index++) {
+				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + index, haze, 0);
+				gl.uniform1i(hazy.at("side"), index);
+				gl.drawArrays(gl.TRIANGLES, 0, 3);
+			}
+			gl.deleteFramebuffer(side);
+		};
 
 		let orbitData = new Float32Array(), stalkData = new Float32Array();
 		/** What doesn't change as long as the system stays the same. */
@@ -230,8 +251,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 		};
 
-		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, grown, detail, plane, selected, hovered, flat, ...options }: Picture) => {
-			if (gl.isContextLost()) return false;
+		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, grown, detail, plane, selected, hovered, flat, only, ...options }: Picture) => {
+			if (gl.isContextLost() || !right()) return false;
+			if (!hazed) spread();
 			const { width, height, ratio } = drawnPixels(viewport, wanted);
 			if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
 			if (size(main, width, height)) {
@@ -301,7 +323,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 			// Spheres.
 			cover();
-			begin(body);
+			for (const ball of balls) begin(ball);
+			let body = balls.at(-1)!;
 			const shareOf = (index: number) => visible[index]! * (lights[index] ? star : detail);
 			const onScreen = (index: number, reach: number) => screen[index * 3 + 2]! > 0
 				&& screen[index * 3]! > -reach && screen[index * 3]! < viewport.width + reach && screen[index * 3 + 1]! > -reach && screen[index * 3 + 1]! < viewport.height + reach;
@@ -318,9 +341,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 			const nearest = Array.from({ length: scene.count }, (_, index) => index).filter(index => pixels[index]! > 0 && shareOf(index) > 0.004 && onScreen(index, pixels[index]! * 3 + 40));
 			for (const index of nearest) {
+				const look = looks[index]!, program = drawnBy(look.surface);
+				if (only !== undefined && only !== program) continue;
+				if (body !== balls[program]) (body = balls[program]!).use();
 				// A body that is only beginning to show must not hide the light behind it.
 				gl.depthMask(shareOf(index) > 0.9);
-				const look = looks[index]!;
 				const { light, shine } = lights[index] ? { light: poleOf(index), shine: [1, 1, 1] as Color } : lightOn(index);
 				gl.uniform3f(body.at("center"), ...at(index));
 				gl.uniform1f(body.at("size"), sizes[index]! * unit);
@@ -537,14 +562,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 			return true;
 		};
-		/** Clears the picture, and resolves once the graphics card is done with all that it was asked for. */
-		const finish = () => new Promise<void>(resolve => {
+		/** Resolves once the programs are there, without holding up the page until that time if the browser can do that. False if they are wrong. */
+		const compiled = (until: number) => new Promise<boolean>(resolve => {
+			const look = () => {
+				if (parallel && !gl.isContextLost() && performance.now() < until && programs.some(program => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) === false)) return void setTimeout(look, 8);
+				resolve(gl.isContextLost() || right());
+			};
+			look();
+		});
+		/** Clears the picture, and resolves once the graphics card is done with all that it was asked for, or at that time. */
+		const finish = (until: number) => new Promise<void>(resolve => {
 			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 			gl.clearColor(0, 0, 0, 0);
 			gl.clear(gl.COLOR_BUFFER_BIT);
 			const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
 			gl.flush();
-			const until = performance.now() + longestFinish;
 			const look = () => {
 				if (done && !gl.isContextLost() && performance.now() < until && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) return void window.setTimeout(look, 8);
 				gl.deleteSync(done);
@@ -552,7 +584,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 			look();
 		});
-		return { draw, finish, dispose };
+		return { draw, compiled, finish, dispose };
 	} catch (error) {
 		dispose();
 		console.warn(error);

@@ -148,7 +148,7 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, has text outside of its box, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,
@@ -198,6 +198,9 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
+  Three programs draw bodies (`drawnBy` in `shaders.ts`): one for stars and giants, one for rock and ice, and one for worlds
+  with a sea. `prepare` in `engine.ts` completes one after the other before anything shows, so that they don't hold up the page
+  all at once. A new program needs a body in `sample` there.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
@@ -1144,12 +1147,13 @@ The legend at the bottom left shows the title, the colors and the marks of the c
 Press it to fold it to its title and colors, or **Explain the legend** for the sentences in the help.
 The scale, the position, the number of systems and the date of the map are at the bottom right.
 **Hide legend** in the toolbar or `H` hides and shows all of this, and the browser remembers both choices.
-Notices and the loading message stay. In windows narrower than 40rem the legend is only in the help, and the
+Notices and the loading message, both at the top left, stay. In windows narrower than 52rem an open panel has the legend's
+place, and the button then says **Hide scale**. In windows narrower than 40rem the legend is only in the help, and the
 switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
 generation, tiles and points of the map.
 
 A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
-the names of systems and bodies and the coordinates of a system have a copy button.
+the names of systems and bodies and the coordinates of a system have a copy button. If the browser refuses, the button says so.
 
 **Fly to**, **Commander** and `C` check the commander's last confirmed location in
 `/v1/dashboard/commander/context` and fly there. The notice gives the age

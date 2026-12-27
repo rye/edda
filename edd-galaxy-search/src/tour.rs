@@ -250,10 +250,11 @@ pub struct GrandTour {
 	/// The time was up, or there was more to look at than one plan can. Another try can
 	/// be better.
 	pub is_best_so_far: bool,
-	/// No route within the range leads to the destination, or to anything that there is to
-	/// do. Then there are no stops.
+	/// No route within the range leads to the destination, to a pinned stop, or to
+	/// anything that there is to do. Then there are no stops.
 	pub is_out_of_range: bool,
-	/// Whether the pinned stops alone take longer, or more jumps, than asked for.
+	/// Whether the pinned stops, or the way to the destination, take longer or more jumps
+	/// than asked for. Then there is nothing else in the tour.
 	pub is_over: bool,
 	pub jumps: usize,
 	/// The jumps without any detour. Only with a destination.
@@ -751,18 +752,14 @@ impl Planner<'_> {
 		};
 		while chosen.len() < most {
 			let tour = estimate(&problem);
-			let before = chosen.len();
+			if tour.visits.is_empty() {
+				break;
+			}
 			for Visit { spot, .. } in tour.visits {
 				if chosen.len() < most {
 					chosen.insert(spot);
 				}
 				problem.spots[spot].banned = true;
-			}
-			if chosen.len() == before && before > 0 || problem.spots.is_empty() {
-				break;
-			}
-			if chosen.is_empty() {
-				break;
 			}
 			// Only the first plan has to have them.
 			for spot in &mut problem.spots {
@@ -817,16 +814,21 @@ impl Planner<'_> {
 			let mut solver = Solver::new(&problem, WORK);
 			let tour = solver.solve();
 			self.is_cut_short |= solver.is_exhausted();
-			if !tour.jumps.is_finite() || !(solver.fits(&tour) || problem.has_pins()) {
-				break;
+			if !tour.jumps.is_finite() {
+				self.is_out_of_range |= best.is_none();
+				return Ok((best, direct));
+			}
+			// What the player insists on is worth a plan, even if it takes too long.
+			let is_a_must = problem.has_pins() || self.to.is_some();
+			if !solver.fits(&tour) && !is_a_must {
+				return Ok((best, direct));
 			}
 			let stops = self.way(&tour);
 			let time = self.clock.until(0.97);
 			if stops.len() < 2 || time < Duration::from_millis(200) {
 				self.is_cut_short |= stops.len() > 1;
 				let legs = Vec::new();
-				best = best.or(Some(Plotted { tour, legs }));
-				break;
+				return Ok((best.or(Some(Plotted { tour, legs })), direct));
 			}
 			let legs = ways::plot(self.db, &stops, rules, time).await?;
 			self.is_cut_short |= legs.iter().any(|leg| leg.way == Way::Unknown);
@@ -842,9 +844,10 @@ impl Planner<'_> {
 				best = Some(Plotted { tour, legs });
 			}
 			if is_as_expected {
-				break;
+				return Ok((best, direct));
 			}
 		}
+		self.is_cut_short |= best.is_none();
 		Ok((best, direct))
 	}
 

@@ -101,8 +101,8 @@ connection, beside the other searches. When the client goes away, the search end
 | `pace` | Each number with its `samples`, and `is_own` if it is from the journal |
 | `is_plotted` | Whether every leg has a route |
 | `is_best_so_far` | A search stopped early, so another plan can be better |
-| `is_out_of_range` | No route was found with this range to the destination, or to anything that there is to do |
-| `is_over` | The pinned stops take more than was asked for |
+| `is_out_of_range` | No route was found with this range to the destination, to a pinned stop, or to anything that there is to do |
+| `is_over` | The pinned stops, or the way to the destination, take more than was asked for |
 
 The errors are those of the [other searches](GALAXY-SEARCH.md#errors), and `grand_tour_busy` with 503 while another tour is planned.
 An answer can't be continued. Nothing of a plan is stored until it starts an expedition.

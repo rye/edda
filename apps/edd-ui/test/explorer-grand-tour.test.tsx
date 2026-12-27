@@ -1,7 +1,7 @@
 /** The planner of a Grand Tour: its form, what it asks the server, how a plan is changed, and how it becomes a trip. */
 import { expect, test } from "bun:test";
 import { act } from "react";
-import { bodyName, fullRange, minutesLeft, noEdits, readTour, taskReason, tourRoute, tourStops, usualTour, type Task } from "../src/next/explorer/expedition/tour";
+import { type GrandTour, bodyName, fullRange, minutesLeft, noEdits, readTour, taskReason, tourRoute, tourStops, usualTour, type Task } from "../src/next/explorer/expedition/tour";
 import { tourStatus } from "../src/next/explorer/expedition/tour-result";
 import { todoText } from "../src/next/explorer/expedition/trail";
 import type { ExpeditionsFeed } from "../src/next/explorer/expedition/progress";
@@ -100,6 +100,7 @@ test("a plan never promises a first, and becomes stops that say what to do", () 
 	expect(tourStatus({ ...pay, stops: [], is_out_of_range: true })).toBe("No route was found with this jump range.");
 	expect(tourStatus({ ...pay, stops: [], choices: 0 })).toBe("Nothing new to do was found near there.");
 	expect(tourStatus({ ...pay, stops: [] })).toBe("Nothing fits into that.");
+	expect(tourStatus({ ...pay, stops: [], choices: 0, is_best_so_far: true })).toBe("The search stopped before it found a tour.");
 });
 
 test("a player plans, pins, drops and moves stops, and each change asks for a new plan", async () => {
@@ -159,6 +160,18 @@ test("what went wrong is said in plain words", async () => {
 			await plan();
 			expect(status()).toContain(words);
 			expect(stops()).toEqual([]);
+		});
+});
+
+test("a plan that has a problem says which one", async () => {
+	for (const [change, words] of [
+		[{ is_over: true }, "The way there alone takes more time than you have."],
+		[{ stops: [], choices: 0, is_best_so_far: true }, "There was more to look at than one search can."],
+		[{ stops: [], is_out_of_range: true }, "Try a longer range or boosts, or go another way."],
+	] as const)
+		await opened({ tour: body => Response.json(tourAnswer(body, change as Partial<GrandTour>)) }, async ({ panel, plan }) => {
+			await plan();
+			expect(panel().textContent).toContain(words);
 		});
 });
 

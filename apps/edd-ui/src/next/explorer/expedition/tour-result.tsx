@@ -61,7 +61,7 @@ function Pace({ tour }: { tour: GrandTour }) {
 function notes(tour: GrandTour): string[] {
 	const { is_best_so_far, is_plotted, is_over, end } = tour;
 	return [
-		is_over && "The stops that you pinned take more than you asked for.",
+		is_over && (tour.stops.some(({ pinned }) => pinned) ? "The stops that you pinned take more than you asked for." : "The way there alone takes more time than you have."),
 		end === "nowhere_to_sell" && "No place to sell your data was found that fits into the time. This is the best plan without one, so keep your data safe until you find one.",
 		!is_plotted && "The search for some routes stopped early. Their jumps are estimates, and the game may need more.",
 		is_best_so_far && "This is the best plan so far. There was more to look at than one search can. Plan again, or ask for less.",
@@ -70,15 +70,17 @@ function notes(tour: GrandTour): string[] {
 
 /** What the plan is, in a line. */
 export function tourStatus(tour: GrandTour): string {
-	const { stops, jumps, direct_jumps, time, is_out_of_range, choices } = tour, visits = stops.filter(({ role }) => role === "visit").length;
+	const { stops, jumps, direct_jumps, time, is_out_of_range, is_best_so_far, choices } = tour, visits = stops.filter(({ role }) => role === "visit").length;
 	if (is_out_of_range) return "No route was found with this jump range.";
+	if (!stops.length && is_best_so_far) return "The search stopped before it found a tour.";
 	if (!visits && tour.end !== "destination") return choices ? "Nothing fits into that." : "Nothing new to do was found near there.";
 	return [visits ? plural(visits, "stop") : "No stop is worth it", plural(jumps, "jump"), direct_jumps !== null && direct_jumps < jumps && `${number(jumps - direct_jumps)} more than straight there`, `about ${playedText(time.likely)}`].filter(Boolean).join(" · ");
 }
 
 export function TourResult({ tour, pinned, edit, busy, fly, show }: { tour: GrandTour; pinned: ReadonlySet<string>; edit: Edit; busy: boolean; fly: (to: Vec3) => void; show: () => void }) {
-	const { stops, budget_seconds, time, jumps, worth, is_out_of_range } = tour, brings = worthText(tour), isChance = tour.look_for !== "credits";
-	if (!stops.length) return <p>{is_out_of_range ? "Nobody has reported a chain of systems that is close enough. Try a longer range or boosts, or go another way. Systems that nobody has reported can still be there."
+	const { stops, budget_seconds, time, jumps, worth, is_out_of_range, is_best_so_far } = tour, brings = worthText(tour), isChance = tour.look_for !== "credits";
+	if (!stops.length) return <p>{is_out_of_range ? `Nobody has reported a chain of systems that is close enough. Try a longer range or boosts, ${pinned.size ? "unpin a stop, " : ""}or go another way. Systems that nobody has reported can still be there.`
+		: is_best_so_far ? "There was more to look at than one search can. Plan again, or ask for less."
 		: budget_seconds !== null && tour.choices > 0 ? `${plural(tour.choices, "system")} nearby would have something to do, and none fits into ${minutesText(budget_seconds / 60)}. Give it more time, or allow more.`
 		: "The public records have nothing here that you haven't done. Start somewhere else, or give it more time to get farther."}</p>;
 	return <div className={busy ? own.old : undefined}>

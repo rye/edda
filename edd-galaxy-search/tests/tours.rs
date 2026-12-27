@@ -250,6 +250,13 @@ async fn a_payday_takes_what_pays_and_ends_where_it_sells() -> Result<()> {
 	let open = region.plan(closed, traveler).await?;
 	assert_eq!(open.end, TourEnd::NowhereToSell);
 	assert_eq!(stops(&open), [30.0]);
+
+	// A stop that the player insists on has no way to it.
+	let lost = region.system(4, [30.0, 400.0, 0.0], "Lost", None).await?;
+	let mut stuck = payday(60);
+	stuck["stops"] = json!([{"address": lost.to_string(), "pinned": true}]);
+	let none = region.plan(stuck, Traveler::default()).await?;
+	assert_eq!((none.stops.len(), none.is_out_of_range), (0, true));
 	Ok(())
 }
 
@@ -287,6 +294,13 @@ async fn first_light_looks_for_gaps_and_a_detour_has_to_be_worth_it() -> Result<
 	let far = region.plan(scenic(10), Traveler::default()).await?;
 	check(&far);
 	assert_eq!(stops(&far), [-60.0, 60.0]);
+
+	// The way there takes longer than the player has. That is still the plan.
+	let late = json!({"aim": "payday", "minutes": 10, "to_system": "there", "rules": {"jump_range_ly": 20}});
+	let late = region.plan(late, Traveler::default()).await?;
+	check(&late);
+	assert_eq!((late.stops.len(), late.jumps), (1, 10));
+	assert!(late.is_over && !late.is_out_of_range);
 
 	// There is no way over a gap that the ship can't jump. That is no plan, and no error.
 	let weak = json!({"aim": "scenic_route", "to_system": "there", "rules": {"jump_range_ly": 12}});

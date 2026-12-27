@@ -78,7 +78,7 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 
 const outdated = `(() => { const box = document.querySelector('[name="radius_ly"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, "40"); box.dispatchEvent(new Event("input", { bubbles: true })); })()`;
 /** Opens the search bar with a text, and with some filters if `filters` says so. */
-const find = (text: string, filters = false) => `(async () => {
+export const find = (text: string, filters = false) => `(async () => {
 	const wait = async selector => { for (let tries = 0; tries < 50; tries++) { await new Promise(done => setTimeout(done, 40)); if (!selector || document.querySelector(selector)) return; } };
 	const box = document.querySelector(".find input");
 	const set = (field, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };
@@ -145,7 +145,7 @@ const differs = ["radius_ly", "filter.order"];
 export function answerPublic(pathname: string, body?: Record<string, any>): { status: number; body: unknown } | undefined {
 	if (!body) return pathname === "/v1/public/search" ? { status: 200, body: { status: "available", searches: offers } } : undefined;
 	const kind = pathname.slice("/v1/public/search/".length);
-	if (body.filter.commodity === "Tea") return { status: 429, body: { error: "public_search_limited", limit: "caller", retry_after_seconds: 40, alternatives: [{ ...offers[0], differs: ["filter.commodity"] }], all_alternatives: "/v1/public/search" } };
+	if (body.filter.commodity === "Tea") return { status: 429, body: { error: "public_search_limited", limit: "caller", retry_after_seconds: 40, alternatives: [{ ...offers[0], differs: ["radius_ly", "filter.commodity"] }], all_alternatives: "/v1/public/search" } };
 	const isOffer = offers.some(({ request }) => JSON.stringify([request.radius_ly, request.filter]) === JSON.stringify([body.radius_ly, body.filter]));
 	if (!isOffer) return { status: 403, body: { error: "public_search_refused", reason: "not_approved", alternatives: [{ ...offers[0], differs }, ...offers.slice(2, 4).map(offer => ({ ...offer, differs: ["kind"] }))], all_alternatives: "/v1/public/search" } };
 	const found = answerSearch(`/v1/dashboard/search/galaxy/${kind}`, body);

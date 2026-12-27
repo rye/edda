@@ -21,12 +21,12 @@ type Kind = "ended" | "later";
 interface Text { kind: Kind; title: string; next: string }
 
 const texts = {
-	limited_caller: { kind: "later", title: "You have reached the limit for one visitor.", next: "It fills up again by itself." },
-	limited_everyone: { kind: "later", title: "Visitors have reached the limit for everyone together.", next: "It fills up again by itself." },
+	limited_caller: { kind: "later", title: "You’ve reached your visitor search limit.", next: "The limit resets gradually." },
+	limited_everyone: { kind: "later", title: "The shared visitor search limit has been reached.", next: "The limit resets gradually." },
 	busy: { kind: "later", title: "Search is busy.", next: "Other searches are still running." },
 	unavailable: { kind: "later", title: "Search is unavailable.", next: "The server did not answer the question." },
 	timeout: { kind: "later", title: "The search took too long.", next: "Another search may be quicker." },
-	not_approved: { kind: "ended", title: "This search is not open to visitors.", next: "Waiting does not change that. Choose one that is, or sign in." },
+	not_approved: { kind: "ended", title: "This search is not open to visitors.", next: "Choose an available search or sign in." },
 	not_proven: { kind: "ended", title: "This search is closed to visitors for now.", next: "Nothing shows that it is quick enough. Choose another, or sign in." },
 	exceeds_limits: { kind: "ended", title: "This search is too large for visitors.", next: "Waiting does not change that. Choose a smaller one, or sign in." },
 	needs_private_data: { kind: "ended", title: "This search needs an account.", next: "It uses what a commander has done. Sign in, or choose another search." },

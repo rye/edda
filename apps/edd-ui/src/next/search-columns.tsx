@@ -393,7 +393,7 @@ const geologyText = { reported: "Reported", unknown: "Nobody has looked", none_r
 export const farmingColumns = (): Column[] => [
 	body, system,
 	{ ...percent("surface", "On the surface", row => row.farming?.surface_percent), big: true },
-	{ ...percent("share", "Share of drops", row => row.farming?.pool_share_percent), big: true },
+	{ ...percent("share", "Estimated pool share", row => row.farming?.pool_share_percent), big: true },
 	{ ...distance, big: true },
 	{
 		id: "method", label: "Collect", value: row => row.farming?.method?.collect ?? null,

@@ -120,9 +120,9 @@ test("a refusal offers other searches, says what they change, and keeps the ques
 	await visit("/search?mode=commodities&commodity=Gold&radius_ly=500&buy_order=price&at=1,0,0", answer, async ({ mount, searches, click }) => {
 		await click("Search");
 		expect(searches().map(({ body }) => [body.center, body.radius_ly, body.filter.order])).toEqual([[[1, 0, 0], 500, "price"]]);
-		expect(status(mount).textContent).toContain("not open to visitors. Waiting does not change that.");
+		expect(status(mount).textContent).toContain("not open to visitors. Choose an available search or sign in.");
 		expect(mount.querySelector(".search-changes")?.textContent).toBe("Radius: 40 ly instead of 500 lyOrder: nearest first instead of best price first");
-		expect(mount.textContent).toContain("The nearest results are not the best ones");
+		expect(mount.textContent).toContain("Sorting by distance can miss a better match farther away");
 		expect(mount.textContent).toContain("don’t prove what is best overall");
 		expect([...mount.querySelectorAll("button")].map(({ textContent }) => textContent)).not.toContain("Try again");
 		expect(searches()).toHaveLength(1);
@@ -130,7 +130,7 @@ test("a refusal offers other searches, says what they change, and keeps the ques
 		await click("Run this instead");
 		// At the place that was asked for, which this one covers.
 		expect(searches().at(-1)?.body).toEqual({ ...gold.request, center: [1, 0, 0] });
-		expect(mount.textContent).toContain("These results are for another search than the one in the form");
+		expect(mount.textContent).toContain("Your original search is still in the form.");
 		expect(mount.querySelector(".search-results")?.textContent).toContain("Calloway Dock");
 		expect(mount.querySelectorAll(".search-results a")).toHaveLength(0);
 		expect([field(mount, "commodity"), field(mount, "radius_ly"), field(mount, "x")]).toEqual(["Gold", "500", "1"]);
@@ -146,10 +146,10 @@ test("a temporary limit says when to try again, and nothing repeats by itself", 
 	let isFull = true;
 	await visit("/search?mode=commodities&commodity=Gold&at=0,0,0", ({ path }) => path === list ? listed() : isFull ? limited(1, [{ ...gold, differs: ["radius_ly"] }]) : found([market]), async ({ mount, searches, click, settle }) => {
 		await click("Search");
-		expect(status(mount).textContent).toContain("limit for one visitor. It fills up again by itself. You can try the same search again in 1 second.");
+		expect(status(mount).textContent).toContain("visitor search limit. The limit resets gradually. You can try the same search again in 1 second.");
 		const retry = () => [...mount.querySelectorAll("button")].find(({ textContent }) => textContent === "Try again");
 		expect(retry()?.disabled).toBe(true);
-		expect(mount.textContent).toContain("Quicker searches that run now");
+		expect(mount.textContent).toContain("Lower-cost searches");
 		await settle(1100);
 		expect(retry()?.disabled).toBe(false);
 		expect(status(mount).textContent).toContain("You can try the same search again now.");
@@ -169,7 +169,7 @@ test("a system that was found becomes the place of a second search only when som
 		expect([...mount.querySelectorAll("[aria-pressed]")].map(({ textContent }) => textContent)).toEqual(["Near"]);
 		await click("Near");
 		expect(searches()).toHaveLength(1);
-		expect(status(mount).textContent).toContain("Nothing has run yet");
+		expect(status(mount).textContent).toContain("Choose what to search for there");
 		expect(field(mount, "x")).toBe("3");
 		await click("Exploration");
 		expect(address()).toContain("at=3%2C0%2C0");
@@ -217,7 +217,7 @@ test("without a search for visitors the sign-in page is as ever", async () => {
 test("a visitor over the limit still sees that there is a search, and how to sign in", async () => {
 	await visit("/search", () => limited(30, undefined, "everyone"), async ({ mount }) => {
 		expect(mount.querySelector("h1")?.textContent).toBe("Search");
-		expect(mount.textContent).toContain("Visitors have reached the limit for everyone together.");
+		expect(mount.textContent).toContain("The shared visitor search limit has been reached.");
 		expect(mount.textContent).toContain("Sign in with a passkey");
 	});
 	await visit("/search", () => listed("unavailable"), async ({ mount }) => {

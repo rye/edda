@@ -13,7 +13,16 @@ export interface FindKeys { move: (step: number) => void; enter: () => void }
 /** What the box says about that list. */
 export interface FindList { list?: string; active?: string }
 
-export function FindBar() {
+/** Whether a key asks for the search. */
+export function asksForSearch(event: KeyboardEvent) {
+	if (event.defaultPrevented || event.isComposing || event.altKey) return false;
+	const { target, ctrlKey, metaKey } = event;
+	const editing = target instanceof window.Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+	return event.key === "/" && !editing && !ctrlKey && !metaKey || event.key.toLowerCase() === "k" && (ctrlKey || metaKey);
+}
+
+/** `leave` closes what the bar is in, if it opens by itself: after a choice, or with Escape. */
+export function FindBar({ leave }: { leave?: () => void }) {
 	const { available } = useDirectory();
 	const input = useRef<HTMLInputElement>(null), keys = useRef<FindKeys>(null);
 	const [find, setFind] = useState<Find>(nothing);
@@ -25,15 +34,10 @@ export function FindBar() {
 	useEffect(() => {
 		if (!available) return;
 		function shortcut(event: KeyboardEvent) {
-			if (event.defaultPrevented || event.isComposing) return;
-			const target = event.target;
-			const editing = target instanceof window.Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
-			if ((event.key === "/" && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-				(event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.altKey)) {
-				event.preventDefault();
-				input.current?.focus();
-				setOpen(true);
-			}
+			if (!asksForSearch(event)) return;
+			event.preventDefault();
+			input.current?.focus();
+			setOpen(true);
 		}
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
@@ -45,8 +49,9 @@ export function FindBar() {
 		onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
 		onKeyDown={event => {
 			// The list of the center picker closes first.
-			if (event.key !== "Escape" || event.defaultPrevented || !open) return;
+			if (event.key !== "Escape" || event.defaultPrevented || !open && !leave) return;
 			event.preventDefault();
+			if (leave) return leave();
 			input.current?.focus();
 			close();
 		}}>
@@ -71,10 +76,10 @@ export function FindBar() {
 		</div>
 		<button type="button" className="find-filters" aria-label={count ? `Search filters, ${count} set` : "Search filters"} title="Search filters"
 			aria-expanded={open && filtering} onClick={() => { setOpen(!(open && filtering)); setFiltering(!(open && filtering)); }}>
-			<Icon name="sliders-horizontal" />{count > 0 && <span aria-hidden="true">{count}</span>}</button>
+			<Icon name="funnel" />{count > 0 && <span aria-hidden="true">{count}</span>}</button>
 		{open && <CatchBoundary getResetKey={() => "find"} errorComponent={() => <div className="system-search-popover"><p role="alert">The search bar could not load. Reload the page, or use the Search page.</p></div>}>
 			<Suspense fallback={(find.text || filtering) && <div className="system-search-popover"><p className="caption" role="status">Loading…</p></div>}>
-				<FindPanel find={find} change={setFind} filtering={filtering} keys={keys as RefObject<FindKeys | null>} input={input} onList={setList} close={close} />
+				<FindPanel find={find} change={setFind} filtering={filtering} keys={keys as RefObject<FindKeys | null>} input={input} onList={setList} close={leave ?? close} />
 			</Suspense>
 		</CatchBoundary>}
 	</div>;

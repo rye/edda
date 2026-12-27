@@ -10,9 +10,11 @@ export interface RegionControl {
 	startDrawing: () => void;
 	/** Makes a box of what is in view. */
 	boxView: () => void;
+	/** Opens the planner of a trip through the region, in a panel that can. */
+	planTrip?: () => void;
 }
 
-export function RegionChoice({ region, setRegion, boxed, drawing, startDrawing, boxView }: RegionControl) {
+export function RegionChoice({ region, setRegion, boxed, drawing, startDrawing, boxView, planTrip }: RegionControl) {
 	const name = useId();
 	return <fieldset className="explorer-region">
 		<legend>Region</legend>
@@ -21,6 +23,7 @@ export function RegionChoice({ region, setRegion, boxed, drawing, startDrawing, 
 		<div className="controls">
 			<button type="button" aria-pressed={drawing} onClick={startDrawing}>Draw box</button>
 			<button type="button" onClick={boxView}>Box this view</button>
+			{planTrip && <button type="button" data-plan-trip onClick={planTrip}>Plan expedition</button>}
 		</div>
 	</fieldset>;
 }

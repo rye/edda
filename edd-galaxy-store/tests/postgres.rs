@@ -1121,6 +1121,70 @@ async fn a_held_message_is_merged_when_its_place_is_stored() -> Result<()> {
 	Ok(())
 }
 
+/// A message about a market has only the name of its system.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_market_message_gives_a_station_no_wrong_place() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let cube = address_of(NAME).context("a name")?.parts().0;
+	let address = |number| SystemAddress::from_parts(cube, number).unwrap();
+	let at_system = |number: u64, name: &str, day: &str, fields: &Value| {
+		let mut fields = fields.clone();
+		fields["SystemAddress"] = json!(address(number).get());
+		fields["StarSystem"] = json!(name);
+		envelope("journal/1", &format!("2026-01-{day}T00:00:00Z"), &fields)
+	};
+	let trade = |system: &str, day: &str| {
+		let fields = json!({"systemName": system, "stationName": "A1B-C2D", "marketId": CARRIER,
+			"commodities": [{"name": "gold", "buyPrice": 10, "sellPrice": 0, "stock": 5, "demand": 0}]});
+		envelope("commodity/3", &format!("2026-01-{day}T00:00:00Z"), &fields)
+	};
+	let docked = json!({"event": "Docked", "MarketID": CARRIER, "StationName": "A1B-C2D",
+		"StationType": "FleetCarrier"});
+	for (reported, place, market, waiting) in [
+		("Home", 1, Some(1), 0),
+		("Away", 2, Some(2), 0),
+		// Two systems have this name, and the carrier was in neither of them. The
+		// message waits, so the last place that is known keeps its own date.
+		("Twin", 1, None, 1),
+	] {
+		let mut results = Vec::new();
+		for backward in [false, true] {
+			let (_database, mut db, mut writer) = store(&pg).await?;
+			let systems: Vec<_> = [(1, "Home"), (2, "Away"), (3, "Twin"), (4, "Twin")]
+				.map(|(number, name)| at_system(number, name, "01", &json!({"event": "FSDJump"})))
+				.into();
+			writer.lines(&systems, eddn::read).await?;
+			let mut lines = [at_system(1, "Home", "02", &docked), trade(reported, "03")];
+			if backward {
+				lines.reverse();
+			}
+			for line in lines {
+				writer.lines(&[line], eddn::read).await?;
+			}
+			let found: (i64, Option<i64>) =
+				sqlx::query_as("SELECT system_address, market_system FROM galaxy.station")
+					.fetch_one(&mut db)
+					.await?;
+			let expected = (
+				address(place).to_i64(),
+				market.map(|number| address(number).to_i64()),
+			);
+			assert_eq!(found, expected, "{reported} {backward}");
+			assert_eq!(held(&mut db).await?.len(), waiting, "{reported} {backward}");
+			let rows = contents(&mut db).await?;
+			// A newer message from the same place replaces rows and adds none.
+			if market.is_some() {
+				writer.lines(&[trade(reported, "04")], eddn::read).await?;
+				assert_eq!(contents(&mut db).await?.len(), rows.len());
+			}
+			results.push(rows);
+		}
+		assert_eq!(results[0], results[1], "{reported}");
+	}
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn held_messages_are_few_and_found_by_key() -> Result<()> {

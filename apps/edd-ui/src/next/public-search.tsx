@@ -73,7 +73,7 @@ function OfferItem({ offer, place, asked, run, busy }: { offer: Offer; place?: P
 				{isOther && <p>{offer.kind === "systems" ? "Finds systems. Choose one of them, then look around it with a second search." : "Looks for something else."}</p>}
 				<Facts request={question.request} />
 			</>}
-			{offer.within_ly > 0 && <p className="search-note">Runs up to {offer.within_ly.toLocaleString("en-US")} ly from {placeText(offer.request.center)}.</p>}
+			{offer.within_ly > 0 && <p className="search-note">Choose a center within {offer.within_ly.toLocaleString("en-US")} ly of {placeText(offer.request.center)}.</p>}
 		</div>
 		<Button icon="search" aria-describedby={id} aria-disabled={busy || undefined} onClick={() => run(question)}>{asked ? "Run this instead" : "Run this search"}</Button>
 	</li>;
@@ -108,10 +108,10 @@ function RetryButton({ failure, retry }: { failure: PublicFailure; retry: () => 
 function Alternatives({ failure, asked, run, busy }: { failure: PublicFailure; asked: Question; run: (question: Question) => void; busy: boolean }) {
 	const offers = failure.alternatives.filter(offer => kindMode(offer.kind));
 	if (!offers.length) return null;
-	return <Panel title={failure.text.kind === "later" ? "Quicker searches that run now" : "Searches that run now"}
-		note="Your question stays in the form. These ask for something else, and each says what.">
+	return <Panel title={failure.text.kind === "later" ? "Lower-cost searches" : "Available alternatives"}
+		note="Your original search stays in the form. Review what changes before choosing an alternative.">
 		<ul className="search-offers">{offers.map((offer, index) => <OfferItem key={index} offer={offer} place={asked.request.center} asked={asked} run={run} busy={busy} />)}</ul>
-		<p className="search-note">The nearest results are not the best ones, and a smaller area can miss a better one outside of it. Several smaller searches don’t prove what is best overall either.</p>
+		<p className="search-note">Sorting by distance can miss a better match farther away. Several smaller searches don’t prove what is best overall.</p>
 	</Panel>;
 }
 
@@ -122,7 +122,7 @@ function OpenSearches({ offers, mode, place, run, busy }: { offers: readonly Off
 	const own = shown.filter(offer => kindMode(offer.kind) === mode).sort((a, b) => Number(isHere(b)) - Number(isHere(a)));
 	const others = shown.filter(offer => kindMode(offer.kind) !== mode);
 	const list = (some: readonly Offer[]) => <ul className="search-offers">{some.map(offer => <OfferItem key={JSON.stringify(offer.request)} offer={offer} place={place} run={run} busy={busy} />)}</ul>;
-	return <Panel title="Searches open to everyone" note="Only these run without an account, exactly as they are. The place can be any within the distance that each one names.">
+	return <Panel title="Searches open to everyone" note="Choose a search below. You can move its center within the area shown.">
 		{own.length > 0 ? list(own) : <p>{others.length > 0 ? `None of them is about ${mode.label.toLowerCase()} right now.` : "None is open right now. Sign in to search."}</p>}
 		{others.length > 0 && <details open={own.length === 0 || undefined}><summary>{others.length} for something else</summary>{list(others)}</details>}
 	</Panel>;
@@ -224,10 +224,10 @@ function GuestView({ button, offers, isAvailable }: { button: ReactNode; offers:
 				{busy && sent ? <p>Searching…</p> : failure ? <Refusal key={failure.retryAt} failure={failure} /> :
 					answer && question && <QueryStatus mode={question.mode} values={question.values} center={{ name: placeText(question.request.center), pending: false }}
 						query={{ data: answer, dataUpdatedAt: search.submittedAt, error: null, fetchStatus: "idle", refetch: () => run(question) }} />}
-				{picked && <p>The form now looks near {picked}. Nothing has run yet: choose what to look for there.</p>}
+				{picked && <p>The form now looks near {picked}. Choose what to search for there.</p>}
 			</div>
 			{sent?.isOffer && question && !busy && <div className="search-outdated"><Icon name="info" /><div>
-				<p>{failure ? "This was" : "These results are for"} another search than the one in the form: {about(question)}.</p><Facts request={question.request} /></div>
+				<p>{failure ? "You tried" : "Showing results for"} {about(question)}. Your original search is still in the form.</p><Facts request={question.request} /></div>
 				{own && <Button onClick={() => { section.current?.focus({ preventScroll: true }); search.reset(); }}>Back to my question</Button>}</div>}
 			{failure && question && !busy && <>
 				<div className="search-recovery"><RetryButton key={failure.retryAt} failure={failure} retry={() => run(question)} /></div>

@@ -203,8 +203,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
   Three programs draw bodies (`drawnBy` in `shaders.ts`): one for stars and giants, one for rock and ice, and one for worlds
-  with a sea. `prepare` in `engine.ts` completes one after the other before anything shows, so that the page never stops for
-  long. A new kind of body needs one in `sample` there.
+  with a sea. `prepare` in `engine.ts` completes one after the other before anything shows, so that they don't hold up the page
+  all at once. A new program needs a body in `sample` there.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody

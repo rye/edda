@@ -42,6 +42,8 @@ tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 edd-test-support = { path = "../edd-test-support" }
 edd-cache = { path = "../edd-cache" }
+edd-galaxy-model = { path = "../edd-galaxy-model" }
+edd-galaxy-store = { path = "../edd-galaxy-store" }
 edd-ingestion = { path = "../edd-ingestion" }
 edd-runtime = { path = "../edd-runtime" }
 edd-private-journal = { path = "../edd-private-journal" }

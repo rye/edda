@@ -1,5 +1,6 @@
 // The bodies of a system by what they orbit.
-import type { Body } from "./api";
+import { isRing } from "../orrery/looks";
+import type { Body, Ring } from "./api";
 
 export interface Orbiting { body: Body; children: Orbiting[]; /** How many bodies it goes around, with barycenters. */ depth: number }
 
@@ -40,7 +41,12 @@ const surface = new Set(["biological", "geological", "human", "guardian", "tharg
 /** The genera that a surface scan found. Counts are of the kinds of signal, so these have none. */
 export const genera = (body: Body) => (body.signals ?? []).filter(signal => !signal.ring && !surface.has(signal.name)).map(({ name }) => name);
 export const surfaceSignals = (body: Body) => (body.signals ?? []).filter(signal => !signal.ring && surface.has(signal.name));
-export const realRings = (body: Body) => (body.rings ?? []).filter(({ name }) => !/belt$/i.test(name ?? ""));
+/** Those of a body by the rule of the orrery, which draws none without a size. Here they are only listed. */
+const apart = (rings: boolean) => (body: Body) => (body.rings ?? []).filter(ring => isRing({ ...ring, inner_radius_km: 1, outer_radius_km: 2 }) === rings);
+export const realRings = apart(true), belts = apart(false);
+/** "A Ring" of "Velloran Reach B 4 A Ring". Without a name, the ordinal says which one it is: rings count from 1, and belts from 101. */
+export const ringName = ({ name, ordinal }: Pick<Ring, "name" | "ordinal">, body?: string | null) =>
+	name ? name.startsWith(`${body} `) ? name.slice(body!.length + 1) : name : `${String.fromCharCode(65 + (ordinal - 1) % 100)} ${ordinal > 100 ? "Belt" : "Ring"}`;
 
 export const lifeWorlds = new Set(["earth_like", "water_world", "ammonia_world"]);
 export const filters = {

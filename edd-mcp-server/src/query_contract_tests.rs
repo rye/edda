@@ -89,3 +89,71 @@ fn hotspot_search_offers_an_optional_sell_radius_and_explains_missing_results() 
 		assert!(description.contains(term), "{description}");
 	}
 }
+
+#[test]
+fn market_search_says_that_the_side_is_the_players() {
+	let router = Bridge::galaxy_router();
+	let tool = router.get("galaxy_markets").unwrap();
+	let schema = to_value(&tool.input_schema).unwrap();
+	let sides = &schema["$defs"]["Side"]["enum"];
+	assert_eq!(sides, &serde_json::json!(["buy", "sell"]), "{schema}");
+	let side = &schema["$defs"]["MarketSearch"]["properties"]["side"];
+	assert_eq!(side["default"], "buy", "{side}");
+	let guidance = side["description"].as_str().unwrap();
+	assert!(guidance.contains("`buy`, if left out"), "{guidance}");
+	assert!(guidance.contains("`sell` finds stations that want it"));
+	let description = tool.description.as_deref().unwrap();
+	assert!(description.contains("set side to sell"), "{description}");
+}
+
+#[test]
+fn every_search_near_a_point_explains_an_incomplete_answer() {
+	let router = Bridge::galaxy_router();
+	let mut searches = 0;
+	for tool in router.list_all() {
+		let schema = to_value(&tool.input_schema).unwrap();
+		if !schema["properties"]["near_system"].is_object() {
+			continue;
+		}
+		let description = tool.description.as_deref().unwrap();
+		for term in [
+			"search_complete false",
+			"searched_radius_ly",
+			"no rows then does not mean none",
+			"last confirmed commander location",
+		] {
+			assert!(description.contains(term), "{}: {term}", tool.name);
+		}
+		searches += 1;
+	}
+	assert_eq!(searches, 9);
+}
+
+#[test]
+fn the_server_explains_how_to_search_for_a_question() {
+	for term in [
+		"no tool takes a sentence",
+		"galaxy_terms",
+		"Say what you assumed",
+		"never pick a start for the player",
+		"no filter covers",
+		"change only what the player changed",
+		"search_complete",
+		"galaxy_query_timeout",
+		"time of the facts",
+		"Ask before a search that costs more",
+	] {
+		assert!(super::SEARCHING.contains(term), "{term}");
+	}
+	// No tool takes a question, so that the assistant interprets it.
+	for tool in Bridge::every_tool().list_all() {
+		let schema = to_value(&tool.input_schema).unwrap();
+		for name in ["question", "prompt", "text", "sql"] {
+			assert!(
+				schema["properties"].get(name).is_none(),
+				"{}: {name}",
+				tool.name
+			);
+		}
+	}
+}

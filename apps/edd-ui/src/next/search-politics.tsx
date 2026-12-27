@@ -2,18 +2,16 @@
 import { systemPlace } from "./bookmarks/api";
 import { BookmarkButton } from "./bookmarks/button";
 import { people, powerName } from "./places/names";
-import { formerPowers, powers } from "./search-colonies";
+import { currentPowers, formerPowers, powers, superpowers } from "./powers";
 import { ly } from "./search-colony";
 import { explorerSearch, inSystem, type Column, type Row } from "./search-columns";
 import { namesOf, type Draft, type Field } from "./search-fields";
 import type { Mode } from "./search-modes";
-import { actionText, caution, certainties, heading, isAboutPower, kinds, partyName, reasons, side, task, type Kind, type Opportunity } from "./search-opportunity";
+import { actionText, caution, certainties, heading, isAboutPower, kinds, partyName, reasons, rival, side, task, type Kind, type Opportunity } from "./search-opportunity";
 import { limit, nearRequest, radius, rowsOf } from "./search-shared";
+import { StanceButtons } from "./stances/button";
 import styles from "./search-politics.module.css";
 import { Ago, Badge, ButtonLink, SystemName, type IconName } from "./ui";
-
-// The ones that the search takes; a test compares them.
-export const superpowers = ["alliance", "empire", "federation"] as const;
 
 /** Sorts names into powers, superpowers and minor factions, which are all the others. */
 export function causes(names: readonly string[]) {
@@ -48,7 +46,7 @@ function parts(payload: unknown) {
 	return `Powers were compared ${reach(powers)}, minor factions ${reach(factions)}.`;
 }
 
-const icons: Readonly<Record<Kind, IconName>> = {
+export const icons: Readonly<Record<Kind, IconName>> = {
 	hold_system: "shield", raise_system: "trending-up", acquire_system: "flag", undermine_system: "trending-down", conflict: "swords", control: "crown", retreat: "log-out", expansion: "maximize",
 };
 
@@ -62,8 +60,9 @@ function OpportunityCard({ found, row }: { found: Opportunity; row: Row }) {
 		</header>
 		<p className={styles.task}>{task(found)}</p>
 		<div className={styles.tags}>
-			{found.helps.map((party, index) => <Badge key={index} tone="ok" icon="handshake">Helps {partyName(party)}</Badge>)}
-			{found.hinders.map((party, index) => <Badge key={index} tone="danger" icon="swords">Hinders {partyName(party)}</Badge>)}
+			{found.helps.map((party, index) => <span key={`helps ${index}`}><Badge tone="ok" icon="trending-up">Helps {partyName(party)}</Badge><StanceButtons kind={party.type} name={party.name} /></span>)}
+			{found.hinders.map((party, index) => <span key={`hinders ${index}`}><Badge tone="danger" icon="trending-down">Hinders {partyName(party)}</Badge><StanceButtons kind={party.type} name={party.name} /></span>)}
+			{rival(found) && <span><Badge>Against {rival(found)}</Badge><StanceButtons kind="faction" name={rival(found)} /></span>}
 		</div>
 		{found.details_missing && <p className="search-stopped">The search ran out of time, so names are missing here.</p>}
 		<div className={styles.parts}>
@@ -100,7 +99,7 @@ function Notes({ payload }: { payload: unknown }) {
 
 const names = (key: string, label: string, rest: Partial<Field>): Field => ({
 	key, label, main: true, initial: "", ...rest, kind: "names", most: 20, maxBytes: 128,
-	tell: meaning, options: [...powers.filter(power => !Object.hasOwn(formerPowers, power)).map(powerName), ...superpowers.map(powerName)],
+	tell: meaning, whose: "any", options: [...currentPowers.map(powerName), ...superpowers.map(powerName)],
 });
 
 export const politics: Mode = {
@@ -109,8 +108,8 @@ export const politics: Mode = {
 	question: "Whom do you support or oppose?",
 	advice, parts,
 	fields: [
-		names("support", "I support", { hint: "A power, a minor faction or a superpower.", requiredWithout: { key: "oppose", problem: "Name somebody that you support or oppose." } }),
-		names("oppose", "I oppose", { hint: "Leave it empty if there is nobody." }),
+		names("support", "I support", { side: "support", hint: "A power, a minor faction or a superpower.", requiredWithout: { key: "oppose", problem: "Name somebody that you support or oppose." } }),
+		names("oppose", "I oppose", { side: "oppose", hint: "Leave it empty if there is nobody." }),
 		radius,
 		{ key: "kinds", label: "Only these", kind: "many", initial: "", options: Object.keys(kinds), look: kind => ({ label: kinds[kind as Kind], icon: icons[kind as Kind] }), hint: "Without a choice you get all of them." },
 		{ key: "include_outdated", label: "Show old reports too", kind: "toggle", initial: "true", hint: "They come last. Look in the game before you go." },

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { Ago, Badge, Choices, Empty, Icon, Meter, Panel, StationIcon, Table, useChoice, type Column, type Option } from "../ui";
+import { StanceMark } from "../stances/button";
 import { classes } from "../ui/classes";
 import { words } from "../words";
 import { withHosts, type WithHost } from "../orrery/hosts";
@@ -8,7 +9,7 @@ import { buildOrrery } from "../orrery/orbits";
 import type { Site, Station, SystemRecord } from "./api";
 import { shortName } from "./body-tree";
 import { buildOf, isSite, type Build } from "./construction-data";
-import { arrival, count, groupOf, isBuilding, isDepot, portGroups, portKind, portLook, services, siteLook, siteType, stationName, stationStates } from "./names";
+import { arrival, count, groupOf, isBuilding, isCarrier, isDepot, portGroups, portKind, portLook, services, siteLook, siteType, stationName, stationStates } from "./names";
 import styles from "./stations.module.css";
 import { guessText, placeWord, placeWords, whereIs, type Where } from "./whereabouts";
 
@@ -71,7 +72,7 @@ export function StationCard({ station, site, record }: { station: Port; site?: S
 		{!isDepot(station.type) && <ServiceIcons station={station} />}
 		<footer>
 			<PadBadge station={station} />
-			{station.faction && <span className={styles.faction} title={station.faction}>{station.faction}</span>}
+			{station.faction && <span className={styles.faction} title={station.faction}>{station.faction}{!isCarrier(station.type) && <StanceMark kind="faction" name={station.faction} />}</span>}
 			<span className={styles.age}>{station.updated_at ? <>Reported <Ago time={station.updated_at} /></> : site ? "Nobody else reported it" : "Never reported"}</span>
 		</footer>
 	</article>;

@@ -17,6 +17,7 @@ import { isBody } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
 import { classWords, count, people, powerName } from "./names";
 import { mainStations, portsKnown, StationCard, StationCards, StationsPanel, usePorts } from "./stations";
+import { WithStance } from "../stances/button";
 import styles from "./system-view.module.css";
 import { SystemMap } from "./system-map-slot";
 import { portCount } from "./whereabouts";
@@ -143,9 +144,9 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 			<Grid min="24rem">
 				{record.conflicts?.length ? <Conflicts conflicts={record.conflicts} controlling={record.controlling_faction} /> : null}
 				<Panel title="About the system"><Facts facts={[
-					["Allegiance", record.allegiance && words(record.allegiance)], ["Government", record.government && words(record.government)], ["In charge", record.controlling_faction],
+					["Allegiance", record.allegiance && <WithStance kind="superpower" name={record.allegiance}>{words(record.allegiance)}</WithStance>], ["Government", record.government && words(record.government)], ["In charge", record.controlling_faction && <WithStance kind="faction" name={record.controlling_faction} />],
 					["Main star", classWords({ kind: "star", class: record.star_class ?? bodies.find(({ kind }) => kind === "star")?.class })],
-					["Power", record.power ? `${powerName(record.power)}${record.power_state ? `, ${words(record.power_state).toLowerCase()}` : ""}` : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
+					["Power", record.power ? <WithStance kind="power" name={record.power}>{powerName(record.power)}{record.power_state && `, ${words(record.power_state).toLowerCase()}`}</WithStance> : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
 					["Position", <span className={styles.position} title="Light-years from Sol">{record.position_ly.map((value, axis) => <span key={axis}><small>{"xyz"[axis]}</small> {value.toLocaleString("en", { maximumFractionDigits: 2 })}</span>)}</span>],
 				]} /></Panel>
 			</Grid>

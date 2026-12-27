@@ -217,7 +217,7 @@ function GuestView({ button, offers, isAvailable }: { button: ReactNode; offers:
 			tabs={<ModeTabs modes={modes} mode={mode} href={item => router.buildLocation({ to: "/search", search: pageOf(item) }).href}
 				open={item => void router.navigate({ to: "/search", search: pageOf(item), resetScroll: false })} />} />
 		{!isAvailable && <Notice tone="warn">No search is open to visitors at the moment. Try again in a few minutes, or sign in.</Notice>}
-		<SearchForm id={formId} mode={mode} draft={draft} problems={problems} edit={edit} fill={fields => setDraft({ ...draft, ...fields })} submit={submit}
+		<SearchForm id={formId} mode={mode} draft={draft} problems={problems} edit={edit} fill={({ fields }) => setDraft({ ...draft, ...fields })} submit={submit}
 			place={<PlaceControl place={place} name={at && names.get(at.join(","))} problem={problems.system} change={move} />} />
 		<section ref={section} tabIndex={-1} className="search-found" aria-label="Results">
 			<div ref={status} className="search-status" role="status">

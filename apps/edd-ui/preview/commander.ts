@@ -115,8 +115,8 @@ function full(late: number): CommanderReads {
 	Object.assign(reads.communityGoals.ended[0], { title: "Beacons for the Nemora run", system: "Nemora" });
 	reads.communityGoals.as_of = ago(0);
 	const pledge = reads.powerplay.pledge!;
-	Object.assign(pledge, { power: "Isolde Kerrigan", rank: { value: 6, source: said(.1, "Powerplay") }, merits: { value: 17_415, source: said(.1, "PowerplayMerits") }, time_pledged_seconds: { value: 47 * 86_400, source: said(.1, "Powerplay") } });
-	reads.powerplay.gains = [340, 85, 510].map((merits, index) => ({ ...reads.powerplay.gains[0], power: "Isolde Kerrigan", merits_gained: merits, total_merits: 17_415 - index * 340, source: said(.12 + index * .9, "PowerplayMerits"), system: { name: cities[index][0], system_address: "1", source: said(.2, "Location") } }));
+	Object.assign(pledge, { power: "Nakato Kaine", rank: { value: 6, source: said(.1, "Powerplay") }, merits: { value: 17_415, source: said(.1, "PowerplayMerits") }, time_pledged_seconds: { value: 47 * 86_400, source: said(.1, "Powerplay") } });
+	reads.powerplay.gains = [340, 85, 510].map((merits, index) => ({ ...reads.powerplay.gains[0], power: "Nakato Kaine", merits_gained: merits, total_merits: 17_415 - index * 340, source: said(.12 + index * .9, "PowerplayMerits"), system: { name: cities[index][0], system_address: "1", source: said(.2, "Location") } }));
 
 	const system = reads.survey.current_system!;
 	Object.assign(system, { system_address: place.address, name: place.name, arrived: said(.11, "FSDJump") });

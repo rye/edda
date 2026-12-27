@@ -1,0 +1,34 @@
+.named { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
+.pair { display: inline-flex; align-items: center; vertical-align: middle; }
+/* As large as the button for bookmarks, which can be beside it. */
+.button {
+	display: inline-flex; align-items: center; justify-content: center; gap: .35em; min-width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0 .3rem; border: 0; border-radius: .3rem;
+	background: none; color: var(--muted); font: 600 var(--text-small)/1 var(--font); white-space: nowrap;
+}
+.button:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
+.button:focus-visible { outline-offset: -2px; }
+.button.support, .button.support:hover:not(:disabled) { padding-inline: .55rem; border-radius: 99rem; color: var(--ok); background: var(--ok-wash); }
+.button.oppose, .button.oppose:hover:not(:disabled) { padding-inline: .55rem; border-radius: 99rem; color: var(--danger); background: var(--danger-wash); }
+.mark { margin-left: .35em; white-space: nowrap; }
+.mark svg { vertical-align: -.15em; }
+.mark.support { color: var(--ok); }
+.mark.oppose { color: var(--danger); }
+
+/* Under a field of the search form. */
+.own { grid-column: 1 / -1; margin-top: .45rem; }
+.used { display: flex; gap: .5rem; align-items: start; color: var(--soft); font-size: .9375rem; }
+.used svg { flex: none; margin-top: .15em; color: var(--ok); }
+
+.suggestion { margin-bottom: 1.1rem; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+.ask > span { flex: 1 1 18rem; }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1.2rem 2rem; }
+.sides h3 { margin: 0 0 .3rem; color: var(--soft); font: 700 1rem/1.3 var(--display); }
+.sides p { color: var(--muted); }
+.sides ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.sides li { display: flex; align-items: center; justify-content: space-between; gap: .3rem .8rem; padding-block: .45rem; border-top: 1px solid var(--line); }
+.sides li > span:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.sides small { color: var(--muted); font-size: var(--text-small); }
+.add { display: grid; grid-template-columns: minmax(0, 24rem) auto; justify-content: start; gap: .5rem .8rem; margin-top: 1.2rem; }
+.add > div:last-child { display: flex; flex-wrap: wrap; gap: .5rem; align-self: start; margin-top: 1.7rem; }
+@media (width < 40rem) { .add { grid-template-columns: minmax(0, 1fr); } .add > div:last-child { margin-top: 0; } }

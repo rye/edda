@@ -1,6 +1,7 @@
 // Search form fields: one declaration drives the form, the URL and validation.
 import { validAddress } from "./explorer/url-state";
 import type { Terms } from "./search-terms";
+import type { Kind } from "./stances/api";
 import type { IconName, Segment } from "./ui";
 
 /** Raw form text by field key, plus the center system's decimal address under `system`. */
@@ -17,6 +18,10 @@ export type Field = {
 	required?: boolean;
 	/** Required as long as another field is empty. */
 	requiredWithout?: { key: string; problem: string };
+	/** Whom it names. The form then offers those on the commander's list. */
+	whose?: Kind | "any";
+	/** The side that this field is about. */
+	side?: "support" | "oppose";
 	/** In view from the start. The others are behind "More filters". */
 	main?: boolean;
 	/** Whether the field applies to the rest of the form. Inactive fields are hidden and never sent. */
@@ -26,6 +31,8 @@ export type Field = {
 		kind: "text"; maxBytes: number; pattern?: RegExp;
 		/** Offers the names that the API knows for this. */
 		suggest?: Terms;
+		/** Offers these while typing. Others are fine too. */
+		options?: readonly string[];
 	}
 	| {
 		kind: "number"; min: number; max?: number; integer?: boolean;

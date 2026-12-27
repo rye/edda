@@ -5,6 +5,7 @@ import { LineChart, seriesStyle, toggled } from "../ui/chart";
 import { milliseconds, useNow } from "../ui/time";
 import { words } from "../words";
 import { explain, useHistory, type Conflict, type SystemRecord } from "./api";
+import { WithStance } from "../stances/button";
 import styles from "./influence.module.css";
 import { influenceOf, spans, type FactionRow } from "./influence-data";
 import { stateTone } from "./names";
@@ -44,7 +45,7 @@ export function InfluencePanel({ record }: { record: SystemRecord }) {
 	const columns = useMemo((): Column<FactionRow>[] => [
 		{ id: "name", label: "Faction", value: row => row.name, cell: row => <span className={styles.name}>
 			{drawn.has(row.name) && <button type="button" className={styles.swatch} style={seriesStyle(row)} data-dashed={row.color > 8 || undefined} aria-pressed={!hidden.has(row.name)} aria-label={`Show the line of ${row.name}`} onClick={() => setHidden(before => toggled(before, row.name))}><i /></button>}
-			<span><strong>{row.name}</strong>{row.name === record.controlling_faction && <Badge tone="accent" icon="crown">In charge</Badge>}
+			<span><strong><WithStance kind="faction" name={row.name} /></strong>{row.name === record.controlling_faction && <Badge tone="accent" icon="crown">In charge</Badge>}
 				<small>{row.left !== undefined ? <>Left <Ago time={new Date(row.left)} /></> : [row.government, row.allegiance].filter(Boolean).map(name => words(name!)).join(", ") || "Government unknown"}</small></span>
 		</span> },
 		{ id: "states", label: "State", cell: row => row.left === undefined ? <States faction={row} /> : <span className={styles.quiet}>Gone</span> },
@@ -82,7 +83,7 @@ export function Conflicts({ conflicts, controlling }: { conflicts: readonly Conf
 		<header><Icon name={kind === "election" ? "scroll-text" : "swords"} /><strong>{kinds[kind ?? ""] ?? "Conflict"}</strong>
 			<Badge tone={status === "active" ? kind === "election" ? "info" : "danger" : "quiet"}>{status === "active" ? "Now" : status === "pending" ? "Starts soon" : status === "concluded" ? "Over" : "Status unknown"}</Badge></header>
 		{[first, second].map(side => <div key={side.faction}>
-			<span><strong>{side.faction}</strong>{side.faction === controlling && <Badge tone="accent" icon="crown">In charge</Badge>}<small>{side.stake ? `Would lose ${side.stake}` : "Nothing at stake"}</small></span>
+			<span><strong><WithStance kind="faction" name={side.faction} /></strong>{side.faction === controlling && <Badge tone="accent" icon="crown">In charge</Badge>}<small>{side.stake ? `Would lose ${side.stake}` : "Nothing at stake"}</small></span>
 			{side.days_won != null && <><Days won={side.days_won} /><b>{side.days_won}<span className="visually-hidden"> days won</span></b></>}
 		</div>)}
 	</li>)}</ul></Panel>;

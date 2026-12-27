@@ -920,18 +920,28 @@ test("sound survives navigation and commander changes, and stops on mute or sign
 			async close() { closed++; }
 		} });
 		let signedOut = false;
+		const pad = Promise.withResolvers<Response>();
+		let missing = true;
 		const request = globalThis.fetch;
 		globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) =>
 			signedOut && String(args[0]) === "/v1/account" ? new Response(null, { status: 401 }) :
+			missing && String(args[0]) === "/next/audio/pad.mp3" ? pad.promise :
 			String(args[0]).startsWith("/next/audio/") ? new Response("sample") : request(...args), request);
 		try {
-			const button = (action: string) => get(`[aria-label="${action} map sound"]`);
+			const button = (action: string) => get<HTMLButtonElement>(`[aria-label="${action} map sound"]`);
 			await waitFor(() => button("Play"));
 			await click(button("Play")!);
-			await waitFor(() => button("Mute"));
+			await waitFor(() => button("Cancel"));
 			const leave = () => act(async () => { await router.navigate({ to: "/search" }); });
 			await leave();
-			await waitFor(() => !get(".explorer") && button("Mute"));
+			await waitFor(() => !get(".explorer") && button("Cancel"));
+			await act(async () => { pad.resolve(new Response(null, { status: 404 })); });
+			await waitFor(() => button("Retry") && closed === 1);
+			expect(get('main [role="alert"]')?.textContent).toContain("Map sound unavailable");
+			missing = false;
+			await click(button("Retry")!);
+			await waitFor(() => button("Mute"));
+			expect(get('main [role="alert"]')).toBeNull();
 			await act(async () => {
 				client.setQueriesData({ queryKey: ["commanders"] }, ["A", "B"].map(id => ({ id, name: id, is_available: true })));
 			});
@@ -946,10 +956,20 @@ test("sound survives navigation and commander changes, and stops on mute or sign
 			expect(fades).toEqual([true]);
 			await leave();
 			await waitFor(() => !get(".explorer") && button("Mute"));
-			await click(button("Mute")!);
-			await waitFor(() => closed === 1);
+			const header = button("Mute")!;
+			header.focus();
+			await click(header);
+			await waitFor(() => closed === 2);
 			expect(fades).toEqual([true, false]);
-			expect(button("Mute")).toBeNull();
+			expect(button("Play")).toBe(header);
+			expect(document.activeElement).toBe(header);
+			await click(header);
+			await waitFor(() => button("Mute") === header);
+			expect(document.activeElement).toBe(header);
+			await click(header);
+			await waitFor(() => closed === 3);
+			await act(async () => { await router.navigate({ to: "/commander" }); });
+			await waitFor(() => !button("Play"));
 
 			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
 			await waitFor(() => button("Play"));
@@ -957,8 +977,8 @@ test("sound survives navigation and commander changes, and stops on mute or sign
 			await waitFor(() => button("Mute"));
 			signedOut = true;
 			await act(async () => { await client.refetchQueries({ queryKey: ["account"] }); });
-			await waitFor(() => closed === 2);
-			expect(fades).toEqual([true, false, true, false]);
+			await waitFor(() => closed === 4);
+			expect(fades).toEqual([true, false, true, false, true, false]);
 			expect(button("Mute")).toBeNull();
 		} finally {
 			graph.mockRestore();

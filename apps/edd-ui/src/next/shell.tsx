@@ -8,7 +8,7 @@ import { signedOut, useAccount } from "./account-state";
 import { PairView } from "./collectors";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
-import { Listening, useListening } from "./explorer/audio/controls";
+import { Listening, useListening, type MapAudio } from "./explorer/audio/controls";
 import { ExplorerRoute } from "./explorer-view";
 import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
@@ -48,19 +48,28 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 	</nav>;
 }
 
+// Key only the button by page. Muting leaves the same focusable button
+// in place until navigation, without remounting the outlet or audio session.
+function HeaderSound({ audio }: { audio: MapAudio }) {
+	const [used, setUsed] = useState(false);
+	if (!used && audio.state === "off") return null;
+	return <button className={styles.sound} type="button" title={audio.label} aria-label={audio.label}
+		onClick={() => { setUsed(true); void audio.toggle(); }}>
+		<Icon name={audio.error ? "refresh-cw" : audio.state === "off" ? "play" : audio.state === "loading" ? "x" : "volume-2"} />
+	</button>;
+}
+
 // Keep the outlet element stable when only playback controls change.
 // Access loss unmounts the session. Navigation and commander changes do not.
-function DashboardPages({ slot, explorer, children }: { slot: HTMLDivElement | null; explorer: boolean; children: ReactNode }) {
+function DashboardPages({ slot, path, children }: { slot: HTMLDivElement | null; path: string; children: ReactNode }) {
 	const listening = useListening();
 	const { audio } = listening;
-	const active = audio.state === "on" || audio.state === "loading";
-	const label = audio.state === "loading" ? "Cancel map sound" : "Mute map sound";
+	const explorer = path === "/explorer";
 	return <Listening.Provider value={listening}>
 		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}
-			{active && !explorer && <button className={styles.sound} type="button" title={label} aria-label={label} onClick={audio.toggle}>
-				<Icon name="volume-2" />
-			</button>}
+			{!explorer && <HeaderSound key={path} audio={audio} />}
 		</>, slot)}
+		{!explorer && audio.error && <p role="alert">{audio.error}</p>}
 		{children}
 	</Listening.Provider>;
 }
@@ -80,7 +89,7 @@ function Dashboard() {
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
 		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
-			<DashboardPages slot={searchSlot} explorer={explorer}>
+			<DashboardPages slot={searchSlot} path={path}>
 				{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 				<EventsSession><Outlet /></EventsSession>
 			</DashboardPages>

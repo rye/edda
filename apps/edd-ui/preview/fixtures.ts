@@ -10,7 +10,7 @@ import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from ".
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
-import { answerSearch, searchPages } from "./search";
+import { answerPublic, answerSearch, searchPages } from "./search";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or someone at a server without accounts, which may ask for its token. */
 export type Persona = "admin" | "user" | "signed-out" | "open" | "token";
@@ -125,7 +125,10 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
 	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" && persona !== "token" });
-	if (persona === "signed-out") return reply({ error: "signed_out" }, 401);
+	if (persona === "signed-out") {
+		const found = pathname.startsWith("/v1/public/") && answerPublic(pathname, request.method === "POST" ? await request.json() as Record<string, unknown> : undefined);
+		return found ? reply(found.body, found.status) : reply({ error: "signed_out" }, 401);
+	}
 	if (pathname === "/v1/account") return reply(person(persona === "admin"));
 	if (pathname === "/v1/account/people") return reply(people);
 	if (pathname === "/v1/account/collectors") return reply(collectors);

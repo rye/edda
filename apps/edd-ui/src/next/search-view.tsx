@@ -7,13 +7,11 @@ import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import { runSearch, SearchFailure } from "./search-api";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
-import { SearchForm, useCenter, type Problems } from "./search-form";
+import { CenterControl, focusProblem, ModeTabs, SearchForm, useCenter, type Problems } from "./search-form";
 import { modes, type Mode } from "./search-modes";
 import { Limitations, QueryStatus, Recovery, Results, type Answer } from "./search-results";
 import type { DirectorySystem } from "./system-directory";
-import { Button, Empty, Hero, Icon, Loading, Panel, useScrollingRow } from "./ui";
-import { classes } from "./ui/classes";
-import tabs from "./ui/tabs.module.css";
+import { Button, Empty, Hero, Icon, Loading, Panel } from "./ui";
 
 const without = (problems: Problems, keys: readonly string[]): Problems =>
 	Object.fromEntries(Object.entries(problems).filter(([key]) => !keys.includes(key)));
@@ -64,7 +62,6 @@ export function SearchView() {
 	const status = useRef<HTMLDivElement>(null);
 	const section = useRef<HTMLElement>(null);
 	const formId = useId();
-	const row = useScrollingRow(mode);
 	useEffect(() => {
 		// On a phone the form fills the screen, so a search that was just asked for brings its results into view.
 		if (!searching || !asked.current) return;
@@ -97,14 +94,7 @@ export function SearchView() {
 		const box = element.querySelector<HTMLInputElement>(".search-center [role=combobox]");
 		if (box?.value.trim()) found.system = "Choose a system from the list, or clear the box.";
 		setProblems(found);
-		const first = mode.fields.find(field => found[field.key]);
-		if (first) {
-			const control = element.querySelector<HTMLElement>(`[name="${first.key}"]`);
-			const fold = control?.closest("details");
-			if (fold) fold.open = true;
-			control?.focus();
-			return;
-		}
+		if (focusProblem(element, mode, found)) return;
 		if (found.system) {
 			box?.focus();
 			return;
@@ -127,22 +117,18 @@ export function SearchView() {
 		if (!searching) void query.refetch();
 	}
 
+	const pageOf = (item: Mode) => item === mode ? url : encodeSearch(item, carryDraft(mode, item, form));
 	// A failed refresh keeps the earlier results.
 	const answered = request !== undefined && query.data !== undefined;
 	const rows = answered ? mode.rows(query.data, values) : [];
 	const outdated = answered && differs(mode, form, submitted);
 	const name = JSON.stringify(request);
 	return <>
-		<Hero size="small" title="Search" lede={mode.about} tabs={<nav {...row} className={classes("search-modes", tabs.tabs)} aria-label="Search for">{modes.map(item => {
-			const search = item === mode ? url : encodeSearch(item, carryDraft(mode, item, form));
-			const { href } = router.buildLocation({ to: "/search", search });
-			return <a key={item.id} href={href} aria-current={item === mode ? "page" : undefined} onClick={event => {
-				if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-				event.preventDefault();
-				if (item !== mode) void router.navigate({ to: "/search", search, resetScroll: false });
-			}}><Icon name={item.icon} />{item.label}</a>;
-		})}</nav>} />
-		<SearchForm id={formId} mode={mode} draft={form} problems={problems} center={formCenter} edit={edit} fill={fill} pick={pick} submit={submit} />
+		<Hero size="small" title="Search" lede={mode.about} tabs={<ModeTabs modes={modes} mode={mode}
+			href={item => router.buildLocation({ to: "/search", search: pageOf(item) }).href}
+			open={item => void router.navigate({ to: "/search", search: pageOf(item), resetScroll: false })} />} />
+		<SearchForm id={formId} mode={mode} draft={form} problems={problems} edit={edit} fill={fill} submit={submit}
+			place={<CenterControl address={form.system} center={formCenter} problem={problems.system ?? formCenter?.problem} pick={pick} />} />
 		<section ref={section} tabIndex={-1} className="search-found" aria-label="Results" aria-busy={searching || undefined}>
 			{/* One live region that outlives each search, so every change of state is announced. */}
 			<div ref={status} className="search-status" role="status">

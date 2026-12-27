@@ -88,6 +88,12 @@ const find = (text: string, filters = false) => `(async () => {
 	document.querySelectorAll(".find-form .search-options input")[4].click(); await wait();
 	set(document.querySelector('.find-form [name="radius_ly"]'), "30"); await wait();
 })()`;
+/** Presses one after the other, once each is there. */
+const press = (...selectors: string[]) => `(async () => { for (const selector of ${JSON.stringify(selectors)}) for (let tries = 0; tries < 50; tries++) {
+	const button = document.querySelector(selector);
+	if (button) { button.click(); await new Promise(done => setTimeout(done, 150)); break; }
+	await new Promise(done => setTimeout(done, 40));
+} })()`;
 export const searchPages = [
 	{ name: "find-shortcuts", path: "/search", act: find("selenium") },
 	{ name: "find-filters", path: "/search", act: find("", true) },
@@ -110,4 +116,37 @@ export const searchPages = [
 	{ name: "search-life", path: "/search?mode=exploration&kind=biology" },
 	{ name: "search-value", path: "/search?mode=exploration&kind=value" },
 	{ name: "search-farming", path: "/search?mode=farming" },
+	...([
+		{ name: "visitor-search", path: "/search" },
+		{ name: "visitor-refused", path: "/search?mode=commodities&commodity=Gold&radius_ly=500&buy_order=price", act: press(".search-submit") },
+		{ name: "visitor-limited", path: "/search?mode=commodities&commodity=Tea", act: press(".search-submit") },
+		{ name: "visitor-found", path: "/search?mode=commodities&commodity=Gold&radius_ly=500&buy_order=price", act: press(".search-submit", ".search-found .search-offers button") },
+		{ name: "visitor-systems", path: "/search?mode=systems", act: press(".search-offers button", ".search-found [aria-pressed]") },
+		{ name: "visitor-farming", path: "/search?mode=farming" },
+	]).map(page => ({ ...page, as: "signed-out" as const })),
 ];
+
+/** What this made-up server offers to visitors, with the defaults written out as the API does. */
+const [x, y, z] = place(0).position_ly;
+const near = (kind: string, radius_ly: number, limit: number, within_ly: number, filter: object) => ({ kind, request: { center: [x, y, z], radius_ly, limit, filter }, within_ly });
+const anyStation = { name: null, types: [], include_carriers: true, surface: null, services: [], modules: [], ships: [], min_pad: null, max_arrival_ls: null };
+const gold = { commodity: "Gold", rare: false, side: "buy", min_quantity: 1, price_limit: null, max_market_age_hours: null, order: "distance", station: anyStation };
+const offers = [
+	near("markets", 40, 20, 100, gold),
+	near("markets", 40, 20, 100, { ...gold, side: "sell", station: { ...anyStation, include_carriers: false, min_pad: "large" } }),
+	near("systems", 60, 20, 100, { name_prefix: null, min_population: 0, max_population: 0, survey: null, catalog: [], bodies: [] }),
+	near("bodies", 50, 20, 25, { classes: [], landable: true, signals: [{ name: "biological", min_count: 3, include_unconfirmed: false }], no_footfall: false, order: "distance" }),
+	near("hotspots", 50, 20, 25, { mineral: "platinum" }),
+];
+const differs = ["radius_ly", "filter.order"];
+
+/** The searches for visitors. "Tea" is over the limit of one visitor, and nothing else runs than what is on offer. */
+export function answerPublic(pathname: string, body?: Record<string, any>): { status: number; body: unknown } | undefined {
+	if (!body) return pathname === "/v1/public/search" ? { status: 200, body: { status: "available", searches: offers } } : undefined;
+	const kind = pathname.slice("/v1/public/search/".length);
+	if (body.filter.commodity === "Tea") return { status: 429, body: { error: "public_search_limited", limit: "caller", retry_after_seconds: 40, alternatives: [{ ...offers[0], differs: ["filter.commodity"] }], all_alternatives: "/v1/public/search" } };
+	const isOffer = offers.some(({ request }) => JSON.stringify([request.radius_ly, request.filter]) === JSON.stringify([body.radius_ly, body.filter]));
+	if (!isOffer) return { status: 403, body: { error: "public_search_refused", reason: "not_approved", alternatives: [{ ...offers[0], differs }, ...offers.slice(2, 4).map(offer => ({ ...offer, differs: ["kind"] }))], all_alternatives: "/v1/public/search" } };
+	const found = answerSearch(`/v1/dashboard/search/galaxy/${kind}`, body);
+	return found && { ...found, body: { ...found.body as object, center_context: { kind: "explicit_coordinates", center_ly: body.center } } };
+}

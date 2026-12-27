@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useState, type ReactNode } from "react";
-import { AccountAccess } from "./account";
+import { AccountAccess, type GuestPage } from "./account";
 import { ReaderRefused, readJson, type Credentials } from "./feeds";
 import { useRefusalNote } from "./refusal";
 
@@ -24,10 +24,10 @@ export const useAccessMode = () => useQuery({
 	refetchInterval: query => query.state.status === "error" ? 5000 : false,
 });
 
-export function DashboardAccess({ children }: { children: ReactNode }) {
+export function DashboardAccess({ Guest, children }: { Guest?: GuestPage; children: ReactNode }) {
 	const mode = useAccessMode();
 	if (!mode.data?.accounts) return <TokenAccess session={mode}>{children}</TokenAccess>;
-	return <AccountAccess>{credentials =>
+	return <AccountAccess Guest={Guest}>{credentials =>
 		<sessionContext.Provider value={credentials}>{children}</sessionContext.Provider>}</AccountAccess>;
 }
 

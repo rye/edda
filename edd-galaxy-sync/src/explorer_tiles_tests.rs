@@ -127,7 +127,7 @@ fn splitmix(seed: u64) -> impl FnMut() -> u64 {
 }
 
 /// Synthetic systems and what a correct build must contain.
-struct Store {
+pub(crate) struct Store {
 	systems: Vec<System>,
 	outside: u64,
 	people: u64,
@@ -170,7 +170,7 @@ fn place(
 
 /// Fills `galaxy.system`.
 #[expect(clippy::cast_precision_loss, reason = "bounded synthetic values")]
-async fn fill(db: &mut PgConnection, now: DateTime<Utc>) -> Result<Store> {
+pub(crate) async fn fill(db: &mut PgConnection, now: DateTime<Utc>) -> Result<Store> {
 	let mut next = splitmix(11);
 	let mut systems = Vec::new();
 	let snap = |value: u64, spread: f64| ((value % 1_000_000) as f64 / 1_000_000. - 0.5) * spread;
@@ -340,7 +340,7 @@ fn options() -> BuildOptions {
 	}
 }
 
-fn socket_url(pg: &IsolatedPostgres, name: &str) -> Result<String> {
+pub(crate) fn socket_url(pg: &IsolatedPostgres, name: &str) -> Result<String> {
 	let options = pg.options();
 	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
 	url.set_path(name);
@@ -351,7 +351,7 @@ fn socket_url(pg: &IsolatedPostgres, name: &str) -> Result<String> {
 	Ok(url.into())
 }
 
-async fn newest_ready(db: &mut PgConnection) -> Result<Option<i64>> {
+pub(crate) async fn newest_ready(db: &mut PgConnection) -> Result<Option<i64>> {
 	// The Bun manifest feed's selection (apps/edd-ui/src/explorer.ts).
 	Ok(sqlx::query_scalar(
 		"SELECT generation FROM edda_galaxy.explorer_generation WHERE status = 'ready' AND NOT (manifest @> '{\"withdrawn\":true}') ORDER BY generation DESC LIMIT 1",
@@ -360,7 +360,7 @@ async fn newest_ready(db: &mut PgConnection) -> Result<Option<i64>> {
 	.await?)
 }
 
-async fn generations(db: &mut PgConnection) -> Result<Vec<(i64, String)>> {
+pub(crate) async fn generations(db: &mut PgConnection) -> Result<Vec<(i64, String)>> {
 	Ok(sqlx::query_as(
 		"SELECT generation, status FROM edda_galaxy.explorer_generation ORDER BY generation",
 	)
@@ -1342,7 +1342,10 @@ async fn visible_root(db: &mut PgConnection, generation: i64) -> Result<Option<V
 }
 
 /// Gives systems reports of every kind. Returns the unscanned addresses by each check.
-async fn report_bodies(db: &mut PgConnection, store: &Store) -> Result<[BTreeSet<u64>; 2]> {
+pub(crate) async fn report_bodies(
+	db: &mut PgConnection,
+	store: &Store,
+) -> Result<[BTreeSet<u64>; 2]> {
 	let (mut by_bodies, mut by_totals) = (BTreeSet::new(), BTreeSet::new());
 	for (i, system) in store.systems.iter().enumerate() {
 		let address = i64::try_from(system.address)?;

@@ -2,7 +2,10 @@
 #[cfg(test)]
 use super::state::Phase;
 use clap::{Args as ClapArgs, Subcommand};
-use edd_galaxy::explorer::{self, FORMAT, v3::UnscannedCheck};
+use edd_galaxy::explorer::{
+	self, FORMAT,
+	v3::{self, UnscannedCheck},
+};
 use std::path::PathBuf;
 
 #[derive(ClapArgs)]
@@ -77,6 +80,30 @@ pub(crate) struct BuildOptions {
 	/// Stop after this many tile write batches, for interruption tests.
 	#[arg(skip)]
 	pub(super) stop_after_batches: Option<u64>,
+}
+
+impl BuildOptions {
+	/// How the maintenance service builds: always in the newest format, whose readers came
+	/// with the dashboard that asks. Short ranges and the pause leave room for live messages.
+	pub(super) fn service(unscanned_check: UnscannedCheck) -> Self {
+		Self {
+			format: v3::FORMAT,
+			unscanned_check,
+			publish_generation: None,
+			confirm_compatible_reader: false,
+			#[cfg(test)]
+			stop_before: None,
+			scratch: None,
+			range_blocks: 128,
+			delay_ms: 50,
+			limit_ranges: None,
+			dry_run: false,
+			restart: false,
+			statement_timeout_seconds: 10,
+			leaf_cap: explorer::LEAF_CAP,
+			stop_after_batches: None,
+		}
+	}
 }
 
 fn unscanned_check(name: &str) -> Result<UnscannedCheck, String> {

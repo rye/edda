@@ -5,6 +5,7 @@ use super::{
 	options::BuildOptions,
 	scratch::{self, partition_file},
 	state::{Phase, State},
+	stop::Stop,
 };
 use crate::database::{Cause, Connection, tiles as stored, tiles::ScannedSystem};
 use anyhow::{Result, ensure};
@@ -149,8 +150,10 @@ impl Builder<'_> {
 					let length = file.metadata()?.len();
 					ensure!(
 						length >= length_saved,
-						"{} is shorter than its checkpoint",
-						path.display()
+						Stop::unusable(format!(
+							"{} is shorter than its checkpoint",
+							path.display()
+						))
 					);
 					file.set_len(length_saved)?;
 					file.sync_all()?;
@@ -161,7 +164,9 @@ impl Builder<'_> {
 		for (&partition, &length) in &state.raw {
 			ensure!(
 				length == 0 || partition_file(&self.scratch, "raw", partition).try_exists()?,
-				"scratch partition {partition} is missing; pass --restart"
+				Stop::unusable(format!(
+					"scratch partition {partition} is missing; pass --restart"
+				))
 			);
 		}
 		Ok(())

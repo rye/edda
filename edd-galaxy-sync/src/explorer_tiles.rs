@@ -13,7 +13,9 @@ mod progress;
 mod publication;
 mod scan;
 mod scratch;
+pub(crate) mod service;
 mod state;
+mod stop;
 mod writing;
 
 use crate::{
@@ -27,11 +29,13 @@ use edd_galaxy::explorer::FORMAT;
 use options::Action;
 pub(crate) use options::Args;
 use serde_json::{Value, json};
+pub(crate) use state::Phase;
 use state::{STATE, STATE_VERSION, current_state, stored_state};
 use std::{
 	path::Path,
 	sync::atomic::{AtomicBool, Ordering},
 };
+pub(crate) use stop::Stop;
 
 async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
 	let stored = stored_state(&scratch.join(STATE))?;
@@ -114,4 +118,4 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 #[path = "explorer_tiles_tests.rs"]
-mod tests;
+pub(crate) mod tests;

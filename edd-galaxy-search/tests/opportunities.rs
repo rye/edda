@@ -199,8 +199,8 @@ fn systems() -> Vec<Message> {
 			"Fortified",
 			(4_294_967_296.0 - 6_500.0) / 650_000.0,
 		),
-		level("Rising", 50.0, 1, HERS, "Exploited", 0.95),
-		level("Weak", 60.0, 1, HIS, "Exploited", 0.05),
+		level("Rising", 50.0, 1, HERS, "Exploited", 0.98),
+		level("Weak", 60.0, 1, HIS, "Exploited", 0.02),
 		level("Firm", 65.0, 1, HIS, "Exploited", 0.9),
 		// Eight days ago, in the cycle before.
 		level("Old", 70.0, 192, HERS, "Exploited", -0.1),
@@ -306,7 +306,7 @@ async fn a_power_is_helped_and_another_hindered() -> Result<()> {
 		json!([{"type": "power", "name": "archon_delaine"}])
 	);
 	assert_eq!(weak["why"]["next_state"], "unoccupied");
-	assert_eq!(weak["why"]["control_points"], 17_500.0);
+	assert_eq!(weak["why"]["control_points"], 7_000.0);
 
 	let open = row(&answer, "Open");
 	assert_eq!(open["hinders"], weak["hinders"], "it leads there");

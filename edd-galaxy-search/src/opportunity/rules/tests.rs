@@ -46,8 +46,19 @@ fn powerplay_changes_on_thursdays_at_seven() {
 }
 
 fn level(power: i16, state: i16, progress: f64, over: i32, under: i32) -> Vec<Chance> {
+	level_at(now(), power, state, progress, over, under)
+}
+
+fn level_at(
+	now: DateTime<Utc>,
+	power: i16,
+	state: i16,
+	progress: f64,
+	over: i32,
+	under: i32,
+) -> Vec<Chance> {
 	let powers = Powers {
-		at: Some(ago(1)),
+		at: Some(now - TimeDelta::hours(1)),
 		controller: Some(power),
 		state: Some(state),
 		progress: Some(progress),
@@ -55,7 +66,7 @@ fn level(power: i16, state: i16, progress: f64, over: i32, under: i32) -> Vec<Ch
 		undermining: Some(under),
 		contenders: Vec::new(),
 	};
-	of_powers(&powers, &[], &sides(), now())
+	of_powers(&powers, &[], &sides(), now)
 }
 
 /// What there is to do, the level that it is about, and the missing control points.
@@ -77,17 +88,22 @@ fn a_supported_power_holds_and_raises_its_systems() {
 		((1, -0.02, 50, 9_000), vec![(HoldSystem, 0, 7_000)]),
 		// At this pace it drops within the last 19 hours of the week.
 		((3, 0.02, 10, 200_000), vec![(HoldSystem, 2, 20_000)]),
+		// It would drop if that went on a little faster.
+		((3, 0.04, 10, 200_000), vec![(HoldSystem, 2, 40_000)]),
+		((3, 0.06, 10, 200_000), vec![]),
 		// It loses points, but too few to matter before the week ends.
 		((3, 0.02, 10, 20_000), vec![]),
 		((1, 0.01, 0, 1), vec![]),
 		// Reinforced more than undermined, or far from dropping.
 		((3, 0.1, 20_000, 10), vec![]),
 		((2, 0.5, 0, 90_000), vec![]),
-		((1, 0.92, 0, 0), vec![(RaiseSystem, 2, 28_000)]),
-		((2, 0.9, 0, 0), vec![(RaiseSystem, 3, 65_000)]),
-		// "Close" is a tenth of the level, not of any other.
-		((1, 0.8, 0, 0), vec![]),
-		((2, 0.8, 0, 0), vec![]),
+		((1, 0.98, 0, 0), vec![(RaiseSystem, 2, 7_000)]),
+		((2, 0.99, 0, 0), vec![(RaiseSystem, 3, 6_500)]),
+		// So many points take a group of players, and nobody has begun.
+		((1, 0.92, 0, 0), vec![]),
+		((2, 0.96, 0, 0), vec![]),
+		// Here one has, and gets there within the week.
+		((1, 0.8, 480_000, 0), vec![(RaiseSystem, 2, 70_000)]),
 		// It has reached the next level already, and a Stronghold has none.
 		((1, 1.02, 0, 0), vec![]),
 		((3, 0.95, 0, 0), vec![]),
@@ -106,24 +122,31 @@ fn a_supported_power_holds_and_raises_its_systems() {
 
 #[test]
 fn an_opposed_power_is_undermined_where_it_is_weakest() {
-	let found = level(5, 2, 0.05, 0, 0);
-	assert_eq!(levels(&found), [(Kind::UndermineSystem, 1, 32_500)]);
+	let found = level(5, 2, 0.01, 0, 0);
+	assert_eq!(levels(&found), [(Kind::UndermineSystem, 1, 6_500)]);
 	assert_eq!(found[0].hinders, [Party::Power(5)]);
 	assert_eq!(found[0].helps, []);
-	// Most systems of a power are this far from the bottom of their level.
-	assert_eq!(level(5, 1, 0.19, 0, 0), []);
-	assert_eq!(level(5, 2, 0.5, 0, 0), []);
+	// So many points take a group of players, and nobody has begun.
+	assert_eq!(level(5, 1, 0.05, 0, 0), []);
+	assert_eq!(level(5, 2, 0.05, 0, 0), []);
+	assert_eq!(level(5, 3, 0.05, 0, 0), []);
+	// Here one has, and gets there within the week.
+	assert_eq!(
+		levels(&level(5, 1, 0.08, 0, 180_000)),
+		[(Kind::UndermineSystem, 0, 28_000)]
+	);
 	let urgency = |progress, over, under| level(5, 1, progress, over, under)[0].urgency;
-	assert!(urgency(0.02, 0, 0) > urgency(0.09, 0, 0));
+	assert!(urgency(0.01, 0, 0) > urgency(0.02, 0, 0));
+	assert!(urgency(0.01, 0, 0) > urgency(0.01, 40_000, 0));
+	assert!(urgency(0.01, 0, 0) < urgency(0.01, 0, 40_000));
 	// The power holds it with far more than what is left.
-	assert!(urgency(0.05, 300_000, 0) < 40.0);
-	assert!(urgency(0.05, 0, 0) > urgency(0.05, 90_000, 0));
-	assert_eq!(level(5, 1, 0.05, 0, 0)[0].certainty, Possible);
+	assert_eq!(level(5, 1, 0.01, 300_000, 0), []);
+	assert_eq!(level(5, 1, 0.01, 0, 0)[0].certainty, Possible);
 	// It falls anyway, unless the power gets it back in time.
-	assert!(urgency(-0.05, 0, 0) < urgency(-0.001, 90_000, 0));
+	assert!(urgency(-0.02, 0, 0) < urgency(-0.001, 90_000, 0));
 	assert_eq!(level(5, 1, -0.5, 0, 90_000), []);
 	// Nobody asked about this one.
-	assert_eq!(level(7, 1, 0.05, 0, 0), []);
+	assert_eq!(level(7, 1, 0.01, 0, 0), []);
 }
 
 #[test]
@@ -136,27 +159,51 @@ fn what_falls_at_this_pace_is_urgent_and_what_has_fallen_more_so() {
 }
 
 #[test]
+fn the_weekly_decay_is_no_pace() {
+	// Two hours after the change on Thursday, one before that for the report.
+	let soon = time("2026-02-26T09:00:00Z");
+	// The game counts the decay as undermining: here 5/24 of 700,000 control points.
+	assert_eq!(level_at(soon, 1, 3, 0.804_167, 0, 145_833), []);
+	assert_eq!(level_at(soon, 5, 3, 0.804_167, 0, 145_833), []);
+	// Close to the next level, and only the decay has come since.
+	assert_eq!(
+		levels(&level_at(soon, 1, 1, 0.98, 0, 23_227)),
+		[(Kind::RaiseSystem, 2, 7_000)]
+	);
+	// What players do on top of it counts.
+	assert_eq!(
+		levels(&level_at(soon, 1, 3, 0.139_583, 0, 160_417)),
+		[(Kind::HoldSystem, 2, 139_583)]
+	);
+	for (state, start, lost) in [
+		(1, 175_600.0, 7_341.7),
+		(2, 301_200.0, 23_694.6),
+		(3, 456_800.0, 43_083.3),
+		// Below a quarter of the level nothing is lost.
+		(1, 87_000.0, 0.0),
+		(2, 162_000.0, 0.0),
+		(3, 200.0, 0.0),
+	] {
+		assert!((decay(state, start) - lost).abs() < 0.1, "{state} {start}");
+	}
+}
+
+#[test]
 fn the_pace_of_a_week_counts_from_its_start() {
-	let of = |hours, over, under| {
-		let powers = Powers {
-			reinforcement: Some(over),
-			undermining: Some(under),
-			..Powers::default()
-		};
+	let of = |hours, gained| {
 		// So many hours after the change on Thursday.
 		coming(
-			&powers,
+			gained,
 			time("2026-02-26T07:00:00Z") + TimeDelta::hours(hours),
 		)
 	};
 	assert!(
-		(of(84, 0, 7_000) + 7_000.0).abs() < 1e-6,
+		(of(84, -7_000.0) + 7_000.0).abs() < 1e-6,
 		"half of it is over"
 	);
-	assert!((of(144, 6_000, 0) - 1_000.0).abs() < 1e-6);
+	assert!((of(144, 6_000.0) - 1_000.0).abs() < 1e-6);
 	// One hour is not multiplied by 167.
-	assert!((of(1, 0, 100) + 100.0 * (7.0 - 1.0 / 24.0)).abs() < 1e-6);
-	assert!((coming(&Powers::default(), now())).abs() < 1e-9);
+	assert!((of(1, -100.0) + 100.0 * (7.0 - 1.0 / 24.0)).abs() < 1e-6);
 }
 
 #[test]

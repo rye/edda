@@ -83,8 +83,11 @@ test("a system of a power says what is missing", () => {
 	// What nobody reported is no zero.
 	expect(words({ ...common, kind: "undermine_system", why: { ...why, state: "exploited", next_state: "unoccupied", is_below: false, control_points: 1, reinforcement: null } }))
 		.toEqual(["Undermine a system", "Undermine Aisling Duval here.", "against Aisling Duval", "It has 1 control point left before it no longer belongs to the power."]);
-	expect(reasons({ ...common, kind: "hold_system", why: { ...why, is_below: false } })[0]).toBe("It has 6,500 control points left before it drops to Exploited. At the pace of this week that happens before the week ends.");
+	expect(reasons({ ...common, kind: "hold_system", why: { ...why, is_below: false } })[0]).toBe("It has 6,500 control points left before it drops to Exploited. At the pace of this week it comes to that, or close to it, before the week ends.");
 	expect(words({ ...common, kind: "raise_system", why: { ...why, next_state: "stronghold", control_points: 24_500 } }).at(-1)).toBe("24,500 control points more and it is Stronghold.");
+	// Others can be the reason why one that lacks much more is listed.
+	expect(reasons({ ...common, kind: "raise_system", why: { ...why, next_state: "stronghold", control_points: 60_000, reinforcement: 90_000 } }))
+		.toEqual(["60,000 control points more and it is Stronghold.", "This week it was reinforced by 90,000."]);
 });
 
 test("an acquisition compares those who want the system", () => {

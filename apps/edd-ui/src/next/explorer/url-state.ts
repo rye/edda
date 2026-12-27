@@ -2,8 +2,9 @@
 // state table). `system` stays a decimal string so 64-bit addresses survive.
 import { maxDistance, maxPitch, minDistance, minPitch, normalizeYaw, type Camera } from "./camera";
 
-/** What the map shows: `realistic` is the default and is left out of the URL. */
-export type Layer = "realistic" | "density" | "age";
+/** What the map shows: `realistic` is the default and is left out of the URL. `potential` draws estimates over it. */
+const layers = ["realistic", "density", "age", "potential"] as const;
+export type Layer = typeof layers[number];
 export interface ViewState {
 	camera: Camera;
 	/** Stale threshold in months, or null for none. */
@@ -115,7 +116,7 @@ export function decodeViewState(search: SearchInput, defaults: ViewState, ageMon
 	const state = roundViewState({
 		camera,
 		age: age !== undefined && age > 0 && (!ageMonths || ageMonths.includes(age)) ? age : base.age,
-		layer: layerText === "realistic" || layerText === "density" || layerText === "age" ? layerText : base.layer,
+		layer: layers.find(layer => layer === layerText) ?? base.layer,
 		system: systemText !== undefined && validAddress(systemText) ? systemText : base.system,
 	});
 	const canonical = encodeViewSearch(state);

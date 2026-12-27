@@ -195,6 +195,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
+		"boxel-estimates" => boxel_estimates(asked, body).await,
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
 			let systems = search::read_systems(&mut *asked.connect().await?, &request).await;
@@ -232,6 +233,13 @@ async fn boxel_gaps(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error>
 	let mut db = asked.connect().await?;
 	let gaps = search::find_gaps(&mut db, &request, asked.time).await;
 	Ok(Json(json!(gaps.map_err(|error| failure(&error))?)))
+}
+
+async fn boxel_estimates(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
+	let request: search::boxel_estimate::EstimateSearch = read(body)?;
+	let mut db = asked.connect().await?;
+	let estimates = search::boxel_estimate::estimate_missing(&mut db, &request, asked.time).await;
+	Ok(Json(json!(estimates.map_err(|error| failure(&error))?)))
 }
 
 /// Gives a station filter this commander's reports of brokers, from the private

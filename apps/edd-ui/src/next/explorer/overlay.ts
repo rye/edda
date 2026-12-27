@@ -107,6 +107,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		if (!point || !inside(point)) continue;
 		ctx.fillStyle = colors.text;
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
+		if (collocated(mark) && mark.name === input.selected?.label) continue;
 		if (camera.mode === "3d" && !collocated(mark)) label(mark.name, point.x, point.y);
 		else labels.push({ text: mark.name, ...point, priority: mark.priority ? 2 : 0 });
 	}

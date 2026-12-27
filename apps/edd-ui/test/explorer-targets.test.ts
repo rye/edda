@@ -169,3 +169,17 @@ test("in 3D the names of the selected system and of the commander in it do not c
 	// Anywhere else the names stay where they were.
 	expect(drawn(60).find(({ text }) => text === "Selected")).toEqual({ text: "Selected", x: 413, y: 290 });
 });
+
+test.each(["2d", "3d"] as const)("a selected landmark has its name once in %s", mode => {
+	const viewport = { width: 800, height: 600 };
+	const camera = homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, mode);
+	const labels: string[] = [];
+	const ctx = new Proxy({ fillText: (text: string) => labels.push(text), measureText: () => ({ width: 20 }) } as Record<string, unknown>, {
+		get: (target, key: string) => target[key] ?? (() => {}),
+	}) as unknown as CanvasRenderingContext2D;
+	drawOverlay(ctx, {
+		camera, viewport, dpr: 1, selected: { position: camera.target, label: "Sol" }, landmarks: [{ position: camera.target, name: "Sol" }],
+		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+	});
+	expect(labels).toEqual(["Sol"]);
+});

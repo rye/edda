@@ -57,10 +57,11 @@ So something counts as confirmed only if all of this holds:
 
 - a complete import of the catalog lacked it,
 - that was at most 15 minutes before your own event, or after it, and
-- the first report with it has exactly the time of your own event in that system, or for that body.
+- the newest report when the check first found it has exactly the time of your event in that system or for that body.
 
-Another commander's report with the same second for the same body could still pass. Nothing in the catalog
-could tell the two apart.
+For a body count, both the number and the system report time must match your honk. A later scan can
+hide that match because the catalog has no separate timestamp for the count. A match confirms the
+public addition. It cannot tell who sent the report or whether someone else reported it first.
 
 | Otherwise | Meaning |
 | --- | --- |
@@ -75,7 +76,7 @@ could tell the two apart.
 | `late_baseline` | The first check found it with the time of your own event |
 | `route` | A plotted route added the system |
 | `plot_or_visit` | A plotted route and your visit both came between two checks |
-| `other_report` | The report has another time than your events |
+| `other_report` | The report time or body count differs from your journal |
 | `no_observation` | Nothing in your journal fits, so somebody else may have added it |
 | `journal_gap` | The same, but the journal is known to lack records |
 | `undated` | The event or the report has no time. A body without a complete scan has none |

@@ -2,7 +2,7 @@
 use crate::{
 	Found, Near,
 	analyzed::AnalyzedGenera,
-	near::{Best, Shell, walk},
+	near::{Best, MIN_SHELL_TIME, Otherwise, Shell, run, walk, walk_or},
 	refuse,
 	terms::{codes, name_of},
 };
@@ -15,7 +15,11 @@ use edd_galaxy_model::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
-use std::{fmt::Write, sync::Arc, time::Duration};
+use std::{
+	fmt::Write,
+	sync::Arc,
+	time::{Duration, Instant},
+};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -165,10 +169,48 @@ pub(crate) async fn find_ordered(
 		Order::Distance => Best::Nearest,
 		_ => Best::Ranked,
 	};
-	walk(db, near, best, time, |shell| {
+	let (time, whole) =
+		if search.order == Order::Value && near.radius_ly >= WIDE && time >= MIN_SHELL_TIME {
+			near.check()?;
+			let start = Instant::now();
+			let ready = has_value_index(db, (time / 4).min(Duration::from_millis(100))).await?;
+			let remaining = time.saturating_sub(start.elapsed());
+			let whole = (ready && remaining >= MIN_SHELL_TIME)
+				.then(|| Otherwise::Whole(filter.best_values(limit, near)));
+			(remaining, whole)
+		} else {
+			(time, None)
+		};
+	walk_or(db, near, best, time, whole, |shell| {
 		filter.statement(&rank, limit, shell, false)
 	})
 	.await
+}
+
+/// From this radius in light-years the most valuable bodies are looked for in the
+/// order of their value, before a walk. Up to about here each shell is wider than
+/// the one before, so a walk needs less than ten statements. Farther out a shell
+/// has only as many cells as one statement may read, and their number grows with
+/// the cube of the radius.
+const WIDE: f64 = 500.0;
+
+/// Whether the index `body_value_best` is there and can be used. Without it a
+/// statement for the whole radius would read and sort every value.
+async fn has_value_index(db: &mut PgConnection, time: Duration) -> Result<bool> {
+	// An interrupted concurrent build can leave an invalid index. Also reject
+	// same-named indexes on another table, a partial index or a different key.
+	let query = QueryBuilder::new(
+		"SELECT 1 FROM pg_catalog.pg_index i
+		 JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+		 JOIN pg_catalog.pg_am a ON a.oid = c.relam
+		 JOIN pg_catalog.pg_attribute k ON k.attrelid = i.indrelid AND k.attnum = i.indkey[0]
+		 WHERE i.indexrelid = to_regclass('galaxy.body_value_best')
+		   AND i.indrelid = 'galaxy.body_value'::regclass AND i.indisvalid AND i.indisready
+		   AND i.indpred IS NULL AND a.amname = 'btree' AND k.attname = 'value_cr'",
+	);
+	Ok(run(db, query, time)
+		.await?
+		.is_some_and(|rows| !rows.is_empty()))
 }
 
 /// Finds bodies with a ring hotspot of the first signal, the body with the best
@@ -354,6 +396,39 @@ impl Filter {
 		}
 		self.push_facts(&mut query);
 		query.push(" ORDER BY rank DESC, distance, b.system_address, b.body_id LIMIT ");
+		query.push_bind(limit);
+		query.push(
+			") AS f JOIN galaxy.body AS b USING (system_address, body_id)
+			ORDER BY f.rank DESC, f.distance, f.system_address, f.body_id",
+		);
+		query
+	}
+
+	/// The most valuable bodies of the whole radius. It goes down the index of the
+	/// values, which also has the places, and ends as soon as no later value can be
+	/// in the answer. Of equal values it keeps only as many as the answer has.
+	fn best_values(&self, limit: i64, near: &Near) -> QueryBuilder<Postgres> {
+		let whole = Shell::whole(near);
+		let mut query = QueryBuilder::new("SELECT f.distance, f.rank, ");
+		query.push(body_row("f", false));
+		query.push(
+			" AS row FROM (SELECT b.system_address, b.body_id, s.region, s.name AS system_name, s.x, s.y, s.z,
+				v.value_cr::float8 AS rank, ",
+		);
+		whole.distance(&mut query, "v");
+		query.push(
+			" AS distance FROM galaxy.body_value AS v
+			JOIN galaxy.system AS s ON s.address = v.system_address
+			JOIN galaxy.body AS b ON b.system_address = v.system_address AND b.body_id = v.body_id
+			WHERE ",
+		);
+		whole.bound(&mut query, "v");
+		if let Some(least) = self.search.min_value_cr {
+			query.push(" AND v.value_cr >= ").push_bind(least);
+		}
+		self.push_facts(&mut query);
+		// Not as a float, which the index does not have.
+		query.push(" ORDER BY v.value_cr DESC, distance, v.system_address, v.body_id LIMIT ");
 		query.push_bind(limit);
 		query.push(
 			") AS f JOIN galaxy.body AS b USING (system_address, body_id)
@@ -576,6 +651,7 @@ fn body_row(f: &str, per_ring: bool) -> String {
 			'temperature_k', b.temperature_k,
 			'radius_km', b.radius_km,
 			'atmosphere', {atmosphere},
+			'pressure_atm', b.pressure_atm,
 			'volcanism', {volcanism},
 			'terraforming', {terraforming},
 			'reserve', {reserve},

@@ -81,13 +81,14 @@ test("an active trip shows by itself, folded, and keeps observations and public 
 			["Systems visited", "4", "1"], ["Arrivals", "4", "1"], ["Honked", "2", "1"], ["All bodies found", "1", "0"], ["Stars and planets found", "6", "1"], ["Planets mapped", "1", "0"],
 		]);
 		const confirmed = part("Confirmed public additions", "Cannot be attributed");
-		expect(confirmed).toContain("Confirmed public additionsThe number of bodies of 1 system, 2 stars or planets.");
+		expect(confirmed).toContain("Confirmed public additionsBody count for 1 system, 2 stars or planets.");
+		expect(confirmed).toContain("The report times match your journal. The catalog doesn’t identify who sent them.");
 		expect(confirmed).toContain("Not in the public records yet: 1 star or planet.");
-		expect(confirmed).toContain("Public before the trip: 4 systems, the number of bodies of 1 system, 2 stars or planets.");
+		expect(confirmed).toContain("Public before the trip: 4 systems, body count for 1 system, 2 stars or planets.");
 		const open = part("Cannot be attributed", "What the game said");
-		expect(open).toContain("The public report has another time than what you did there.");
+		expect(open).toContain("The public report doesn’t match the time or count in your journal.");
 		expect(open).toContain("Somebody else may have reported it.");
-		expect(part("What the game said", "Stops in order")).toContain("5 bodies not discovered before when you scanned, 1 planet not mapped before you did. That is no award of a first discovery.");
+		expect(part("What the game said", "Stops in order")).toContain("5 bodies marked undiscovered at scan time, 1 planet marked unmapped before mapping. These flags don’t guarantee first discovery or mapping credit.");
 		expect(said).toContain("That is no visit.");
 		expect(said).toContain("2 arrivals · honked · 3 of 3 bodies found · 1 planet mapped.");
 		expect(said).not.toMatch(/first discover(?:ed|er) by you|you discovered/i);

@@ -45,6 +45,7 @@ mod ranks;
 mod read_models;
 mod recent_events;
 mod routes;
+mod search_metrics;
 mod sql_backend;
 mod startup;
 mod store_reads;

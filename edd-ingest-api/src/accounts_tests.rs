@@ -18,6 +18,7 @@ pub(crate) const ORIGIN: &str = "https://app.example.com";
 const FEED: &str = "/v1/dashboard/galaxy/density";
 const EDDN: &str = "/v1/dashboard/eddn";
 const REPORT: &str = "/v1/dashboard/galaxy/write-timing";
+const SEARCHES: &str = "/v1/dashboard/galaxy/search-requests";
 const MAINTENANCE: &str = "/v1/dashboard/maintenance";
 
 /// Accounts in a database of their own.
@@ -158,6 +159,14 @@ async fn only_a_session_opens_the_dashboard() -> Result<()> {
 			vec![("authorization", "Bearer wrong")],
 			401,
 		),
+		// The report about searches is not among them.
+		(
+			Method::GET,
+			SEARCHES,
+			vec![("authorization", reader.as_str())],
+			401,
+		),
+		(Method::GET, SEARCHES, vec![], 401),
 		(Method::GET, REPORT, vec![("cookie", user.as_str())], 403),
 		(Method::GET, REPORT, vec![("cookie", admin.as_str())], 200),
 		(
@@ -217,6 +226,7 @@ async fn only_administrators_read_how_the_installation_runs() -> Result<()> {
 			("/v1/dashboard/galaxy/coverage", false),
 			("/v1/dashboard/galaxy/imports", false),
 			("/v1/dashboard/galaxy/query-performance", false),
+			("/v1/dashboard/galaxy/search-requests", false),
 			("/v1/dashboard/galaxy/write-timing", false),
 			("/v1/dashboard/galaxy/density", true),
 			("/v1/dashboard/commanders", true),

@@ -2,13 +2,13 @@
 //!
 //! The catalog keeps no name with a report. What it does keep is the game's time of
 //! the newest one, and a report carries the time of the journal event it was made
-//! from. So a change is the commander's only if all of this holds:
+//! from. We can confirm an addition matches the journal when both are true:
 //!
 //! - a whole catalog lacked it at a check that was not long before the commander's
 //!   own event, and
 //! - the report that the next check found with it has the time of that event.
 //!
-//! Everything else stays open, with the reason. No change is ever credited to a plot.
+//! A match cannot identify the sender. A plotted route alone never proves a visit.
 use edd_commander::body_scans::{BodySeen, SystemTrip};
 use edd_journal_protocol::expeditions::{BodyEvidence, SystemEvidence};
 use serde::Serialize;
@@ -34,7 +34,7 @@ pub(super) enum What {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Outcome {
-	/// The catalog lacked it, and has it from the commander's own report.
+	/// The catalog lacked it and the new public report matches the journal.
 	Confirmed,
 	/// The commander observed it, and the catalog still lacks it.
 	NotPublished,
@@ -57,7 +57,7 @@ pub(super) enum Reason {
 	Route,
 	/// A plotted route and the visit both came between two checks.
 	PlotOrVisit,
-	/// The report has another time than any event of the commander.
+	/// The public report does not match the relevant journal event.
 	OtherReport,
 	/// Nothing in the journal of the trip fits.
 	NoObservation,
@@ -227,13 +227,9 @@ fn identity(system: &SystemEvidence, own: &Own<'_>) -> Option<Verdict> {
 
 fn body_count(system: &SystemEvidence, own: &Own<'_>, honked: bool) -> Option<Verdict> {
 	let latest = system.latest.as_ref()?;
-	let has_total = latest
-		.known
-		.as_ref()
-		.is_some_and(|known| known.reported_total.is_some());
-	if !has_total {
+	let Some(total) = latest.known.as_ref().and_then(|known| known.reported_total) else {
 		return honked.then(|| settled(Outcome::NotPublished));
-	}
+	};
 	let is_own = |at: i64| own.trip.is_some_and(|trip| trip.times.contains(&at));
 	let Some(missing_at) = system.no_total_at else {
 		let is_own = system.total_report_at.is_some_and(is_own);
@@ -249,13 +245,13 @@ fn body_count(system: &SystemEvidence, own: &Own<'_>, honked: bool) -> Option<Ve
 	else {
 		return Some(open(Reason::Undated));
 	};
-	// The catalog keeps no time for the count. The newest report of the system has to
-	// be the commander's, and not older than a honk.
-	let honk = honks.range(..=report).next_back().copied();
-	if !is_own(report) || honk.is_none() {
+	// There is no timestamp specific to the count. A later scan could have
+	// updated the system after somebody else reported the total.
+	let observed = own.trip.and_then(|trip| trip.survey.body_count);
+	if !honks.contains(&report) || observed != u64::try_from(total).ok() {
 		return Some(open(Reason::OtherReport));
 	}
-	Some(watched(missing_at, honk))
+	Some(watched(missing_at, Some(report)))
 }
 
 fn body(

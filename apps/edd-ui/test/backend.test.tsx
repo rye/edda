@@ -25,6 +25,7 @@ const feeds: Record<string, string[]> = {
 	backfill: ["/v1/dashboard/galaxy/imports"],
 	timing: ["/v1/dashboard/galaxy/write-timing"],
 	"query-performance": ["/v1/dashboard/galaxy/query-performance"],
+	"search-requests": ["/v1/dashboard/galaxy/search-requests"],
 	snapshots: ["/v1/dashboard/galaxy/coverage"],
 	"map-sound": [],
 	storage: ["/v1/dashboard/database"],
@@ -122,7 +123,7 @@ async function open(path: string) {
 test("section ids are unique slugs in the documented order", async () => {
 	const ids = sections.map(section => section.id);
 	expect(ids[0]).toBe(firstSection);
-	expect(ids).toEqual(["coverage", "status", "ingest", "events", "backfill", "timing", "query-performance", "snapshots", "storage", "map-sound"]);
+	expect(ids).toEqual(["coverage", "status", "ingest", "events", "backfill", "timing", "query-performance", "search-requests", "snapshots", "storage", "map-sound"]);
 	expect(new Set(ids).size).toBe(ids.length);
 	for (const { id, label, description } of sections) {
 		expect(id).toMatch(sectionSlug);

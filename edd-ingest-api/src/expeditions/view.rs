@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const CAVEAT: &str = "Your journal says what you observed. A public addition is confirmed only if the catalog lacked it shortly before and the public report that brought it has the time of your own event; whether you mapped a body is never published. Plotting a route is no visit. A system or body that was missing from the catalog, or that the game called undiscovered when you scanned it, is no award of a first discovery.";
+const CAVEAT: &str = "Your journal records what you observed. Confirmed public additions were missing from a complete catalog check and appeared with report times matching your journal. The catalog does not identify the sender. Mapping stays private here. Plotting a route does not count as a visit. Neither a catalog gap nor a scan proves a first discovery award.";
 
 /// How far the commander is with a stop.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]

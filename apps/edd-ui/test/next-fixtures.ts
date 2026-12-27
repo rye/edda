@@ -1,4 +1,25 @@
-import type { CoverageFeed, ImportFeed, Phase, QueryPerformanceFeed, TimingFeed } from "../src/next/feeds";
+import type { CoverageFeed, ImportFeed, Phase, QueryPerformanceFeed, SearchComparisons, SearchRequestsFeed, SearchSummary, TimingFeed } from "../src/next/feeds";
+
+export function comparisonFixture(since: number): SearchComparisons {
+	const times = (mean: number) => ({ samples: 2, mean, p50: mean, p90: mean, p99: mean, max: mean });
+	const tally = (mean: number) => ({ total: mean * 2, mean, max: mean });
+	const cost = (ms: number) => ({ time_ms: times(ms), statement_time_ms: times(ms), statements: tally(3), shells: tally(3) });
+	const completed = {
+		comparisons: 2, is_lower_bound: false,
+		best_result: { still_nothing: 0, same: 1, same_with_other_details: 0, appeared: 0, replaced: 1 },
+		listed_results: { new: tally(4), gone: tally(1), with_other_details: tally(0), more: tally(3), lists_at_the_limit: 2 },
+		all_matches: { counted: 0, missing_from_the_first: null },
+		searched_radius_share: { first: .25, again: 1 }, not_farther: 0,
+		cost: { first: cost(4000), again_from_the_start: cost(9000), beyond_the_first: cost(5000), not_slower: 0 },
+	};
+	return {
+		status: "available", since_unix: since,
+		policy: { one_in: 20, first_time_ms: 4000, time_ms: 20_000, most_per_hour: 6, most_total: 100 },
+		sampling: { incomplete: 40, other_stop: 0, private: 5, not_drawn: 30, total_reached: 0, hour_full: 1, queue_full: 1, taken: 3, missed: 0 },
+		ended: { expired: 0, yielded: 1, canceled: 0, failed: 0, data_changed: 0, completed: 2, cut_off_again: 0 },
+		completed, cut_off_again: { ...completed, comparisons: 0, is_lower_bound: true },
+	};
+}
 
 export function feedFixtures(increment = 0) {
 	const now = Math.floor(Date.now() / 1000);
@@ -87,7 +108,39 @@ export function feedFixtures(increment = 0) {
 			}],
 		},
 	};
-	return { coverage, imports, "write-timing": timing, "query-performance": queryPerformance };
+	const times = (ms: number) => ({ samples: 9, mean: ms, p50: ms, p90: ms * 2, p99: ms * 4, max: ms * 4 });
+	const tally = (mean: number) => ({ total: mean * 10, mean, max: mean * 2 });
+	const cost = (ms: number) => ({
+		latency_ms: times(ms), pool_wait_ms: times(1), statement_time_ms: times(ms / 2),
+		statements: tally(6), shells: tally(4), searches: tally(1), rows: tally(12),
+	});
+	const outcomes = { complete: 6, partial_with_rows: 2, partial_without_rows: 1, failed: 1, abandoned: 0, refused: 2 };
+	const summary: SearchSummary = {
+		searched_radius_share: {
+			complete: { none: 0, under_25_percent: 1, "25_to_50_percent": 1, "50_to_75_percent": 2, "75_to_100_percent": 2, all: 0 },
+			partial: { none: 1, under_25_percent: 2, "25_to_50_percent": 0, "50_to_75_percent": 0, "75_to_100_percent": 0, all: 0 },
+		},
+		requests: 12, completion: { complete: 6, denominator: 10, rate: .6 }, outcomes,
+		stops: { enough_rows: 6, budget_exhausted: 3, pool_timeout: 1, refused: 2 }, cost: cost(400),
+	};
+	const nothing = { ...outcomes, complete: 0, partial_with_rows: 0, partial_without_rows: 0, failed: 0, refused: 0 };
+	const searches: SearchRequestsFeed = {
+		status: "available", sampled_at_unix: now,
+		window: { from_unix: end - 7200, until_unix: now, process_started_unix: end - 7200 },
+		samples: { dropped_since_start: 3, turned_away: 4, without_shape: 0 },
+		foreground: {
+			totals: summary, kinds: [{ ...summary, kind: "carrier-materials" }], groups_omitted: 5,
+			groups: [{
+				kind: "systems", shape: { filters: ["name_prefix", "population"], order: "distance", radius_ly: "50-100", limit: "11-20" },
+				strategies: ["names", "walk"], stop: "budget_exhausted", requests: 3, outcomes: { ...nothing, partial_with_rows: 2, partial_without_rows: 1 }, cost: cost(4000),
+			}, { kind: "bodies", shape: "unreadable", strategies: [], stop: "refused", requests: 2, outcomes: { ...nothing, refused: 2 }, cost: { ...cost(1), latency_ms: null } }],
+		},
+		background: {
+			totals: { ...summary, requests: 0, completion: { complete: 0, denominator: 0, rate: null }, outcomes: nothing, stops: {} },
+			kinds: [], groups: [], groups_omitted: 0,
+		},
+	};
+	return { coverage, imports, "write-timing": timing, "query-performance": queryPerformance, "search-requests": searches };
 }
 
 /** The `Origin` a browser sends with a same-origin POST from a page served with `Referrer-Policy: no-referrer`. */

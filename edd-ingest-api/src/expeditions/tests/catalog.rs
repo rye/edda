@@ -97,7 +97,7 @@ async fn plotted_before(server: &Server, catalog: &mut Catalog) -> anyhow::Resul
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL expedition proof"]
-async fn only_what_the_commander_reported_first_is_credited() -> anyhow::Result<()> {
+async fn only_public_additions_matching_the_journal_are_confirmed() -> anyhow::Result<()> {
 	let mut catalog = catalog().await?;
 	let temp = Temp::new();
 	let server = Server::open(&temp, Some(catalog.reader.clone()));
@@ -228,12 +228,13 @@ async fn publish_after_the_end(
 		rows(&late["stops"][2]),
 		[
 			"1 system confirmed -",
-			"1 body_count confirmed -",
+			// The later scan replaced the system time before the check.
+			"1 body_count unresolved other_report",
 			"1 body confirmed -",
 		]
 	);
 	assert_eq!(before(late), compared);
-	assert_eq!(confirmed(late), (5, 5));
+	assert_eq!(confirmed(late), (4, 4));
 	catalog.pg.stop().await?;
 
 	// Without the database the trip can still be read and changed.

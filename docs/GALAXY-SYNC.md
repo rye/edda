@@ -228,7 +228,7 @@ copy with its error goes to SQLite's `quarantine` table unless writing it would
 delay capture.
 
 Impossible data is rejected before anything is written, such as coordinates far
-outside the galaxy or an invalid time. An archive import skips these records.
+outside the galaxy, a body ID that no body can have or an invalid time.
 
 A message whose own data PostgreSQL refuses is rejected too, such as a NUL in a
 name: SQLSTATE class 22, class 23 and 54000. Messages are merged up to 1,000 at a
@@ -243,6 +243,16 @@ without an accepted message the worker stops with `the database refused
 its messages stay unacknowledged. Their quarantine copies remain. Find out what
 refuses them, fix it, then start the worker again. A `--once` drain that ends
 during a shorter run records it. The ACK waits for at most 10,000 messages.
+
+An archive import skips records of both kinds. It prints each record number
+and error, then the total at the end. The progress file calls this count
+`implausible`. After 100 database refusals without an accepted record the
+import stops, even across merges. It also stops if integrity constraints
+reject every record in a shorter archive. In both cases the file stays
+incomplete and the checkpoint stays before the merge where the refusals
+began. A retry reads those records again. A short file containing only
+malformed input can still finish. Dump imports retain their separate limit
+of a fully refused merge of 1,000 records.
 
 Capture discards messages of EDDN's `*/test` schemas on receipt, without a
 sequence or a loss event. Messages that no projector consumes are reported as

@@ -33,8 +33,8 @@ whether an account may read or change a resource (`edd-accounts/src/permission.r
 | Collector uploads | The collector token, as before, or the credential of a [paired collector](#pair-a-collector) |
 
 The reports about the installation are `/v1/dashboard/database`, `/v1/dashboard/eddn` with
-`capture` below it, and `imports`, `coverage`, `write-timing`, `query-performance` and
-`eddn-status` under `/v1/dashboard/galaxy/`. Anyone else gets 403 with `admin_required`.
+`capture` below it, and `imports`, `coverage`, `write-timing`, `query-performance`,
+`search-requests` and `eddn-status` under `/v1/dashboard/galaxy/`. Anyone else gets 403 with `admin_required`.
 The explorer's tiles are for everyone who is signed in, and so is
 `/v1/dashboard/galaxy/density`. It has only the density map of the coverage report.
 

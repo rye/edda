@@ -26,7 +26,7 @@ function Unresolved({ changes }: { changes: readonly PublicChange[] }) {
 
 /** Everything of one place, for a stop or for what was not planned. */
 function Changes({ changes }: { changes: readonly PublicChange[] }) {
-	return <dl className={styles.changes}>{([["confirmed", "Confirmed as added by you"], ["not_published", "Not in the public records yet"], ["already_public", "Public before the trip"]] as const).map(([outcome, title]) => {
+	return <dl className={styles.changes}>{([["confirmed", "Public additions matching your journal"], ["not_published", "Not in the public records yet"], ["already_public", "Public before the trip"]] as const).map(([outcome, title]) => {
 		const list = listOf(changes, outcome);
 		return list && <Fragment key={outcome}><dt>{title}</dt><dd>{sentence(list)}</dd></Fragment>;
 	})}{changes.some(({ outcome }) => outcome === "unresolved") && <><dt>Cannot be attributed</dt><dd><Unresolved changes={changes} /></dd></>}</dl>;
@@ -75,14 +75,15 @@ function Summary({ trip }: { trip: TripProgress }) {
 		<p className="readout">From your own journal. None of this is published here.</p>
 		<h3>Confirmed public additions</h3>
 		<p>{confirmed || other ? <><strong>{sentence(confirmed) || "None at the stops"}</strong>{other && <>. Elsewhere: <strong>{other}</strong></>}.</> : "None so far."}</p>
+		{(confirmed || other) && <p className="readout">The report times match your journal. The catalog doesn’t identify who sent them.</p>}
 		{waiting && <p><small>Not in the public records yet: {waiting}.</small></p>}
 		{known && <p><small>Public before the trip: {known}.</small></p>}
 		{open(on_plan.changes) && <><h3>Cannot be attributed</h3><Unresolved changes={on_plan.changes} /></>}
 		{elsewhere.changes.length > 0 && <details className={styles.more}><summary>Public records away from the stops</summary><Changes changes={elsewhere.changes} /></details>}
 		<h3>What the game said</h3>
 		<p>{said("game_undiscovered") || said("game_unmapped") ? [
-			said("game_undiscovered") && `${plural(said("game_undiscovered"), "body", "bodies")} not discovered before when you scanned`, said("game_unmapped") && `${plural(said("game_unmapped"), "planet")} not mapped before you did`,
-		].filter(Boolean).join(", ") : "Nothing that you scanned was called undiscovered or unmapped"}. <small>That is no award of a first discovery. The game gives those when you sell the data.</small></p>
+			said("game_undiscovered") && `${plural(said("game_undiscovered"), "body", "bodies")} marked undiscovered at scan time`, said("game_unmapped") && `${plural(said("game_unmapped"), "planet")} marked unmapped before mapping`,
+		].filter(Boolean).join(", ") : "No scans marked undiscovered or unmapped"}. <small>These flags don’t guarantee first discovery or mapping credit.</small></p>
 	</>;
 }
 

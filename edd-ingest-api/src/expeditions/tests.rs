@@ -174,11 +174,61 @@ fn visit() -> Vec<Value> {
 }
 
 #[test]
-fn what_was_missing_and_came_with_the_commanders_own_report_is_confirmed() {
+fn partial_checks_cannot_establish_a_missing_total_or_missing_scan_detail() {
+	let mut watch = Watch::new();
+	watch.is_whole = false;
+	let mut watch = watch.check(
+		500,
+		Some(Found {
+			updated: Some(10),
+			total: None,
+			bodies: &[(1, None)],
+		}),
+	);
+	watch.is_whole = true;
+	let watch = watch.check(
+		900,
+		Some(Found {
+			updated: Some(610),
+			total: Some(3),
+			bodies: &[(1, Some(620))],
+		}),
+	);
+	assert_eq!(
+		watch.changes(&visit(), false),
+		[
+			open(System, Reason::BaselineIncomplete),
+			open(BodyCount, Reason::BaselineIncomplete),
+			open(Body, Reason::BaselineIncomplete),
+		]
+	);
+}
+
+#[test]
+fn a_later_scan_or_a_different_count_does_not_confirm_a_honk() {
+	for (updated, total) in [(620, 3), (610, 4)] {
+		let watch = Watch::new().check(500, None).check(
+			900,
+			Some(Found {
+				updated: Some(updated),
+				total: Some(total),
+				bodies: &[(1, Some(620))],
+			}),
+		);
+		assert!(
+			watch
+				.changes(&visit(), false)
+				.contains(&open(BodyCount, Reason::OtherReport))
+		);
+	}
+}
+
+#[test]
+fn additions_matching_the_journal_are_confirmed() {
 	let watch = Watch::new().check(5, None).check(500, None).check(
 		900,
 		Some(Found {
-			updated: Some(620),
+			updated: Some(610),
 			total: Some(3),
 			bodies: &[(1, Some(620))],
 		}),
@@ -219,7 +269,7 @@ fn a_late_publication_is_unpublished_until_it_arrives() {
 	let published = watch.check(day, None).check(
 		2 * day,
 		Some(Found {
-			updated: Some(620),
+			updated: Some(610),
 			total: Some(3),
 			bodies: &[(1, Some(620))],
 		}),
@@ -279,7 +329,7 @@ fn a_plotted_route_is_never_a_visit() {
 	watch = watch.check(
 		900,
 		Some(Found {
-			updated: Some(620),
+			updated: Some(610),
 			total: Some(3),
 			bodies: &[(1, Some(620))],
 		}),
@@ -357,7 +407,7 @@ fn a_plotted_route_is_never_a_visit() {
 #[test]
 fn a_start_that_proves_nothing_leaves_everything_open() {
 	let public = Some(Found {
-		updated: Some(620),
+		updated: Some(610),
 		total: Some(3),
 		bodies: &[(1, Some(620))],
 	});
@@ -385,7 +435,7 @@ fn a_start_that_proves_nothing_leaves_everything_open() {
 	let unwatched = unwatched.check(
 		36_100,
 		Some(Found {
-			updated: Some(36_020),
+			updated: Some(36_010),
 			total: Some(3),
 			bodies: &[(1, Some(36_020))],
 		}),

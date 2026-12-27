@@ -212,17 +212,17 @@ export function observedText({ observed, kind }: TripStop): string | undefined {
 }
 
 const things: Record<PublicChange["what"], (count: number) => string> = {
-	system: count => plural(count, "system"), body_count: count => `the number of bodies of ${plural(count, "system")}`,
+	system: count => plural(count, "system"), body_count: count => `body count for ${plural(count, "system")}`,
 	body: count => plural(count, "star or planet", "stars or planets"), detail: count => `the class or scan of ${plural(count, "known body", "known bodies")}`,
 };
 export const thingText = ({ what, count }: Pick<PublicChange, "what" | "count">) => things[what](count);
 export const reasonText: Record<NonNullable<PublicChange["reason"]>, string> = {
 	no_baseline: "The catalog was not checked for this.",
-	baseline_incomplete: "It was missing from a catalog that was not known to be whole.",
+	baseline_incomplete: "The catalog may have been incomplete at the first check.",
 	late_baseline: "The first check already found it with the time of your own report.",
 	route: "A plotted route added the system. That is no visit.",
 	plot_or_visit: "A plotted route and your visit both came between two checks.",
-	other_report: "The public report has another time than what you did there.",
+	other_report: "The public report doesn’t match the time or count in your journal.",
 	no_observation: "Nothing in your journal fits. Somebody else may have reported it.",
 	journal_gap: "Nothing in your journal fits, but some of the journal is missing.",
 	undated: "The journal or the public record has no time to compare.",
@@ -233,10 +233,10 @@ export const reasonText: Record<NonNullable<PublicChange["reason"]>, string> = {
 export function catalogText(check: CatalogCheck | null): string {
 	if (!check) return "not checked";
 	const { catalog, is_complete } = check;
-	if (!catalog) return is_complete ? "not in the catalog" : "not found, in a catalog that was not known to be whole";
+	if (!catalog) return is_complete ? "not in the catalog" : "not found, catalog may be incomplete";
 	if (catalog.route_only) return "only named by plotted routes";
 	const { cataloged, reported_total } = catalog;
-	return reported_total === null ? `${plural(cataloged, "body", "bodies")} known, and not how many there are` : `${number(cataloged)} of ${plural(reported_total, "body", "bodies")} known`;
+	return reported_total === null ? `${plural(cataloged, "body", "bodies")} known, total unknown` : `${number(cataloged)} of ${plural(reported_total, "body", "bodies")} known`;
 }
 /** What the check of a plotted route found, from before the plot could change the catalog. */
 export const beforePlotText = (kind: string) => ({
@@ -246,8 +246,8 @@ export const beforePlotText = (kind: string) => ({
 export function baselineText({ baseline: { status, checked, systems, is_whole_catalog } }: TripProgress): string {
 	if (status === "not_configured") return "This server has no public catalog to compare with, so nothing can be confirmed as an addition.";
 	if (status === "pending") return "The public catalog was not checked yet. What becomes public before the first check cannot be attributed.";
-	const read = status === "complete" ? "The start of the trip was compared with the public catalog." : `Only ${number(checked)} of ${plural(systems, "system")} could be compared with the public catalog.`;
-	return is_whole_catalog ? read : `${read} That catalog was not known to be whole, so what it lacked proves nothing.`;
+	const read = status === "complete" ? "All planned systems were checked against the public catalog." : `Only ${number(checked)} of ${plural(systems, "system")} could be compared with the public catalog.`;
+	return is_whole_catalog ? read : `${read} The catalog may be incomplete, so missing records are inconclusive.`;
 }
 
 export function journalText({ journal: { may_be_incomplete, is_behind, lost_records, is_truncated, commander_reset } }: TripProgress): string | undefined {

@@ -201,6 +201,15 @@ fn trip() -> Expedition {
 		550,
 		&all([start(NORTH[0], None), start(EAST[0], Some(12))]),
 	);
+	// The count was visible before the later scans changed the system time.
+	check(
+		&mut own,
+		615,
+		&all([
+			known(NORTH[0], 610, Some(3), &[(0, 602)]),
+			start(EAST[0], Some(12)),
+		]),
+	);
 	let north = |bodies| known(NORTH[0], 901, Some(3), bodies);
 	check(
 		&mut own,

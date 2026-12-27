@@ -127,7 +127,9 @@ fn add(system: &mut SystemEvidence, check: CatalogCheck, bodies: &[CatalogBody])
 				system.first_report_at = known.updated_at;
 			}
 			if known.reported_total.is_none() {
-				system.no_total_at = Some(check.at);
+				if check.is_complete() {
+					system.no_total_at = Some(check.at);
+				}
 			} else if had.is_none_or(|had| had.reported_total.is_none()) {
 				system.total_report_at = known.updated_at;
 			}
@@ -156,7 +158,9 @@ fn add(system: &mut SystemEvidence, check: CatalogCheck, bodies: &[CatalogBody])
 			continue;
 		};
 		if body.lacks_detail {
-			kept.lacking_at = Some(check.at);
+			if check.is_complete() {
+				kept.lacking_at = Some(check.at);
+			}
 		} else if kept.scanned_at.is_none() {
 			kept.scanned_at = body.scanned_at.map(|at| at.timestamp());
 		}

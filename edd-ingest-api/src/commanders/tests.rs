@@ -66,8 +66,12 @@ const SHARED: &[&str] = &[
 	"/v1/dashboard/galaxy/search-requests",
 	"/v1/dashboard/galaxy/write-timing",
 	"/v1/dashboard/maintenance",
+	// It reads the journal of the commander that a request names, and refuses one that has
+	// to name one and doesn't.
+	"/v1/dashboard/search/galaxy/grand-tour",
 	"/v1/dashboard/search/galaxy/names",
 	"/v1/dashboard/search/galaxy/{kind}",
+	"/v1/galaxy/search/grand-tour",
 	"/v1/galaxy/search/{kind}",
 	"/v1/galaxy/system/{address}",
 	"/v1/galaxy/systems",
@@ -286,6 +290,44 @@ async fn every_route_of_a_commander_needs_and_keeps_the_choice() {
 		}
 	}
 	assert!(named >= 6, "the journals show in the answers");
+}
+
+#[tokio::test]
+async fn a_tour_is_for_the_commander_that_a_request_names() {
+	let fixture = Fixture::new(2);
+	let ask = json!({"aim": "payday", "minutes": 60, "from_system": "Sol", "rules": {"jump_range_ly": 30}});
+	for path in [
+		"/v1/galaxy/search/grand-tour",
+		"/v1/dashboard/search/galaxy/grand-tour",
+	] {
+		let call = async |query: &str, token: &str| {
+			let body = ask.to_string().into();
+			let path = format!("{path}{query}");
+			fixture.call(Method::POST, &path, token, body).await
+		};
+		for (query, status, code) in [
+			("", StatusCode::BAD_REQUEST, "commander_required"),
+			(
+				"?commander=nobody",
+				StatusCode::NOT_FOUND,
+				"unknown_commander",
+			),
+			// There is no galaxy database here.
+			(
+				"?commander=one",
+				StatusCode::SERVICE_UNAVAILABLE,
+				"typed_galaxy_unavailable",
+			),
+		] {
+			assert_eq!(
+				error(call(query, READER).await).await,
+				(status, code.into()),
+				"{path}{query}"
+			);
+		}
+		let stranger = call("?commander=one", COLLECTORS[0]).await;
+		assert_eq!(stranger.status(), StatusCode::UNAUTHORIZED);
+	}
 }
 
 /// The dashboard reads them with its own credential, through the same routes.

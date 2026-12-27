@@ -252,9 +252,9 @@ async fn a_payday_takes_what_pays_and_ends_where_it_sells() -> Result<()> {
 	assert_eq!(stops(&open), [30.0]);
 
 	// A stop that the player insists on has no way to it.
-	let lost = region.system(4, [30.0, 400.0, 0.0], "Lost", None).await?;
+	let island = region.system(4, [30.0, 400.0, 0.0], "Lost", None).await?;
 	let mut stuck = payday(60);
-	stuck["stops"] = json!([{"address": lost.to_string(), "pinned": true}]);
+	stuck["stops"] = json!([{"address": island.to_string(), "pinned": true}]);
 	let none = region.plan(stuck, Traveler::default()).await?;
 	assert_eq!((none.stops.len(), none.is_out_of_range), (0, true));
 	Ok(())

@@ -257,6 +257,9 @@ test("a system leads to its map, to search and to its stations, and going back r
 		expect(links).toEqual(expect.arrayContaining([`/explorer?system=${system}`, `/search?system=${system}`, `/search?mode=stations&system=${system}`]));
 		// The commander docked at this one, and nobody else reported it.
 		expect(text()).toContain("Hollis Station");
+		// The tab counts it, too.
+		const count = (label: string) => all("nav a").find(link => link.textContent!.startsWith(label))!.textContent!.slice(label.length);
+		expect([count("Ports"), count("All")]).toEqual(["12", "12"]);
 		const card = (name: string) => all("article").find(card => card.textContent!.includes(name))!.textContent;
 		expect(card("Tamsin Relay")).toContain("Built when you last docked61%You docked here 1 day ago. You have delivered more since.");
 		expect(card("Tamsin Relay")).toContain("Reported 4 hours ago");
@@ -269,7 +272,7 @@ test("a system leads to its map, to search and to its stations, and going back r
 		expect(router.state.location.pathname).toBe("/station/3700000001");
 		await act(async () => router.history.back());
 		await waitFor(() => text("h1") === "Velloran Reach");
-		expect(all('nav[aria-label="Parts of the system"] [aria-current]').map(tab => tab.textContent)).toEqual(["Ports11"]);
+		expect(all('nav[aria-label="Parts of the system"] [aria-current]').map(tab => tab.textContent)).toEqual(["Ports12"]);
 	});
 });
 
@@ -513,7 +516,7 @@ test("a site says what is delivered and what is needed, and neither for the othe
 });
 
 test("pages ask for the commander's data two reads at a time, and only for what they show", async () => {
-	for (const [path, words, most] of [[`/system/${system}`, "Factions last reported", ["context"]], [`/system/${system}?tab=stations`, "61%", ["context", "construction"]], [`/station/${building}`, "Progress over time", ["construction", "construction"]]] as const) {
+	for (const [path, words, most] of [[`/system/${system}`, "Factions last reported", ["context", "construction"]], [`/system/${system}?tab=stations`, "61%", ["context", "construction"]], [`/station/${building}`, "Progress over time", ["construction", "construction"]]] as const) {
 		await open(path, async ({ text, asked, waitFor }) => {
 			await waitFor(() => text().includes(words));
 			const reads = asked.filter(({ path }) => path.startsWith("/v1/dashboard/commander/")).map(({ path }) => path.split("/").at(-1)!);

@@ -94,14 +94,17 @@ const compact = (record: SystemRecord): Column<Port>[] => [
 	{ id: "seen", label: "Reported", end: true, descending: true, value: station => station.updated_at, cell: station => <Ago time={station.updated_at} /> },
 ];
 
+/** The construction sites that the commander has docked at and nobody else has reported. */
+const unreported = ({ address, stations }: SystemRecord, sites: readonly Site[]) =>
+	sites.filter(site => site.identity?.system_address === address && !stations?.some(({ id }) => id === site.market_id));
+/** How many ports are known, with those that only the commander has seen. */
+export const portsKnown = (record: SystemRecord, sites: readonly Site[] = []) => (record.known_stations || record.stations?.length || 0) + unreported(record, sites).length;
+
 const wheres = ["all", "space", "ground"] as const;
 /** The ports of a system by kind. Cards for places, and a table for the many settlements and carriers. */
 export function StationsPanel({ record, sites }: { record: SystemRecord; sites: readonly Site[] }) {
 	const known = usePorts(record), columns = useMemo(() => compact(record), [record]);
-	const listed = new Set(known.map(({ id }) => id));
-	// The commander can have docked at a site that nobody else has reported.
-	const own = sites.filter(site => site.identity?.system_address === record.address && !listed.has(site.market_id))
-		.map((site): Port => ({ id: site.market_id, name: site.identity?.station_name, type: siteType(site.identity?.station_name) }));
+	const own = unreported(record, sites).map((site): Port => ({ id: site.market_id, name: site.identity?.station_name, type: siteType(site.identity?.station_name) }));
 	const progress = new Map(sites.map(site => [site.market_id, site]));
 	const stations = [...known.map(station => siteLook(station, isSite(station, ownBuild(progress.get(station.id))))), ...own];
 	const at = (where?: Where) => stations.filter(station => !where || whereIs(station) === where);

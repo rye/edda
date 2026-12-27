@@ -108,7 +108,7 @@ function Station({ record: reportedAs, depot, error, retry }: { record: StationR
 				["Last visit", record.docked_at && <Ago time={record.docked_at} />], ["Prices reported", record.market_at && <Ago time={record.market_at} />], ["Modules reported", record.modules_at && <Ago time={record.modules_at} />], ["Ships reported", record.ships_at && <Ago time={record.ships_at} />],
 			].map(([label, value]) => [label as string, value])} /></Panel>
 			{others.length > 0 && system && <section className={styles.section}>
-				<header><h2>Also in {system.name}</h2><ButtonLink look="quiet" to="/system/$address" params={{ address: system.address }} search={{ tab: "stations" } as never}>All {(around.data?.known_stations || others.length + 1).toLocaleString("en")} ports</ButtonLink></header>
+				<header><h2>Also in {system.name}</h2><ButtonLink look="quiet" to="/system/$address" params={{ address: system.address }} search={{ tab: "stations" } as never}>All ports</ButtonLink></header>
 				<StationCards>{mainStations(others).map(station => <StationCard key={station.id} station={station} record={around.data} />)}</StationCards>
 			</section>}
 		</>}

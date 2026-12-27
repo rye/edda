@@ -2,6 +2,7 @@
 	"name": "edd-ui",
 	"private": true,
 	"type": "module",
+	"sideEffects": ["*.css", "./src/next.tsx", "./src/main.ts", "./preview/*"],
 	"packageManager": "bun@1.4.5",
 	"engines": { "bun": "1.4.5" },
 	"scripts": {

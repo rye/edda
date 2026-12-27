@@ -1,17 +1,23 @@
 //! Pages, scripts and icons compiled into the program.
 use axum::{
 	body::Body,
-	http::{HeaderName, HeaderValue, StatusCode, header},
+	http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
 	response::Response,
 };
 use std::path::Path;
 
-pub(crate) const APP_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js"));
-pub(crate) const APP_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/app.css"));
-pub(crate) const ORRERY_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/orrery.js"));
-pub(crate) const SERVICE_WORKER: &str = include_str!("../../apps/edd-ui/src/next/sw.js");
+/// A script or style sheet of this build. Its path has a hash of the build.
+struct Bundled {
+	path: &'static str,
+	plain: &'static [u8],
+	brotli: &'static [u8],
+	gzip: &'static [u8],
+}
+
+const BUNDLE: &[Bundled] = include!(concat!(env!("OUT_DIR"), "/dashboard/files.rs"));
+const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/dashboard/page.html"));
+pub(crate) const SERVICE_WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/dashboard/sw.js"));
 pub(crate) const LEGACY_BRIDGE: &str = include_str!("../../apps/edd-ui/src/next/legacy-bridge.js");
-pub(crate) const PAGE: &str = include_str!("../../apps/edd-ui/src/next/page.html");
 pub(crate) const MANIFEST: &str = include_str!("../../apps/edd-ui/src/next/manifest.json");
 
 // Only these original loops and cue samples are public map assets.
@@ -58,7 +64,7 @@ const LEGACY: &[(&str, &[u8])] = legacy![
 	"icons/icon-192.png",
 	"icons/icon-512.png",
 ];
-pub(crate) const HTML: &str = "text/html; charset=utf-8";
+const HTML: &str = "text/html; charset=utf-8";
 const BRIDGE_TAG: &str = r#"<script src="/next/legacy-bridge.js" defer></script>"#;
 
 const SECURITY: [(HeaderName, &str); 3] = [
@@ -94,6 +100,67 @@ pub(crate) fn json(status: StatusCode, body: impl Into<Body>) -> Response {
 	let mut response = typed("application/json", body);
 	*response.status_mut() = status;
 	response
+}
+
+/// Lets the browser keep a public file without asking again.
+fn kept(mut response: Response, policy: &'static str) -> Response {
+	response
+		.headers_mut()
+		.insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
+	response
+}
+
+/// For icons, sounds and the manifest, whose paths stay the same when they change.
+pub(crate) fn daily(response: Response) -> Response {
+	kept(response, "public, max-age=86400")
+}
+
+/// The page. A kept copy would name the scripts of an earlier build: when somebody goes back or
+/// a tab is restored, browsers show it without asking, even with `no-cache`.
+pub(crate) fn page() -> Response {
+	typed(HTML, PAGE)
+}
+
+/// Whether the client takes a content coding: by its own name, or else by `*`.
+pub(crate) fn accepts(headers: &HeaderMap, coding: &str) -> bool {
+	let quality = |wanted: &str| {
+		headers
+			.get_all(header::ACCEPT_ENCODING)
+			.iter()
+			.filter_map(|value| value.to_str().ok())
+			.flat_map(|value| value.split(','))
+			.find_map(|item| {
+				let (name, parameter) = item.split_once(';').unwrap_or((item, "q=1"));
+				let quality = parameter.trim().strip_prefix(['q', 'Q'])?;
+				let quality = quality.strip_prefix('=')?.parse::<f32>().ok()?;
+				name.trim().eq_ignore_ascii_case(wanted).then_some(quality)
+			})
+	};
+	quality(coding)
+		.or_else(|| quality("*"))
+		.is_some_and(|quality| quality > 0.0)
+}
+
+/// A script or style sheet of this build, in the smallest form that the client takes.
+pub(crate) fn bundled(path: &str, headers: &HeaderMap) -> Option<Response> {
+	let file = BUNDLE.iter().find(|file| file.path == path)?;
+	let (coding, body) = if accepts(headers, "br") {
+		(Some("br"), file.brotli)
+	} else if accepts(headers, "gzip") {
+		(Some("gzip"), file.gzip)
+	} else {
+		(None, file.plain)
+	};
+	let mut response = kept(
+		typed(media_type(path)?, body),
+		"public, max-age=31536000, immutable",
+	);
+	let headers = response.headers_mut();
+	headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+	if let Some(coding) = coding {
+		headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(coding));
+	}
+	Some(response)
 }
 
 fn media_type(name: &str) -> Option<&'static str> {
@@ -146,6 +213,9 @@ pub(crate) async fn legacy(directory: Option<&Path>, path: &str) -> Response {
 		bridge(&mut body);
 	}
 	let mut response = typed(media_type, body);
+	if asset.starts_with("icons/") {
+		response = daily(response);
+	}
 	if asset == "sw.js" {
 		response.headers_mut().insert(
 			"service-worker-allowed",
@@ -195,14 +265,18 @@ mod tests {
 
 	#[test]
 	fn the_bundle_is_a_production_build() {
-		let app = std::str::from_utf8(APP_JS).unwrap();
-		assert!(app.contains("/v1/dashboard/"));
-		assert!(!app.contains("jsxDEV"));
-		// The 3D view is a script of its own.
-		assert!(app.contains("/next/orrery.js"));
-		assert!(!app.contains("#version 300 es\nprecision highp float;\nuniform vec3 right"));
-		assert!(ORRERY_JS.len() < APP_JS.len());
-		assert!(APP_CSS.contains("--background:"));
+		let text = |file: &Bundled| std::str::from_utf8(file.plain).unwrap().to_owned();
+		let (first, later): (Vec<_>, Vec<_>) =
+			BUNDLE.iter().partition(|file| PAGE.contains(file.path));
+		let [first, later] =
+			[first, later].map(|files| files.into_iter().map(text).collect::<String>());
+		assert!(first.contains("/v1/dashboard/"));
+		assert!(first.contains("--background:"));
+		assert!(!first.contains("jsxDEV") && !later.contains("jsxDEV"));
+		// The 3D view and Maintenance load when somebody opens them.
+		for part in ["uniform float glare", "Write speed"] {
+			assert!(!first.contains(part) && later.contains(part), "{part}");
+		}
 	}
 
 	#[cfg(unix)]

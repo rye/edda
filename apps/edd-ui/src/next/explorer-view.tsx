@@ -15,9 +15,9 @@ import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, minDistance, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
+import { usePageLocation } from "./page-location";
 import { runSearch } from "./search-api";
-import { starClasses } from "./search-modes";
-import { spectrum, stellarResults } from "./explorer/stellar";
+import { spectrum, starClasses, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
@@ -154,7 +154,12 @@ function Explorer({ coverage, explorer, credentials }: {
 	credentials: Credentials;
 }) {
 	const router = useRouter();
-	const location = useRouterState({ select: state => state.location });
+	const location = usePageLocation();
+	const path = useRouterState({ select: state => state.location.pathname });
+	/** The map may still write its view when somebody has opened another page, which it must not call off. */
+	const setSearch = useCallback((search: Record<string, unknown>, replace: boolean) => {
+		if (router.latestLocation.pathname.startsWith("/explorer")) void router.navigate({ to: "/explorer", search, replace });
+	}, [router]);
 	const { available: directory, address, invalid, summary, select } = useSystemSelection();
 	const record = useSystemRecord(directory ? address : undefined);
 	const commander = useCommanderLocation(credentials);
@@ -356,13 +361,13 @@ function Explorer({ coverage, explorer, credentials }: {
 			state.written = search;
 			const others = Object.fromEntries(Object.entries(locationRef.current.search as Record<string, unknown>)
 				.filter(([key]) => !(viewKeys as readonly string[]).includes(key)));
-			void router.navigate({ to: "/explorer", search: { ...others, ...search }, replace });
+			setSearch({ ...others, ...search }, replace);
 		};
 		window.clearTimeout(state.settle);
 		state.settle = window.setTimeout(() => { state.open = false; }, 600);
 		window.clearTimeout(state.timer);
 		state.timer = window.setTimeout(write, urlThrottleMs);
-	}, [encoded, router, profile.playing, entering]);
+	}, [encoded, setSearch, profile.playing, entering]);
 	useEffect(() => () => {
 		window.clearTimeout(sync.current.timer);
 		window.clearTimeout(sync.current.settle);
@@ -485,9 +490,9 @@ function Explorer({ coverage, explorer, credentials }: {
 		setPicked({ address: next, position });
 		flown.current = next;
 		const search = locationRef.current.search as Record<string, unknown>;
-		void router.navigate({ to: "/explorer", search: { ...search, system: next }, replace });
+		setSearch({ ...search, system: next }, replace);
 		focusSelection(next, position, travel);
-	}, [focusSelection, router]);
+	}, [focusSelection, setSearch]);
 	const openCell = useCallback((layerOf: CellLayer, index: number, cellSource: string, observed?: string) => {
 		const minX = layerOf.originX + layerOf.cellX[index] * layerOf.cellLy;
 		const minZ = layerOf.originZ + layerOf.cellZ[index] * layerOf.cellLy;
@@ -532,8 +537,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		// A write that is already on its way belongs to the same entry.
 		Object.assign(state, { written: view, first: false, open: true, settle: window.setTimeout(() => { state.open = false; }, 600) });
 		const { view: _, body: __, ...search } = locationRef.current.search as Record<string, unknown>;
-		void router.navigate({ to: "/explorer", search: { ...search, ...view, ...change }, replace });
-	}, [router, moveCamera]);
+		setSearch({ ...search, ...view, ...change }, replace);
+	}, [setSearch, moveCamera]);
 	const setOrreryCamera = useCallback((next: Camera) => {
 		cancelReplay();
 		cancelFlight();
@@ -745,7 +750,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			window.removeEventListener("pagehide", clearInput);
 			clearInput();
 		};
-	}, [location.pathname, clearInput]);
+	}, [path, clearInput]);
 	useLayoutEffect(() => {
 		// Both system views keep the pinch through reversals. Transfer only
 		// once the galaxy has taken over, even if the flat map just unmounted.

@@ -199,6 +199,6 @@ test("/explorer serves the React shell", async () => {
 		const page = await fetch(url("/explorer", ui), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("cache-control")).toBe("no-store");
-		expect(await page.text()).toContain('src="/next/app.js"');
+		expect(await page.text()).toMatch(/src="\/next\/\w+\/app\.js"/);
 	}
 });

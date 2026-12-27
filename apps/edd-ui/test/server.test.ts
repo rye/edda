@@ -14,6 +14,8 @@ const events = "/v1/dashboard/events";
 const streamPath = "/v1/dashboard/announcements";
 const wsPath = "/v1/dashboard/announcements/ws";
 const auth = { authorization: `Bearer ${token}` };
+/** The page's script, whose path has the hash of the build. */
+const script = /src="\/next\/[0-9a-f]{16}\/app\.js"/;
 const bridgeTag = '<script src="/next/legacy-bridge.js" defer></script>';
 const fixtureShell = "<html><head><title>Legacy fixture</title></head><body></body></html>";
 const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/system/18446744073709551615", "/station/3700000001", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
@@ -146,21 +148,37 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
-		expect(await page.text()).toContain('src="/next/app.js"');
+		expect(page.headers.get("cache-control")).toBe("no-store");
+		expect(await page.text()).toMatch(script);
 	}
-	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write speed");
-	// The orrery is a file of its own, which the page loads when somebody opens a system.
-	const orrery = await fetch(new URL("/next/orrery.js", url));
-	expect([orrery.status, orrery.headers.get("content-type")]).toEqual([200, expect.stringContaining("text/javascript")]);
-	expect(await orrery.text()).toContain("uniform float glare");
-	expect(await (await fetch(new URL("/next/app.js", url))).text()).not.toContain("uniform float glare");
-	const css = await fetch(new URL("/next/app.css", url));
-	expect(css.headers.get("content-type")).toStartWith("text/css");
-	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");
+	const html = await (await fetch(new URL("/explorer", url))).text();
+	// Without its scripts, the page itself has to offer the way out.
+	expect(html).toContain('<a href="">Reload</a>');
+	const text = async (path: string) => {
+		const file = await fetch(new URL(path, url));
+		expect([path, file.status, file.headers.get("cache-control")]).toEqual([path, 200, "public, max-age=31536000, immutable"]);
+		expect(file.headers.get("content-type")).toStartWith(path.endsWith(".css") ? "text/css" : "text/javascript");
+		expect(file.headers.get("content-security-policy")).toContain("style-src 'self'");
+		return file.text();
+	};
+	const named = [...html.matchAll(/(?:src|href)="(\/next\/[^"]+)"/g)].map(([, path]) => path!);
+	const first = await Promise.all(named.map(text));
+	// The page names everything that it needs at first, so that the browser asks for it at once.
+	const base = named[0]!.slice(0, named[0]!.lastIndexOf("/") + 1);
+	for (const [, path] of first.join("").matchAll(/from\s*"\.\/([^"]+)"/g)) expect(named).toContain(base + path);
+	// Maintenance and the orrery are parts of their own, which load when somebody opens them.
+	const parts = [...new Set(first.join("").match(/chunk-\w+\.js/g))].map(name => base + name).filter(path => !named.includes(path));
+	const later = (await Promise.all(parts.map(text))).join("");
+	for (const only of ["Write speed", "uniform float glare"]) {
+		expect(first.join("")).not.toContain(only);
+		expect(later).toContain(only);
+	}
+	// A page of an earlier build doesn't get parts of this one.
+	for (const path of ["/next/app.js", "/next/0123456789abcdef/app.js"]) expect((await fetch(new URL(path, url))).status).toBe(404);
 	for (const [alias, path] of [["/next", "/"], ["/next/backfill", "/backend/backfill"], ["/next/galaxy", "/galaxy"]]) {
 		const response = await fetch(new URL(alias, url));
 		expect(new URL(response.url).pathname).toBe(path);
-		expect(await response.text()).toContain('src="/next/app.js"');
+		expect(await response.text()).toMatch(script);
 	}
 });
 
@@ -187,7 +205,8 @@ test("any well-formed section slug gets the shell and other backend paths are ab
 test("React PWA scope and theme match the dashboard shell", async () => {
 	const url = tokenUi.server.url;
 	const manifest = await (await fetch(new URL("/manifest.webmanifest", url))).json();
-	const css = await (await fetch(new URL("/next/app.css", url))).text();
+	const home = await (await fetch(url)).text();
+	const css = await (await fetch(new URL(home.match(/href="([^"]+\.css)"/)![1]!, url))).text();
 	expect(manifest.scope).toBe("/");
 	expect(manifest.id).toBe("/events");
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ type: "image/svg+xml" }));
@@ -202,7 +221,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
 		expect(html).toContain('href="/manifest.webmanifest"');
-		expect(html).toContain('href="/next/app.css"');
+		expect(html).toBe(home);
 	}
 	for (const [path, type] of [["/manifest.webmanifest", "application/manifest+json"], ["/sw.js", "text/javascript"]]) {
 		const head = await fetch(new URL(path, url), { method: "HEAD" });

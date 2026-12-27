@@ -8,9 +8,18 @@
 	<link rel="manifest" href="/manifest.webmanifest">
 	<link rel="stylesheet" href="/next/app.css">
 	<link rel="icon" href="/dashboard/icons/icon.svg">
+	<link rel="preload" href="/dashboard/session" as="fetch" crossorigin>
 	<script type="module" src="/next/app.js"></script>
 </head>
 <body>
-	<div id="app"></div>
+	<!-- Until the scripts are there: the header of shell.tsx without its links. -->
+	<div id="app">
+		<header class="starting">
+			<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20.6 8.1C25.9 6 29.9 6 30.6 7.9c1.1 2.9-5.3 8.4-14.3 12.3S-.4 24.7 1.2 22.1c.6-1 2.3-2.4 4.7-3.9"/><circle cx="16" cy="15" r="6.4" fill="currentColor" stroke="none"/><circle cx="26.5" cy="24" r="2.3" fill="currentColor" stroke="none"/></svg>
+			Eddington
+		</header>
+		<p class="starting" role="status">Loading the dashboard…</p>
+		<p class="starting late"><a href="">Reload</a></p>
+	</div>
 </body>
 </html>

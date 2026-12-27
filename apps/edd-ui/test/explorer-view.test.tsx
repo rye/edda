@@ -1213,6 +1213,25 @@ for (const sign of [-1, 1]) test(`map buttons describe their destination and dis
 	});
 });
 
+test("the map doesn't call off another page whose script is still loading", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=400&pitch=40&yaw=30", { explorer: notBuilt }, async ({ all, waitFor, key, router }) => {
+		await waitFor(() => all(".explorer-notice").length);
+		const component = router.routesByPath["/search"].options.component as { preload?: () => Promise<void> };
+		const load = component.preload ?? (async () => {});
+		const held = Promise.withResolvers<void>();
+		component.preload = () => held.promise.then(load);
+		await key("e");
+		let arrived: Promise<void>;
+		await act(async () => { arrived = router.navigate({ to: "/search" }); });
+		// Longer than the map waits before it writes its view.
+		await act(async () => { await Bun.sleep(450); });
+		expect([router.latestLocation.pathname, router.latestLocation.search]).toEqual(["/search", {}]);
+		held.resolve();
+		await act(async () => { await arrived; });
+		await waitFor(() => all(".search-form").length);
+	});
+});
+
 test("the height grip glides, stops, resets and shares the URL height with Page Up and Page Down", async () => {
 	await explorer("/explorer?m=3d&t=100,10,200&d=800&yaw=30&pitch=-45", { explorer: notBuilt, boxes: () => [0, 0, 960, 640] },
 		async ({ get, waitFor, window, search, key, dispatch }) => {

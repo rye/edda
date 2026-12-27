@@ -17,7 +17,6 @@ import { createRenderer, gridCell, type Renderer } from "./renderer";
 import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, sharesOf, stillMotion, usualOptions, type Clock, type Options } from "./settings";
-export { engineVersion } from "./settings";
 import type { Frame } from "./sizes";
 import { hostOf, inPair, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
 

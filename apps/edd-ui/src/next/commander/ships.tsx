@@ -1,8 +1,9 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shipValue, type OwnedShips, type ShipRow, type StoredModule } from "../commander-api";
 import { blueprintName, moduleClass, moduleName } from "../names/modules";
 import { shipName } from "../names/ships";
+import { usePageLocation } from "../page-location";
 import { Ago, Badge, Empty, Field, Hero, Icon, ShipArt, Stat, StatStrip, Table, Tabs, useTab, type Column } from "../ui";
 import styles from "./commander.module.css";
 import { Loaded, PlaceLink, StationLink, Trust } from "./parts";
@@ -20,7 +21,7 @@ const compare: Readonly<Record<Order, (a: ShipRow, b: ShipRow) => number>> = {
 
 /** The fleet, the modules in storage, or one ship if the address names it. */
 export function Ships() {
-	const chosen: unknown = useRouterState({ select: state => (state.location.search as Record<string, unknown>).ship });
+	const chosen: unknown = (usePageLocation().search as Record<string, unknown>).ship;
 	const id = typeof chosen === "string" || typeof chosen === "number" ? String(chosen) : undefined;
 	const opened = useRef(id);
 	useEffect(() => {

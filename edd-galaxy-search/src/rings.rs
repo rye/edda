@@ -48,7 +48,7 @@ fn same(vocabulary: &Vocabulary, one: &str, other: &str) -> bool {
 
 /// The name of a ring. The store leaves it out if the name of the body and the
 /// ordinal give it, so without this an ordinary ring would look unnamed.
-fn ring_name(ring: &Value, body: &Value, ordinal: i64) -> Option<String> {
+pub(crate) fn ring_name(ring: &Value, body: &Value, ordinal: i64) -> Option<String> {
 	if let Some(name) = ring["name"].as_str() {
 		return Some(name.to_owned());
 	}

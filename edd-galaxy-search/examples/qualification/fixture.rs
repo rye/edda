@@ -184,6 +184,7 @@ pub(crate) fn plan(samples: usize) -> Result<Plan> {
 			case("materials", DENSE, 50, 10, json!({"materials": [{"name": "polonium"}]})),
 			case("carrier-materials", DENSE, 100, 10, json!({"material": "aerogel"})),
 			case("changes", DENSE, 100, 10, json!({})),
+			case("colonies", DENSE, 100, 10, json!({})),
 		],
 	}))?)
 }

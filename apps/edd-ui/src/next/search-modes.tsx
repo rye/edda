@@ -6,7 +6,9 @@ import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
-import { colonyPresets, commodityPresets, stationPresets, type Preset } from "./search-presets";
+import { colonies } from "./search-colonies";
+import { commodityPresets, stationPresets, systemPresets, type Preset } from "./search-presets";
+import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import { planetClasses, serviceLook } from "./places/names";
 import { Panel, SystemName, type IconName } from "./ui";
 import { words } from "./words";
@@ -30,6 +32,8 @@ export interface Mode extends FieldSet {
 	columns: (values: Values, rows?: readonly Row[]) => readonly Column[];
 	/** Too many facts for a table. */
 	cards?: (values: Values) => boolean;
+	/** A card of its own for each result. The columns then only sort them. */
+	card?: (row: Row, values: Values) => ReactNode;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
 	/** What to try when nothing in the whole area matches. */
@@ -53,8 +57,6 @@ export const stationServices = [
 	"Squadron Bank", "Station Menu", "Station Operations", "System Colonisation", "Technology Broker", "Universal Cartographics", "Vista Genomics",
 ] as const;
 
-const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
-
 // Keep in step with the genera in BODY_SIGNAL in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them.
 export const genera = [
 	"Aleoida", "Amphora Plant", "Anemone", "Bacterium", "Bark Mounds", "Brain Trees", "Cactoida", "Clypeus", "Concha",
@@ -70,8 +72,6 @@ export const atmospheres = [
 ] as const;
 
 // Fields shared by modes. Switching modes keeps the values of the ones both declare.
-const radius: Field = { key: "radius_ly", label: "Radius (ly)", main: true, kind: "number", min: 0, max: 100_000, initial: "100" };
-const limit: Field = { key: "limit", label: "Results to show", kind: "choice", initial: "20", options: [["20", "20"], ["50", "50"], ["100", "100"]] };
 const minPad: Field = {
 	key: "min_pad", label: "Smallest pad that will do", kind: "choice", initial: "",
 	options: [["", "Any"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]],
@@ -84,10 +84,6 @@ const most = 2_147_483_647;
 const buying = (draft: Readonly<Record<string, string>>) => draft.side !== "sell";
 
 const nearest = { text: "Nearest first.", sort: { column: "distance", descending: false } };
-const rowsOf = <Raw,>(payload: unknown, row: (raw: Raw) => Row, list = "results") => {
-	const results = (payload as Record<string, unknown> | null)?.[list];
-	return Array.isArray(results) ? results.map(row) : [];
-};
 
 /** A station as the searches of the typed galaxy tables give it. */
 interface Station {
@@ -120,7 +116,7 @@ const stationRows = (payload: unknown, time: "market_at" | "updated_at") => rows
 	pad_inferred: pads.large === null,
 	distance_to_arrival_ls: found.arrival_ls,
 	observed: found[time],
-}), "rows");
+}));
 
 /** A system as the search of the typed galaxy tables gives it. */
 interface System {
@@ -144,10 +140,6 @@ const stationFilter = ({ min_pad, max_arrival_ls, include_carriers }: Values) =>
 	include_carriers,
 	...(min_pad !== undefined && { min_pad }),
 	...(max_arrival_ls !== undefined && { max_arrival_ls }),
-});
-const nearRequest = (search: string, { radius_ly, limit }: Values, center: Position | undefined, filter: object): SearchRequest => ({
-	path: `/v1/dashboard/search/galaxy/${search}`,
-	body: { radius_ly, limit: Number(limit), ...(center && { center }), filter },
 });
 
 const orders = [["distance", "Nearest first"], ["price", "Best price first"]] as const;
@@ -234,13 +226,22 @@ const leadsNote = "Leads are landable bodies with no footfall reported in a scan
 const catalogNote = "A honk supplies the body total, and FSS scans identify the bodies. Mapping is a separate opportunity. The total counts stars, planets and moons, not belt clusters, barycenters or rings, and nobody recorded when it was reported. " +
 	"These are gaps in public reports: others may have been there without reporting it, and your own scans are on the Commander page.";
 
+/** Older links and saved searches can have these, which are in Colonization now. Whoever has none does not see them. */
+const earlier: readonly Field[] = [
+	{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false" },
+	{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128 },
+	{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
+		options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
+	{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128, hint: "It must control a system under 15 ly away." },
+	{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128, hint: "It must control the same system." },
+	{ key: "rocky", label: "Require a landable rocky world", kind: "toggle", initial: "false" },
+	{ key: "metal", label: "Require a high metal content world", kind: "toggle", initial: "false" },
+].map((field): Field => ({ ...field as Field, active: draft => (draft[field.key] ?? field.initial) !== field.initial && (!["rocky", "metal"].includes(field.key) || draft.survey !== "") }));
+
 const systems: Mode = {
 	id: "systems", label: "Systems", icon: "orbit", near: true, noun: ["system", "systems"],
 	about: "Find systems by name, faction, power or what is left to explore.",
-	presets: { label: "Fill in", items: colonyPresets },
-	advice: ({ colonizable, survey, rocky }) => colonizable === "true" && survey && rocky === "true" ? "Before claiming, check for an orbital site for a Dodec or another T2/T3 port with outfitting. " +
-		"On the rocky world, look for a Civilian surface port site and room for a Refinery Hub. Keep Refinery in the port’s top two economies for CMM Composite and steel. " +
-		"Eddington can’t verify free sites, production or Powerplay acquisition." : undefined,
+	presets: { label: "Fill in", items: systemPresets },
 	cards: values => systemColumns(values).length > 8,
 	fields: [
 		{ key: "q", label: "Name starts with", main: true, kind: "text", maxBytes: 256, initial: "" },
@@ -255,25 +256,12 @@ const systems: Mode = {
 		},
 		{ key: "faction", label: "Local faction", kind: "text", initial: "", maxBytes: 128,
 			hint: "Find systems where the faction is present and compare its influence with local control." },
-		{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128,
-			hint: "Require a station with a System Colonisation contact owned by this faction under 15 ly away." },
-		{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
-			options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
-		{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128,
-			hint: "Find destinations under 15 ly from a system controlled by this faction, such as East India Company." },
-		{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128,
-			hint: "Must control the same departure system. Use arissa_lavigny_duval for the Emperor." },
 		{ key: "acquisition_power", label: "Powerplay support", kind: "text", initial: "", maxBytes: 128,
-			hint: "A Fortified system within 20 ly or a Stronghold within 30 ly. May differ from the departure system." },
+			hint: "A Fortified system within 20 ly or a Stronghold within 30 ly." },
 		{ key: "power_states", label: "Target Powerplay state", kind: "many", initial: "",
 			options: ["unoccupied", "contested", "exploited", "fortified", "stronghold"],
 			hint: "Unoccupied with population above zero finds potential acquisitions. Check the Powerplay map for this cycle." },
-		{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false",
-			hint: "No known population or permanent station. Check claims in game." },
 		{ key: "min_leads", label: "Minimum leads per system", kind: "number", min: 1, max: 512, integer: true, initial: "", active: draft => draft.survey !== "" },
-		{ key: "rocky", label: "Require a landable rocky world", kind: "toggle", initial: "false", active: draft => draft.survey !== "",
-			hint: "Check surface sites for a Refinery market and orbital sites for a primary port in game. Production and outfitting depend on the build." },
-		{ key: "metal", label: "Require a high metal content world", kind: "toggle", initial: "false", active: draft => draft.survey !== "" },
 		{ key: "min_population", label: "Minimum population", kind: "number", min: 0, integer: true, initial: "" },
 		{
 			key: "max_population", label: "Maximum population", hint: "0 finds systems observed to have no population.", kind: "number", min: 0, integer: true, initial: "",
@@ -293,11 +281,11 @@ const systems: Mode = {
 		limit,
 		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
 		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
+		...earlier,
 	],
 	// A search without a radius is one for a name at any distance, or within 100 ly.
-	request: ({ q, min_leads, metal, rocky, colonizable, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
 		...values,
-		...(colonizable && { colonizable }),
 		...((min_leads || metal || rocky) && { bodies: [
 			...(rocky ? [{ like: { classes: ["rocky"], landable: true } }] : []),
 			...(min_leads ? [{ like: { no_footfall: true }, min_count: min_leads }] : []),
@@ -312,7 +300,7 @@ const systems: Mode = {
 		const rows = rowsOf<System>(payload, ({ address, name, position_ly, updated_at, factions, ...found }) => ({
 			presence: factions?.find(p => p.name === values.faction) ?? factions?.find(p => p.name.toLowerCase() === faction),
 			...found, system_address: address, system_name: name, coords: position_ly, observed: updated_at,
-		}), "rows");
+		}));
 		return values.survey === "footfall" ? sortRows(rows, pocket, true) : rows;
 	},
 	limit: values => Number(values.limit),
@@ -400,7 +388,7 @@ const exploration: Mode = {
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind), "rows"),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind)),
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
@@ -488,7 +476,7 @@ const farming: Mode = {
 		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 	}),
-	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming, signals_at: found.signals_at }), "rows"),
+	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming, signals_at: found.signals_at })),
 	limit: values => Number(values.limit),
 	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :
@@ -500,4 +488,4 @@ const farming: Mode = {
 };
 
 /** Tabs in display order. The first is the default. */
-export const modes: readonly Mode[] = [commodities, stations, systems, exploration, farming];
+export const modes: readonly Mode[] = [commodities, stations, colonies, systems, exploration, farming];

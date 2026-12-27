@@ -7,6 +7,7 @@ import type { Body } from "./places/api";
 import { BodyArt } from "./places/bodies";
 import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
 import { StationLink } from "./places/stations";
+import type { Colony } from "./search-colony";
 import type { Values } from "./search-fields";
 import { Ago, Badge, StationIcon, SystemName, type Column as TableColumn } from "./ui";
 import { pastTime } from "./ui/time";
@@ -137,6 +138,8 @@ export interface Row {
 	/** How a body would be farmed for a material (Material farming). */
 	farming?: Farming;
 	signals_at?: string | null;
+	/** The scores of a system as a colony and what is behind them (Colonization). */
+	colony?: Colony;
 }
 
 /** What the `materials` search with `farming` says about one catalog candidate. */
@@ -190,7 +193,8 @@ export function explorerSearch({ system_address: system, coords = [] }: Row) {
 	return target.length === 3 ? { system, t: target.join(","), d: 60 } : { system };
 }
 
-const inSystem = ({ system_address, system_name, coords }: Row) => ({ address: system_address, name: system_name, position: coords });
+/** The system of a result, for a bookmark. */
+export const inSystem = ({ system_address, system_name, coords }: Row) => ({ address: system_address, name: system_name, position: coords });
 
 const system: Column = {
 	id: "system", label: "System", value: row => row.system_name ?? null,
@@ -270,6 +274,7 @@ export const stationColumns = ({ services, module, ship }: Values): Column[] => 
 
 const states = (names?: string[] | null) => names?.map(words).join(", ");
 export const pocket: Column = { ...amount("pocket", "Leads within 30 ly", row => row.survey?.footfalls_within_30_ly), big: true };
+// Only older searches for systems ask for these. Colonization has cards.
 const claimColumns = inGroup("Claim from", [
 	{ ...text("claim_port", "Claim station", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
 		cell: row => row.departure?.claim_station && <StationLink station={row.departure.claim_station}>{stationName(row.departure.claim_station)}</StationLink> },

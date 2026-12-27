@@ -206,3 +206,18 @@ test("others are offered nothing, and the page doesn't ask for them", async () =
 		});
 	}
 });
+
+test("a search for colonies from before it had a tab keeps its name and its results", async () => {
+	const saved = search({
+		kind: "systems", state: "complete", searched_radius_ly: 1000,
+		view: { mode: "systems", colonizable: true, survey: "overview", rocky: true, claim_faction: "Synthetic Company", departure_power: "yuri_grom", radius_ly: 1000 },
+	});
+	const found = { address: "9", name: "Target", distance_ly: 2, position_ly: [1, 2, 3], departure: { name: "Source", address: "77", distance_ly: 9, claim_station: { id: "35", name: "Claim Port" } } };
+	await page({ list: () => lists(saved), reply: () => Response.json({ ...saved, answer: { rows: [found], search_complete: true, searched_radius_ly: 1000 } }) }, async ({ all, click, text, waitFor }) => {
+		await waitFor(() => all(`${panel} li`).length === 1);
+		expect(text(`${panel} h3`)).toBe("Systems · Survey including unknown footfalls · Potential colony sites only · Synthetic Company · yuri_grom · Require a landable rocky world");
+		await click("Show results");
+		await waitFor(() => all(`${panel} .search-results`).length === 1);
+		expect(text(`${panel} .search-results`)).toContain("Claim Port");
+	});
+});

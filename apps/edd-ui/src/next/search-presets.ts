@@ -24,12 +24,22 @@ export const stationPresets: readonly Preset[] = [
 
 const emperor = "arissa_lavigny_duval";
 const company = "East India Company";
-const colony = { survey: "overview", colonizable: "true", max_population: "0", rocky: "true" };
 const fill = (label: string, fields: Draft): Preset => ({ label, alone: true, fields: { limit: "100", ...fields } });
-export const colonyPresets: readonly Preset[] = [
+export const systemPresets: readonly Preset[] = [
 	fill("EIC influence", { faction: company, min_population: "1" }),
-	fill("EIC colonies", { ...colony, claim_faction: company }),
-	fill("Imperial colonies in Arissa’s reach", { ...colony, claim_allegiance: "empire", acquisition_power: emperor }),
 	fill("Arissa acquisition targets", { min_population: "1", power_states: "unoccupied", acquisition_power: emperor }),
-	fill("Fill EIC + Arissa colony search", { ...colony, survey: "footfall", min_leads: "3", claim_faction: company, departure_faction: company, departure_power: emperor, acquisition_power: emperor }),
+];
+
+/** What counts most. The other fields stay as they are. */
+const weights = (label: string, supplies: number, room: number, special: number, location: number): Preset =>
+	({ label, fields: { supplies: String(supplies), room: String(room), special: String(special), location: String(location) } });
+const politics = { claim_faction: "", claim_allegiance: "", departure_faction: "", departure_power: "", acquisition_power: "" };
+export const colonyPresets: readonly Preset[] = [
+	weights("Self-sufficient", 10, 5, 1, 3),
+	weights("Sprawling", 3, 10, 2, 3),
+	weights("Showpiece", 2, 3, 10, 2),
+	weights("Frontline", 3, 3, 0, 10),
+	{ label: "EIC colonies", fields: { ...politics, must_have: "landable_rocky", claim_faction: company } },
+	{ label: "Imperial colonies in Arissa’s reach", fields: { ...politics, must_have: "landable_rocky", claim_allegiance: "empire", acquisition_power: emperor } },
+	{ label: "EIC colonies in Arissa’s space", fields: { ...politics, must_have: "landable_rocky", claim_faction: company, departure_faction: company, departure_power: emperor, acquisition_power: emperor } },
 ];

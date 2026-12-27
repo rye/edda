@@ -16,6 +16,7 @@ mod boxel;
 pub mod boxel_estimate;
 mod broker;
 mod carrier;
+mod colony;
 mod directory;
 pub mod farming;
 mod history;
@@ -50,6 +51,7 @@ pub use broker::{
 	MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
 };
 pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
+pub use colony::{ColonySearch, ColonyWeights, MustHave, find_colonies};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{

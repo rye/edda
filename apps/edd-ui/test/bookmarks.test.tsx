@@ -349,6 +349,16 @@ test("a result can be kept once: a station's row keeps the station, and a system
 	}, bookmarksOf([]));
 });
 
+test("a system to colonize can be kept from its card, once", async () => {
+	await open("/search?mode=colonies", async page => {
+		await page.waitFor(() => page.all(".search-card [aria-pressed]").length > 0);
+		expect(page.all(".search-card [aria-pressed]").length).toBe(page.all(".search-card").length);
+		await page.click(".search-card [aria-pressed]");
+		await page.waitFor(() => changes(page.asked).length === 1);
+		expect(changes(page.asked)[0]!.body.bookmarks).toMatchObject([{ place: "system-7207301546731", name: "Velloran Reach", position: [412.5, -38.25, 1907.75] }]);
+	}, bookmarksOf([]));
+});
+
 test("a removed bookmark comes back whole, and with its date", async () => {
 	await open("/bookmarks", async page => {
 		await page.waitFor(() => titles(page).length === 5);

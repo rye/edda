@@ -28,7 +28,7 @@ initial snapshot can restore reminder context without reading an old list.
 
 Use **First-footfall alerts** in dashboard voice controls or pass `--no-footfall`
 to the Mac client to mute this category. `--no-exploration` also mutes it.
-The [system search](GALAXY-SEARCH.md#exploration-pockets-and-potential-colonies)
+The [system search](GALAXY-SEARCH.md#exploration-pockets-and-influence)
 can find public leads before a trip. Public reports may be incomplete or stale.
 
 ## Inspect suggestions

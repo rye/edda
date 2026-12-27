@@ -24,6 +24,8 @@ depot sites before assuming a shortened site name matches. Check observation
 time and completion report; a plan to finish today is not completion evidence.
 For public body lookups, retain body identity/parent evidence and coverage limits.
 Do not infer station build variant from a construction-site label alone.
+To choose a system in the first place, use `galaxy_colonies` and give the reasons
+behind its scores.
 
 If history and current public projections disagree about a port's type or parent,
 retain both and resolve against explicit selection/completion/docking evidence.

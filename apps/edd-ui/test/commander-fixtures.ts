@@ -1711,6 +1711,322 @@ export const richCommander: CommanderReads = {
 			}
 		}
 	},
+	"routeCheck": {
+		"baseline": {
+			"catalog": {
+				"dump_loaded_at": "2025-06-04T01:20:00Z",
+				"last_merged_at": "2026-01-02T08:53:02Z"
+			},
+			"checked_systems": 5,
+			"first_checked_at": "2026-01-02T08:53:03Z",
+			"last_checked_at": "2026-01-02T08:53:03Z",
+			"status": "complete"
+		},
+		"caveat": "Plotting proves that a system exists, with its address, position and star class. It takes a visit to learn its bodies. This compares with the public catalog only: people explore without sending reports, so a system that was missing can have been visited, and none of this promises credit for a first discovery.",
+		"compared_with": null,
+		"coverage": {
+			"history_truncated": false,
+			"processed_through": "40",
+			"received_through": "40",
+			"transport_gap": false
+		},
+		"current_status": "active",
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [
+				{
+					"absent_at_earlier_check": null,
+					"catalog": {
+						"cataloged": 5,
+						"lacking_detail": 0,
+						"last_reported_at": "2025-06-04T01:20:00Z",
+						"reported_total": 5,
+						"route_only": false,
+						"state": "count_matches"
+					},
+					"checked_at": "2026-01-02T08:53:03Z",
+					"class": "count_matches",
+					"index": 0,
+					"is_start": true,
+					"star_class": "K",
+					"star_pos": [
+						25.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Synthetic Verge",
+					"system_address": "1002",
+					"uncertain_because": null
+				},
+				{
+					"absent_at_earlier_check": null,
+					"catalog": {
+						"cataloged": 0,
+						"lacking_detail": 0,
+						"last_reported_at": null,
+						"reported_total": null,
+						"route_only": true,
+						"state": "undated"
+					},
+					"checked_at": "2026-01-02T08:53:03Z",
+					"class": "route_only",
+					"index": 1,
+					"is_start": false,
+					"star_class": "M",
+					"star_pos": [
+						61.5,
+						-8.5,
+						41.75
+					],
+					"star_system": "Sample Drift",
+					"system_address": "1003",
+					"uncertain_because": null
+				},
+				{
+					"absent_at_earlier_check": "2026-01-02T08:50:03Z",
+					"catalog": {
+						"cataloged": 0,
+						"lacking_detail": 0,
+						"last_reported_at": null,
+						"reported_total": null,
+						"route_only": true,
+						"state": "undated"
+					},
+					"checked_at": "2026-01-02T08:53:03Z",
+					"class": "uncertain",
+					"index": 2,
+					"is_start": false,
+					"star_class": "F",
+					"star_pos": [
+						98.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Example Hollow",
+					"system_address": "1004",
+					"uncertain_because": "may_have_come_from_plot"
+				},
+				{
+					"absent_at_earlier_check": null,
+					"catalog": {
+						"cataloged": 0,
+						"lacking_detail": 0,
+						"last_reported_at": null,
+						"reported_total": null,
+						"route_only": true,
+						"state": "undated"
+					},
+					"checked_at": "2026-01-02T08:53:03Z",
+					"class": "route_only",
+					"index": 3,
+					"is_start": false,
+					"star_class": "M",
+					"star_pos": [
+						61.5,
+						-8.5,
+						41.75
+					],
+					"star_system": "Sample Drift",
+					"system_address": "1003",
+					"uncertain_because": null
+				},
+				{
+					"absent_at_earlier_check": null,
+					"catalog": null,
+					"checked_at": "2026-01-02T08:53:03Z",
+					"class": "not_in_catalog",
+					"index": 4,
+					"is_start": false,
+					"star_class": "N",
+					"star_pos": [
+						121.25,
+						-8.5,
+						41.75
+					],
+					"star_system": "Fixture Lantern",
+					"system_address": "1005",
+					"uncertain_because": null
+				},
+				{
+					"absent_at_earlier_check": null,
+					"catalog": {
+						"cataloged": 3,
+						"lacking_detail": 0,
+						"last_reported_at": "2025-06-04T01:20:00Z",
+						"reported_total": 12,
+						"route_only": false,
+						"state": "missing_bodies"
+					},
+					"checked_at": "2026-01-02T08:53:03Z",
+					"class": "survey_incomplete",
+					"index": 5,
+					"is_start": false,
+					"star_class": "G",
+					"star_pos": [
+						150.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Specimen Gate",
+					"system_address": "1006",
+					"uncertain_because": null
+				}
+			],
+			"total": 6,
+			"view": "waypoints"
+		},
+		"route": {
+			"captured_at_unix": 1767343982,
+			"cleared_at": null,
+			"end_reason": null,
+			"ended_at": null,
+			"file_timestamp": "2026-01-02T08:53:00Z",
+			"first_system": {
+				"star_class": "K",
+				"star_pos": [
+					25.0,
+					-8.5,
+					41.75
+				],
+				"star_system": "Synthetic Verge",
+				"system_address": "1002"
+			},
+			"last_system": {
+				"star_class": "G",
+				"star_pos": [
+					150.0,
+					-8.5,
+					41.75
+				],
+				"star_system": "Specimen Gate",
+				"system_address": "1006"
+			},
+			"plot_sequence": null,
+			"plotted_at": "2026-01-02T08:53:00Z",
+			"received_at_unix": 1767343982,
+			"route_id": "2026-01-02T08:53:00Z:089e78f765f9ded1d7215f0ffd7299ecf596e7fd3c05b56e30580d6acc990229",
+			"snapshot_sha256": "089e78f765f9ded1d7215f0ffd7299ecf596e7fd3c05b56e30580d6acc990229",
+			"status": "observed",
+			"waypoint_count": 6
+		},
+		"schema_version": 1,
+		"summary": {
+			"absent_at_earlier_check": {
+				"jumps": 1,
+				"systems": 1
+			},
+			"classes": {
+				"count_matches": {
+					"jumps": 0,
+					"systems": 1
+				},
+				"not_in_catalog": {
+					"jumps": 1,
+					"systems": 1
+				},
+				"route_only": {
+					"jumps": 2,
+					"systems": 1
+				},
+				"survey_incomplete": {
+					"jumps": 1,
+					"systems": 1
+				},
+				"uncertain": {
+					"jumps": 1,
+					"systems": 1
+				}
+			},
+			"jumps": 5,
+			"systems": 5,
+			"uncertain_because": {
+				"may_have_come_from_plot": {
+					"jumps": 1,
+					"systems": 1
+				}
+			}
+		}
+	},
+	"routes": {
+		"coverage": {
+			"history_truncated": false,
+			"processed_through": "40",
+			"received_through": "40",
+			"transport_gap": false
+		},
+		"limit": 64,
+		"routes": [
+			{
+				"captured_at_unix": 1767343982,
+				"cleared_at": null,
+				"end_reason": null,
+				"ended_at": null,
+				"file_timestamp": "2026-01-02T08:53:00Z",
+				"first_system": {
+					"star_class": "K",
+					"star_pos": [
+						25.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Synthetic Verge",
+					"system_address": "1002"
+				},
+				"last_system": {
+					"star_class": "G",
+					"star_pos": [
+						150.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Specimen Gate",
+					"system_address": "1006"
+				},
+				"plot_sequence": null,
+				"plotted_at": "2026-01-02T08:53:00Z",
+				"received_at_unix": 1767343982,
+				"route_id": "2026-01-02T08:53:00Z:089e78f765f9ded1d7215f0ffd7299ecf596e7fd3c05b56e30580d6acc990229",
+				"snapshot_sha256": "089e78f765f9ded1d7215f0ffd7299ecf596e7fd3c05b56e30580d6acc990229",
+				"status": "observed",
+				"waypoint_count": 6
+			},
+			{
+				"captured_at_unix": 1767343802,
+				"cleared_at": null,
+				"end_reason": "replotted",
+				"ended_at": "2026-01-02T08:53:00Z",
+				"file_timestamp": "2026-01-02T08:50:00Z",
+				"first_system": {
+					"star_class": "K",
+					"star_pos": [
+						25.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Synthetic Verge",
+					"system_address": "1002"
+				},
+				"last_system": {
+					"star_class": "F",
+					"star_pos": [
+						98.0,
+						-8.5,
+						41.75
+					],
+					"star_system": "Example Hollow",
+					"system_address": "1004"
+				},
+				"plot_sequence": null,
+				"plotted_at": "2026-01-02T08:50:00Z",
+				"received_at_unix": 1767343802,
+				"route_id": "2026-01-02T08:50:00Z:fffb6800c01d346746b84482203aa7cf770ec1f5b3d74078d94378dacb06b7ee",
+				"snapshot_sha256": "fffb6800c01d346746b84482203aa7cf770ec1f5b3d74078d94378dacb06b7ee",
+				"status": "observed",
+				"waypoint_count": 3
+			}
+		]
+	},
 	"shipLocker": {
 		"categories": {
 			"components": [
@@ -2892,6 +3208,32 @@ export const sparseCommander: CommanderReads = {
 			"reputation": null
 		}
 	},
+	"routeCheck": {
+		"baseline": null,
+		"caveat": "Plotting proves that a system exists, with its address, position and star class. It takes a visit to learn its bodies. This compares with the public catalog only: people explore without sending reports, so a system that was missing can have been visited, and none of this promises credit for a first discovery.",
+		"compared_with": null,
+		"coverage": {
+			"history_truncated": false,
+			"processed_through": "9",
+			"received_through": "9",
+			"transport_gap": false
+		},
+		"current_status": "never_captured",
+		"page": null,
+		"route": null,
+		"schema_version": 1,
+		"summary": null
+	},
+	"routes": {
+		"coverage": {
+			"history_truncated": false,
+			"processed_through": "9",
+			"received_through": "9",
+			"transport_gap": false
+		},
+		"limit": 64,
+		"routes": []
+	},
 	"shipLocker": {
 		"categories": {
 			"components": null,
@@ -3605,6 +3947,32 @@ export const emptyCommander: CommanderReads = {
 			"rank": null,
 			"reputation": null
 		}
+	},
+	"routeCheck": {
+		"baseline": null,
+		"caveat": "Plotting proves that a system exists, with its address, position and star class. It takes a visit to learn its bodies. This compares with the public catalog only: people explore without sending reports, so a system that was missing can have been visited, and none of this promises credit for a first discovery.",
+		"compared_with": null,
+		"coverage": {
+			"history_truncated": false,
+			"processed_through": "0",
+			"received_through": "0",
+			"transport_gap": false
+		},
+		"current_status": "never_captured",
+		"page": null,
+		"route": null,
+		"schema_version": 1,
+		"summary": null
+	},
+	"routes": {
+		"coverage": {
+			"history_truncated": false,
+			"processed_through": "0",
+			"received_through": "0",
+			"transport_gap": false
+		},
+		"limit": 64,
+		"routes": []
 	},
 	"shipLocker": {
 		"categories": {

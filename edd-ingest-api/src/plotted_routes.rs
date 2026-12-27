@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
+pub(crate) mod baselines;
+pub(crate) mod reconnaissance;
+
 const HISTORY_LIMIT: usize = 64;
 const MATCH_SECONDS: i64 = 5;
 const PAGE_LIMIT: usize = 64;
@@ -159,6 +162,13 @@ struct Route<'a> {
 	end: Option<(&'static str, String)>,
 }
 
+impl FileRoute<'_> {
+	/// Tells this plot from every other one.
+	fn id(&self) -> String {
+		format!("{}:{}", self.timestamp, self.observation.snapshot.sha256)
+	}
+}
+
 impl Route<'_> {
 	fn view(&self, page: Option<&Page>) -> Value {
 		let file = self.file.as_ref();
@@ -166,7 +176,7 @@ impl Route<'_> {
 		let digest = file.map(|file| &file.observation.snapshot.sha256);
 		let plot_sequence = self.plot.map(|plot| plot.sequence.to_string());
 		let mut value = json!({
-			"route_id": file.map(|file| format!("{}:{}", file.timestamp, file.observation.snapshot.sha256)),
+			"route_id": file.map(FileRoute::id),
 			"status": if file.is_some() { "observed" } else { "unobserved" },
 			"plotted_at": self.plot.map(|plot| plot.timestamp.as_str())
 				.or_else(|| file.map(|file| file.timestamp.as_str())),
@@ -264,12 +274,11 @@ fn actions<'a>(
 	(actions, matched)
 }
 
-pub(crate) fn view(
-	journal: &RouteJournal,
-	history: &RouteSnapshotHistory,
-	page: Option<&Page>,
-	position: Position,
-) -> Value {
+/// The plots, the oldest first, and the clear after the last one if there was one.
+fn timeline<'a>(
+	journal: &'a RouteJournal,
+	history: &'a RouteSnapshotHistory,
+) -> (Vec<Route<'a>>, Option<Value>) {
 	let (actions, mut matched) = actions(journal, history);
 	let mut routes: Vec<Route<'_>> = Vec::new();
 	let mut cleared = None;
@@ -314,20 +323,48 @@ pub(crate) fn view(
 			cleared = None;
 		}
 	}
-	let coverage = json!({
+	(routes, cleared)
+}
+
+fn coverage(
+	journal: &RouteJournal,
+	history: &RouteSnapshotHistory,
+	routes: usize,
+	position: Position,
+) -> Value {
+	json!({
 		"processed_through": position.processed_through.to_string(),
 		"received_through": position.received_through.to_string(),
 		"transport_gap": position.transport_gap,
-		"history_truncated": journal.truncated() || history.truncated || routes.len() > HISTORY_LIMIT,
-	});
+		"history_truncated": journal.truncated() || history.truncated || routes > HISTORY_LIMIT,
+	})
+}
+
+/// The plot that nothing ended, and what is known about the current route.
+fn current<'r, 'a>(
+	routes: &'r [Route<'a>],
+	cleared: Option<&Value>,
+) -> (Option<&'r Route<'a>>, &'static str) {
+	let current = routes.last().filter(|route| route.end.is_none());
+	let status = match (current, cleared) {
+		(Some(route), _) if route.file.is_some() => "active",
+		(Some(_), _) => "unobserved",
+		(None, Some(_)) => "cleared",
+		(None, None) => "never_captured",
+	};
+	(current, status)
+}
+
+pub(crate) fn view(
+	journal: &RouteJournal,
+	history: &RouteSnapshotHistory,
+	page: Option<&Page>,
+	position: Position,
+) -> Value {
+	let (routes, cleared) = timeline(journal, history);
+	let coverage = coverage(journal, history, routes.len(), position);
 	if let Some(page) = page {
-		let current = routes.last().filter(|route| route.end.is_none());
-		let status = match (current, &cleared) {
-			(Some(route), _) if route.file.is_some() => "active",
-			(Some(_), _) => "unobserved",
-			(None, Some(_)) => "cleared",
-			(None, None) => "never_captured",
-		};
+		let (current, status) = current(&routes, cleared.as_ref());
 		json!({
 			"status": status,
 			"route": current.map(|route| route.view(Some(page))),

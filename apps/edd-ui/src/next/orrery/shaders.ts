@@ -186,6 +186,9 @@ uniform vec3 base, second, detail, air, speck;
 uniform vec4 haze, wisps; // the air: its color and how much it hides, and its other color and how torn it is
 uniform vec4 fresh, heat; // what volcanoes bring up and how much, and the light of hot ground
 uniform float size, pixels, seed, rough, layer, glow, dense, young, share;
+uniform vec4 world; // how high its sea is, from where there is ice, how dry it is, and its clouds
+uniform float lean;
+uniform sampler2D chart; // of Earth
 uniform int kind, way;
 uniform vec4 rings[4]; // from, to, layer
 uniform int ringCount;
@@ -294,7 +297,7 @@ void main() {
 
 	vec3 ground = vec3(0.);
 	float gloss = 0., veil = 0., ember = 0.;
-	vec3 burning = vec3(0.);
+	vec3 burning = vec3(0.), veiling = vec3(0.86, 0.89, 0.93);
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (kind == ${surface.gas}) {
 		// Ovals, around which the bands part.
@@ -329,20 +332,58 @@ void main() {
 		// Bright clouds would be white in the light of a star.
 		ground = mix(ground, oval, inside) * 0.8;
 		ember = glow * smoothstep(-0.05, 0.4, noise(q * vec3(2.4, 2.4, 14.) + 2.2 * pull));
-	} else if (kind == ${surface.land} || kind == ${surface.water}) {
-		float high = clouds(q * 1.55, octaves) + 0.05;
-		float shore = kind == ${surface.land} ? 0.04 : 0.46;
-		float land = smoothstep(shore, shore + 0.02 + aa, high);
-		float dry = clouds(q * 3.1 + 21., octaves) + 0.35 - abs(abs(s.z) - 0.35);
-		ground = mix(base * mix(0.6, 1.25, smoothstep(shore - 0.22, shore, high)), mix(second, detail, smoothstep(0.1, 0.5, dry)), land);
-		ground *= 1. - land * (0.18 + 0.4 * smoothstep(shore + 0.1, shore + 0.5, high)) + 0.35 * land * noise(q * 17.);
-		float ice = smoothstep(0.8, 0.86, abs(s.z) + 0.13 * noise(q * 5.));
-		ground = mix(ground, vec3(0.93, 0.96, 1.), ice);
-		if (pixels > 20.) slope = 0.12 * land * (vec2(hills(qe * 1.55, pixels / 1.55), hills(qn * 1.55, pixels / 1.55)) - hills(q * 1.55, pixels / 1.55));
-		vec3 drift = q * vec3(2., 2., 3.4) + 1.1 * vec3(noise(q * 2.1), noise(q * 2.3 + 7.), 0.);
-		drift += 0.35 * vec3(noise(drift * 2.7 + 3.), noise(drift * 2.9 + 8.), 0.);
-		veil = smoothstep(-0.02, 0.5, clouds(drift * 1.35, octaves) + (kind == ${surface.water} ? 0.12 : 0.05)) * 0.94;
+	} else if ((kind == ${surface.land} || kind == ${surface.water}) && haze.a < 0.995) {
+		float sea = world.x, high, frost = 0., arid = 0., grain = noise(q * 17.);
+		if (way == 5) {
+			vec4 there = textureLod(chart, vec2(atan(s.y, s.x) / 6.2831853 + 0.5, asin(clamp(s.z, -1., 1.)) / 3.1415927 + 0.5), log2(max(80. * aa, 1.)));
+			high = 0.62 * (there.r - 0.5) + sea + 0.16 * clouds(q * 11., octaves - 2);
+			arid = 0.75 * there.g;
+			frost = there.b;
+		} else {
+			// Bent, so that the coasts are not all alike.
+			vec3 bent = q + 0.22 * vec3(noise(q * 1.3 + 4.), noise(q * 1.5 + 8.), noise(q * 1.4 + 2.));
+			high = clouds(bent * (1.25 + 0.7 * fract(seed * 5.7)), octaves) - lean * s.z;
+		}
+		float land = smoothstep(sea, sea + 0.012 + 0.6 * aa, high), far = abs(s.z), inland = high - sea;
+		float mild = clouds(q * 3.1 + 21., min(octaves, 4));
+		// Deserts lie on both sides of the equator, and rain falls at it.
+		if (way == 5) arid += 0.3 * mild;
+		else arid = world.z * 1.15 - 0.22 + 1.1 * mild + 0.22 * smoothstep(0.3, 0.1, abs(far - 0.4)) - 0.2 * smoothstep(0.25, 0., far) + 0.25 * smoothstep(0., 0.3, inland);
+		float cold = far + 0.16 * mild + 0.06 * grain - world.y, peaks = smoothstep(0.22, 0.5, inland + 0.3 * mild + 0.15 * grain);
+		vec3 green = mix(second * (0.82 + 0.3 * smoothstep(0.1, 0.5, far)), vec3(0.42, 0.42, 0.34), smoothstep(-0.55, -0.1, cold) * 0.8);
+		vec3 soil = mix(green, detail * (1. + 0.35 * mild), smoothstep(0.08, 0.52, arid));
+		soil = mix(soil, soil * vec3(0.72, 0.68, 0.66), way == 5 ? 0. : peaks) * (0.92 + 0.32 * grain);
+		ground = mix(base * mix(0.62, 1.05, smoothstep(-0.3, -0.04, inland)) + vec3(0.02, 0.08, 0.08) * smoothstep(-0.07, 0., inland), soil, land);
+		// The sea freezes later than the land, and breaks into floes at the edge.
+		float ice = smoothstep(-0.01, 0.05, max(cold - 0.05 * (1. - land), land * frost - 0.5));
+		if (ice > 0.) {
+			float split = land > 0.5 ? 0. : pow(cracks(q * 3.7 + 6., min(octaves, 5), 9.), 3.);
+			ground = mix(ground, mix(vec3(0.9, 0.94, 0.97) * (0.96 + 0.12 * mild), mix(base, vec3(0.6, 0.74, 0.82), 0.6), 0.7 * split), ice);
+		}
 		gloss = (1. - land) * (1. - ice);
+		if (world.w > 0.) {
+			// Winds along the parallels, and storms that turn the other way on the other half of the world.
+			vec3 drift = s;
+			for (int i = 0; i < 7; i++) {
+				vec3 r = random3(ivec3(i, int(seed * 8191.), 77));
+				float at = 6.2831853 * r.x, up = (i % 2 == 0 ? 1. : -1.) * (0.3 + 0.5 * r.y), wide = 0.1 + 0.2 * r.z * r.z;
+				vec3 eye = vec3(sqrt(1. - up * up) * vec2(cos(at), sin(at)), up);
+				float d = 1. - dot(drift, eye);
+				if (d > 3. * wide * wide) continue;
+				float turn = sign(up) * 3. * exp(-2.4 * d / (wide * wide)) * (1. - d / (3. * wide * wide));
+				drift = drift * cos(turn) + cross(eye, drift) * sin(turn) + eye * dot(eye, drift) * (1. - cos(turn));
+			}
+			drift = drift * vec3(1., 1., 1.9) + seed * 57.;
+			drift += 0.3 * vec3(noise(drift * 1.9), noise(drift * 2.1 + 7.), 0.4 * noise(drift * 2. + 3.));
+			float thick = clouds(drift * 1.9, min(octaves, 6)) + 0.1 * smoothstep(0.22, 0., far) + 0.12 * smoothstep(0.35, 0.05, abs(far - 0.78)) - 0.12 * smoothstep(0.25, 0., abs(far - 0.42));
+			// Torn into small ones at the edges.
+			float fluff = clouds(drift * vec3(9., 9., 8.), min(octaves - 1, 4));
+			thick += 0.3 * fluff;
+			float from = mix(0.46, -0.62, world.w);
+			veil = smoothstep(from, from + 0.5, thick) * mix(0.86, 0.95, world.w) * clamp(0.9 + 0.7 * fluff, 0., 1.);
+			veiling *= 0.8 + 0.7 * fluff + 0.25 * mild;
+		}
+		if (pixels > 20. && land > 0. && veil < 0.8) slope = 0.05 * land * (1. - 0.5 * ice) * (vec2(hills(qe * 5.3, pixels / 5.3), hills(qn * 5.3, pixels / 5.3)) - hills(q * 5.3, pixels / 5.3));
 	} else if (kind == ${surface.cloud}) {
 		vec3 pull = vec3(noise(q * 1.7), noise(q * 1.9 + 9.), noise(q * 1.8 + 5.));
 		float a = clouds(q * vec3(2., 2., 3.) + 1.4 * pull, octaves);
@@ -409,6 +450,7 @@ void main() {
 		// There is more of it in the way near the edge.
 		ground = mix(ground, sky, haze.a < 0.995 ? 1. - pow(1. - haze.a, 1. / max(facing, 0.3)) : 1.);
 		gloss *= 1. - haze.a;
+		veil *= 1. - haze.a;
 	}
 	vec3 normal = normalize(n - (slope.x * east + slope.y * north) / stride);
 	float sun = dot(normal, light), day = smoothstep(-0.06, 0.1, dot(n, light));
@@ -420,12 +462,12 @@ void main() {
 		if (t > 0. && r > 0. && r < 1.) lit *= 1. - 0.9 * stripAt(r, rings[i].z, aa / max(abs(slope), 0.01) / (rings[i].y - rings[i].x)).a;
 	}
 	vec3 c = toLinear(ground);
-	c = mix(c, vec3(0.86, 0.89, 0.93), veil);
+	c = mix(c, veiling, veil);
 	// A small one gets some light from the front too, or its dark side would be a hole in the picture.
 	c *= shine * 1.2 * lit + mix(0.24, 0.008, smoothstep(12., 130., pixels)) * (0.35 + 0.65 * facing);
 	if (gloss > 0.) {
 		vec3 half_ = normalize(light - ray);
-		c += shine * gloss * (1. - veil) * day * (0.55 * pow(max(dot(n, half_), 0.), 90.) + 0.08 * pow(max(dot(n, half_), 0.), 9.));
+		c += shine * gloss * (1. - veil) * day * (0.45 * pow(max(dot(n, half_), 0.), 110.) + 0.05 * pow(max(dot(n, half_), 0.), 9.));
 	}
 	float rim = pow(1. - facing, mix(5.6, 1.6, dense));
 	float dusk = smoothstep(-0.28, 0.5, dot(n, light));

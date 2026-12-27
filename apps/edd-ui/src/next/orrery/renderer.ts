@@ -8,6 +8,7 @@
  */
 import type { Viewport } from "../explorer/camera";
 import { cross, length, times, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { earthHeight, earthMap, earthWidth } from "./earth";
 import { radiusKm } from "./layout";
 import { lightOf, ringColors, speckOf, starLook, surface, type Color, type Look } from "./looks";
 import { giantStrip, ringStrip, stripLength } from "./profiles";
@@ -204,6 +205,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 		let dressed: { scene: Scene; looks: Look[]; specks: Color[]; lights: (Color | undefined)[]; turned: { prime: Triple; side: Triple }[]; rings: Float32Array[]; storms: { sizes: Float32Array; eyes: Float32Array; edges: Float32Array }[]; layers: number[] } | undefined;
 		const strips = texture(gl.TEXTURE_2D_ARRAY, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+		const chart = texture(gl.TEXTURE_2D, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+		let charted = false;
 		const mostLayers = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number;
 		const dress = (scene: Scene) => {
 			const { entries } = scene.model;
@@ -219,6 +225,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			gl.bindTexture(gl.TEXTURE_2D_ARRAY, strips);
 			gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, stripLength, 1, bytes.length / stripLength / 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
 			gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+			if (!charted && looks.some(({ world }) => world?.earth)) {
+				gl.bindTexture(gl.TEXTURE_2D, chart);
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, earthWidth, earthHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, earthMap());
+				gl.generateMipmap(gl.TEXTURE_2D);
+				charted = true;
+			}
 			return {
 				layers, storms: looks.map(({ clouds }) => {
 					const storms = clouds?.storms.slice(0, mostStorms) ?? [], turn = Math.PI / 180;
@@ -305,6 +317,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			// Spheres.
 			cover();
 			begin(body);
+			gl.uniform1i(body.at("chart"), 2);
+			gl.activeTexture(gl.TEXTURE2);
+			gl.bindTexture(gl.TEXTURE_2D, chart);
+			gl.activeTexture(gl.TEXTURE0);
 			const shareOf = (index: number) => visible[index]! * (lights[index] ? star : detail);
 			const onScreen = (index: number, reach: number) => screen[index * 3 + 2]! > 0
 				&& screen[index * 3]! > -reach && screen[index * 3]! < viewport.width + reach && screen[index * 3 + 1]! > -reach && screen[index * 3 + 1]! < viewport.height + reach;
@@ -328,7 +344,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform3f(body.at("center"), ...at(index));
 				gl.uniform1f(body.at("size"), sizes[index]! * unit);
 				gl.uniform1f(body.at("pixels"), pixels[index]!);
-				gl.uniform1f(body.at("margin"), look.surface === surface.hole ? 3 : look.air[0] + look.air[2] > 0 && look.surface !== surface.star && pixels[index]! > 8 ? 1.09 + 0.07 * (look.sky?.dense ?? 0.6) : 1 + 1.5 / pixels[index]!);
+				gl.uniform1f(body.at("margin"), look.surface === surface.hole ? 3 : look.air[0] + look.air[2] > 0 && look.surface !== surface.star && pixels[index]! > 8 ? 1.09 + 0.07 * (look.sky?.dense ?? look.world?.dense ?? 0.6) : 1 + 1.5 / pixels[index]!);
 				gl.uniform1i(body.at("kind"), look.surface);
 				gl.uniform3f(body.at("base"), ...look.base);
 				gl.uniform3f(body.at("speck"), ...specks[index]!);
@@ -338,10 +354,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				const { sky } = look;
 				gl.uniform4f(body.at("haze"), ...(sky?.haze ?? look.air), sky?.cover ?? 0);
 				gl.uniform4f(body.at("wisps"), ...(sky?.other ?? look.air), sky?.stir ?? 0);
-				gl.uniform1f(body.at("dense"), sky?.dense ?? 0.6);
-				const { fresh, heat } = look;
+				const { fresh, heat, world } = look;
+				gl.uniform1f(body.at("dense"), sky?.dense ?? world?.dense ?? 0.6);
+				gl.uniform4f(body.at("world"), world?.sea ?? 0, world?.ice ?? 0, world?.dry ?? 0, world?.cloud ?? 0);
+				gl.uniform1f(body.at("lean"), world?.lean ?? 0);
 				gl.uniform4f(body.at("fresh"), ...(fresh?.color ?? look.base), fresh?.much ?? 0);
-				gl.uniform1i(body.at("way"), fresh ? ways[fresh.kind] : 0);
+				gl.uniform1i(body.at("way"), world?.earth ? 5 : fresh ? ways[fresh.kind] : 0);
 				gl.uniform4f(body.at("heat"), ...(heat?.color ?? look.base), heat?.much ?? 0);
 				gl.uniform1f(body.at("young"), look.young ?? 0);
 				gl.uniform3f(body.at("light"), ...light);

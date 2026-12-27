@@ -51,7 +51,10 @@ const usual = (kind: string) => {
 	if (!known) looks.set(kind, known = pictureOf({ body_id: 0, kind: "planet", class: kind }));
 	return known;
 };
-const white: Color = [1, 1, 1];
+const white: Color = [1, 1, 1], frozen: Color = [.91, .96, 1], blue: Color = [.4, .71, 1];
+/** Clouds over a sea, and the side of Earth with Africa and Europe, both on a planet with a radius of 1. */
+const streaks = "M-.95-.12C-.6-.34-.4-.02-.08-.2S.3-.36.5-.24M-.5.42C-.2.24.1.5.4.36S.8.34.92.2M.05-.62C.25-.72.42-.6.62-.62";
+const africa = "M.23-.94 .12-1.01 .29-.98 .43-.92 .26-.99 .44-.92 .59-.83 .73-.71 .83-.6 .93-.41 .98-.21 1.0-.01 .94-.23 .86-.06 .76-.21 .52-.27 .58-.09 .42 .01 .25-.28 .4 .01 .53-.0 .5 .13 .36 .3 .37 .47 .28 .6 .13 .73 .0 .75-.1 .53-.16 .26-.23 .13-.45 .14-.55-.01-.52-.19-.33-.39-.12-.4 .02-.28 .24-.31 .13-.38 .3-.49 .14-.54 .06-.38-.06-.52-.19-.5-.27-.39-.33-.51-.11-.65 .05-.7-.11-.7 .03-.83 .18-.8 .33-.83ZM-.07-.95-.24-.86-.44-.78-.31-.89-.13-.96Z";
 /** Lava and what is fresh, as lines on a planet with a radius of 1, and vents by their place and size. */
 const veins = ["M-1-.25-.62-.3-.45-.02-.1-.08.08.24.45.2.62.5 1 .55M-.45-.02-.55.4-.3.62-.32 1M.08.24-.02.6", "M-.35-1-.2-.62.1-.55.22-.2.6-.28 1-.2M.22-.2.45.2M.1-.55.4-.9M-.62-.3-.75-.7M.45.2.85.1"] as const;
 const spots = [[-.35, -.3, .13], [.25, .1, .16], [-.1, .55, .1], [.5, -.4, .09]];
@@ -64,10 +67,10 @@ const lightOfHot = (light: Color) => light.map(part => Math.max(0, part) ** .45)
  */
 export function Planet({ kind, look, rings = [], radius, x = 0, y = 0, r, sun = 215 }: Partial<Picture> & { kind?: string | null; x?: number; y?: number; r: number; sun?: number }) {
 	const id = useId();
-	const { surface: ground, base, second, detail, air, clouds, sky, fresh, heat, seed } = look ?? usual(kind ?? "").look;
+	const { surface: ground, base, second, detail, air, clouds, sky, fresh, heat, world, seed } = look ?? usual(kind ?? "").look;
 	const angle = sun * Math.PI / 180;
 	const [fx, fy] = [.5 + .36 * Math.cos(angle), .5 + .36 * Math.sin(angle)];
-	const wet = ground === surface.land || ground === surface.water, bare = wet ? blend(base, air, .3) : blend(base, second, .4), middle = sky ? blend(bare, sky.haze, sky.cover) : bare;
+	const wet = !!world, ices = Math.min(1, Math.max(0, 1 - (world?.ice ?? 1))), bare = wet ? blend(blend(base, blue, .3), frozen, ices * .55) : blend(base, second, .4), middle = sky ? blend(bare, sky.haze, sky.cover) : bare;
 	const spans = rings.map(ring => ({ ring, from: ring.from / radius!, to: ring.to / radius! })).filter(({ to }) => to < lostRing);
 	const by = Math.min(1, (widestRing - 1) / (Math.max(1, ...spans.map(({ to }) => to)) - 1)) || 1, strands = r < 12 ? 6 : 12;
 	const drawn = spans.map(({ ring, from, to }) => ({ from: r * (1 + (from - 1) * by), to: r * (1 + (to - 1) * by), colors: shorten(ringStrip(ring), strands) }));
@@ -98,12 +101,15 @@ export function Planet({ kind, look, rings = [], radius, x = 0, y = 0, r, sun = 
 			<circle r={r} fill={`url(#${id}shine)`} /><circle r={r} fill={`url(#${id}night)`} /></>
 			: <circle r={r} fill={`url(#${id}light)`} />}
 		{r > 6 && !clouds && <g clipPath={`url(#${id}disk)`}>
-			<path transform={`scale(${r})`} fill={css(wet || ground === surface.cloud ? second : detail)} opacity={ground === surface.land ? .8 : ground === surface.water ? .3 : .4 * (1 - (sky?.cover ?? 0))}
-				d="M-.95-.3C-.7-.62-.35-.5-.22-.3-.05-.08-.38.02-.42.2-.5.42-.72.3-.85.12ZM.1-.72C.35-.85.62-.6.7-.4.55-.2.3-.32.14-.42 0-.52-.02-.66.1-.72ZM.12.18C.4.02.72.16.68.4.6.7.3.86.14.7 0 .52-.06.3.12.18Z" />
+			<path transform={`scale(${r})`} fill={css(world ? blend(second, detail, world.dry) : ground === surface.cloud ? second : detail)} opacity={ground === surface.land ? .9 * shown : ground === surface.water ? 0 : .4 * (1 - (sky?.cover ?? 0))}
+				d={world?.earth ? africa : "M-.95-.3C-.7-.62-.35-.5-.22-.3-.05-.08-.38.02-.42.2-.5.42-.72.3-.85.12ZM.1-.72C.35-.85.62-.6.7-.4.55-.2.3-.32.14-.42 0-.52-.02-.66.1-.72ZM.12.18C.4.02.72.16.68.4.6.7.3.86.14.7 0 .52-.06.3.12.18Z"} />
 			{sky && <g transform="rotate(-18)" fill="none">{sky.cover > .3 && [[-.42, .16], [.08, .24], [.5, .13]].map(([y, wide]) =>
 				<path key={y} d={`M${-r} ${y! * r}Q${-r * .3} ${(y! - .14) * r} 0 ${y! * r}T${r} ${y! * r}`} stroke={css(sky.other)} strokeWidth={wide! * r} opacity={(sky.stir * sky.cover * .4).toFixed(2)} />)}
 				<circle r={r} stroke={css(sky.rim)} strokeWidth={r * (.08 + .2 * sky.dense)} opacity={(.3 + .4 * sky.dense).toFixed(2)} /></g>}
-			{wet && <><ellipse cy={-r * .97} rx={r * .5} ry={r * .16} fill="#eef8ff" opacity=".85" /><ellipse cy={r * .98} rx={r * .42} ry={r * .13} fill="#eef8ff" opacity=".8" /></>}
+			{world && <>
+				{ices > 0 && [-1, 1].map(end => <ellipse key={end} cy={end * r} rx={r * Math.min(1.1, Math.sqrt(ices * (2 - Math.min(1, ices))) * 1.15)} ry={r * ices * 1.1} fill={css(frozen)} opacity={.88 * shown} />)}
+				<path transform={`scale(${r}) rotate(-14)`} d={streaks} fill="none" stroke="#fff" strokeLinecap="round" strokeWidth={.04 + .09 * world.cloud} opacity={(.9 * world.cloud * shown).toFixed(2)} />
+			</>}
 			{fresh && (fresh.kind === "flow" || fresh.kind === "frost") && <path transform={`scale(${r})`} fill="none" stroke={css(fresh.color)} strokeWidth={fresh.kind === "flow" ? .16 : .07} strokeLinecap="round" opacity={(.4 + .5 * fresh.much) * shown} d={veins[1]} />}
 			<circle r={r} fill={`url(#${id}night)`} />
 			{heat && <circle r={r} fill={css(lightOfHot(heat.color))} opacity={(heat.much ** .6 * .8 * Math.max(.5, shown)).toFixed(2)} />}

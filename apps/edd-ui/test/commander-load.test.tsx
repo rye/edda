@@ -59,10 +59,10 @@ test("the map from events to reads is what the documentation says", async () => 
 	const readers: Record<string, ReadName[]> = {
 		location: ["context"], materials: ["inventory"], exploration: ["opportunities"], "body context": ["bodyContext"], "system survey": ["survey"], "unsold data": ["unsold"],
 		"owned ships": ["ships", "fittedModules", "storedModules"], missions: ["openMissions", "endedMissions"], profile: ["profile", "wealth"], ranks: ["ranks"], "faction reputation": ["factions"],
-		engineers: ["engineers"], "community goals": ["communityGoals"], powerplay: ["powerplay"],
+		engineers: ["engineers"], "community goals": ["communityGoals"], powerplay: ["powerplay"], routes: ["routes", "routeCheck"],
 	};
 	// Parts of the server that no page here shows.
-	const elsewhere = new Set(["construction", "body scans", "routes", "technology brokers", "analyzed organics"]);
+	const elsewhere = new Set(["construction", "body scans", "technology brokers", "analyzed organics"]);
 	const document = await Bun.file(new URL("../../../docs/JOURNAL-EVENT-SUPPORT.md", import.meta.url)).text();
 	const rows = [...document.matchAll(/^\| `(\w+)` \|[^|]+\|([^|]*)\|/gm)].map(([, event, by]) => [event, by.split(",").map(name => name.trim()).filter(Boolean)] as const);
 	expect(rows.length).toBeGreaterThan(150);

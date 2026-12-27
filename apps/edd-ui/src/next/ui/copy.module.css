@@ -7,6 +7,8 @@
 .copy:focus-visible { outline-offset: -2px; }
 .copy.done, .copy.done:hover:not(:disabled) { color: var(--ok); }
 .copy.failed, .copy.failed:hover:not(:disabled) { color: var(--danger); }
+/* It says why, for as long as it takes to read. */
+.copy.failed { display: inline-flex; align-items: center; gap: .3rem; width: auto; padding-inline: .3rem; font: 600 .8125rem/1.2 var(--font); }
 .system { display: inline-flex; align-items: center; gap: .2rem; }
 .system a { color: var(--accent-strong); font-weight: 600; text-decoration: none; }
 .system a:hover { text-decoration: underline; }

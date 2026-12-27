@@ -78,7 +78,10 @@ reads the offers of the commodity from an index when the stations near the point
 take too long, and in order of price before them from a radius of 10 light-years.
 The index `market_in_stock` or `market_wanted` of migration 0084 makes that fast, and
 `eddington galaxy-store install` builds both beside running work. With `min_quantity: 0`
-there is only the way from station to station. `hotspots` answers with
+there is only the way from station to station. `bodies` with `order: "value"` reads
+the most valuable bodies of the galaxy first from a radius of 500 light-years, if the
+database has the [optional index](design/GALAXY-STORAGE.md#the-most-valuable-bodies-of-a-wide-radius)
+for it. `hotspots` answers with
 two such lists, `hotspots` and `markets`, unless it asks for `sell_radius_ly`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,

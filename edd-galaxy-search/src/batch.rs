@@ -1,12 +1,15 @@
 //! The same few facts about many systems, for example to annotate a route.
 use crate::{
 	station::LARGEST_PAD,
+	system::{CatalogState, evidence},
 	terms::{name_of, names_of},
 };
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use edd_galaxy_model::vocabulary::{
 	BODY_CLASS, BODY_SIGNAL, STATION_SERVICE, STATION_TYPE, TERRAFORMING,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use std::collections::HashMap;
@@ -66,6 +69,157 @@ pub async fn read_batch(
 		}
 	}
 	Ok(Some(answer))
+}
+
+/// A moment by which every earlier write to the catalog had ended. A row that was
+/// written before it was in the catalog at that moment, just as it is now.
+///
+/// The tables have no time at which a system was first stored, and a system that
+/// only plotted routes name has no time at all. The transaction number that
+/// `PostgreSQL` keeps with each row tells whether it is older than a mark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogMark {
+	at: DateTime<Utc>,
+	/// Every transaction below this number had ended.
+	transaction: i64,
+	/// When the server started. Another server has other transaction numbers.
+	server: DateTime<Utc>,
+}
+
+impl CatalogMark {
+	/// When the mark was set, by the clock of the database.
+	#[must_use]
+	pub fn at(&self) -> DateTime<Utc> {
+		self.at
+	}
+}
+
+/// Sets a mark for a later [`read_catalog`]. It writes nothing.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn mark_catalog(db: &mut PgConnection) -> Result<CatalogMark> {
+	// The clock is read after the snapshot, so nothing between the two counts as
+	// older than the mark.
+	let (transaction, at, server) = sqlx::query_as(
+		"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint, clock_timestamp(),
+			pg_postmaster_start_time()",
+	)
+	.fetch_one(db)
+	.await?;
+	Ok(CatalogMark {
+		at,
+		transaction,
+		server,
+	})
+}
+
+/// What the catalog had about many systems at one moment.
+#[derive(Clone, Debug)]
+pub struct CatalogRead {
+	/// Not after the moment, by the clock of the database.
+	pub checked_at: DateTime<Utc>,
+	/// When the full stream was verified. A contiguous prefix alone cannot prove
+	/// that the loader reached the end of the dump.
+	pub dump_loaded_at: Option<DateTime<Utc>>,
+	/// When a source of later reports was last merged.
+	pub merged_at: Option<DateTime<Utc>>,
+	/// The systems that the catalog has. Any other that was asked for is not in it.
+	pub systems: HashMap<i64, CatalogEntry>,
+}
+
+/// What the catalog has about one system.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct CatalogEntry {
+	/// The row was written before the mark. False also if there was no mark.
+	#[serde(default)]
+	pub stored_before_mark: bool,
+	/// When somebody in the system last reported anything.
+	pub updated_at: Option<DateTime<Utc>>,
+	/// The oldest time that a stored fact about the system or its bodies has. Older
+	/// reports can have been replaced.
+	pub oldest_report_at: Option<DateTime<Utc>>,
+	pub state: CatalogState,
+	pub reported_total: Option<i64>,
+	/// Stars, planets and moons.
+	pub cataloged: i64,
+	/// Cataloged bodies without a class or a complete scan.
+	pub lacking_detail: i64,
+	/// Nothing but plotted routes names the system.
+	pub route_only: bool,
+}
+
+/// Reads which systems the catalog has, and how completely each is surveyed. The
+/// answer is `None` if it would be larger than `most_bytes`.
+///
+/// Run it in a transaction with one snapshot, or its parts can be from different
+/// moments.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn read_catalog(
+	db: &mut PgConnection,
+	addresses: &[i64],
+	mark: Option<&CatalogMark>,
+	most_bytes: usize,
+) -> Result<Option<CatalogRead>> {
+	let (checked_at, dump_loaded_at, merged_at, server): (_, _, _, DateTime<Utc>) = sqlx::query_as(
+		"SELECT now(),
+			(SELECT CASE WHEN batches.first = 0 AND batches.last = batches.total - 1
+					AND receipt.expected = batches.total AND receipt.sealed >= batches.loaded
+				THEN receipt.sealed END
+			 FROM (SELECT count(*) AS total, min(step) AS first, max(step) AS last, max(done_at) AS loaded
+				   FROM galaxy.progress WHERE task = 'load') AS batches
+			 CROSS JOIN (SELECT min(step) AS expected, min(done_at) AS sealed
+				   FROM galaxy.progress WHERE task LIKE 'verified-stream %' HAVING count(*) = 1) AS receipt),
+			(SELECT max(updated_at) FROM galaxy.source_position),
+			pg_postmaster_start_time()",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	let mark = mark.filter(|mark| mark.server == server);
+	let mut budget = most_bytes;
+	let Some(rows) = read(db, &catalog(mark), addresses, &mut budget).await? else {
+		return Ok(None);
+	};
+	let systems = rows
+		.into_iter()
+		.map(|(address, row)| Ok((address, serde_json::from_value(row)?)))
+		.collect::<Result<_>>()?;
+	Ok(Some(CatalogRead {
+		checked_at,
+		dump_loaded_at,
+		merged_at,
+		systems,
+	}))
+}
+
+fn catalog(mark: Option<&CatalogMark>) -> String {
+	// A row has the lower 32 bits of its transaction, which is less than 2^32 before
+	// the next one. If a row is older than that, it only looks newer than it is.
+	let stored = mark.map_or_else(
+		|| "false".to_owned(),
+		|mark| {
+			format!(
+				"n.next - mod(n.next - s.xmin::text::bigint, 4294967296) < {}",
+				mark.transaction
+			)
+		},
+	);
+	format!(
+		"SELECT s.address, jsonb_build_object(
+			'stored_before_mark', {stored}, 'updated_at', s.updated_at,
+			'oldest_report_at', least(s.updated_at, s.society_at, s.factions_at, s.power_at,
+				(SELECT min(least(b.scanned_at, b.signals_at, b.genera_at))
+					FROM galaxy.body AS b WHERE b.system_address = s.address)),
+			'state', k.facts->'state', 'reported_total', k.facts->'reported_total',
+			'cataloged', k.facts->'cataloged', 'lacking_detail', k.facts->'lacking_detail',
+			'route_only', k.facts->'route_only')
+		FROM (SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS next) AS n,
+			galaxy.system AS s CROSS JOIN LATERAL {evidence} AS k (facts)
+		WHERE s.address = ANY($1)",
+		evidence = evidence("s"),
+	)
 }
 
 /// Runs a statement that gives rows `(address, fact)` for the addresses `$1`.

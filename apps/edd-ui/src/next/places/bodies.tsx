@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
-import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Planet, Star, StationIcon, useChoice, type Fact, type Option } from "../ui";
+import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Star, StationIcon, useChoice, type Fact, type Option } from "../ui";
+import { pictureOf } from "../orrery/looks";
+import type { SystemBody } from "../orrery/system";
 import { classes } from "../ui/classes";
+import { drawnRings, Planet } from "../ui/system-art";
 import { words } from "../words";
 import type { Body, Station, SystemRecord } from "./api";
 import styles from "./bodies.module.css";
@@ -10,14 +13,15 @@ import { StationLink } from "./stations";
 
 const digits = (value: number, most = 2) => value.toLocaleString("en", { maximumFractionDigits: most });
 
-/** The body as it would look, by its class. */
-export function BodyArt({ body, size = "2.75rem", tight }: { body: Body; size?: string; /** Without room for rings and a glow, which then reach out of it. */ tight?: boolean }) {
+/** The body as the orrery shows it. */
+export function BodyArt({ body, address, size = "2.75rem", tight }: { body: Body; address?: string; size?: string; /** Without room around it. */ tight?: boolean }) {
 	const star = body.kind === "star";
-	const rings = realRings(body).length > 0;
+	const picture = star || !body.class ? undefined : pictureOf(body as SystemBody, address);
+	const rings = !!picture && drawnRings(picture).length > 0;
 	// Giants are larger, and rings need room.
-	const r = star ? 19 : /giant/.test(body.class ?? "") ? rings ? 17 : 24 : rings ? 14 : body.kind === "planet" && (body.radius_km ?? 3000) < 1500 ? 11 : 16;
+	const r = star ? 19 : rings && tight ? 8.5 : /giant/.test(body.class ?? "") ? rings ? 17 : 24 : rings ? 14 : !star && (body.radius_km ?? 3000) < 1500 ? 11 : 16;
 	return <svg className={styles.art} viewBox={tight ? "-19 -19 38 38" : "-36 -36 72 72"} width={size} height={size} aria-hidden="true">
-		{star ? <Star type={body.class ?? "D"} r={r} glow={1.85} /> : body.class ? <Planet kind={body.class} r={r} ring={rings} /> : <circle r={14} fill="none" stroke="var(--line-strong)" strokeWidth="2" strokeDasharray="4 4" />}
+		{star ? <Star type={body.class ?? "D"} r={r} glow={1.85} /> : picture ? <Planet {...picture} r={r} /> : <circle r={14} fill="none" stroke="var(--line-strong)" strokeWidth="2" strokeDasharray="4 4" />}
 	</svg>;
 }
 
@@ -46,16 +50,16 @@ function Details({ body }: { body: Body }) {
 	</div>;
 }
 
-function Row({ node, system, matches, stations }: { node: Orbiting; system: string; matches: (body: Body) => boolean; stations: ReadonlyMap<number, Station[]> }) {
+function Row({ node, system, address, matches, stations }: { node: Orbiting; system: string; address: string; matches: (body: Body) => boolean; stations: ReadonlyMap<number, Station[]> }) {
 	const { body, children } = node;
 	const [open, setOpen] = useState(false);
-	const inside = children.length > 0 && <ul>{children.map(child => <Row key={child.body.body_id} {...{ node: child, system, matches, stations }} />)}</ul>;
+	const inside = children.length > 0 && <ul>{children.map(child => <Row key={child.body.body_id} {...{ node: child, system, address, matches, stations }} />)}</ul>;
 	if (!isBody(body)) return <li className={styles.pair}><span><Icon name="git-fork" />{children.length > 1 ? `${children.map(child => shortName(child.body, system)).filter(name => name !== "Shared orbit").join(" and ") || "These"} orbit each other` : "Shared orbit"}</span>{inside}</li>;
 	const signals = surfaceSignals(body), rings = realRings(body), ports = stations.get(body.body_id) ?? [];
 	return <li>
 		<details className={classes(styles.body, !matches(body) && styles.faded)} open={open} onToggle={event => { event.stopPropagation(); setOpen(event.currentTarget.open); }}>
 			<summary>
-				<BodyArt body={body} />
+				<BodyArt body={body} address={address} />
 				<span className={styles.title}><strong title={body.name ?? undefined}>{shortName(body, system)}</strong><small>{classWords(body) ?? "Class unknown"}</small></span>
 				<span className={styles.marks}>
 					{body.landable && <Has icon="plane-landing">Landable</Has>}
@@ -88,6 +92,6 @@ export function BodiesPanel({ record }: { record: SystemRecord }) {
 	const missing = record.body_count == null ? undefined : record.body_count - bodies.length;
 	return <Panel title="Bodies" note={missing === undefined ? `${count(bodies.length, "body", "bodies")} reported. Nobody has reported how many there are.` : missing > 0 ? `${bodies.length} of ${count(record.body_count!, "body", "bodies")}. Eddington has no report about the other ${missing === 1 ? "one" : missing}.` : `All ${bodies.length} have been reported.`}>
 		<div className={styles.filters}><Choices choices={choices} label="Bodies to bring out" name="show" /></div>
-		<ul className={styles.tree}>{tree.map(node => <Row key={node.body.body_id} node={node} system={record.name} stations={stations} matches={filter === "all" ? () => true : filters[filter].test} />)}</ul>
+		<ul className={styles.tree}>{tree.map(node => <Row key={node.body.body_id} node={node} system={record.name} address={record.address} stations={stations} matches={filter === "all" ? () => true : filters[filter].test} />)}</ul>
 	</Panel>;
 }

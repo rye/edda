@@ -21,7 +21,7 @@ export interface Signal { name: string; count?: Amount; ring?: Amount }
 /** A star, planet or moon. Barycenters are in the list too, because other bodies orbit them. */
 export interface Body {
 	body_id: number; parent_id?: Amount; name?: Text; kind?: Text; class?: Text; luminosity?: Text; landable?: boolean | null; arrival_ls?: Amount;
-	gravity_g?: Amount; temperature_k?: Amount; radius_km?: Amount; atmosphere?: Text; volcanism?: Text; terraforming?: Text; reserve?: Text; value_cr?: Amount;
+	gravity_g?: Amount; temperature_k?: Amount; radius_km?: Amount; atmosphere?: Text; gas_helium_pct?: Amount; rotation_days?: Amount; volcanism?: Text; terraforming?: Text; reserve?: Text; value_cr?: Amount;
 	materials_percent?: Record<string, number> | null; rings?: Ring[] | null; signals?: Signal[] | null;
 	claims?: { discovered?: boolean | null; mapped?: boolean | null; footfall?: boolean | null; observed_at?: Text } | null; scanned_at?: Text;
 }

@@ -23,7 +23,7 @@ export function commanderReply(reads: CommanderReads, path: string) {
 	return { name, body: read.page ? { ...read, page: { ...read.page, rows: read.page.rows.slice(offset, end), next_offset: end < read.page.rows.length ? end : null } } : read };
 }
 
-export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>()) {
+export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string) => object | undefined = () => undefined) {
 	const window = new Window({ url: `http://fixture.test${address}` });
 	const page = {
 		window, reads: structuredClone(richCommander), requests: [] as string[], spoken: [] as string[], copied: [] as string[],
@@ -53,7 +53,8 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 				init?.signal?.addEventListener("abort", () => { streams.delete(controller); controller.close(); }, { once: true });
 			},
 		}), { headers: { "content-type": "text/event-stream" } });
-		return Response.json({ error: "missing" }, { status: 404 });
+		const other = others(url.pathname);
+		return other ? Response.json(other) : Response.json({ error: "missing" }, { status: 404 });
 	};
 	class Utterance { constructor(readonly text: string) {} }
 	Object.assign(window, { speechSynthesis: { resume() {}, cancel() {}, speak: ({ text }: Utterance) => { page.spoken.push(text); } } });

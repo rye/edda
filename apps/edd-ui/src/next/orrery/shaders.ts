@@ -3,6 +3,7 @@
  * eye to the middle of the view, so that they stay small numbers at any zoom.
  */
 import { surface } from "./looks";
+import { stripLength } from "./profiles";
 
 const header = `#version 300 es
 precision highp float;
@@ -53,14 +54,10 @@ float clouds(vec3 x, int octaves) {
 }
 `;
 
-/** How much of a ring there is at a part of its width. */
-const ringBands = `
-float ringBands(float at, float seed) {
-	float wide = noise(vec3(at * 7., seed * 91., 3.)), fine = noise(vec3(at * 38., seed * 57., 9.));
-	float hair = noise(vec3(at * 130., seed * 23., 5.));
-	float gap = smoothstep(0.012, 0.03, abs(at - 0.58 - 0.2 * (seed - 0.5)));
-	return clamp(0.66 + 0.7 * wide + 0.45 * fine + 0.22 * hair, 0.08, 1.) * mix(0.25, 1., gap);
-}
+/** The bands of giants and the strands of rings, one in each layer. `across` is how much of a strip a pixel takes. */
+const strip = `
+uniform mediump sampler2DArray strips;
+vec4 stripAt(float at, float layer, float across) { return textureLod(strips, vec3(at, 0.5, layer), log2(max(across * ${stripLength}., 1.))); }
 `;
 
 export const screenVertex = header + `
@@ -179,16 +176,20 @@ void main() {
  * found from the way the view passes its center, which is exact both for one that
  * fills the view and for a speck.
  */
-export const bodyFragment = header + depth + noise + ringBands + `
+export const mostStorms = 4;
+export const bodyFragment = header + depth + noise + strip + `
 in vec2 at;
 flat in vec3 toward, across, over;
 flat in float away;
 uniform vec3 forward, center, light, shine, pole;
 uniform vec3 base, second, detail, air, speck;
-uniform float size, pixels, seed, rough, bands, glow, share;
+uniform float size, pixels, seed, rough, layer, glow, share;
 uniform int kind;
-uniform vec4 rings[4]; // from, to, how dense, seed
+uniform vec4 rings[4]; // from, to, layer
 uniform int ringCount;
+uniform vec4 storms[${mostStorms}]; // the sine of its latitude, longitude, and size
+uniform vec3 eyes[${mostStorms}], edges[${mostStorms}]; // their colors
+uniform int stormCount;
 out vec4 color;
 
 /** Clouds without what is smaller than a few pixels, which would only be noise there. */
@@ -291,28 +292,38 @@ void main() {
 	float gloss = 0., veil = 0., ember = 0.;
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (kind == ${surface.gas}) {
-		float torn = rough * 0.11;
-		vec3 pull = vec3(clouds(q * vec3(2.2, 2.2, 5.), octaves), clouds(q.yzx * vec3(2.6, 6., 2.6) + 5., octaves), 0.);
-		float latitude = s.z + torn * pull.x + 0.35 * torn * noise(q * vec3(7., 7., 26.) + 3. * pull.y);
-		float wave = noise(vec3(latitude * bands * 0.55, seed * 71., 1.5)) + 0.55 * noise(vec3(latitude * bands * 1.7, seed * 37., 7.));
-		float thin = noise(vec3(latitude * bands * 6., seed * 13., 4.));
-		ground = mix(base, second, smoothstep(-0.28, 0.36, wave + 0.18 * thin));
-		ground = mix(ground, detail, smoothstep(0.16, 0.6, noise(vec3(latitude * bands * 0.9, seed * 97., 11.)) + 0.12 * thin) * 0.85);
-		// One or two storms, somewhere near the equator.
-		for (int i = 0; i < 2; i++) {
-			float longitude = 6.2832 * fract(seed * (7.3 + 5.1 * float(i))), wide = (0.09 + 0.1 * fract(seed * 17.)) * (1. - 0.5 * float(i));
-			float level = (0.25 + 0.3 * fract(seed * 3.7)) * (i == 0 ? -1. : 1.);
-			vec3 eye = vec3(cos(longitude) * sqrt(1. - level * level), sin(longitude) * sqrt(1. - level * level), level);
-			vec3 d = s - eye;
-			float r = length(vec2(length(d.xy) * 0.55, d.z)) / wide;
-			if (rough > 0.4 && r < 1.6) {
-				float swirl = noise(vec3(r * 5., atan(d.z, dot(d.xy, vec2(-eye.y, eye.x))) * 0.6 + r * 2., seed * 9.));
-				ground = mix(ground, mix(second, detail, 0.35 + 0.4 * swirl), (1. - smoothstep(0.55, 1.25, r)) * 0.8);
-			}
+		// Ovals, around which the bands part.
+		float level = s.z, inside = 0.;
+		vec3 oval = vec3(0.);
+		for (int i = 0; i < stormCount; i++) {
+			vec4 storm = storms[i];
+			vec2 way = vec2(cos(storm.y), sin(storm.y));
+			vec2 d = vec2(dot(s.xy, vec2(-way.y, way.x)) / storm.z, (s.z - storm.x) / (storm.w * sqrt(1. - storm.x * storm.x)));
+			float r2 = dot(d, d);
+			if (r2 > 12. || dot(s.xy, way) < 0.) continue;
+			float r = sqrt(r2);
+			level = mix(storm.x, level, r2 < 1. ? 0. : 1. - exp(1.1 - 1.1 * r2));
+			float part = 1. - smoothstep(0.86, 1.12, r);
+			if (part <= 0.) continue;
+			float turn = atan(d.y, d.x) + 5. * r;
+			float swirl = pixels * storm.w > 6. ? noise(vec3(cos(turn), sin(turn), 0.) * 1.3 * r + vec3(3. * r, seed * 40., float(i) * 9.)) : 0.;
+			oval = mix(oval, mix(eyes[i], edges[i], smoothstep(0.62, 1., r + 0.25 * swirl) * 0.8) * (1. + 0.45 * swirl * (1. - smoothstep(0.6, 0.95, r))), part);
+			inside = max(inside, part);
 		}
-		ground = ground * ground * (0.6 + 0.5 * ground) * (1. - 0.3 * s.z * s.z);
-		ground = sqrt(max(ground, 0.)) * 0.98;
-		ember = glow * smoothstep(-0.05, 0.4, noise(q * vec3(3., 3., 9.) + pull));
+		float at = 0.5 * level + 0.5, across = 0.5 * aa;
+		float torn = stripAt(at, layer, max(across, 0.03)).a;
+		vec3 pull = vec3(0.);
+		if (pixels > 14. && torn > 0.004) {
+			// Clouds are long along a band, and curl where it is torn.
+			pull = vec3(clouds(q * vec3(2.6, 2.6, 8.), min(octaves, 4)), clouds(q.yxz * vec3(5.5, 5.5, 17.) + 9., min(octaves, 4)), 0.);
+			float curl = clouds(q * vec3(8., 8., 30.) + vec3(pull.yx * 3.4, 4. * pull.x), octaves - 1);
+			at += 0.5 * torn * (0.045 * pull.x + 0.034 * pull.y + 0.03 * curl);
+			vec3 other = stripAt(at + 0.055 * torn * (curl + 0.6 * pull.y), layer, across * 2.).rgb;
+			ground = mix(stripAt(at, layer, across).rgb, other, clamp(torn * (0.35 + 1.6 * abs(curl)), 0., 0.85)) * (1. + (0.06 + 0.3 * torn) * curl + 0.12 * torn * pull.y);
+		} else ground = stripAt(at, layer, across).rgb;
+		// Bright clouds would be white in the light of a star.
+		ground = mix(ground, oval, inside) * 0.8;
+		ember = glow * smoothstep(-0.05, 0.4, noise(q * vec3(2.4, 2.4, 14.) + 2.2 * pull));
 	} else if (kind == ${surface.land} || kind == ${surface.water}) {
 		float high = clouds(q * 1.55, octaves) + 0.05;
 		float shore = kind == ${surface.land} ? 0.04 : 0.46;
@@ -356,7 +367,7 @@ void main() {
 	for (int i = 0; i < ringCount; i++) {
 		float slope = dot(light, pole), t = -dot(n, pole) / slope;
 		float r = (length(n + light * t) - rings[i].x) / (rings[i].y - rings[i].x);
-		if (t > 0. && r > 0. && r < 1.) lit *= 1. - 0.85 * rings[i].z * ringBands(r, rings[i].w);
+		if (t > 0. && r > 0. && r < 1.) lit *= 1. - 0.9 * stripAt(r, rings[i].z, aa / max(abs(slope), 0.01) / (rings[i].y - rings[i].x)).a;
 	}
 	vec3 c = toLinear(ground);
 	c = mix(c, vec3(0.86, 0.89, 0.93), veil);
@@ -504,24 +515,26 @@ void main() {
 	z = v.z;
 	gl_Position = toClip(v);
 }`;
-export const ringFragment = header + depth + noise + ringBands + `
+export const ringFragment = header + depth + noise + strip + `
 in vec3 from;
 in float at, z;
-uniform vec3 light, pole, shine, base, second;
+uniform vec3 light, pole, shine;
 uniform vec2 span;
-uniform float seed, dense, share;
+uniform float seed, layer, share;
 out vec4 color;
 void main() {
 	float r = (length(from) - span.x) / (span.y - span.x), aa = fwidth(r);
 	float there = smoothstep(0., aa * 1.5, r) * (1. - smoothstep(1. - aa * 1.5, 1., r));
 	if (there <= 0.) discard;
-	// Too fine to see, bands run together.
-	float bands = mix(ringBands(r, seed), 0.62, smoothstep(0.02, 0.09, aa));
+	vec4 strand = stripAt(r, layer, aa);
+	// From near, there are finer ones, but none finer than two pixels.
+	float near = 1. - smoothstep(0.0004, 0.001, aa), nearer = 1. - smoothstep(0.00012, 0.0003, aa);
+	if (near > 0.) strand.a *= 1. + near * 0.35 * noise(vec3(r * 420., seed * 57., 9.)) + (nearer > 0. ? nearer * 0.25 * noise(vec3(r * 1300., seed * 23., 5.)) : 0.);
 	float along = dot(from, light), miss = sqrt(max(dot(from, from) - along * along, 0.));
 	float sun = along > 0. ? 1. : smoothstep(0.97, 1.04, miss);
 	float tilt = abs(dot(light, pole));
-	vec3 c = mix(base, second, bands) * shine * (0.5 + 0.42 * sqrt(tilt)) * mix(0.07, 1., sun);
-	float alpha = clamp(bands * dense * 1.1, 0., 0.94) * there;
+	vec3 c = strand.rgb * shine * (0.62 + 0.32 * sqrt(tilt)) * mix(0.07, 1., sun);
+	float alpha = min(strand.a, 0.96) * there;
 	gl_FragDepth = depthOf(z);
 	color = vec4(c * alpha * 1.1, alpha) * share;
 }`;

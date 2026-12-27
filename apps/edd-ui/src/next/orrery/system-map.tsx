@@ -12,7 +12,7 @@ import { StarField } from "../ui/art";
 import { BodyArt } from "./disc";
 import type { Engine, MapView } from "./engine";
 import { bodyFacts, kindName, landable, landingText, lifeSigns, ringClass, stationType, surfacePorts } from "./facts";
-import { css, ringLook } from "./looks";
+import { css, ringColors } from "./looks";
 import { chartOf, groundText, namesOn, spotAt, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
 import { beyond, bringIn, closest, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
@@ -68,7 +68,7 @@ function Rocks({ belt: { ring, x, y, wide, high, star }, down }: { belt: MapBelt
 			return `M${corners.join("L")}Z`;
 		}).join(""));
 	}, [ring, star, wide, high, down]);
-	const [dark, light] = ringLook(ring.class);
+	const [dark, light] = ringColors(ring.class);
 	return <g transform={`translate(${x} ${y})`}>
 		<path d={paths[0]} fill={css(dark, 0.45)} /><path d={paths[1]} fill={css(dark, 0.85)} /><path d={paths[2]} fill={css(light, 0.95)} />
 	</g>;

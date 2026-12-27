@@ -1,20 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type AccountEvent, type Link, type Person, type PersonChange } from "./account-api";
 import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
 import { Collectors } from "./collectors";
 import { time, type Credentials } from "./feeds";
 import { useRefusalNote } from "./refusal";
-import { Button, Hero, SystemArt, type ArtPlanet } from "./ui";
+import { Button, Hero } from "./ui";
 
 const Unsupported = () => <p role="alert">This browser cannot use passkeys here. Open the page over HTTPS in a current browser.</p>;
 
-const welcome: ArtPlanet[] = [{ kind: "rocky_body" }, { kind: "earthlike_world" }, { kind: "high_metal_content_world" }, { kind: "gas_giant" }, { kind: "icy_body" }];
+/** Comes after the page, which has room for it from the start and works without it. */
+const WelcomeArt = lazy<ComponentType>(() => import("./welcome-art").then(({ WelcomeArt }) => ({ default: WelcomeArt }), () => ({ default: () => null })));
 
 function SignIn({ onDone }: { onDone: () => Promise<unknown> }) {
 	const { busy, run, status } = useAction();
-	return <Hero title="Sign in" seed="Eddington" art={<SystemArt name="Eddington" planets={welcome} />}
+	return <Hero title="Sign in" seed="Eddington" art={<Suspense><WelcomeArt /></Suspense>}
 		lede={<p>New here, or lost your passkeys? Ask an administrator for a link.</p>}
 		actions={<>
 			{passkeysSupported() ? <Button look="primary" icon="key-round" autoFocus disabled={busy}

@@ -1,6 +1,11 @@
 import type { CommanderReads, Opportunity } from "../commander-api";
 import { readableSymbol } from "../names/readable";
-import { Ago, Badge, ButtonLink, Empty, Facts, Hero, Icon, Panel, Planet, Stat, StatStrip, SystemName, useNow } from "../ui";
+import { pictureOf } from "../orrery/looks";
+import type { SystemBody } from "../orrery/system";
+import type { SystemRecord } from "../places/api";
+import { useSystemRecord } from "../system-directory";
+import { Ago, Badge, ButtonLink, Empty, Facts, Hero, Icon, Panel, Stat, StatStrip, SystemName, useNow } from "../ui";
+import { drawnRings, Planet } from "../ui/system-art";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { Survey, useSystemArt } from "./overview";
@@ -11,7 +16,7 @@ import { amount, count, credits, plural, sentence, short, span } from "./words";
 export function Exploration() {
 	const unsold = useRead("unsold"), survey = useRead("survey"), targets = useRead("opportunities"), bodies = useRead("bodyContext");
 	const system = survey.data?.current_system, address = usable(system?.system_address);
-	const art = useSystemArt(address, system?.name);
+	const art = useSystemArt(address, system?.name), record = useSystemRecord(address).data;
 	const held = unsold.data?.unsold, now = useNow();
 	const nothing = held && !Number(held.exploration.systems) && !Number(held.exobiology.organisms);
 	const since = milliseconds(held?.oldest?.observed_at);
@@ -38,7 +43,7 @@ export function Exploration() {
 			<Panel title="Unsold data" note={marked ? `${credits(held.exploration.uncertain_credits)} of it may already be sold or lost.` : "You lose it if your ship is destroyed, and samples if you die."}>
 				<Loaded read={unsold} lines={6}>{data => <Holdings data={data} address={address} />}</Loaded>
 			</Panel>
-			<Panel title="The body you are at"><Loaded read={bodies} lines={5}>{data => <Body data={data} />}</Loaded></Panel>
+			<Panel title="The body you are at"><Loaded read={bodies} lines={5}>{data => <Body data={data} record={record} />}</Loaded></Panel>
 		</div>
 	</>;
 }
@@ -63,13 +68,16 @@ function Holdings({ data: { unsold, coverage }, address }: { data: CommanderRead
 }
 
 const yes = (value: boolean | null, no = "No") => value === null ? null : value ? "Yes" : no;
-function Body({ data }: { data: CommanderReads["bodyContext"] }) {
+function Body({ data, record }: { data: CommanderReads["bodyContext"]; /** Of the system that the page is about. */ record?: SystemRecord }) {
 	const reference = data.current_body ?? data.last_scanned_body;
 	if (!reference) return <Empty title="No body yet" icon="globe">Come close to one or scan it.</Empty>;
 	const { dossier } = reference, scan = dossier?.scan, name = reference.body_name ?? dossier?.body_name;
 	const signals = dossier?.signal_reports.find(({ signals }) => signals?.length)?.signals ?? [];
+	// The journal alone has only its class.
+	const reported = record && record.address === usable(data.system?.system_address) ? record.bodies?.find(({ body_id, kind, class: of }) => String(body_id) === String(reference.body_id) && kind === "planet" && of) : undefined;
+	const picture = reported && pictureOf(reported as SystemBody, record!.address);
 	return <div className={styles.body}>
-		{scan?.planet_class && <svg viewBox="-60 -60 120 120" aria-hidden="true"><Planet kind={scan.planet_class} r={46} ring={false} /></svg>}
+		{scan?.planet_class && <svg viewBox="-60 -60 120 120" aria-hidden="true"><Planet kind={scan.planet_class} {...picture} r={picture && drawnRings(picture).length ? 25 : 46} /></svg>}
 		<div className={styles.named}><strong>{name ?? "A body without a name"}</strong><span>{data.current_body ? "" : "Last scanned · "}{scan?.planet_class ? sentence(scan.planet_class) : scan?.star_type ? `Star of class ${scan.star_type}` : "Not scanned"} · <Ago time={reference.evidence.observed_at} /></span></div>
 		{signals.length > 0 && <div className={styles.tags}>{signals.map(({ category, count: many, display_name }) => <Badge key={category} tone={category === "biological" ? "ok" : "accent"} icon={category === "biological" ? "leaf" : undefined}>
 			{many === null ? "" : `${count(many)} `}{(display_name ?? readableSymbol(category)).toLowerCase()}</Badge>)}</div>}

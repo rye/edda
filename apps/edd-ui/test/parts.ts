@@ -6,3 +6,4 @@ import "../src/next/orrery/orrery-layer";
 import "../src/next/places/station-view";
 import "../src/next/places/system-view";
 import "../src/next/search-view";
+import "../src/next/welcome-art";

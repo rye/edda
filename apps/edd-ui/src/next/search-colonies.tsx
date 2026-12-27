@@ -3,9 +3,9 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { classWords, count, people, powerName, stationName } from "./places/names";
 import { StationLink } from "./places/stations";
-import { aspectNames, aspects, best, checks, ly, reasonText, scanText, type Colony, type Nearby } from "./search-colony";
+import { aspectNames, aspects, best, checks, ly, reasonText, scanText, tenth, totalText, warningText, type Colony, type Nearby, type Reason } from "./search-colony";
 import { explorerSearch, type Column, type Row } from "./search-columns";
-import type { Field } from "./search-fields";
+import type { Field, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { colonyPresets } from "./search-presets";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
@@ -74,7 +74,8 @@ function neighbors({ nearest_inhabited: nearest, supply_hub: hub, power_support:
 }
 const Facts = ({ facts }: { facts: Facts }) => <dl className={styles.facts}>{facts.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
 
-function ColonyCard({ colony, row }: { colony: Colony; row: Row }) {
+function ColonyCard({ colony, row, values }: { colony: Colony; row: Row; values: Values }) {
+	const reason = (one: Reason) => reasonText(colony, one, values.home_system !== undefined);
 	const scan = scanText(colony);
 	const star = colony.star_class && classWords({ kind: "star", class: colony.star_class });
 	return <article className="search-card">
@@ -84,23 +85,32 @@ function ColonyCard({ colony, row }: { colony: Colony; row: Row }) {
 			<p className={styles.total}><strong>{Math.round(colony.total)}</strong> of 100</p>
 		</header>
 		{scan && <p className={styles.scan}><Badge tone={scan.tone}>{scan.label}</Badge> {scan.text}{colony.updated_at && <> Last report <Ago time={colony.updated_at} />.</>}</p>}
-		{colony.details_missing && <p className="search-stopped">The search ran out of time, so some facts are missing here. The scores are complete.</p>}
+		{colony.details_missing && <p className={styles.warning}>The search ran out of time, so some facts and warnings are missing here. The scores are complete.</p>}
+		{colony.warnings?.map(warning => <p key={`${warning.kind} ${warning.name}`} className={styles.warning}>{warningText(warning)}{warning.seen_at && <> Reported <Ago time={warning.seen_at} />.</>}</p>)}
 		<div className={styles.scores}>{aspects.map(aspect => {
 			const { score, reasons } = colony.scores[aspect];
 			// Without a scan nobody knows whether there is anything.
 			const isUnknown = !reasons.length && colony.scan?.state === "none";
 			return <section key={aspect} aria-label={aspectNames[aspect]}>
 				<Meter label={aspectNames[aspect]} value={isUnknown ? null : score} text={String(Math.round(score))} />
-				{reasons.length ? <ul>{best(reasons).map(reason => <li key={reason.fact}>{reasonText(colony, reason)}</li>)}</ul> : <p>{isUnknown ? "Nobody scanned it." : "Nothing known that counts."}</p>}
+				{reasons.length ? <ul>{best(reasons).map(one => <li key={one.fact}>{reason(one)}</li>)}</ul> : <p>{isUnknown ? "Nobody scanned it." : "Nothing known that counts."}</p>}
 			</section>;
 		})}</div>
 		<Facts facts={facts(colony)} />
 		<details><summary>Check in the game before claiming</summary><ul className="search-reasons">{checks(colony).map(check => <li key={check}>{check}</li>)}</ul></details>
 		<details><summary>Who lives nearby</summary><Facts facts={neighbors(colony)} /></details>
 		<details><summary>How the points add up</summary><div className={styles.points}>{aspects.map(aspect => <section key={aspect}><h4>{aspectNames[aspect]}</h4>
-			<ul>{colony.scores[aspect].reasons.map(reason => <li key={reason.fact}>{reasonText(colony, reason)} <strong>+{Math.round(reason.points)}</strong></li>)}</ul></section>)}</div></details>
+			<ul>{colony.scores[aspect].reasons.map(one => <li key={one.fact}>{reason(one)} <strong>+{tenth(one.points)}</strong></li>)}<li>Score <strong>{sum(colony, aspect)}</strong></li></ul></section>)}</div>
+			<p className={styles.sum}>Each score counts by its weight in your search: {totalText(colony, values)}</p></details>
 		<Actions colony={colony} row={row} />
 	</article>;
+}
+
+/** A score, and the sum of its points if that is more. */
+function sum(colony: Colony, aspect: typeof aspects[number]) {
+	const { score, reasons } = colony.scores[aspect];
+	const points = reasons.reduce((sum, one) => sum + one.points, 0);
+	return points > score + .5 ? `${tenth(points)}, counts as ${tenth(score)}` : tenth(score);
 }
 
 const score = (id: string, label: string, value: (colony: Colony) => number): Column => ({ id, label, descending: true, value: row => row.colony ? value(row.colony) : null });
@@ -115,14 +125,14 @@ export const colonies: Mode = {
 	id: "colonies", label: "Colonization", icon: "flag", near: true, noun: ["system", "systems"],
 	about: "Find a system worth claiming, and see why it is.",
 	presets: { label: "Fill in", items: colonyPresets },
-	advice: () => "Eddington only knows what players reported. It can’t see claims, free building sites or what a port will produce, so check those in the game. " +
+	advice: () => "Eddington only knows what players reported. It can’t see claims, permits, free building sites or what a port will produce, so check those in the game. " +
 		"For your own steel, titanium and CMM Composite, look for a Civilian surface port site on a landable rocky world with room for a Refinery Hub, and keep Refinery among the port’s top two economies.",
 	fields: [
 		slider("supplies", "Rocky and metal-rich worlds to land on."), slider("room", "Many worlds to build on."),
 		slider("special", "Rare worlds, life, rings and dark stars."), slider("location", "Near home, supplies, people and powers."),
 		{ key: "must_have", label: "Must have", main: true, kind: "many", initial: "", options: Object.keys(mustHaves), look: name => mustHaves[name], hint: "Leaves out systems where nobody has reported it." },
 		{ key: "claim_faction", label: "Claim from a faction", main: true, kind: "text", initial: "", maxBytes: 128, hint: "It must own a station with a colonization contact within 15 ly." },
-		{ key: "departure_power", label: "Claim from a power’s space", main: true, kind: "choice", options: powerOptions, initial: "" },
+		{ key: "departure_power", label: "Claim from a power’s space", main: true, kind: "choice", options: powerOptions, initial: "", hint: "It must control the system with that station." },
 		radius,
 		{ key: "home_system", label: "Home or supply system", kind: "text", initial: "", maxBytes: 128, hint: "Location then counts the distance to it, not to the start." },
 		{ key: "min_landable", label: "Minimum landable worlds", kind: "number", min: 1, max: 512, integer: true, initial: "" },
@@ -139,10 +149,10 @@ export const colonies: Mode = {
 	})),
 	limit: values => Number(values.limit),
 	columns: () => columns,
-	card: row => row.colony && <ColonyCard colony={row.colony} row={row} />,
+	card: (row, values) => row.colony && <ColonyCard colony={row.colony} row={row} values={values} />,
 	order: () => ({
 		text: "Best first, by what matters most to you.", sort: { column: "total", descending: true },
-		note: "Each score is a sum of points for things that players reported. A system that is not fully scanned can be better than its scores. Economies of ports follow Frontier’s notes, and how strong they get is players’ research.",
+		note: "Each score is a sum of points for things that players reported. A system that is not fully scanned can be better than its scores. Systems with a construction site are left out, unless later reports show that its claim has ended. Economies of ports follow Frontier’s notes, and how strong they get is players’ research.",
 	}),
 	widen: "Try a larger radius or fewer things that it must have.",
 	unknown: "Things that nobody reported don’t match.",

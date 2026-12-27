@@ -2,6 +2,7 @@
 .total { color: var(--muted); font-size: .9375rem; white-space: nowrap; }
 .total strong { color: var(--accent-strong); font: 700 2.25rem/1 var(--display); font-variant-numeric: tabular-nums; }
 .scan { font-size: .9375rem; }
+article .warning { color: var(--warn); font-size: .9375rem; }
 .scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 1rem 1.4rem; padding-block: .9rem; border-block: 1px solid var(--line); }
 .scores section { display: grid; align-content: start; gap: .4rem; min-width: 0; }
 .scores :is(ul, p) { margin: 0; padding: 0; list-style: none; color: var(--soft); font-size: .9375rem; }
@@ -13,3 +14,4 @@ article .facts { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
 .points li { display: flex; justify-content: space-between; gap: .8rem; }
 .points strong { color: var(--text); font-variant-numeric: tabular-nums; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.sum { margin: .8rem 0 0; color: var(--soft); font-variant-numeric: tabular-nums; }

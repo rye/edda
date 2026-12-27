@@ -47,7 +47,8 @@ const colony = (index: number) => {
 		port_economies: isKnown ? [{ economy: "refinery", bodies: amount }, { economy: "extraction", bodies: 3 }, { economy: "high_tech", bodies: 2 }, { economy: "industrial", bodies: 2 }] : [],
 		inhabited_within_15_ly: 3, nearest_inhabited: inhabited(6, 8.31), supply_hub: index === 3 ? null : inhabited(7, 12.8), power_support: inhabited(6, 8.31),
 		claim_station: index === 3 ? null : { id: "3700000002", name: "Merrin Hub", faction: "East India Company", allegiance: "empire", arrival_ls: 1299, docked_at: ago(6), largest_pad: "medium", distance_ly: 8.31, system: inhabited(6, 0) },
-		...index === 5 && { details_missing: true, scan: undefined, bodies: undefined, claim_station: null, rings: undefined, port_economies: undefined, refinery_world: undefined },
+		warnings: index === 1 ? [{ kind: "colonization_beacon", name: null, seen_at: ago(40) }] : index === 2 ? [{ kind: "unknown_population", name: null, seen_at: null }] : index === 3 ? [{ kind: "construction_site", name: "Orbital Construction Site: Tamsin Relay", seen_at: ago(130) }] : index === 4 ? [{ kind: "unknown_station", name: "Merrin Landing", seen_at: ago(12) }] : [],
+		...index === 5 && { details_missing: true, warnings: undefined, scan: undefined, bodies: undefined, claim_station: null, rings: undefined, port_economies: undefined, refinery_world: undefined },
 	};
 };
 

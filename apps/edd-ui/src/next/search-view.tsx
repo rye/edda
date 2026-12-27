@@ -30,7 +30,7 @@ export function SearchView() {
 	const client = useQueryClient();
 	const session = useContext(sessionContext);
 	const { token, commander, revision, onRefused } = session;
-	const url = movedSearch(usePageLocation().search as Readonly<Record<string, unknown>>);
+	const { search: url, left } = movedSearch(modes, usePageLocation().search as Readonly<Record<string, unknown>>);
 	const address = JSON.stringify(url);
 	const { mode, draft: submitted, invalid } = decodeSearch(modes, url);
 
@@ -140,6 +140,7 @@ export function SearchView() {
 		<section ref={section} tabIndex={-1} className="search-found" aria-label="Results" aria-busy={searching || undefined}>
 			{/* One live region that outlives each search, so every change of state is announced. */}
 			<div ref={status} className="search-status" role="status">
+				{left && <p className="search-note">This search has moved here from Systems, and now ranks what it finds.{left.length > 0 && ` Left out: ${left.join("; ")}.`}</p>}
 				{request ? <QueryStatus mode={mode} values={values} center={center} query={query} /> :
 					usable && center && <p>{center.pending ? "Looking up the center system…" : center.problem}{" "}
 						{center.retry && <Button icon="refresh-cw" onClick={center.retry}>Try again</Button>}</p>}

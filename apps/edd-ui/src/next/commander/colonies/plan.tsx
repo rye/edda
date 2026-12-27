@@ -18,27 +18,26 @@ import styles from "./colonies.module.css";
 import { about, siteReport, tons, useColonySystem, useGo, useShip, type ColonySystem, type Place } from "./data";
 import { Forecasts } from "./forecast";
 import { Load, Needs, useRoom } from "./needs";
-import { Back, BuildingOptions, NotDone, NotKept, Rules, standingWords, useDraft, type PlanView } from "./parts";
+import { Back, BuildingOptions, Rules, standingWords, useText, type PlanView } from "./parts";
 import { Steps } from "./steps";
-import type { Plans } from "./store";
+import type { Book, Draft } from "./store";
+import { Unsaved } from "./unsaved";
 
 const views = [{ id: "order", label: "Build order" }, { id: "bodies", label: "Bodies" }, { id: "economies", label: "Economies" }, { id: "shopping", label: "Shopping list" }] as const;
 
-export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["update"]; remove: (plan: Plan) => void }) {
+export function PlanPage({ plan, draft, book, remove }: { plan: Plan; draft?: Draft; book: Book; remove: (plan: Plan) => void }) {
 	const view = useTab(views, "view"), adding = (usePageLocation().search as Place).add !== undefined;
 	const system = useColonySystem(plan.system.address), record = system.data ?? undefined;
 	const linked = useMemo(() => plan.steps.flatMap(({ market }) => market ?? []), [plan.steps]);
 	const depots = useDepots(linked), ship = useShip(), go = useGo();
-	const [rejected, setRejected] = useState(false);
 	const reports = useMemo(() => new Map([...depots.data ?? []].flatMap(([id, depot]): [string, SiteReport][] => {
 		const report = siteReport(depot);
 		return report ? [[id, report]] : [];
 	})), [depots.data]);
 	const sites = useSites(true), known = useMemo(() => standingIn(plan.system, record?.stations ?? [], sites.data ?? []), [plan.system, record, sites.data]);
 	const overview = useMemo(() => overviewOf(plan, record ?? { name: plan.system.name }, reports, known), [plan, record, reports, known]);
-	const change: PlanView["change"] = async next => { const kept = await update(plan.id, next); setRejected(!kept); return kept; };
 	const left = useMemo(() => tonnes(shopping(overview.steps)), [overview]), exact = overview.steps.every(({ exact, state }) => exact || state === "built"), built = overview.steps.filter(({ state }) => state === "built").length;
-	const shared: PlanView = { plan, overview, record, change };
+	const shared: PlanView = { plan, overview, record, change: (next, typing) => book.change(plan.id, next, typing), settle: () => book.settle(plan.id) };
 	return <>
 		<Hero size="small" seed={plan.system.address} eyebrow={<Back />} title={<span className={styles.title}><SystemName name={plan.system.name} address={plan.system.address} /></span>} lede={goalOf(plan.goal)?.title ?? "A plan without a goal"}
 			actions={<Menu label="More" name="More about this plan" icon="ellipsis"><MenuItem icon="x" note="Nothing changes in the game." onClick={() => { remove(plan); void go({}, true); }}>Delete this plan</MenuItem></Menu>}
@@ -46,8 +45,7 @@ export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["
 				<Stat label="Built" value={`${built} of ${plan.steps.length}`} /><Stat label="Still to bring" value={exact ? tons(left) : `~${about(left)}`} note={ship && left > 0 ? `${plural(trips(left, ship.room)!, "trip")} with ${tons(ship.room)} each` : undefined} />
 				<Stat label="Points at the end" value={pointsText(overview.ledger.left)?.replaceAll(/tier (\d) points?/g, "T$1").replace(" and ", ", ") ?? "0"} />
 			</StatStrip>} tabs={<Tabs tabs={views} label="Plan" name="view" />} />
-		<NotKept />
-		{rejected && <Notice tone="danger">Your last change could not be kept. The plan is as it was before.</Notice>}
+		<Unsaved id={plan.id} draft={draft} book={book} setting={overview.setting} />
 		{Boolean(system.error) && !record && <ErrorNotice retry={() => void system.refetch()}>The bodies and stations of this system could not be loaded, so the plan can't check what fits. {explain(system.error)}</ErrorNotice>}
 		{Boolean(depots.error) && <ErrorNotice retry={() => void depots.refetch()}>Your construction reports could not be loaded, so the plan may be behind. {explain(depots.error)}</ErrorNotice>}
 		{system.isPending ? <Panel><Loading label="Loading the system" lines={8} /></Panel>
@@ -77,7 +75,7 @@ function Order(shared: PlanView & { missing: readonly Standing[] }) {
 			</Panel>
 			<Panel title="The whole system" note={`What all buildings do together, by estimate.${overview.large === 1 && overview.effects.technology === shipyardTechnology ? ` With a single large port, technology counts as ${shipyardTechnology} at least.` : ""}`}><Totals effects={overview.effects} /></Panel>
 			<Panel title="Points you already have" note="From buildings that this plan doesn't list."><Balance plan={plan} change={change} /></Panel>
-			<Notes key={plan.id} plan={plan} change={change} />
+			<Notes {...shared} />
 			<Rules />
 		</div>
 	</div>;
@@ -92,10 +90,9 @@ function Balance({ plan, change }: Pick<PlanView, "plan" | "change">) {
 	return <div className={styles.pair}>{field("two", "Tier 2")}{field("three", "Tier 3")}</div>;
 }
 
-function Notes({ plan, change }: Pick<PlanView, "plan" | "change">) {
-	const { text, set, done, failed } = useDraft(plan.notes, text => clean(text, limits.notes, true), notes => change(plan => ({ ...plan, notes })));
-	return <Panel title="Notes"><textarea className={styles.notes} aria-label="Notes" rows={5} maxLength={limits.notes} value={text} onChange={({ target }) => set(target.value)} onBlur={() => void done()} />
-		{failed && <NotDone again={() => void done()} />}</Panel>;
+function Notes({ plan, change, settle }: PlanView) {
+	return <Panel title="Notes"><textarea className={styles.notes} aria-label="Notes" rows={5} maxLength={limits.notes} onBlur={settle}
+		{...useText(plan.notes, text => clean(text, limits.notes, true), notes => change(plan => ({ ...plan, notes }), true))} /></Panel>;
 }
 
 /** What is in the system already and isn't in the plan: construction sites of the commander, and what somebody reported. */

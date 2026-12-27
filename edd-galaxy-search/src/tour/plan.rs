@@ -11,7 +11,7 @@
 
 /// The most stops of a tour, without its end. The plotter takes 64 places with the start
 /// and the ends to choose from, and an expedition keeps as many stops.
-pub(super) const MOST_VISITS: usize = 48;
+pub(super) const MOST_VISITS: usize = 60;
 /// What a place in a full tour costs, in shares of all the time or jumps.
 const PLACE_PRICES: [f64; 3] = [1.0, 4.0, 20.0];
 /// A stop like one that the tour has counts for so much of its worth, and one like two of

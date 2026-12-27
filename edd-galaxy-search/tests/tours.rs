@@ -7,7 +7,8 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	Done, GrandTour, PaceSamples, Place, StopRole, Task, TourEnd, TourSearch, Traveler, plan_tour,
+	Done, Gap, GrandTour, PaceSamples, Place, RouteRules, Sight, StopRole, Task, TourEnd,
+	TourSearch, Traveler, plan_tour, plot_route,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -135,10 +136,19 @@ impl Region {
 	}
 
 	async fn plan(&mut self, request: Value, traveler: Traveler) -> Result<GrandTour> {
+		self.plan_in(request, traveler, TIME).await
+	}
+
+	async fn plan_in(
+		&mut self,
+		request: Value,
+		traveler: Traveler,
+		time: Duration,
+	) -> Result<GrandTour> {
 		let search: TourSearch = serde_json::from_value(request)?;
 		let to = search.to_system.is_some().then(|| place(1, along(150.0)));
 		let from = place(1, along(0.0));
-		plan_tour(&mut self.db, &search, from, to, traveler, TIME).await
+		plan_tour(&mut self.db, &search, from, to, traveler, time).await
 	}
 }
 
@@ -262,11 +272,13 @@ async fn a_payday_takes_what_pays_and_ends_where_it_sells() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
-async fn first_light_looks_for_gaps_and_a_detour_has_to_be_worth_it() -> Result<()> {
+async fn first_light_goes_where_nobody_has_scanned() -> Result<()> {
 	let mut region = Region::new().await?;
 	region.system(3, beside(30.0), "Gap", Some((9, 1))).await?;
 	let seen = region.system(3, beside(45.0), "Seen", Some((9, 1))).await?;
-	let first = json!({"aim": "first_light", "minutes": 30, "rules": {"jump_range_ly": 20}});
+	// The game names no star like this, and nobody has scanned it.
+	region.system(5, beside(15.0), "Made up", None).await?;
+	let first = |minutes: u32| json!({"aim": "first_light", "minutes": minutes, "rules": {"jump_range_ly": 20}});
 	let traveler = Traveler {
 		done: Done {
 			systems: HashSet::from([seen]),
@@ -274,26 +286,74 @@ async fn first_light_looks_for_gaps_and_a_detour_has_to_be_worth_it() -> Result<
 		},
 		..Traveler::default()
 	};
-	let tour = region.plan(first, traveler).await?;
+	let tour = region.plan(first(30), traveler.clone()).await?;
 	check(&tour);
 	assert_eq!((stops(&tour), tour.end), (vec![30.0], TourEnd::Anywhere));
-	assert_eq!(tour.worth.missing_bodies, 8);
+	assert_eq!(
+		(tour.worth.missing_bodies, tour.worth.unscanned_systems),
+		(8, 0)
+	);
 	let Task::Find { state, missing, .. } = &tour.stops[0].tasks[0] else {
 		panic!()
 	};
-	assert_eq!((state.as_str(), *missing), ("missing_bodies", Some(8)));
+	assert_eq!((*state, *missing), (Gap::MissingBodies, Some(8)));
 
+	// Some that nobody has scanned are far out, and there is enough time to get there.
+	for number in 0..6 {
+		let at = beside(-165.0 - f64::from(number) * 15.0);
+		region.system(6, at, "Synthuea AB-C d1", None).await?;
+	}
+	let tour = region.plan(first(60), traveler.clone()).await?;
+	check(&tour);
+	assert_eq!(tour.worth.unscanned_systems, 6);
+	assert!(stops(&tour).iter().filter(|at| **at < 0.0).count() == 6);
+	assert!(!tour.is_full);
+	let is_unscanned = |task: &Task| {
+		matches!(
+			task,
+			Task::Find {
+				state: Gap::Unscanned,
+				missing: None,
+				..
+			}
+		)
+	};
+	let last = tour.stops.last().unwrap();
+	assert!(last.tasks.iter().all(is_unscanned));
+
+	// What the commander has scanned since then is not new to them.
+	let mut again = traveler;
+	again.done.systems.insert(address(6, beside(-165.0)));
+	let tour = region.plan(first(60), again).await?;
+	assert_eq!(tour.worth.unscanned_systems, 5);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_detour_has_to_be_worth_it_and_counts_from_the_plotted_way() -> Result<()> {
+	let mut region = Region::new().await?;
 	region.planet(60.0, 1_000_000, 200.0).await?;
 	region.planet(-60.0, 9_000_000, 200.0).await?;
-	let scenic = |extra: u32| json!({"aim": "scenic_route", "to_system": "there", "extra_jumps": extra, "rules": {"jump_range_ly": 20}});
+	let scenic = |extra: u32| json!({"aim": "scenic_route", "to_system": "there", "extra_jumps": extra, "look_for": "credits", "rules": {"jump_range_ly": 20}});
 	let tour = region.plan(scenic(2), Traveler::default()).await?;
 	check(&tour);
 	assert_eq!((stops(&tour), tour.end), (vec![60.0], TourEnd::Destination));
-	assert_eq!(tour.direct_jumps, Some(10));
+	let rules: RouteRules = serde_json::from_value(json!({"jump_range_ly": 20}))?;
+	let (from, to) = (place(1, along(0.0)), place(1, along(150.0)));
+	let direct = plot_route(&mut region.db, from, to, &rules, TIME).await?;
+	assert_eq!((tour.direct_jumps, direct.jumps), (Some(10), Some(10)));
 	assert!(tour.jumps <= 12);
 	let far = region.plan(scenic(10), Traveler::default()).await?;
 	check(&far);
 	assert_eq!(stops(&far), [-60.0, 60.0]);
+
+	// Without the time to plot it, nobody knows how long the direct way is.
+	let hasty = region
+		.plan_in(scenic(2), Traveler::default(), Duration::from_millis(1))
+		.await?;
+	assert_eq!((hasty.direct_jumps, hasty.is_plotted), (None, false));
+	assert!(hasty.is_best_so_far);
 
 	// The way there takes longer than the player has. That is still the plan.
 	let late = json!({"aim": "payday", "minutes": 10, "to_system": "there", "rules": {"jump_range_ly": 20}});
@@ -308,5 +368,89 @@ async fn first_light_looks_for_gaps_and_a_detour_has_to_be_worth_it() -> Result<
 	assert_eq!((none.stops.len(), none.is_out_of_range), (0, true));
 	assert_eq!(none.direct_jumps, None);
 	assert!(!tour.is_out_of_range);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_scenic_route_is_about_sights_of_different_kinds() -> Result<()> {
+	let mut region = Region::new().await?;
+	// Worlds that pay well, all at the start of the way.
+	for number in 1..=5 {
+		region
+			.planet(f64::from(number) * 15.0, 1_300_000, 200.0)
+			.await?;
+	}
+	let star = region
+		.system(4, beside(90.0), "Remnant", Some((1, 0)))
+		.await?;
+	sqlx::query("UPDATE galaxy.system SET star_class = 60 WHERE address = $1")
+		.bind(star)
+		.execute(&mut region.db)
+		.await?;
+	let rings = region
+		.system(4, beside(120.0), "Rings", Some((3, 1)))
+		.await?;
+	// A pair around a point in its middle, 8,976 km apart, and the larger one has rings.
+	for (body, parent, kind, axis, landable) in [
+		(1, None, 1, None, None),
+		(2, Some(1), 3, Some(0.000_04_f32), Some(true)),
+		(3, Some(1), 3, Some(0.000_02), Some(true)),
+	] {
+		sqlx::query("INSERT INTO galaxy.body (system_address, body_id, parent_id, kind, class, semi_major_axis_au, radius_km, arrival_ls, landable, designation, scanned_at)
+			VALUES ($1, $2, $3, $4, 105, $5, 3000 - 500 * $2::smallint, 40, $6, $2::text, now())")
+			.bind(rings)
+			.bind(body)
+			.bind(parent)
+			.bind(kind)
+			.bind(axis)
+			.bind(landable)
+			.execute(&mut region.db)
+			.await?;
+	}
+	sqlx::query("INSERT INTO galaxy.ring (system_address, body_id, ordinal, outer_radius_km) VALUES ($1, 2, 1, 6000)")
+		.bind(rings)
+		.execute(&mut region.db)
+		.await?;
+	let scenic = |extra: u32| json!({"aim": "scenic_route", "to_system": "there", "extra_jumps": extra, "rules": {"jump_range_ly": 20}});
+	let tour = region.plan(scenic(4), Traveler::default()).await?;
+	check(&tour);
+	let sights: Vec<_> = tour
+		.stops
+		.iter()
+		.flat_map(|stop| &stop.tasks)
+		.map(|task| match task {
+			Task::See {
+				sight,
+				companion_km,
+				ring_radii,
+				..
+			} => (*sight, companion_km.map(f64::round), *ring_radii),
+			_ => panic!(),
+		})
+		.collect();
+	assert!(
+		sights.contains(&(Sight::NeutronStar, None, None)),
+		"{sights:?}"
+	);
+	assert!(
+		sights.contains(&(Sight::ClosePair, Some(8976.0), Some(3.0))),
+		"{sights:?}"
+	);
+	assert!(sights.iter().any(|(sight, ..)| *sight == Sight::WaterWorld));
+	assert_eq!(tour.worth.sights, sights.len());
+	assert!(tour.jumps <= tour.direct_jumps.unwrap() + 4);
+
+	// The commander saw the star and the pair before.
+	let seen = Traveler {
+		done: Done {
+			systems: HashSet::from([star]),
+			bodies: HashSet::from([(rings, 2)]),
+			..Done::default()
+		},
+		..Traveler::default()
+	};
+	let tour = region.plan(scenic(4), seen).await?;
+	assert!(visits(&tour).iter().all(|at| *at <= 75.0));
 	Ok(())
 }

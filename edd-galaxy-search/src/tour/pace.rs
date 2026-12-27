@@ -150,6 +150,11 @@ impl Pace {
 		seconds(20.0, 30.0, 45.0)
 	}
 
+	/// To fly around something and enjoy it.
+	pub(super) const fn look() -> Seconds {
+		seconds(60.0, 120.0, 300.0)
+	}
+
 	/// To dock and sell, once the station is in sight.
 	pub(super) const fn sell() -> Seconds {
 		seconds(150.0, 240.0, 420.0)

@@ -1,10 +1,10 @@
 //! Runs one search from the command line: `search body '{"landable": true}' 0 0 0 100`.
 use anyhow::{Context, Result, bail};
 use edd_galaxy_search::{
-	DEFAULT_TIME, Near, RouteSearch, find_bodies, find_carrier_materials, find_changes,
-	find_colonies, find_gaps, find_markets, find_materials, find_stations, find_systems,
-	find_trades, list_terms, locate, plot_route, read_history, read_station, read_systems,
-	search_hotspots,
+	DEFAULT_TIME, Near, RouteSearch, TOUR_TIME, TourSearch, Traveler, find_bodies,
+	find_carrier_materials, find_changes, find_colonies, find_gaps, find_markets, find_materials,
+	find_stations, find_systems, find_trades, list_terms, locate, plan_tour, plot_route,
+	read_history, read_station, read_systems, search_hotspots,
 };
 use sqlx::{Connection, PgConnection};
 use std::time::Instant;
@@ -57,6 +57,18 @@ async fn main() -> Result<()> {
 					.context("unknown end")?,
 			);
 			serde_json::to_value(plot_route(&mut db, from, to, &search.rules, DEFAULT_TIME).await?)?
+		}
+		"tour" => {
+			// For a commander without a journal.
+			let search: TourSearch = serde_json::from_str(search)?;
+			let from = search.from_system.as_deref().unwrap_or_default();
+			let from = locate(&mut db, from).await?.context("unknown start")?;
+			let to = match &search.to_system {
+				Some(name) => Some(locate(&mut db, name).await?.context("unknown end")?),
+				None => None,
+			};
+			let traveler = Traveler::default();
+			serde_json::to_value(plan_tour(&mut db, &search, from, to, traveler, TOUR_TIME).await?)?
 		}
 		"history" => run!(read_history, ()),
 		"read-system" => run!(read_systems, ()),

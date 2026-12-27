@@ -29,6 +29,7 @@ impl Way {
 }
 
 /// A plotted leg of a tour.
+#[derive(Clone)]
 pub(super) struct Leg {
 	pub way: Way,
 	/// The stops after the first one. Empty without a route.

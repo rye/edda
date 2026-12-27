@@ -2,7 +2,8 @@
 //! has already done.
 use super::pace::{Pace, Seconds};
 use super::plan::Step;
-use super::{Done, Find};
+use super::sights::{self, Section, Sight};
+use super::{Done, Find, firsts};
 use crate::{
 	BodyOrder, BodySearch, CatalogState, Found, Near, Place, SystemSearch, find_bodies,
 	find_systems,
@@ -11,17 +12,27 @@ use anyhow::Result;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use sqlx::PgConnection;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+	collections::BTreeMap,
+	mem::{Discriminant, discriminant},
+	time::Duration,
+};
 
 /// Bodies of one system in a plan. More would hide what matters.
 const MOST_TASKS: usize = 6;
+/// Different sights of one system.
+const MOST_SIGHTS: usize = 3;
 /// What a system without a reported number of bodies probably has, for the time.
 const USUAL_BODIES: u32 = 8;
-/// What such a system counts for, in bodies that nobody has reported.
-const UNKNOWN_BODIES: f64 = 3.0;
+/// What a chance to be the first is worth. A star without any scan is the best one. If
+/// only a number or a few bodies are missing, somebody was there and reported the rest.
+const UNSCANNED: f64 = 10.0;
+/// More, because no report from there has a date. It is known from routes only, or so.
+const UNDATED: f64 = 12.0;
+const NO_TOTAL: f64 = 3.0;
+const MISSING_BODY: f64 = 1.0 / 3.0;
 /// One gap counts for so many bodies at most. More are often a mistake in the reports.
 const MOST_BODIES: f64 = 12.0;
-/// A first footfall counts for so many bodies, because it takes about as long.
 const FOOTFALL: f64 = 8.0;
 
 /// Something to do in a system, and why.
@@ -44,7 +55,7 @@ pub enum Task {
 	},
 	/// Look for all bodies of a system that lacks some in the public reports.
 	Find {
-		state: String,
+		state: Gap,
 		reported_total: Option<u32>,
 		/// Bodies of that total that nobody has reported.
 		missing: Option<u32>,
@@ -53,12 +64,39 @@ pub enum Task {
 		reported_at: Option<String>,
 		seconds: Seconds,
 	},
+	/// Fly there and look.
+	See {
+		sight: Sight,
+		/// Without a `body_id` it is the arrival star.
+		#[serde(flatten)]
+		body: TaskBody,
+		landable: Option<bool>,
+		/// How far the rings reach, in radii of the planet.
+		ring_radii: Option<f64>,
+		/// The other planet of a close pair, and what is between their centers.
+		companion: Option<String>,
+		companion_km: Option<f64>,
+		/// The estimate for a scan and a map. It doesn't decide anything.
+		credits: Option<i64>,
+	},
+}
+
+/// What a system lacks in the public reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gap {
+	/// No star or planet is on file, and no number of bodies.
+	Unscanned,
+	/// Some are, and nobody has reported how many there are.
+	NoTotal,
+	/// Fewer are than somebody reported.
+	MissingBodies,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TaskBody {
 	#[serde(serialize_with = "text")]
-	pub body_id: i64,
+	pub body_id: Option<i64>,
 	pub body: Option<String>,
 	pub class: Option<String>,
 	pub arrival_ls: Option<f64>,
@@ -71,11 +109,14 @@ pub struct TaskBody {
 }
 
 #[expect(
-	clippy::trivially_copy_pass_by_ref,
-	reason = "serde passes a reference"
+	clippy::ref_option,
+	reason = "serde passes a reference to the whole field"
 )]
-fn text<S: Serializer>(id: &i64, to: S) -> Result<S::Ok, S::Error> {
-	to.collect_str(id)
+fn text<S: Serializer>(id: &Option<i64>, to: S) -> Result<S::Ok, S::Error> {
+	match id {
+		Some(id) => to.collect_str(id),
+		None => to.serialize_none(),
+	}
 }
 
 impl Task {
@@ -85,22 +126,41 @@ impl Task {
 			Self::Map { credits, .. } => *credits as f64,
 			Self::Land { .. } if find == Find::Footfalls => 1.0,
 			Self::Land { .. } => FOOTFALL,
-			Self::Find { missing, .. } => missing.map_or(UNKNOWN_BODIES, |missing| {
-				f64::from(missing).min(MOST_BODIES)
-			}),
+			Self::Find {
+				state,
+				missing,
+				reported_at,
+				..
+			} => match state {
+				Gap::Unscanned if reported_at.is_none() => UNDATED,
+				Gap::Unscanned => UNSCANNED,
+				Gap::NoTotal => NO_TOTAL,
+				Gap::MissingBodies => {
+					f64::from(missing.unwrap_or(0)).min(MOST_BODIES) * MISSING_BODY
+				}
+			},
+			Self::See { sight, body, .. } => sights::worth(*sight, body.biological),
 		}
 	}
 
 	const fn body(&self) -> Option<&TaskBody> {
 		match self {
-			Self::Map { body, .. } | Self::Land { body } => Some(body),
+			Self::Map { body, .. } | Self::Land { body } | Self::See { body, .. } => Some(body),
 			Self::Find { .. } => None,
 		}
 	}
 
+	/// The same for the same thing to do in a system.
+	fn key(&self) -> (Discriminant<Self>, Option<i64>) {
+		let body = self.body().and_then(|body| body.body_id);
+		(discriminant(self), body)
+	}
+
 	pub(super) const fn seconds_mut(&mut self) -> &mut Seconds {
 		match self {
-			Self::Map { body, .. } | Self::Land { body } => &mut body.seconds,
+			Self::Map { body, .. } | Self::Land { body } | Self::See { body, .. } => {
+				&mut body.seconds
+			}
 			Self::Find { seconds, .. } => seconds,
 		}
 	}
@@ -139,14 +199,46 @@ impl Spot {
 			.collect()
 	}
 
+	/// The most worthwhile kind of sight here.
+	pub(super) fn sight(&self) -> Option<Sight> {
+		self.tasks.iter().find_map(|task| match task {
+			Task::See { sight, .. } => Some(*sight),
+			_ => None,
+		})
+	}
+
+	/// Adds a sight. One of each kind is enough, the best one.
+	fn see(&mut self, task: Task) {
+		let kind = |task: &Task| match task {
+			Task::See { sight, .. } => Some(*sight),
+			_ => None,
+		};
+		let worth = |task: &Task| task.worth(Find::Sights);
+		let same = self.tasks.iter().position(|own| kind(own) == kind(&task));
+		match same {
+			Some(own) if worth(&self.tasks[own]) >= worth(&task) => {}
+			Some(own) => self.tasks[own] = task,
+			None => self.tasks.push(task),
+		}
+	}
+
 	/// Puts the tasks in order and says what they take.
 	fn weigh(&mut self, find: Find, pace: &Pace) {
 		let rate = |task: &Task| {
 			let time = visit(std::slice::from_ref(task), pace);
 			task.worth(find) / time.1.likely.max(1.0)
 		};
-		self.tasks.sort_by(|a, b| rate(b).total_cmp(&rate(a)));
-		self.tasks.truncate(MOST_TASKS);
+		if find == Find::Sights {
+			// The best one says what kind of a stop it is.
+			self.tasks
+				.sort_by(|a, b| b.worth(find).total_cmp(&a.worth(find)));
+			self.tasks.truncate(MOST_SIGHTS);
+		} else {
+			self.tasks.sort_by(|a, b| rate(b).total_cmp(&rate(a)));
+			self.tasks.truncate(MOST_TASKS);
+		}
+		self.times.truncate(1);
+		self.worth.truncate(1);
 		let mut worth = 0.0;
 		for count in 1..=self.tasks.len() {
 			worth += self.tasks[count - 1].worth(find);
@@ -180,8 +272,11 @@ fn visit(tasks: &[Task], pace: &Pace) -> (Vec<Task>, Seconds) {
 			}
 			Task::Map { .. } => pace.cruise(there - at) + pace.probe(),
 			Task::Land { .. } => pace.cruise(there - at) + pace.land.value,
+			// The arrival star is there already.
+			Task::See { .. } if there <= 0.0 => Pace::look(),
+			Task::See { .. } => pace.cruise(there - at) + Pace::look(),
 		};
-		if place == 0 && there >= 0.0 {
+		if place == 0 && there > 0.0 {
 			time += Pace::find_one();
 		}
 		at = there.max(at);
@@ -208,42 +303,107 @@ pub(super) struct Spots {
 }
 
 impl Spots {
-	/// Adds what is near a point. What was found before stays as it was.
-	pub(super) async fn look(
+	/// Adds bodies near a point. What was found before stays as it was.
+	pub(super) async fn look_for_bodies(
 		&mut self,
 		db: &mut PgConnection,
 		look: &Look<'_>,
 		near: &Near,
 		time: Duration,
 	) -> Result<()> {
-		let mut found: BTreeMap<i64, Spot> = BTreeMap::new();
-		let searches = u32::from(look.find.has_systems()) + u32::from(look.find.has_bodies());
-		let time = time / searches.max(1);
-		if look.find.has_bodies() {
-			let rows = find_bodies(db, &look.bodies(), near, time).await?;
-			for row in self.rows(rows) {
-				look.body(&mut found, &row);
-			}
+		let mut found = BTreeMap::new();
+		let rows = find_bodies(db, &look.bodies(), near, time).await?;
+		for row in self.rows(rows) {
+			look.body(&mut found, &row);
 		}
-		if look.find.has_systems() {
-			let search = SystemSearch {
-				catalog: vec![
-					CatalogState::Undated,
-					CatalogState::NoTotal,
-					CatalogState::MissingBodies,
-				],
-				..SystemSearch::default()
-			};
-			let rows = find_systems(db, &search, near, time).await?;
-			for row in self.rows(rows) {
+		self.add(found, look);
+		Ok(())
+	}
+
+	/// Adds systems near a point that nobody has scanned, and returns how many there are.
+	pub(super) async fn look_for_unscanned(
+		&mut self,
+		db: &mut PgConnection,
+		look: &Look<'_>,
+		near: &Near,
+		time: Duration,
+	) -> Result<usize> {
+		let mut found = BTreeMap::new();
+		let rows = firsts::find(db, near, time).await?;
+		self.is_cut_short |= rows.is_none();
+		for row in rows.unwrap_or_default() {
+			look.system(&mut found, &row);
+		}
+		let count = found.values().filter(|spot| !spot.tasks.is_empty()).count();
+		self.add(found, look);
+		Ok(count)
+	}
+
+	/// Adds systems near a point that somebody scanned, but not all of them. Not those
+	/// without any scan: near inhabited space these are locked or made up.
+	pub(super) async fn look_for_missing(
+		&mut self,
+		db: &mut PgConnection,
+		look: &Look<'_>,
+		near: &Near,
+		time: Duration,
+	) -> Result<()> {
+		let mut found = BTreeMap::new();
+		let search = SystemSearch {
+			catalog: vec![CatalogState::NoTotal, CatalogState::MissingBodies],
+			..SystemSearch::default()
+		};
+		let rows = find_systems(db, &search, near, time).await?;
+		for row in self.rows(rows) {
+			if row["catalog"]["cataloged"] != 0 {
 				look.system(&mut found, &row);
 			}
 		}
-		for (address, mut spot) in found {
+		self.add(found, look);
+		Ok(())
+	}
+
+	/// Adds sights of one kind along a part of the way.
+	pub(super) async fn look_for_sights(
+		&mut self,
+		db: &mut PgConnection,
+		look: &Look<'_>,
+		(kind, section, widest): (sights::Kind, &Section, f64),
+		time: Duration,
+	) -> Result<()> {
+		let rows = sights::find(db, kind, section, widest, look.max_arrival_ls, time).await?;
+		self.is_cut_short |= rows.is_none();
+		for row in rows.unwrap_or_default() {
+			let Some(task) = sights::task(&row) else {
+				continue;
+			};
+			let Some(spot) = spot(&mut self.found, &row["system"]) else {
+				continue;
+			};
+			let address = spot.place.address;
+			let is_done = match task.body().and_then(|body| body.body_id) {
+				Some(id) => look.done.bodies.contains(&(address, id)),
+				None => look.done.systems.contains(&address),
+			};
+			if !is_done {
+				spot.see(task);
+			}
 			spot.weigh(look.find, look.pace);
-			self.found.entry(address).or_insert(spot);
 		}
 		Ok(())
+	}
+
+	fn add(&mut self, found: BTreeMap<i64, Spot>, look: &Look<'_>) {
+		for (address, mut spot) in found {
+			if let Some(known) = self.found.remove(&address) {
+				let tasks = known.tasks.into_iter();
+				let is_new = |task: &Task| spot.tasks.iter().all(|own| own.key() != task.key());
+				let more: Vec<_> = tasks.filter(is_new).collect();
+				spot.tasks.extend(more);
+			}
+			spot.weigh(look.find, look.pace);
+			self.found.insert(address, spot);
+		}
 	}
 
 	fn rows(&mut self, found: Found) -> Vec<Value> {
@@ -279,7 +439,7 @@ impl Look<'_> {
 		let key = (spot.place.address, body_id);
 		let claims = &row["claims"];
 		let mut body = TaskBody {
-			body_id,
+			body_id: Some(body_id),
 			body: string(&row["name"]),
 			class: string(&row["class"]),
 			arrival_ls: row["arrival_ls"].as_f64(),
@@ -318,10 +478,16 @@ impl Look<'_> {
 			return;
 		}
 		let catalog = &row["catalog"];
+		let missing = number(&catalog["gap"]);
+		let state = match number(&catalog["cataloged"]) {
+			_ if missing.is_some() => Gap::MissingBodies,
+			Some(0) | None => Gap::Unscanned,
+			Some(_) => Gap::NoTotal,
+		};
 		spot.tasks.push(Task::Find {
-			state: string(&catalog["state"]).unwrap_or_default(),
+			state,
 			reported_total: number(&catalog["reported_total"]),
-			missing: number(&catalog["gap"]),
+			missing,
 			route_only: catalog["route_only"] == true,
 			reported_at: string(&row["updated_at"]),
 			seconds: Seconds::default(),
@@ -333,7 +499,7 @@ pub(super) fn string(value: &Value) -> Option<String> {
 	value.as_str().map(str::to_owned)
 }
 
-fn number(value: &Value) -> Option<u32> {
+pub(super) fn number(value: &Value) -> Option<u32> {
 	value.as_u64().and_then(|number| number.try_into().ok())
 }
 

@@ -80,9 +80,9 @@ pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, CatalogState, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;
 pub use tour::{
-	AskedStop, Done, Find, GrandTour, Market, Pace, PaceSamples, Rate, Seconds, StopRole,
-	TOUR_TIME, Task, TaskBody, TourAim, TourEnd, TourSearch, TourStart, TourStop, Traveler, Worth,
-	plan_tour,
+	AskedStop, Done, Find, Gap, GrandTour, Market, Pace, PaceSamples, Rate, Seconds, Sight,
+	StopRole, TOUR_TIME, Task, TaskBody, TourAim, TourEnd, TourSearch, TourStart, TourStop,
+	Traveler, Worth, plan_tour,
 };
 
 /// The answer to a search near a point.

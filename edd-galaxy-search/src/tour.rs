@@ -10,6 +10,7 @@ use anyhow::{Result, ensure};
 use plan::{MOST_VISITS, Problem, Solver, Tour, Visit};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sights::Section;
 use spots::{Look, Spot, Spots};
 use sqlx::PgConnection;
 use std::{
@@ -18,15 +19,18 @@ use std::{
 };
 use ways::{Leg, Way};
 
+mod firsts;
 mod pace;
 mod plan;
+mod sights;
 mod spots;
 #[cfg(test)]
 mod tests;
 mod ways;
 
 pub use pace::{Pace, PaceSamples, Rate, Seconds};
-pub use spots::{Task, TaskBody};
+pub use sights::Sight;
+pub use spots::{Gap, Task, TaskBody};
 
 /// The time that one plan may take.
 pub const TOUR_TIME: Duration = Duration::from_secs(14);
@@ -41,10 +45,26 @@ const FARTHEST: f64 = 480.0;
 const ENOUGH: usize = 60;
 /// Points along a way to look around.
 const POINTS: usize = 6;
-/// Places between which real jumps are counted, and fewer if they are far apart.
-const SHORTLIST: usize = 40;
-const SHORTLIST_FAR: usize = 20;
-const FAR: f64 = 800.0;
+/// How far to look for stars that nobody has scanned, in light-years from the start. They
+/// are far from where most players are, and more of them are in some directions.
+const RINGS: [f64; 5] = [200.0, 350.0, 500.0, 700.0, 900.0];
+/// How far around a point to look for them.
+const CLUSTER: f64 = 50.0;
+/// About how long it takes to jump to the next one and scan it.
+const NEXT_UNSCANNED: f64 = 150.0;
+/// The longest part of the way in which one search looks for sights, in light-years.
+const SECTION: f64 = 150.0;
+/// How far off the way a place can be, for each jump that the player allows.
+const DETOUR: f64 = 0.7;
+/// The kinds of sights come before the parts of the way in the groups of a plan.
+const KINDS_OF_SIGHTS: usize = 16;
+/// Places between which real jumps are counted, with the start and the ends, and stops to
+/// choose from if they are far apart.
+const MOST_PLACES: usize = 64;
+const SHORTLIST_FAR: usize = 32;
+const FAR: f64 = 1000.0;
+/// If a tour is full and so much of the time is left, the player should know.
+const MUCH_LEFT: f64 = 0.15;
 /// Stations to choose the end from.
 const MOST_ENDS: usize = 8;
 /// How much of the range a jump uses before the real ones are known.
@@ -80,16 +100,9 @@ pub enum Find {
 	Footfalls,
 	/// Both of these.
 	Firsts,
-}
-
-impl Find {
-	const fn has_systems(self) -> bool {
-		matches!(self, Self::NewBodies | Self::Firsts)
-	}
-
-	const fn has_bodies(self) -> bool {
-		!matches!(self, Self::NewBodies)
-	}
+	/// Rare stars, living worlds, rings, close pairs and life. Of each some, and not all
+	/// in one place.
+	Sights,
 }
 
 /// A stop of an earlier plan.
@@ -125,8 +138,9 @@ pub struct TourSearch {
 	pub extra_jumps: Option<u16>,
 	/// The range is needed, as for a route.
 	pub rules: RouteRules,
-	/// What counts. If left out, credits for `payday` and `scenic_route`, and firsts for
-	/// `first_light`. A `payday` is for credits only.
+	/// What counts. If left out, credits for a `payday`, firsts for `first_light`, and
+	/// sights for a `scenic_route`. A `payday` is for credits only, and only a
+	/// `scenic_route` can be for sights.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub look_for: Option<Find>,
 	/// Whether to end where the data can be sold. If left out, only a `payday` does. Not
@@ -140,7 +154,7 @@ pub struct TourSearch {
 	/// left out.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub max_arrival_ls: Option<f32>,
-	/// Stops of an earlier plan in the order to keep, at most 24. Others can come between
+	/// Stops of an earlier plan in the order to keep, at most 60. Others can come between
 	/// them.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub stops: Vec<AskedStop>,
@@ -228,10 +242,13 @@ pub struct Worth {
 	pub planets_to_map: usize,
 	/// Of which a report said that nobody had mapped them.
 	pub maybe_first_maps: usize,
-	/// Systems that lack bodies in the public reports, and how many are known to lack.
+	/// Systems that lack bodies in the public reports. Of some of them nobody has
+	/// reported any body, and of others it is known how many are missing.
 	pub systems_to_scan: usize,
+	pub unscanned_systems: usize,
 	pub missing_bodies: u32,
 	pub maybe_first_footfalls: usize,
+	pub sights: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -247,9 +264,14 @@ pub struct GrandTour {
 	pub end: TourEnd,
 	/// Whether every leg has a plotted route. If not, some jumps are estimates.
 	pub is_plotted: bool,
-	/// The time was up, or there was more to look at than one plan can. Another try can
-	/// be better.
+	/// A route was not counted or plotted to its end, or the planner stopped before it was
+	/// through. Another try can be better.
 	pub is_best_so_far: bool,
+	/// The time was up before everything around was looked at. There can be more to do.
+	pub is_search_cut_short: bool,
+	/// The tour has as many stops as it can, and much of the time is left. The next one can
+	/// begin where it ends.
+	pub is_full: bool,
 	/// No route within the range leads to the destination, to a pinned stop, or to
 	/// anything that there is to do. Then there are no stops.
 	pub is_out_of_range: bool,
@@ -257,7 +279,9 @@ pub struct GrandTour {
 	/// than asked for. Then there is nothing else in the tour.
 	pub is_over: bool,
 	pub jumps: usize,
-	/// The jumps without any detour. Only with a destination.
+	/// The jumps of the plotted way to the destination without any stop. None without a
+	/// destination, and if that way could not be plotted. Then nobody knows how many jumps
+	/// the stops add.
 	pub direct_jumps: Option<usize>,
 	pub time: Seconds,
 	/// The time that was asked for, and what of it is kept in reserve.
@@ -307,6 +331,10 @@ impl TourSearch {
 			refuse("a payday looks for credits only")
 		);
 		ensure!(
+			is_scenic || self.find() != Find::Sights,
+			refuse("only a scenic_route looks for sights")
+		);
+		ensure!(
 			self.to_system.is_none() || self.sell != Some(true),
 			refuse("give either to_system or sell")
 		);
@@ -336,8 +364,9 @@ impl TourSearch {
 
 	fn find(&self) -> Find {
 		self.look_for.unwrap_or(match self.aim {
-			TourAim::Payday | TourAim::ScenicRoute => Find::Credits,
+			TourAim::Payday => Find::Credits,
 			TourAim::FirstLight => Find::Firsts,
+			TourAim::ScenicRoute => Find::Sights,
 		})
 	}
 
@@ -367,6 +396,15 @@ impl TourSearch {
 			(_, time) => time.unwrap_or(3600.0) / 60.0 / 3.0,
 		};
 		(jumps * self.rules.jump_range_ly).clamp(NEAREST, FARTHEST)
+	}
+
+	/// How many stops there can be. A look at every second star is enough on a way.
+	fn most_visits(&self, direct: f64) -> usize {
+		if self.find() == Find::Sights {
+			whole((direct / 2.0).clamp(4.0, 24.0))
+		} else {
+			MOST_VISITS
+		}
 	}
 
 	fn extra(&self) -> u16 {
@@ -413,10 +451,15 @@ pub async fn plan_tour(
 		asked: HashMap::new(),
 		ends: Vec::new(),
 		choices: 0,
+		direct: None,
 		is_cut_short: false,
+		is_search_cut_short: false,
 		is_out_of_range: false,
 	};
-	planner.look().await?;
+	planner.plot_direct().await?;
+	if !planner.is_out_of_range {
+		planner.look().await?;
+	}
 	planner.run().await
 }
 
@@ -457,7 +500,12 @@ struct Planner<'a> {
 	ends: Vec<End>,
 	/// The spots before the shortlist.
 	choices: usize,
+	/// The plotted way to the destination without any stop.
+	direct: Option<Leg>,
+	/// A leg or the plan was not worked out to its end.
 	is_cut_short: bool,
+	/// Not everything around was looked at.
+	is_search_cut_short: bool,
 	is_out_of_range: bool,
 }
 
@@ -469,6 +517,28 @@ struct Plotted {
 }
 
 impl Planner<'_> {
+	/// Plots the way to the destination, because the detours are measured by it.
+	async fn plot_direct(&mut self) -> Result<()> {
+		let Some(to) = self.to else {
+			return Ok(());
+		};
+		let time = self.clock.until(0.25);
+		if time < Duration::from_millis(100) {
+			return Ok(());
+		}
+		let legs = ways::plot(self.db, &[self.from, to], &self.search.rules, time).await?;
+		self.direct = legs.into_iter().next();
+		self.is_out_of_range = self.direct.as_ref().map(|leg| leg.way) == Some(Way::None);
+		Ok(())
+	}
+
+	fn direct_jumps(&self) -> Option<f64> {
+		match self.direct.as_ref()?.way {
+			Way::Jumps(jumps) => Some(jumps),
+			Way::None | Way::Unknown => None,
+		}
+	}
+
 	/// Finds things to do.
 	async fn look(&mut self) -> Result<()> {
 		let mut spots = Spots::default();
@@ -484,27 +554,16 @@ impl Planner<'_> {
 			done: &done,
 			pace: &pace,
 		};
-		let areas = self.areas();
-		let count = areas.len();
-		for (number, (near, is_needed)) in areas.into_iter().enumerate() {
-			if !is_needed && spots.found.len() >= ENOUGH {
-				break;
-			}
-			let left = self.clock.until(0.4);
-			if left < Duration::from_millis(100) {
-				spots.is_cut_short = true;
-				break;
-			}
-			// The first one can be the most work, and later ones are for what it lacks.
-			let share = u32::try_from((count - number).min(3))?;
-			let time = left / share;
-			spots.look(self.db, &look, &near, time).await?;
+		match look.find {
+			Find::Credits | Find::Footfalls => self.look_for_bodies(&mut spots, &look).await?,
+			Find::NewBodies | Find::Firsts => self.look_for_firsts(&mut spots, &look).await?,
+			Find::Sights => self.look_for_sights(&mut spots, &look).await?,
 		}
 		self.look_at_asked(&mut spots, &look).await?;
 		for dropped in &self.search.dropped {
 			spots.found.remove(&address(dropped)?);
 		}
-		self.is_cut_short = spots.is_cut_short;
+		self.is_search_cut_short = spots.is_cut_short;
 		self.spots = spots
 			.found
 			.into_values()
@@ -512,6 +571,139 @@ impl Planner<'_> {
 			.collect();
 		self.choices = self.spots.len();
 		Ok(())
+	}
+
+	/// The time for one of so many searches that are left. The first one can be the most
+	/// work, and later ones are for what it lacks. None if it is up.
+	fn share(&self, searches: usize) -> Option<Duration> {
+		let left = self.clock.until(0.45);
+		let share = u32::try_from(searches.clamp(1, 3)).unwrap_or(1);
+		(left >= Duration::from_millis(100)).then(|| left / share)
+	}
+
+	async fn look_for_bodies(&mut self, spots: &mut Spots, look: &Look<'_>) -> Result<()> {
+		let areas = self.areas();
+		let count = areas.len();
+		for (number, (near, is_needed)) in areas.into_iter().enumerate() {
+			if !is_needed && spots.found.len() >= ENOUGH {
+				break;
+			}
+			let Some(time) = self.share(count - number) else {
+				spots.is_cut_short = true;
+				break;
+			};
+			spots.look_for_bodies(self.db, look, &near, time).await?;
+		}
+		Ok(())
+	}
+
+	/// Looks for stars that nobody has scanned: near the start or along the way, and then in
+	/// all directions, farther and farther, until one place has enough of them for the time.
+	async fn look_for_firsts(&mut self, spots: &mut Spots, look: &Look<'_>) -> Result<()> {
+		let budget = self.search.budget().unwrap_or(3600.0);
+		let wanted = whole(budget / NEXT_UNSCANNED).clamp(4, MOST_VISITS);
+		let mut areas: Vec<_> = self.areas().into_iter().map(|(near, _)| near).collect();
+		if self.to.is_none() {
+			areas.truncate(1);
+		}
+		let mut best = (0, self.from.position_ly);
+		for (number, near) in areas.iter().enumerate() {
+			let near = around(near.center, near.radius_ly.min(2.0 * CLUSTER));
+			let Some(time) = self.share(areas.len() - number + 1) else {
+				break;
+			};
+			let count = spots.look_for_unscanned(self.db, look, &near, time).await?;
+			if count > best.0 {
+				best = (count, near.center);
+			}
+		}
+		let rings = RINGS.iter().filter(|_| self.to.is_none());
+		// As far as a third of the time gets, but not beyond what the plotter can count.
+		let reach = budget / 60.0 / 3.0 * self.search.rules.jump_range_ly;
+		for ring in rings.take_while(|ring| **ring <= reach) {
+			if best.0 >= wanted {
+				break;
+			}
+			for center in directions(self.from.position_ly, *ring) {
+				let Some(time) = self.share(3) else {
+					break;
+				};
+				let near = around(center, CLUSTER);
+				let count = spots.look_for_unscanned(self.db, look, &near, time).await?;
+				if count > best.0 {
+					best = (count, center);
+				}
+			}
+		}
+		if look.find == Find::Firsts {
+			let mut centers: Vec<_> = areas.iter().map(|near| near.center).collect();
+			if !centers.contains(&best.1) {
+				centers.push(best.1);
+			}
+			for (number, center) in centers.iter().enumerate() {
+				let near = around(*center, 2.0 * CLUSTER);
+				let Some(time) = self.share(centers.len() - number + 1) else {
+					break;
+				};
+				spots.look_for_bodies(self.db, look, &near, time).await?;
+			}
+		}
+		// Counting the bodies of every system around takes long, so it is for when little
+		// else was found.
+		if spots.found.len() < wanted
+			&& let Some(time) = self.share(1)
+		{
+			let near = around(self.from.position_ly, CLUSTER);
+			spots.look_for_missing(self.db, look, &near, time).await?;
+		}
+		spots.is_cut_short |= self.share(1).is_none();
+		Ok(())
+	}
+
+	/// Looks for sights along the way, one kind after the other, so that no part of the way
+	/// is left out if the time is up.
+	async fn look_for_sights(&mut self, spots: &mut Spots, look: &Look<'_>) -> Result<()> {
+		let sections = self.sections();
+		let widest = self.widest();
+		let count = sections.len() * sights::KINDS.len();
+		let mut number = 0;
+		for kind in sights::KINDS {
+			for section in &sections {
+				let Some(time) = self.share(count - number) else {
+					spots.is_cut_short = true;
+					return Ok(());
+				};
+				let what = (kind, section, widest);
+				spots.look_for_sights(self.db, look, what, time).await?;
+				number += 1;
+			}
+		}
+		Ok(())
+	}
+
+	/// How far off the way a sight can be.
+	fn widest(&self) -> f64 {
+		let jumps = f64::from(self.search.extra().max(1)) / 2.0;
+		jumps * self.search.rules.jump_range_ly * DETOUR
+	}
+
+	/// The parts of the way, all of it if it is short.
+	fn sections(&self) -> Vec<Section> {
+		let from = self.from.position_ly;
+		let to = self.to.map_or(from, |to| to.position_ly);
+		let length = distance(from, to);
+		let count = whole((length / SECTION).ceil()).clamp(1, POINTS);
+		#[expect(clippy::cast_precision_loss, reason = "a few parts")]
+		let part = |place: usize| {
+			let middle = (place as f64 + 0.5) / count as f64;
+			let half = (0.5 / count as f64).min(SECTION / 2.0 / length.max(1.0));
+			let at = |share| [0, 1, 2].map(|axis| from[axis] + share * (to[axis] - from[axis]));
+			Section {
+				from: at(middle - half),
+				to: at(middle + half),
+			}
+		};
+		(0..count).map(part).collect()
 	}
 
 	fn is_pinned(&self, spot: &Spot) -> bool {
@@ -571,14 +763,9 @@ impl Planner<'_> {
 			return Ok(());
 		}
 		for (place, name) in places(self.db, missing).await? {
-			let near = Near {
-				center: place.position_ly,
-				radius_ly: 0.5,
-				limit: 100,
-			};
 			let time = self.clock.until(0.5).min(Duration::from_millis(500));
 			if time >= Duration::from_millis(50) {
-				spots.look(self.db, look, &near, time).await?;
+				self.look_here(spots, look, place.position_ly, time).await?;
 			}
 			let bare = || Spot::bare(place, name);
 			spots.found.entry(place.address).or_insert_with(bare);
@@ -586,7 +773,37 @@ impl Planner<'_> {
 		Ok(())
 	}
 
+	async fn look_here(
+		&mut self,
+		spots: &mut Spots,
+		look: &Look<'_>,
+		here: [f64; 3],
+		time: Duration,
+	) -> Result<()> {
+		let near = around(here, 0.5);
+		if matches!(look.find, Find::NewBodies | Find::Firsts) {
+			spots.look_for_unscanned(self.db, look, &near, time).await?;
+			spots.look_for_missing(self.db, look, &near, time).await?;
+		}
+		if look.find == Find::Sights {
+			let here = Section {
+				from: here,
+				to: here,
+			};
+			for kind in sights::KINDS {
+				let what = (kind, &here, 0.5);
+				spots.look_for_sights(self.db, look, what, time).await?;
+			}
+		} else if look.find != Find::NewBodies {
+			spots.look_for_bodies(self.db, look, &near, time).await?;
+		}
+		Ok(())
+	}
+
 	async fn run(mut self) -> Result<GrandTour> {
+		if self.is_out_of_range {
+			return Ok(self.answer(&Plotted::default(), TourEnd::Destination));
+		}
 		let mut end = TourEnd::Anywhere;
 		if let Some(to) = self.to {
 			end = TourEnd::Destination;
@@ -600,21 +817,17 @@ impl Planner<'_> {
 			end = self.find_ends().await?;
 		}
 		self.shortlist();
-		let (plotted, direct) = self.plot().await?;
+		let mut plotted = self.plot().await?;
 		// Real routes can be longer than they looked.
-		let has_stops = |plotted: &Plotted| !plotted.tour.visits.is_empty();
-		let is_empty = plotted.as_ref().is_none_or(|plotted| !has_stops(plotted));
-		let (plotted, direct) = match plotted {
-			_ if is_empty && end == TourEnd::Sells => {
-				self.ends.clear();
-				end = TourEnd::NowhereToSell;
-				let (plotted, direct) = self.plot().await?;
-				(plotted.unwrap_or_default(), direct)
-			}
-			Some(plotted) => (plotted, direct),
-			None => (Plotted::default(), direct),
-		};
-		Ok(self.answer(&plotted, end, direct))
+		let is_empty = plotted
+			.as_ref()
+			.is_none_or(|plotted| plotted.tour.visits.is_empty());
+		if is_empty && end == TourEnd::Sells {
+			self.ends.clear();
+			end = TourEnd::NowhereToSell;
+			plotted = self.plot().await?;
+		}
+		Ok(self.answer(&plotted.unwrap_or_default(), end))
 	}
 
 	/// Stations near the start and near where a tour would lead.
@@ -656,7 +869,7 @@ impl Planner<'_> {
 			limit: 40,
 		};
 		let found = find_stations(self.db, &search, &near, time).await?;
-		self.is_cut_short |= !found.search_complete && found.rows.is_empty();
+		self.is_search_cut_short |= !found.search_complete && found.rows.is_empty();
 		let before = self.ends.len();
 		for row in &found.rows {
 			let Some(place) = spots::place(&row["system"]) else {
@@ -715,10 +928,13 @@ impl Planner<'_> {
 				pinned: asked.is_some_and(|(_, pinned)| *pinned),
 				order: asked.map(|(place, _)| *place),
 				banned: false,
-				groups: Vec::new(),
+				groups: self.groups(spot),
 			}
 		});
-		let direct = jumps[0].last().copied().unwrap_or_default();
+		// If the way could not be plotted, this is no more than a guess.
+		let direct = self
+			.direct_jumps()
+			.unwrap_or_else(|| jumps[0].last().copied().unwrap_or_default());
 		let is_scenic = self.search.aim == TourAim::ScenicRoute;
 		let budget = self.search.budget();
 		Problem {
@@ -732,9 +948,24 @@ impl Planner<'_> {
 			jump_seconds: self.pace.jump.value.likely,
 			most_seconds: budget.map(|time| time - self.search.reserve()),
 			most_jumps: is_scenic.then(|| direct + f64::from(self.search.extra())),
-			most_visits: MOST_VISITS,
+			most_visits: self.search.most_visits(direct),
 			jumps,
 		}
+	}
+
+	/// What a stop has in common with others: the kind of sight, and the part of the way.
+	fn groups(&self, spot: &Spot) -> Vec<usize> {
+		let Some((sight, to)) = spot.sight().zip(self.to) else {
+			return Vec::new();
+		};
+		let way = Section {
+			from: self.from.position_ly,
+			to: to.position_ly,
+		};
+		vec![
+			sight as usize,
+			KINDS_OF_SIGHTS + way.part(spot.place.position_ly, POINTS),
+		]
 	}
 
 	/// Keeps the stops of the first plan, and those of the plans without them. So there
@@ -747,10 +978,11 @@ impl Planner<'_> {
 				chosen.insert(spot);
 			}
 		}
+		let room = MOST_PLACES - 1 - self.ends.len();
 		let most = if self.extent() > FAR {
-			SHORTLIST_FAR
+			SHORTLIST_FAR.max(self.asked.len()).min(room)
 		} else {
-			SHORTLIST
+			room
 		};
 		while chosen.len() < most {
 			let tour = estimate(&problem);
@@ -784,21 +1016,18 @@ impl Planner<'_> {
 
 	/// Plans with counted jumps, plots the routes, and plans again if they take longer.
 	/// None if there is no tour within the limits.
-	async fn plot(&mut self) -> Result<(Option<Plotted>, Option<usize>)> {
+	async fn plot(&mut self) -> Result<Option<Plotted>> {
 		let places = self.places(true);
 		if places.len() < 2 {
-			return Ok((Some(Plotted::default()), None));
+			return Ok(Some(Plotted::default()));
 		}
 		let rules = &self.search.rules;
 		let table = ways::count(self.db, &places, rules, self.clock.until(0.75)).await?;
 		self.is_cut_short |= table.iter().flatten().any(|way| *way == Way::Unknown);
 		// The first one is no way at all.
-		let mut goals = table[0][1..].iter();
-		self.is_out_of_range = if self.to.is_some() {
-			goals.next_back() == Some(&Way::None)
-		} else {
-			goals.take(self.spots.len()).all(|way| *way == Way::None) && !self.spots.is_empty()
-		};
+		let mut goals = table[0][1..].iter().take(self.spots.len());
+		self.is_out_of_range =
+			self.to.is_none() && !self.spots.is_empty() && goals.all(|way| *way == Way::None);
 		let row = |(from, row): (usize, &Vec<Way>)| -> Vec<f64> {
 			let jumps = |(to, way): (usize, &Way)| match *way {
 				Way::Jumps(jumps) => jumps,
@@ -808,9 +1037,11 @@ impl Planner<'_> {
 			};
 			row.iter().enumerate().map(jumps).collect()
 		};
-		let mut problem = self.problem(table.iter().enumerate().map(row).collect(), true);
-		let direct = self.to.map(|_| problem.jumps[0][places.len() - 1]);
-		let direct = direct.filter(|jumps| jumps.is_finite()).map(whole);
+		let mut jumps: Vec<Vec<f64>> = table.iter().enumerate().map(row).collect();
+		if let Some(direct) = self.direct_jumps() {
+			jumps[0][places.len() - 1] = direct;
+		}
+		let mut problem = self.problem(jumps, true);
 		let mut best: Option<Plotted> = None;
 		for _ in 0..PLOTS {
 			let mut solver = Solver::new(&problem, WORK);
@@ -818,19 +1049,19 @@ impl Planner<'_> {
 			self.is_cut_short |= solver.is_exhausted();
 			if !tour.jumps.is_finite() {
 				self.is_out_of_range |= best.is_none();
-				return Ok((best, direct));
+				return Ok(best);
 			}
 			// What the player insists on is worth a plan, even if it takes too long.
 			let is_a_must = problem.has_pins() || self.to.is_some();
 			if !solver.fits(&tour) && !is_a_must {
-				return Ok((best, direct));
+				return Ok(best);
 			}
 			let stops = self.way(&tour);
 			let time = self.clock.until(0.97);
 			if stops.len() < 2 || time < Duration::from_millis(200) {
 				self.is_cut_short |= stops.len() > 1;
 				let legs = Vec::new();
-				return Ok((best.or(Some(Plotted { tour, legs })), direct));
+				return Ok(best.or(Some(Plotted { tour, legs })));
 			}
 			let legs = ways::plot(self.db, &stops, rules, time).await?;
 			self.is_cut_short |= legs.iter().any(|leg| leg.way == Way::Unknown);
@@ -846,11 +1077,27 @@ impl Planner<'_> {
 				best = Some(Plotted { tour, legs });
 			}
 			if is_as_expected {
-				return Ok((best, direct));
+				break;
 			}
 		}
 		self.is_cut_short |= best.is_none();
-		Ok((best, direct))
+		Ok(self.within_limits(&problem, best))
+	}
+
+	/// The straight way, if every plan turned out longer than the player allows. What is
+	/// pinned stays all the same.
+	fn within_limits(&self, problem: &Problem, best: Option<Plotted>) -> Option<Plotted> {
+		let solver = Solver::new(problem, 0);
+		let is_fine = best.as_ref().is_some_and(|best| solver.fits(&best.tour));
+		match &self.direct {
+			Some(leg) if !is_fine && !problem.has_pins() && self.direct_jumps().is_some() => {
+				Some(Plotted {
+					tour: solver.measure(Vec::new()),
+					legs: vec![leg.clone()],
+				})
+			}
+			_ => best,
+		}
 	}
 
 	/// The start, the stops and the end.
@@ -863,7 +1110,7 @@ impl Planner<'_> {
 			.collect()
 	}
 
-	fn answer(self, plotted: &Plotted, end: TourEnd, direct: Option<usize>) -> GrandTour {
+	fn answer(self, plotted: &Plotted, end: TourEnd) -> GrandTour {
 		let Plotted { tour, legs } = plotted;
 		let mut stops = Vec::new();
 		let mut from = self.from;
@@ -923,6 +1170,7 @@ impl Planner<'_> {
 		}
 		let jumps = stops.iter().map(|stop| stop.jumps).sum();
 		let budget = self.search.budget();
+		let direct = self.direct_jumps().map(whole);
 		let is_late = budget.is_some_and(|most| time.likely > most - self.search.reserve() + 1.0);
 		let is_far = self.search.aim == TourAim::ScenicRoute
 			&& direct.is_some_and(|direct| jumps > direct + usize::from(self.search.extra()));
@@ -936,6 +1184,8 @@ impl Planner<'_> {
 			end,
 			is_plotted: stops.iter().all(|stop| stop.route.is_some()),
 			is_best_so_far: self.is_cut_short,
+			is_search_cut_short: self.is_search_cut_short,
+			is_full: self.is_full(tour, time.likely),
 			is_out_of_range: self.is_out_of_range,
 			is_over: is_late || is_far,
 			jumps,
@@ -949,6 +1199,38 @@ impl Planner<'_> {
 			stops,
 		}
 	}
+}
+
+impl Planner<'_> {
+	/// Whether the tour can't have more stops, although there is much time left and more
+	/// to do.
+	fn is_full(&self, tour: &Tour, seconds: f64) -> bool {
+		let most = MOST_VISITS.min(self.spots.len());
+		self.search.budget().is_some_and(|budget| {
+			let limit = budget - self.search.reserve();
+			limit - seconds > MUCH_LEFT * budget
+		}) && self.search.find() != Find::Sights
+			&& tour.visits.len() >= most
+			&& self.choices > tour.visits.len()
+	}
+}
+
+/// So much around a point. A search answers with 100 rows at most.
+const fn around(center: [f64; 3], radius_ly: f64) -> Near {
+	Near {
+		center,
+		radius_ly,
+		limit: 100,
+	}
+}
+
+/// The points so far from this one on both sides of each axis.
+fn directions(from: [f64; 3], distance: f64) -> impl Iterator<Item = [f64; 3]> {
+	(0..6).map(move |side| {
+		let mut at = from;
+		at[side / 2] += if side % 2 == 0 { distance } else { -distance };
+		at
+	})
 }
 
 /// Puts what the plotted routes take into the table. False if one takes longer than the
@@ -1020,8 +1302,10 @@ impl Worth {
 					sum.maybe_first_maps += usize::from(*maybe_first);
 				}
 				Task::Land { .. } => sum.maybe_first_footfalls += 1,
-				Task::Find { missing, .. } => {
+				Task::See { .. } => sum.sights += 1,
+				Task::Find { state, missing, .. } => {
 					sum.systems_to_scan += 1;
+					sum.unscanned_systems += usize::from(*state == Gap::Unscanned);
 					sum.missing_bodies += missing.unwrap_or(0);
 				}
 			}

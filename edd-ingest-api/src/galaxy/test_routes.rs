@@ -1,6 +1,6 @@
 //! Requests to the searches as the server mounts them.
 use super::api_router;
-use crate::{App, dashboard, database::GalaxyReader};
+use crate::{App, dashboard, database::GalaxyReader, search_metrics::SearchMetrics};
 use axum::{
 	Router,
 	body::{Body, to_bytes},
@@ -33,9 +33,19 @@ pub(super) async fn json_body(response: Response) -> Value {
 
 /// The routes of the API and the dashboard, with a shared-secret dashboard.
 pub(super) fn routes(app: &App, galaxy: Option<GalaxyReader>) -> Router {
-	api_router(&app.clone().into(), galaxy.clone()).merge(dashboard::router(
-		app.clone(),
-		None,
-		galaxy,
-	))
+	measured_routes(app, galaxy, SearchMetrics::new())
+}
+
+/// The same routes, with the metrics that a test reads.
+pub(super) fn measured_routes(
+	app: &App,
+	galaxy: Option<GalaxyReader>,
+	metrics: SearchMetrics,
+) -> Router {
+	let options = dashboard::Options {
+		search_metrics: metrics.clone(),
+		..Default::default()
+	};
+	api_router(&app.clone().into(), galaxy.clone(), metrics)
+		.merge(dashboard::router_with_options(app.clone(), None, galaxy, &options).unwrap())
 }

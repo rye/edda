@@ -1,5 +1,9 @@
 //! Walking outward from a point.
-use crate::{Found, refuse};
+use crate::{
+	Found,
+	measure::{self, Stop, Strategy},
+	refuse,
+};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -184,7 +188,9 @@ pub(crate) fn walk<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
 	Box::pin(async move {
 		near.check()?;
-		walk_unchecked(db, near, best, time, &statement).await
+		let found = walk_unchecked(db, near, best, time, &statement).await?;
+		measure::finished(found.search_complete);
+		Ok(found)
 	})
 }
 
@@ -208,6 +214,13 @@ pub(crate) enum Otherwise {
 }
 
 impl Otherwise {
+	fn after_walk(&self) -> Strategy {
+		match self {
+			Self::Few(_) => Strategy::Few,
+			Self::Whole(_) => Strategy::WholeAfterWalk,
+		}
+	}
+
 	/// The rows of the whole radius, or nothing if this is not the way.
 	async fn rows(
 		self,
@@ -250,6 +263,7 @@ pub(crate) fn walk_or<'a>(
 		let start = Instant::now();
 		let left = || time.saturating_sub(start.elapsed());
 		let whole = |rows: Vec<PgRow>| -> Result<Found> {
+			measure::stopped(Stop::WholeRadius);
 			Ok(Found {
 				rows: rows
 					.iter()
@@ -259,25 +273,30 @@ pub(crate) fn walk_or<'a>(
 				searched_radius_ly: near.radius_ly,
 			})
 		};
-		match otherwise {
-			None => walk_unchecked(db, near, best, time, &statement).await,
+		let found = match otherwise {
+			None => walk_unchecked(db, near, best, time, &statement).await?,
 			Some(first @ Otherwise::Whole(_)) if best == Best::Ranked && near.radius_ly >= WIDE => {
+				measure::strategy(Strategy::WholeFirst);
 				match first.rows(db, near, time / 2, &statement).await? {
-					Some(rows) => whole(rows),
-					None => walk_unchecked(db, near, best, left(), &statement).await,
+					Some(rows) => whole(rows)?,
+					None => walk_unchecked(db, near, best, left(), &statement).await?,
 				}
 			}
 			Some(second) => {
 				let found = walk_unchecked(db, near, best, time / 2, &statement).await?;
 				if found.search_complete {
-					return Ok(found);
-				}
-				match second.rows(db, near, left(), &statement).await? {
-					Some(rows) => whole(rows),
-					None => Ok(found),
+					found
+				} else {
+					measure::strategy(second.after_walk());
+					match second.rows(db, near, left(), &statement).await? {
+						Some(rows) => whole(rows)?,
+						None => found,
+					}
 				}
 			}
-		}
+		};
+		measure::finished(found.search_complete);
+		Ok(found)
 	})
 }
 
@@ -294,14 +313,17 @@ pub(crate) async fn walk_unchecked(
 	let mut searched: f64 = 0.0;
 	let mut complete = false;
 	let mut step: f64 = CELL / 2.0;
+	measure::strategy(Strategy::Walk);
 	while !complete {
 		let left = time.saturating_sub(start.elapsed());
 		if left < MIN_SHELL_TIME {
+			measure::stopped(Stop::BudgetExhausted);
 			break;
 		}
 		let most = searched.powi(3) + MOST_CELLS * CELL.powi(3) * 0.75 / std::f64::consts::PI;
 		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
 		let shell = Shell::new(near.center, searched, outer);
+		measure::shell();
 		let Some(found) = run(db, statement(&shell), left).await? else {
 			break;
 		};
@@ -320,6 +342,13 @@ pub(crate) async fn walk_unchecked(
 		// A shell has about twice the space of all before it.
 		step = (searched * 0.45).max(CELL / 2.0);
 	}
+	if complete {
+		measure::stopped(if searched >= near.radius_ly {
+			Stop::RadiusCovered
+		} else {
+			Stop::EnoughRows
+		});
+	}
 	Ok(Found {
 		rows: rows.into_iter().map(|(.., row)| row).collect(),
 		search_complete: complete,
@@ -333,6 +362,7 @@ pub(crate) async fn run(
 	mut query: QueryBuilder<Postgres>,
 	time: Duration,
 ) -> Result<Option<Vec<PgRow>>> {
+	let _measured = measure::statement();
 	let mut tx = db.begin().await?;
 	// The server cannot know how few rows are left after the cells, and must not
 	// read a table with hundreds of millions of rows instead of following keys.
@@ -359,6 +389,7 @@ pub(crate) async fn run(
 			Ok(Some(rows))
 		}
 		Err(error) if timeout(&error) => {
+			measure::canceled(&error);
 			tx.rollback().await?;
 			Ok(None)
 		}

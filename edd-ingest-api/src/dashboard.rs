@@ -5,6 +5,7 @@ use crate::{
 	commanders::{self, Commanders},
 	database::{DashboardDatabase, GalaxyReader},
 	failure::{FailureKind, fail},
+	search_metrics::SearchMetrics,
 	store_reads,
 };
 use anyhow::Context;
@@ -39,6 +40,7 @@ mod eddn_status;
 mod galaxy;
 mod maintenance;
 mod pwa;
+mod search_requests;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
 	pub trusted_devices: bool,
@@ -49,6 +51,8 @@ pub(crate) struct Options {
 	pub database_port: Option<u16>,
 	pub maintenance_user: Option<String>,
 	pub capture_status: Option<edd_eddn::CaptureStatus>,
+	/// Counts the searches of the dashboard, and is what the report shows.
+	pub search_metrics: SearchMetrics,
 }
 
 #[cfg(test)]
@@ -185,7 +189,15 @@ impl Dashboard {
 		};
 		let signed_in = eddn_router(commanders, root.clone(), galaxy.clone(), database.clone())
 			.merge(crate::galaxy::directory_router(commanders, galaxy.clone()))
-			.merge(crate::galaxy::search_router(commanders, galaxy))
+			.merge(crate::galaxy::search_router(
+				commanders,
+				galaxy,
+				options.search_metrics.clone(),
+			))
+			.merge(search_requests::router(
+				reader,
+				options.search_metrics.clone(),
+			))
 			.merge(maintenance::router(reader, database.clone()))
 			.merge(galaxy::router(commanders, root, database))
 			.route(

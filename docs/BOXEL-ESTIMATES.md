@@ -23,7 +23,11 @@ The same from a shell, with a read-only login in `DATABASE_URL`:
 cargo run -p edd-galaxy-search --example boxel_estimates -- d 15 -25 15 175 55 175
 ```
 
-There is no API route, MCP tool or dashboard view for it yet.
+The API answers the same JSON at `POST /v1/galaxy/search/boxel-estimates`, with the
+[reader credential and limits of the other searches](GALAXY-SEARCH.md) and the default
+time. The dashboard shows the answers as
+[exploration potential](EXPLORATION-POTENTIAL.md) on the galaxy map. There is no MCP
+tool for it.
 
 | Limit | Value |
 | --- | --- |

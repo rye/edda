@@ -27,7 +27,7 @@ const COMMANDERS: [(&str, &str); 2] = [("one", "Alpha Fixture"), ("two", "Beta F
 
 /// The routes that read no commander's data unless a request names one. Any
 /// other route has to be in a router that [`routes`] picks.
-const SHARED: [&str; 37] = [
+const SHARED: &[&str] = &[
 	"/dashboard",
 	"/dashboard/",
 	"/dashboard/app.js",
@@ -56,6 +56,7 @@ const SHARED: [&str; 37] = [
 	"/v1/dashboard/galaxy/density",
 	"/v1/dashboard/galaxy/imports",
 	"/v1/dashboard/galaxy/query-performance",
+	"/v1/dashboard/galaxy/search-requests",
 	"/v1/dashboard/galaxy/write-timing",
 	"/v1/dashboard/maintenance",
 	"/v1/dashboard/search/galaxy/names",
@@ -220,7 +221,7 @@ async fn every_route_of_a_commander_needs_and_keeps_the_choice() {
 			"StarSystem": system, "Items": []});
 		fixture.put_file(index, "Market.json", &market).await;
 	}
-	let shared: BTreeSet<_> = SHARED.into_iter().map(str::to_owned).collect();
+	let shared: BTreeSet<_> = SHARED.iter().copied().map(str::to_owned).collect();
 	assert_eq!(
 		paths(&fixture.router),
 		shared,

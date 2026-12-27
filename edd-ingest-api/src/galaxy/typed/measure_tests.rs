@@ -1,0 +1,302 @@
+//! Real searches, as the report counts them.
+use super::*;
+use crate::{
+	database::GalaxyReader,
+	galaxy::test_routes::{READER, call, json_body, measured_routes, request},
+	search_metrics::SearchMetrics,
+	tests::{Temp, query_test_app, typed_galaxy},
+};
+use axum::{
+	Router,
+	body::{Body, Bytes},
+	http::{Request, header},
+};
+use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
+use sqlx::{Connection as _, postgres::PgPoolOptions};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const API: &str = "/v1/galaxy/search";
+const DASHBOARD: &str = "/v1/dashboard/search/galaxy";
+const LOGIN: &str = "measured_reader";
+
+async fn report(router: &Router) -> Value {
+	let report = Request::get("/v1/dashboard/galaxy/search-requests")
+		.header(header::AUTHORIZATION, format!("Bearer {READER}"))
+		.body(Body::empty())
+		.unwrap();
+	json_body(router.clone().oneshot(report).await.unwrap()).await
+}
+
+fn groups(report: &Value) -> &[Value] {
+	report["foreground"]["groups"].as_array().unwrap()
+}
+
+#[tokio::test]
+async fn requests_that_find_no_place_are_reported_too() {
+	let temp = Temp::new();
+	let router = measured_routes(&query_test_app(&temp), None, SearchMetrics::new());
+	let path = format!("{API}/systems");
+	let stalled = || {
+		let body = Body::from_stream(futures_util::stream::pending::<std::io::Result<Bytes>>());
+		Box::pin(router.clone().oneshot(request(&path, READER, body)))
+	};
+	let mut held = [stalled(), stalled()];
+	for request in &mut held {
+		assert!(futures_util::poll!(request).is_pending());
+	}
+	let query = json!({"center": [0, 0, 0]});
+	assert_eq!(
+		call(&router, &path, &query).await.status(),
+		StatusCode::TOO_MANY_REQUESTS
+	);
+	drop(held);
+	// Without a reader the request is counted, and says so.
+	call(&router, &path, &query).await;
+	// Reads that are no search near a point are not counted.
+	call(
+		&router,
+		&format!("{API}/terms"),
+		&json!({"vocabulary": "x"}),
+	)
+	.await;
+	call(&router, &format!("{API}/secrets"), &query).await;
+	call(
+		&router,
+		&format!("{DASHBOARD}/names"),
+		&json!({"prefix": "Sol"}),
+	)
+	.await;
+	let report = report(&router).await;
+	assert_eq!(report["samples"]["turned_away"], 1);
+	assert_eq!(report["foreground"]["totals"]["requests"], 1);
+	assert_eq!(
+		report["foreground"]["totals"]["stops"],
+		json!({"unavailable": 1})
+	);
+}
+
+struct Fixture {
+	database: IsolatedDatabase,
+	app: App,
+	metrics: SearchMetrics,
+	_temp: Temp,
+}
+
+impl Fixture {
+	async fn new(server: &IsolatedPostgres) -> anyhow::Result<Self> {
+		let database = server.create_database().await?;
+		let mut db = database.connect().await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {LOGIN} LOGIN")))
+			.execute(&mut db)
+			.await?;
+		let at = "2026-01-02T00:00:00Z";
+		let systems: Vec<_> = (1..=3)
+			.map(|n| {
+				json!({"id64": n, "name": format!("Secret {n}"), "date": at, "population": n,
+					"coords": {"x": n, "y": 0, "z": 0}})
+			})
+			.collect();
+		typed_galaxy(&mut db, database.connect().await?, LOGIN, &systems).await?;
+		let temp = Temp::new();
+		Ok(Self {
+			app: query_test_app(&temp),
+			database,
+			metrics: SearchMetrics::new(),
+			_temp: temp,
+		})
+	}
+
+	/// Routes with a pool of their own. Every router adds to the same metrics.
+	fn router(&self, pool: PgPoolOptions) -> (Router, sqlx::PgPool) {
+		let options = self.database.options().username(LOGIN);
+		let pool = pool.connect_lazy_with(options.options([
+			("default_transaction_read_only", "on"),
+			("statement_timeout", "0"),
+			("lock_timeout", "0"),
+		]));
+		let reader = GalaxyReader::from(pool.clone());
+		let router = measured_routes(&self.app, Some(reader), self.metrics.clone());
+		(router, pool)
+	}
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn every_ending_is_counted_once() -> anyhow::Result<()> {
+	let mut server = IsolatedPostgres::start().await?;
+	let fixture = Fixture::new(&server).await?;
+	let (router, pool) = fixture.router(PgPoolOptions::new().max_connections(5));
+	let systems = format!("{API}/systems");
+	let place = [11.25, 0.5, 0.25];
+
+	for (query, status) in [
+		(json!({"center": place, "limit": 1}), 200),
+		(json!({"center": place, "radius_ly": 40}), 200),
+		(
+			json!({"center": place, "filter": {"name_prefix": "secret"}}),
+			200,
+		),
+		(json!({"near_system": "Hidden Place"}), 400),
+	] {
+		let response = call(&router, &systems, &query).await;
+		assert_eq!(response.status(), status, "{query}");
+	}
+	let first = report(&router).await;
+	assert_eq!(
+		first["foreground"]["totals"]["stops"],
+		json!({"enough_rows": 1, "radius_covered": 1, "whole_radius": 1, "refused": 1})
+	);
+	assert_eq!(first["foreground"]["totals"]["completion"]["rate"], 1.0);
+	let named = groups(&first)
+		.iter()
+		.find(|group| group["stop"] == "whole_radius")
+		.unwrap();
+	assert_eq!(named["strategies"], json!(["names"]));
+	assert_eq!(named["shape"]["radius_ly"], "whole galaxy");
+	assert_eq!(named["cost"]["rows"]["total"], 3);
+	assert_eq!(named["cost"]["shells"]["total"], 0);
+	assert_eq!(named["cost"]["pool_wait_ms"]["samples"], 1);
+
+	partial_searches_of_fast_statements(&fixture, &pool).await?;
+	slow_requests(&fixture, &router).await?;
+	other_failures(&fixture).await?;
+
+	let last = report(&router).await;
+	let totals = &last["foreground"]["totals"];
+	assert_eq!(
+		totals["stops"],
+		json!({"enough_rows": 1, "radius_covered": 1, "whole_radius": 1, "budget_exhausted": 2,
+			"statement_timeout": 1, "request_deadline": 1, "pool_timeout": 1, "refused": 1,
+			"unexpected_error": 1, "abandoned": 1})
+	);
+	assert_eq!(totals["requests"], 11);
+	assert_eq!(
+		totals["completion"],
+		json!({"complete": 3, "denominator": 10, "rate": 0.3})
+	);
+	assert_eq!(
+		totals["outcomes"],
+		json!({"complete": 3, "partial_with_rows": 0, "partial_without_rows": 3, "failed": 3,
+			"abandoned": 1, "refused": 1})
+	);
+	assert_eq!(last["samples"]["dropped_since_start"], 0);
+	assert_eq!(last["background"]["totals"]["requests"], 0);
+	let text = last.to_string().to_lowercase();
+	for value in ["secret", "hidden", "11.25", "fixture"] {
+		assert!(!text.contains(value), "{value} is in the report");
+	}
+	pool.close().await;
+	server.stop().await
+}
+
+/// No statement is slow, and the answer is still not complete.
+async fn partial_searches_of_fast_statements(
+	fixture: &Fixture,
+	pool: &sqlx::PgPool,
+) -> anyhow::Result<()> {
+	let near = Near {
+		center: [0.0; 3],
+		radius_ly: 100.0,
+		limit: 20,
+	};
+	for filter in [
+		json!({}),
+		json!({"allegiances": ["synthetic"], "economies": []}),
+	] {
+		let body = json!({"center": [0, 0, 0], "filter": filter}).to_string();
+		let mut db = pool.acquire().await?;
+		let filter: SystemSearch = serde_json::from_value(filter)?;
+		let request = fixture
+			.metrics
+			.start(Origin::Foreground, "systems", body.as_bytes())
+			.unwrap();
+		let search = async {
+			// The time is up when the names in the filter have been looked up.
+			let time = Duration::ZERO;
+			match search::find_systems(&mut db, &filter, &near, time).await {
+				Ok(found) => {
+					assert!(!found.search_complete);
+					measure::answered(&found, near.radius_ly);
+					StatusCode::OK
+				}
+				Err(error) => failure(&error).0,
+			}
+		};
+		if filter.allegiances.is_empty() {
+			let status = request.meter().scope(search).await;
+			request.finish(&mut status.into_response());
+		} else {
+			// The name has to be one that the store knows, for a lookup to succeed.
+			let mut owner = fixture.database.connect().await?;
+			sqlx::raw_sql(
+				"INSERT INTO galaxy.term (vocabulary, code, name, known) VALUES ('allegiance', 32000, 'synthetic', false)",
+			)
+			.execute(&mut owner)
+			.await?;
+			let status = request.meter().scope(search).await;
+			let work = request.meter().work();
+			assert_eq!((work.statements, work.shells), (1, 0));
+			assert!(work.statement_time < DEFAULT_TIME);
+			request.finish(&mut status.into_response());
+		}
+	}
+	Ok(())
+}
+
+/// Tables that somebody else holds make statements wait as long as they may.
+async fn slow_requests(fixture: &Fixture, router: &Router) -> anyhow::Result<()> {
+	let mut owner = fixture.database.connect().await?;
+	let mut held = owner.begin().await?;
+	sqlx::raw_sql("LOCK TABLE galaxy.system, galaxy.faction IN ACCESS EXCLUSIVE MODE")
+		.execute(&mut *held)
+		.await?;
+	let (systems, dashboard) = (format!("{API}/systems"), format!("{DASHBOARD}/systems"));
+	let (walk, lookup) = (
+		json!({"center": [0, 0, 0]}),
+		json!({"center": [0, 0, 0], "filter": {"faction": "Hidden Pilots"}}),
+	);
+	let (partial, late, dropped) = tokio::join!(
+		call(router, &systems, &walk),
+		call(router, &systems, &lookup),
+		tokio::time::timeout(
+			Duration::from_millis(500),
+			call(router, &dashboard, &lookup)
+		)
+	);
+	dropped.unwrap_err();
+	let status = partial.status();
+	let partial = json_body(partial).await;
+	assert_eq!(status, StatusCode::OK, "{partial}");
+	assert_eq!(partial["search_complete"], false);
+	assert_eq!(partial["rows"], json!([]));
+	assert_eq!(late.status(), StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(
+		json_body(late).await,
+		json!({"error": "galaxy_query_timeout"})
+	);
+	held.rollback().await?;
+	Ok(())
+}
+
+async fn other_failures(fixture: &Fixture) -> anyhow::Result<()> {
+	let pool = PgPoolOptions::new()
+		.max_connections(1)
+		.acquire_timeout(Duration::from_millis(200));
+	let (router, pool) = fixture.router(pool);
+	let busy = pool.acquire().await?;
+	let path = format!("{API}/systems");
+	let query = json!({"center": [0, 0, 0]});
+	let answer = json_body(call(&router, &path, &query).await).await;
+	assert_eq!(answer, json!({"error": "galaxy_query_busy"}));
+	drop(busy);
+
+	let mut owner = fixture.database.connect().await?;
+	sqlx::raw_sql("ALTER TABLE galaxy.system RENAME COLUMN population TO other")
+		.execute(&mut owner)
+		.await?;
+	let answer = json_body(call(&router, &path, &query).await).await;
+	assert_eq!(answer, json!({"error": "galaxy_query_unavailable"}));
+	pool.close().await;
+	Ok(())
+}

@@ -14,9 +14,9 @@ routes of the API, which the dashboard server passes on.
 | `GET /v1/public/search` | The approved requests that would run now, each with its defaults and region. Any of them can be sent as it is. |
 | `POST /v1/public/search/{kind}` | The rows, as from [`/v1/galaxy/search/{kind}`](GALAXY-SEARCH.md#searches-near-a-point) |
 
-Kinds are the nine searches near a point: `systems`, `bodies`, `stations`, `markets`,
-`trades`, `hotspots`, `materials`, `carrier-materials` and `changes`. Names, terms, batches,
-history and reads of one system or station have no public route.
+Kinds are the ten searches near a point: `systems`, `bodies`, `stations`, `markets`,
+`trades`, `hotspots`, `materials`, `carrier-materials`, `changes` and `colonies`. Names, terms,
+routes, batches, history and reads of one system or station have no public route.
 
 ## What is admitted
 
@@ -164,7 +164,7 @@ shows the sign-in page, like every other page.
   the best of all.
 
 It asks for no private data, and nothing in it leads to a page that needs an account. Requests
-for `trades`, `hotspots`, `carrier-materials` and `changes` have no form there, so it leaves them out.
+for `trades`, `hotspots`, `carrier-materials`, `changes` and `colonies` have no form there, so it leaves them out.
 Signed-in users keep the full search.
 
 ## Set up

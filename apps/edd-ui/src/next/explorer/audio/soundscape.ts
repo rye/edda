@@ -1,5 +1,6 @@
 import { createTidal, type Focus } from "./tidal";
 import type { Camera, Vec3 } from "../camera";
+import { chimeOf, type Chosen } from "./chime";
 import { channels, mixAt, respond, parallax } from "./mix";
 import { cameraMotion, smoothStep as ease, soundPosition, systemFocus } from "./motion";
 
@@ -7,6 +8,9 @@ type Channel = (typeof channels)[number];
 type Strip = { input: GainNode; hz: AudioParam; pan: AudioParam; send: AudioParam };
 export const sampleNames = ["bed", "spark", "flight", "cello", "pad", "radio"] as const;
 export type Samples = Record<(typeof sampleNames)[number], AudioBuffer>;
+
+/** Where the flight sample has little but a glassy tone left, and its pitch. */
+const ring = { start: 1.6, hz: 2101.6 };
 
 const fadeIn = Float32Array.from({ length: 65 }, (_, i) => ease(i / 64));
 
@@ -85,7 +89,14 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 		rack[key] = { input, hz: eq.frequency, pan: stereo.pan, send: send.gain };
 	}
 	const strip = (k: Channel) => rack[k].input;
-	arrive.connect(strip("arrival"));
+	// The ring of the chime begins in the last rumble of the sample.
+	// Only one side of it, because the other is weaker and out of phase.
+	const from = Math.floor(ring.start * flight.sampleRate), glass = c.createBuffer(1, flight.length - from, flight.sampleRate);
+	glass.copyToChannel(flight.getChannelData(0).subarray(from), 0);
+	const clear = c.createBiquadFilter();
+	clear.type = "highpass";
+	clear.frequency.value = 170;
+	arrive.connect(clear).connect(strip("arrival"));
 	move.connect(strip("launch"));
 	const limiter = c.createDynamicsCompressor();
 	limiter.threshold.value = -8;
@@ -332,7 +343,7 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 		active = [];
 	}
 	function play(
-		dest: GainNode,
+		dest: AudioNode,
 		at: number,
 		offset: number,
 		length: number,
@@ -341,6 +352,7 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 		attack: number,
 		tail: number,
 		buffer = flight,
+		sag = 0,
 	) {
 		const sound = c.createBufferSource(),
 			g = c.createGain(),
@@ -357,13 +369,26 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 		sound.start(at, offset, length);
 		const item = { sound, gate };
 		active.push(item);
+		if (sag) {
+			sound.detune.setValueAtTime(sag, at);
+			sound.detune.linearRampToValueAtTime(-sag, end);
+		}
 		sound.onended = () => {
 			active = active.filter((x) => x !== item);
 		};
 	}
-	function chime(t = c.currentTime) {
-		play(arrive, t, 1.45, 0.81 + 1.4 * prevGlow, 0.702, 2.8, 0.11, 0.9 + 1.07 * prevGlow);
-		play(arrive, t, 1.44, 0.8 + 2 * prevGlow, 0.419, 3.16, 0.22, 1.2 + 3.4 * prevGlow);
+	let chimed: string | undefined, take = 0;
+	function chime(chosen?: Chosen, t = c.currentTime) {
+		take = chosen && chosen.address === chimed ? take + 1 : 0;
+		chimed = chosen?.address;
+		for (const { hz, delay, skip, attack, length, level, pan } of chimeOf(chosen, take)) {
+			const place = c.createStereoPanner(), rate = hz / ring.hz, seconds = length * (0.6 + 0.8 * prevGlow);
+			place.pan.value = pan;
+			place.connect(arrive);
+			// The ring fades by about 20 dB in a second of the sample. Sinking by a few
+			// cents keeps the echo from swallowing some pitches and swelling others.
+			play(place, t + delay, skip, seconds * rate, rate, 4 * level * 10 ** skip, attack, seconds - attack, glass, 7);
+		}
 	}
 	function depart(t = c.currentTime) {
 		play(move, t, 1.05, 0.32, 0.73, 0.58, 0.025, 0.18, radio);

@@ -52,7 +52,8 @@ pub(super) fn is_old(kept: &Expeditions, now: i64) -> bool {
 	};
 	kept.expeditions
 		.iter()
-		.filter(|own| own.is_active())
+		// A trip without stops may have nothing to look up.
+		.filter(|own| own.is_active() && !evidence::addresses(own).is_empty())
 		.any(|own| newest(own).is_none_or(|at| at < now - OLD_SECONDS))
 }
 

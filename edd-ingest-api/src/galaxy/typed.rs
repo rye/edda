@@ -17,9 +17,10 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use edd_galaxy_search::{
-	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, DEFAULT_RADIUS,
-	DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, Near,
-	Refused, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
+	DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
+	MaterialSearch, Near, Place, Refused, RouteSearch, StationRead, StationSearch, SystemRead,
+	SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -201,6 +202,7 @@ pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacl
 		"stations" => of::<StationSearch>(kind, body),
 		"markets" => of::<MarketSearch>(kind, body),
 		"carrier-materials" => of::<CarrierMaterialSearch>(kind, body),
+		"colonies" => of::<ColonySearch>(kind, body),
 		_ if measure::kind(kind).is_some() => Ok(Some(search::Obstacle::UnsupportedSearch)),
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
@@ -275,7 +277,7 @@ async fn search_for(
 		time: state.time,
 		center: None,
 	};
-	let found = tokio::time::timeout(DEADLINE, answer(asked, kind, body))
+	let found = tokio::time::timeout(DEADLINE, Box::pin(answer(asked, kind, body)))
 		.await
 		.map_err(|_elapsed| {
 			measure::deadline();
@@ -357,8 +359,10 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		),
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
+		"colonies" => around!(search::find_colonies),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
 		"boxel-estimates" => boxel_estimates(asked, body).await,
+		"route" => route(asked, body).await,
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
 			let systems = search::read_systems(&mut *asked.source.connect().await?, &request).await;
@@ -402,6 +406,64 @@ async fn boxel_estimates(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, E
 	let mut db = asked.source.connect().await?;
 	let estimates = search::boxel_estimate::estimate_missing(&mut db, &request, asked.time).await;
 	Ok(Json(json!(estimates.map_err(|error| failure(&error))?)))
+}
+
+async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
+	let request: RouteSearch = read(body)?;
+	// Before a galaxy connection is taken, as for every private fact.
+	let confirmed = if request.from_system.is_none() {
+		Some(confirmed_system(asked.commander).await?)
+	} else {
+		None
+	};
+	let mut db = asked.source.connect().await?;
+	let (from, context) = match (&request.from_system, confirmed) {
+		(Some(name), _) => {
+			let place = named_place(&mut db, name).await?;
+			(place, system_context(place, name))
+		}
+		(None, Some(confirmed)) => confirmed,
+		(None, None) => return Err(no_start()),
+	};
+	let to = named_place(&mut db, &request.to_system).await?;
+	let route = search::plot_route(&mut db, from, to, &request.rules, asked.time).await;
+	let mut answer = json!(route.map_err(|error| failure(&error))?);
+	answer["start_context"] = context;
+	Ok(Json(answer))
+}
+
+fn no_start() -> Error {
+	error(
+		StatusCode::CONFLICT,
+		"center_unavailable: no confirmed system of the commander; supply from_system",
+	)
+}
+
+/// The system where the commander was last confirmed to be, and the evidence.
+async fn confirmed_system(commander: Result<&App, Failure>) -> Result<(Place, Value), Error> {
+	let (position_ly, context) = resolve_center(commander, None).await?;
+	let address = context["location"]["system_address"]
+		.as_str()
+		.and_then(|address| address.parse().ok())
+		.ok_or_else(no_start)?;
+	Ok((
+		Place {
+			address,
+			position_ly,
+		},
+		context,
+	))
+}
+
+async fn named_place(db: &mut Session, name: &str) -> Result<Place, Error> {
+	search::locate(db, name)
+		.await
+		.map_err(|error| failure(&error))?
+		.ok_or_else(|| refused(&format!("unknown system {name:?}")))
+}
+
+fn system_context(place: Place, name: &str) -> Value {
+	json!({"kind": "system", "address": place.address.to_string(), "system": name})
 }
 
 /// Gives a station filter this commander's reports of brokers, from the private
@@ -542,14 +604,8 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 		let (center, context) = if let Some(center) = asked.center {
 			(center, Value::Null)
 		} else if let Some(name) = &request.near_system {
-			let place = search::locate(&mut db, name)
-				.await
-				.map_err(|error| failure(&error))?
-				.ok_or_else(|| refused(&format!("unknown system {name:?}")))?;
-			(
-				place.position_ly,
-				json!({"kind": "system", "address": place.address.to_string(), "system": name}),
-			)
+			let place = named_place(&mut db, name).await?;
+			(place.position_ly, system_context(place, name))
 		} else {
 			resolve_center(asked.commander, request.center).await?
 		};

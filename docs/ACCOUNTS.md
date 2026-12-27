@@ -16,6 +16,8 @@ whether an account may read or change a resource (`edd-accounts/src/permission.r
 | --- | --- | --- |
 | Dashboard: every commander, and the galaxy | Read | Read and change |
 | Their own account: passkeys, sessions and address | Read and change | Read and change |
+| Their own [bookmarks](BOOKMARKS.md) and [colony plans](COLONY-PLANNER.md) | Read and change | Read and change |
+| Someone else's bookmarks and colony plans | Nothing | Nothing |
 | Collectors they approved | Read and change | Read and change |
 | Everyone's collectors | Nothing | Read and change |
 | Everyone's accounts, and their history | Nothing | Read and change |
@@ -28,6 +30,7 @@ whether an account may read or change a resource (`edd-accounts/src/permission.r
 | --- | --- |
 | Dashboard pages and their data, event streams included | A signed-in session |
 | The reports about the installation, `POST /v1/dashboard/maintenance`, `/v1/dashboard/deep-searches`, and `/v1/account/people` | A session of an administrator |
+| `/v1/dashboard/bookmarks` and `/v1/dashboard/colony-plans`, changes included | A signed-in session, for the account's own |
 | Other changes under `/v1/dashboard/`, including [expedition](EXPEDITION-PROGRESS.md) edits. Interactive searches are read-only. | A session of an administrator |
 | `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session of an administrator, or the reader token, which the MCP server sends |
 | `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
@@ -287,7 +290,7 @@ its own galaxy data.
 
 The schema `edd_account` holds names, email addresses, public keys and the browser
 name of each session, and a history of changes. It also has the name of each paired collector, with the names
-and Frontier IDs of its commanders. Private keys never leave the user's device. Session, link
+and Frontier IDs of its commanders, and each account's [bookmarks](BOOKMARKS.md) and [colony plans](COLONY-PLANNER.md). Private keys never leave the user's device. Session, link
 and collector tokens are stored as SHA-256 hashes, so a copy of the database does not let anyone
 sign in.
 

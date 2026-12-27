@@ -40,6 +40,19 @@ async fn typed_search(
 	(StatusCode::OK, Json(json!({"kind": kind, "query": query})))
 }
 
+/// Whether a query has every argument, and every field of those that are objects.
+fn has_sent(query: &Value, arguments: &Value) -> bool {
+	let has_field = |(name, value): (&String, &Value)| match value.as_object() {
+		Some(fields) => fields
+			.keys()
+			.all(|field| !query[name][field.as_str()].is_null()),
+		None => &query[name] == value,
+	};
+	arguments
+		.as_object()
+		.is_some_and(|arguments| arguments.iter().all(has_field))
+}
+
 #[tokio::test]
 async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> {
 	let app = Router::new().route("/v1/galaxy/search/{kind}", post(typed_search));
@@ -87,6 +100,11 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		),
 		("galaxy_changes", "changes", json!({"filter": {"hours": 5}})),
 		(
+			"galaxy_colonies",
+			"colonies",
+			json!({"radius_ly": 150.0, "filter": {"weights": {"supplies": 10}, "must_have": ["landable_rocky"]}}),
+		),
+		(
 			"galaxy_boxel_gaps",
 			"boxel-gaps",
 			json!({"boxel": "Wregoe BC-D d12-", "limit": 5, "continue_at": "10477373803"}),
@@ -119,18 +137,13 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		);
 		let answer = client.call(tool, arguments.clone()).await?;
 		ensure!(answer["kind"] == kind, "{tool}: {answer}");
-		for (name, value) in arguments.as_object().unwrap() {
-			let sent = &answer["query"][name];
-			let matches = match value.as_object() {
-				Some(fields) => fields
-					.keys()
-					.all(|field| sent.get(field).is_some_and(|sent| !sent.is_null())),
-				None => sent == value,
-			};
-			ensure!(matches, "{tool} sent {answer}");
-		}
+		ensure!(
+			has_sent(&answer["query"], &arguments),
+			"{tool} sent {answer}"
+		);
 	}
 	farming(&mut client).await?;
+	route(&mut client).await?;
 	refusals(&mut client).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
@@ -162,6 +175,24 @@ async fn farming(client: &mut support::Client) -> Result<()> {
 	);
 	ensure!(query["filter"]["materials"][0]["name"] == "selenium");
 	ensure!(query["filter"]["farming"] == true && query["filter"]["farming_order"] == "distance");
+	Ok(())
+}
+
+async fn route(client: &mut support::Client) -> Result<()> {
+	let request = json!({
+		"from_system": "Sol", "to_system": "Achenar",
+		"rules": {"jump_range_ly": 40.5, "scoopable_every": 4, "avoid_remnants": false,
+			"neutron_boost": true, "white_dwarf_boost": false}
+	});
+	let answer = client.call("galaxy_route", request.clone()).await?;
+	ensure!(
+		answer["kind"] == "route" && answer["query"] == request,
+		"{answer}"
+	);
+	// Without a range there is no request at all.
+	let call = json!({"name": "galaxy_route", "arguments": {"to_system": "Sol", "rules": {}}});
+	let refused = client.request("tools/call", call).await?.to_string();
+	ensure!(refused.contains("jump_range_ly"), "{refused}");
 	Ok(())
 }
 

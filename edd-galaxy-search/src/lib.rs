@@ -16,6 +16,7 @@ mod boxel;
 pub mod boxel_estimate;
 mod broker;
 mod carrier;
+mod colony;
 mod directory;
 pub mod farming;
 mod history;
@@ -28,6 +29,7 @@ mod place;
 pub mod qualify;
 mod resume;
 mod rings;
+mod route;
 mod station;
 mod system;
 mod terms;
@@ -49,6 +51,7 @@ pub use broker::{
 	MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
 };
 pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
+pub use colony::{ColonySearch, ColonyWeights, MustHave, find_colonies};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{
@@ -68,6 +71,10 @@ pub use resume::{
 	Checkpoint, DataVersion, Obstacle, RESUMABLE_KINDS, data_version, obstacle, resumable,
 };
 pub use rings::SellCoverage;
+pub use route::{
+	JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached, Route, RouteEnd, RouteLegs,
+	RouteRules, RouteSearch, RouteStatus, RouteStop, Searched, count_jumps, plot_legs, plot_route,
+};
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, CatalogState, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;

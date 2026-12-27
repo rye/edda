@@ -1,9 +1,9 @@
 //! Tools for the searches in the typed galaxy tables.
 use crate::{Bridge, tools::json_result};
 use edd_galaxy_search::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, GapSearch, HistorySearch,
-	HotspotSearch, MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead,
-	SystemSearch, TradeSearch,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, GapSearch,
+	HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, RouteSearch, StationRead,
+	StationSearch, SystemRead, SystemSearch, TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
@@ -192,6 +192,23 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Rank the systems that could be claimed as a colony: nobody is known to live there, no known station, within 15 light-years of an inhabited one. Each has a total from 0 to 100 and four scores with the reasons and points behind them: supplies (landable rocky and metal-rich worlds, for its own steel, titanium and CMM Composite), room (many landable planets and moons), special (Earth-like and water worlds, terraformables, life, pristine rings, hotspots, black holes, neutron stars) and location (near home_system or the start, near a populous refinery, extraction or industrial system, inhabited neighbors, reach of a power). filter.weights sets how much each score counts, 0 to 10, 5 if left out: raise the one that the player cares about. must_have needs every one of landable_rocky, landable_metal, earth_like, water_world, terraformable, life, pristine_rings, black_hole_or_neutron_star, full_scan; min_landable a number of landable bodies. claim_faction and claim_allegiance require a station with a System Colonisation contact of that owner in reach, departure_faction and departure_power such a station in a system that they control, and acquisition_power the reach of a Fortified system or Stronghold. Points are only given for what was reported, so check scan: with state partial, none or unknown_total a scan could add points, and a low score says little. Even with state complete, life, hotspots and ring reserves can be missing, which other scans report. warnings say what can mean that a system is taken after all: unknown_population, unknown_station (its type was not reported), construction_site (of a claim that has probably ended) and colonization_beacon (of a claim that may have ended). Repeat them with seen_at, their last report. bodies, refinery_world, rings, claim_station, supply_hub and power_support are the facts. port_economies lists which economies the bodies give a port, by the notes of game Update 3; their strength and what a build produces are player research. Free building sites, the orbital site for a primary port, permits that a system needs and claims by others are only visible in the game, so tell the player to check them. Best first over the whole radius. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. search_complete false means that the time was up: the rows only cover searched_radius_ly, better ones may be farther, and no rows then does not mean none. Unknown values are null. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_colonies(
+		&self,
+		Parameters(args): Parameters<Around<ColonySearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("colonies", &args, ctx).await
+	}
+
+	#[tool(
 		description = "Find names to try in the galaxy map of the game: systems that are probably missing in the records, from gaps in the numbers of a boxel (the cube that the end of a generated name spells, such as Wregoe BC-D d12-). If numbers 0, 1, 3 and 5 are known, 2 and 4 are candidates. Give boxel (its name, or the name or address of any system in it) or bounds (low_ly and high_ly corners in light-years from Sol, at most 1280 along each edge), which means every boxel that the box touches, optionally of some size_classes (a is 10 light-years wide, each class doubles, h is 1280). Each boxel has its bounds, the evidence (known_systems, own_names, undated, highest_number) and candidates with number, address, proposed_names and reason. A number is a candidate only after a lookup of its exact address found no record. That proves neither that the system exists nor where it is: say that it is unverified and could be anywhere in the bounds, and let the commander look for the name in the game. Numbers above highest_number and boxels without a known system are unknown, not empty. If continue_at is set, ask again with it and the same request for the next page. Check search_complete. unread lists parts that took too long. For limited_size_classes (g and h), only numbers 0 through 4095 were checked even on the last page. Addresses are decimal strings.",
 		annotations(
 			read_only_hint = true,
@@ -206,6 +223,23 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("boxel-gaps", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Plot a route for a ship from one system to another, up to 5000 ly in a straight line, with the fewest jumps that the search finds, through systems that somebody reported. rules.jump_range_ly is needed: ask the player for the range with a full tank and the cargo aboard, and don't guess it. Optional rules: first_jump_range_ly, scoopable_every (at least one star that gives fuel in so many jumps, with a full tank at the start), avoid_remnants (no stop at neutron stars and white dwarfs), and neutron_boost (four times the range from neutron stars) or white_dwarf_boost (one and a half times), which damage the drive, so set them only if the player wants that. Without from_system it starts at the last confirmed system of the commander. Each stop has address, name, position, star_class, scoopable (null if the class is unknown), jump_ly from the stop before, boost if one is needed for that jump, and updated_at (null if only plotted routes name the system). is_fewest says whether fewer jumps are ruled out through the reported systems. fewest_possible_jumps is only the straight line. status not_found_in_corridor, out_of_time and read_limit mean that no route was found, never that none exists: many systems are not reported. searched has the corridor in light-years around the straight line that was read, and crowded_cells: the map cells there of which only some systems were read, so with any of those a route through the others is possible. cut_off names the end from which nothing more can be reached under the given rules, so a wider search does not help: the cause can be that systems are missing in the records, but also the range, the fuel rule or avoided stars, so another rule can help. nearest_reached says how far the ship gets. Permits, heat, damage and exact fuel use are not looked at, so let the player check the route in the galaxy map of the game. This is not the route that the player has plotted in the game, which get_current_route has. Addresses are decimal strings.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_route(
+		&self,
+		Parameters(args): Parameters<RouteSearch>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("route", &args, ctx).await
 	}
 
 	#[tool(

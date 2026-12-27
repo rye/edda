@@ -16,7 +16,7 @@ use std::{
 pub(crate) const MIN_SHELL_TIME: Duration = Duration::from_millis(50);
 
 /// Edge of a map cell in light-years, as in `galaxy.cell`.
-const CELL: f64 = 32.0;
+pub(crate) const CELL: f64 = 32.0;
 /// About how many cells one statement may read.
 const MOST_CELLS: f64 = 20_000.0;
 
@@ -63,7 +63,7 @@ impl Near {
 }
 
 impl Shell {
-	fn new(center: [f64; 3], inner: f64, outer: f64) -> Self {
+	pub(crate) fn new(center: [f64; 3], inner: f64, outer: f64) -> Self {
 		let cell = |at: f64| (at / CELL).floor();
 		let range = |axis: usize| {
 			let (from, to) = (cell(center[axis] - outer), cell(center[axis] + outer));
@@ -117,6 +117,29 @@ impl Shell {
 		}
 	}
 
+	/// Some of the cells of the shell, and everything in them from its inner edge out
+	/// to this distance. Nothing if it has none of them.
+	pub(crate) fn in_cells(&self, outer: f64, wanted: impl Fn(&i32) -> bool) -> Option<Self> {
+		let cells: Vec<_> = self.cells.iter().copied().filter(wanted).collect();
+		(!cells.is_empty()).then_some(Self {
+			cells,
+			stations: None,
+			outer,
+			..*self
+		})
+	}
+
+	pub(crate) fn cells(&self) -> &[i32] {
+		&self.cells
+	}
+
+	/// The cells of everything that is not farther than this from some place in the
+	/// shell.
+	pub(crate) fn cells_around(&self, distance: f64) -> Vec<i32> {
+		let inner = (self.inner - distance).max(0.0);
+		Self::new(self.center, inner, self.outer + distance).cells
+	}
+
 	/// Adds the conditions for the position in a table with `x`, `y` and `z`.
 	pub(crate) fn bound(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
 		if let Some(stations) = &self.stations {
@@ -152,12 +175,18 @@ impl Shell {
 	}
 }
 
+/// `galaxy.cell` for a point.
+pub(crate) fn cell_at(at: [f64; 3]) -> i32 {
+	let [x, y, z] = at.map(|at| (at / CELL).floor());
+	number(x, y, z)
+}
+
 /// `galaxy.cell` for a cell instead of a point in it.
 #[expect(
 	clippy::cast_possible_truncation,
 	reason = "the center is checked to be in the galaxy, and the function in SQL wraps too"
 )]
-fn number(x: f64, y: f64, z: f64) -> i32 {
+pub(crate) fn number(x: f64, y: f64, z: f64) -> i32 {
 	((x as i32 & 4095) << 20) | ((z as i32 & 4095) << 8) | ((y as i32 + 128) & 255)
 }
 
@@ -301,6 +330,65 @@ pub(crate) fn walk_or<'a>(
 	})
 }
 
+/// What was found in a shell.
+pub(crate) struct Part {
+	/// Rows with what decides their places.
+	pub rows: Vec<resume::Ranked>,
+	/// Everything up to here was looked at. It is less than the end of the shell if
+	/// the time was up before.
+	pub reached: f64,
+}
+
+/// A part of a shell, or nothing if the time was up before any of it was done.
+pub(crate) type Read<'a> = Pin<Box<dyn Future<Output = Result<Option<Part>>> + Send + 'a>>;
+
+/// Reads one shell of a walk after the other.
+pub(crate) trait Reader: Send {
+	/// About how many cells a shell may have.
+	fn most_cells(&self) -> f64 {
+		MOST_CELLS
+	}
+
+	fn read<'a>(
+		&'a mut self,
+		db: &'a mut PgConnection,
+		shell: &'a Shell,
+		time: Duration,
+	) -> Read<'a>;
+}
+
+/// Reads a shell with one statement.
+struct Statement<'s> {
+	best: Best,
+	statement: &'s (dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
+}
+
+impl Reader for Statement<'_> {
+	fn read<'a>(
+		&'a mut self,
+		db: &'a mut PgConnection,
+		shell: &'a Shell,
+		time: Duration,
+	) -> Read<'a> {
+		Box::pin(async move {
+			let Some(found) = run(db, (self.statement)(shell), time).await? else {
+				return Ok(None);
+			};
+			let ranked = found.iter().map(|row| {
+				let rank = match self.best {
+					Best::Nearest => 0.0,
+					Best::Ranked => row.try_get::<f64, _>("rank")?,
+				};
+				Ok((rank, row.try_get("distance")?, row.try_get("row")?))
+			});
+			Ok(Some(Part {
+				rows: ranked.collect::<Result<_>>()?,
+				reached: shell.outer,
+			}))
+		})
+	}
+}
+
 /// [`walk`] for more rows than an answer may have.
 pub(crate) async fn walk_unchecked(
 	db: &mut PgConnection,
@@ -308,6 +396,17 @@ pub(crate) async fn walk_unchecked(
 	best: Best,
 	time: Duration,
 	statement: &(dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
+) -> Result<Found> {
+	walk_shells(db, near, best, time, &mut Statement { best, statement }).await
+}
+
+/// Goes from shell to shell until the best rows are known or the time is up.
+pub(crate) async fn walk_shells(
+	db: &mut PgConnection,
+	near: &Near,
+	best: Best,
+	time: Duration,
+	reader: &mut dyn Reader,
 ) -> Result<Found> {
 	let start = Instant::now();
 	// The distances of the shells follow from this alone, so a walk that goes on has
@@ -324,23 +423,18 @@ pub(crate) async fn walk_unchecked(
 		}
 		// A shell has about twice the space of all before it.
 		let step = (searched * 0.45).max(CELL / 2.0);
-		let most = searched.powi(3) + MOST_CELLS * CELL.powi(3) * 0.75 / std::f64::consts::PI;
+		let most =
+			searched.powi(3) + reader.most_cells() * CELL.powi(3) * 0.75 / std::f64::consts::PI;
 		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
 		let shell = Shell::new(near.center, searched, outer);
 		measure::shell();
-		let Some(found) = run(db, statement(&shell), left).await? else {
+		let Some(part) = reader.read(db, &shell, left).await? else {
 			break;
 		};
-		for row in found {
-			let rank = match best {
-				Best::Nearest => 0.0,
-				Best::Ranked => row.try_get::<f64, _>("rank")?,
-			};
-			rows.push((rank, row.try_get("distance")?, row.try_get("row")?));
-		}
+		rows.extend(part.rows);
 		rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
 		rows.truncate(near.limit);
-		searched = outer;
+		searched = part.reached;
 		complete =
 			searched >= near.radius_ly || (best == Best::Nearest && rows.len() == near.limit);
 	}

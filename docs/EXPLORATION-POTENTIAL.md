@@ -57,8 +57,28 @@ could not be read, it says that instead.
 
 The panel looks again when the view has been still for 0.7 seconds, and not while it is folded.
 
-**Fly there** selects the star on the map. **Plan expedition to these** gives the list to the
+On the map, each star of the list has its number and four yellow corners around it, once the view is close enough to
+tell them apart. The marks stay while the panel is folded. The stops of a trip have orange diamonds, its trail is a
+teal line, and bookmarks are small ribbons. Each of them can be hidden without the others.
+
+The bookmark button beside a name [keeps the star](BOOKMARKS.md). **Fly there** selects the star on the map. **Plan expedition to these** gives the list to the
 [planner](EXPEDITION-PLANNER.md) as targets.
+
+## Near the commander
+
+**Commander → Exploration** has a card, **Unscanned nearby**, with up to five pockets within 250 light-years of the
+last confirmed position. Each has the number of stars without a scan within 20 light-years of a system to fly to, and
+**Show on the map** opens the map there with this layer on.
+
+The best pocket has the most stars for its distance: at 100 light-years it needs twice as many as one right here. Pockets
+do not share stars. The count is from the map. The system to fly to and the two next to it are checked with the catalog.
+Those that somebody has scanned since no longer count, and the card then looks for the best pockets again.
+
+The card reads at most 24 map tiles with single systems, and the few above them, which the browser keeps. It names up to
+15 stars with one request, and with at most three more if some of them have a scan by now. It repeats that
+when the commander is somewhere else, or after ten minutes when the page opens again. After a jump, the last pockets stay
+until the new ones are there. In a crowd, such as the one around Sol, it looks less far than 250 light-years, and says how far.
+There is no card while the position is unknown or the map has no single systems.
 
 ## The API behind it
 

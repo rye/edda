@@ -482,6 +482,8 @@ export const densityStops = ["#113a38", "#1a6452", "#2a9577", "#3fd3a8", "#8df3d
 export const ageStops = ["#fbd46d", "#f07a4a", "#c9477a", "#8a3fa6", "#4b3a9e"];
 /** Share of the known systems without a scan on file, none to all. Its low end is dark, so that a crowded place where most is scanned stays in the background. */
 export const shareStops = ["#2b3642", "#2f5a66", "#2f9488", "#8fcf6a", "#f4f58a"];
+/** A star without a scan, up close. */
+export const unscannedColor = shareStops.at(-1)!;
 /** What a scanned system adds to the brightness of the unscanned ones, so that the shape of the galaxy still shows. */
 export const scannedLight = 0.03;
 export const unknownColor = "#6b7785";

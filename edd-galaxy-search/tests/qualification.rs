@@ -38,7 +38,7 @@ fn criteria() -> Criteria {
 /// The revision of a kind, and what each of its cases costs: statements, shells and
 /// searches. If a change to a search alters these numbers, raise its number in
 /// `REVISIONS` in `src/qualify.rs` too, because evidence from before is void then.
-const COSTS: [(&str, u32, [u32; 3]); 18] = [
+const COSTS: [(&str, u32, [u32; 3]); 19] = [
 	("systems", 2, [3, 1, 1]),
 	("systems", 2, [6, 4, 1]),
 	("systems", 2, [7, 5, 1]),
@@ -57,6 +57,7 @@ const COSTS: [(&str, u32, [u32; 3]); 18] = [
 	("materials", 1, [56, 54, 11]),
 	("carrier-materials", 1, [3, 0, 1]),
 	("changes", 1, [7, 5, 1]),
+	("colonies", 1, [22, 6, 1]),
 ];
 
 fn costs(record: &Record) -> [u32; 3] {
@@ -134,7 +135,7 @@ async fn measurements_tell_quick_searches_from_expensive_ones() -> Result<()> {
 	assert_eq!(
 		text.matches("insufficient evidence: synthetic data")
 			.count(),
-		54
+		57
 	);
 
 	// Without time a search answers at once, and that is no success.

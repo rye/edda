@@ -2,6 +2,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { number, type Credentials } from "../feeds";
+import { systemPlace } from "../bookmarks/api";
+import { BookmarkButton } from "../bookmarks/button";
 import { classWords } from "../places/names";
 import { runSearch, SearchFailure } from "../search-api";
 import { Ago, Button, CopyButton, Icon } from "../ui";
@@ -23,7 +25,7 @@ const placeText = ({ x, y, z }: Vec3) => `X ${number(Math.round(x))} · Y ${numb
 export const unscannedRamp = { title: "Stars without a scan", stops: shareStops, ends: ["Most are scanned", "None are"] };
 export const UnscannedLegend = ({ known }: { known: boolean }) => <>
 	<p className="readout">Brighter means more stars that nobody shared a scan of, per square light year of the view. The color is their share of the known stars there, so a crowded place where most are scanned stays dark blue.</p>
-	<p className="readout">Up close, a large bright point is a star without a scan, and a small dark one was scanned.</p>
+	<p className="readout">Up close, a large bright point is a star without a scan, and a small dark one was scanned. Four corners with a number are around the stars of the list.</p>
 	{!known && <OldMap />}
 </>;
 const OldMap = () => <p className="readout">The map wasn’t updated for this yet. It shows only the stars without a dated visit, most of them known from plotted routes, and leaves out those that somebody visited without a scan.</p>;
@@ -114,9 +116,11 @@ export function UnscannedPanel({ tiles, places, near: chosen, setNear, credentia
 			{stars.length > 0 && <>
 				{found!.unread && <p className="readout">Their names could not be read now. Some may have been scanned since the map was built.</p>}
 				<ol className="explorer-unscanned" aria-label="Nearest stars without a scan">{stars.map((star, i) => <li key={star.address}>
-					<div><strong>{i + 1}. {nameOf(star)}</strong>{star.name && <CopyButton text={star.name} />}<Button look="quiet" aria-label={`Fly to ${nameOf(star)}`} onClick={() => fly(star)}>Fly there</Button></div>
-					<small>{ly(star.distanceLy)} · {star.star ? classWords({ class: star.star, kind: "star" }) : "star class unknown"} · {star.routeOnly ? "known only from a plotted route"
+					<div><strong>{i + 1}. {nameOf(star)}</strong>{star.name && <CopyButton text={star.name} />}
+						<BookmarkButton place={systemPlace({ ...star, position: [star.position.x, star.position.y, star.position.z] })} /></div>
+					<div><small>{ly(star.distanceLy)} · {star.star ? classWords({ class: star.star, kind: "star" }) : "star class unknown"} · {star.routeOnly ? "known only from a plotted route"
 						: star.seenAt ? <>visited <Ago time={star.seenAt} /></> : star.undated ? "no dated visit" : "visited"}</small>
+						<Button look="quiet" aria-label={`Fly to ${nameOf(star)}`} onClick={() => fly(star)}>Fly there</Button></div>
 				</li>)}</ol>
 				<div className="controls"><Button icon="flag" data-plan-trip onClick={() => plan(stars)}>Plan expedition to these</Button></div>
 			</>}

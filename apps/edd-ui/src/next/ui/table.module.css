@@ -22,7 +22,7 @@
 .always { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .9rem; }
 .always label { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .9375rem; }
 .own { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: var(--gap); align-items: start; margin: 0; padding: 0; list-style: none; }
-.own > li { min-width: 0; }
+.own > li { position: relative; min-width: 0; }
 
 /* A phone gets one block for each row, with the labels that its header had. */
 @media (width < 48rem) {

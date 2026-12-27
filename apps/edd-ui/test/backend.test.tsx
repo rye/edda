@@ -574,7 +574,7 @@ const maintenanceFeeds = () => [...reads].filter(path => /^\/v1\/dashboard\/(?:e
 
 test("without accounts everyone may open Maintenance", async () => {
 	await open("/commander");
-	expect(links()).toEqual(["Galaxy", "Search", "Commander", "Maintenance"]);
+	expect(links()).toEqual(["Galaxy", "Search", "Bookmarks", "Commander", "Maintenance"]);
 });
 
 test("an administrator gets Maintenance and Account", async () => {
@@ -586,7 +586,7 @@ test("an administrator gets Maintenance and Account", async () => {
 	root = undefined;
 	mount.remove();
 	const router = await open("/commander");
-	expect(links()).toEqual(["Galaxy", "Search", "Commander", "Maintenance", "Account"]);
+	expect(links()).toEqual(["Galaxy", "Search", "Bookmarks", "Commander", "Maintenance", "Account"]);
 	await act(async () => mount.querySelector<HTMLAnchorElement>('nav[aria-label="Dashboard"] a[href="/backend"]')!.click());
 	await settle();
 	expect(router.state.location.pathname).toBe("/backend/coverage");
@@ -598,7 +598,7 @@ test("a normal user reaches no maintenance page by navigation or address, and re
 	account = person(false);
 	for (const path of ["/commander", "/explorer", "/galaxy", "/backend", "/backend/not-a-section", "/ingest", ...sections.map(({ id }) => `/backend/${id}`)]) {
 		await open(path);
-		expect([path, links()]).toEqual([path, ["Galaxy", "Search", "Commander", "Account"]]);
+		expect([path, links()]).toEqual([path, ["Galaxy", "Search", "Bookmarks", "Commander", "Account"]]);
 		expect(mount.querySelector('nav[aria-label="Maintenance sections"], a[href^="/backend"]')).toBeNull();
 		// Without tiles, the map draws the density feed, which has nothing else about the installation.
 		if (path === "/explorer") {
@@ -617,7 +617,7 @@ test("Maintenance stays away until the server says who may open it", async () =>
 	for (const unknown of [() => new Promise<Response>(() => {}), async () => new Response(null, { status: 503 })]) {
 		session = unknown;
 		await open("/explorer");
-		expect(links()).toEqual(["Galaxy", "Search", "Commander"]);
+		expect(links()).toEqual(["Galaxy", "Search", "Bookmarks", "Commander"]);
 		await act(async () => root!.unmount());
 		root = undefined;
 		mount.remove();
@@ -637,7 +637,7 @@ test("a changed permission is noticed when the window gets the focus and when Ma
 	await settle();
 	focusManager.setFocused(undefined);
 	expect(heading()).toBe("Administrators only");
-	expect(links()).toEqual(["Galaxy", "Search", "Commander", "Account"]);
+	expect(links()).toEqual(["Galaxy", "Search", "Bookmarks", "Commander", "Account"]);
 	await act(async () => router.navigate({ to: "/commander" }));
 	account = person(true);
 	await act(async () => router.navigate({ to: "/backend" }));

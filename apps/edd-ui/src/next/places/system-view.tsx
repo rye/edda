@@ -1,5 +1,7 @@
 import { useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
+import { systemPlace } from "../bookmarks/api";
+import { BookmarkButton } from "../bookmarks/button";
 import { gapText, seenText } from "../explorer/commander";
 import { useSystemRecord } from "../system-directory";
 import {
@@ -102,7 +104,8 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		<ButtonLink icon="store" to="/search" search={{ system: record.address } as never}>Search markets nearby</ButtonLink>
 		<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find stations nearby</ButtonLink>
 	</>;
-	const title = <span className={styles.title}>{record.name}<CopyButton text={record.name} /></span>;
+	const title = <span className={styles.title}>{record.name}<CopyButton text={record.name} />
+		<BookmarkButton place={systemPlace({ address: record.address, name: record.name, position: record.position_ly })} /></span>;
 	const [controls, setControls] = useState<HTMLElement | null>(null);
 	const drawn = tab === "map" && bodies.length > 0;
 	return <>

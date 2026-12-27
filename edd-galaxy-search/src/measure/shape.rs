@@ -1,14 +1,15 @@
 //! What kind of question a request is, without what it asks for.
 use crate::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, DEFAULT_RADIUS, HotspotSearch,
-	MarketSearch, MaterialSearch, StationSearch, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_RADIUS,
+	HotspotSearch, MarketSearch, MaterialSearch, StationSearch, SystemSearch, TradeSearch,
+	WHOLE_GALAXY,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// The searches near a point, as they are named in requests.
-pub const KINDS: [&str; 9] = [
+pub const KINDS: [&str; 10] = [
 	"systems",
 	"bodies",
 	"stations",
@@ -18,6 +19,7 @@ pub const KINDS: [&str; 9] = [
 	"materials",
 	"carrier-materials",
 	"changes",
+	"colonies",
 ];
 
 /// The name in [`KINDS`] that is this text.
@@ -39,6 +41,7 @@ macro_rules! by_kind {
 			"materials" => by_kind!(@ $Filter = MaterialSearch, $then),
 			"carrier-materials" => by_kind!(@ $Filter = CarrierMaterialSearch, $then),
 			"changes" => by_kind!(@ $Filter = ChangeSearch, $then),
+			"colonies" => by_kind!(@ $Filter = ColonySearch, $then),
 			_ => $otherwise,
 		}
 	};
@@ -170,6 +173,9 @@ pub(crate) fn category(field: &str) -> Option<&'static str> {
 		"min_bodies" | "max_bodies" => "body_count",
 		"bodies" => "bodies",
 		"colonizable" => "colonizable",
+		"weights" => "weights",
+		"must_have" | "min_landable" => "must_have",
+		"home_system" => "home",
 		"survey" => "survey",
 		"catalog" => "catalog",
 		"max_age_hours" | "min_age_hours" | "max_market_age_hours" | "hours" => "age",
@@ -206,6 +212,7 @@ fn order(kind: &str, filter: &Value) -> &'static str {
 	match kind {
 		"systems" | "stations" | "changes" => "distance",
 		"trades" => "profit",
+		"colonies" => "score",
 		"hotspots" if filter["sell_radius_ly"].is_null() => "distance_and_price",
 		"hotspots" => "hotspots",
 		"materials" if is("farming_order", "distance") => "distance",

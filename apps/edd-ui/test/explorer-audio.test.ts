@@ -132,6 +132,11 @@ test("Tidal defaults survive legacy imports and the pulse and fade times are bou
 	next.tidal.period = 8;
 	expect(readTuning(JSON.stringify(next)).tidal.period).toBe(8);
 	expect(tidal.period).toBe(4);
+	const partial = { ...legacy, tidal: { period: 8, pulse: 0 } };
+	expect(readTuning(JSON.stringify(partial)).tidal).toEqual({ ...tidal, period: 8, pulse: 0 });
+	for (const invalid of [null, [], 3, { period: null }]) {
+		expect(() => readTuning(JSON.stringify({ ...legacy, tidal: invalid }))).toThrow("Invalid Tidal mix");
+	}
 	next.tidal.fade = 0;
 	expect(() => readTuning(JSON.stringify(next))).toThrow();
 	next.tidal.fade = 7;

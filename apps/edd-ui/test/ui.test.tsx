@@ -6,10 +6,11 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Choices, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Star, Stat, StationArt, StationIcon, SystemArt, Table, Tabs, careers,
+	Ago, Choices, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, Rank, Ring, Scale, Segments, ShipArt, Slot, Star, Stat, StationArt, StationIcon, Table, Tabs, careers,
 	relativeTime, starClass, useChoice, useTab,
 	type Career, type Column, type Grade, type Option, type Segment, type Tab,
 } from "../src/next/ui";
+import { Planet, SystemArt } from "../src/next/ui/system-art";
 import { classKey, planets } from "../src/next/orrery/looks";
 import { LineChart, spread, valueAt, type Series } from "../src/next/ui/chart";
 import { shipSymbols } from "../src/next/names/ships";

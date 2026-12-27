@@ -2,6 +2,8 @@
 // (docs/GALAXY-SEARCH.md). The Search page and the explorer's nearest targets
 // look for the same three kinds.
 
+import type { Ring } from "./places/api";
+
 export const bodiesPath = "/v1/dashboard/search/galaxy/bodies";
 export type BodyKind = "first_footfall" | "biology" | "value";
 
@@ -24,10 +26,13 @@ export interface FoundBody {
 	landable: boolean | null;
 	arrival_ls: number | null;
 	gravity_g: number | null;
+	temperature_k: number | null;
+	radius_km: number | null;
+	rings: Ring[] | null;
 	atmosphere: string | null;
 	terraforming: string | null;
 	value_cr: number | null;
-	signals: readonly Signal[] | null;
+	signals: Signal[] | null;
 	claims: { observed_at: string } | null;
 	scanned_at: string | null;
 	signals_at: string | null;

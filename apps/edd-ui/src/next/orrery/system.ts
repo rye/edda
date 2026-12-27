@@ -3,7 +3,7 @@
  * `/v1/galaxy/system/{address}` in the order of its orbits, with short names, and
  * with the stations and moons of each body.
  */
-import { hasSize, isRing, lookOf, ringLookOf, type Look, type RingLook } from "./looks";
+import { hasSize, isRing, pictureOf, type Look, type RingLook } from "./looks";
 import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
 
 export type Ring = {
@@ -142,7 +142,6 @@ export function readSystem(record: OrreryRecord): SystemModel {
 		const parent = entries[node.parent];
 		const fullName = body.name ?? (kind === "barycenter" ? "Barycenter" : `Body ${body.body_id}`);
 		const rings = (body.rings ?? []).filter(isRing);
-		let look: Look | undefined, ringLooks: RingLook[] | undefined;
 		entries.push({
 			index, body, kind, fullName, name: shortName(fullName, record.name),
 			// A pair of planets has a barycenter in between, and is not a moon for that.
@@ -150,8 +149,8 @@ export function readSystem(record: OrreryRecord): SystemModel {
 			children: children[index]!, stations: stations.get(index) ?? [],
 			rings, belts: (body.rings ?? []).filter(ring => hasSize(ring) && !isRing(ring)),
 			// Only what somebody sees is worked out.
-			get look() { return look ??= lookOf(body, record.address); },
-			get ringLooks() { return ringLooks ??= rings.map((ring, number) => ringLookOf(ring, number, this.look, body, record.address)); },
+			get look() { return pictureOf(body, record.address).look; },
+			get ringLooks() { return pictureOf(body, record.address).rings!; },
 		});
 	}
 	// What orbits something comes after it, so the innermost pairs are first here.

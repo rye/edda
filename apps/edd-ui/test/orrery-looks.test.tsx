@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { classKey, lookOf, pictureOf, ringShare, ringSolidity, type Clouds } from "../src/next/orrery/looks";
 import { giantStrip, ringStrip, shorten, stripLength } from "../src/next/orrery/profiles";
 import { readSystem, type Ring, type SystemBody } from "../src/next/orrery/system";
-import { Planet } from "../src/next/ui/art";
+import { Planet } from "../src/next/ui/system-art";
 import { singleStar } from "./orrery-fixtures";
 
 const sol = "10477373803", elsewhere = "36028797018963969";

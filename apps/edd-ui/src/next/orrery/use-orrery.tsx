@@ -39,7 +39,9 @@ type Props = {
 	mapButtons: Toggle;
 	/** The share on screen, which can trail the animation while the galaxy draws. */
 	systemShare: RefObject<number>;
-	mute?: () => void;
+	engine: RefObject<Engine | undefined>;
+	tuner?: ReactNode;
+	audio: ComponentProps<typeof Layer>["audio"];
 	/** Whether the server can say what is in a system. */
 	available: boolean;
 	address?: string;
@@ -91,7 +93,7 @@ export function useOrrery(props: Props) {
 	const latest = useRef(props);
 	latest.current = props;
 	const root = useRef<HTMLDivElement>(null);
-	const engine = useRef<Engine>(undefined);
+	const engine = props.engine;
 	const [engineState, setEngineState] = useState<EngineState>("loading");
 	const way = useRef({
 		at: view && address ? inSystem : inGalaxy, base: camera, star: undefined as Vec3 | undefined, forced: undefined as 0 | 1 | undefined,
@@ -460,7 +462,7 @@ export function useOrrery(props: Props) {
 	const kept = useRef({ name: props.name, data });
 	if (address || phase === "galaxy") kept.current = { name: props.name, data };
 
-	const layer: ReactNode = mounted && <Suspense><OrreryLayer mapButtons={props.mapButtons} mute={props.mute} root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
+	const layer: ReactNode = mounted && <Suspense><OrreryLayer mapButtons={props.mapButtons} audio={props.audio} tuner={props.tuner} root={root} engine={engine} phase={phase} name={kept.current.name} record={kept.current.data}
 		trouble={error && (error instanceof FeedHttpError && error.status === 404 ? "Nobody has reported this system yet."
 			: <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>)}
 		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} /></Suspense>;

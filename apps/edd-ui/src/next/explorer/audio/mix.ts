@@ -104,7 +104,17 @@ export const channels = ["drone", "chords", "bow", "pad", "focus", "rumble", "ha
 export type Parameter = keyof typeof curves;
 export const parameters = Object.keys(curves) as Parameter[];
 
-export const parallax = { distances: [...distances] as number[], chords: [0, 1, 2, 0], curves };
+export const tidalControls = {
+	bed: ["Parallax bed", 24], pulse: ["Power tone", 29], period: ["Pulse cycle (s)", 4, 2, 12],
+	swell: ["Pulse swell", 48], harmony: ["System harmony", 70], chord: ["Body chord", 80],
+	stops: ["Solar stops", 80], glass: ["Jet cone glass", 60], chorus: ["Life chorus", 74],
+	room: ["Room", 68], drift: ["Drift speed", 36], fade: ["Focus fade (s)", 7, 1, 20],
+} satisfies Record<string, [string, number, number?, number?]>;
+export type TidalKey = keyof typeof tidalControls;
+export const tidalKeys = Object.keys(tidalControls) as TidalKey[];
+const tidal = Object.fromEntries(tidalKeys.map(key => [key, tidalControls[key][1]])) as Record<TidalKey, number>;
+
+export const parallax = { tidal, distances: [...distances] as number[], chords: [0, 1, 2, 0], curves };
 export type Tuning = typeof parallax;
 
 export function mixAt(position: number, tuning = parallax, share = 0) {

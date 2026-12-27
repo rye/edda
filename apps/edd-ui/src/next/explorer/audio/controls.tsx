@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Camera, Vec3 } from "../camera";
 import type { Tuning } from "./mix";
 import { cameraMotion } from "./motion";
-import { createSoundscape, sampleNames, type Samples } from "./soundscape";
+import type { createSoundscape, Samples, sampleNames } from "./soundscape";
+import type { Engine } from "../../orrery/engine";
 
 export interface MapCues {
 	depart(): void;
@@ -43,9 +44,9 @@ export function navigation(sound: Pick<Instrument, "depart" | "chime" | "silence
 	};
 }
 
-async function loadSamples(context: AudioContext, signal: AbortSignal) {
+async function loadSamples(context: AudioContext, signal: AbortSignal, names: typeof sampleNames) {
 	const samples = {} as Samples;
-	await Promise.all(sampleNames.map(async name => {
+	await Promise.all(names.map(async name => {
 		const response = await fetch(`/next/audio/${name}.mp3`, { signal });
 		if (!response.ok) throw new Error("Map sound unavailable");
 		samples[name] = await context.decodeAudioData(await response.arrayBuffer());
@@ -56,16 +57,44 @@ async function loadSamples(context: AudioContext, signal: AbortSignal) {
 type Props = {
 	camera: RefObject<Camera>;
 	systemShare: RefObject<number>;
+	engine: RefObject<Engine | undefined>;
 	selected?: Vec3;
 	tuning: Tuning;
 	cues: RefObject<MapCues | null>;
 };
 
-export function useMapAudio({ camera, selected, cues, tuning, systemShare }: Props) {
-	const settings = useRef(tuning);
-	useLayoutEffect(() => { settings.current = tuning; }, [tuning]);
-	const target = useRef(selected);
-	useLayoutEffect(() => { target.current = selected; }, [selected]);
+// The dashboard owns the graph. Only the mounted explorer can steer it.
+export const Listening = createContext<ReturnType<typeof useListening> | null>(null);
+
+export function useMapAudio(props: Props) {
+	const { live, audio, flight } = useContext(Listening)!;
+	useLayoutEffect(() => {
+		live.current = props;
+		props.cues.current = flight.current;
+	});
+	useLayoutEffect(() => () => {
+		flight.current?.cancel();
+		props.cues.current = null;
+		live.current = null;
+	}, [live, flight, props.cues]);
+	return audio;
+}
+
+function snapshot(map: Props) {
+	const share = map.systemShare.current;
+	return {
+		camera: map.camera.current, share, selected: map.selected, tuning: map.tuning,
+		focus: share === 1 ? map.engine.current?.listeningFocus() : undefined,
+	};
+}
+
+export function useListening() {
+	const live = useRef<Props | null>(null);
+	const flight = useRef<MapCues | null>(null);
+	function connect(next: MapCues | null) {
+		flight.current = next;
+		if (live.current) live.current.cues.current = next;
+	}
 	const [state, setState] = useState<"off" | "loading" | "on" | "failed">("off");
 	const [volume, setVolume] = useState(68);
 	const session = useRef<{ close(): void; sound?: Instrument } | null>(null);
@@ -77,6 +106,8 @@ export function useMapAudio({ camera, selected, cues, tuning, systemShare }: Pro
 			setState("off");
 			return;
 		}
+		if (!live.current) return;
+		let frame = snapshot(live.current);
 		setState("loading");
 		const abort = new AbortController();
 		let context: AudioContext;
@@ -92,7 +123,7 @@ export function useMapAudio({ camera, selected, cues, tuning, systemShare }: Pro
 			if (abort.signal.aborted) return;
 			abort.abort();
 			window.clearInterval(interval);
-			cues.current = null;
+			connect(null);
 			session.current = null;
 			sound?.fade(false);
 			window.setTimeout(() => void context.close().catch(() => {}), sound ? 120 : 0);
@@ -105,33 +136,44 @@ export function useMapAudio({ camera, selected, cues, tuning, systemShare }: Pro
 		session.current = { close };
 		try {
 			// Resume in the button gesture, before waiting for any network IO.
-			const [, samples] = await Promise.all([context.resume(), loadSamples(context, abort.signal)]);
+			const [, module] = await Promise.all([context.resume(), import("./soundscape")]);
 			if (abort.signal.aborted) return;
-			const instrument = createSoundscape(context, samples);
+			const samples = await loadSamples(context, abort.signal, module.sampleNames);
+			if (abort.signal.aborted) return;
+			const instrument = module.createSoundscape(context, samples);
 			sound = instrument;
 			session.current = { close, sound };
 			instrument.volume(volume / 100);
-			const flight = navigation(instrument);
-			let previous = camera.current, previousShare = systemShare.current, last = context.currentTime;
+			const cues = navigation(instrument);
+			let last = context.currentTime, attached: Props["camera"] | undefined;
 			function update() {
 				if (document.hidden || context.state !== "running") return;
-				const current = camera.current, now = context.currentTime;
-				const motion = cameraMotion(previous, current, now - last, previousShare, systemShare.current);
-				instrument.mix(current, motion, flight.flying, target.current, now, settings.current);
-				previousShare = systemShare.current;
-				previous = current;
+				// Off the map, let the last harmony evolve in place. Don't retain
+				// an engine, a DOM node or the unmounted map's camera ref.
+				const map = live.current, now = context.currentTime;
+				const previous = frame;
+				if (map) frame = snapshot(map);
+				const { camera, share, focus, selected, tuning } = frame;
+				const elapsed = attached && attached === map?.camera ? now - last : 0;
+				const motion = cameraMotion(previous.camera, camera, elapsed, previous.share, share);
+				if (previous.focus && focus && elapsed > 0 && elapsed < .25) {
+					const turn = 155 * Math.max(.008, elapsed);
+					motion.yaw = ((focus.yaw - previous.focus.yaw + 540) % 360 - 180) / turn;
+					motion.spin = Math.hypot(motion.yaw, (focus.pitch - previous.focus.pitch) / turn);
+				}
+				instrument.mix(camera, motion, cues.flying, selected, now, tuning, focus);
+				attached = map?.camera;
 				last = now;
 			}
 			function visibility() {
 				if (document.hidden) {
-					cues.current = null;
-					flight.cancel();
+					connect(null);
+					cues.cancel();
 					instrument.silence();
 					void context.suspend().catch(failed);
 				} else {
-					previous = camera.current;
-					previousShare = systemShare.current;
-					cues.current = flight;
+					attached = undefined;
+					connect(cues);
 					if (context.state !== "running") void context.resume().catch(failed);
 					update();
 				}
@@ -147,13 +189,14 @@ export function useMapAudio({ camera, selected, cues, tuning, systemShare }: Pro
 		}
 	}
 
-	return {
+	const audio = {
 		state, toggle, volume,
 		changeVolume(level: number) {
 			setVolume(level);
 			session.current?.sound?.volume(level / 100);
 		},
 	};
+	return { live, flight, audio };
 }
 
 export type MapAudio = ReturnType<typeof useMapAudio>;

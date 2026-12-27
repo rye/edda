@@ -6,6 +6,7 @@ import {
 	useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
 	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
+import type { MapAudio } from "../explorer/audio/controls";
 import { MapButtons, type Toggle, type ButtonLimits } from "../explorer/toolbar";
 import { pitchStep } from "../explorer/camera";
 import { Link } from "@tanstack/react-router";
@@ -26,7 +27,8 @@ export type EngineState = "loading" | "ready" | "no-graphics" | "no-script";
 
 export type LayerProps = {
 	mapButtons: Toggle;
-	mute?: () => void;
+	audio?: MapAudio;
+	tuner?: ReactNode;
 	root: RefObject<HTMLDivElement | null>;
 	engine: RefObject<Engine | undefined>;
 	/** On the way in or out, or there. */
@@ -51,7 +53,7 @@ export type LayerProps = {
 const maxPixelRatio = 2;
 const clickButton = (event: PointerEvent) => event.button === 0 || event.button === 2;
 
-export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded }: LayerProps) {
+export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
 	/** The one to draw. A system of which nobody has reported anything has none. */
 	const drawable = model?.order.length ? model : undefined;
@@ -303,6 +305,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	const buttons = mapButtons.on && there && drawable && frame && (room >= (mapped || !entry ? 72 : 100))
 		? { flat: mapped, compact: room < 165, right: frame.right, below, embedded: !!embedded } : undefined;
 	const controls = <div ref={foot} className="orr-foot">
+		{there && tuner}
 		{shown === "orrery" && state === "ready" && engine.current && drawable && <div className="orr-bar">
 			<TimeBar engine={engine.current} listen={listen} />
 			<ScaleNote model={drawable} engine={engine.current} scale={options.scale} grid={options.grid} listen={listen} />
@@ -335,7 +338,10 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 		</p>
 		<header ref={head} className="orr-head">
 			{!embedded && <button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>}
-			{mute && <button type="button" onClick={mute} aria-label="Mute map sound">Mute</button>}
+			{audio && <button type="button" onClick={audio.toggle}
+				aria-label={({ on: "Mute map sound", off: "Play map sound", failed: "Retry map sound", loading: "Cancel map sound" })[audio.state]}>
+				{({ on: "Mute", off: "Sound", failed: "Retry", loading: "Cancel" })[audio.state]}
+			</button>}
 			<div className="orr-title">
 				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}

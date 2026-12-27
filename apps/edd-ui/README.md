@@ -402,15 +402,25 @@ the break removes the break. Other errors stay until the next scheduled check.
 On the galaxy map, choose **Options → Map sound** to enable sound and adjust
 volume. Audio starts off. The browser fetches the six original audio samples
 only when you enable it. As you zoom into a system, the sound clears as
-the planets appear. **Mute** in the system header stops playback, as
-does leaving the explorer.
+the planets appear. You can also start listening with **Sound** in the
+system header. The last sound continues while you visit other dashboard
+pages in the same tab. Use **Mute** in the system header, **Map sound** in
+the explorer or the speaker button on other pages to stop it. Hiding the
+tab suspends playback. Reloading starts with sound off.
+
+Tidal adds a slow pulse and sustained harmony inside a system. As a body
+fills the view, its chord blends in. On the flat map, selecting a body
+brings in its voice. Stars vary by class. Planet and moon voices draw
+on composition, rings, life-bearing classes and biological signals.
 
 Administrators can choose **Maintenance → Map sound → Tune on the galaxy map**
 or **Options → Tune map sound**. Choose **Listen**, select a scale and fly to
 its anchor, then adjust the layers while moving the camera. The drone, pan,
 rotation, zoom and automatic navigation cues blend between anchors in log
 distance. Tuning is local to the browser. Export a mix to keep a separate
-copy, or restore Parallax to return to the defaults.
+copy, or restore Parallax to return to the defaults. Open **Tidal** to
+adjust the pulse, harmony, body chords and focus fade. Enter a system
+with tuning enabled to adjust these controls below the map as you listen.
 
 ### Add a Maintenance section
 

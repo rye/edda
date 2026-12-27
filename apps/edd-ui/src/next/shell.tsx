@@ -8,6 +8,7 @@ import { signedOut, useAccount } from "./account-state";
 import { PairView } from "./collectors";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
+import { Listening, useListening } from "./explorer/audio/controls";
 import { ExplorerRoute } from "./explorer-view";
 import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
@@ -47,6 +48,22 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 	</nav>;
 }
 
+function DashboardPages({ slot, explorer }: { slot: HTMLDivElement | null; explorer: boolean }) {
+	const listening = useListening();
+	const { audio } = listening;
+	const active = audio.state === "on" || audio.state === "loading";
+	const label = audio.state === "loading" ? "Cancel map sound" : "Mute map sound";
+	return <Listening.Provider value={listening}>
+		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}
+			{active && !explorer && <button className={styles.sound} type="button" title={label} aria-label={label} onClick={audio.toggle}>
+				<Icon name="volume-2" />
+			</button>}
+		</>, slot)}
+		{/* The collector stream stays open on every page: voice and Commander depend on it. */}
+		<EventsSession><Outlet /></EventsSession>
+	</Listening.Provider>;
+}
+
 function Dashboard() {
 	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
 	// The page that shows. The router's address is already the next one's while the script of that page loads.
@@ -62,9 +79,7 @@ function Dashboard() {
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
 		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
-			{searchSlot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}</>, searchSlot)}
-			{/* The collector stream stays open on every page: voice and Commander depend on it. */}
-			<EventsSession><Outlet /></EventsSession>
+			<DashboardPages slot={searchSlot} explorer={explorer} />
 		</SystemDirectory></CommanderAccess></DashboardAccess>}</main>
 	</>;
 }

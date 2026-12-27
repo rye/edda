@@ -225,3 +225,23 @@ test("a finger reaches farther past the edge of a body than a mouse", () => {
 	expect(tried(() => engine.tap(by(21.5), true))).toBe(at(6));
 	expect(tried(() => engine.tap(by(22.5), true))).toBeUndefined();
 });
+
+test("listening follows the framed body, not a pending selection or a distant system", () => {
+	for (const viewport of [large, phone]) {
+		const { engine, at, settle } = open(showcase, viewport);
+		expect(engine.listeningFocus()?.amount).toBe(0);
+		for (const id of [0, 5, 4]) {
+			engine.visit(at(id), true);
+			settle();
+			const focus = engine.listeningFocus();
+			expect(focus?.entry?.body.body_id).toBe(id);
+			expect(focus?.amount).toBeGreaterThan(.95);
+		}
+		engine.select(at(1), false);
+		expect(engine.listeningFocus()?.entry?.body.body_id).toBe(4);
+		engine.setOpen(false);
+		expect(engine.listeningFocus()?.entry?.body.body_id).toBe(1);
+		engine.setApproach({ share: 0 });
+		expect(engine.listeningFocus()).toBeUndefined();
+	}
+});

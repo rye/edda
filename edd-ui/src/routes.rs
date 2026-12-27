@@ -13,9 +13,11 @@ use axum::{
 	http::{HeaderMap, HeaderValue, Method, StatusCode, header},
 	response::Response,
 };
+use flate2::{Compression, write::GzEncoder};
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 use std::{
+	io::Write as _,
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::Duration,
@@ -26,6 +28,8 @@ use tokio::{sync::watch, time::timeout};
 /// As in the API, which would otherwise wait for a slow body on one of its few connections.
 const MAX_ACCOUNT_BODY: usize = 64 * 1024;
 const ACCOUNT_BODY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Far more than the facts about any system take.
+const MAX_SYSTEM_BODY: usize = 16 << 20;
 
 struct App {
 	upstream: Option<Url>,
@@ -187,16 +191,25 @@ fn redirect(path: &str) -> Option<&str> {
 }
 
 /// The pages and their assets, which need no credential.
-async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
+async fn shell(
+	app: &App,
+	path: &str,
+	query: Option<&str>,
+	headers: &HeaderMap,
+) -> Option<Response> {
 	const SCRIPT: &str = "text/javascript; charset=utf-8";
+	if let Some(file) = assets::bundled(path, headers) {
+		return Some(file);
+	}
 	Some(match path {
-		"/manifest.webmanifest" => typed("application/manifest+json", assets::MANIFEST),
+		"/manifest.webmanifest" => {
+			assets::daily(typed("application/manifest+json", assets::MANIFEST))
+		}
 		"/sw.js" => typed(SCRIPT, assets::SERVICE_WORKER),
-		_ if path.starts_with("/next/audio/") => typed("audio/mpeg", assets::map_sound(path)?),
-		"/next/app.js" => typed(SCRIPT, assets::APP_JS),
-		"/next/app.css" => typed("text/css; charset=utf-8", assets::APP_CSS),
-		"/next/orrery.js" => typed(SCRIPT, assets::ORRERY_JS),
 		"/next/legacy-bridge.js" => typed(SCRIPT, assets::LEGACY_BRIDGE),
+		_ if path.starts_with("/next/audio/") => {
+			assets::daily(typed("audio/mpeg", assets::map_sound(path)?))
+		}
 		"/dashboard/session" => {
 			let trusted = matches!(app.access, Access::Open { .. });
 			let accounts = matches!(app.access, Access::Accounts(_));
@@ -206,8 +219,8 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 			)
 		}
 		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" | "/account"
-		| "/enroll" | "/confirm" | "/pair" => typed(assets::HTML, assets::PAGE),
-		_ if is_section(path) || is_place(path) => typed(assets::HTML, assets::PAGE),
+		| "/enroll" | "/confirm" | "/pair" => assets::page(),
+		_ if is_section(path) || is_place(path) => assets::page(),
 		_ if path == "/dashboard" || path.starts_with("/dashboard/") => {
 			assets::legacy(app.dashboard_dir.as_deref(), path).await
 		}
@@ -231,7 +244,7 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
 	let method = request.method();
 	let headers = request.headers();
 	let read = method == Method::GET || method == Method::HEAD;
-	if read && let Some(response) = shell(&app, path, request.uri().query()).await {
+	if read && let Some(response) = shell(&app, path, request.uri().query(), headers).await {
 		return response;
 	}
 	if !(path.starts_with("/v1/") || path == "/health" || path.starts_with("/health/")) {
@@ -311,7 +324,40 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
 	} else {
 		None
 	};
-	app.proxy.forward(request, url, identity).await
+	let packs = method == Method::GET
+		&& path.starts_with("/v1/galaxy/system/")
+		&& assets::accepts(headers, "gzip");
+	let response = app.proxy.forward(request, url, identity).await;
+	if packs {
+		packed(response).await
+	} else {
+		response
+	}
+}
+
+/// Compresses the facts about one system, which can be 90 kB of JSON. They are public, and the
+/// same for everybody. The size of a compressed answer can give away what is in it, so answers
+/// about a commander or an account stay as they are.
+async fn packed(response: Response) -> Response {
+	let (mut parts, body) = response.into_parts();
+	if parts.status != StatusCode::OK || parts.headers.contains_key(header::CONTENT_ENCODING) {
+		return Response::from_parts(parts, body);
+	}
+	let Ok(body) = axum::body::to_bytes(body, MAX_SYSTEM_BODY).await else {
+		return unavailable();
+	};
+	let mut coder = GzEncoder::new(Vec::new(), Compression::default());
+	let Ok(body) = coder.write_all(&body).and_then(|()| coder.finish()) else {
+		return unavailable();
+	};
+	parts.headers.remove(header::CONTENT_LENGTH);
+	for (name, value) in [
+		(header::CONTENT_ENCODING, "gzip"),
+		(header::VARY, "accept-encoding"),
+	] {
+		parts.headers.insert(name, HeaderValue::from_static(value));
+	}
+	Response::from_parts(parts, body.into())
 }
 
 async fn change_account(app: &App, request: Request, url: Url) -> Response {

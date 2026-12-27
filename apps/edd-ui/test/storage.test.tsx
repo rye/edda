@@ -80,7 +80,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 	try {
 		const page = await httpFetch(new URL("/backend/storage", ui.server.url));
 		expect(page.status).toBe(200);
-		expect(await page.text()).toContain('/next/app.js');
+		expect(await page.text()).toMatch(/\/next\/\w+\/app\.js/);
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
 		await see("Fixture database 1");
 		expect(mount.textContent).toContain("2 KiB");

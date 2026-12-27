@@ -1,8 +1,9 @@
 // The Search page. The URL holds the submitted search; the form holds edits to it until the next submit.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter, useRouterState } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { sessionContext } from "./access";
+import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import { runSearch, SearchFailure } from "./search-api";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
@@ -27,7 +28,7 @@ export function SearchView() {
 	const router = useRouter();
 	const client = useQueryClient();
 	const { token, commander, revision, onRefused } = useContext(sessionContext);
-	const url = useRouterState({ select: state => state.location }).search as Readonly<Record<string, unknown>>;
+	const url = usePageLocation().search as Readonly<Record<string, unknown>>;
 	const address = JSON.stringify(url);
 	const { mode, draft: submitted, invalid } = decodeSearch(modes, url);
 

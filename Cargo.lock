@@ -1656,6 +1656,7 @@ dependencies = [
  "edd-http",
  "edd-pg-session",
  "edd-reader-client",
+ "flate2",
  "futures-util",
  "http-body",
  "hyper",

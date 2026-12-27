@@ -9,6 +9,7 @@ import { lastCutoff } from "../src/next/coverage-days";
 import { CoverageView } from "../src/next/backend/coverage";
 import { SpanshSummary } from "../src/next/backend/overview";
 import { sectionSlug } from "../src/backend-paths";
+import { firstSection } from "../src/backend-paths";
 import { sections } from "../src/next/backend/sections";
 import type { ImportFeed, SpanshDump } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
@@ -120,6 +121,7 @@ async function open(path: string) {
 
 test("section ids are unique slugs in the documented order", async () => {
 	const ids = sections.map(section => section.id);
+	expect(ids[0]).toBe(firstSection);
 	expect(ids).toEqual(["coverage", "status", "ingest", "events", "backfill", "timing", "query-performance", "snapshots", "storage", "map-sound"]);
 	expect(new Set(ids).size).toBe(ids.length);
 	for (const { id, label, description } of sections) {

@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundle, bundleOrrery } from "../src/bundle";
+import { bundle, forever } from "../src/bundle";
 import { secured } from "../src/http";
 import type { State } from "./commander";
 import { answer, pages, type Page, type Persona } from "./fixtures";
@@ -34,25 +34,22 @@ const chosen = pages.filter(({ name }) => !filters.length || filters.some(filter
 if (!chosen.length) throw new Error(`No such page. There are: ${pages.map(({ name }) => name).join(", ")}`);
 
 const source = join(import.meta.dir, "../src/next");
-const page = await Bun.file(join(source, "page.html")).text();
-const [app, components, orrery] = [await bundle(), await bundle(join(import.meta.dir, "components.tsx")), await bundleOrrery()];
-const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
+const [app, components] = [await bundle(), await bundle(join(import.meta.dir, "components.tsx"))];
+const files = new Map([...app.files, ...components.files]);
+const html = { "content-type": "text/html; charset=utf-8" };
 
 /** The dashboard for one kind of person, with the headers of the real server. */
 const serve = (persona: Persona, commanders: number, state: State, scenario?: Page["scenario"], asked = 0) => Bun.serve({
 	hostname: "127.0.0.1", port: 0, idleTimeout: 0,
 	fetch(request) {
 		const { pathname } = new URL(request.url);
-		if (pathname === "/next/app.js") return secured(app.script, 200, js);
-		if (pathname === "/next/app.css") return secured(app.styles, 200, css);
-		if (pathname === "/next/orrery.js") return secured(orrery, 200, js);
-		if (pathname === "/components/app.js") return secured(components.script, 200, js);
-		if (pathname === "/components/app.css") return secured(components.styles, 200, css);
-		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
+		const file = files.get(pathname);
+		if (file) return secured(file.body, 200, { "content-type": file.type }, forever);
+		if (pathname === "/components") return secured(components.page, 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
 		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders, state, scenario, pathname.endsWith("/imports") ? asked++ : 0).then(found => found ?? secured(null, 404));
-		return secured(page, 200, html);
+		return secured(app.page, 200, html);
 	},
 });
 const servers = new Map<string, ReturnType<typeof serve>>();

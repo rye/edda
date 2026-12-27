@@ -1,5 +1,5 @@
-import { useRouterState } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import { usePageLocation } from "../page-location";
 import { Ago, Badge, Choices, Empty, ErrorNotice, Icon, Loading, Panel, Table, useChoice, type Column } from "../ui";
 import { LineChart, seriesStyle, toggled } from "../ui/chart";
 import { milliseconds, useNow } from "../ui/time";
@@ -24,7 +24,7 @@ function States({ faction }: { faction: FactionRow }) {
 /** How influence moved, the list of factions that is also the chart's legend, and who fights whom. */
 export function InfluencePanel({ record }: { record: SystemRecord }) {
 	const now = useNow();
-	const { days: asked } = useRouterState({ select: state => state.location.search }) as { days?: unknown };
+	const { days: asked } = usePageLocation().search as { days?: unknown };
 	// A year has the shorter spans too. Only "all" can need more.
 	const history = useHistory(record.address, asked === "all" ? 3650 : 365);
 	const told = milliseconds(history.data?.influence_since);

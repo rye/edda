@@ -1,7 +1,8 @@
 /** The orrery and the flat map as a part of a page, without the galaxy map around them. */
-import { useRouter, useRouterState } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMapButtons } from "../explorer/toolbar";
+import { usePageLocation } from "../page-location";
 import type { Engine } from "./engine";
 import { OrreryLayer, type EngineState } from "./orrery-layer";
 import { readPlace, type View } from "./settings";
@@ -14,7 +15,7 @@ const hintMs = 1_800;
 export function SystemInPage({ record, title, controls }: { record: OrreryRecord; title: ReactNode; controls: HTMLElement | null }) {
 	const router = useRouter();
 	const mapButtons = useMapButtons();
-	const search = useRouterState({ select: state => state.location.search as Record<string, unknown> });
+	const search = usePageLocation().search as Record<string, unknown>;
 	const { view = "orrery", body } = readPlace(search);
 	const box = useRef<HTMLDivElement>(null);
 	const root = useRef<HTMLDivElement>(null);

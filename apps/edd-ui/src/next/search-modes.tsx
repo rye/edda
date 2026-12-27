@@ -2,6 +2,7 @@
 // form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
 import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
+import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
@@ -46,14 +47,6 @@ export const stationServices = [
 	"Squadron Bank", "Station Menu", "Station Operations", "System Colonisation", "Technology Broker", "Universal Cartographics", "Vista Genomics",
 ] as const;
 
-// The stars of BODY_CLASS in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them.
-export const starClasses = [
-	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y",
-	"B_supergiant", "A_supergiant", "F_supergiant", "G_supergiant", "K_giant", "M_giant", "M_supergiant",
-	"TTS", "AeBe", "W", "WN", "WNC", "WC", "WO", "C", "CN", "CJ", "CH", "CHd", "CS", "MS", "S",
-	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ", "DC", "DCV", "DX",
-	"neutron_star", "black_hole", "supermassive_black_hole", "exotic",
-] as const;
 const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
 
 // Keep in step with the genera in BODY_SIGNAL in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them.

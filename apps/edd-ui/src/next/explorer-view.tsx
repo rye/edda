@@ -17,13 +17,14 @@ import {
 } from "./explorer/camera";
 import { usePageLocation } from "./page-location";
 import { runSearch } from "./search-api";
-import { spectrum, starClasses, stellarResults } from "./explorer/stellar";
+import { starClasses, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { SystemTuning, TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
-import { ExplorerToolbar, MapButtons, useMapButtons } from "./explorer/toolbar";
+import { Legend, LegendBox, type Reading } from "./explorer/legend";
+import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -33,8 +34,7 @@ import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, step
 import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
-	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
+	buildFrame, createFrame, createSplatState, deviceSize, frameMode, frameSources, gridSource, pickCell, pickSystem, renderFrame, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
 import { slowTileMs, tileNotice } from "./explorer/tile-notice";
@@ -169,7 +169,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const glRef = useRef<HTMLCanvasElement>(null);
 	const overlayRef = useRef<HTMLCanvasElement>(null);
-	const help = useId();
+	const description = useId();
 	const [viewport, setViewport] = useState(fallbackViewport);
 	const [dpr, setDpr] = useState(1);
 
@@ -225,6 +225,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const gliding = useRef(0);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
 	const mapButtons = useMapButtons();
+	const { shown: legendShown, folded: legendFolded } = useLegendParts();
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
 	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
@@ -983,11 +984,15 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [directory, selectAddress, fly]);
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
-	const [helpOpen, setHelpOpen] = useState(false);
+	/** The part of the help that was asked for. */
+	const [help, setHelp] = useState<"controls" | "legend">();
+	const explain = { on: help === "legend", toggle: () => setHelp(open => open === "legend" ? undefined : "legend") };
 	const optionsButton = useRef<HTMLButtonElement>(null);
 	const closeHelp = () => {
-		setHelpOpen(false);
-		optionsButton.current?.focus();
+		setHelp(undefined);
+		// The legend has a button of its own, unless it is folded or hidden or the window has no room for it.
+		const own = help === "legend" ? stageRef.current?.querySelector<HTMLElement>(".explorer-legend-help") : undefined;
+		(own?.checkVisibility() ? own : optionsButton.current)?.focus();
 	};
 	const setMode = (mode: Mode) => {
 		cancelFlight();
@@ -1004,7 +1009,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			if (drawing) {
 				setDrawing(false);
 				setDraft(undefined);
-			} else if (helpOpen) setHelpOpen(false);
+			} else if (help) setHelp(undefined);
 			else if (address || invalid) select();
 			else if (cell) setCell(undefined);
 			else if (targetsOpen) setTargetsOpen(false);
@@ -1016,7 +1021,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
-		if (event.key === "?") return handled(), setHelpOpen(open => !open);
+		if (event.key === "h" || event.key === "H") return handled(), legendShown.toggle();
+		if (event.key === "?") return handled(), setHelp(open => open ? undefined : "controls");
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 }, pressReach.mouse, false);
 		if (event.key === "o" || event.key === "O") return handled(), openOrrery();
@@ -1055,12 +1061,14 @@ function Explorer({ coverage, explorer, credentials }: {
 	const blocked = () => heldButton.current !== undefined || performance.now() < blockedUntil.current;
 
 	const status = sourceStatus(source, explorer, maintains, choice);
+	const about = maintains ? `${status.details}${scene.selection ? ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${scene.selection.limited ? " · budget reached" : ""}` : ""}` : undefined;
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
 	const specks = !cpuOnly && !glUnavailable && !!scene.dust && !scene.dust.heights && camera.distance > 3000
 		&& (camera.mode === "3d" || scene.dust.cellLy * projection(camera, viewport).scale < 60);
+	const reading: Reading = { specks, camera, points: frame.count > frame.cells, classified: frame.lights.size, mode: colorMode, step, steps };
 	const trouble = source.kind === "tiles" ? source.cache.trouble(scene.requests) : undefined;
 	// Time only a view that stands still. A moving one asks for new tiles all the time.
 	const slow = useOverdue(loading && viewCamera === settled, slowTileMs, settled);
@@ -1109,15 +1117,15 @@ function Explorer({ coverage, explorer, credentials }: {
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
 			performance={{ on: profile.open, toggle: () => profile.setOpen(!profile.open), busy: !!profile.active }}
-			help={{ on: helpOpen, toggle: () => setHelpOpen(open => !open) }} options={{
-				button: optionsButton, audio, tuning: maintains ? { on: tuningOpen, toggle: () => setTuningOpen(open => !open) } : undefined,
+			help={{ on: !!help, toggle: () => setHelp(open => open ? undefined : "controls") }} legend={legendShown} explain={explain} options={{
+				button: optionsButton, audio, about, tuning: maintains ? { on: tuningOpen, toggle: () => setTuningOpen(open => !open) } : undefined,
 			}} />
 		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}
 			onClickCapture={event => {
 				if (event.detail && blocked() && (event.target as Element).closest("[data-map-controls]")) event.stopPropagation();
 			}}>
 			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
-				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
+				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={description}
 				data-drawing={drawing || undefined}
 				onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}
 				onLostPointerCapture={event => { if (touch.has(event.pointerId)) onPointerEnd(event); }}
@@ -1131,12 +1139,12 @@ function Explorer({ coverage, explorer, credentials }: {
 				}} />
 			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />
 			<canvas ref={overlayRef} className="explorer-overlay" aria-hidden="true" />
-			<p id={help} className="visually-hidden">
+			<p id={description} className="visually-hidden">
 				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
 				Pinch to zoom and, at the closest view, enter a system. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Lift before switching between tilt and other gestures. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
 				In 3D, drag the height grip to move vertically. Double-tap it to return to the galactic plane.
-				Keys: arrows pan, Page Up and Page Down change height, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
+				Keys: arrows pan, Page Up and Page Down change height, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen, H hides or shows the legend and scale,
 				C flies to the commander, T opens the nearest targets, O goes into the selected system,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
 			</p>
@@ -1151,8 +1159,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 			</div>
 			<div className="explorer-panels">
-				{helpOpen && <ControlsHelp close={closeHelp}>
-					<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
+				{help && <ControlsHelp part={help} close={closeHelp}>
+					<Legend {...reading} />
 				</ControlsHelp>}
 				{profile.open && <div className="panel explorer-performance">
 					<label>Renderer <select aria-label="Explorer renderer" value={cpuOnly ? "cpu" : "auto"} disabled={profile.playing}
@@ -1178,9 +1186,7 @@ function Explorer({ coverage, explorer, credentials }: {
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
-			<div className="explorer-legend" aria-label="Legend" role="group">
-				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
-			</div>
+			{legendShown.on && <LegendBox {...reading} folded={legendFolded} help={explain} />}
 			{mapButtons.on && !orrery.covered && !orrery.moving && <MapButtons camera={camera} enter={!!selectedPosition && directory} step={key => {
 				if (key === "+" && !projectionGoal.current && zoomInto(keyZoom)) return;
 				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
@@ -1195,10 +1201,13 @@ function Explorer({ coverage, explorer, credentials }: {
 					return true;
 				}} />}
 			<div className="explorer-status">
-				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
-					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>
-				<p className="readout explorer-hover">{hover ?? <><span className="explorer-distance">{camera.mode.toUpperCase()} · {ly(camera.distance)} from </span>{`X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</>}</p>
-				{bar && <p className="readout explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</p>}
+				{legendShown.on && <p className="readout explorer-position">
+					<span className="explorer-hover">{hover ?? <><span className="explorer-distance">{camera.mode.toUpperCase()} · {ly(camera.distance)} from </span>{`X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</>}</span>
+					{bar && <span className="explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</span>}
+				</p>}
+				{legendShown.on && <p className="readout explorer-caption">{status.caption}</p>}
+				{/* What goes wrong is in the notices above. This stays while the rest is hidden. */}
+				{loading && !trouble && <p className="readout explorer-loading">Loading more detail…</p>}
 			</div>
 			<p className="visually-hidden" aria-live="polite">{announce}</p>
 		</div>
@@ -1211,7 +1220,7 @@ function Explorer({ coverage, explorer, credentials }: {
 }
 
 /**
- * What the map says about itself. Only for people who maintain the store (`maintains`) does it name tiles and snapshots.
+ * What the map says about itself. Only the `details`, and the notice for people who maintain the store (`maintains`), name tiles and snapshots.
  * A grid from the coverage snapshot, or from the density map in it, stands in for the tiles.
  */
 function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, maintains: boolean, choice?: SnapshotChoice) {
@@ -1220,7 +1229,8 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 		const { feed, manifest } = source;
 		const built = (feed.completedAt ?? feed.startedAt).slice(0, 10);
 		return {
-			caption: !maintains ? `${number(manifest.systems)} systems · updated ${built}` : `Tiles · generation ${feed.generation} · ${number(manifest.systems)} systems · scan started ${feed.startedAt.slice(0, 16).replace("T", " ")} UTC · built ${built}`,
+			caption: `${number(manifest.systems)} systems · updated ${built}`,
+			details: `Tiles · generation ${feed.generation} · ${number(manifest.systems)} systems · scan started ${feed.startedAt.slice(0, 16).replace("T", " ")} UTC · built ${built}`,
 			notice: undefined,
 		};
 	}
@@ -1234,7 +1244,8 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 		unavailable: failed,
 	} as Record<string, readonly [string, string]>)[explorer.feed?.status ?? ""] ?? [];
 	return {
-		caption: !grid ? "No data" : maintains ? `Snapshot grid · ${choice!.snapshot.observed_at}` : `Coarse map · updated ${choice!.snapshot.observed_at.slice(0, 10)}`,
+		caption: grid ? `Coarse map · updated ${choice!.snapshot.observed_at.slice(0, 10)}` : "No data",
+		details: grid ? `Snapshot grid · ${choice!.snapshot.observed_at}` : "No data",
 		notice: reason ? `${reason}${maintains ? ` ${detail}` : ""}${showing}` : source.kind === "none" ? "Loading galaxy data…" : undefined,
 	};
 }
@@ -1263,53 +1274,6 @@ function useOverdue(waiting: boolean, delay: number, subject: unknown) {
 		};
 	}, [waiting, delay, subject]);
 	return waiting && overdue;
-}
-
-/** A density in systems per square light year, as a count per whole area. */
-const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
-
-/** States what hue, brightness and points mean in the current reading. */
-function Legend({ mode, step, steps, classified, camera, specks }: { specks: boolean; camera: Camera; classified: number; mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[] }) {
-	const disk = camera.mode === "3d";
-	const haze = hazeLimit(hazeLift(camera.distance), disk ? camera.pitch : 90);
-	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
-	const oldest = steps.at(-1);
-	return <>
-		{mode === "realistic" ? <>
-			<p className="readout explorer-legend-title">Known systems</p>
-			<div className="density-ramp" style={{ ...gradient(diskStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
-			<p className="readout explorer-legend-ends"><span>{perArea(haze / toneRange)}</span><span>{perArea(haze)} or more</span></p>
-			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.{specks && " Fine specks sample the cloud."}</p>
-		</> : mode === "density" ? <>
-			<p className="readout explorer-legend-title">Known systems</p>
-			<div className="density-ramp" style={gradient(densityStops)} aria-hidden="true" />
-			<p className="readout explorer-legend-ends"><span>{perArea(brightDensity / toneRange)}</span><span>{perArea(brightDensity)} or more</span></p>
-			<p className="readout">Brightness is systems per square light year of the view, on the same scale at every zoom.</p>
-		</> : <>
-			<p className="readout explorer-legend-title">{mode === "stale" && step ? `Share not seen in ${step.label}` : "Last seen"}</p>
-			<div className="density-ramp" style={gradient(ageStops)} aria-hidden="true" />
-			<p className="readout explorer-legend-ends">
-				{mode === "stale" ? <><span>None</span><span>All</span></> : <><span>Recently</span><span>{oldest ? `${oldest.label} ago or more` : "Long ago"}</span></>}
-			</p>
-			<p className="readout explorer-legend-key"><span className="explorer-swatch" style={{ background: unknownColor }} aria-hidden="true" />Never dated</p>
-			<p className="readout">Brighter means more systems per square light year, on the same scale at every zoom.</p>
-		</>}
-		<p className="readout explorer-legend-key">
-			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" || mode === "realistic" ? starColor : ageStops.at(-1) }} aria-hidden="true" />
-			A point is one system where stars resolve. Zoom in to separate them.
-		</p>
-		{(mode === "density" || mode === "realistic") && <p className="readout explorer-legend-key">
-			<span className="explorer-swatch explorer-swatch-point" style={{ background: populatedColor }} aria-hidden="true" />
-			{classified ? "Populated, no class tint." : "A populated system."}
-		</p>}
-		{classified > 0 && <>
-			<div className="explorer-spectrum">{Object.entries(spectrum).map(([label, [color]]) => <span key={label} style={{ color }}>{label}</span>)}</div>
-			<p className="readout">Nearby stars use reported class for tint and relative brightness. Coverage is partial. Brightness is illustrative.</p>
-		</>}
-		<p className="readout">{disk && mode === "realistic"
-			? "Within 80 ly, the density haze gives way to nearby stars and a soft background glow. The glow is illustrative."
-			: "Within 80 ly of the target, 3D shows nearby stars alone."}</p>
-	</>;
 }
 
 type StaleSearchState = { key: string; running: boolean; rows: StaleRow[]; result?: StaleResult; error?: string };

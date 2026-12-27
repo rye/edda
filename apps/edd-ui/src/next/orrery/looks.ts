@@ -105,6 +105,13 @@ export function lookOf(body: SystemBody): Look {
 	return { ...found, base: tint(found.base), second: tint(found.second), air, seed };
 }
 
+/** The color of a body that is only a speck, which is bright enough to be found. */
+export function speckOf({ base, second }: Pick<Look, "base" | "second">): Color {
+	const mixed = base.map((part, index) => (part + (second[index]! - part) * 0.55) * 1.15);
+	const by = Math.max(1, 0.75 / Math.max(0.05, ...mixed));
+	return mixed.map(part => part * by) as unknown as Color;
+}
+
 /** The light that a star gives to what orbits it. */
 export const lightOf = (body: SystemBody): Color => {
 	const { air } = starLook(body.class);

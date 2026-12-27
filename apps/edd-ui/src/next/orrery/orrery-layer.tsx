@@ -231,7 +231,7 @@ export function OrreryLayer({ mute, root, engine, phase, name, record, trouble, 
 	const pointerEnd = (event: PointerEvent<HTMLCanvasElement>) => {
 		if (touch.input.has(event.pointerId)) {
 			const tap = touch.end(event);
-			if (tap) engine.current?.tap(tap);
+			if (tap) engine.current?.tap(tap, true);
 			return;
 		}
 		if (event.type !== "lostpointercapture") event.currentTarget.releasePointerCapture?.(event.pointerId);
@@ -281,7 +281,7 @@ export function OrreryLayer({ mute, root, engine, phase, name, record, trouble, 
 	const controls = <div ref={foot} className="orr-foot">
 		{shown === "orrery" && state === "ready" && engine.current && drawable && <div className="orr-bar">
 			<TimeBar engine={engine.current} listen={listen} />
-			<ScaleNote model={drawable} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
+			<ScaleNote model={drawable} engine={engine.current} scale={options.scale} grid={options.grid} listen={listen} />
 		</div>}
 		{(shown === "orrery" || embedded) && drawable && <BodyStrip model={drawable} selected={selected} select={select} />}
 	</div>;

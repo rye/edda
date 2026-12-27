@@ -288,7 +288,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 				engine.current?.pointerDown(event.pointerId, pixelOf(event), event.shiftKey || event.button === 2);
 			}}
 			onPointerMove={event => engine.current?.pointerMove(event.pointerId, pixelOf(event), event.pointerType === "mouse")}
-			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onPointerLeave={() => engine.current?.hover(-1)}
+			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={event => engine.current?.pointerUp(event.pointerId, pixelOf(event), false)} onPointerLeave={() => engine.current?.hover(-1)}
 			onContextMenu={event => event.preventDefault()} />
 		<p id="orr-help" className="visually-hidden">
 			Drag turns, shift-drag or right-drag moves, scroll or pinch zooms.{!embedded && " Zooming out of the whole system goes back to the galaxy."}

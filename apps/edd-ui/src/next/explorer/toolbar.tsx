@@ -1,9 +1,9 @@
 // The bar above the galaxy map. What people use all the time is in view, and the
 // rest is in three menus, which a finger and the Tab key reach alike.
-import type { RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { SystemSearch } from "../system-directory";
-import { Menu, MenuItem } from "../ui";
-import type { Mode, Vec3 } from "./camera";
+import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
+import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
@@ -20,7 +20,76 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 
 interface Toggle { on: boolean; toggle: () => void }
 
-export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
+const stepsByKey = [
+	["+", "Zoom in", "plus"], ["-", "Zoom out", "minus"],
+	["q", "Turn left", "left"], ["e", "Turn right", "right"],
+	["r", "Toward overhead", "chevron-up"], ["v", "Toward horizon", "chevron-down"],
+] as const;
+
+export function MapButtons({ camera, step }: { camera: Camera; step: (key: string) => void }) {
+	const pitch = Math.abs(camera.pitch);
+	const limits = { "+": camera.distance <= minDistance, "-": camera.distance >= maxDistance,
+		r: pitch >= maxPitch, v: pitch <= minPitch, q: false, e: false };
+	return <div className={styles.camera} role="group" aria-label="Move the map">
+		{stepsByKey.slice(0, camera.mode === "3d" ? 6 : 2).map(([key, label, icon]) => {
+			const action = camera.pitch < 0 && key === "r" ? "v" : camera.pitch < 0 && key === "v" ? "r" : key;
+			return <CameraButton key={key} label={label} icon={icon} disabled={limits[key]} step={() => step(action)} />;
+		})}
+	</div>;
+}
+
+function CameraButton({ label, icon, step, disabled }: {
+	label: string; icon: IconName | "left" | "right"; step: () => void; disabled: boolean;
+}) {
+	const timer = useRef(0);
+	const suppress = useRef<number | null>(null);
+	const stop = () => window.clearTimeout(timer.current);
+	useEffect(() => {
+		window.addEventListener("blur", stop);
+		return () => {
+			stop();
+			window.removeEventListener("blur", stop);
+		};
+	}, []);
+	return <Button aria-disabled={disabled} aria-label={label} title={label} onPointerDown={event => {
+		if (disabled || event.button !== 0 || !event.isPrimary) return;
+		stop();
+		suppress.current = null;
+		const button = event.currentTarget;
+		button.setPointerCapture?.(event.pointerId);
+		const repeat = () => {
+			if (!button.isConnected || button.getAttribute("aria-disabled") === "true") return;
+			suppress.current = event.pointerId;
+			step();
+			timer.current = window.setTimeout(repeat, 160);
+		};
+		timer.current = window.setTimeout(repeat, 380);
+	}} onPointerMove={event => {
+		if (!event.buttons) return;
+		const rect = event.currentTarget.getBoundingClientRect();
+		if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) {
+			stop();
+			suppress.current = event.pointerId;
+		}
+	}} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onBlur={stop}
+		onContextMenu={event => event.preventDefault()} onClick={event => {
+			// A keyboard or assistive click may have detail 1 without a pointer.
+			const id = suppress.current;
+			suppress.current = null;
+			if (!disabled && (id === null || (event.nativeEvent as PointerEvent).pointerId !== id)) step();
+		}}>
+		{icon === "left" || icon === "right"
+			? <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+				strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<path transform={icon === "right" ? "translate(24 0) scale(-1 1)" : undefined}
+					d="M3 10a9 6 0 1 1 6 7.66 M3 5v5h5" />
+			</svg>
+			: <Icon name={icon} size={22} />}
+	</Button>;
+}
+
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
+	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
 	color: FrameMode;
@@ -73,6 +142,8 @@ export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, s
 			{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
 		</Menu>
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options}>
+			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
+				note="Show zoom, turn and tilt controls on the map.">Map buttons</MenuItem>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>

@@ -20,7 +20,7 @@ import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { ControlsHelp } from "./explorer/controls-help";
-import { ExplorerToolbar } from "./explorer/toolbar";
+import { ExplorerToolbar, MapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -39,6 +39,7 @@ import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
+import { MapTouch } from "./explorer/touch";
 import { keyZoom } from "./orrery/settings";
 import { useOrrery, type Change } from "./orrery/use-orrery";
 import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
@@ -208,7 +209,16 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
+	const gliding = useRef(false);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
+	const buttonsKey = "eddington.explorer.mapButtons";
+	const [mapButtons, setMapButtons] = useState(() => {
+		try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
+	});
+	const toggleMapButtons = () => {
+		setMapButtons(!mapButtons);
+		try { window.localStorage.setItem(buttonsKey, String(!mapButtons)); } catch { /* Keep the in-memory choice. */ }
+	};
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
 	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
@@ -243,6 +253,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
+		gliding.current = false;
 		if (orbitAddress.current) {
 			orbitAddress.current = undefined;
 			setOrbitAnchor(undefined);
@@ -530,11 +541,6 @@ function Explorer({ coverage, explorer, credentials }: {
 	});
 	const { zoom: zoomInto, open: openOrrery } = orrery;
 	useEffect(() => setEntering(orrery.moving), [orrery.moving]);
-	useEffect(() => {
-		// Fingers that zoomed into the system no longer belong to the map.
-		if (orrery.covered) pointers.current.clear();
-	}, [orrery.covered]);
-
 	// Region for the staleness search.
 	const [region, setRegion] = useState<"view" | "box">("view");
 	const [box, setBox] = useState<Box>();
@@ -689,7 +695,54 @@ function Explorer({ coverage, explorer, credentials }: {
 	useEffect(() => () => window.cancelAnimationFrame(hoverFrame.current), []);
 
 	// Pointer, wheel and touch input.
+	const [touch] = useState(() => new MapTouch());
+	const touchFrame = useRef(0);
+	const returning = useRef(new Map<number, { source: Element; pixel: ScreenPoint }>());
 	const pointers = useRef(new Map<number, ScreenPoint>());
+	const clearInput = useCallback(() => {
+		window.cancelAnimationFrame(touchFrame.current);
+		touchFrame.current = 0;
+		touch.clear();
+		pointers.current.clear();
+		returning.current.clear();
+		if (gliding.current) cancelFlight();
+	}, [touch, cancelFlight]);
+	useLayoutEffect(() => {
+		window.addEventListener("popstate", clearInput);
+		window.addEventListener("pagehide", clearInput);
+		return () => {
+			window.removeEventListener("popstate", clearInput);
+			window.removeEventListener("pagehide", clearInput);
+			clearInput();
+		};
+	}, [location.pathname, clearInput]);
+	useLayoutEffect(() => {
+		if (orrery.covered) return clearInput();
+		if (orrery.moving) return;
+		// A pinch out can finish crossing while the system canvas still
+		// owns both contacts. Resume from their current positions.
+		const canvas = canvasRef.current;
+		if (canvas && returning.current.size === 2 && [...returning.current].every(([id, { source }]) => source.hasPointerCapture(id))) {
+			const contacts = new Map<number, ScreenPoint>();
+			for (const [id, { pixel }] of returning.current) {
+				canvas.setPointerCapture(id);
+				contacts.set(id, pixel);
+			}
+			touch.resumePinch(contacts, performance.now());
+		}
+		returning.current.clear();
+	}, [orrery.covered, orrery.moving, clearInput, touch]);
+	const flushTouch = () => {
+		window.cancelAnimationFrame(touchFrame.current);
+		touchFrame.current = 0;
+		const next = touch.frame(cameraRef.current, viewport, zoomInto);
+		if (!next) return;
+		if (orrery.moving) {
+			if (touch.single) orrery.leave();
+			return;
+		}
+		moveCamera(next, true);
+	};
 	const gesture = useRef<{ moved: boolean; pan: boolean; start: ScreenPoint; boxStart?: Vec3 }>(null);
 	const pixelOf = (event: { clientX: number; clientY: number }) => {
 		const rect = canvasRef.current!.getBoundingClientRect();
@@ -697,11 +750,18 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (event.button !== 0 && event.button !== 2) return;
+		if (drawing && pointers.current.size) return;
+		const select = event.button === 0 && !gliding.current;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
-		pointers.current.set(event.pointerId, pixel);
 		cancelReplay();
 		cancelFlight();
+		if (!drawing && (event.pointerType === "touch" || event.pointerType === "pen")) {
+			flushTouch();
+			touch.down(event.pointerId, pixel, event.timeStamp, select);
+			return;
+		}
+		pointers.current.set(event.pointerId, pixel);
 		if (pointers.current.size === 1) {
 			const plane = drawing ? unproject(projection(cameraRef.current, viewport), pixel) : undefined;
 			gesture.current = {
@@ -712,6 +772,11 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		const pixel = pixelOf(event);
+		if (touch.has(event.pointerId)) {
+			touch.move(event.pointerId, pixel, event.timeStamp);
+			if (!touchFrame.current) touchFrame.current = window.requestAnimationFrame(flushTouch);
+			return;
+		}
 		const previous = pointers.current.get(event.pointerId);
 		if (!previous) {
 			if (event.pointerType === "mouse") queueHover(pixel);
@@ -736,22 +801,25 @@ function Explorer({ coverage, explorer, credentials }: {
 			pointers.current.set(event.pointerId, pixel);
 			return;
 		}
-		// Two fingers: pinch zooms about the midpoint, the midpoint pans and a twist yaws in 3D.
-		const [a, b] = [...pointers.current.entries()].slice(0, 2);
-		const before = [a[1], b[1]];
-		pointers.current.set(event.pointerId, pixel);
-		const after = [pointers.current.get(a[0])!, pointers.current.get(b[0])!];
-		const span = (points: ScreenPoint[]) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-		const mid = (points: ScreenPoint[]) => ({ x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 });
-		const angle = (points: ScreenPoint[]) => Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
-		if (span(before) > 0 && span(after) > 0 && zoomInto(Math.log(span(after) / span(before)), mid(after))) return;
-		let next = cameraRef.current;
-		if (span(before) > 0 && span(after) > 0) next = zoomAt(next, viewport, mid(after), span(after) / span(before));
-		next = panPixels(next, viewport, mid(before), mid(after));
-		if (next.mode === "3d") next = orbit(next, (angle(after) - angle(before)) * 180 / Math.PI, 0);
-		moveCamera(next);
 	};
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (touch.has(event.pointerId)) {
+			flushTouch();
+			const { tap, coast } = touch.end(event.pointerId, pixelOf(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
+			if (tap) activate(tap);
+			if (coast && !orrery.moving) {
+				gliding.current = true;
+				const from = cameraRef.current;
+				const tick = (now: number) => {
+					const step = coast(from, viewport, now);
+					moveCamera(step.camera, true);
+					gliding.current = !step.done;
+					if (!step.done) flight.current = window.requestAnimationFrame(tick);
+				};
+				flight.current = window.requestAnimationFrame(tick);
+			}
+			return;
+		}
 		const known = pointers.current.delete(event.pointerId);
 		event.currentTarget.releasePointerCapture?.(event.pointerId);
 		const current = gesture.current;
@@ -897,9 +965,20 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
+		onPointerDownCapture={event => {
+			if (!orrery.covered || event.pointerType === "mouse") return;
+			const source = (event.target as Element).closest(".orr-ink, .orr-map");
+			if (source) returning.current.set(event.pointerId, { source, pixel: pixelOf(event) });
+		}}
+		onPointerMoveCapture={event => {
+			const contact = returning.current.get(event.pointerId);
+			if (contact) contact.pixel = pixelOf(event);
+		}}
+		onPointerUpCapture={event => returning.current.delete(event.pointerId)}
+		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}
 		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={{ on: mapButtons, toggle: toggleMapButtons }} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -910,6 +989,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
 				data-drawing={drawing || undefined}
 				onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}
+				onLostPointerCapture={event => { if (touch.has(event.pointerId)) onPointerEnd(event); }}
 				onPointerLeave={event => {
 					if (!pointers.current.has(event.pointerId)) queueHover(null);
 				}}
@@ -921,7 +1001,9 @@ function Explorer({ coverage, explorer, credentials }: {
 			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />
 			<canvas ref={overlayRef} className="explorer-overlay" aria-hidden="true" />
 			<p id={help} className="visually-hidden">
-				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
+				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
+				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
+				Pinch to zoom and, at the closest view, enter a system. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Lift before switching between tilt and other gestures. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets, O goes into the selected system,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
@@ -967,6 +1049,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			<div className="explorer-legend" aria-label="Legend" role="group">
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
+			{mapButtons && !orrery.covered && !orrery.moving && <MapButtons camera={camera} step={key => {
+				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
+				if (next) moveCamera(next, true);
+			}} />}
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
 					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>

@@ -608,7 +608,8 @@ states when the scan started and completed, and the explorer shows it.
   back to the filled viewport where the API is unavailable. `/galaxy` redirects
   here and keeps the selected system.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
-- **Pointer.** Drag pans in 2D and orbits in 3D. Shift-drag or secondary-button
+- **Mouse.** Drag pans in 2D and orbits in 3D. Dragging right swings the
+  near side of the disk to the right. Shift-drag or secondary-button
   drag pans in 3D. The wheel zooms about the cursor. In 3D, if the cursor
   ray meets the target plane farther from the pivot than the camera's
   orbit radius, the anchor weight falls as the inverse square of that
@@ -622,8 +623,17 @@ states when the scan started and completed, and the explorer shows it.
   orbits at 3° per second. The destination settles once for URL history and
   nearby class lookup. Navigation, replay or clearing the selection stops
   the animation. Reduced motion skips both the flight and the rotation.
-- **Touch.** One finger pans (2D) or orbits (3D). Pinch zooms. Two-finger drag
-  pans in 3D, and a two-finger twist yaws.
+- **Touch.** Drag a finger or pen to pan on the target plane in either view.
+  Flick to glide unless reduced motion is on. Touch to stop. Tap to select.
+  In 3D, slide two fingers side by side up toward the horizon or down toward
+  an overhead view. In 2D this pans. Otherwise the midpoint pans, a pinch
+  zooms and a twist turns in 3D, all around the same point. Near the horizon
+  the map limits movement as the plane falls out of reach. Lift your fingers
+  to switch between tilt and other gestures. Spreading two fingers over the
+  selected star at the closest view takes you into its system. Pinch back out
+  and keep pinching to zoom out on the galaxy map. Turn on **Map buttons**
+  in **Options** to zoom in either view or turn and tilt in 3D with a single
+  pointer. Hold a button to repeat. The browser remembers this setting.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
   targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the

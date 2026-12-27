@@ -88,8 +88,8 @@ reported the class of the star.
    So the first route that gets to the end has the fewest jumps through what was read. Of
    those with as few it takes the shortest. With `scoopable_every` a slightly shorter one is
    possible.
-3. Without a route it reads a wider corridor and tries again. The widest is as
-   wide as the straight line is long or four jumps go, and 1,000 light-years at most.
+3. Without a route it reads a wider corridor and tries again. The widest is as wide as the
+   straight line is long or four jumps go, and 1,000 light-years at most.
 4. With a route it goes on only if the route has more than 5% more jumps than the straight
    line needs, or if boosts are on, and stops when a wider corridor doesn't help.
 
@@ -100,8 +100,8 @@ time of any other search.
 `is_fewest` is certain in two cases: the route has as many jumps as the straight line needs,
 or everything was read that a shorter route could go through.
 
-Measured in made-up regions on a busy laptop, with the pages in memory and a range of 50
-light-years:
+Measured in made-up regions on a laptop, with the pages in memory and a range of 50
+light-years. Under load it took about twice as long:
 
 | Systems in a cell | Length, ly | Time, ms | Jumps, and at least | Systems read |
 | ---: | ---: | ---: | --- | ---: |
@@ -132,6 +132,11 @@ cargo test --release -p edd-galaxy-search --test routes -- --ignored --nocapture
 
 The numbers of `count_jumps` are of routes that exist. There can be shorter ones, because it
 reads only 48 systems of a cell and stops as soon as it has a number for each pair. Every pair
-begins with a full tank. It is meant for stops that are near each other: 64 stops within
-300 light-years took 0.5 seconds at most in the regions above, and within 1,000 light-years
-2.5 seconds.
+begins with a full tank. It is meant for stops that are near each other.
+
+Measured in the regions above, the slowest of them on a busy laptop:
+
+| 64 stops within | `count_jumps`, s | `plot_legs`, s |
+| ---: | ---: | ---: |
+| 300 light-years | 0.7 | 0.7 |
+| 1,000 light-years | 3.4 | 1.6 |

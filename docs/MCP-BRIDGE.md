@@ -119,7 +119,8 @@ Pure lookups carry read-only hints. `search_bodies` conservatively declares a
 side effect: when an operator configures demand admission, it submits bounded
 background intent after obtaining the query result. Its SQL remains SELECT-only;
 it cannot write commander state or public catalog tables. No query downloads
-sources or starts upstream scans. Farming-site search and the best order for several stops remain unsupported;
+sources or starts upstream scans. Farming-site search and the best order for several
+stops remain unsupported;
 companion-file reads expose captured game data. Old confirmed positions keep their original timestamps;
 a recent receipt is not a recent in-game observation.
 
@@ -395,8 +396,8 @@ doesn't need the bridge.
 1. **Choose the tool and the values.** Commodities to buy or sell are in
    `galaxy_markets`, services, modules and ships in `galaxy_stations`, and stars,
    planets and moons in `galaxy_bodies`. The [other searches](GALAXY-SEARCH.md) have a
-   tool each, and `galaxy_route` plots a route once the player has given a jump range. `galaxy_terms` lists the values of a vocabulary, for example
-   `station_service` for "repair" or `body_class` for "water worlds".
+   tool each, and `galaxy_route` plots a route once the player has given a jump range.
+   `galaxy_terms` lists the values of a vocabulary, for example `station_service` for "repair" or `body_class` for "water worlds".
 
 2. **Ask if the question is open.** "Where can I get platinum?" can mean to buy it
    (`galaxy_markets`) or to mine it (`galaxy_hotspots`). Without a start the API uses

@@ -1,14 +1,12 @@
 //! Runs each case many times, one phase after the other, and keeps what it cost.
 use anyhow::{Context, Result, ensure};
 use edd_galaxy_search::{
-	Near, Refused, find_bodies, find_carrier_materials, find_changes, find_markets, find_stations,
-	find_systems, find_trades, is_ready,
-	measure::{self, Answer, Meter, Work},
+	Refused, is_ready,
+	measure::{self, Meter, Work},
 	qualify::{
 		Candidate, Criteria, Data, Environment, Nearby, Phase, Question, Record, Region, Run,
 		Sample, strategy_revision,
 	},
-	search_hotspots, search_materials,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -389,56 +387,28 @@ async fn search(
 	time: Duration,
 ) -> Result<Work> {
 	let meter = Meter::default();
-	let near = Near {
+	let candidate = Candidate {
+		question: question.clone(),
 		center,
-		radius_ly: question.radius_ly,
-		limit: question.limit,
 	};
 	meter
 		.scope(async {
-			match answer(db, question, &near, time).await {
+			let found = async {
+				ensure!(is_ready(db).await?, "this is no galaxy database");
+				candidate.find(db, time).await
+			};
+			match found.await {
 				Err(error) if error.is::<Refused>() => return Err(error),
 				Err(error) => {
 					eprintln!("a search for {} failed: {error:#}", question.kind);
 					measure::failed(&error);
 				}
-				Ok(()) => {}
+				Ok(_) => {}
 			}
 			Ok(())
 		})
 		.await?;
 	Ok(meter.work())
-}
-
-async fn answer(
-	db: &mut PgConnection,
-	question: &Question,
-	near: &Near,
-	time: Duration,
-) -> Result<()> {
-	fn note(answer: &impl Answer, near: &Near) {
-		measure::answered(answer, near.radius_ly);
-	}
-	macro_rules! find {
-		($find:path) => {{
-			let filter = serde_json::from_value(question.filter.clone())?;
-			note(&$find(db, &filter, near, time).await?, near);
-		}};
-	}
-	ensure!(is_ready(db).await?, "this is no galaxy database");
-	match &*question.kind {
-		"systems" => find!(find_systems),
-		"bodies" => find!(find_bodies),
-		"stations" => find!(find_stations),
-		"markets" => find!(find_markets),
-		"trades" => find!(find_trades),
-		"hotspots" => find!(search_hotspots),
-		"materials" => find!(search_materials),
-		"carrier-materials" => find!(find_carrier_materials),
-		"changes" => find!(find_changes),
-		kind => anyhow::bail!("no search {kind}"),
-	}
-	Ok(())
 }
 
 /// Blocks that this session has read, those for asking included. Nothing before

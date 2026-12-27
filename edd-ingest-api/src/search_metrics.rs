@@ -374,6 +374,15 @@ impl SearchMetrics {
 		})))
 	}
 
+	/// Counts nothing if that is disabled.
+	pub(crate) fn unless(disabled: bool) -> Self {
+		if disabled {
+			Self::default()
+		} else {
+			Self::new()
+		}
+	}
+
 	/// Begins to measure a request, if it is for a search near a point.
 	pub(crate) fn start(&self, origin: Origin, kind: &str, body: &[u8]) -> Option<Request> {
 		let store = Arc::clone(self.0.as_ref()?);

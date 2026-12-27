@@ -55,6 +55,7 @@ const SHARED: &[&str] = &[
 	"/v1/dashboard/galaxy/coverage",
 	"/v1/dashboard/galaxy/density",
 	"/v1/dashboard/galaxy/imports",
+	"/v1/dashboard/galaxy/public-search",
 	"/v1/dashboard/galaxy/query-performance",
 	"/v1/dashboard/galaxy/search-requests",
 	"/v1/dashboard/galaxy/write-timing",

@@ -1,10 +1,7 @@
 use super::*;
 use crate::measure::{KINDS, Meter, Shape};
 use serde_json::json;
-use std::{
-	collections::{BTreeMap, BTreeSet},
-	time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Enough to be 95 % sure of 99 % without a miss.
 const ENOUGH: usize = 299;

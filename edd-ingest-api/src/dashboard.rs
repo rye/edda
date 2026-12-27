@@ -5,6 +5,7 @@ use crate::{
 	commanders::{self, Commanders},
 	database::{DashboardDatabase, GalaxyReader},
 	failure::{FailureKind, fail},
+	public_search::{self, PublicSearch},
 	search_metrics::SearchMetrics,
 	store_reads,
 };
@@ -53,6 +54,8 @@ pub(crate) struct Options {
 	pub capture_status: Option<edd_eddn::CaptureStatus>,
 	/// Counts the searches of the dashboard, and is what the report shows.
 	pub search_metrics: SearchMetrics,
+	/// What people without an account may search, if that is configured.
+	pub public_search: Option<PublicSearch>,
 }
 
 #[cfg(test)]
@@ -197,6 +200,10 @@ impl Dashboard {
 			.merge(search_requests::router(
 				reader,
 				options.search_metrics.clone(),
+			))
+			.merge(public_search::report_router(
+				reader,
+				options.public_search.clone(),
 			))
 			.merge(maintenance::router(reader, database.clone()))
 			.merge(galaxy::router(commanders, root, database))
@@ -368,7 +375,7 @@ const CONTENT_SECURITY_POLICY: &str = concat!(
 	"manifest-src 'self'; worker-src 'self'"
 );
 
-fn secured(body: impl IntoResponse) -> Response {
+pub(crate) fn secured(body: impl IntoResponse) -> Response {
 	let mut response = body.into_response();
 	let headers = response.headers_mut();
 	headers.insert(

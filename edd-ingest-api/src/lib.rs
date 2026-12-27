@@ -40,6 +40,7 @@ mod pairing;
 mod plotted_routes;
 mod powerplay;
 mod private_views;
+mod public_search;
 mod ranks;
 mod read_models;
 mod recent_events;

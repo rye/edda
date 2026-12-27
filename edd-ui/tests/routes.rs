@@ -88,6 +88,32 @@ async fn serves_the_react_pages_and_their_assets() {
 }
 
 #[tokio::test]
+async fn map_sounds_are_available_separately_from_the_shell() {
+	let app = router(&[]);
+	for name in ["bed", "spark", "flight", "cello", "pad", "radio"] {
+		let path = format!("/next/audio/{name}.mp3");
+		let response = send(&app, "GET", &path, &[]).await;
+		assert_eq!(response.status(), 200);
+		assert_eq!(response.headers()["content-type"], "audio/mpeg");
+		assert!(
+			!to_bytes(response.into_body(), 256 << 10)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		let head = send(&app, "HEAD", &path, &[]).await;
+		assert_eq!(head.status(), 200);
+		assert!(to_bytes(head.into_body(), 0).await.unwrap().is_empty());
+	}
+	assert_eq!(
+		send(&app, "GET", "/next/audio/unknown.mp3", &[])
+			.await
+			.status(),
+		404
+	);
+}
+
+#[tokio::test]
 async fn trusted_mode_refuses_other_sites() {
 	let app = router(&[]);
 	let feed = "/v1/dashboard/galaxy/eddn-status";

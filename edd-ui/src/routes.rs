@@ -192,6 +192,7 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 	Some(match path {
 		"/manifest.webmanifest" => typed("application/manifest+json", assets::MANIFEST),
 		"/sw.js" => typed(SCRIPT, assets::SERVICE_WORKER),
+		_ if path.starts_with("/next/audio/") => typed("audio/mpeg", assets::map_sound(path)?),
 		"/next/app.js" => typed(SCRIPT, assets::APP_JS),
 		"/next/app.css" => typed("text/css; charset=utf-8", assets::APP_CSS),
 		"/next/orrery.js" => typed(SCRIPT, assets::ORRERY_JS),

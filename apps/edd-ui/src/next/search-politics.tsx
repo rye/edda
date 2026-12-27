@@ -1,8 +1,10 @@
 // The search for places where a player can help or hinder somebody, and the card that shows one.
+import { systemPlace } from "./bookmarks/api";
+import { BookmarkButton } from "./bookmarks/button";
 import { people, powerName } from "./places/names";
 import { powers } from "./search-colonies";
 import { ly } from "./search-colony";
-import { explorerSearch, type Column, type Row } from "./search-columns";
+import { explorerSearch, inSystem, type Column, type Row } from "./search-columns";
 import type { Field } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { actionText, certainties, heading, isAboutPower, kinds, partyName, reasons, side, task, type Kind, type Opportunity } from "./search-opportunity";
@@ -50,6 +52,7 @@ function OpportunityCard({ found, row }: { found: Opportunity; row: Row }) {
 		<p className={styles.seen}>{found.outdated ? <><Badge tone="warn" icon="clock">Old report</Badge> Reported <Ago time={found.reported_at} />. {isAboutPower(found) ? "A new Powerplay week has started since" : "Influence changes every day"}, so look in the game first.</> :
 			<><Badge tone={tone}>{label}</Badge> Reported <Ago time={found.reported_at} />.</>}</p>
 		<div className={styles.actions}>
+			<BookmarkButton place={systemPlace(inSystem(row))} />
 			<ButtonLink to="/system/$address" params={{ address: found.address }} icon="orbit">Open system</ButtonLink>
 			<ButtonLink to="/explorer" search={explorerSearch(row) as never} icon="map-pin">On the map</ButtonLink>
 		</div>

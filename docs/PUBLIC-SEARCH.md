@@ -15,8 +15,9 @@ routes of the API, which the dashboard server passes on.
 | `POST /v1/public/search/{kind}` | The rows, as from [`/v1/galaxy/search/{kind}`](GALAXY-SEARCH.md#searches-near-a-point) |
 
 Kinds are the eleven searches near a point: `systems`, `bodies`, `stations`, `markets`,
-`trades`, `hotspots`, `materials`, `carrier-materials`, `changes`, `colonies` and `opportunities`. Names, terms, batches,
-history and reads of one system or station have no public route.
+`trades`, `hotspots`, `materials`, `carrier-materials`, `changes`, `colonies` and
+`opportunities`. Names, terms, routes, batches, history and reads of one system or station
+have no public route.
 
 ## What is admitted
 

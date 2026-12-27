@@ -974,10 +974,10 @@ test("system links offer sound without autoplay and reserve the in-system mixer 
 test("playback follows navigation but failures stay on the page, and mute and sign-out stop sound", async () => {
 	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers, maintain: true }, async ({ get, click, waitFor, router, window, client, setSelect }) => {
 		const sound = await import("../src/next/explorer/audio/soundscape");
-		const fades: boolean[] = [];
+		const fades: boolean[] = [], chimes: (string | undefined)[] = [];
 		let updates = 0, closed = 0;
 		const graph = spyOn(sound, "createSoundscape").mockReturnValue({
-			mix() { updates++; }, fade(on) { fades.push(on); }, volume() {}, depart() {}, chime() {}, silence() {},
+			mix() { updates++; }, fade(on) { fades.push(on); }, volume() {}, depart() {}, chime(chosen) { chimes.push(chosen?.address); }, silence() {},
 		});
 		Object.defineProperty(window, "AudioContext", { value: class {
 			state = "running";
@@ -1042,6 +1042,9 @@ test("playback follows navigation but failures stay on the page, and mute and si
 			await waitFor(() => updates > before);
 			await map();
 			await waitFor(() => get(".orr-head") && button("Mute"));
+			// The flight to the system ends with its own chime.
+			await waitFor(() => chimes.length);
+			expect(chimes).toEqual(["1001"]);
 			expect(graph).toHaveBeenCalledTimes(1);
 			expect(fades).toEqual([true]);
 			await search();

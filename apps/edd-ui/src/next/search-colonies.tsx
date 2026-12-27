@@ -1,10 +1,13 @@
 // The search for a system to colonize, and the card that shows one.
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { systemPlace } from "./bookmarks/api";
+import { BookmarkButton } from "./bookmarks/button";
+import { toColonies } from "./commander/colonies/data";
 import { classWords, count, people, powerName, stationName } from "./places/names";
 import { StationLink } from "./places/stations";
 import { aspectNames, aspects, best, checks, ly, reasonText, scanText, tenth, totalText, warningText, type Colony, type Nearby, type Reason } from "./search-colony";
-import { explorerSearch, type Column, type Row } from "./search-columns";
+import { explorerSearch, inSystem, type Column, type Row } from "./search-columns";
 import type { Field, Values } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { colonyPresets } from "./search-presets";
@@ -34,8 +37,10 @@ export const mustHaves: Readonly<Record<string, { label: string; icon?: IconName
 const slider = (key: typeof aspects[number], hint: string): Field => ({ key, label: aspectNames[key], hint, main: true, kind: "number", min: 0, max: 10, integer: true, initial: "5", slider: true });
 const powerOptions = [["", "Any"], ...powers.map(name => [name, powerName(name)] as const)] as const;
 
-/** Buttons for one system. A bookmark and a plan for the colony belong here too, and get everything that is known from `colony`. */
+/** Buttons for one system. Whoever may search may also open the Commander page, and a plan needs no commander. */
 const Actions = ({ colony, row }: { colony: Colony; row: Row }) => <div className={styles.actions}>
+	<ButtonLink {...toColonies({ system: colony.address })} icon="hard-hat">Plan this colony</ButtonLink>
+	<BookmarkButton place={systemPlace(inSystem(row))} />
 	<ButtonLink to="/system/$address" params={{ address: colony.address }} icon="orbit">Open system</ButtonLink>
 	<ButtonLink to="/explorer" search={explorerSearch(row) as never} icon="map-pin">On the map</ButtonLink>
 </div>;

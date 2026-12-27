@@ -10,7 +10,7 @@ import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge 
 // The Rust server (edd-ui) compiles in the same files.
 const manifest = await Bun.file(`${import.meta.dir}/next/manifest.json`).text();
 
-const reactRoutes = new Set(["/", "/galaxy", "/explorer", "/search", "/commander", "/backend"]);
+const reactRoutes = new Set(["/", "/galaxy", "/explorer", "/search", "/bookmarks", "/commander", "/backend"]);
 const aliases = new Map([
 	["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backend/backfill"], ["/next/galaxy", "/galaxy"], ["/backend/", "/backend"],
 	...movedSections.map((id): [string, string] => [`/${id}`, `/backend/${id}`]),

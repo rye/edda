@@ -26,7 +26,7 @@ export function commanderReply(reads: CommanderReads, path: string) {
 export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string) => object | undefined = () => undefined) {
 	const window = new Window({ url: `http://fixture.test${address}` });
 	const page = {
-		window, reads: structuredClone(richCommander), requests: [] as string[], spoken: [] as string[], copied: [] as string[],
+		window, reads: structuredClone(richCommander), requests: [] as string[], /** The bodies of requests that had one. */ sent: [] as string[], spoken: [] as string[], copied: [] as string[],
 		/** What a read answers instead: a status, or a status with an error code. */
 		broken,
 	};
@@ -67,6 +67,7 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 		IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {}, SpeechSynthesisUtterance: Utterance,
 		fetch: async (path: string, init?: RequestInit) => {
 			page.requests.push(path);
+			if (typeof init?.body === "string") page.sent.push(init.body);
 			if (!path.startsWith("/v1/dashboard/commander/")) return answer(path, init);
 			if (server.busy >= server.places) { server.refused++; return Response.json({ error: "commander_reader_busy" }, { status: 503 }); }
 			server.most = Math.max(server.most, ++server.busy);

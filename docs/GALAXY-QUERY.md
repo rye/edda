@@ -47,7 +47,7 @@ is accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
 | 400 | `refused` | Malformed body, unknown field or value out of range. `detail` says which. |
 | 401 | | Missing or wrong credential. |
 | 408 | | The body did not arrive within five seconds. |
-| 409 | `center_unavailable…` | No `center` was sent and no confirmed commander position is known. |
+| 409 | `center_unavailable…` | No `center`, or `from_system` for a route, was sent and no confirmed commander position is known. |
 | 409, 410 | `search_continuation_…` | A partial search can't go on. See [its errors](GALAXY-SEARCH.md#errors). |
 | 413 | | The body exceeds 4 KiB. |
 | 429 | | Both request slots are busy. |

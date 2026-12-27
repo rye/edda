@@ -469,8 +469,15 @@ async fn a_search_does_not_go_on_with_other_data() -> anyhow::Result<()> {
 		let (_, refused) = go_on(&long, &path, token).await;
 		assert_eq!(refused, json!({"error": "search_continuation_running"}));
 	}
-	let (status, answer) = go_on(&long, &path, token).await;
+	let (status, mut answer) = go_on(&long, &path, token).await;
 	assert_eq!(status, StatusCode::OK, "{answer}");
+	// A busy computer may need more than one request for the rest.
+	while answer["search_complete"] == false {
+		let token = &answer["continuation"]["token"];
+		let (status, next) = go_on(&long, &path, token).await;
+		assert_eq!(status, StatusCode::OK, "{next}");
+		answer = next;
+	}
 	assert_eq!(answer["rows"].as_array().unwrap().len(), 24);
 	fixture.pool.close().await;
 	server.stop().await

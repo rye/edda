@@ -109,7 +109,7 @@ test("while the toolbar is hidden, the options have what was in it", async () =>
 		expect([hidden(page), document.activeElement === options, options.getAttribute("aria-expanded")]).toEqual([true, true, "false"]);
 		await click(options);
 		expect(all(".explorer-toolbar button")[1]!.textContent).toBe("Show toolbar");
-		expect(all(".explorer-toolbar a").map(link => [link.textContent, link.getAttribute("href")])).toEqual([["Search", "/search"], ["Commander", "/commander"]]);
+		expect(all(".explorer-toolbar a").map(link => [link.textContent, link.getAttribute("href")])).toEqual([["Search", "/search"], ["Bookmarks", "/bookmarks"], ["Commander", "/commander"]]);
 		expect(all(".explorer-toolbar summary").map(node => node.textContent)).toEqual(["Color byRealistic", "Fly to"]);
 		await click(choice(page, "3D"));
 		await click(choice(page, "Density"));

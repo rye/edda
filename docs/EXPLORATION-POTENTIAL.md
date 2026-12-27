@@ -11,12 +11,13 @@ say where in a cube it would be, and is not a survey of the galaxy.
 ## Read the colors
 
 The measure is the expected number of additional systems in one cube of one size
-class. "Additional" means that no public record has them.
+class. “Additional” means missing from this catalog. Players may have visited
+these systems without contributing to the catalog.
 
 | Mark | Meaning |
 | --- | --- |
 | Yellow | High: 10 or more |
-| Orange | Some: 2 to 10 |
+| Orange | At least 2 and fewer than 10 |
 | Purple | Low: under 2. The cube is thin, or most of it is reported. |
 | Colored outline without a fill | The same bands, but the estimate has little evidence |
 | Gray with a diagonal line | No estimate, because the records do not say enough. The cube can have many missing systems or none. |
@@ -58,7 +59,9 @@ reach a little past the edge of the view or of the drawn box.
 The gaps are a part of the estimate. Do not add them, or the names from **Find names**,
 to it.
 
-Each cube in the list has a likely range, the 10% and 90% quantiles. The ranges of
+Each cube in the list shows the model's 10th and 90th percentiles. The real
+coverage of this interval is unknown. In one simulation where the higher numbers
+were hidden, only 70% of the true counts fell inside the range. The ranges of
 several cubes cannot be added, so the sum has none. Supported estimates come before
 those with little evidence, however high these are.
 

@@ -93,7 +93,7 @@ export function cubeText({ state, additional, supported, known }: Potential) {
 }
 
 const bands = [
-	["low", `Low, under ${bandFrom.some}`], ["some", `Some, ${bandFrom.some} to ${bandFrom.high}`], ["high", `High, ${bandFrom.high} or more`],
+	["low", `Low, under ${bandFrom.some}`], ["some", `Some, ${bandFrom.some} to under ${bandFrom.high}`], ["high", `High, ${bandFrom.high} or more`],
 ] as const;
 /** The marks on the map, each with its words. */
 export const PotentialKey = ({ size }: { size?: SizeClass }) => <div className="explorer-potential-key">
@@ -116,7 +116,7 @@ export const potentialRamp = {
 /** The explanation in the help. */
 export const PotentialLegend = ({ size }: { size?: SizeClass }) => <>
 	<PotentialKey size={size} />
-	<p className="readout">The color is an estimate of the systems that nobody has reported. It goes by gaps in the numbers of known names and by the cubes around. It does not show how many systems are known or how old reports are.</p>
+	<p className="readout">Color estimates how many systems are missing from this catalog. It uses gaps in numbered names and reports in nearby cubes. A missing system may already have visitors.</p>
 	<p className="readout">An estimate does not prove that a system exists. Gray and broken outlines do not mean that a cube is empty. Systems of other size classes share the same space and are not in the number.</p>
 	<p className="readout">Points and haze are the systems on the map, as in the realistic reading.</p>
 </>;
@@ -134,9 +134,11 @@ function Names({ where, size, credentials }: { where: Cube; size: SizeClass; cre
 	const cubes = pages.flatMap(page => page.cubes);
 	const found = cubes.reduce((total, { candidates }) => total + candidates.length, 0);
 	const unread = pages.some(page => page.unread > 0), limited = pages.some(page => page.limited);
+	const incomplete = unread || limited || !pages.at(-1)?.complete;
 	const several = where.high[0] - where.low[0] > edgeOf(size) || where.high[2] - where.low[2] > edgeOf(size);
 	const status = query.isFetching ? "Looking up the numbers…" : query.error ? failureText(query.error)
-		: `${found ? `${number(found)} ${found === 1 ? "number" : "numbers"} without a public record` : "No gaps in the known numbers"}${query.hasNextPage ? " so far" : ""}.`;
+		: !found && incomplete ? "Incomplete search. No gaps found in the numbers checked."
+		: `${found ? `${number(found)} ${found === 1 ? "number" : "numbers"} without a public record` : "No gaps in the known numbers"}${query.hasNextPage ? " so far" : incomplete ? " in a partial search" : ""}.`;
 	return <div className="explorer-names">
 		<h3>Names to try</h3>
 		<p className="caption" role="status">{status}</p>
@@ -171,8 +173,8 @@ function CubeDetails({ cube, size, credentials, fly, close }: { cube: Potential;
 			<div><dt>Highest known number</dt><dd>{highest === undefined ? "None" : number(highest)}</dd></div>
 			<div><dt>Gaps in the numbers</dt><dd>{number(gaps)}{beyond && !!gaps && <small> in the estimate</small>}</dd></div>
 			{beyond && <div><dt>Above the highest number</dt><dd>{number(beyond.expected, 1)}<small> likely {number(beyond.low)} to {number(beyond.high)}</small></dd></div>}
-			{reportedShare !== undefined && <div><dt>Reported around it</dt><dd>{number(reportedShare * 100, 0)}%<small> of the systems</small></dd></div>}
-			{neighbors !== undefined && neighbors > 0 && <div><dt>Evidence</dt><dd>{number(neighbors, 1)}<small> complete cubes nearby</small></dd></div>}
+			{reportedShare !== undefined && <div><dt>Estimated reporting nearby</dt><dd>{number(reportedShare * 100, 0)}%<small> of systems</small></dd></div>}
+			{neighbors !== undefined && neighbors > 0 && <div><dt>Nearby evidence</dt><dd><small>Equivalent to </small>{number(neighbors, 1)}<small> fully reported cubes</small></dd></div>}
 		</dl>}
 		<div className="controls">
 			<Button onClick={fly}>Fly there</Button>
@@ -222,8 +224,12 @@ export function PotentialPanel({ plan, reading, credentials, region, choice, cho
 		<h2 id={heading}><button type="button" aria-expanded={open} aria-controls={details} onClick={() => setOpen(!open)}>
 			Exploration potential<Icon name={open ? "chevron-up" : "chevron-down"} /></button></h2>
 		<PotentialKey size={plan?.size} />
-		<p className="caption" role="status">{status}</p>
-		{!waiting && (error || sum && !read) && <Button onClick={retry}>Try again</Button>}
+		<p className="caption" role="status">{status}
+			{plan?.clipped && <> · Center only</>}
+			{!!read && !!sum?.unavailable && <> · {number(sum.unavailable)} unread</>}
+			{!!sum?.estimated && !!sum.insufficient && <> · {number(sum.insufficient)} without estimates</>}
+		</p>
+		{!waiting && (error || sum && (!read || sum.unavailable > 0)) && <Button onClick={retry}>Try again</Button>}
 		<div id={details} hidden={!open}>{open && <>
 			<RegionChoice {...region} />
 			<div className="controls">
@@ -254,7 +260,7 @@ export function PotentialPanel({ plan, reading, credentials, region, choice, cho
 				</dl>
 				{best.length > 0 && <>
 					<h3>Highest estimates</h3>
-					<p className="readout">The range should have the true number in it about four times out of five, for one cube. That was tested only with made-up regions and class d. Ranges of several cubes cannot be added.</p>
+					<p className="readout">Each range shows the middle 80% of the model’s predictions for one cube. Tests used simulated class d regions only. Accuracy in the galaxy is unknown. Ranges of several cubes cannot be added.</p>
 					<ol className="system-results explorer-potential-list">{(all ? best : best.slice(0, listed)).map(cube => <li key={cube.id}>
 						<button type="button" aria-pressed={cube.id === selected?.id} onClick={() => select(cube)}>
 							<strong><i style={{ color: bandColors[bandOf(cube)!] }} data-mark={cube.supported ? undefined : "unsure"} aria-hidden="true" />{upper(systems(cube.additional!.expected))}</strong>

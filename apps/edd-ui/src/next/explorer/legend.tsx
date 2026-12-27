@@ -63,8 +63,7 @@ export function LegendBox({ folded, help, ...reading }: Reading & { folded: Togg
 			onClick={folded.toggle}><span>{title}</span><Icon name={folded.on ? "chevron-up" : "chevron-down"} /></button>
 		<Ramp stops={stops} opacity={opacity} />
 		<div id={keys} hidden={folded.on}>
-			<Ends ends={ends} />
-			{reading.mode === "potential" && <PotentialKey size={reading.size} />}
+			{reading.mode === "potential" ? <PotentialKey size={reading.size} /> : <Ends ends={ends} />}
 			{(aged || reading.points) && <p className="readout explorer-legend-keys">
 				{aged && <span><Swatch color={unknownColor} />Never dated</span>}
 				{reading.points && <span><Swatch point color={aged ? ageStops[0] : starColor} />One system</span>}

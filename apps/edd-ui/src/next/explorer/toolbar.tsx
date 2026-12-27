@@ -17,7 +17,7 @@ const colorModes: readonly (readonly [MapReading, string, string])[] = [
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
 	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
-	["potential", "Exploration potential", "Estimates how many systems nobody has reported, from yellow for many to purple for few. Gray has too little evidence."],
+	["potential", "Exploration potential", "Estimated systems missing from this catalog. Yellow means many, purple means few and gray means too little evidence."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }
@@ -155,7 +155,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		<div className={styles.projection} role="group" aria-label="Projection">
 			{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
 		</div>
-		<Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={colorLabel} name={`Color by: ${colorLabel}`}>
+		<Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={color === "potential" ? "Potential" : colorLabel} name={`Color by: ${colorLabel}`}>
 			<div className={styles.group} role="group" aria-label="Color by">
 				{colorModes.map(([id, label, note]) => <MenuItem key={id} pressed={color === id} note={note} stay={id === "stale"}
 					disabled={(id === "age" || id === "stale") && !steps.length} onClick={() => setColor(id)}>{label}</MenuItem>)}

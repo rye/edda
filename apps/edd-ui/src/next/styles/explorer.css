@@ -76,6 +76,10 @@
 .explorer-names-list ul { list-style: none; margin: .2rem 0; padding: 0; }
 .explorer-names-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6rem; overflow-wrap: anywhere; }
 .explorer-names-list li > span { display: inline-flex; align-items: center; gap: .3rem; }
+@media (pointer: coarse) {
+	.explorer-potential h2 > button, .explorer-names-list li { min-height: 2.75rem; }
+	.explorer-names-list li button { min-width: 2.75rem; min-height: 2.75rem; }
+}
 /* The legend says it too, where there is room for one. */
 @media (width >= 52rem) { .explorer-potential > .explorer-potential-key { display: none; } }
 /* The whole box folds and opens it. What explains more lies above that. */
@@ -143,10 +147,6 @@
 @media (pointer: coarse) {
 	.explorer-legend[data-folded] { min-height: 2.75rem; }
 	.explorer-legend-help { width: 2.75rem; height: 2.75rem; }
-	.explorer-potential h2 > button { min-height: 2.75rem; }
-	/* Next to a name, a copy button is smaller than a finger. */
-	.explorer-names-list li { min-height: 2.75rem; }
-	.explorer-names-list li button { min-width: 2.75rem; min-height: 2.75rem; }
 }
 
 .explorer-performance { display: grid; gap: .75rem; font-size: .85rem; font-variant-numeric: tabular-nums; }

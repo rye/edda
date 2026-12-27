@@ -15,8 +15,8 @@ export interface OverlayInput {
 	targets?: readonly { position: Vec3; label: string; address?: string }[];
 	selected?: { position: Vec3; label: string; address?: string };
 	box?: Box;
-	/** Draws something of a color reading below all of this. */
-	under?: (ctx: CanvasRenderingContext2D, p: Projection) => void;
+	/** Draws something of a color reading or a trip below all of this, and returns the systems of it that somebody can press. */
+	under?: (ctx: CanvasRenderingContext2D, p: Projection) => readonly Mark[] | void;
 	/** What the last drawing returned, so that names stay on their side while the map turns. */
 	before?: readonly Mark[];
 	colors: { text: string; halo: string; grid: string; marker: string; box: string };
@@ -114,7 +114,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 	const p = projection(camera, viewport);
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	ctx.clearRect(0, 0, viewport.width, viewport.height);
-	input.under?.(ctx, p);
+	const below = input.under?.(ctx, p);
 	const at = (point: Vec3) => project(p, point);
 	const segment = (a: Vec3, b: Vec3) => {
 		const from = at(a), to = at(b);
@@ -155,7 +155,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 	}
 	ctx.font = "12px system-ui, sans-serif";
 	ctx.lineJoin = "round";
-	const drawn: Mark[] = [];
+	const drawn: Mark[] = [...below ?? []];
 	const marked = (address: string | undefined, position: Vec3, { x, y }: ScreenPoint) => {
 		if (!address) return;
 		const mark: Mark = { address, position, x, y };

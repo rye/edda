@@ -1,8 +1,13 @@
 //! The expeditions of one commander, as the server and the archive backup keep them.
 //!
 //! Only what can't be read again is here: the plan, when each part of the trip began
-//! and ended, and what the public catalog had at each check. What the commander did
-//! is in the journal. Nothing of it is published. Times are in Unix seconds.
+//! and ended, when its aim changed, and what the public catalog had at each check. What
+//! the commander did is in the journal. Nothing of it is published. Times are in Unix
+//! seconds.
+//!
+//! The file has no version number. A field or a word that a program does not know makes
+//! it refuse the whole file and leave it as it is. So what is new is only written for the
+//! trips that use it: one that surveys the stops it began with is written as it always was.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -10,10 +15,17 @@ pub const EXPEDITIONS_FILE: &str = ".expeditions";
 pub const MAX_EXPEDITIONS_BYTES: usize = 8 * 1024 * 1024;
 /// The oldest finished one makes room for a new one.
 pub const MAX_EXPEDITIONS: usize = 32;
+/// The stops that are still to be made.
 pub const MAX_EXPEDITION_STOPS: usize = 64;
+/// All stops of a trip, so with those that are done, skipped or left out. The oldest of
+/// them make room, and are then only counted.
+pub const MAX_EXPEDITION_KEPT_STOPS: usize = 192;
+/// The aim can change one time less than this. Nobody should ever get there.
+pub const MAX_EXPEDITION_LEGS: usize = 256;
 /// A trip can be finished and resumed so often.
 pub const MAX_EXPEDITION_PARTS: usize = 16;
-/// The stops, and systems on the way that no catalog had.
+/// Systems that are no stops: those on the way that no catalog had, and those of stops that
+/// made room. They never take the place of a stop.
 pub const MAX_EXPEDITION_SYSTEMS: usize = 192;
 pub const MAX_EXPEDITION_BODIES: usize = 512;
 
@@ -30,6 +42,9 @@ pub struct Expedition {
 	pub id: String,
 	/// In order, at least one. Only the last one can be without an end.
 	pub parts: Vec<ExpeditionPart>,
+	/// In order, one for each aim. Empty for a trip that only ever surveyed.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub legs: Vec<ExpeditionLeg>,
 	pub stops: Vec<ExpeditionStop>,
 	/// By system address.
 	#[serde(default)]
@@ -53,6 +68,56 @@ pub struct ExpeditionEnd {
 	pub sequence: u64,
 }
 
+/// What the commander is after.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Aim {
+	/// To complete the public records.
+	#[default]
+	Survey,
+	/// To earn the most for the time.
+	Payday,
+	/// To be where nobody has been.
+	FirstLight,
+	/// To see something on the way to somewhere.
+	ScenicRoute,
+	/// To wander about.
+	Free,
+}
+
+/// A stretch of the trip with one aim. It ends where the next one begins.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpeditionLeg {
+	pub aim: Aim,
+	pub started_at: i64,
+	/// The last journal record that the server had received by then.
+	pub after_sequence: u64,
+	/// Stops that made room for newer ones.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub forgotten_stops: usize,
+	/// How many of them were done, and how many were never reached.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub forgotten_done: usize,
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub forgotten_left_out: usize,
+}
+
+impl ExpeditionLeg {
+	/// A leg that begins now, after this journal record.
+	#[must_use]
+	pub const fn new(aim: Aim, started_at: i64, after_sequence: u64) -> Self {
+		Self {
+			aim,
+			started_at,
+			after_sequence,
+			forgotten_stops: 0,
+			forgotten_done: 0,
+			forgotten_left_out: 0,
+		}
+	}
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopKind {
@@ -60,6 +125,18 @@ pub enum StopKind {
 	Lead,
 	Fuel,
 	Return,
+	/// A place to go to, with nothing to do there.
+	Waypoint,
+}
+
+/// When a stop was added to a trip that was under way.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopAdded {
+	pub at: i64,
+	/// The last journal record that the server had received by then. An arrival before
+	/// it is no visit to the stop.
+	pub after_sequence: u64,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -76,6 +153,20 @@ pub struct ExpeditionStop {
 	pub note: Option<String>,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub skipped: bool,
+	/// The leg that it belongs to.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub leg: usize,
+	/// None if the trip began with it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub added: Option<StopAdded>,
+}
+
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde passes a reference"
+)]
+const fn is_zero(value: &usize) -> bool {
+	*value == 0
 }
 
 /// What the public catalog had about a system, from the start of the trip on.
@@ -203,14 +294,48 @@ impl Expedition {
 		self.parts.last()?.ended.map(|end| end.at)
 	}
 
+	/// The legs, also of a trip that only ever surveyed. Never empty.
+	#[must_use]
+	pub fn legs(&self) -> Vec<ExpeditionLeg> {
+		if !self.legs.is_empty() {
+			return self.legs.clone();
+		}
+		let start = self.parts.first();
+		vec![ExpeditionLeg::new(
+			Aim::Survey,
+			start.map_or(0, |part| part.started_at),
+			start.map_or(0, |part| part.after_sequence),
+		)]
+	}
+
+	/// The leg that goes on, or the last one of a finished trip.
+	#[must_use]
+	pub fn leg(&self) -> usize {
+		self.legs.len().saturating_sub(1)
+	}
+
+	/// The systems that something is kept about although they are no stops.
+	#[must_use]
+	pub fn others(&self) -> Vec<u64> {
+		let stops: HashSet<_> = self.stops.iter().filter_map(|stop| stop.address).collect();
+		let others = self.systems.keys().copied();
+		others.filter(|address| !stops.contains(address)).collect()
+	}
+
 	fn valid(&self) -> bool {
 		let last = self.parts.len().saturating_sub(1);
+		let in_order = |pair: &[ExpeditionLeg]| pair[0].after_sequence <= pair[1].after_sequence;
 		(1..=64).contains(&self.id.len())
 			&& (1..=MAX_EXPEDITION_PARTS).contains(&self.parts.len())
 			&& self.parts[..last].iter().all(|part| part.ended.is_some())
-			&& (1..=MAX_EXPEDITION_STOPS).contains(&self.stops.len())
+			&& self.legs.len() <= MAX_EXPEDITION_LEGS
+			&& self.legs.windows(2).all(in_order)
+			// Without legs it is a trip to its stops.
+			&& (!self.stops.is_empty() || !self.legs.is_empty())
+			&& self.stops.iter().all(|stop| stop.leg <= self.leg())
+			&& self.stops.len() <= MAX_EXPEDITION_KEPT_STOPS
+			&& self.others().len() <= MAX_EXPEDITION_SYSTEMS
 			&& self.stops.iter().all(ExpeditionStop::valid)
-			&& self.systems.len() <= MAX_EXPEDITION_SYSTEMS
 			&& self.systems.values().all(SystemEvidence::valid)
 	}
 }
@@ -317,6 +442,75 @@ mod tests {
 			kept.expeditions[0], kept.expeditions[0].stops
 		);
 		assert!(!shown.contains("Synthetic") && !shown.contains("1844"));
+	}
+
+	/// The trip above after its aim changed and a stop was added.
+	fn changed() -> Value {
+		let mut value = stored();
+		let own = &mut value["expeditions"][0];
+		own["legs"] = json!([
+			{"aim": "survey", "started_at": 100, "after_sequence": 7},
+			{"aim": "first_light", "started_at": 320, "after_sequence": 12, "forgotten_stops": 2}]);
+		own["stops"].as_array_mut().unwrap().push(
+			json!({"kind": "waypoint", "address": 5, "name": "Synthetic Bend",
+			"position_ly": [0.0, 0.0, 0.0], "leg": 1, "added": {"at": 320, "after_sequence": 12}}),
+		);
+		value
+	}
+
+	#[test]
+	fn only_a_trip_that_changed_is_written_in_a_new_way() {
+		let old = read(stored()).unwrap();
+		assert_eq!(old.expeditions[0].leg(), 0);
+		assert_eq!(
+			old.expeditions[0].legs(),
+			[ExpeditionLeg::new(Aim::Survey, 100, 7)]
+		);
+		let text = serde_json::to_string(&old).unwrap();
+		for new in ["legs", "\"leg\"", "added", "aim"] {
+			assert!(!text.contains(new), "{new}");
+		}
+		let new = read(changed()).unwrap();
+		assert_eq!(new.expeditions[0].leg(), 1);
+		assert_eq!(
+			serde_json::to_value(&new).unwrap()["expeditions"][0]["legs"],
+			changed()["expeditions"][0]["legs"]
+		);
+		// Such a trip can have no stops at all.
+		let mut free = changed();
+		free["expeditions"][0]["stops"] = json!([]);
+		assert!(read(free).is_some());
+	}
+
+	#[test]
+	fn a_changed_trip_keeps_its_bounds() {
+		let broken: [fn(&mut Value); 5] = [
+			|own| own["stops"][1]["leg"] = json!(2),
+			|own| own["legs"][1]["after_sequence"] = json!(6),
+			|own| own["legs"] = json!(vec![own["legs"][0].clone(); MAX_EXPEDITION_LEGS + 1]),
+			|own| own["legs"][0]["aim"] = json!("plunder"),
+			|own| {
+				let stop = own["stops"][1].clone();
+				own["stops"] = json!(vec![stop; MAX_EXPEDITION_KEPT_STOPS + 1]);
+			},
+		];
+		for (index, change) in broken.into_iter().enumerate() {
+			let mut value = changed();
+			change(&mut value["expeditions"][0]);
+			assert!(read(value).is_none(), "{index}");
+		}
+		// What is known of other systems takes no room from the stops.
+		let mut long = changed();
+		let own = &mut long["expeditions"][0];
+		let stop = own["stops"][0].clone();
+		own["stops"] = json!(vec![stop; MAX_EXPEDITION_KEPT_STOPS]);
+		for address in 0..MAX_EXPEDITION_SYSTEMS {
+			own["systems"][address.to_string()] = json!({});
+		}
+		let full = read(long.clone()).unwrap();
+		assert_eq!(full.expeditions[0].others().len(), MAX_EXPEDITION_SYSTEMS);
+		long["expeditions"][0]["systems"]["900"] = json!({});
+		assert!(read(long).is_none());
 	}
 
 	#[test]

@@ -1,4 +1,5 @@
 // Made-up systems and stations. Every name, number and place in here is invented.
+import { colonyDepot, colonySite } from "./colonies";
 import type { Body, Change, Depot, Faction, History, Requirement, Site, StationRecord, SystemRecord } from "../src/next/places/api";
 import { random } from "../test/explorer-fixtures";
 
@@ -143,7 +144,9 @@ export const sites: Site[] = [
 	{ market_id: "3700000007", identity: identity("Orbital Construction Site: Tamsin Relay"), latest_observation: { observed_at: ago(1.1) }, construction_progress: share, construction_complete: false, construction_failed: false, total_remaining: sum("required") - sum("provided"), awaiting_report_after_contribution: true },
 	{ market_id: "3700000012", identity: identity("Planetary Construction Site: Hollis Station"), latest_observation: { observed_at: ago(8) }, construction_progress: 1, construction_complete: true, construction_failed: false, total_remaining: 0 },
 ];
+sites.push(colonySite);
 const depots: Record<string, Depot> = {
+	[colonySite.market_id]: colonyDepot,
 	"3700000007": { status: "ok", site: sites[0], snapshot: { ...sites[0], evidence: { observed_at: ago(1.1) }, resources } },
 	"3700000013": { status: "ok", site: { market_id: "3700000013" }, snapshot: { construction_progress: .07, construction_complete: false, construction_failed: false, total_remaining: null, evidence: { observed_at: ago(2) }, resources: [] } },
 	"3700000012": { status: "ok", site: sites[1], snapshot: { ...sites[1], evidence: { observed_at: ago(8) }, resources: resources.map(row => ({ ...row, provided: row.required, remaining: 0 })) } },

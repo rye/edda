@@ -115,7 +115,7 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, bookmarks, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -132,6 +132,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	targets: Toggle;
 	/** The expedition that the commander follows. Undefined if the server keeps none. */
 	trip?: Toggle;
+	/** The marks of the player's bookmarks. Undefined for those who can't keep any. */
+	bookmarks?: Toggle;
 	orbit: Toggle;
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
@@ -182,7 +184,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			note={commander.location ? `Last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
 				: unavailableText(commander.error)}>Commander</MenuItem>
 		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore.">Targets</MenuItem>
-		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Track your stops, scans and changes to the public catalog.">Expedition</MenuItem>}
+		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Your trip: the next stop, your trail and what you found.">Expedition</MenuItem>}
 		<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
 		<h3>Landmarks</h3>
 		{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
@@ -201,12 +203,13 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 				<MenuFold icon="layers" label="Color by" value={shortColor}>{colors}</MenuFold>
 				<MenuFold icon="compass" label="Fly to">{places}</MenuFold>
 				<h3>Other pages</h3>
-				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
+				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="bookmark" to="/bookmarks">Bookmarks</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
 				<h3>Map</h3>
 				<div className={styles.wide}><MenuItem pressed={legend.on} hotkey="H" onClick={legend.toggle}>Legend and scale</MenuItem></div>
 			</>}
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
 				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
+			{bookmarks && <MenuItem icon="bookmark" pressed={bookmarks.on} onClick={bookmarks.toggle} note="Show them on the map.">Bookmarks</MenuItem>}
 			{/* Narrow windows have no room for the button beside this menu, nor for the legend. */}
 			<div className={styles.narrow}><MenuItem pressed={legend.on} onClick={legend.toggle} note="Show them at the bottom of the map.">Scale and position</MenuItem>
 				<MenuItem icon="layers" pressed={explain.on} onClick={explain.toggle} note="What the colors and points mean.">Legend</MenuItem></div>
@@ -226,6 +229,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			<MenuItem icon="info" hotkey="?" pressed={help.on} onClick={help.toggle} note="The map's controls and legend.">Help</MenuItem>
 			{about && <><h3>About this map</h3><p className={`explorer-about ${styles.about}`}>{about}</p></>}
 		</Menu>
+		{bar.on && trip && <button type="button" className={styles.trip} title="Your trip: the next stop, your trail and what you found" aria-label="Expedition" aria-pressed={trip.on} onClick={trip.toggle}>
+			<Icon name="flag" /><span>Expedition</span></button>}
 		{bar.on && <button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
 			<Icon name={legend.on ? "eye-off" : "eye"} />
 			{/* In a narrow window an open panel has the legend's place, and only the scale is left to hide. */}

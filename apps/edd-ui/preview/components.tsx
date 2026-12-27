@@ -104,7 +104,7 @@ function Components() {
 				<Slot key="2" size="7" title="6C Thrusters" aside="32 t" facts={[["Optimal mass", null]]} />,
 			]}</Slots></Panel>
 			<Panel look="solid" title="Hardpoints"><Slots>{[
-				<Slot key="1" size="L" sizeLabel="Large" title="3C Beam laser, gimballed" aside="8 t" facts={[["Power", "2.4 MW"]]} />, <Slot key="2" size="M" sizeLabel="Medium" />, <Slot key="3" size="M" sizeLabel="Medium" />,
+				<Slot key="1" size="L" sizeLabel="Large" title="3C Beam laser, gimballed" aside="8 t" facts={[["Power", "2.4 MW"]]} />, <Slot key="2" size="M" sizeLabel="Medium" />, <Slot key="3" size="M" sizeLabel="Medium" note="mining tools only" />,
 			]}</Slots></Panel>
 			<Panel look="blue" title="Shield"><Facts facts={[["Strength", "640 MJ"], ["Recharge", "4 min 5 s"], ["Recovery", null]]} /></Panel>
 		</Grid>

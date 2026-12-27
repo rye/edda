@@ -91,10 +91,11 @@ header .trust { font-size: inherit; }
 .routeChoices select { text-overflow: ellipsis; }
 .fleet { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.5rem), 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
 .shipCard {
-	position: relative; display: grid; height: 100%; align-content: start; gap: .1rem; padding: 1.1rem 1.25rem; overflow: hidden;
+	position: relative; isolation: isolate; display: grid; height: 100%; align-content: start; gap: .1rem; padding: 1.1rem 1.25rem; overflow: hidden;
 	background: radial-gradient(18rem 11rem at 50% 32%, #24140640, transparent), var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); text-decoration: none; transition: border-color .15s, background-color .15s;
 }
-.shipCard > svg { width: 100%; height: 11rem; margin-bottom: .5rem; transition: transform .25s ease-out; }
+/* The shadow of a big ship reaches below its picture, and stays behind the words there. */
+.shipCard > svg { z-index: -1; width: 100%; height: 11rem; margin-bottom: .5rem; transition: transform .25s ease-out; }
 .shipCard:hover { border-color: var(--accent); background-color: var(--raised); }
 .shipCard:hover > svg { transform: scale(1.05); }
 .shipCard[data-active] { border-color: var(--line-strong); }

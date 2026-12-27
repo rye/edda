@@ -57,3 +57,28 @@
 .stopMore > summary { padding-block: .4rem; cursor: pointer; color: var(--muted); }
 .stops > li[data-word=skipped] > .name > button:first-child { text-decoration: line-through; color: var(--muted); }
 @media (pointer: coarse) { .stopMore > summary { padding-block: .8rem; } }
+.stops > li[data-word="left out"] > .name > button:first-child { color: var(--muted); }
+.next > p { margin: .1rem 0; }
+.name.big > button:first-child { font-size: 1.15rem; }
+.after { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; color: var(--muted); }
+.asked { margin-block: .4rem; padding: .5rem .6rem; background: var(--raised); border: 1px solid var(--line); border-radius: .25rem; }
+.asked > p { margin: 0 0 .3rem; }
+.aims { list-style: none; margin: .3rem 0; padding: 0; display: grid; gap: .3rem; }
+.aims button { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 2.75rem; padding: .4rem .6rem; text-align: start; }
+.aims button > svg { flex: none; color: var(--accent); }
+.aims strong { margin-inline-end: .5rem; }
+.aims small { margin-top: 0; font-weight: 400; }
+.totals dd { font-size: 1rem; }
+.risk { display: flex; gap: .5rem; margin-block: .5rem; }
+.risk > svg { flex: none; margin-top: .1rem; color: var(--warn); }
+.legs { margin: .4rem 0; padding: 0; list-style: none; }
+.legs > li { padding: .4rem 0 .4rem .7rem; border-inline-start: 3px solid var(--line-strong); }
+.legs > li:last-child { border-color: var(--accent); }
+.legs > li + li { margin-top: .3rem; }
+.trail { list-style: none; margin: .3rem 0; padding: 0; }
+.trail > li { padding: .35rem 0 .35rem .8rem; border-inline-start: 2px solid #5fe3d2; }
+.trail > li[data-good] { border-color: var(--marker); }
+.trail small { margin-top: 0; }
+.trail > .legName { padding-block: .5rem .2rem; border-color: transparent; color: var(--muted); font-weight: 600; }
+.worth { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.expedition button[aria-disabled=true] { opacity: .55; cursor: default; }

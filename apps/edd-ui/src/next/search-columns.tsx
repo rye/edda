@@ -1,6 +1,8 @@
 // What a search result holds, and the columns that show it.
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { bodyPlace, stationPlace, systemPlace } from "./bookmarks/api";
+import { BookmarkButton } from "./bookmarks/button";
 import type { Body } from "./places/api";
 import { BodyArt } from "./places/bodies";
 import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
@@ -191,27 +193,33 @@ export function explorerSearch({ system_address: system, coords = [] }: Row) {
 	return target.length === 3 ? { system, t: target.join(","), d: 60 } : { system };
 }
 
+const inSystem = ({ system_address, system_name, coords }: Row) => ({ address: system_address, name: system_name, position: coords });
+
 const system: Column = {
 	id: "system", label: "System", value: row => row.system_name ?? null,
 	cell: row => {
 		const name = row.system_name ?? "Unnamed system";
-		return <div className="search-place"><SystemName name={name} address={row.system_address} />
+		return <div className="search-place"><span><SystemName name={name} address={row.system_address} />
+			{/* A station or a body has its own, beside its name. */}
+			{!row.market_id && !row.body_id && <BookmarkButton place={systemPlace(inSystem(row))} />}</span>
 			<Link to="/explorer" search={explorerSearch(row) as never} aria-label={`Show ${name} on the galaxy map`}>On the map</Link></div>;
 	},
 };
-const named = (picture: ReactNode, name: ReactNode, note: ReactNode) =>
-	<div className="search-name">{picture}<div>{name}{note && <small>{note}</small>}</div></div>;
+const named = (picture: ReactNode, name: ReactNode, note: ReactNode, button?: ReactNode) =>
+	<div className="search-name">{picture}<div>{name}{button}{note && <small>{note}</small>}</div></div>;
 const station: Column = {
 	id: "station", label: "Station", value: row => row.station_name ?? null,
 	cell: row => {
 		const name = stationName({ name: row.station_name });
-		return named(<StationIcon type={row.station_type} size="2rem" />, row.market_id ? <StationLink station={{ id: row.market_id }}>{name}</StationLink> : name, stationType(row.station_type));
+		return named(<StationIcon type={row.station_type} size="2rem" />, row.market_id ? <StationLink station={{ id: row.market_id }}>{name}</StationLink> : name, stationType(row.station_type),
+			row.market_id && <BookmarkButton place={stationPlace(row.market_id, name, inSystem(row))} />);
 	},
 };
 const body: Column = {
 	id: "body", label: "Body", value: row => row.body_name ?? null,
 	cell: row => named(<BodyArt body={row.body ?? { body_id: Number(row.body_id), name: row.body_name, kind: "planet", class: row.sub_type }} address={row.system_address} size="2rem" tight />,
-		<Link to="/system/$address" params={{ address: row.system_address }} search={{ tab: "bodies" } as never}>{row.body_name ?? "Unnamed body"}</Link>, classWords({ class: row.sub_type })),
+		<Link to="/system/$address" params={{ address: row.system_address }} search={{ tab: "bodies" } as never}>{row.body_name ?? "Unnamed body"}</Link>, classWords({ class: row.sub_type }),
+		row.body_id && <BookmarkButton place={bodyPlace(inSystem(row), row.body_id, row.body_name)} />),
 };
 
 /** The columns that name a place, without the links to its page, by their ids. */

@@ -52,6 +52,7 @@ ignored `.eddington/plans/`.
 | Aims, trail and progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |
 | API/MCP behavior and authorization | [Several commanders](COMMANDERS.md), [in one database](COMMANDER-DATABASE.md), [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |
 | Bookmarks of a player | [bookmarks](BOOKMARKS.md) | `edd-accounts`, `edd-ingest-api`, `apps/edd-ui` |
+| Whom a commander supports and opposes | [the list](STANCES.md) | `edd-accounts`, `edd-ingest-api`, `apps/edd-ui` |
 | Saved colony plans | [colony planner](COLONY-PLANNER.md#who-sees-a-plan-and-where-it-is-kept) | `edd-accounts`, `edd-ingest-api`, `apps/edd-ui` |
 | Accounts, passkeys and sessions | [accounts](ACCOUNTS.md) | `edd-accounts`, `edd-ingest-api`, `edd-ui` |
 

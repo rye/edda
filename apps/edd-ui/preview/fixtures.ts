@@ -147,7 +147,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (known) return reply(known);
 	if (pathname.endsWith("/boxel-estimates")) return state === "down" ? undefined
 		: reply(estimatesAnswer(body, state === "old" ? () => ({ state: "unavailable" }) : neighborhood));
-	if (pathname.endsWith("/galaxy/grand-tour")) return state === "down" ? reply({ error: "grand_tour_busy" }, 503) : reply(tourAnswer(body, state === "old" ? { is_best_so_far: true, is_plotted: false } : {}));
+	if (pathname.endsWith("/galaxy/grand-tour")) return reply(tourAnswer(body, state === "old" ? { is_best_so_far: true, is_plotted: false } : {}));
 	if (pathname.endsWith("/boxel-gaps")) return reply(gapsAnswer(body, neighborhood));
 	if (pathname === "/v1/galaxy/system/90000000001") return reply({ address: "90000000001", name: "Synthuea Start", position_ly: [0, 0, 0], updated_at: ago(2) });
 	const { center, filter } = body as { center?: number[]; filter?: { catalog?: string[]; survey?: string; star_classes?: string[] } };
@@ -341,7 +341,7 @@ export const pages: Page[] = [
 	{ name: "grand-tour-scenic", path: tourPath, act: planGrandTour("scenic_route"), quiet: 1000 },
 	{ name: "grand-tour-map", path: "/explorer?m=3d&t=30,0,20&d=260&yaw=20&pitch=50&system=90000000001&trip=plan", act: planGrandTour("payday", 'button("Show on the map").click();'), quiet: 1500 },
 	{ name: "grand-tour-cut", path: tourPath, state: "old", act: planGrandTour("payday"), quiet: 1000 },
-	{ name: "grand-tour-busy", path: tourPath, state: "down", act: planGrandTour("payday"), quiet: 1000 },
+	{ name: "grand-tour-busy", path: tourPath, before: `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).endsWith("/galaxy/grand-tour") ? Promise.resolve(Response.json({ error: "grand_tour_busy" }, { status: 503 })) : fetch(input, init); }`, act: planGrandTour("payday"), quiet: 1000 },
 	{ name: "galaxy-expedition-form", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", low: true, act: planTrip() },
 	{ name: "galaxy-expedition-names", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", act: planTrip("20", "names") },
 	...["stops", "trip"].map((part): Page => ({ name: `galaxy-expedition-${part}`, path: "/explorer?m=3d&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001", act: planTrip("20", part), quiet: 1500 })),

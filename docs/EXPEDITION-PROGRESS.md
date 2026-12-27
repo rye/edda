@@ -7,8 +7,8 @@ really went, and says what you found there and what it is worth. Its aim can cha
 
 1. Press the flag in the toolbar of the galaxy map, or **Commander → Travel → Expedition**. Both open the
    **Expedition** panel. `/explorer?trip=open` does the same on a second screen or a phone.
-2. Choose an aim to start from where you are, without any stop. Or make a [plan](EXPEDITION-PLANNER.md) and press
-   **Start this expedition**. One expedition can be active at a time.
+2. Choose an aim to start from where you are, without any stop. Or plan a [Grand Tour](GRAND-TOUR.md) or a
+   [survey](EXPEDITION-PLANNER.md), and start that. One expedition can be active at a time.
 3. Fly. The panel and the map follow the journal by themselves while the collector runs. The next stop is on
    top, with its name to copy, what to do there and what comes after it.
 4. **Change aim** begins a new leg where you are. **Add a stop** takes the system that is selected on the
@@ -160,6 +160,9 @@ read it without `after`.
 | `finish`, `resume`, `delete` | `expedition` |
 | `skip` | `expedition`, `stop` (its index), `skipped`, and optionally `name`, which must fit the stop |
 
+`start` with an `aim`, and `change_aim`, also take `minutes`, 10 to 1440: the time to play that the leg is planned for. The leg
+has it in the answer, with its `played_seconds`, so a new plan can use what is left.
+
 Every action also takes a `request_id`, a text of up to 64 characters that the client makes up. `store_read_timeout` or no answer
 means that the change may have been made. Send it again with the same `request_id`: it is made once, and the answer shows the
 trip as it is now. The server remembers the newest 64 of a commander until it restarts.
@@ -191,8 +194,8 @@ directory with it.
 ### Older versions
 
 Files of older versions are read as they are: each trip is one survey leg. A survey that starts with stops is
-still written in the old form. Once a trip has another aim, a second leg, an added stop or a waypoint, the whole file has fields that
-versions without aims do not know. Such a version then
+still written in the old form. Once a trip has another aim, a second leg, an added stop, a waypoint or a time to play, the whole file has fields that
+versions without them do not know. Such a version then
 
 - answers `expeditions_unavailable` for all expeditions, and changes nothing in the file,
 - refuses to back up or restore the directory.

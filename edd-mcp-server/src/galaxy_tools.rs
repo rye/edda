@@ -3,13 +3,17 @@ use crate::{Bridge, tools::json_result};
 use edd_galaxy_search::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, GapSearch, HistorySearch,
 	HotspotSearch, MarketSearch, MaterialSearch, RouteSearch, StationRead, StationSearch,
-	SystemRead, SystemSearch, TradeSearch,
+	SystemRead, SystemSearch, TourSearch, TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
 	schemars, service::RequestContext, tool, tool_router,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// A tour takes the server up to 20 seconds.
+const TOUR_TIME: Duration = Duration::from_secs(22);
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -25,10 +29,17 @@ impl Bridge {
 		request: &impl Serialize,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let operation = async {
+		let search = async {
 			self.post_search(kind, &serde_json::to_value(request)?)
 				.await
 		};
+		Self::unless_cancelled(ctx, search).await
+	}
+
+	async fn unless_cancelled(
+		ctx: RequestContext<RoleServer>,
+		operation: impl Future<Output = anyhow::Result<serde_json::Value>>,
+	) -> Result<CallToolResult, McpError> {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = operation => result,
@@ -223,6 +234,28 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("route", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Plan a tour for the time that the player has: which systems to visit, in which order, what to do in each, about how long it takes and what it may bring, with the plotted jumps between them. aim=payday takes planets that are worth a scan and a map, keeps a tenth of the time in reserve and ends where the data can be sold (end nowhere_to_sell means that none fits). aim=first_light looks for systems with bodies that nobody reported and planets that a report called untouched. aim=scenic_route goes to to_system with detours of at most extra_jumps more jumps. payday and first_light need minutes: ask how long the player wants to play. rules are those of galaxy_route, and rules.jump_range_ly is needed: ask for the range with a full tank and cargo, or take it from what the player said, and don't guess it. Without from_system it starts at the last confirmed system of the commander. What the commander scanned, mapped or walked on, sold or not, is left out. To change a plan, send its stops in the order to keep, pinned true for those that must stay, and the addresses in dropped. time, travel and stay are seconds with low, likely and high: give a range, not one number. pace says for each number whether it is from the commander's own journal (is_own) or a guess. credits are estimates, and biological signals are not in them. Being the first is always a chance: that nobody reported a place doesn't mean that nobody was there, so never promise it, and give reported_at. is_plotted false means that some jumps are estimates. is_best_so_far means that a search stopped early and another plan can be better. is_out_of_range means that no route was found with this range, not that none exists. is_over means that the pinned stops take more than was asked for. This only plans: it starts no expedition and changes nothing in the game. It takes up to 20 seconds, and one is planned at a time (grand_tour_busy: try again shortly). Addresses are decimal strings. Null is unknown.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_grand_tour(
+		&self,
+		Parameters(args): Parameters<TourSearch>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let plan = async {
+			let request = serde_json::to_value(&args)?;
+			self.post_search_within("grand-tour", &request, TOUR_TIME)
+				.await
+		};
+		Self::unless_cancelled(ctx, plan).await
 	}
 
 	#[tool(

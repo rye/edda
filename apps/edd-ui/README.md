@@ -1258,6 +1258,9 @@ brought, the trail, and apart from that what is confirmed as added to the public
 line and the plan as a broken one. An active trip shows folded on every map. The flag in the toolbar, **Fly to → Expedition**,
 the card on **Commander → Travel** and `?trip=open` open it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
 
+**Grand Tour**, in **Fly to** and in the Expedition panel, plans stops for the time that a player has and hands them to a trip. It
+needs `grand-tour` in the Rust API. `?trip=plan` opens it. [How it plans](../../docs/GRAND-TOUR.md).
+
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.
 A notice warns when the view is missing detail because a tile failed or the

@@ -44,6 +44,7 @@ ignored `.eddington/plans/`.
 | Which searches people without an account may run | [public search](PUBLIC-SEARCH.md) | `edd-ingest-api` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
 | Estimates of missing systems, boxel by boxel | [boxel estimates](BOXEL-ESTIMATES.md), [on the map](EXPLORATION-POTENTIAL.md) | `edd-galaxy-search`, `apps/edd-ui` |
+| Tours for the time that a player has | [Grand Tour](GRAND-TOUR.md) | `edd-galaxy-search`, `edd-ingest-api`, `apps/edd-ui` |
 | Trips through known survey targets | [expedition planner](EXPEDITION-PLANNER.md) | `apps/edd-ui` |
 | Aims, trail and progress of a trip, and what it added to the public records | [expedition progress](EXPEDITION-PROGRESS.md) | `edd-commander-state`, `edd-ingest-api`, `apps/edd-ui` |
 | API/MCP behavior and authorization | [Several commanders](COMMANDERS.md), [in one database](COMMANDER-DATABASE.md), [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |

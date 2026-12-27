@@ -110,6 +110,7 @@ names the commander ([several commanders](COMMANDERS.md)).
 | `galaxy_systems`, `galaxy_bodies`, `galaxy_stations`, `galaxy_markets`, `galaxy_trades`, `galaxy_hotspots`, `galaxy_materials`, `galaxy_carrier_materials`, `galaxy_changes` | Optional `near_system` or `center`, `radius_ly`, `limit` and `filter` | Searches near a point in the typed galaxy tables ([filters](GALAXY-SEARCH.md)) |
 | `galaxy_boxel_gaps` | `boxel` or `bounds` (`low_ly`, `high_ly`); optional `size_classes`, `limit`, `continue_at` | Names to try in the game, from gaps in the numbers of boxels ([guide](BOXEL-GAPS.md)) |
 | `galaxy_route` | `to_system` and `rules` with `jump_range_ly`; optional `from_system` | A route with few jumps through reported systems ([guide](ROUTES.md)) |
+| `galaxy_grand_tour` | `aim`, `minutes` and `rules` with `jump_range_ly`; optional `from_system`, `to_system`, `extra_jumps`, `stops`, `dropped` | A tour for the time that the player has ([guide](GRAND-TOUR.md)) |
 | `galaxy_read_systems` | `systems` (names or addresses, up to 100), optional `bodies`, `stations`, `offset`, `limit` | Whole systems, for example the stops of a route, with 40 bodies and stations of each at a time |
 | `galaxy_read_station` | `id`, optional `market`, `outfitting` | One station |
 | `galaxy_history` | `system` or `station_id`, optional `commodity`, `days` | How population, influence or prices changed |

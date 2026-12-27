@@ -16,8 +16,17 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use std::{sync::Arc, time::Duration};
 
-/// Codes of [`STATION_TYPE`] that are on a planet or moon.
-const SURFACE: &str = "10, 11, 12, 13, 14, 16";
+/// Whether a station `t` is on the ground of a planet or moon, or null if nobody knows.
+///
+/// Colonization ships and stronghold carriers have the type of an outpost on the ground,
+/// and are in space. A place without a type is on the ground if its body is known,
+/// because only reports from the ground name one. `whereIs` in the dashboard decides the
+/// same way.
+const ON_GROUND: &str = "CASE
+	WHEN t.kind = 11 AND concat_ws(' ', t.name, t.given_name) ~* 'colonisation ?ship|stronghold carrier' THEN false
+	WHEN t.latitude_deg IS NOT NULL OR t.kind IN (10, 11, 12, 13, 14, 16) THEN true
+	WHEN t.kind IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 15) THEN false
+	WHEN t.kind IS NULL AND t.body_id IS NOT NULL THEN true END";
 /// Codes of [`STATION_TYPE`] for carriers, which move.
 pub(crate) const CARRIERS: &str = "8, 9";
 /// The size of the largest pad of a station `t`, from 1 to 3. If nobody reported
@@ -82,7 +91,8 @@ pub struct StationSearch {
 	pub types: Vec<String>,
 	/// Whether fleet and squadron carriers count. They can be elsewhere by now.
 	pub include_carriers: bool,
-	/// Whether it must be on a planet or moon, or must not be.
+	/// Whether it must be on the ground of a planet or moon, or in space. One of
+	/// which nobody knows counts for neither.
 	pub surface: Option<bool>,
 	/// Every one of these services, for example repair, shipyard, `black_market`,
 	/// `interstellar_factors`, `technology_broker` or `vista_genomics`.
@@ -379,7 +389,7 @@ impl Filter {
 			query.push_bind(name.trim().to_owned()).push(")) > 0");
 		}
 		if let Some(surface) = search.surface {
-			query.push(format!(" AND (t.kind IN ({SURFACE})) = "));
+			query.push(format!(" AND ({ON_GROUND}) = "));
 			query.push_bind(surface);
 		}
 		for (condition, codes) in [
@@ -444,6 +454,8 @@ pub(crate) fn answer(t: &str) -> String {
 			'distance_ly', round({t}.distance::numeric, 2),
 			'arrival_ls', {t}.arrival_ls,
 			'body_id', {t}.body_id,
+			'latitude_deg', {t}.latitude_deg,
+			'longitude_deg', {t}.longitude_deg,
 			'faction', (SELECT name FROM galaxy.faction WHERE id = {t}.faction_id),
 			'allegiance', {allegiance},
 			'government', {government},

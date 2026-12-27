@@ -12,7 +12,7 @@ const world = (atmosphere: string | null, rest: Partial<SystemBody> = {}): Syste
 
 describe("air", () => {
 	test("is only there if it is reported", () => {
-		for (const none of [null, "none", "No atmosphere"]) expect(airOf(world(none), 0.5)).toBeUndefined();
+		for (const none of [null, "none", "None", "No atmosphere", "hot_no_atmosphere"]) expect(airOf(world(none), 0.5)).toBeUndefined();
 		expect(airOf(world("thin_argon"), 0.5)).toBeDefined();
 	});
 	test("hides more of the ground the more it weighs", () => {
@@ -32,6 +32,18 @@ describe("air", () => {
 	test("has another color for another gas, and a neutral one for a gas that nobody has drawn", () => {
 		const hazes = ["carbon_dioxide", "ammonia", "methane", "water", "argon", "made_up_gas"].map(name => airOf(world(name), 0.5)!.haze.join());
 		expect(new Set(hazes).size).toBe(hazes.length);
+	});
+	test("is hot if its name says so, even without a temperature", () => {
+		const of = (name: string, temperature_k: number | null) => airOf(world(name, { temperature_k }), 0.5)!;
+		expect(of("hot_thick_carbon_dioxide", null).haze).not.toEqual(of("thick_carbon_dioxide", null).haze);
+		// Not less than hot, whatever the temperature.
+		expect(of("hot_thick_carbon_dioxide", 300).haze).not.toEqual(of("thick_carbon_dioxide", 300).haze);
+		expect(of("hot_thick_carbon_dioxide", null).cover).toBeGreaterThan(of("thick_carbon_dioxide", null).cover);
+	});
+	test("of cold nitrogen is a brown haze, and a pale one where it is warmer", () => {
+		const [cold, warm] = [90, 250].map(temperature_k => airOf(world("thick_nitrogen", { temperature_k }), 0.5)!.haze);
+		expect(cold![0]).toBeGreaterThan(1.5 * cold![2]);
+		expect(warm![0]).toBeLessThan(warm![2]);
 	});
 	test("has clouds of steam where other hot air is even", () => {
 		const hot = { temperature_k: 1_600, pressure_atm: 900 };

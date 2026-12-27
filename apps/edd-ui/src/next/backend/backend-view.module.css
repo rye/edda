@@ -1,5 +1,5 @@
 .layout { display: grid; gap: var(--gap) clamp(1.5rem, 3vw, 3rem); grid-template-columns: 13rem minmax(0, 1fr); align-items: start; }
-.nav { position: sticky; top: 6rem; display: grid; gap: .15rem; }
+.nav { position: sticky; top: calc(var(--bar-height) + 2rem); display: grid; gap: .15rem; }
 .nav a {
 	padding: .6rem .9rem; color: var(--soft); text-decoration: none; font-weight: 600; font-size: .9375rem;
 	border-inline-start: 2px solid var(--line); transition: background-color .12s, color .12s;

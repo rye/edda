@@ -1,6 +1,14 @@
 // Search requests and the reasons one can fail.
 import { forCommander, parseExact, type Credentials } from "./feeds";
 
+/** Round coverage down to a tenth, or to two significant digits below 1 ly. */
+export function roundDown(radius: number) {
+	if (!Number.isFinite(radius) || radius <= 0) return 0;
+	const scale = 10 ** Math.min(20, Math.max(1, 1 - Math.floor(Math.log10(radius))));
+	const units = Math.floor(radius * scale);
+	return units / scale > radius ? (units - 1) / scale : units / scale;
+}
+
 export interface SearchRequest {
 	path: string;
 	/** Sent as a JSON POST. Without a body the search is a GET. */

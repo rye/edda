@@ -12,9 +12,9 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use edd_galaxy_search::{
-	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, HotspotSearch,
-	MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch, SystemRead,
-	SystemSearch, TradeSearch, WHOLE_GALAXY,
+	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch,
+	HotspotSearch, MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch,
+	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -135,6 +135,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		),
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
+		"boxel-gaps" => boxel_gaps(asked.galaxy, body).await,
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
 			let systems = search::read_systems(&mut *connect(asked.galaxy).await?, &request).await;
@@ -166,6 +167,13 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		}
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
+}
+
+async fn boxel_gaps(galaxy: &Galaxy, body: &[u8]) -> Result<Json<Value>, Error> {
+	let request: GapSearch = read(body)?;
+	let mut db = connect(galaxy).await?;
+	let gaps = search::find_gaps(&mut db, &request, DEFAULT_TIME).await;
+	Ok(Json(json!(gaps.map_err(|error| failure(&error))?)))
 }
 
 /// Gives a station filter this commander's reports of brokers, from the private
@@ -221,7 +229,7 @@ async fn add_analyses(
 	Ok(Some(coverage))
 }
 
-fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
 	serde_json::from_slice(body).map_err(|error| refused(&error.to_string()))
 }
 
@@ -234,7 +242,7 @@ fn refused(detail: &str) -> Error {
 	)
 }
 
-fn failure(failure: &anyhow::Error) -> Error {
+pub(super) fn failure(failure: &anyhow::Error) -> Error {
 	match failure.downcast_ref::<Refused>() {
 		Some(Refused(detail)) => refused(detail),
 		None => query_failure(failure),

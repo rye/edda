@@ -83,7 +83,7 @@ pub struct StationSearch {
 	pub include_carriers: bool,
 	/// Whether it must be on a planet or moon, or must not be.
 	pub surface: Option<bool>,
-	/// Every one of these services, for example shipyard, `black_market`,
+	/// Every one of these services, for example repair, shipyard, `black_market`,
 	/// `interstellar_factors`, `technology_broker` or `vista_genomics`.
 	pub services: Vec<String>,
 	/// A material trader of this kind, judged by the economy of the station.

@@ -67,8 +67,8 @@ pub enum Order {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct BodySearch {
-	/// Any of these classes, for example `earthlike_world`, `rocky_body` or
-	/// `neutron_star`.
+	/// Any of these classes, for example `earthlike_world`, `water_world`,
+	/// `rocky_body` or `neutron_star`.
 	pub classes: Vec<String>,
 	pub landable: Option<bool>,
 	/// Any of these atmospheres, for example none or `thin_ammonia`.
@@ -109,6 +109,7 @@ pub struct BodySearch {
 	/// What the search asks for was reported within so many hours: the footfall
 	/// with `no_footfall`, the signals with `signals`, and otherwise the scan.
 	pub max_age_hours: Option<i32>,
+	/// Nearest first if left out.
 	pub order: Order,
 	/// Leave out bodies where this commander analyzed every genus that surface
 	/// scans list, by their own `ScanOrganic` journal events, sold or not. A body
@@ -575,6 +576,7 @@ fn body_row(f: &str, per_ring: bool) -> String {
 			'temperature_k', b.temperature_k,
 			'radius_km', b.radius_km,
 			'atmosphere', {atmosphere},
+			'pressure_atm', b.pressure_atm,
 			'volcanism', {volcanism},
 			'terraforming', {terraforming},
 			'reserve', {reserve},

@@ -259,8 +259,14 @@ vec3 relief(vec3 q, out vec3 steep) {
 	steep = 0.35 * 1.7 * wide.xyz + 0.22 * 5.3 * small.xyz + pits.xyz * rough;
 	return vec3(wide.w, small.w, pits.w);
 }
-/** Lines that wind over the ground, from 0 to 1 at their middle. The larger thin is, the thinner they are. */
-float cracks(vec3 x, int octaves, float thin) { return max(0., 1. - abs(clouds(x, octaves)) * thin); }
+/**
+ * Lines that wind over the ground, from 0 to 1 at their middle. The larger thin is, the thinner they are, but never
+ * thinner than some pixels, or they would break into dots that flicker. Those that had to get wider are fainter for that.
+ */
+float cracks(vec3 x, int octaves, float thin) {
+	float from = clouds(x, octaves), wide = max(1., 1.5 * fwidth(from) * thin), line = max(0., 1. - abs(from) * thin / wide);
+	return line * line / wide;
+}
 vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
 
 void main() {
@@ -371,7 +377,7 @@ void main() {
 		float mild = clouds(q * 3.1 + 21., min(octaves, 4));
 		// Deserts lie on both sides of the equator, and rain falls at it.
 		if (way == 5) arid += 0.75 * mild + 0.35 * grain - 0.06;
-		else arid = world.z * 1.15 - 0.22 + 1.1 * mild + 0.22 * smoothstep(0.3, 0.1, abs(far - 0.4)) - 0.2 * smoothstep(0.25, 0., far) + 0.25 * smoothstep(0., 0.3, inland);
+		else arid = world.z * 1.15 - 0.2 + 1.1 * mild - 0.22 * smoothstep(0.1, 0.3, abs(far - 0.4)) + 0.2 * smoothstep(0., 0.25, far) + 0.25 * smoothstep(0., 0.3, inland);
 		float cold = far + 0.16 * mild + 0.06 * grain - world.y, peaks = smoothstep(0.22, 0.5, inland + 0.3 * mild + 0.15 * grain);
 		vec3 green = mix(second * (0.82 + 0.3 * smoothstep(0.1, 0.5, far)), vec3(0.42, 0.42, 0.34), smoothstep(-0.55, -0.1, cold) * 0.8);
 		vec3 soil = mix(green, detail * (1. + 0.35 * mild), smoothstep(0.08, 0.52, arid));
@@ -398,7 +404,7 @@ void main() {
 			}
 			drift = drift * vec3(1., 1., 1.9) + seed * 57.;
 			drift += 0.3 * vec3(noise(drift * 1.9), noise(drift * 2.1 + 7.), 0.4 * noise(drift * 2. + 3.));
-			float thick = clouds(drift * 1.9, min(octaves, 6)) + 0.1 * smoothstep(0.22, 0., far) + 0.12 * smoothstep(0.35, 0.05, abs(far - 0.78)) - 0.12 * smoothstep(0.25, 0., abs(far - 0.42));
+			float thick = clouds(drift * 1.9, min(octaves, 6)) + 0.1 - 0.1 * smoothstep(0., 0.22, far) - 0.12 * smoothstep(0.05, 0.35, abs(far - 0.78)) + 0.12 * smoothstep(0., 0.25, abs(far - 0.42));
 			// Torn into small ones at the edges.
 			float fluff = clouds(drift * vec3(9., 9., 8.), min(octaves - 1, 4));
 			thick += 0.3 * fluff;
@@ -428,15 +434,15 @@ void main() {
 		if (way == 1) {
 			// Wide cracks and a net of narrow ones, both only where the ground is active.
 			vec3 bent = q + 0.12 * vec3(small, wide, -small);
-			float calm = 1. - smoothstep(0.05, 0.35, fresh.a), spread = wide + 0.3 * small + 0.12;
-			// The few places of a calm world are smaller and closer to each other, so that every side of it has some.
-			if (calm > 0.) spread = mix(spread, 1.22 * noise(q * 2.7 + 19.) + 0.25 * small, calm) / length(vec2(calm, 1. - calm));
-			float open = smoothstep(0.36 - 0.6 * fresh.a, 0.62 - 0.12 * calm - 0.6 * fresh.a, spread);
-			float line = pow(cracks(bent * 2.3 + 5., min(octaves, 5), 17. - 5. * fresh.a), 2.);
+			// A calm world has a few small places close to each other, so that every side of it has some. Heat adds larger ones.
+			float calm = 1. - smoothstep(0.05, 0.35, fresh.a), quiet = 0.36 - 0.6 * min(fresh.a, 0.22), busy = 0.36 - 0.6 * fresh.a + 0.5 * calm;
+			float few = smoothstep(quiet, quiet + 0.14, 1.22 * noise(q * 2.7 + 19.) + 0.25 * small);
+			float open = max(few, smoothstep(busy, busy + 0.26, wide + 0.3 * small + 0.12));
+			float line = cracks(bent * 2.3 + 5., min(octaves, 5), 17. - 5. * fresh.a);
 			// Where it is wide it has a crust, which breaks into plates.
-			line *= mix(1., 0.12 + 0.88 * smoothstep(0.3, 0.02, abs(noise(bent * 15.) + 0.5 * noise(bent * 33.))), smoothstep(0.3, 0.8, line));
-			float net = pow(cracks(bent * 6.1 + 11., min(octaves, 4), 15.), 2.);
-			float melt = open * max(line, net * mix(0.14 + 0.26 * fresh.a, 0.7, calm));
+			line *= mix(1., 1. - 0.88 * smoothstep(0.02, 0.3, abs(noise(bent * 15.) + 0.5 * noise(bent * 33.))), smoothstep(0.3, 0.8, line));
+			float net = cracks(bent * 6.1 + 11., min(octaves, 4), 15.);
+			float melt = max(open * max(line, net * (0.14 + 0.26 * fresh.a)), few * net * (0.7 - 0.3 * fresh.a));
 			ground *= 1. - 0.6 * open;
 			burning = fresh.rgb * (0.012 * open * fresh.a + 1.1 * melt) + vec3(0.35, 0.2, 0.03) * melt * melt * melt;
 		} else if (way == 2) {
@@ -450,12 +456,14 @@ void main() {
 				if (r.z > 0.25 + 0.4 * fresh.a || d > 3.) continue;
 				ground = mix(ground, detail, 0.55 * exp(-2.5 * (d - 1.7) * (d - 1.7)) * step(0.4, r.y));
 				ground = mix(ground, vec3(0.1, 0.08, 0.07), 0.85 * (1. - smoothstep(0.5, 1.2, d)));
-				burning += fresh.rgb * 1.6 * exp(-14. * d * d);
+				// No smaller than a pixel or so, but fainter.
+				float wider = max(1., 8. * aa / (0.1 + 0.16 * r.x));
+				burning += fresh.rgb * 1.6 * exp(-14. * d * d / (wider * wider)) / (wider * wider);
 			}
 		} else if (way > 2) {
 			// Fresh ice covers whole plains, or lies in streaks where it fell.
 			float bright = way == 3 ? smoothstep(0.12 - 0.4 * fresh.a, 0.55 - 0.4 * fresh.a, small + 0.5 * wide)
-				: max(pow(cracks(q * vec3(3.4, 3.4, 1.1) + 0.35 * wide, min(octaves, 4), 3.2), 2.), smoothstep(0.62, 0.8, -s.z + 0.3 * small)) * (0.45 + 0.55 * fresh.a);
+				: max(cracks(q * vec3(3.4, 3.4, 1.1) + 0.35 * wide, min(octaves, 4), 3.2), smoothstep(0.62, 0.8, -s.z + 0.3 * small)) * (0.45 + 0.55 * fresh.a);
 			ground = mix(ground * 0.8, fresh.rgb * (0.93 + 0.2 * small), 0.85 * bright);
 		}
 		// Low ground is hotter than what sticks out.
@@ -498,8 +506,8 @@ void main() {
 	float rim = pow(1. - facing, mix(5.6, 1.6, dense));
 	float dusk = smoothstep(-0.28, 0.5, dot(n, light));
 	c += toLinear(air) * rim * dusk * mix(0.5, 1., dense) * (1. - 0.6 * haze.a);
-	// Thick air glows with the ground below it.
-	c += burning * (1. - haze.a) + (haze.a > 0.995 && heat.a > 0. ? heat.rgb * heat.a * 0.7 * (0.4 + 0.6 * facing) : vec3(0.));
+	// The more air there is, the more it glows itself instead of the ground below it.
+	c += mix(burning, heat.rgb * heat.a * 0.7 * (0.4 + 0.6 * facing), haze.a);
 	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
 	c = pow(max(c, 0.), vec3(1. / 2.2));
 	// A speck is a mark on the map and shows its color from any side.

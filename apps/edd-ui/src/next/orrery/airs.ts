@@ -48,14 +48,15 @@ export function airOf(body: SystemBody, seed: number): Air | undefined {
 	const [thick, dark] = [blend(color(haze), color(hot), heat), blend(color(second), color(hotSecond), heat)];
 	return {
 		haze: blend(thick, dark, rich).map(one => one * shade) as unknown as Color, other: dark, cover, dense,
-		stir: (0.35 + 0.5 * (seed * 11.9 % 1)) * (/methane|helium|neon/.test(name) ? 0.4 : 1),
+		// Steam makes clouds where other hot air is only a haze.
+		stir: (0.35 + 0.5 * (seed * 11.9 % 1)) * (/methane|helium|neon/.test(name) ? 0.4 : /water/.test(name) ? 1 + 0.9 * heat : 1),
 		rim: blend(color(rim), thick, ease(part(-1, 1.5, power + murky))),
 	};
 }
 
 /** Venus, Titan and Pluto after their pictures, by the numbers of their bodies in Sol. Each has the air that is reported there. */
 export const knownAirs: Record<number, Air> = {
-	2: { haze: color(0xead9b4), other: color(0xb9935c), cover: 1, dense: 0.98, stir: 0.45, rim: color(0xf3e4c0) },
-	19: { haze: color(0xd99a45), other: color(0xb87430), cover: 1, dense: 0.85, stir: 0.06, rim: color(0xa58cc0) },
+	2: { haze: color(0xe6d3aa), other: color(0xa87d48), cover: 1, dense: 0.98, stir: 0.62, rim: color(0xf3e4c0) },
+	19: { haze: color(0xc99a57), other: color(0xa87a43), cover: 1, dense: 0.85, stir: 0.06, rim: color(0xa58cc0) },
 	32: { haze: color(0xb8cbe0), other: color(0x9cb4d0), cover: 0.05, dense: 0.3, stir: 0.1, rim: color(0x6fa4ea) },
 };

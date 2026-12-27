@@ -694,7 +694,7 @@ states when the scan started and completed, and the explorer shows it.
 | `d` | Distance in ly | `1200` |
 | `yaw`, `pitch` | Degrees, 0.1° precision | `35`, `40` |
 | `age` | Stale threshold in months, one of the manifest's steps | `12` |
-| `layer` | What the map shows; left out for the realistic view | `density`, `age` |
+| `layer` | What the map shows; left out for the realistic view | `density`, `age`, `potential` |
 | `system` | Selected address as a decimal string | `10477373803` |
 
 `system` reuses the dashboard's existing parameter, which the router already
@@ -751,6 +751,11 @@ hue of its own system. The legend names the reading, both ends of the ramp
 and what a point is. The URL keeps `layer` and `age` as before; a threshold
 means the stale share whichever layer is named. All three are a client-side
 recoloring of loaded tiles: changing them issues no request.
+
+**Exploration potential** is different. It draws cubes with estimates from the Rust
+API over the realistic view, so it neither recolors tiles nor uses their ages. The
+points and haze keep their own meaning, and the search for estimates runs only while
+this reading is chosen. [Exploration potential](../EXPLORATION-POTENTIAL.md) explains its colors.
 
 ### List and search
 

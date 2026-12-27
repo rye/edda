@@ -38,6 +38,7 @@ shows a message with the section links.
 | Import worker | `/backend/backfill` | [Import progress and Spansh maintenance](#import-worker) |
 | Write speed | `/backend/timing` | [Write latency](#write-speed) and throughput by phase for imports and EDDN |
 | Slow queries | `/backend/query-performance` | [Findings](#slow-queries), the costliest database statements and the state of the collector |
+| Search results | `/backend/search-requests` | [How many galaxy searches answer in full](../../docs/SEARCH-REQUESTS.md), why the others stop, and what they cost |
 | Snapshots | `/backend/snapshots` | Totals of the store and import snapshots, the coverage each one recorded, and density |
 | Storage | `/backend/storage` | Database sizes, activity and maintenance operations |
 | Map sound | `/backend/map-sound` | Tune the galaxy map soundscape in this browser and open the live controls |
@@ -1198,6 +1199,13 @@ brightness scale. The color menu chooses what the hue shows: one hue, how long
 ago systems were last seen, or the share not seen within the "Not seen in"
 threshold. In both age readings yellow means recent or none stale, purple means
 old or all stale, and gray means no known date. The legend names the current reading.
+
+**Exploration potential**, the last choice in the color menu, draws cubes over the map with
+an estimate of the systems that nobody reported: yellow for many, orange for some, purple for
+few, gray without enough evidence. Its panel covers the view or a drawn box, and a cube
+in it can suggest names to search for in the game.
+[How to read it and check a name](../../docs/EXPLORATION-POTENTIAL.md). It needs
+`boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is chosen.
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

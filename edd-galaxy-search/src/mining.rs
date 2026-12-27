@@ -3,7 +3,7 @@ use crate::{
 	BodyOrder, BodySearch, Found, MarketSearch, MaterialFilter, Near, Side, SignalFilter,
 	StationSearch, Trader,
 	body::material,
-	farming, find_bodies, find_markets, find_stations,
+	farming, find_bodies, find_markets, find_stations, measure,
 	place::locate,
 	refuse,
 	rings::{self, SellCoverage},
@@ -189,6 +189,7 @@ pub async fn find_hotspot_rings(
 	for (done, (address, center)) in systems.iter().enumerate() {
 		let left = time.saturating_sub(start.elapsed());
 		let markets = if left < crate::near::MIN_SHELL_TIME {
+			measure::skipped();
 			None
 		} else {
 			// A market search can split its time between two strategies.
@@ -445,6 +446,7 @@ pub async fn find_material_farms(
 	for farm in farming::farms_of(name) {
 		let remaining = time.saturating_sub(start.elapsed());
 		let Ok(place) = tokio::time::timeout(remaining, locate(db, farm.system)).await else {
+			measure::skipped();
 			farm_lookup_complete = false;
 			break;
 		};

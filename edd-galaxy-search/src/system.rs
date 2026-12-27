@@ -3,6 +3,7 @@ use crate::{
 	BodySearch, Found, Near,
 	body::Filter as BodyFilter,
 	directory::{match_names, pattern},
+	measure::{self, Stop, Strategy},
 	near::{Best, Shell, run, walk},
 	refuse,
 	terms::{codes, faction, name_of, names_of},
@@ -149,12 +150,15 @@ async fn search_systems(
 	let start = Instant::now();
 	let plan = Plan::new(db, search, near.limit).await?;
 	if let Some(prefix) = &search.name_prefix {
+		measure::strategy(Strategy::Names);
 		// Half of the time is left to look around if too many have such a name.
 		let named = match_names(db, prefix, MOST_NAMED, time / 2).await?;
 		if named.complete {
 			let statement = plan.statement(&Shell::whole(near), Some(named.addresses));
 			let left = time.saturating_sub(start.elapsed());
 			if let Some(rows) = run(db, statement, left).await? {
+				measure::stopped(Stop::WholeRadius);
+				measure::finished(true);
 				return Ok(Found {
 					rows: rows
 						.iter()

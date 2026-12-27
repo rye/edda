@@ -5,6 +5,7 @@ import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtur
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
 import { largeSystem, missingElements } from "../test/orrery-fixtures";
+import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
@@ -135,6 +136,9 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.startsWith("/v1/galaxy/system/") && state === "down") return reply({ error: "unavailable" }, 503);
 	const known = orbits.get(pathname.slice("/v1/galaxy/system/".length));
 	if (known) return reply(known);
+	if (pathname.endsWith("/boxel-estimates")) return state === "down" ? undefined
+		: reply(estimatesAnswer(body, state === "old" ? () => ({ state: "unavailable" }) : neighborhood));
+	if (pathname.endsWith("/boxel-gaps")) return reply(gapsAnswer(body, neighborhood));
 	const place = answerPlace(pathname, searchParams, body) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -224,12 +228,37 @@ export const pages: Page[] = [
 			${then}
 			return lost ? ["loses the focus with the header"] : [];
 		})()` })),
+	...["2d", "3d"].flatMap((mode): Page[] => {
+		const path = `/explorer?m=${mode}&t=100,0,250&d=1100&yaw=20&pitch=50&layer=potential`;
+		return [
+			{ name: `galaxy-potential-${mode}`, path, low: true },
+			{ name: `galaxy-potential-cube-${mode}`, path, low: true, act: `(async () => {
+				// The panel waits until the map is still before it asks.
+				const press = async text => {
+					for (let i = 0; i < 100; i++) {
+						const found = [...document.querySelectorAll(".explorer-potential button")].find(button => button.textContent.startsWith(text));
+						if (found) return found.click();
+						await new Promise(done => setTimeout(done, 50));
+					}
+				};
+				if (document.querySelector(".explorer-potential h2 [aria-expanded=false]")) await press("Exploration");
+				await press("About");
+				await press("Find names");
+				for (let i = 0; i < 100 && !document.querySelector(".explorer-names ul"); i++) await new Promise(done => setTimeout(done, 50));
+				document.querySelector(".explorer-cube").scrollIntoView();
+			})()` },
+			{ name: `galaxy-potential-unread-${mode}`, path, state: "old" },
+			{ name: `galaxy-potential-missing-${mode}`, path, state: "down" },
+		];
+	}),
+	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential" },
+	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	...(["", "?m=3d&t=0,0,25000&d=6600&yaw=0&pitch=30", `?m=3d&system=${system.address}`] as const).flatMap((view, index) => ["", slowTiles].map((slow): Page => ({
 		name: `map-notes${["-far", "-near", "-system"][index]}${slow && "-loading"}`, path: `/explorer${view}`, before: mapButtons + slow, at: mapSizes,
 	}))),
-	...(["", `?m=3d&system=${system.address}`] as const).map((view, index): Page => ({
-		name: `map-notes-clear${["", "-system"][index]}`, path: `/explorer${view}`, at: mapSizes,
+	...(["", `?m=3d&system=${system.address}`, "?m=3d&t=100,0,250&d=1100&yaw=20&pitch=50&layer=potential"] as const).map((view, index): Page => ({
+		name: `map-notes-clear${["", "-system", "-potential"][index]}`, path: `/explorer${view}`, at: mapSizes,
 		before: `${mapButtons}localStorage.setItem("eddington.explorer.toolbar", "false");${slowTiles}`,
 	})),
 	{ name: "orrery-on-the-way", path: inside(wide.address, ""), share: 0.55 },
@@ -318,6 +347,7 @@ export const pages: Page[] = [
 	{ name: "maintenance-backfill-broken", path: "/backend/backfill", scenario: "broken" },
 	{ name: "maintenance-timing", path: "/backend/timing" },
 	{ name: "maintenance-queries", path: "/backend/query-performance" },
+	{ name: "maintenance-searches", path: "/backend/search-requests" },
 	{ name: "maintenance-snapshots", path: "/backend/snapshots" },
 	{ name: "maintenance-storage", path: "/backend/storage" },
 ];

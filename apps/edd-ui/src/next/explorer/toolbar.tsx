@@ -8,15 +8,16 @@ import { commanderPlace, unavailableText, type CommanderLocation } from "./comma
 import type { MapAudio } from "./audio/controls";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
-import type { FrameMode } from "./splat";
+import type { MapReading } from "./legend";
 import styles from "./toolbar.module.css";
 
 /** What the hue can show, with what each one means. */
-const colorModes: readonly (readonly [FrameMode, string, string])[] = [
+const colorModes: readonly (readonly [MapReading, string, string])[] = [
 	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
 	["age", "Last seen", "Hue shows how long ago systems were last seen, from yellow for recently to purple for long ago. Brightness shows how many there are."],
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time, from yellow for none to purple for all. Brightness shows how many there are."],
+	["potential", "Exploration potential", "Estimated systems missing from this catalog. Yellow means many, purple means few and gray means too little evidence."],
 ];
 
 export interface Toggle { on: boolean; toggle: () => void }
@@ -118,8 +119,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
-	color: FrameMode;
-	setColor: (mode: FrameMode) => void;
+	color: MapReading;
+	setColor: (mode: MapReading) => void;
 	/** The ages that the map can compare with, and the chosen one. */
 	steps: readonly AgeStep[];
 	step?: AgeStep;
@@ -154,6 +155,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 }) {
 	const { audio, tuning, about } = options;
 	const colorLabel = colorModes.find(([id]) => id === color)![1];
+	/** One that fits beside the other menus. */
+	const shortColor = color === "potential" ? "Potential" : colorLabel;
 	const projection = <div className={styles.projection} role="group" aria-label="Projection">
 		{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
 	</div>;
@@ -184,7 +187,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	// Hidden, the bar is only its options button, which stays the same one and keeps the focus.
 	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls" data-hidden={!bar.on || undefined} inert={inert}>
 		{bar.on && projection}
-		{bar.on && <Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={colorLabel} name={`Color by: ${colorLabel}`}>{colors}</Menu>}
+		{bar.on && <Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={shortColor} name={`Color by: ${colorLabel}`}>{colors}</Menu>}
 		{bar.on && <Menu className={styles.menu} icon="compass" label="Fly to">{places}</Menu>}
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" name={bar.on ? undefined : "Map options"} button={options.button}>
 			<MenuItem icon={bar.on ? "eye-off" : "eye"} hotkey="Shift+H" onClick={bar.toggle}
@@ -192,7 +195,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			{!bar.on && <>
 				{find && <MenuItem icon="search" hotkey="/" onClick={find}>Quick search</MenuItem>}
 				{projection}
-				<MenuFold icon="layers" label="Color by" value={colorLabel}>{colors}</MenuFold>
+				<MenuFold icon="layers" label="Color by" value={shortColor}>{colors}</MenuFold>
 				<MenuFold icon="compass" label="Fly to">{places}</MenuFold>
 				<h3>Other pages</h3>
 				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>

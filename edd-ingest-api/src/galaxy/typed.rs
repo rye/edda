@@ -15,8 +15,9 @@ use edd_galaxy_search::{
 	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch,
 	HotspotSearch, MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch,
 	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	measure::{self, Origin},
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -43,6 +44,23 @@ pub(super) async fn find(
 	Path(kind): Path<String>,
 	Query(choice): Query<Choice>,
 	body: axum::body::Bytes,
+) -> Response {
+	let Some(request) = state.metrics.start(Origin::Foreground, &kind, &body) else {
+		return search_for(&state, &kind, &choice, &body)
+			.await
+			.into_response();
+	};
+	let search = search_for(&state, &kind, &choice, &body);
+	let mut response = request.meter().scope(search).await.into_response();
+	request.finish(&mut response);
+	response
+}
+
+async fn search_for(
+	state: &Galaxy,
+	kind: &str,
+	choice: &Choice,
+	body: &[u8],
 ) -> Result<Response, Error> {
 	let entry = state.commanders.choose(choice.commander.as_deref());
 	if choice.commander.is_some()
@@ -51,15 +69,18 @@ pub(super) async fn find(
 		return Err((*refused).into());
 	}
 	let asked = Asked {
-		galaxy: &state,
+		galaxy: state,
 		commander: match &entry {
 			Ok(entry) => entry.app(),
 			Err(refused) => Err(*refused),
 		},
 	};
-	let found = tokio::time::timeout(DEADLINE, answer(asked, &kind, &body))
+	let found = tokio::time::timeout(DEADLINE, answer(asked, kind, body))
 		.await
-		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?;
+		.map_err(|_elapsed| {
+			measure::deadline();
+			error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout")
+		})?;
 	let mut response = found?.into_response();
 	if let Ok(entry) = &entry {
 		commanders::name(&mut response, &entry.id);
@@ -136,6 +157,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
 		"boxel-gaps" => boxel_gaps(asked.galaxy, body).await,
+		"boxel-estimates" => boxel_estimates(asked.galaxy, body).await,
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
 			let systems = search::read_systems(&mut *connect(asked.galaxy).await?, &request).await;
@@ -174,6 +196,13 @@ async fn boxel_gaps(galaxy: &Galaxy, body: &[u8]) -> Result<Json<Value>, Error> 
 	let mut db = connect(galaxy).await?;
 	let gaps = search::find_gaps(&mut db, &request, DEFAULT_TIME).await;
 	Ok(Json(json!(gaps.map_err(|error| failure(&error))?)))
+}
+
+async fn boxel_estimates(galaxy: &Galaxy, body: &[u8]) -> Result<Json<Value>, Error> {
+	let request: search::boxel_estimate::EstimateSearch = read(body)?;
+	let mut db = connect(galaxy).await?;
+	let estimates = search::boxel_estimate::estimate_missing(&mut db, &request, DEFAULT_TIME).await;
+	Ok(Json(json!(estimates.map_err(|error| failure(&error))?)))
 }
 
 /// Gives a station filter this commander's reports of brokers, from the private
@@ -243,6 +272,7 @@ fn refused(detail: &str) -> Error {
 }
 
 pub(super) fn failure(failure: &anyhow::Error) -> Error {
+	measure::failed(failure);
 	match failure.downcast_ref::<Refused>() {
 		Some(Refused(detail)) => refused(detail),
 		None => query_failure(failure),
@@ -315,10 +345,11 @@ impl<T: DeserializeOwned + Default> Start<T> {
 
 	fn answer(
 		self,
-		found: anyhow::Result<impl Serialize>,
+		found: anyhow::Result<impl measure::Answer>,
 		evidence: Option<(&str, Value)>,
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
+		measure::answered(&found, self.near.radius_ly);
 		let mut answer = serde_json::to_value(found).map_err(|cause| {
 			log_cause("encoding_failed", cause);
 			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
@@ -334,3 +365,6 @@ impl<T: DeserializeOwned + Default> Start<T> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod measure_tests;

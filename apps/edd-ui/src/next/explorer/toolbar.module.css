@@ -30,6 +30,13 @@
 	.projection button { min-height: 2.75rem; }
 	.legend { min-height: 2.75rem; }
 }
+/* Leave room for the filter button and the full layer name on small tablets. */
+@media (52rem <= width < 60rem) {
+	.toolbar { gap: .25rem; padding-inline: .6rem; }
+	.menu > button, .legend { gap: .3rem; padding-inline: .45rem; }
+	.legend { min-width: 8rem; }
+	.color { flex-shrink: 0; }
+}
 @media (width < 52rem) {
 	/* The search, and the controls in a line below it. */
 	.toolbar { flex-wrap: wrap; gap: .4rem; padding: .3rem .6rem; }

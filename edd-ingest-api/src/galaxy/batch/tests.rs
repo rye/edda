@@ -1,5 +1,8 @@
 use super::*;
-use crate::tests::{Temp, query_test_app, typed_galaxy};
+use crate::{
+	search_metrics::SearchMetrics,
+	tests::{Temp, query_test_app, typed_galaxy},
+};
 use axum::{
 	Router,
 	body::{Body, to_bytes},
@@ -29,7 +32,11 @@ async fn call(router: &Router, token: &str, body: Value) -> anyhow::Result<Respo
 #[tokio::test]
 async fn rejects_invalid_batches_before_opening_a_connection() -> anyhow::Result<()> {
 	let temp = Temp::new();
-	let router = super::super::api_router(&query_test_app(&temp).into(), None);
+	let router = super::super::api_router(
+		&query_test_app(&temp).into(),
+		None,
+		SearchMetrics::default(),
+	);
 	let addresses = |count| {
 		(0..count)
 			.map(|i: u64| (u64::MAX - i).to_string())
@@ -97,7 +104,11 @@ async fn a_batch_reads_only_the_typed_tables() -> anyhow::Result<()> {
 
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("batch_reader"));
 	let temp = Temp::new();
-	let router = super::super::api_router(&query_test_app(&temp).into(), Some(pool.into()));
+	let router = super::super::api_router(
+		&query_test_app(&temp).into(),
+		Some(pool.into()),
+		SearchMetrics::default(),
+	);
 	let largest = LARGEST.to_string();
 	let request = json!({"addresses": ["2", "1", largest, MAX_ADDRESS, "3"],
 		"include": ["body_signals", "high_value_bodies"]});

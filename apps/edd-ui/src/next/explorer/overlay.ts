@@ -2,7 +2,7 @@
 // grid in 3D, landmarks, the region box, numbered search targets, and the
 // selected system's ring, label and stalk. Ordinary 2D canvas calls over the
 // splat image.
-import { project, projection, type Camera, type ScreenPoint, type Vec3, type Viewport } from "./camera";
+import { project, projection, type Camera, type Projection, type ScreenPoint, type Vec3, type Viewport } from "./camera";
 import type { Box } from "./stale";
 
 export interface OverlayLandmark { priority?: boolean; name: string; position: Vec3; address?: string }
@@ -15,6 +15,8 @@ export interface OverlayInput {
 	targets?: readonly { position: Vec3; label: string; address?: string }[];
 	selected?: { position: Vec3; label: string; address?: string };
 	box?: Box;
+	/** Draws something of a color reading below all of this. */
+	under?: (ctx: CanvasRenderingContext2D, p: Projection) => void;
 	/** What the last drawing returned, so that names stay on their side while the map turns. */
 	before?: readonly Mark[];
 	colors: { text: string; halo: string; grid: string; marker: string; box: string };
@@ -112,6 +114,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 	const p = projection(camera, viewport);
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	ctx.clearRect(0, 0, viewport.width, viewport.height);
+	input.under?.(ctx, p);
 	const at = (point: Vec3) => project(p, point);
 	const segment = (a: Vec3, b: Vec3) => {
 		const from = at(a), to = at(b);

@@ -117,7 +117,11 @@ and messages of every kind go through it.
 | Has only the ID of a carrier, a megaship, or a station of an unknown type | Yes | No, it can be elsewhere by now |
 | Is a plotted route | | No |
 
-A system that is known only from routes has no last-seen time.
+A system that is known only from routes has no last-seen time. The catalog doesn't store
+when it first got a system either, so a missing last-seen time never shows that a system
+was missing earlier. For a commander's own routes, a
+[private check after capture](../COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot)
+can establish earlier membership or absence when the evidence allows it.
 
 ## What carriers trade on foot
 

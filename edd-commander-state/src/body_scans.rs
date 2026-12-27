@@ -749,6 +749,20 @@ impl BodyScans {
 		}
 	}
 
+	/// Whether two states have the same surveys, whatever they know of trips.
+	#[cfg(test)]
+	pub(crate) fn surveys_like(&self, other: &Self) -> bool {
+		let mut other = other.clone();
+		other.log = self.log.clone();
+		*self == other
+	}
+
+	/// Whether every trip would look the same.
+	#[cfg(test)]
+	pub(crate) fn trips_like(&self, other: &Self) -> bool {
+		self.log == other.log
+	}
+
 	/// The system of the latest arrival since the last commander reset.
 	#[must_use]
 	pub fn current(&self) -> Option<Current> {

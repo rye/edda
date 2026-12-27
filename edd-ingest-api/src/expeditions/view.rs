@@ -154,7 +154,7 @@ struct Reached {
 
 impl<'a> Context<'a> {
 	pub(super) fn new(own: &'a Expedition, scans: &BodyScans, position: Position) -> Self {
-		let spans: Vec<_> = own
+		let parts: Vec<_> = own
 			.parts
 			.iter()
 			.map(|part| Span {
@@ -167,10 +167,10 @@ impl<'a> Context<'a> {
 			started_at: leg.started_at,
 			after_sequence: leg.after_sequence,
 		});
-		let trip = scans.trip(&spans);
+		let trip = scans.trip(&parts);
 		Self {
 			own,
-			trail: scans.trail(&spans, &legs.collect::<Vec<_>>()),
+			trail: scans.trail(&parts, &legs.collect::<Vec<_>>()),
 			may_lack: position.is_behind()
 				|| trip.lost_records > 0
 				|| trip.truncated

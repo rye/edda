@@ -22,10 +22,12 @@ pub enum Reader {
 	Construction,
 	/// Whether a `Scan` named a body: [`crate::body_scans::BodyScans::scanned`].
 	BodyScans,
-	/// How much of the current system is surveyed, and what an expedition found:
-	/// [`crate::body_scans::BodyScans::current`] and
-	/// [`crate::body_scans::BodyScans::trail`].
+	/// How much of the current system is surveyed:
+	/// [`crate::body_scans::BodyScans::current`].
 	SystemSurvey,
+	/// Where an expedition went and what it found:
+	/// [`crate::body_scans::BodyScans::trail`].
+	Expeditions,
 	/// [`crate::route_journal::RouteJournal`].
 	Routes,
 	/// [`crate::unsold_data::UnsoldData`].
@@ -69,7 +71,8 @@ impl Reader {
 			Self::BodyContext => "body context",
 			Self::Construction => "construction",
 			Self::BodyScans => "body scans",
-			Self::SystemSurvey => "survey and trips",
+			Self::SystemSurvey => "system survey",
+			Self::Expeditions => "expeditions",
 			Self::Routes => "routes",
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
@@ -274,8 +277,9 @@ const fn index_only(kind: &'static str, readers: &'static [Reader]) -> JournalEv
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, CrimeDebts, Engineers,
-	Exploration, FactionReputation, Location, Materials, Missions, OwnedShips, Powerplay, Profile,
-	Ranks, Routes, SystemSurvey, TechnologyBrokers, Trades, UnsoldData, Vouchers,
+	Expeditions, Exploration, FactionReputation, Location, Materials, Missions, OwnedShips,
+	Powerplay, Profile, Ranks, Routes, SystemSurvey, TechnologyBrokers, Trades, UnsoldData,
+	Vouchers,
 };
 
 /// Sorted by kind.
@@ -313,6 +317,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			BodyContext,
 			Construction,
 			SystemSurvey,
+			Expeditions,
 			UnsoldData,
 			OwnedShips,
 			Vouchers,
@@ -335,6 +340,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[
 			Profile,
 			SystemSurvey,
+			Expeditions,
 			UnsoldData,
 			OwnedShips,
 			Missions,
@@ -422,7 +428,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Disembark",
 		3,
-		&[SystemSurvey, UnsoldData, OwnedShips, Vouchers, Trades],
+		&[Expeditions, UnsoldData, OwnedShips, Vouchers, Trades],
 		&[Alerts, Narrated],
 		Some(FOOTFALL),
 	),
@@ -487,6 +493,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			BodyContext,
 			Construction,
 			SystemSurvey,
+			Expeditions,
 			UnsoldData,
 			OwnedShips,
 			Vouchers,
@@ -501,7 +508,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"FSSAllBodiesFound",
 		3,
-		&[SystemSurvey],
+		&[SystemSurvey, Expeditions],
 		&[Alerts, Narrated],
 		None,
 	),
@@ -515,7 +522,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"FSSDiscoveryScan",
 		3,
-		&[SystemSurvey, UnsoldData],
+		&[SystemSurvey, Expeditions, UnsoldData],
 		&[Narrated],
 		None,
 	),
@@ -570,7 +577,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		1,
 		&[
 			Profile,
-			SystemSurvey,
+			Expeditions,
 			Vouchers,
 			CrimeDebts,
 			Trades,
@@ -590,6 +597,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			BodyContext,
 			Construction,
 			SystemSurvey,
+			Expeditions,
 			UnsoldData,
 			OwnedShips,
 			Vouchers,
@@ -643,7 +651,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("ModuleSwap", 3, &[OwnedShips], &[LoadSize], None),
 	modeled("MultiSellExplorationData", 3, &[UnsoldData], &[], None),
 	raw("Music", 3, "Soundtrack cue."),
-	modeled("NavBeaconScan", 3, &[SystemSurvey], &[], None),
+	modeled("NavBeaconScan", 3, &[SystemSurvey, Expeditions], &[], None),
 	modeled("NavRoute", 3, &[Routes], &[], None),
 	modeled("NavRouteClear", 3, &[Routes], &[], None),
 	index_only(
@@ -651,6 +659,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[
 			Profile,
 			SystemSurvey,
+			Expeditions,
 			UnsoldData,
 			OwnedShips,
 			Missions,
@@ -712,7 +721,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"SAAScanComplete",
 		1,
-		&[Exploration, SystemSurvey, UnsoldData],
+		&[Exploration, SystemSurvey, Expeditions, UnsoldData],
 		&[Alerts, Narrated],
 		None,
 	),
@@ -738,6 +747,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			BodyContext,
 			BodyScans,
 			SystemSurvey,
+			Expeditions,
 			UnsoldData,
 		],
 		&[Alerts, Narrated],
@@ -751,7 +761,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"ScanOrganic",
 		3,
-		&[SystemSurvey, UnsoldData, AnalyzedOrganics],
+		&[Expeditions, UnsoldData, AnalyzedOrganics],
 		&[Alerts, Narrated],
 		Some(SAMPLES),
 	),
@@ -798,7 +808,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("ShipyardSell", 3, &[OwnedShips], &[], None),
 	modeled("ShipyardSwap", 3, &[OwnedShips], &[LoadSize], None),
 	modeled("ShipyardTransfer", 3, &[OwnedShips], &[], None),
-	modeled("Shutdown", 1, &[Construction, SystemSurvey], &[], None),
+	modeled("Shutdown", 1, &[Construction, Expeditions], &[], None),
 	raw("SquadronCreated", 3, SOCIAL),
 	raw("SquadronStartup", 3, SOCIAL),
 	modeled("StartJump", 1, &[BodyContext, Construction], &[], None),
@@ -1001,7 +1011,14 @@ mod tests {
 			),
 			(Construction, before.construction() != after.construction()),
 			(BodyScans, after.body_scans().scanned(body)),
-			(SystemSurvey, before.body_scans() != after.body_scans()),
+			(
+				SystemSurvey,
+				!before.body_scans().surveys_like(after.body_scans()),
+			),
+			(
+				Expeditions,
+				!before.body_scans().trips_like(after.body_scans()),
+			),
 			(Routes, before.routes() != after.routes()),
 			(UnsoldData, before.unsold_data() != after.unsold_data()),
 			(OwnedShips, before.ships() != after.ships()),

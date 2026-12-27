@@ -5,6 +5,7 @@ import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtur
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { comparisonFixture, feedFixtures } from "../test/next-fixtures";
 import { largeSystem, missingElements } from "../test/orrery-fixtures";
+import { systemsAnswer } from "../test/expedition-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
@@ -140,6 +141,13 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.endsWith("/boxel-estimates")) return state === "down" ? undefined
 		: reply(estimatesAnswer(body, state === "old" ? () => ({ state: "unavailable" }) : neighborhood));
 	if (pathname.endsWith("/boxel-gaps")) return reply(gapsAnswer(body, neighborhood));
+	if (pathname === "/v1/galaxy/system/90000000001") return reply({ address: "90000000001", name: "Synthuea Start", position_ly: [0, 0, 0], updated_at: ago(2) });
+	const { center, filter } = body as { center?: number[]; filter?: { catalog?: string[]; survey?: string; star_classes?: string[] } };
+	// Only the planner of trips asks for these around a place without a name.
+	if (pathname.endsWith("/galaxy/systems") && Array.isArray(center) && (filter?.catalog || filter?.survey === "overview" || filter?.star_classes?.includes("B_supergiant"))) {
+		return state === "old" && filter.survey ? reply({ error: "galaxy_query_timeout" }, 503) : reply({ ...systemsAnswer(body), ...state === "old" && filter.catalog?.[0] === "undated" && { search_complete: false, searched_radius_ly: 41.2 } });
+	}
+	if (pathname.endsWith("/galaxy/read-systems")) return reply({ systems: (body.systems as string[]).map(() => null) });
 	const place = answerPlace(pathname, searchParams, body) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
@@ -201,6 +209,29 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 
 const inside = (address: string, view: string) => `/explorer?m=3d&t=${system.position_ly.join(",")}&d=2&yaw=20&pitch=30&system=${address}${view && `&view=${view}`}`;
 
+/** Opens the planner of a trip, plans one for a ship with this range, and shows its names to try if asked to. */
+const planTrip = (range = "", then = "") => `(async () => {
+	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
+	const button = text => () => [...document.querySelectorAll(".explorer-panels button")].find(button => button.textContent.startsWith(text) && !button.disabled);
+	if (document.querySelector(".explorer-potential h2 [aria-expanded=false]")) button("Exploration")().click();
+	// The start is the selected system, which is there once its record is.
+	(await wait(button("Plan expedition"))).click();
+	const form = await wait(() => document.querySelector(".explorer-panels form"));
+	// The system's own panel would hide the plan on a phone.
+	const set = (field, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };
+	const start = await wait(() => form.querySelector("select option[value=selected]"));
+	set(start.parentElement, "selected");
+	if (!${JSON.stringify(range)}) return form.closest("section").scrollIntoView();
+	set(form.querySelector("input[type=number]"), ${JSON.stringify(range)});
+	await new Promise(done => setTimeout(done, 50));
+	form.requestSubmit();
+	await wait(() => /known target/.test(form.closest("section").querySelector("[role=status]").textContent));
+	if (${JSON.stringify(then)} === "names") { (await wait(button("Names to try"))).click(); (await wait(() => document.querySelector(".explorer-panels ul [aria-label^='Copy Synthuea AB']"))).scrollIntoView({ block: "center" }); }
+	else form.closest("section").scrollIntoView();
+	if (${JSON.stringify(then)} === "trip") (await wait(button("Show the trip"))).click();
+	if (${JSON.stringify(then)} === "stops") await new Promise(done => setTimeout(done, 1500)), document.querySelector("ol[aria-label='Stops in order'] > li:nth-child(3)").scrollIntoView();
+})()`;
+
 /** Where little room is left beside the map, and with room. */
 const mapSizes: Page["at"] = [[320, 568], [390, 844], [667, 375], [768, 1024], [820, 1180], [1440, 900]];
 const mapButtons = 'localStorage.setItem("eddington.explorer.mapButtons", "true");';
@@ -252,6 +283,12 @@ export const pages: Page[] = [
 			{ name: `galaxy-potential-missing-${mode}`, path, state: "down" },
 		];
 	}),
+	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-expedition-${mode}`, path: `/explorer?m=${mode}&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001`, low: true, act: planTrip("20"), quiet: 1500 })),
+	{ name: "galaxy-expedition-form", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", low: true, act: planTrip() },
+	{ name: "galaxy-expedition-names", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", act: planTrip("20", "names") },
+	...["stops", "trip"].map((part): Page => ({ name: `galaxy-expedition-${part}`, path: "/explorer?m=3d&t=45,0,20&d=260&yaw=20&pitch=50&layer=potential&system=90000000001", act: planTrip("20", part), quiet: 1500 })),
+	{ name: "galaxy-expedition-none", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", act: planTrip("2") },
+	{ name: "galaxy-expedition-unread", path: "/explorer?m=2d&t=45,0,20&d=260&layer=potential&system=90000000001", state: "old", act: planTrip("20") },
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential" },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },

@@ -93,7 +93,7 @@ pub(super) fn any_of(states: &[CatalogState], s: &str) -> String {
 ///
 /// The schema has no time for `body_count`: a newer report without a total keeps
 /// the older one. So the object has only the times of the scans and claims.
-pub(super) fn evidence(s: &str) -> String {
+pub(crate) fn evidence(s: &str) -> String {
 	let states = CatalogState::ALL.iter().fold(String::new(), |list, state| {
 		let condition = state.condition(s, "k.cataloged");
 		format!("{list} WHEN {condition} THEN '{}'", state.name())

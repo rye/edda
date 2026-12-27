@@ -120,6 +120,15 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 	let bytes = put(&f, path, &history)?;
 	let route_history_bytes = bytes.len();
 	expected.insert(path.into(), bytes);
+	let path = "companion/.route-baselines";
+	let baselines = serde_json::json!({"evicted_through":7,"routes":[{
+		"route_id":"synthetic","plotted_at":100,
+		"checks":[{"at":101,"dump_loaded_at":90,"merged_at":null}],
+		"systems":{"18446744073709551615":{"check":0}}
+	}]});
+	let bytes = put(&f, path, &baselines)?;
+	let route_baselines_bytes = bytes.len();
+	expected.insert(path.into(), bytes);
 	let raw = f.archive.hashes()?;
 	let before = f.metadata().await?;
 	let context = edd_commander::read_runtime_context(&mut f.db, &f.profile.checkpoint)
@@ -140,6 +149,7 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 			&& manifest["companion"]["version"] == 1
 			&& manifest["companion"]["collector_id"] == f.profile.collector_id.as_str()
 			&& manifest["companion"]["route_history_bytes"] == route_history_bytes
+			&& manifest["companion"]["route_baselines_bytes"] == route_baselines_bytes
 			&& manifest["companion"]["files"] == 2
 			&& manifest["companion"]["market_history"]["files"] == 2
 	);
@@ -233,6 +243,12 @@ async fn invalid_companions_are_refused_without_discarding_source_data() -> Resu
 		ensure!(fs::read(f.archive.path.join("companion/Status.json"))? == original);
 	}
 	put(&f, "companion/Status.json", &valid)?;
+	let baselines = serde_json::json!({"routes":[{"route_id":"synthetic","plotted_at":100,
+		"checks":[],"systems":{"42":{"check":0}}}]});
+	put(&f, "companion/.route-baselines", &baselines)?;
+	f.refused("companion-baseline-without-its-check", &authorization)
+		.await?;
+	fs::remove_file(f.archive.path.join("companion/.route-baselines"))?;
 	private::private_write(&f.archive.path.join("companion/.incoming"), b"unfinished")?;
 	f.refused("companion-publication-pending", &authorization)
 		.await?;

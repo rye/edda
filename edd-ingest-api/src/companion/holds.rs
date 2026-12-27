@@ -306,21 +306,16 @@ pub(crate) mod tests {
 	/// The routes themselves, without the check that a commander's router adds.
 	#[tokio::test]
 	async fn only_the_reader_gets_an_answer() {
-		use crate::{Credential, Credentials};
+		use crate::Credential;
 		use axum::{body::Body, http::Request};
 		use tower::ServiceExt;
 
 		const COLLECTOR: &str = "synthetic-collector-audience-token";
 		const READER: &str = "synthetic-reader-audience-token";
 		const DASHBOARD: &str = "synthetic-dashboard-audience-token";
-		let root = std::env::temp_dir().join(format!("edd-holds-{}", uuid::Uuid::new_v4()));
-		let credentials = Credentials::new(COLLECTOR, READER, None, false).unwrap();
-		let files =
-			super::super::open_files(root.clone(), credentials, "synthetic".into()).unwrap();
-		let companion = super::super::Companion {
-			routes: router("/v1/commander", files.clone()),
-			files,
-		};
+		let temp = crate::tests::Temp::new();
+		let app = crate::tests::query_test_app(&temp);
+		let companion = super::super::routes(temp.0.join("companion"), &app, None).unwrap();
 		let dashboard = companion.dashboard(Credential::new(DASHBOARD));
 		for (router, prefix, own) in [
 			(&companion.routes, "/v1/commander", READER),
@@ -342,6 +337,5 @@ pub(crate) mod tests {
 				}
 			}
 		}
-		let _ = std::fs::remove_dir_all(root);
 	}
 }

@@ -25,6 +25,7 @@ const causes: readonly (readonly [reads: readonly ReadName[], events: string])[]
 	[["engineers"], `${starts} ${over} EngineerProgress`],
 	[["communityGoals"], `${over} CommunityGoal CommunityGoalDiscard CommunityGoalJoin CommunityGoalReward`],
 	[["powerplay"], `${arrivals} ${over} Powerplay PowerplayDefect PowerplayJoin PowerplayLeave PowerplayMerits PowerplayRank`],
+	[["routes", "routeCheck"], "NavRoute NavRouteClear"],
 	// The game writes these two lists to files of their own, and the event at the same time.
 	[["cargo"], "Cargo"], [["shipLocker"], "ShipLocker"],
 ];

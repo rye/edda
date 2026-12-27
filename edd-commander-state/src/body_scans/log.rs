@@ -26,6 +26,8 @@ pub(super) enum Fact {
 		was_mapped: Option<bool>,
 		was_footfalled: Option<bool>,
 		value: Result<BodyValueInput, Unvalued>,
+		/// From the arrival star, in light-seconds.
+		arrival_ls: Option<f32>,
 		arrival_star: bool,
 		again: bool,
 	},
@@ -182,6 +184,10 @@ impl Log {
 
 	pub(super) fn species(&self, index: usize) -> Option<&Species> {
 		self.species.get(index)
+	}
+
+	pub(super) fn entries(&self) -> impl Iterator<Item = &Entry> {
+		self.entries.iter()
 	}
 
 	/// The entries up to this record, and the ones after it.

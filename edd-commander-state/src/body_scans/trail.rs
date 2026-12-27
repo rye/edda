@@ -313,6 +313,7 @@ impl Walk<'_> {
 				value,
 				arrival_star,
 				again,
+				..
 			} => {
 				let counts = matches!(class, Some(Class::Star | Class::Planet));
 				if seen.scanned.insert(body) {
@@ -485,4 +486,4 @@ impl BodyScans {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -1,7 +1,7 @@
 //! The bodies that the commander's journal reports as scanned, and how much of
 //! each system the commander has surveyed.
 //!
-//! One index serves four reads, so a scan is counted once:
+//! One index serves several reads, so a scan is counted once:
 //!
 //! - [`BodyScans::scanned`] says whether any `Scan` named a body, over the whole
 //!   journal. Commander resets don't clear it.
@@ -11,14 +11,18 @@
 //!   start to its end.
 //! - [`BodyScans::trail`] says where that trip went, in order, and what the
 //!   commander found at each place.
+//! - [`BodyScans::pace`] and [`BodyScans::done`] say how fast the commander is, and what
+//!   is not new to them, for the plan of a tour.
 //!
 //! Built from the processed journal prefix, independent of parser checkpoints.
 mod log;
 #[cfg(test)]
 mod tests;
+mod tour;
 mod trail;
 mod trip;
 
+pub use tour::{Done, PaceSamples};
 pub use trail::{Findings, Flown, LegStart, Sample, Step, Trail};
 pub use trip::{BodySeen, MARGIN_SECONDS, Span, SystemTrip, Trip};
 
@@ -73,6 +77,12 @@ impl Revealed {
 			_ => Self::Other,
 		}
 	}
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "nobody needs more digits")]
+fn arrival_ls(event: &Value) -> Option<f32> {
+	let distance = event["DistanceFromArrivalLS"].as_f64()?;
+	(0.0..1e9).contains(&distance).then_some(distance as f32)
 }
 
 /// Only stars and planets count toward `BodyCount`.
@@ -580,6 +590,7 @@ impl BodyScans {
 				was_mapped: event["WasMapped"].as_bool(),
 				was_footfalled: event["WasFootfalled"].as_bool(),
 				value: held::scan_value(event),
+				arrival_ls: arrival_ls(event),
 				arrival_star: held::is_arrival_star(event),
 				again,
 			},

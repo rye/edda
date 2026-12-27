@@ -7,27 +7,27 @@ const HOME: u64 = 1;
 const FAR: u64 = 2;
 const REACH: u64 = 3;
 
-fn at(seconds: i64, mut fields: Value) -> Value {
+pub(in crate::body_scans) fn at(seconds: i64, mut fields: Value) -> Value {
 	let time = DateTime::from_timestamp(seconds, 0).unwrap();
 	fields["timestamp"] = json!(time.to_rfc3339_opts(SecondsFormat::Secs, true));
 	fields
 }
 
-fn jump(seconds: i64, system: u64, x: f64) -> Value {
+pub(in crate::body_scans) fn jump(seconds: i64, system: u64, x: f64) -> Value {
 	at(
 		seconds,
 		json!({"event": "FSDJump", "StarSystem": format!("Synthetic {system}"), "SystemAddress": system, "StarPos": [x, 0.0, 0.0]}),
 	)
 }
 
-fn honk(seconds: i64, system: u64, bodies: u64) -> Value {
+pub(in crate::body_scans) fn honk(seconds: i64, system: u64, bodies: u64) -> Value {
 	at(
 		seconds,
 		json!({"event": "FSSDiscoveryScan", "SystemAddress": system, "BodyCount": bodies}),
 	)
 }
 
-fn scan(seconds: i64, system: u64, body: u64) -> Value {
+pub(in crate::body_scans) fn scan(seconds: i64, system: u64, body: u64) -> Value {
 	at(
 		seconds,
 		json!({"event": "Scan", "ScanType": "Detailed", "SystemAddress": system, "BodyID": body, "BodyName": "Synthetic 1",
@@ -35,21 +35,21 @@ fn scan(seconds: i64, system: u64, body: u64) -> Value {
 	)
 }
 
-fn map(seconds: i64, system: u64, body: u64) -> Value {
+pub(in crate::body_scans) fn map(seconds: i64, system: u64, body: u64) -> Value {
 	at(
 		seconds,
 		json!({"event": "SAAScanComplete", "SystemAddress": system, "BodyID": body, "BodyName": "Synthetic 1", "ProbesUsed": 4, "EfficiencyTarget": 6}),
 	)
 }
 
-fn land(seconds: i64, system: u64, body: u64) -> Value {
+pub(in crate::body_scans) fn land(seconds: i64, system: u64, body: u64) -> Value {
 	at(
 		seconds,
 		json!({"event": "Disembark", "OnPlanet": true, "SystemAddress": system, "BodyID": body}),
 	)
 }
 
-fn sample(seconds: i64, system: u64, body: u64, kind: &str) -> Value {
+pub(in crate::body_scans) fn sample(seconds: i64, system: u64, body: u64, kind: &str) -> Value {
 	at(
 		seconds,
 		json!({"event": "ScanOrganic", "ScanType": kind, "SystemAddress": system, "Body": body,
@@ -57,12 +57,12 @@ fn sample(seconds: i64, system: u64, body: u64, kind: &str) -> Value {
 	)
 }
 
-fn game(seconds: i64, event: &str) -> Value {
+pub(in crate::body_scans) fn game(seconds: i64, event: &str) -> Value {
 	at(seconds, json!({"event": event}))
 }
 
 /// The records are numbered from 1.
-fn journal(events: &[Value]) -> BodyScans {
+pub(in crate::body_scans) fn journal(events: &[Value]) -> BodyScans {
 	let mut scans = BodyScans::default();
 	for (event, sequence) in events.iter().zip(1..) {
 		scans.apply(event, sequence);

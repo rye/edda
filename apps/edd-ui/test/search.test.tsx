@@ -1182,6 +1182,35 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 	});
 });
 
+// The answer is what the API gave in edd-mcp-server/tests/search_parity/farming.rs, which finds the same through MCP.
+test("material farming asks for and shows what the API really answers", async () => {
+	const { path, request, answer } = await Bun.file(`${import.meta.dir}/../../../edd-mcp-server/tests/fixtures/material-farming.json`).json();
+	await page("/search?mode=farming", () => Response.json(answer), async page => {
+		await page.waitFor(() => page.all(".search-card").length === 5);
+		expect(page.calls.map(call => [call.path, call.body])).toEqual([[path, request]]);
+		expect(names(page)).toEqual(["Example Lean 1", "Example Rich 1", "Example Sparse 1", "Example Unseen 1", "Example Bare 1"]);
+		expect(facts(page)).toMatchObject({ Collect: "Crystalline Fragmentsat geological sites", "Share of drops": "50%", "Drops with it": "Zinc", "On the surface": "1.5%" });
+		expect(facts(page, 1)).toMatchObject({ "Share of drops": "25%", "Drops with it": "Chromium, Zinc" });
+		expect(facts(page, 2)).not.toHaveProperty("Share of drops");
+		expect(facts(page, 3)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 4)).toMatchObject({ "Geological sites": "None reported" });
+		for (const [index, { farming: { reasons } }] of answer.rows.entries()) {
+			expect(page.all(".search-card details")[index].textContent).toContain(reasons.join(""));
+		}
+		expect(page.text("main")).toContain("Example Start");
+		const farms = panel(page, "Documented farms");
+		for (const { farm } of answer.documented_farms) {
+			expect(farms).toContain(farm.body);
+			expect(farms).toContain(farm.coordinates.join(", "));
+			expect(farms).toContain(`${farm.source.title}, ${farm.source.published}`);
+			expect(names(page)).not.toContain(farm.body);
+		}
+		const ranked = panel(page, "How these are ranked");
+		expect(ranked).toContain(answer.ranking);
+		expect(ranked).toContain("The historical Selenium Finder estimate");
+	});
+});
+
 test("timed-out farm lookup never reports that there are no farms", async () => {
 	await page("/search?mode=farming", () => Response.json({
 		center_context: confirmed, search_complete: true, rows: [], documented_farms: [], farm_lookup_complete: false,

@@ -254,7 +254,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
 			const step = row % 2 ? (row + 1) / 2 : -row / 2;
 			const baseline = above + step * 19;
 			if (baseline < 14 || baseline > viewport.height - 5) continue;
-			for (let column = 0; column < (numbered ? 5 : 1); column++) {
+			// A longer name would seem to belong to another mark there.
+			for (let column = 0; column < (numbered && width < 48 ? 5 : 1); column++) {
 				const shift = column * (width + 7);
 				for (const start of [x + 7 + shift, x - width - 7 - shift]) {
 					const left = Math.max(4, Math.min(start, viewport.width - width - 4));

@@ -1,12 +1,20 @@
 // The trip on the map: a line for each leg, broken where nobody looked at what is between its ends.
 import { project, type Projection, type Vec3 } from "../camera";
-import type { Leg } from "./planner";
 
 export interface Route {
 	start: Vec3;
-	legs: readonly Leg[];
+	/** A broken line leads to a stop that is `unverified`. */
+	legs: readonly { to: { position: Vec3 }; unverified: boolean }[];
 	/** Systems to mark, each with its number in the list. */
 	marks: readonly { position: Vec3; label: string; address?: string }[];
+}
+
+/** Where to look to see all of a trip, and from how far. */
+export function overview({ start, legs }: Pick<Route, "start" | "legs">): { center: Vec3; distance: number } {
+	const places = [start, ...legs.map(({ to }) => to.position)];
+	const ends = (axis: keyof Vec3) => [Math.min(...places.map(at => at[axis])), Math.max(...places.map(at => at[axis]))];
+	const [x, y, z] = [ends("x"), ends("y"), ends("z")];
+	return { center: { x: (x[0] + x[1]) / 2, y: (y[0] + y[1]) / 2, z: (z[0] + z[1]) / 2 }, distance: Math.max(60, 2.2 * Math.max(...[x, y, z].map(([low, high]) => high - low))) };
 }
 
 /** Lines that end farther away than this many CSS pixels are slow to draw and show nothing. */

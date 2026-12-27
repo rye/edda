@@ -1,6 +1,6 @@
 // The "Plan expedition" panel: asks for the start and the ship, reads the known targets of the
 // area, and explains the order in which to visit them. docs/EXPEDITION-PLANNER.md
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { number, type Credentials } from "../../feeds";
 import { failures, roundDown, runSearch, SearchFailure } from "../../search-api";
@@ -10,10 +10,11 @@ import { commanderPlace, gapText, type CommanderLocation } from "../commander";
 import type { Plan } from "../potential";
 import { boundsText, type PotentialReading } from "../potential-panel";
 import { Areas, failureText } from "./areas";
-import type { Route } from "./draw";
+import { overview, type Route } from "./draw";
 import { limits, readForm, rememberedForm, rememberForm, type Form, type NumberField, type Problems } from "./form";
 import { fuelAt, mergeLeads, pointsOf, weights, type Lead, type Place } from "./leads";
 import { planExpedition, type Expedition, type Itinerary, type Leg, type Refuel, type Rules, type SkipReason } from "./planner";
+import { changeTrip, isMissing, keepAnswer, mostStops, stopsOf, useExpeditions } from "./progress";
 import { readRegion, type Coverage } from "./read";
 import { findsText, fuelText, legText, listText, ly, nameOf, plural, pointsText, skipText, skipTitles, yieldOf } from "./words";
 import styles from "./panel.module.css";
@@ -79,6 +80,28 @@ function Trip({ itinerary, rules, start, fly, showTrip }: { itinerary: Itinerary
 	</>;
 }
 
+/** Hands the plan to the server, which follows it in the journal from then on. */
+function StartTrip({ legs, credentials, started }: { legs: readonly Leg[]; credentials: Credentials; started: () => void }) {
+	const client = useQueryClient(), { feed, error } = useExpeditions(credentials);
+	const here = useRef(true);
+	useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+	const start = useMutation({
+		mutationFn: () => changeTrip({ action: "start", stops: stopsOf(legs) }, credentials),
+		// Another commander can be chosen by now, whose map this must not open.
+		onSuccess: async answer => { await keepAnswer(client, credentials.revision, answer); if (here.current) started(); },
+		onError: () => client.invalidateQueries({ queryKey: ["expeditions", credentials.revision] }),
+	});
+	if (isMissing(error)) return null;
+	const why = credentials.canMaintain === false ? "Only an administrator can start an expedition."
+		: legs.length > mostStops ? `An expedition can have ${mostStops} stops, with those for fuel. Plan fewer.`
+		: feed?.selected ? "Another expedition is active. Finish it first." : undefined;
+	return <div className={styles.start}>
+		<div className="controls"><Button look="primary" icon="flag" disabled={!!why || start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting…" : "Start this expedition"}</Button>
+			{feed?.selected && <Button onClick={started}>Show the active one</Button>}</div>
+		<p className="readout" role="status">{why ?? (start.error ? start.error.message : "Track visits and compare your scans with the public catalog. Your itinerary stays private.")}</p>
+	</div>;
+}
+
 function SkippedTargets({ skipped, rules, fly }: { skipped: Expedition["skipped"]; rules: Rules; fly: (to: Vec3) => void }) {
 	const counts = [...Map.groupBy(skipped, ({ reason }) => reason)] as [SkipReason, Expedition["skipped"]][];
 	return <details className={styles.more}>
@@ -99,7 +122,7 @@ const Explanation = () => <details className={styles.more}>
 	<p className="readout">Neutron boosts, heat, dangerous stars, permits and damage are not looked at. Plot each leg in the galaxy map of the game before you go.</p>
 </details>;
 
-export function ExpeditionPanel({ area, reading, credentials, commander, selected, show, fly, close }: {
+export function ExpeditionPanel({ area, reading, credentials, commander, selected, show, fly, started, close }: {
 	area: Plan;
 	/** The estimates for the same area, while the map shows them. */
 	reading: PotentialReading;
@@ -110,6 +133,8 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 	/** Draws a trip on the map, or none. */
 	show: (route?: Route) => void;
 	fly: (to: Vec3, distance?: number) => void;
+	/** An expedition is active, and its own panel takes over. */
+	started: () => void;
 	close: () => void;
 }) {
 	const { revision, onRefused } = credentials;
@@ -181,15 +206,13 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 	</Field>;
 
 	const showTrip = () => {
-		const places = [asked!.start.position, ...itinerary!.legs.map(({ to }) => to.position)];
-		const ends = (axis: keyof Vec3) => [Math.min(...places.map(at => at[axis])), Math.max(...places.map(at => at[axis]))];
-		const [x, y, z] = [ends("x"), ends("y"), ends("z")];
 		// The panel would cover half of the map of a phone.
 		if (window.matchMedia?.("(width < 52rem)").matches) {
 			setOpen(false);
 			setAlone(true);
 		}
-		fly({ x: (x[0] + x[1]) / 2, y: (y[0] + y[1]) / 2, z: (z[0] + z[1]) / 2 }, Math.max(60, 2.2 * Math.max(...[x, y, z].map(([low, high]) => high - low))));
+		const { center, distance } = overview({ start: asked!.start.position, legs: itinerary!.legs });
+		fly(center, distance);
 	};
 	const short = shown?.region.coverage.filter(({ complete }) => !complete) ?? [];
 	const changed = asked && asked.form !== keyOf(form, place);
@@ -242,6 +265,7 @@ export function ExpeditionPanel({ area, reading, credentials, commander, selecte
 			{shown.stopped && <p className={styles.warning}><strong>The calculation stopped early.</strong> {itinerary ? "This is the best trip so far, and there may be a better one." : "This does not mean that there is none."} A smaller area or fewer stops need less.</p>}
 			{short.map(coverage => <p key={coverage.kind} className={styles.warning}>{coverageText(coverage)}</p>)}
 			{itinerary && <p className={styles.warning}>Plot each leg in game. Straight-line distances alone cannot confirm a safe route.</p>}
+			{itinerary && <StartTrip legs={itinerary.legs} credentials={credentials} started={started} />}
 			{itinerary && <Trip itinerary={itinerary} rules={asked!.rules} start={asked!.start} fly={fly} showTrip={showTrip} />}
 			{(!itinerary || shown.missingReturn) && fuelSkips && asked!.rules.refuel === "known" && <div className="controls">
 				<Button onClick={() => { const next = { ...form, refuel: "assumed" as const }; setForm(next); submit(next); }}>Assume fuel on the way</Button></div>}

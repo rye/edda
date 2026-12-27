@@ -43,3 +43,17 @@
 	.expedition button { min-height: 2.75rem; }
 	.expedition h2 ~ button { min-width: 2.75rem; }
 }
+.start { margin-block: .7rem; }
+.observed { font-size: inherit; white-space: normal; font-variant-numeric: tabular-nums; }
+.observed :is(th, td) { padding: .25rem 0; font-weight: 400; }
+.observed :is(td, thead th:not(:first-child)) { text-align: end; padding-inline-start: .6rem; }
+.observed td { font-weight: 600; }
+.next { margin-block: .5rem; padding: .3rem .6rem; border-inline-start: 3px solid var(--accent); background: var(--raised); border-radius: .25rem; }
+.reasons { list-style: none; margin: .2rem 0; padding: 0; }
+.reasons > li { padding-block: .25rem; }
+.changes { margin: .3rem 0; }
+.changes dt { color: var(--muted); }
+.changes dd { margin: 0 0 .4rem; }
+.stopMore > summary { padding-block: .4rem; cursor: pointer; color: var(--muted); }
+.stops > li[data-word=skipped] > .name > button:first-child { text-decoration: line-through; color: var(--muted); }
+@media (pointer: coarse) { .stopMore > summary { padding-block: .8rem; } }

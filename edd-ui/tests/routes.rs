@@ -227,15 +227,24 @@ async fn trusted_mode_refuses_other_sites() {
 	let same = [("host", "ui.test"), ("origin", "http://ui.test")];
 	let other = [("host", "ui.test"), ("origin", "http://evil.test")];
 	let maintenance = "/v1/dashboard/maintenance";
+	let expeditions = "/v1/dashboard/commander/expeditions";
+	let search = "/v1/dashboard/search/galaxy/systems";
 	for (method, path, headers, status) in [
 		("GET", feed, &same[..], 200),
 		("GET", feed, &other, 403),
 		("GET", feed, &[("sec-fetch-site", "cross-site")], 403),
 		("POST", feed, &same, 405),
+		("POST", feed, &[], 403),
 		("POST", maintenance, &[], 403),
 		("POST", maintenance, &other, 403),
 		// Allowed, but there is no upstream.
 		("POST", maintenance, &same, 502),
+		("POST", expeditions, &[], 403),
+		("POST", expeditions, &other, 403),
+		("POST", expeditions, &same, 502),
+		// A search only reads, so a client without an origin may ask too.
+		("POST", search, &[], 502),
+		("POST", search, &other, 403),
 		("GET", "/v1/dashboard/events", &[], 502),
 		("GET", "/health/ready", &[], 502),
 	] {

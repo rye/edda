@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { bodiesPath } from "../src/next/bodies";
-import { homeCamera } from "../src/next/explorer/camera";
+import { homeCamera, project, projection } from "../src/next/explorer/camera";
 import { drawOverlay, landmarks, pickMark, pressReach, sides } from "../src/next/explorer/overlay";
 import { parseTargets, shortBodyName, targetLimit, targetRequest } from "../src/next/explorer/targets";
 
@@ -144,6 +144,23 @@ test("collocated commander and selection keep separate labels at the phone edge"
 	expect(labels.map(l => l.text)).toContain("Commander");
 	for (const a of labels) for (const b of labels) if (a !== b && Math.abs(a.y - b.y) < 18) {
 		expect(a.x + 7 * a.text.length < b.x || b.x + 7 * b.text.length < a.x).toBe(true);
+	}
+});
+
+test("a long name stays beside its own mark, where a number may move over", () => {
+	const viewport = { width: 900, height: 600 };
+	const camera = { ...homeCamera({ root: { x0: -100, z0: -100, edgeLy: 200 } }, viewport, "2d"), target: { x: 0, y: 0, z: 0 } };
+	const drawn: { text: string; x: number }[] = [];
+	const ctx = new Proxy({
+		fillText: (text: string, x: number) => drawn.push({ text, x }), measureText: (text: string) => ({ width: 7 * text.length }),
+	} as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+	const p = projection(camera, viewport);
+	const targets = [-20, 0, 20].map((x, i) => ({ position: { x, y: 0, z: 0 }, label: `Stop ${i + 1} · plotted only` }));
+	drawOverlay(ctx, { camera, viewport, dpr: 1, landmarks: [], targets, colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" } });
+	expect(drawn).toHaveLength(3);
+	for (const { position, label } of targets) {
+		const { x } = project(p, position)!, left = drawn.find(({ text }) => text === label)!.x;
+		expect(Math.min(Math.abs(left - x), Math.abs(left + 7 * label.length - x))).toBeLessThan(12);
 	}
 });
 

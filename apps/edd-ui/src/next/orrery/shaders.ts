@@ -240,9 +240,11 @@ vec4 craters(vec3 x) {
 		ivec3 cell = i + ivec3(n & 1, (n >> 1) & 1, n >> 2);
 		vec3 r = random3(cell);
 		float wide = 0.14 + 0.3 * r.x * r.x;
-		float d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4) / wide;
+		vec3 to = x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4;
+		float d = length(to) / wide;
 		if (r.z < 0.35 + 0.65 * young || d > 1.7) continue;
-		h += wide * (d < 1. ? 1.15 * d*d - 0.85 : 0.3 * exp(-9. * (d - 1.) * (d - 1.)) * (1.7 - d) / 0.7);
+		float rim = 0.3 / 0.7 * exp(-9. * (d - 1.) * (d - 1.));
+		h += d < 1. ? vec4(2.3 * to / wide, wide * (1.15 * d*d - 0.85)) : rim * vec4((18. * (1. - d) * (1.7 - d) - 1.) * to / (d * wide), wide * (1.7 - d));
 	}
 	return h;
 }
@@ -253,7 +255,7 @@ vec3 relief(vec3 q, out vec3 steep) {
 		float dense = i == 0 ? 2.3 : i == 1 ? 5.1 : i == 2 ? 11.7 : 27.;
 		float part = smoothstep(5., 16., pixels / dense);
 		if (part <= 0. || (i > 1 && young > 0.6)) break;
-		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.));
+		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * vec4(vec3(dense), 1.) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.));
 	}
 	steep = 0.35 * 1.7 * wide.xyz + 0.22 * 5.3 * small.xyz + pits.xyz * rough;
 	return vec3(wide.w, small.w, pits.w);
@@ -422,7 +424,7 @@ void main() {
 			veiling *= 0.8 + 0.7 * fluff + 0.25 * mild;
 		}
 		if (pixels > 20. && land > 0. && veil < 0.8) slope = 0.05 * 5.3 * land * (1. - 0.5 * ice) * (hills(q * 5.3, pixels / 5.3).xyz * along);
-	} else if (kind == ${surface.cloud}) {
+	} else if (glowing && kind == ${surface.cloud}) {
 		vec3 pull = vec3(noise(q * 1.7), noise(q * 1.9 + 9.), noise(q * 1.8 + 5.));
 		float a = clouds(q * vec3(2., 2., 3.) + 1.4 * pull, octaves);
 		ground = mix(mix(detail, base, smoothstep(-0.45, 0.05, a)), second, smoothstep(0., 0.45, a));
@@ -516,9 +518,9 @@ void main() {
 	// Thick air glows with the ground below it.
 	c += burning * (1. - haze.a) + (haze.a > 0.995 && heat.a > 0. ? heat.rgb * heat.a * 0.7 * (0.4 + 0.6 * facing) : vec3(0.));
 	float night = 1. - smoothstep(-0.16, 0.04, dot(n, light));
-	if (night > 0. && (townCount > 0 || spread > 0.)) {
+	if (!glowing && night > 0. && (townCount > 0 || spread > 0.)) {
 		float lamps = 0.;
-		if (spread > 0. && home > 0.) {
+		if (living && spread > 0. && home > 0.) {
 			// More people live in more and larger towns, with villages and roads between them.
 			float busy = smoothstep(0.05, 0.7, home) * smoothstep(0.5 - 0.85 * spread, 0.8 - 0.7 * spread, noise(q * 3.7 + 60.) + 0.6 * noise(q * 9. + 20.) + 0.12);
 			float dense = busy * smoothstep(-0.25, 0.5, noise(q * 21.) + 0.5 * noise(q * 47.));
@@ -526,7 +528,7 @@ void main() {
 			lamps = (lamps + (0.05 + 0.1 * smoothstep(-0.2, 0.4, noise(q * 90.))) * dense * dense) * (0.05 + 1.9 * pow(spread, 4.));
 		}
 		vec3 eye = vec3(dot(ray, prime), dot(ray, side), dot(ray, pole));
-		for (int i = 0; i < townCount; i++) {
+		for (int i = 0; bare && i < townCount; i++) {
 			// As far as the eye sees it, so that a port near the edge is no thinner than a pixel. One that is smaller fades.
 			vec3 aside = s - towns[i].xyz;
 			aside -= eye * dot(aside, eye);

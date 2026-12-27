@@ -19,6 +19,7 @@ use edd_galaxy::explorer::{
 	self, AgeEdges, BUCKETS, Encoded, FORMAT, GRID, LEAF_RECORD_BYTES, MAX_LEVEL, Manifest,
 	PARTITION_LEVEL, Pyramid, System, Tile, TileCounts, TileId, UNKNOWN_DAY, day_number, decode,
 	decompress, v2,
+	v3::{self, UnscannedCheck},
 };
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -67,7 +68,7 @@ fn dedupe_keeps_the_last_read_of_each_address() {
 fn initial_state() -> State {
 	State {
 		version: STATE_VERSION,
-		codec: Format::new(FORMAT).expect("format 1"),
+		codec: Format::new(FORMAT, UnscannedCheck::Bodies).expect("format 1"),
 		raw: BTreeMap::new(),
 		next_bucket: 0,
 		duplicates: 0,
@@ -323,6 +324,7 @@ async fn verify_coverage(db: &mut PgConnection, generation: i64, store: &Store) 
 fn options() -> BuildOptions {
 	BuildOptions {
 		format: FORMAT,
+		unscanned_check: UnscannedCheck::Bodies,
 		confirm_compatible_reader: false,
 		publish_generation: None,
 		stop_before: None,
@@ -1037,13 +1039,13 @@ async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
 #[test]
 fn height_scratch_matches_shared_fixtures_and_rejects_other_bindings() -> Result<()> {
 	let mut checkpoint = initial_state();
-	let codec = Format::new(v2::FORMAT)?;
+	let codec = Format::new(v2::FORMAT, UnscannedCheck::Bodies)?;
 	checkpoint.codec = codec;
 	let pyramid = Pyramid::new(AgeEdges::new(checkpoint.midnight)?);
 	let golden: Value =
 		serde_json::from_str(include_str!("../../fixtures/explorer/golden-v2.json"))?;
 	assert_eq!(
-		codec.manifest(checkpoint.manifest()?, checkpoint.midnight)?["height_edges_ly"],
+		checkpoint.stored_manifest()?["height_edges_ly"],
 		golden["manifest"]["height_edges_ly"]
 	);
 	let mut bad = serde_json::to_value(&checkpoint)?;
@@ -1082,7 +1084,11 @@ fn height_scratch_matches_shared_fixtures_and_rejects_other_bindings() -> Result
 			decompress(&tiles.last().context("root")?.payload)?,
 			expected
 		);
-		assert!(Format::new(FORMAT)?.restore(0, &bytes).is_err());
+		assert!(
+			Format::new(FORMAT, UnscannedCheck::Bodies)?
+				.restore(0, &bytes)
+				.is_err()
+		);
 		assert!(codec.restore(1, &bytes).is_err());
 		assert!(codec.restore(0, &bytes[1..]).is_err());
 		let mut corrupt = bytes.clone();
@@ -1091,6 +1097,42 @@ fn height_scratch_matches_shared_fixtures_and_rejects_other_bindings() -> Result
 		*bytes.last_mut().context("last count")? ^= 1;
 		assert!(codec.restore(0, &bytes).is_err());
 	}
+	Ok(())
+}
+
+#[test]
+fn unscanned_scratch_round_trips_and_binds_its_check() -> Result<()> {
+	let mut checkpoint = initial_state();
+	let codec = Format::new(v3::FORMAT, UnscannedCheck::Totals)?;
+	checkpoint.codec = codec;
+	let pyramid = Pyramid::new(AgeEdges::new(checkpoint.midnight)?);
+	let rows: Vec<_> = (0..40)
+		.map(|i| System {
+			x: -65536.,
+			z: -32768.,
+			flags: if i % 4 == 0 { v3::UNSCANNED } else { 0 },
+			..system(i, UNKNOWN_DAY)
+		})
+		.collect();
+	let mut bytes = codec.header(0);
+	codec
+		.summarize(&pyramid, &rows, PARTITION_LEVEL - 1)?
+		.append(&mut bytes);
+	assert_eq!(bytes.len(), codec.header(0).len() + codec.record_size());
+	let mut again = codec.header(0);
+	codec.restore(0, &bytes)?.append(&mut again);
+	assert_eq!(bytes, again);
+	assert!(
+		Format::new(v2::FORMAT, UnscannedCheck::Bodies)?
+			.restore(0, &bytes)
+			.is_err()
+	);
+	let stored = serde_json::to_value(&checkpoint)?;
+	assert_eq!(stored["codec"]["unscanned_check"], "totals");
+	assert_eq!(current_state(stored)?.codec, codec);
+	// Checkpoints of the other formats stay as they were.
+	let old = serde_json::to_value(Format::new(v2::FORMAT, UnscannedCheck::Totals)?)?;
+	assert!(old.get("unscanned_check").is_none());
 	Ok(())
 }
 
@@ -1216,7 +1258,7 @@ fn streaming_height_build_deduplicates_before_truncation_and_estimates_space() -
 	let dir = temp.path();
 	let stop = AtomicBool::new(false);
 	let mut checkpoint = initial_state();
-	let codec = Format::new(v2::FORMAT)?;
+	let codec = Format::new(v2::FORMAT, UnscannedCheck::Bodies)?;
 	checkpoint.codec = codec;
 	let mut pyramid = Pyramid::new(AgeEdges::new(checkpoint.midnight)?);
 	pyramid.leaf_cap = checkpoint.leaf_cap;
@@ -1297,6 +1339,157 @@ async fn visible_root(db: &mut PgConnection, generation: i64) -> Result<Option<V
 		"SELECT payload FROM edda_galaxy.explorer_tile t JOIN edda_galaxy.explorer_generation g USING(generation)
 		WHERE generation=$1 AND status='ready' AND level=0 AND x=0 AND z=0"
 	).bind(generation).fetch_optional(db).await?)
+}
+
+/// Gives systems reports of every kind. Returns the unscanned addresses by each check.
+async fn report_bodies(db: &mut PgConnection, store: &Store) -> Result<[BTreeSet<u64>; 2]> {
+	let (mut by_bodies, mut by_totals) = (BTreeSet::new(), BTreeSet::new());
+	for (i, system) in store.systems.iter().enumerate() {
+		let address = i64::try_from(system.address)?;
+		// Total, kind of a body, and whether the body has a complete scan.
+		let (total, kind, scanned) = match i % 8 {
+			0 => (Some(3_i16), Some(2_i16), true),
+			1 => (Some(1), None, false),
+			2 => (None, Some(2), true),
+			3 => (None, Some(3), false),
+			// A barycenter, and a body of which only signals are known.
+			4 => (None, Some(1), true),
+			5 => (None, None, true),
+			_ => (None, None, false),
+		};
+		if let Some(total) = total {
+			sqlx::query("UPDATE galaxy.system SET body_count = $2 WHERE address = $1")
+				.bind(address)
+				.bind(total)
+				.execute(&mut *db)
+				.await?;
+		} else {
+			by_totals.insert(system.address);
+			if !matches!(kind, Some(2 | 3)) {
+				by_bodies.insert(system.address);
+			}
+		}
+		if i % 8 < 6 && i % 8 != 1 {
+			sqlx::query("INSERT INTO galaxy.body (system_address, body_id, kind, scanned_at) VALUES ($1, 1, $2, CASE WHEN $3 THEN now() END)")
+				.bind(address)
+				.bind(kind)
+				.bind(scanned)
+				.execute(&mut *db)
+				.await?;
+		}
+	}
+	Ok([by_bodies, by_totals])
+}
+
+/// The flags of all leaves, and checks the counts of the aggregates above them.
+async fn unscanned_in_tiles(db: &mut PgConnection, generation: i64) -> Result<BTreeSet<u64>> {
+	let mut leaves = Vec::new();
+	let mut aggregates = Vec::new();
+	for (id, (_, _, payload)) in tiles(db, generation).await? {
+		match v3::decode(&decompress(&payload)?)? {
+			v3::Tile::Leaf { records, .. } => leaves.extend(records),
+			v3::Tile::Aggregate { cells, .. } => aggregates.push((id, cells)),
+		}
+	}
+	for (id, cells) in aggregates {
+		let mut direct = BTreeMap::<u16, v2::Heights>::new();
+		for row in leaves.iter().filter(|s| inside(id, s)) {
+			let (x, z) = row.fine().context("placed")?.cell(id.level);
+			let index = u16::try_from(z % GRID * GRID + x % GRID)?;
+			let band = v2::band(row.y).context("height")?;
+			direct.entry(index).or_default()[band] += u32::from(row.unscanned());
+		}
+		let stored: BTreeMap<_, _> = cells
+			.iter()
+			.map(|cell| (cell.known.base.index, cell.unscanned))
+			.collect();
+		ensure!(stored == direct, "unscanned systems of {id:?}");
+	}
+	Ok(leaves
+		.iter()
+		.filter(|s| s.unscanned())
+		.map(|s| s.address)
+		.collect())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL format-3 build, publication and rollback proof"]
+async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let url = socket_url(&pg, database.name())?;
+	let mut db = database.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	edd_galaxy_store::install(&mut db).await?;
+	let mut store = fill(&mut db, Utc::now()).await?;
+	let expected = report_bodies(&mut db, &store).await?;
+	// Known only from a plotted route.
+	store.systems[7].day = UNKNOWN_DAY;
+	let route = store.systems[7].address;
+	sqlx::query("UPDATE galaxy.system SET updated_at = NULL WHERE address = $1")
+		.bind(i64::try_from(route)?)
+		.execute(&mut db)
+		.await?;
+	sqlx::query("ANALYZE galaxy.system, galaxy.body")
+		.execute(&mut db)
+		.await?;
+	// Even with more systems than bodies, each check is a lookup.
+	let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"EXPLAIN {}",
+		include_str!("database/explorer_scan_unscanned.sql")
+			.replace("$1", "'(0,0)'")
+			.replace("$2", "'(8,0)'")
+			.replace("$3", "true")
+	)))
+	.fetch_all(&mut db)
+	.await?;
+	let plan = plan.join("\n");
+	ensure!(
+		plan.contains("Tid Range Scan") && !plan.contains("hashed"),
+		"{plan}"
+	);
+	let temp = tempfile::tempdir()?;
+	let dir = temp.path();
+	ensure!(fixture_build(&url, dir, &options()).await?.complete);
+	for (generation, check) in [(2, UnscannedCheck::Totals), (3, UnscannedCheck::Bodies)] {
+		let staged = BuildOptions {
+			format: v3::FORMAT,
+			unscanned_check: check,
+			..options()
+		};
+		ensure!(!fixture_build(&url, dir, &staged).await?.complete);
+		ensure!(newest_ready(&mut db).await? == Some(generation - 1));
+		let publish = |check| BuildOptions {
+			unscanned_check: check,
+			publish_generation: Some(generation),
+			confirm_compatible_reader: true,
+			..staged.clone()
+		};
+		let other = match check {
+			UnscannedCheck::Bodies => UnscannedCheck::Totals,
+			UnscannedCheck::Totals => UnscannedCheck::Bodies,
+		};
+		ensure!(fixture_build(&url, dir, &publish(other)).await.is_err());
+		ensure!(fixture_build(&url, dir, &publish(check)).await?.complete);
+		ensure!(newest_ready(&mut db).await? == Some(generation));
+		let expected = &expected[usize::from(check == UnscannedCheck::Totals)];
+		ensure!(unscanned_in_tiles(&mut db, generation).await? == *expected);
+		let manifest: Value = sqlx::query_scalar(
+			"SELECT manifest FROM edda_galaxy.explorer_generation WHERE generation = $1",
+		)
+		.bind(generation)
+		.fetch_one(&mut db)
+		.await?;
+		let manifest: v3::Manifest = serde_json::from_value(manifest)?;
+		ensure!(manifest.unscanned == expected.len().to_string());
+		ensure!(manifest.unscanned_check == check);
+		verify_coverage(&mut db, generation, &store).await?;
+	}
+	ensure!(expected[0].contains(&route));
+	stored::rollback(&mut db, 3, 2).await?;
+	ensure!(newest_ready(&mut db).await? == Some(2));
+	drop(db);
+	pg.stop().await
 }
 
 async fn fixture_build(url: &str, dir: &Path, options: &BuildOptions) -> Result<Outcome> {
@@ -1510,7 +1703,10 @@ fn default_format_and_explicit_release_arguments() -> Result<()> {
 	};
 	assert_eq!(defaults.format, FORMAT);
 	assert!(!defaults.confirm_compatible_reader);
-	assert!(parse(&["--format", "3"]).is_err());
+	assert_eq!(defaults.unscanned_check, UnscannedCheck::Bodies);
+	parse(&["--format", "3", "--unscanned-check", "totals"])?;
+	assert!(parse(&["--format", "3", "--unscanned-check", "guess"]).is_err());
+	assert!(parse(&["--format", "4"]).is_err());
 	assert!(parse(&["--format", "2", "--publish-generation", "2"]).is_err());
 	assert!(parse(&["--format", "2", "--confirm-compatible-reader"]).is_err());
 	parse(&[

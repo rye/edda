@@ -14,7 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edd_eddn::storage::lock;
-use edd_galaxy::explorer::{self, AgeEdges, CellSum, Pyramid, Summary, TileCounts, v2};
+use edd_galaxy::explorer::{self, AgeEdges, CellSum, FORMAT, Pyramid, Summary, TileCounts};
 use serde_json::{Value, json};
 use std::{
 	collections::BTreeMap,
@@ -46,6 +46,9 @@ pub(crate) struct Outcome {
 }
 
 impl Builder<'_> {
+	pub(super) fn codec(&self) -> Result<Format> {
+		Format::new(self.options.format, self.options.unscanned_check)
+	}
 	pub(super) fn stopped(&self) -> bool {
 		self.stop.load(Ordering::Relaxed)
 	}
@@ -85,8 +88,7 @@ impl Builder<'_> {
 	/// A checkpoint resumes only its own generation, in the status its phase implies.
 	async fn verify_resume(&mut self, state: &mut State) -> Result<()> {
 		ensure!(
-			state.codec == Format::new(self.options.format)?
-				&& state.leaf_cap == self.options.leaf_cap,
+			state.codec == self.codec()? && state.leaf_cap == self.options.leaf_cap,
 			"checkpoint format or leaf cap mismatch"
 		);
 		let found = stored::newest(&mut self.db, &state.stored())
@@ -96,7 +98,7 @@ impl Builder<'_> {
 			// COMMIT can succeed just before the process loses its scratch checkpoint.
 			ensure!(
 				matches!(state.phase, Phase::Publish | Phase::Prune)
-					&& found.manifest == state.codec.manifest(state.manifest()?, state.midnight)?,
+					&& found.manifest == state.stored_manifest()?,
 				"ready manifest does not match checkpoint"
 			);
 			state.completed_at = found.completed_at;
@@ -123,10 +125,10 @@ impl Builder<'_> {
 		if let Some(generation) = self.options.publish_generation {
 			ensure!(
 				self.options.confirm_compatible_reader
-					&& self.options.format == v2::FORMAT
+					&& self.options.format != FORMAT
 					&& active.as_ref().is_some_and(|s| s.generation == generation
 						&& matches!(s.phase, Phase::Publish | Phase::Prune)),
-				"publication requires the named staged format-2 generation and compatible reader confirmation"
+				"publication requires the named staged generation of its format and compatible reader confirmation"
 			);
 		}
 		if self.options.restart {
@@ -152,14 +154,14 @@ impl Builder<'_> {
 		self.clear_scratch()?;
 		fs::create_dir_all(self.scratch.join("raw"))?;
 		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
-		let codec = Format::new(self.options.format)?;
+		let codec = self.codec()?;
 		let binding = codec.binding(self.options.leaf_cap);
 		let stored::Generation {
 			number: generation,
 			started_at,
 			midnight,
 			..
-		} = stored::create(&mut self.db, codec.format, &binding).await?;
+		} = stored::create(&mut self.db, codec.number, &binding).await?;
 		AgeEdges::new(midnight)?;
 		let state = State {
 			codec,
@@ -238,7 +240,7 @@ impl Builder<'_> {
 				break;
 			}
 			if before == Phase::Publish
-				&& state.codec.format == v2::FORMAT
+				&& state.codec.number != FORMAT
 				&& !self.options.confirm_compatible_reader
 			{
 				break;

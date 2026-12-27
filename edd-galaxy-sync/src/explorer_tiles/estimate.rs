@@ -133,6 +133,7 @@ pub(super) struct Budget {
 impl Builder<'_> {
 	/// Reads ranges spread across the heap and builds tiles in memory.
 	pub(super) async fn sample(&mut self) -> Result<Outcome> {
+		let codec = self.codec()?;
 		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
 		let midnight = stored::today(&mut self.db).await?;
 		let total_ranges = blocks.div_ceil(self.options.range_blocks);
@@ -150,7 +151,7 @@ impl Builder<'_> {
 			let end = (start + self.options.range_blocks).min(blocks);
 			let read = Instant::now();
 			let (batch, end) =
-				read_range(&mut self.db, start, end, self.options, self.stop).await?;
+				read_range(&mut self.db, start, end, codec, self.options, self.stop).await?;
 			reading += read.elapsed();
 			read_blocks += end - start;
 			self.ranges += 1;
@@ -169,7 +170,6 @@ impl Builder<'_> {
 		let duplicates = dedupe(&mut systems);
 		let mut pyramid = Pyramid::new(AgeEdges::new(midnight)?);
 		pyramid.leaf_cap = self.options.leaf_cap;
-		let codec = Format::new(self.options.format)?;
 		let sample = Sample::measure(codec, &pyramid, &systems)?;
 		let existing = stored::bytes(&mut self.db).await?;
 		#[expect(clippy::cast_precision_loss, reason = "approximate projections")]
@@ -184,7 +184,7 @@ impl Builder<'_> {
 			let projected_rows = (fraction > 0.).then(|| rows as f64 / fraction);
 			let projected_systems = (fraction > 0.).then(|| systems.len() as f64 / fraction);
 			let mut report = json!({
-				"dry_run": true,"format":codec.format,"without_coordinates":missing, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
+				"dry_run": true,"format":codec.number,"without_coordinates":missing, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
 				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": self.options.range_blocks,
 				"blocks_read": read_blocks, "bytes_read": read_blocks * block_size, "read_seconds": seconds,
 				"elapsed_seconds": started.elapsed().as_secs_f64(),

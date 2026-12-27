@@ -2,7 +2,7 @@
 #[cfg(test)]
 use super::state::Phase;
 use clap::{Args as ClapArgs, Subcommand};
-use edd_galaxy::explorer::{self, FORMAT};
+use edd_galaxy::explorer::{self, FORMAT, v3::UnscannedCheck};
 use std::path::PathBuf;
 
 #[derive(ClapArgs)]
@@ -15,7 +15,7 @@ pub(crate) struct Args {
 pub(super) enum Action {
 	/// Scan the stored systems, write one tile generation and publish it. Rerun to resume.
 	Build(BuildOptions),
-	/// Withdraw the current format-2 manifest and restore its immediate predecessor.
+	/// Withdraw the current manifest of format 2 or 3 and restore its immediate predecessor.
 	Rollback {
 		#[arg(long)]
 		from: i64,
@@ -32,10 +32,15 @@ pub(super) enum Action {
 
 #[derive(ClapArgs, Clone)]
 pub(crate) struct BuildOptions {
-	/// Generation format. Format 2 stops before publication by default.
-	#[arg(long, default_value_t = FORMAT, value_parser = clap::value_parser!(i16).range(1..=2))]
+	/// Generation format. Formats 2 and 3 stop before publication by default.
+	#[arg(long, default_value_t = FORMAT, value_parser = clap::value_parser!(i16).range(1..=3))]
 	pub(super) format: i16,
-	/// Publish this exact staged format-2 generation after checking the reader.
+	/// How format 3 finds systems without a scan. "bodies" looks up the bodies of each
+	/// system without a reported total. "totals" reads nothing more, and takes systems
+	/// with scans but no total for unscanned.
+	#[arg(long, default_value = "bodies", value_parser = unscanned_check)]
+	pub(super) unscanned_check: UnscannedCheck,
+	/// Publish this exact staged generation after checking the reader.
 	#[arg(long, requires = "confirm_compatible_reader", conflicts_with_all = ["restart", "dry_run"])]
 	pub(super) publish_generation: Option<i64>,
 	/// Confirm deployed readers negotiate formats and exclude withdrawn manifests.
@@ -72,4 +77,12 @@ pub(crate) struct BuildOptions {
 	/// Stop after this many tile write batches, for interruption tests.
 	#[arg(skip)]
 	pub(super) stop_after_batches: Option<u64>,
+}
+
+fn unscanned_check(name: &str) -> Result<UnscannedCheck, String> {
+	match name {
+		"bodies" => Ok(UnscannedCheck::Bodies),
+		"totals" => Ok(UnscannedCheck::Totals),
+		_ => Err("expected bodies or totals".into()),
+	}
 }

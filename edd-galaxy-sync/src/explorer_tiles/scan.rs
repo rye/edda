@@ -1,6 +1,7 @@
 //! The first phase: read the stored systems in heap order into address buckets.
 use super::{
 	builder::Builder,
+	format::Format,
 	options::BuildOptions,
 	scratch::{self, partition_file},
 	state::{Phase, State},
@@ -72,12 +73,19 @@ pub(super) async fn read_range(
 	db: &mut Connection,
 	start: u64,
 	mut end: u64,
+	codec: Format,
 	options: &BuildOptions,
 	stop: &AtomicBool,
 ) -> Result<(Vec<ScannedSystem>, u64)> {
 	let mut retries = 0;
 	loop {
-		let read = stored::scan(db, start..end, options.statement_timeout_seconds).await;
+		let read = stored::scan(
+			db,
+			start..end,
+			codec.unscanned_check(),
+			options.statement_timeout_seconds,
+		)
+		.await;
 		let cause = read.as_ref().err().and_then(Cause::of);
 		match read {
 			Err(_)
@@ -171,7 +179,15 @@ impl Builder<'_> {
 		while state.next_block < state.end_block && !self.stopped() && self.ranges < limit {
 			let start = state.next_block;
 			let end = (start + self.options.range_blocks).min(state.end_block);
-			let (rows, end) = read_range(&mut self.db, start, end, self.options, self.stop).await?;
+			let (rows, end) = read_range(
+				&mut self.db,
+				start,
+				end,
+				state.codec,
+				self.options,
+				self.stop,
+			)
+			.await?;
 			for row in &rows {
 				state.rows += 1;
 				match classify(row)? {

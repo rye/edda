@@ -38,6 +38,8 @@ pub(super) struct PartitionState {
 	#[serde(default)]
 	pub(super) population_unknown: u64,
 	#[serde(default)]
+	pub(super) unscanned: u64,
+	#[serde(default)]
 	pub(super) summary_digest: [u8; 32],
 	pub(super) tile_digest: [u8; 32],
 	/// Length of the level-5 summary file.
@@ -90,7 +92,7 @@ impl State {
 	pub(super) fn stored(&self) -> stored::Generation {
 		stored::Generation {
 			number: self.generation,
-			format: self.codec.format,
+			format: self.codec.number,
 			started_at: self.started_at.clone(),
 			midnight: self.midnight,
 		}
@@ -149,6 +151,13 @@ impl State {
 		Ok(manifest)
 	}
 
+	/// The manifest as the generation's row gets it.
+	pub(super) fn stored_manifest(&self) -> Result<Value> {
+		let unscanned = self.partitions.values().map(|p| p.unscanned).sum();
+		self.codec
+			.manifest(self.manifest()?, unscanned, self.midnight)
+	}
+
 	pub(super) fn report(&self) -> Value {
 		#[expect(clippy::cast_precision_loss, reason = "approximate progress")]
 		let percent = if self.end_block == 0 {
@@ -159,7 +168,7 @@ impl State {
 		let count =
 			|f: fn(&PartitionState) -> bool| self.partitions.values().filter(|p| f(p)).count();
 		json!({
-			"format": self.codec.format, "without_coordinates": self.without_coordinates, "duplicates": self.duplicates,
+			"format": self.codec.number, "without_coordinates": self.without_coordinates, "duplicates": self.duplicates,
 			"generation": self.generation.to_string(), "phase": self.phase,
 			"started_at": self.started_at,
 			"completed_at": self.completed_at, "midnight": self.midnight,
@@ -190,9 +199,6 @@ pub(super) fn current_state(stored: Value) -> Result<State> {
 		stored["version"]
 	);
 	let state: State = serde_json::from_value(stored)?;
-	ensure!(
-		state.codec == Format::new(state.codec.format)?,
-		"scratch height edges changed"
-	);
+	ensure!(state.codec.is_current()?, "scratch height edges changed");
 	Ok(state)
 }

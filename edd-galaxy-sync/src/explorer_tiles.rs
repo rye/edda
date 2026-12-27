@@ -23,7 +23,7 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use builder::{build, preflight};
-use edd_galaxy::explorer::v2;
+use edd_galaxy::explorer::FORMAT;
 use options::Action;
 pub(crate) use options::Args;
 use serde_json::{Value, json};
@@ -99,7 +99,7 @@ pub(crate) async fn run(
 			if interrupted || stop.load(Ordering::Relaxed) {
 				return Err(ImportInterrupted.into());
 			}
-			if !outcome.complete && report["phase"] == "publish" && options.format == v2::FORMAT {
+			if !outcome.complete && report["phase"] == "publish" && options.format != FORMAT {
 				eprintln!(
 					"Staged. Verify reader compatibility before rerunning with --publish-generation {} --confirm-compatible-reader",
 					report["generation"]

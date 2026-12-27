@@ -24,7 +24,9 @@ import { commanderLocation, commanderRefetchMs, flightText, unavailableText, typ
 import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
 import { Legend, LegendBox, type MapReading, type Reading } from "./explorer/legend";
+import { Icon } from "./ui";
 import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
+import { useClearView } from "./explorer/clear-view";
 import { drawRoute, type Route } from "./explorer/expedition/draw";
 import { ExpeditionPanel } from "./explorer/expedition/panel";
 import { drawPotential, pickCube, planCubes, type Plan, type Potential, type SizeClass } from "./explorer/potential";
@@ -1049,6 +1051,14 @@ function Explorer({ coverage, explorer, credentials }: {
 		const own = part === "legend" ? stageRef.current?.querySelector<HTMLElement>(".explorer-legend-help") : undefined;
 		(own?.checkVisibility() ? own : optionsButton.current)?.focus();
 	}, [help]);
+	const { bar: toolbar, find, notice: toolbarNotice, popup } = useClearView({
+		searches: directory, away: covered, options: optionsButton,
+		focusMap: useCallback((focusVisible: boolean) => {
+			const system = rootRef.current?.querySelector<HTMLElement>("[data-orrery=open] .orr-map [data-index][tabindex='0']")
+				?? rootRef.current?.querySelector<HTMLElement>("[data-orrery=open] .orr-ink");
+			(system ?? canvasRef.current)?.focus({ preventScroll: true, focusVisible } as FocusOptions);
+		}, []),
+	});
 	const setMode = (mode: Mode) => {
 		cancelFlight();
 		const from = cameraRef.current;
@@ -1078,7 +1088,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
-		if (event.key === "h" || event.key === "H") return handled(), legendShown.toggle();
+		if (!event.shiftKey && (event.key === "h" || event.key === "H")) return handled(), event.repeat || legendShown.toggle();
 		if (event.key === "?") return handled(), setHelp(open => open ? undefined : "controls");
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 }, pressReach.mouse, false);
@@ -1137,7 +1147,7 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	const regionControl: RegionControl = { region, setRegion, boxed: !!box, drawing, startDrawing: () => setDrawing(true), boxView: recenterBox };
 
-	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
+	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen} data-clear={!toolbar.on || undefined}
 		onPointerDownCapture={event => {
 			holdSelection(event);
 			const target = event.target as Element;
@@ -1177,7 +1187,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
 			performance={{ on: profile.open, toggle: () => profile.setOpen(!profile.open), busy: !!profile.active }}
-			help={{ on: !!help, toggle: () => setHelp(open => open ? undefined : "controls") }} legend={legendShown} explain={explain} options={{
+			help={{ on: !!help, toggle: () => setHelp(open => open ? undefined : "controls") }} legend={legendShown} explain={explain} bar={toolbar} find={find} options={{
 				button: optionsButton, audio, about, tuning: maintains ? { on: tuningOpen, toggle: () => setTuningOpen(open => !open) } : undefined,
 			}} />
 		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}
@@ -1204,7 +1214,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
 				Pinch to zoom and, at the closest view, enter a system. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Lift before switching between tilt and other gestures. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
 				In 3D, drag the height grip to move vertically. Double-tap it to return to the galactic plane.
-				Keys: arrows pan, Page Up and Page Down change height, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen, H hides or shows the legend and scale,
+				Keys: arrows pan, Page Up and Page Down change height, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen, H hides or shows the legend and scale, Shift and H the toolbar,
 				C flies to the commander, T opens the nearest targets, O goes into the selected system,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
 			</p>
@@ -1217,6 +1227,10 @@ function Explorer({ coverage, explorer, credentials }: {
 					{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
 					{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
 					{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
+					{toolbarNotice && <div className="explorer-notice explorer-toolbar-notice">
+						<p>The button at the top right shows the toolbar again<span className="explorer-key">, as does Shift+H</span>.</p>
+						<button type="button" aria-label="Close this notice" onClick={toolbarNotice}><Icon name="x" /></button>
+					</div>}
 					{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 				</div>
 				{loading && !tileText && <p className="readout explorer-loading">Loading more detail…</p>}
@@ -1289,6 +1303,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			close: () => { setTuningOpen(false); optionsButton.current?.focus(); },
 		}} />}
 		{orrery.layer}
+		{popup}
 	</section>;
 }
 

@@ -61,7 +61,7 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 			<Panel title="Database" note={imports?.database_bytes != null && <Updated data={imports} />}>
 				<p className={styles.lead}>{imports?.database_bytes != null ? <>{bytes(imports.database_bytes)} in use</>
 					: imports && imports.status !== "available" ? `${statusLabel(imports.status)}, size unknown` : "Size unknown"}</p>
-				<nav aria-label="Database"><More to="/backend/storage">Storage</More><More to="/backend/query-performance">Slow queries</More></nav>
+				<nav aria-label="Database"><More to="/backend/storage">Storage</More><More to="/backend/query-performance">Slow queries</More><More to="/backend/search-requests">Search results</More></nav>
 			</Panel>
 			<Panel title="Look closer">
 				<p className={styles.lead}>Raw data and map settings</p>

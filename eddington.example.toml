@@ -29,6 +29,8 @@ collector_id = "example-collector"
 # dashboard_maintenance_user = "example_dashboard_operator"
 # galaxy_database = "example_galaxy_db"
 # galaxy_user = "example_galaxy_reader"
+# Stop counting how galaxy searches end. See docs/SEARCH-REQUESTS.md.
+# disable_galaxy_search_metrics = true
 
 # Further commanders, each with a collector of its own. See docs/COMMANDERS.md.
 # [edd-ingest-api.commanders.second]

@@ -77,7 +77,7 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 
 const outdated = `(() => { const box = document.querySelector('[name="radius_ly"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, "40"); box.dispatchEvent(new Event("input", { bubbles: true })); })()`;
 /** Opens the search bar with a text, and with some filters if `filters` says so. */
-const find = (text: string, filters = false) => `(async () => {
+export const find = (text: string, filters = false) => `(async () => {
 	const wait = async selector => { for (let tries = 0; tries < 50; tries++) { await new Promise(done => setTimeout(done, 40)); if (!selector || document.querySelector(selector)) return; } };
 	const box = document.querySelector(".find input");
 	const set = (field, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };

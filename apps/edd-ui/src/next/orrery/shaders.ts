@@ -2,6 +2,7 @@
  * The shaders of the orrery, for WebGL2. Lengths are in units of the distance from the
  * eye to the middle of the view, so that they stay small numbers at any zoom.
  */
+import { mostTowns } from "./lights";
 import { surface } from "./looks";
 import { stripLength } from "./profiles";
 
@@ -187,13 +188,21 @@ flat in vec3 toward, across, over;
 flat in float away;
 uniform vec3 forward, center, light, shine, pole;
 uniform vec3 base, second, detail, air, speck;
-uniform float size, pixels, seed, rough, layer, glow, share;
-uniform int kind;
+uniform vec4 haze, wisps; // the air: its color and how much it hides, and its other color and how torn it is
+uniform vec4 fresh, heat; // what volcanoes bring up and how much, and the light of hot ground
+uniform float size, pixels, seed, rough, layer, glow, dense, young, share;
+uniform vec4 world; // how high its sea is, from where there is ice, how dry it is, and its clouds
+uniform float lean;
+uniform sampler2D chart; // of Earth
+uniform int kind, way;
 uniform vec4 rings[4]; // from, to, layer
 uniform int ringCount;
 uniform vec4 storms[${mostStorms}]; // the sine of its latitude, longitude, and size
 uniform vec3 eyes[${mostStorms}], edges[${mostStorms}]; // their colors
 uniform int stormCount;
+uniform vec4 towns[${mostTowns}]; // where they are and how far they reach
+uniform int townCount;
+uniform float spread; // how much of the land is lit
 out vec4 color;
 
 /** Noise and, in xyz, how steep it is in each direction. */
@@ -233,7 +242,7 @@ vec4 craters(vec3 x, float pixel) {
 		float wide = 0.14 + 0.3 * r.x * r.x;
 		vec3 to = x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4;
 		float d = length(to) / wide;
-		if (r.z < 0.35 || d > 1.7) continue;
+		if (r.z < 0.35 + 0.65 * young || d > 1.7) continue;
 		float rim = 0.3 / 0.7 * exp(-9. * (d - 1.) * (d - 1.));
 		// The slope turns around at the rim, which would shimmer if it took less than a pixel or two.
 		float inside = clamp((1. - d) * wide / (2. * pixel) + 0.5, 0., 1.);
@@ -248,11 +257,33 @@ vec3 relief(vec3 q, out vec3 steep) {
 	for (int i = 0; i < 4; i++) {
 		float dense = i == 0 ? 2.3 : i == 1 ? 5.1 : i == 2 ? 11.7 : 27.;
 		float part = smoothstep(5., 16., pixels / dense);
-		if (part <= 0.) break;
+		if (part <= 0. || (i > 1 && young > 0.6)) break;
 		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * vec4(vec3(dense), 1.) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.), dense / pixels);
 	}
 	steep = 0.35 * 1.7 * wide.xyz + 0.22 * 5.3 * small.xyz + pits.xyz * rough;
 	return vec3(wide.w, small.w, pits.w);
+}
+/**
+ * Lines that wind over the ground, from 0 to 1 at their middle. The larger thin is, the thinner they are, but never
+ * thinner than some pixels, or they would break into dots that flicker. Those that had to get wider are fainter for that.
+ */
+float cracks(vec3 x, int octaves, float thin) {
+	float from = clouds(x, octaves), wide = max(1., 1.5 * fwidth(from) * thin), line = max(0., 1. - abs(from) * thin / wide);
+	return line * line / wide;
+}
+/** Towns of all sizes, at most one in each cell of a lattice. */
+float cities(vec3 x, float many, float across) {
+	ivec3 i = ivec3(floor(x - 0.5));
+	float sum = 0.;
+	for (int n = 0; n < 8; n++) {
+		ivec3 cell = i + ivec3(n & 1, (n >> 1) & 1, n >> 2);
+		vec3 r = random3(cell + 90);
+		if (r.z > many) continue;
+		// One that is smaller than a pixel is as much darker as it is drawn larger.
+		float wide = 0.05 + 0.11 * r.x * r.x * r.x, seen = max(wide, 0.9 / across), d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.7) / seen;
+		sum += exp(-2.2 * d * d) * (0.5 + 0.8 * r.y) * wide * wide / (seen * seen);
+	}
+	return sum;
 }
 vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
 
@@ -311,8 +342,9 @@ void main() {
 		return;
 	}
 
-	vec3 ground;
-	float gloss = 0., veil = 0., ember = 0.;
+	vec3 ground = vec3(0.);
+	float gloss = 0., veil = 0., ember = 0., home = 0.;
+	vec3 burning = vec3(0.), veiling = vec3(0.86, 0.89, 0.93);
 	if (pixels < 5.) ground = mix(base, second, 0.4);
 	else if (glowing && kind == ${surface.gas}) {
 		// Ovals, around which the bands part.
@@ -347,27 +379,67 @@ void main() {
 		// Bright clouds would be white in the light of a star.
 		ground = mix(ground, oval, inside) * 0.8;
 		ember = glow * smoothstep(-0.05, 0.4, noise(q * vec3(2.4, 2.4, 14.) + 2.2 * pull));
-	} else if (living) {
-		float high = clouds(q * 1.55, octaves) + 0.05;
-		float shore = kind == ${surface.land} ? 0.04 : 0.46;
-		float land = smoothstep(shore, shore + 0.02 + aa, high);
-		float dry = clouds(q * 3.1 + 21., octaves) + 0.35 - abs(abs(s.z) - 0.35);
-		ground = mix(base * mix(0.6, 1.25, smoothstep(shore - 0.22, shore, high)), mix(second, detail, smoothstep(0.1, 0.5, dry)), land);
-		ground *= 1. - land * (0.18 + 0.4 * smoothstep(shore + 0.1, shore + 0.5, high)) + 0.35 * land * noise(q * 17.);
-		float ice = smoothstep(0.8, 0.86, abs(s.z) + 0.13 * noise(q * 5.));
-		ground = mix(ground, vec3(0.93, 0.96, 1.), ice);
-		if (pixels > 20.) slope = 0.12 * 1.55 * land * (hills(q * 1.55, pixels / 1.55).xyz * along);
-		vec3 drift = q * vec3(2., 2., 3.4) + 1.1 * vec3(noise(q * 2.1), noise(q * 2.3 + 7.), 0.);
-		drift += 0.35 * vec3(noise(drift * 2.7 + 3.), noise(drift * 2.9 + 8.), 0.);
-		veil = smoothstep(-0.02, 0.5, clouds(drift * 1.35, octaves) + (kind == ${surface.water} ? 0.12 : 0.05)) * 0.94;
+	} else if (living && haze.a < 0.995) {
+		float sea = world.x, high, frost = 0., arid = 0., grain = noise(q * 17.);
+		if (way == 5) {
+			vec4 there = textureLod(chart, vec2(atan(s.y, s.x) / 6.2831853 + 0.5, asin(clamp(s.z, -1., 1.)) / 3.1415927 + 0.5), log2(max(80. * aa, 1.)));
+			high = 0.62 * (there.r - 0.5) + sea + 0.34 * clouds(q * 13., octaves - 1);
+			arid = 0.75 * there.g;
+			frost = there.b;
+		} else {
+			// Bent, so that the coasts are not all alike.
+			vec3 bent = q + 0.22 * vec3(noise(q * 1.3 + 4.), noise(q * 1.5 + 8.), noise(q * 1.4 + 2.));
+			high = clouds(bent * (1.25 + 0.7 * fract(seed * 5.7)), octaves) - lean * s.z;
+		}
+		float land = smoothstep(sea, sea + 0.012 + 0.6 * aa, high), far = abs(s.z), inland = high - sea;
+		float mild = clouds(q * 3.1 + 21., min(octaves, 4));
+		// Deserts lie on both sides of the equator, and rain falls at it.
+		if (way == 5) arid += 0.75 * mild + 0.35 * grain - 0.06;
+		else arid = world.z * 1.15 - 0.2 + 1.1 * mild - 0.22 * smoothstep(0.1, 0.3, abs(far - 0.4)) + 0.2 * smoothstep(0., 0.25, far) + 0.25 * smoothstep(0., 0.3, inland);
+		float cold = far + 0.16 * mild + 0.06 * grain - world.y, peaks = smoothstep(0.22, 0.5, inland + 0.3 * mild + 0.15 * grain);
+		vec3 green = mix(second * (0.82 + 0.3 * smoothstep(0.1, 0.5, far)), vec3(0.42, 0.42, 0.34), smoothstep(-0.55, -0.1, cold) * 0.8);
+		vec3 soil = mix(green, detail * (1. + 0.35 * mild), smoothstep(0.08, 0.52, arid));
+		soil = mix(soil, soil * vec3(0.72, 0.68, 0.66), way == 5 ? 0. : peaks) * (0.92 + 0.32 * grain);
+		ground = mix(base * mix(0.62, 1.05, smoothstep(-0.3, -0.04, inland)) + vec3(0.02, 0.08, 0.08) * smoothstep(-0.07, 0., inland), soil, land);
+		// The sea freezes later than the land, and breaks into floes at the edge.
+		float ice = smoothstep(-0.01, 0.05, max(cold - 0.05 * (1. - land), land * frost - 0.5));
+		if (ice > 0.) {
+			float split = land > 0.5 ? 0. : pow(cracks(q * 3.7 + 6., min(octaves, 5), 9.), 3.);
+			ground = mix(ground, mix(vec3(0.9, 0.94, 0.97) * (0.96 + 0.12 * mild), mix(base, vec3(0.6, 0.74, 0.82), 0.6), 0.7 * split), ice);
+		}
 		gloss = (1. - land) * (1. - ice);
+		// People live where it is green, and most of them near a coast.
+		home = land * (1. - ice) * (1. - 0.65 * smoothstep(0.03, 0.26, inland)) * (1. - smoothstep(0.02, 0.34, arid)) * (1. - 0.7 * smoothstep(-0.25, 0., cold));
+		if (world.w > 0.) {
+			// Winds along the parallels, and storms that turn the other way on the other half of the world.
+			vec3 drift = s;
+			for (int i = 0; i < 7; i++) {
+				vec3 r = random3(ivec3(i, int(seed * 8191.), 77));
+				float at = 6.2831853 * r.x, up = (i % 2 == 0 ? 1. : -1.) * (0.3 + 0.5 * r.y), wide = 0.1 + 0.2 * r.z * r.z;
+				vec3 eye = vec3(sqrt(1. - up * up) * vec2(cos(at), sin(at)), up);
+				float d = 1. - dot(drift, eye);
+				if (d > 3. * wide * wide) continue;
+				float turn = sign(up) * 3. * exp(-2.4 * d / (wide * wide)) * (1. - d / (3. * wide * wide));
+				drift = drift * cos(turn) + cross(eye, drift) * sin(turn) + eye * dot(eye, drift) * (1. - cos(turn));
+			}
+			drift = drift * vec3(1., 1., 1.9) + seed * 57.;
+			drift += 0.3 * vec3(noise(drift * 1.9), noise(drift * 2.1 + 7.), 0.4 * noise(drift * 2. + 3.));
+			float thick = clouds(drift * 1.9, min(octaves, 6)) + 0.1 - 0.1 * smoothstep(0., 0.22, far) - 0.12 * smoothstep(0.05, 0.35, abs(far - 0.78)) + 0.12 * smoothstep(0., 0.25, abs(far - 0.42));
+			// Torn into small ones at the edges.
+			float fluff = clouds(drift * vec3(9., 9., 8.), min(octaves - 1, 4));
+			thick += 0.3 * fluff;
+			float from = mix(0.46, -0.62, world.w);
+			veil = smoothstep(from, from + 0.5, thick) * mix(0.86, 0.95, world.w) * clamp(0.9 + 0.7 * fluff, 0., 1.);
+			veiling *= 0.8 + 0.7 * fluff + 0.25 * mild;
+		}
+		if (pixels > 20. && land > 0. && veil < 0.8) slope = 0.05 * 5.3 * land * (1. - 0.5 * ice) * (hills(q * 5.3, pixels / 5.3).xyz * along);
 	} else if (glowing && kind == ${surface.cloud}) {
 		vec3 pull = vec3(noise(q * 1.7), noise(q * 1.9 + 9.), noise(q * 1.8 + 5.));
 		float a = clouds(q * vec3(2., 2., 3.) + 1.4 * pull, octaves);
 		ground = mix(mix(detail, base, smoothstep(-0.45, 0.05, a)), second, smoothstep(0., 0.45, a));
 		vec3 wider = vec3(2., 2., 3.);
 		if (pixels > 20.) slope = 0.05 * (hills(q * wider + 1.4 * pull, pixels / 2.).xyz * wider * along);
-	} else if (bare) {
+	} else if (bare && haze.a < 0.995) {
 		vec3 steep, here = relief(q, steep);
 		float wide = here.x, small = here.y;
 		ground = mix(base, second, smoothstep(-0.22, 0.34, wide + 0.4 * small));
@@ -379,30 +451,109 @@ void main() {
 			gloss = 0.25;
 		}
 		ground *= 1. + 0.5 * clamp(here.z * rough, -0.35, 0.4);
+		if (way == 1) {
+			// Wide cracks and a net of narrow ones, both only where the ground is active.
+			vec3 bent = q + 0.12 * vec3(small, wide, -small);
+			// A calm world has a few small places close to each other, so that every side of it has some. Heat adds larger ones.
+			float calm = 1. - smoothstep(0.05, 0.35, fresh.a), quiet = 0.36 - 0.6 * min(fresh.a, 0.22), busy = 0.36 - 0.6 * fresh.a + 0.5 * calm;
+			float few = smoothstep(quiet, quiet + 0.14, 1.22 * noise(q * 2.7 + 19.) + 0.25 * small);
+			float open = max(few, smoothstep(busy, busy + 0.26, wide + 0.3 * small + 0.12));
+			float line = cracks(bent * 2.3 + 5., min(octaves, 5), 17. - 5. * fresh.a);
+			// Where it is wide it has a crust, which breaks into plates.
+			line *= mix(1., 1. - 0.88 * smoothstep(0.02, 0.3, abs(noise(bent * 15.) + 0.5 * noise(bent * 33.))), smoothstep(0.3, 0.8, line));
+			float net = cracks(bent * 6.1 + 11., min(octaves, 4), 15.);
+			float melt = max(open * max(line, net * (0.14 + 0.26 * fresh.a)), few * net * (0.7 - 0.3 * fresh.a));
+			ground *= 1. - 0.6 * open;
+			burning = fresh.rgb * (0.012 * open * fresh.a + 1.1 * melt) + vec3(0.35, 0.2, 0.03) * melt * melt * melt;
+		} else if (way == 2) {
+			// A few places in a field of ash, brighter with an orange ring around some.
+			vec3 x = q * 2.6 + 3. + 0.12 * vec3(small, wide, -small);
+			ivec3 cell = ivec3(floor(x - 0.5));
+			for (int n = 0; n < 8; n++) {
+				ivec3 one = cell + ivec3(n & 1, (n >> 1) & 1, n >> 2);
+				vec3 r = random3(one + 40);
+				float d = length(x - vec3(one) - 0.5 - (r.yzx - 0.5) * 0.5) / (0.1 + 0.16 * r.x);
+				if (r.z > 0.25 + 0.4 * fresh.a || d > 3.) continue;
+				ground = mix(ground, detail, 0.55 * exp(-2.5 * (d - 1.7) * (d - 1.7)) * step(0.4, r.y));
+				ground = mix(ground, vec3(0.1, 0.08, 0.07), 0.85 * (1. - smoothstep(0.5, 1.2, d)));
+				// No smaller than a pixel or so, but fainter.
+				float wider = max(1., 8. * aa / (0.1 + 0.16 * r.x));
+				burning += fresh.rgb * 1.6 * exp(-14. * d * d / (wider * wider)) / (wider * wider);
+			}
+		} else if (way > 2) {
+			// Fresh ice covers whole plains, or lies in streaks where it fell.
+			float bright = way == 3 ? smoothstep(0.12 - 0.4 * fresh.a, 0.55 - 0.4 * fresh.a, small + 0.5 * wide)
+				: max(cracks(q * vec3(3.4, 3.4, 1.1) + 0.35 * wide, min(octaves, 4), 3.2), smoothstep(0.62, 0.8, -s.z + 0.3 * small)) * (0.45 + 0.55 * fresh.a);
+			ground = mix(ground * 0.8, fresh.rgb * (0.93 + 0.2 * small), 0.85 * bright);
+		}
+		// Low ground is hotter than what sticks out.
+		if (heat.a > 0.) burning += heat.rgb * heat.a * mix(clamp(0.55 - 1.3 * small - 0.6 * wide, 0.08, 1.4), 1., heat.a * heat.a);
 		// One with fewer pixels has no room for shades.
-		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (steep * along);
+		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (1. - haze.a) * (steep * along);
 	}
 
+	if (!glowing && haze.a > 0.) {
+		// Clouds that the wind draws out, or an even haze.
+		float torn = 0.;
+		if (wisps.a > 0. && pixels > 5.) {
+			vec3 drift = q * vec3(1.5, 1.5, 4.2);
+			drift += 0.9 * vec3(noise(q * 1.9), noise(q * 2.2 + 7.), 0.6 * noise(q * 2.1 + 3.));
+			torn = 2.2 * clouds(drift, min(octaves, 5)) * wisps.a;
+		}
+		vec3 sky = mix(haze.rgb, wisps.rgb, smoothstep(-0.25, 0.7, torn)) * (0.8 + 0.22 * torn);
+		// There is more of it in the way near the edge.
+		ground = mix(ground, sky, haze.a < 0.995 ? 1. - pow(1. - haze.a, 1. / max(facing, 0.3)) : 1.);
+		gloss *= 1. - haze.a;
+		veil *= 1. - haze.a;
+	}
 	vec3 normal = normalize(n - slope.x * east - slope.y * north);
 	float sun = dot(normal, light), day = smoothstep(-0.06, 0.1, dot(n, light));
 	float lit = max(sun, 0.) * day;
-	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(-0.22, 1.05, dot(n, light)), 0.5);
+	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(mix(-0.01, -0.36, dense), 1.05, dot(n, light)), mix(0.05, 0.8, dense));
 	for (int i = 0; i < ringCount; i++) {
 		float slope = dot(light, pole), t = -dot(n, pole) / slope;
 		float r = (length(n + light * t) - rings[i].x) / (rings[i].y - rings[i].x);
 		if (t > 0. && r > 0. && r < 1.) lit *= 1. - 0.9 * stripAt(r, rings[i].z, aa / max(abs(slope), 0.01) / (rings[i].y - rings[i].x)).a;
 	}
 	vec3 c = toLinear(ground);
-	c = mix(c, vec3(0.86, 0.89, 0.93), veil);
+	c = mix(c, veiling, veil);
 	// A small one gets some light from the front too, or its dark side would be a hole in the picture.
 	c *= shine * 1.2 * lit + mix(0.24, 0.008, smoothstep(12., 130., pixels)) * (0.35 + 0.65 * facing);
 	if (gloss > 0.) {
 		vec3 half_ = normalize(light - ray);
-		c += shine * gloss * (1. - veil) * day * (0.55 * pow(max(dot(n, half_), 0.), 90.) + 0.08 * pow(max(dot(n, half_), 0.), 9.));
+		c += shine * gloss * (1. - veil) * day * (0.45 * pow(max(dot(n, half_), 0.), 110.) + 0.05 * pow(max(dot(n, half_), 0.), 9.));
 	}
-	float rim = pow(1. - facing, 3.2);
+	float rim = pow(1. - facing, mix(5.6, 1.6, dense));
 	float dusk = smoothstep(-0.28, 0.5, dot(n, light));
-	c += toLinear(air) * rim * dusk * 0.8;
+	c += toLinear(air) * rim * dusk * mix(0.5, 1., dense) * (1. - 0.6 * haze.a);
+	// The more air there is, the more it glows itself instead of the ground below it.
+	c += mix(burning, heat.rgb * heat.a * 0.7 * (0.4 + 0.6 * facing), haze.a);
+	float night = 1. - smoothstep(-0.16, 0.04, dot(n, light));
+	if (!glowing && night > 0. && (townCount > 0 || spread > 0.)) {
+		float lamps = 0.;
+		if (living && spread > 0. && home > 0.) {
+			// More people live in more and larger towns, with villages and roads between them.
+			float busy = smoothstep(0.05, 0.7, home) * smoothstep(0.5 - 0.85 * spread, 0.8 - 0.7 * spread, noise(q * 3.7 + 60.) + 0.6 * noise(q * 9. + 20.) + 0.12);
+			float dense = busy * smoothstep(-0.25, 0.5, noise(q * 21.) + 0.5 * noise(q * 47.));
+			float bright = 0.05 + 1.9 * pow(spread, 4.);
+			lamps = 1.1 * cities(q * 23., 0.5 * busy, pixels / 23.) + cities(q * 53., 0.9 * dense, pixels / 53.) + 1.4 * cities(q * 110., 1.5 * dense, pixels / 110.);
+			lamps = (lamps + (0.05 + 0.1 * smoothstep(-0.2, 0.4, noise(q * 90.))) * dense * dense) * bright;
+			// A few towns are easy to see even where only a million people live. Fewer people than that leave them faint.
+			lamps += cities(q * 19. + 31., 0.21 * smoothstep(0.03, 0.3, home), pixels / 19.) * max(0., 0.62 * smoothstep(0.06, 0.18, spread) - bright);
+		}
+		vec3 eye = vec3(dot(ray, prime), dot(ray, side), dot(ray, pole)), middle = vec3(dot(toward, prime), dot(toward, side), dot(toward, pole));
+		for (int i = 0; bare && i < townCount; i++) {
+			// The body hides those behind its edge.
+			if (dot(towns[i].xyz, middle) * -away < 1.) continue;
+			// As far as the eye sees it, so that a port near the edge is no thinner than a pixel. One that is smaller fades.
+			vec3 aside = s - towns[i].xyz;
+			aside -= eye * dot(aside, eye);
+			float wide = max(towns[i].w, 0.9 * aa), d2 = dot(aside, aside) / (wide * wide);
+			if (d2 > 30.) continue;
+			lamps += (2.2 * exp(-1.4 * d2) + 0.09 * exp(-0.2 * d2)) * towns[i].w * towns[i].w / (wide * wide) * (0.6 + 100. * towns[i].w);
+		}
+		c += lamps * night * (1. - 0.97 * veil) * (1. - haze.a) * mix(vec3(1., 0.42, 0.1), vec3(1., 0.72, 0.36), min(lamps, 1.)) * 0.9 * (0.4 + 0.6 * facing);
+	}
 	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
 	c = pow(max(c, 0.), vec3(1. / 2.2));
 	// A speck is a mark on the map and shows its color from any side.
@@ -411,9 +562,9 @@ void main() {
 	c *= mix(0.74, 1., smoothstep(14., 90., pixels));
 	vec4 surfaceColor = vec4(c, 1.) * cover;
 	if (halo && h > 1. - aa) {
-		float out_ = (h - 1.) / 0.05;
+		float out_ = (h - 1.) / mix(0.02, 0.07, dense);
 		float side = smoothstep(-0.35, 0.6, dot(normalize(closest), light));
-		surfaceColor += vec4(air * exp(-2.6 * max(out_, 0.)) * side * 0.75 * smoothstep(10., 40., pixels), 0.) * (1. - cover);
+		surfaceColor += vec4(air * exp(-2.6 * max(out_, 0.)) * side * mix(0.45, 0.95, dense) * smoothstep(10., 40., pixels), 0.) * (1. - cover);
 	}
 	color = surfaceColor * share;
 	if (cover <= 0. && color.r + color.g + color.b < 0.003) discard;

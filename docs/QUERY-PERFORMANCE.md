@@ -8,6 +8,9 @@ The collector runs inside `maintain`, on its own connection. If it fails, it log
 one line, waits and tries again; maintenance goes on. Only one collector runs per
 database.
 
+It can't tell whether a search answered in full. For that, see
+[search requests](SEARCH-REQUESTS.md).
+
 ## Set up
 
 Collection needs PostgreSQL 17 or later and the `edda_galaxy` schema

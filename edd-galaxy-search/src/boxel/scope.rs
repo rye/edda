@@ -104,16 +104,7 @@ impl Scope {
 			.into_iter()
 			.filter(|class| classes.is_empty() || classes.contains(class))
 			.map(|class| {
-				let at = |position| Cube::at(class as u8, position);
-				let (low, high) = (at(low_ly)?, at(high_ly)?);
-				// The bounds of a boxel touch its neighbors without having any space
-				// in common with them.
-				let last = std::array::from_fn(|axis| {
-					let at = high.position()[axis];
-					let is_edge = high.corner_ly()[axis] >= high_ly[axis];
-					at - u16::from(is_edge && at > low.position()[axis])
-				});
-				let high = Cube::new(class as u8, last)?;
+				let (low, high) = bounds.cubes(class as u8)?;
 				Some(Cubes { low, high })
 			})
 			.collect::<Option<Vec<_>>>()

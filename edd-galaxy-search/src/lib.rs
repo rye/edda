@@ -13,6 +13,7 @@ mod analyzed;
 mod batch;
 mod body;
 mod boxel;
+pub mod boxel_estimate;
 mod broker;
 mod carrier;
 mod directory;

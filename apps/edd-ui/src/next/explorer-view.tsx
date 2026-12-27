@@ -18,6 +18,8 @@ import {
 import { runSearch } from "./search-api";
 import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
+import { useMapAudio, type MapCues } from "./explorer/audio/controls";
+import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { ControlsHelp } from "./explorer/controls-help";
 import { ExplorerToolbar, MapButtons, buttonsKey, rememberedButtons } from "./explorer/toolbar";
@@ -206,6 +208,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [camera, setCameraState] = useState(initial.camera);
 	const [layer, setLayer] = useState<Layer>(initial.layer);
 	const [age, setAge] = useState(initial.age);
+	const cues = useRef<MapCues | null>(null);
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
@@ -248,6 +251,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			projectionGoal.current = undefined;
 			setCameraState(cameraRef.current);
 		}
+		cues.current?.cancel();
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
 		gliding.current = false;
@@ -286,9 +290,11 @@ function Explorer({ coverage, explorer, credentials }: {
 		const target = clampTarget(to);
 		if (reducedMotion()) {
 			moveCamera(target, true);
+			if (from.mode === target.mode) cues.current?.select();
 			return;
 		}
 		if (from.mode !== target.mode) projectionGoal.current = target;
+		else cues.current?.depart();
 		orbitAddress.current = around;
 		const start = performance.now();
 		const duration = around ? orbitApproachMs : ms;
@@ -298,9 +304,12 @@ function Explorer({ coverage, explorer, credentials }: {
 			if (elapsed >= duration) projectionGoal.current = undefined;
 			if (around && elapsed >= duration) {
 				if (!arrived) setOrbitAnchor(target);
-				arrived = true;
 				cameraRef.current = orbit(target, (elapsed - duration) * orbitDegreesPerSecond / 1000, 0);
 			} else cameraRef.current = flyTo(from, target, elapsed / duration);
+			if (!arrived && elapsed >= duration) {
+				arrived = true;
+				cues.current?.arrive();
+			}
 			setCameraState(cameraRef.current);
 			flight.current = around || elapsed < duration ? window.requestAnimationFrame(tick) : 0;
 		};
@@ -448,7 +457,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	const focusSelection = useCallback((next: string, point: Vec3, travel: boolean, autoOrbit = orbitEnabled) => {
 		const from = projectionGoal.current ?? cameraRef.current;
 		const around = autoOrbit && from.mode === "3d";
-		if (!travel && !around) return;
+		if (!travel && !around) {
+			cues.current?.select();
+			return;
+		}
 		const state = sync.current;
 		state.first = false;
 		state.open = true;
@@ -522,8 +534,14 @@ function Explorer({ coverage, explorer, credentials }: {
 		cameraRef.current = next;
 		if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
 	}, [cancelReplay, cancelFlight, commit]);
+	const systemShare = useRef(0);
+	const maintains = credentials.canMaintain !== false;
+	const [tuningOpen, setTuningOpen] = useState(() => (location.search as Record<string, unknown>).tune === "sound");
+	const settings = useTuning(maintains);
+	const audio = useMapAudio({ camera: cameraRef, selected: selectedPosition, cues, systemShare, tuning: settings.tuning });
 	const orrery = useOrrery({
-		mapButtons, available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
+		mapButtons, systemShare, mute: audio.state === "on" ? audio.toggle : undefined,
+		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
 		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
 		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),
 		starAt: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 24) ?? undefined : undefined, [source, frame, viewport]),
@@ -960,7 +978,6 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 	};
 
-	const maintains = credentials.canMaintain !== false;
 	const status = sourceStatus(source, explorer, maintains, choice);
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
@@ -997,7 +1014,9 @@ function Explorer({ coverage, explorer, credentials }: {
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
 			performance={{ on: profile.open, toggle: () => profile.setOpen(!profile.open), busy: !!profile.active }}
-			help={{ on: helpOpen, toggle: () => setHelpOpen(open => !open) }} options={optionsButton} />
+			help={{ on: helpOpen, toggle: () => setHelpOpen(open => !open) }} options={{
+				button: optionsButton, audio, tuning: maintains ? { on: tuningOpen, toggle: () => setTuningOpen(open => !open) } : undefined,
+			}} />
 		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}>
 			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
@@ -1075,6 +1094,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			</div>
 			<p className="visually-hidden" aria-live="polite">{announce}</p>
 		</div>
+		{maintains && tuningOpen && <TuningPanel settings={settings} inert={orrery.covered || orrery.moving} live={{ distance: camera.distance, audio,
+			fly: distance => fly({ ...cameraRef.current, distance }),
+			close: () => { setTuningOpen(false); optionsButton.current?.focus(); },
+		}} />}
 		{orrery.layer}
 	</section>;
 }

@@ -26,6 +26,7 @@ export type EngineState = "loading" | "ready" | "no-graphics" | "no-script";
 
 export type LayerProps = {
 	mapButtons: boolean;
+	mute?: () => void;
 	root: RefObject<HTMLDivElement | null>;
 	engine: RefObject<Engine | undefined>;
 	/** On the way in or out, or there. */
@@ -50,7 +51,7 @@ export type LayerProps = {
 const maxPixelRatio = 2;
 const clickButton = (event: PointerEvent) => event.button === 0 || event.button === 2;
 
-export function OrreryLayer({ mapButtons, root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded }: LayerProps) {
+export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
 	/** The one to draw. A system of which nobody has reported anything has none. */
 	const drawable = model?.order.length ? model : undefined;
@@ -335,6 +336,7 @@ export function OrreryLayer({ mapButtons, root, engine, phase, name, record, tro
 		</p>
 		<header ref={head} className="orr-head">
 			{!embedded && <button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>}
+			{mute && <button type="button" onClick={mute} aria-label="Mute map sound">Mute</button>}
 			<div className="orr-title">
 				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}

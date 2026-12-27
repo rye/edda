@@ -14,6 +14,28 @@ pub(crate) const LEGACY_BRIDGE: &str = include_str!("../../apps/edd-ui/src/next/
 pub(crate) const PAGE: &str = include_str!("../../apps/edd-ui/src/next/page.html");
 pub(crate) const MANIFEST: &str = include_str!("../../apps/edd-ui/src/next/manifest.json");
 
+// Only these original loops and cue samples are public map assets.
+pub(crate) fn map_sound(path: &str) -> Option<&'static [u8]> {
+	macro_rules! sample {
+		($name:literal) => {
+			include_bytes!(concat!(
+				"../../apps/edd-ui/src/next/explorer/audio/",
+				$name,
+				".mp3"
+			))
+		};
+	}
+	Some(match path {
+		"/next/audio/bed.mp3" => sample!("bed"),
+		"/next/audio/spark.mp3" => sample!("spark"),
+		"/next/audio/flight.mp3" => sample!("flight"),
+		"/next/audio/cello.mp3" => sample!("cello"),
+		"/next/audio/pad.mp3" => sample!("pad"),
+		"/next/audio/radio.mp3" => sample!("radio"),
+		_ => return None,
+	})
+}
+
 macro_rules! legacy {
 	($($name:literal),* $(,)?) => {
 		&[$(($name, include_bytes!(concat!("../../edd-ingest-api/src/dashboard/", $name)))),*]

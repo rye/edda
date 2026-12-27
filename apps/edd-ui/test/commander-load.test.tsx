@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { CommanderReads, FactionReputation } from "../src/next/commander-api";
 import { changedBy, knownEvents } from "../src/next/commander/changes";
 import { refreshLimits, withFirstPage, type ReadName } from "../src/next/commander/reads";
+import { patience } from "../src/next/private-reads";
 import { openCommander, type CommanderPage } from "./commander-page";
 
 let page: CommanderPage | undefined;
@@ -36,12 +37,15 @@ test("a place that something else holds only delays a read, and the old values s
 	page.server.places = 0;
 	page.reads.openMissions.page.rows[0].title = "Deliver a newer thing";
 	const asked = page.asked("openMissions");
+	// Long enough that the last repeat is still to come when the page is checked, also on a slow machine.
+	patience.wait = 200;
 	const refreshed = page.refresh();
 	await page.until(() => page.asked("openMissions") >= asked + 2);
 	expect(page.text()).toContain("Deliver 40 units of Beer");
 	expect(page.all('main [role="alert"]')).toEqual([]);
 	expect(page.text()).not.toContain("could not be refreshed");
 	page.server.places = 2;
+	patience.wait = 1;
 	await refreshed;
 	expect(page.text()).toContain("Deliver a newer thing");
 	// Without an end it is a failure, and says so.

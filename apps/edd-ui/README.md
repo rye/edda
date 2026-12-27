@@ -40,6 +40,7 @@ shows a message with the section links.
 | Slow queries | `/backend/query-performance` | [Findings](#slow-queries), the costliest database statements and the state of the collector |
 | Snapshots | `/backend/snapshots` | Totals of the store and import snapshots, the coverage each one recorded, and density |
 | Storage | `/backend/storage` | Database sizes, activity and maintenance operations |
+| Map sound | `/backend/map-sound` | Tune the galaxy map soundscape in this browser and open the live controls |
 
 Only the open section is mounted, so only its feeds are requested. Live capture
 polls its feed every second while it is open, and leaving it clears its retained
@@ -393,6 +394,21 @@ A manual check adds its report to `maintenance.json` as `manual_request`. Errors
 the last scheduled check, archive recovery and the recovery command of a broken
 chain stay there and in the status row. A manual import that extends coverage past
 the break removes the break. Other errors stay until the next scheduled check.
+
+### Galaxy map sound
+
+On the galaxy map, choose **Options → Map sound** to enable sound and adjust
+volume. Audio starts off. The browser fetches the six original audio samples
+only when you enable it. As you zoom into a system, the sound clears as
+the planets appear. **Mute** in the system header stops playback, as
+does leaving the explorer.
+
+Administrators can choose **Maintenance → Map sound → Tune on the galaxy map**
+or **Options → Tune map sound**. Choose **Listen**, select a scale and fly to
+its anchor, then adjust the layers while moving the camera. The drone, pan,
+rotation, zoom and automatic navigation cues blend between anchors in log
+distance. Tuning is local to the browser. Export a mix to keep a separate
+copy, or restore Parallax to return to the defaults.
 
 ### Add a Maintenance section
 

@@ -17,7 +17,8 @@ const guest = (mode: Mode): Mode => ({
 		return mode.extra!({ ...rest, documented_farms: Array.isArray(farms) ? farms.map((farm: object) => ({ ...farm, system_address: null })) : undefined });
 	}),
 });
-export const guestModes: readonly Mode[] = modes.map(guest);
+/** Nobody offers the search for colonies to visitors, and its results are links to pages that need an account. */
+export const guestModes: readonly Mode[] = modes.filter(({ id }) => id !== "colonies").map(guest);
 const byId = (id: string) => guestModes.find(mode => mode.id === id)!;
 
 const modeOf: Readonly<Record<string, string>> = { markets: "commodities", stations: "stations", systems: "systems", bodies: "exploration", materials: "farming" };

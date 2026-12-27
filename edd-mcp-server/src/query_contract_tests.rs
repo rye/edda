@@ -126,7 +126,7 @@ fn every_search_near_a_point_explains_an_incomplete_answer() {
 		}
 		searches += 1;
 	}
-	assert_eq!(searches, 9);
+	assert_eq!(searches, 10);
 }
 
 #[test]

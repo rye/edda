@@ -659,6 +659,7 @@ async fn every_kind(router: &Router, query: &Value) {
 			json!([]),
 		),
 		("changes", query.clone(), "/rows", json!([])),
+		("colonies", query.clone(), "/rows", json!([])),
 		(
 			"read-systems",
 			json!({"systems": ["Sol", "Nowhere"], "stations": true}),

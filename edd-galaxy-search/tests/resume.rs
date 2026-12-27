@@ -8,9 +8,9 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	BodyOrder, BodySearch, Checkpoint, Found, MarketOrder, MarketSearch, Near, Side, StationSearch,
-	SystemSearch, data_version, find_bodies, find_hotspots, find_markets, find_stations,
-	find_systems,
+	BodyOrder, BodySearch, Checkpoint, ColonySearch, Found, MarketOrder, MarketSearch, Near, Side,
+	StationSearch, SystemSearch, data_version, find_bodies, find_colonies, find_hotspots,
+	find_markets, find_stations, find_systems,
 	measure::{Meter, Stop, Strategy, Work},
 	resumable,
 };
@@ -92,13 +92,37 @@ struct Galaxy {
 	db: PgConnection,
 }
 
+/// The same systems, each with one that nobody lives in 3 light-years above it. The
+/// farthest of those are the best to claim.
+fn frontier() -> Vec<Value> {
+	let mut all = systems();
+	for number in 1..=all.len() {
+		let at = ["x", "z"].map(|axis| all[number - 1]["coords"][axis].as_f64().unwrap());
+		let address = address([at[0], 3.0, at[1]], 10_000 + number as u64);
+		let bodies: Vec<_> = (1..=1 + number as u64 / 12)
+			.map(|id| {
+				json!({
+					"bodyId": id, "id64": address + (id << 55), "name": format!("Empty {number} {id}"),
+					"type": "Planet", "subType": "Rocky body", "updateTime": AT, "isLandable": true,
+					"distanceToArrival": 10 * id,
+				})
+			})
+			.collect();
+		all.push(json!({
+			"id64": address, "name": format!("Empty {number}"), "date": AT, "population": 0,
+			"coords": {"x": at[0], "y": 3.0, "z": at[1]}, "bodies": bodies,
+		}));
+	}
+	all
+}
+
 impl Galaxy {
-	async fn new() -> Result<Self> {
+	async fn new(systems: &[Value]) -> Result<Self> {
 		let server = IsolatedPostgres::start().await?;
 		let database = server.create_database().await?;
 		let mut db = database.connect().await?;
 		install(&mut db).await?;
-		let reports = systems()
+		let reports = systems
 			.iter()
 			.map(|system| spansh::read(system.to_string().as_bytes()))
 			.collect::<Result<Vec<_>, _>>()?;
@@ -137,6 +161,7 @@ enum Search {
 	Bodies(BodySearch),
 	Stations(StationSearch),
 	Markets(MarketSearch),
+	Colonies(ColonySearch),
 }
 
 impl Search {
@@ -154,6 +179,7 @@ impl Search {
 				Self::Bodies(search) => find_bodies(db, search, near, time).await,
 				Self::Stations(search) => find_stations(db, search, near, time).await,
 				Self::Markets(search) => find_markets(db, search, near, time).await,
+				Self::Colonies(search) => find_colonies(db, search, near, time).await,
 			}
 		};
 		let (found, left) = meter.scope(resumable(from, search)).await;
@@ -206,7 +232,7 @@ async fn compare(db: &mut PgConnection, search: &Search, near: &Near) -> Result<
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn many_short_searches_find_what_one_long_search_finds() -> Result<()> {
-	let mut galaxy = Galaxy::new().await?;
+	let mut galaxy = Galaxy::new(&systems()).await?;
 	let gold = |side, order| MarketSearch {
 		commodity: Some("gold".into()),
 		side,
@@ -261,8 +287,22 @@ async fn many_short_searches_find_what_one_long_search_finds() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
+async fn a_search_for_colonies_goes_on_as_well() -> Result<()> {
+	let mut galaxy = Galaxy::new(&frontier()).await?;
+	let search = Search::Colonies(ColonySearch::default());
+	let mut most = 0;
+	// Its shells are smaller, so all of the galaxy would take a while.
+	for near in [near(260.0, 7), near(250.0, 100), near(70.0, 31)] {
+		most = most.max(compare(&mut galaxy.db, &search, &near).await?);
+	}
+	assert!(most >= 1, "no search was cut off after a shell");
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
 async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
-	let mut galaxy = Galaxy::new().await?;
+	let mut galaxy = Galaxy::new(&systems()).await?;
 	let db = &mut galaxy.db;
 	let search = Search::Systems(SystemSearch {
 		min_population: Some(25),
@@ -311,7 +351,7 @@ async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn every_commit_gives_the_data_another_version() -> Result<()> {
-	let mut galaxy = Galaxy::new().await?;
+	let mut galaxy = Galaxy::new(&systems()).await?;
 	let db = &mut galaxy.db;
 	let first = data_version(db).await?;
 	find_systems(db, &SystemSearch::default(), &near(50.0, 5), LONG).await?;

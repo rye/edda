@@ -18,7 +18,7 @@ use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use std::time::{Duration, Instant};
 
 /// How far from an inhabited system a claim can be made, in light-years.
-const RANGE: f32 = 15.0;
+pub(crate) const RANGE: f32 = 15.0;
 
 /// Bodies that a system must have.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -88,7 +88,8 @@ pub struct SystemSearch {
 	/// `compromised_nav_beacon`, `conflict_zone_high`, `tourist_beacon` or titan.
 	pub signals: Vec<String>,
 	/// Only uninhabited systems within reach of an inhabited one, 15 light-years,
-	/// that could be claimed for colonization.
+	/// that could be claimed for colonization. A system with a construction site or
+	/// with a station of an unknown type does not count.
 	pub colonizable: bool,
 	/// Adds survey evidence and counts of leads within 30 ly among returned systems.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -423,8 +424,7 @@ impl<'a> Plan<'a> {
 			query.push(") >= ").push_bind(*count);
 		}
 		if search.colonizable {
-			query.push(" AND coalesce(s.population, 0) = 0 AND NOT EXISTS (
-					SELECT FROM galaxy.station AS h WHERE h.system_address = s.address AND h.kind NOT IN (7, 8, 9))");
+			query.push(" AND ").push(UNCLAIMED);
 			if !self.has_departure() {
 				query.push(format!(
 					" AND EXISTS (SELECT FROM galaxy.system AS n WHERE {}
@@ -436,12 +436,12 @@ impl<'a> Plan<'a> {
 	}
 }
 
-const DISTANCE_SQUARED: &str =
+pub(crate) const DISTANCE_SQUARED: &str =
 	"(n.x::float8 - s.x) ^ 2 + (n.y::float8 - s.y) ^ 2 + (n.z::float8 - s.z) ^ 2";
 
 // For a 30 ly radius also visit the middle cell on each axis. The final
 // distance check is spherical, before any rounding for display.
-fn neighboring_cells(support: bool) -> String {
+pub(crate) fn neighboring_cells(support: bool) -> String {
 	let offsets = if support {
 		"(-30::real),(0::real),(30::real)"
 	} else {
@@ -452,41 +452,56 @@ fn neighboring_cells(support: bool) -> String {
 		FROM (VALUES {offsets}) AS a (dx), (VALUES {offsets}) AS b (dy), (VALUES {offsets}) AS c (dz)))")
 }
 
+/// SQL for a station `t` that stays in its system and has a System Colonisation contact.
+/// Carriers have no such contact, so one of an unknown type is no carrier.
+pub(crate) const CONTACT: &str =
+	"(t.kind IS NULL OR t.kind NOT IN (7,8,9)) AND 40 = ANY(t.services)";
+
+/// SQL for a system `s` that nobody lives in and that has no station of its own, nor
+/// one of an unknown type.
+const UNCLAIMED: &str = "coalesce(s.population, 0) = 0 AND NOT EXISTS (
+	SELECT FROM galaxy.station AS h WHERE h.system_address = s.address
+		AND (h.kind IS NULL OR h.kind NOT IN (7, 8, 9)))";
+
 /// Match the owner and service on a single fixed station. The claim
 /// station and the system it orbits can have different controllers.
 #[derive(Clone, Copy, Default)]
-struct Claim {
-	faction: Option<i32>,
-	allegiance: Option<i16>,
+pub(crate) struct Claim {
+	pub faction: Option<i32>,
+	pub allegiance: Option<i16>,
 }
 
 impl Claim {
-	fn required(self) -> bool {
+	pub(crate) fn required(self) -> bool {
 		self.faction.is_some() || self.allegiance.is_some()
 	}
 
-	fn join(self, query: &mut QueryBuilder<Postgres>) {
+	pub(crate) fn join(self, query: &mut QueryBuilder<Postgres>) {
 		query.push(format!(
 			" JOIN LATERAL (
 			SELECT t.id::text AS id, coalesce(t.given_name || ' ' || t.name, t.name) AS name,
 				(SELECT name FROM galaxy.faction WHERE id = t.faction_id) AS faction,
 				{} AS allegiance, t.arrival_ls, t.docked_at,
 				('{{small,medium,large}}'::text[])[{}] AS largest_pad
-			FROM galaxy.station t WHERE t.system_address = n.address AND t.kind NOT IN (7,8,9)
-			AND 40 = ANY(t.services)",
+			FROM galaxy.station t WHERE t.system_address = n.address AND {CONTACT}",
 			name_of(&ALLEGIANCE, "t.allegiance"),
 			crate::station::LARGEST_PAD
 		));
+		self.push_owner(query);
+		query.push(format!(
+			" ORDER BY {} DESC NULLS LAST, t.arrival_ls, t.id LIMIT 1) port ON true ",
+			crate::station::LARGEST_PAD
+		));
+	}
+
+	/// Adds the conditions for the owner of the station `t`.
+	pub(crate) fn push_owner(self, query: &mut QueryBuilder<Postgres>) {
 		if let Some(id) = self.faction {
 			query.push(" AND t.faction_id = ").push_bind(id);
 		}
 		if let Some(id) = self.allegiance {
 			query.push(" AND t.allegiance = ").push_bind(id);
 		}
-		query.push(format!(
-			" ORDER BY {} DESC NULLS LAST, t.arrival_ls, t.id LIMIT 1) port ON true ",
-			crate::station::LARGEST_PAD
-		));
 	}
 }
 

@@ -21,7 +21,7 @@ const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/galaxy/systems";
 const explorationPath = "/v1/dashboard/search/galaxy/bodies";
-const [commodities, stations, systems, exploration, farming] = modes;
+const [commodities, stations, colonies, systems, exploration, farming] = modes;
 const materialsPath = "/v1/dashboard/search/galaxy/materials";
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
@@ -194,6 +194,8 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		[stations, { services: "Refuel,Search and Rescue", include_carriers: "true" }, "?mode=stations&services=Refuel%2CSearch+and+Rescue&include_carriers=true"],
 		[stations, { module: "Frame Shift Drive", module_class: "5", module_rating: "A", ship: "Anaconda", max_age_days: "7" },
 			"?mode=stations&module=Frame+Shift+Drive&module_class=5&module_rating=A&ship=Anaconda&max_age_days=7"],
+		[colonies, { supplies: "10", special: "0", must_have: "landable_rocky,life", claim_faction: "Synthetic Company", departure_power: "yuri_grom", home_system: "Aster", min_landable: "4", radius_ly: "150", system: address },
+			`?mode=colonies&supplies=10&special=0&must_have=landable_rocky%2Clife&claim_faction=Synthetic+Company&departure_power=yuri_grom&radius_ly=150&home_system=Aster&min_landable=4&system=${address}`],
 		[systems, { q: address }, `?mode=systems&q=%22${address}%22`],
 		[systems, { star_classes: "K,DA", min_population: "1", max_population: "5000", allegiances: "Pilots Federation", min_bodies: "0", min_age_days: "30", radius_ly: "500", system: address },
 		`?mode=systems&min_population=1&max_population=5000&min_bodies=0&min_age_days=30&radius_ly=500&star_classes=K%2CDA&allegiances=Pilots+Federation&system=${address}`],
@@ -289,16 +291,11 @@ test("each mode builds the request its route accepts", () => {
 		[{ min_bio_count: "3" }, [{ name: "biological", min_count: 3 }]],
 		[{ genus: "Brain Trees" }, [{ name: "Brain Trees" }]],
 	] as const) expect(request(exploration, { kind: "biology", ...fields })).toEqual(bodies({ signals }));
-	expect(request(systems, { survey: "footfall", min_leads: "3", metal: "true", rocky: "true",
-		departure_faction: "East India Company", colonizable: "true", departure_power: "arissa_lavigny_duval",
-		acquisition_power: "arissa_lavigny_duval" }).body!.filter).toEqual({
-		survey: "footfall", departure_faction: "East India Company", colonizable: true,
-		departure_power: "arissa_lavigny_duval", acquisition_power: "arissa_lavigny_duval",
-		bodies: [{ like: { classes: ["rocky"], landable: true } },
-			{ like: { no_footfall: true }, min_count: 3 }, { like: { classes: ["high_metal_content"] } }],
+	expect(request(systems, { survey: "footfall", min_leads: "3", acquisition_power: "arissa_lavigny_duval" }).body!.filter).toEqual({
+		survey: "footfall", acquisition_power: "arissa_lavigny_duval", bodies: [{ like: { no_footfall: true }, min_count: 3 }],
 	});
 	expect(request(systems, { survey: "scanned_only" }).body!.filter).toEqual({ survey: "scanned_only" });
-	expect(request(systems, { survey: "", min_leads: "9", rocky: "true" }).body!.filter).toEqual({});
+	expect(request(systems, { survey: "", min_leads: "9" }).body!.filter).toEqual({});
 	expect(request(systems, { catalog: "undated,no_total,missing_bodies", survey: "overview" }).body!.filter)
 		.toEqual({ catalog: ["missing_bodies", "no_total", "undated"], survey: "overview" });
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
@@ -379,7 +376,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, value, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
-			.toEqual([["Commodities", "page"], ["Stations", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
+			.toEqual([["Commodities", "page"], ["Stations", null], ["Colonization", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
 		await submit();
 		expect(text(".search-problem")).toBe("Enter a value.");
 		expect(document.activeElement).toBe(get('[name="commodity"]'));
@@ -961,26 +958,19 @@ test("service choices change only the services, wait for a submit and mark the e
 	});
 });
 
-test("expansion presets separate claim ownership, Imperial allegiance and populated acquisitions", async () => {
+test("presets for systems find influence and possible acquisitions", async () => {
 	const arissa = "arissa_lavigny_duval";
-	const colony = { max_population: 0, colonizable: true, survey: "overview",
-		bodies: [{ like: { classes: ["rocky"], landable: true } }] };
 	const row = {
 		address, name: "Target", distance_ly: 45, position_ly: [45, 0, 0],
-		departure: { name: "Source", controlling_faction: "Different owner", distance_ly: 9,
-			claim_station: { id: "35", name: "Claim Port", faction: "East India Company", largest_pad: "large", arrival_ls: 789 } },
 		support: { name: "Anchor", distance_ly: 18, power_state: "fortified" },
 		powers: [arissa], power_state: "unoccupied", controlling_faction: "Local faction",
 		factions: [{ name: "Local faction", influence_percent: 55 }, { name: "East India Company", influence_percent: 22.1, pending_states: ["expansion"] }],
 	};
-	await page("/search", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
+	await page("/search?mode=systems", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
 		async ({ click, submit, calls, text, waitFor, set }) => {
-			await click(".search-modes a", "Systems");
 			await set("radius_ly", "125");
 			for (const [label, filter, reported] of [
 				["EIC influence", { min_population: 1, faction: "East India Company" }, "Expansion"],
-				["EIC colonies", { ...colony, claim_faction: "East India Company" }, "Different owner"],
-				["Imperial colonies in Arissa’s reach", { ...colony, claim_allegiance: "empire", acquisition_power: arissa }, "Fortified"],
 				["Arissa acquisition targets", { min_population: 1, power_states: ["unoccupied"], acquisition_power: arissa }, "Unoccupied"],
 			] as const) {
 				const before = calls.length;
@@ -990,40 +980,131 @@ test("expansion presets separate claim ownership, Imperial allegiance and popula
 				await waitFor(() => calls.length > before && text(".search-results").includes(reported));
 				expect(calls[before].body).toEqual({ filter, radius_ly: 125, limit: 100 });
 				if ("faction" in filter) expect(text(".search-results")).toContain("22.1");
-				if ("claim_faction" in filter) {
-					expect(text(".search-results")).toContain("Claim Port");
-					expect(text(".search-results")).toContain("East India Company");
-				}
-				if ("power_states" in filter) expect(text(".search-results")).not.toContain("Claim Port");
 			}
 		});
 });
 
-test("the colony preset waits for submission and ranks matching pockets", async () => {
-	const row = (name: string, leads: number) => ({
-		address: String(leads), name, distance_ly: leads, position_ly: [leads, 0, 0],
-		survey: { footfalls: 3, footfalls_within_30_ly: leads, nearest_rocky: "B 4", rocky: 1 },
-		departure: { name: "Source", distance_ly: 14.2, power: "arissa_lavigny_duval" },
-		support: { name: "Anchor", distance_ly: 25, power_state: "stronghold" },
-	});
-	await page("/search", () => Response.json({ center_context: confirmed, search_complete: true,
-		rows: [row("Near", 3), row("Cluster", 12)] }), async fixture => {
-		const { click, set, calls, submit, text, waitFor } = fixture;
-		await click(".search-modes a", "Systems");
-		await set("radius_ly", "75");
-		const before = calls.length;
-		await click("button", "Fill EIC + Arissa colony search");
-		expect(calls).toHaveLength(before);
-		expect(text(".search-form")).toContain("CMM Composite");
+const score = (score: number, ...reasons: object[]) => ({ score, reasons });
+const people = { address: "77", name: "Source", distance_ly: 9.5, population: 2_000_000, economy: "refinery", second_economy: "none", power: "yuri_grom", power_state: "stronghold" };
+const colonyRow = (name: string, supplies: number, fields: object = {}) => ({
+	address, name, distance_ly: 20, home_distance_ly: 20, position_ly: [1, 2, 3], star_class: "K", body_count: 9, updated_at: days(3), total: supplies / 2,
+	scores: {
+		supplies: score(supplies, { fact: "near_landable_rocky", count: 1, points: 10 }, { fact: "landable_rocky", count: 2, points: 50 }),
+		room: score(0), special: score(0), location: score(32, { fact: "home", distance_ly: 20, points: 32 }),
+	},
+	scan: { state: "partial", reported_total: 9, known: 7, scanned: 6 },
+	bodies: { stars: 1, planets: 6, landable: 4, kinds: [{ class: "rocky", count: 2, landable: 2 }] },
+	refinery_world: { body_id: 3, name: `${name} 3`, arrival_ls: 640 }, rings: [], port_economies: [{ economy: "refinery", bodies: 2 }],
+	inhabited_within_15_ly: 1, nearest_inhabited: people, supply_hub: people, power_support: people,
+	claim_station: { id: market, name: "Claim Port", faction: "East India Company", allegiance: "empire", arrival_ls: 789, docked_at: days(6), largest_pad: "large", distance_ly: 9.5, system: people }, warnings: [],
+	...fields,
+});
+const colonyPath = "/v1/dashboard/search/galaxy/colonies";
+
+test("a colony search asks for what matters, and its cards say why, what is unknown and what to check", async () => {
+	const unscanned = {
+		scores: { supplies: score(0), room: score(0), special: score(0), location: score(32, { fact: "home", distance_ly: 20, points: 32 }) },
+		scan: { state: "none", reported_total: null, known: 0, scanned: 0 }, bodies: { stars: 0, planets: 0, landable: 0, kinds: [] }, refinery_world: null, port_economies: [], claim_station: null,
+		warnings: [{ kind: "colonization_beacon", name: null, seen_at: days(40) }, { kind: "unknown_population", name: null, seen_at: null }],
+	};
+	const short = { name: null, scan: undefined, bodies: undefined, rings: undefined, port_economies: undefined, claim_station: null, details_missing: true, address: "43" };
+	const rows = [colonyRow("Rocky", 74), colonyRow("Empty", 60, { address: "42", total: 8, ...unscanned }), colonyRow("", 10, { ...short, total: 7 })];
+	await page("/search", () => Response.json({ center_context: confirmed, search_complete: true, rows }), async fixture => {
+		const { all, calls, click, get, set, submit, text, value, waitFor } = fixture;
+		await click(".search-modes a", "Colonization");
+		await waitFor(() => calls.length === 1);
+		expect(calls[0]).toMatchObject({ path: colonyPath, body: { radius_ly: 100, limit: 20, filter: { weights: { supplies: 5, room: 5, special: 5, location: 5 } } } });
+		expect(all(".search-form [type=range]").map(slider => slider.getAttribute("name"))).toEqual(["supplies", "room", "special", "location"]);
+		expect(text(".search-form")).toContain("It can’t see claims, permits, free building sites or what a port will produce");
+
+		await click("button", "Self-sufficient");
+		expect([value("supplies"), value("room"), value("special"), value("location")]).toEqual(["10", "5", "1", "3"]);
+		await click(".search-options label input", undefined);
+		await set("departure_power", "yuri_grom");
+		await set("claim_faction", "East India Company");
+		expect(calls).toHaveLength(1);
 		await submit();
-		await waitFor(() => text(status).includes("Most leads first"));
-		expect(calls[before]).toMatchObject({ path: systemPath, body: { radius_ly: 75, limit: 100, filter: {
-			survey: "footfall", max_population: 0, colonizable: true, departure_faction: "East India Company", claim_faction: "East India Company",
-			departure_power: "arissa_lavigny_duval", acquisition_power: "arissa_lavigny_duval",
-			bodies: [{ like: { classes: ["rocky"], landable: true } }, { like: { no_footfall: true }, min_count: 3 }],
-		} } });
-		expect(names(fixture)).toEqual(["Cluster", "Near"]);
-		for (const label of ["B 4", "Source", "14.2 ly", "Stronghold", "25 ly"]) expect(text(".search-results")).toContain(label);
+		await waitFor(() => calls.length === 2 && all(".search-card").length === 3);
+		expect(calls[1].body).toEqual({ radius_ly: 100, limit: 20, filter: {
+			weights: { supplies: 10, room: 5, special: 1, location: 3 }, must_have: ["landable_rocky"], claim_faction: "East India Company", departure_power: "yuri_grom",
+		} });
+
+		expect(names(fixture)).toEqual(["Rocky", "Empty", "Unnamed system"]);
+		const [rocky, empty, unread] = all(".search-card").map(card => card.textContent!.replace(/\s+/g, " "));
+		expect(rocky).toContain("37 of 100");
+		// The reason with the most points comes first.
+		expect(rocky).toContain("Own supplies742 landable rocky worlds1 rocky world within 2,000 ls");
+		for (const said of ["6 of 9 bodies scanned", "20 ly from the start", "Claim Port in Source", "Owned by East India Company. Contact seen 6 days ago.", "Ports would lean toRefinery", "Rocky 3, 640 ls from the star, has a site for a Civilian surface port", "Yuri Grom", "2 landable rocky worlds +50", "(74 × 10 + 0 × 5 + 0 × 1 + 32 × 3) ÷ 19 = 37", "Special worlds0Nothing known that counts."]) expect(rocky).toContain(said);
+		// Nobody looked, which is not the same as nothing.
+		for (const said of ["Not scanned", "Own suppliesUnknownNobody scanned it.", "No contact known", "A colonization beacon was reported here. It belongs to a claim, which may have ended since. Reported 1 month ago.", "Nobody reported whether people live here."]) expect(empty).toContain(said);
+		expect(empty).not.toContain("landable world");
+		// It was not read, which is not the same as none.
+		expect(unread).toContain("ran out of time");
+		expect(unread).not.toContain("No contact known");
+		expect(get<HTMLAnchorElement>('.search-card a[href^="/explorer"]').getAttribute("href")).toContain(`system=${address}`);
+
+		await set("location", "0");
+		expect(text(".search-status")).toContain("The form has changed");
+	});
+});
+
+test("colony results can be sorted by each score", async () => {
+	const rows = [colonyRow("First", 40, { total: 90 }), colonyRow("Second", 80, { total: 50, address: "42", distance_ly: 3 })];
+	await page("/search?mode=colonies", () => Response.json({ center_context: confirmed, search_complete: true, rows }), async fixture => {
+		await fixture.waitFor(() => names(fixture).length === 2);
+		expect(names(fixture)).toEqual(["First", "Second"]);
+		await fixture.type(".search-results select", "supplies");
+		expect(names(fixture)).toEqual(["Second", "First"]);
+		await fixture.type(".search-results select", "distance");
+		expect(names(fixture)).toEqual(["Second", "First"]);
+	});
+});
+
+test("an old link to a search for colonies among systems opens Colonization and says what is left out", async () => {
+	await page(`/search?mode=systems&survey=footfall&min_leads=3&colonizable=true&max_population=0&rocky=true&metal=true&claim_faction=East+India+Company&departure_power=Arissa+Lavigny-Duval&radius_ly=75&limit=100&system=${address}`,
+		({ path }) => path.startsWith("/v1/galaxy/system") ? Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null }) : Response.json({ center_context: confirmed, search_complete: true, rows: [colonyRow("Rocky", 74)] }),
+		async ({ all, calls, get, submit, text, value, waitFor }) => {
+			expect(get(".search-modes [aria-current=page]").textContent).toBe("Colonization");
+			expect([value("claim_faction"), value("departure_power"), value("radius_ly")]).toEqual(["East India Company", "arissa_lavigny_duval", "75"]);
+			await waitFor(() => calls.some(({ path }) => path === colonyPath) && all(".search-card").length === 1);
+			expect(calls.find(({ path }) => path === colonyPath)!.body).toMatchObject({ radius_ly: 75, limit: 100, filter: {
+				must_have: ["landable_rocky"], claim_faction: "East India Company", departure_power: "arissa_lavigny_duval",
+			} });
+			expect(text(status)).toContain("Left out: Exploration: First-footfall pockets; Minimum leads per system: 3; Require a high metal content world.");
+			await submit();
+			expect(calls.at(-1)!.body).toMatchObject({ filter: { must_have: ["landable_rocky"] } });
+		});
+});
+
+test("an old link that names a claim station stays a search for systems", async () => {
+	const claim = { id: "35", name: "Claim Port", faction: "East India Company", largest_pad: "large", arrival_ls: 789, docked_at: null };
+	const row = { address, name: "Target", distance_ly: 2, position_ly: [1, 2, 3], departure: { name: "Source", address: "77", distance_ly: 9, claim_station: claim } };
+	await page("/search?mode=systems&claim_faction=East+India+Company&survey=overview&metal=true&radius_ly=75", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
+		async ({ all, calls, get, set, text, waitFor }) => {
+			expect(get(".search-modes [aria-current=page]").textContent).toBe("Systems");
+			await waitFor(() => all(".search-results").length === 1);
+			expect(calls[0]).toMatchObject({ path: systemPath, body: { radius_ly: 75, filter: { survey: "overview", claim_faction: "East India Company", bodies: [{ like: { classes: ["high_metal_content"] } }] } } });
+			expect(text(".search-results")).toContain("Claim Port");
+			// Without a value it is gone, as for everybody else.
+			await set("claim_faction", "");
+			expect(all('[name="claim_faction"], [name="departure_faction"], [name="colonizable"]')).toHaveLength(0);
+		});
+});
+
+test("a colony search with a home system says so, even at the same distance", async () => {
+	await page("/search?mode=colonies&home_system=Aster", () => Response.json({ center_context: confirmed, search_complete: true, rows: [colonyRow("Rocky", 74)] }), async ({ all, text, waitFor }) => {
+		await waitFor(() => all(".search-card").length === 1);
+		expect(text(".search-card")).toContain("20 ly from home");
+		expect(text(".search-card")).not.toContain("from the start");
+	});
+});
+
+test("a score that ends at 100 shows the sum of its points", async () => {
+	const special = score(100, { fact: "earth_like", count: 3, points: 60 }, { fact: "black_holes", count: 1, points: 25 }, { fact: "water_worlds", count: 2, points: 25 });
+	const row = colonyRow("Eden", 74);
+	await page("/search?mode=colonies", () => Response.json({ center_context: confirmed, search_complete: true, rows: [{ ...row, scores: { ...row.scores, special } }] }), async ({ all, text, waitFor }) => {
+		await waitFor(() => all(".search-card").length === 1);
+		expect(text(".search-card").replace(/\s+/g, " ")).toContain("Score 110, counts as 100");
 	});
 });
 

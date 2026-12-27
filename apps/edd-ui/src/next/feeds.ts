@@ -487,6 +487,8 @@ export interface Credentials {
 	token?: string;
 	/** The chosen commander, if the API has several. */
 	commander?: string;
+	/** Nobody has linked a commander, so the API has nobody to answer for. */
+	isWithoutCommander?: boolean;
 	/** The account's ID, if the API has accounts. */
 	account?: string;
 	/** Different for everything that a refusal, another account or another commander makes stale. */

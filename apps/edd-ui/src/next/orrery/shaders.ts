@@ -177,7 +177,11 @@ void main() {
  * fills the view and for a speck.
  */
 export const mostStorms = 4;
-export const bodyFragment = header + depth + noise + strip + `
+/** Which program draws a surface. One for all would keep the graphics card busy for so long that the page stops. */
+export const drawnBy = (kind: number) => kind === surface.rock || kind === surface.ice ? 1 : kind === surface.land || kind === surface.water ? 2 : 0;
+export const bodyFragments = [0, 1, 2].map(program => header + depth + noise + strip + `
+// What this program draws. The browser leaves out the rest.
+const bool glowing = ${program === 0}, bare = ${program === 1}, living = ${program === 2};
 in vec2 at;
 flat in vec3 toward, across, over;
 flat in float away;
@@ -192,43 +196,60 @@ uniform vec3 eyes[${mostStorms}], edges[${mostStorms}]; // their colors
 uniform int stormCount;
 out vec4 color;
 
-/** Clouds without what is smaller than a few pixels, which would only be noise there. */
-float hills(vec3 x, float across) {
-	float sum = 0., size = 0.62;
+/** Noise and, in xyz, how steep it is in each direction. */
+vec4 leaning(ivec3 cell, vec3 to) { vec3 way = random3(cell) * 2. - 1.; return vec4(way, dot(way, to)); }
+vec4 slopes(vec3 x) {
+	ivec3 i = ivec3(floor(x));
+	vec3 f = fract(x), u = f*f*f*(f*(f*6. - 15.) + 10.), du = 30.*f*f*(f*(f - 2.) + 1.);
+	vec4 a = leaning(i, f), b = leaning(i + ivec3(1,0,0), f - vec3(1,0,0)), c = leaning(i + ivec3(0,1,0), f - vec3(0,1,0)), d = leaning(i + ivec3(1,1,0), f - vec3(1,1,0));
+	vec4 e = leaning(i + ivec3(0,0,1), f - vec3(0,0,1)), g = leaning(i + ivec3(1,0,1), f - vec3(1,0,1)), h = leaning(i + ivec3(0,1,1), f - vec3(0,1,1)), k = leaning(i + ivec3(1), f - 1.);
+	vec4 ab = mix(a, b, u.x), cd = mix(c, d, u.x), eg = mix(e, g, u.x), hk = mix(h, k, u.x), low = mix(ab, cd, u.y), high = mix(eg, hk, u.y);
+	return mix(low, high, u.z) + vec4(du * vec3(mix(mix(b.w - a.w, d.w - c.w, u.y), mix(g.w - e.w, k.w - h.w, u.y), u.z), mix(cd.w - ab.w, hk.w - eg.w, u.z), high.w - low.w), 0.);
+}
+/** Clouds without what is smaller than a few pixels, which would only be noise there. In xyz how steep they are. */
+vec4 hills(vec3 x, float across) {
+	vec4 sum = vec4(0.);
+	float size = 0.62, steep = 0.62;
 	for (int i = 0; i < 8; i++) {
 		float part = smoothstep(2.5, 6., across);
 		if (part <= 0.) break;
-		sum += part * size * noise(x);
+		vec4 one = slopes(x);
+		// Each is turned against the one before.
+		sum += part * vec4(steep * (i % 3 == 0 ? one.xyz : i % 3 == 1 ? one.zxy : one.yzx), size * one.w);
 		x = x.yzx * 2.03 + 17.3;
 		size *= 0.52;
+		steep *= 0.52 * 2.03;
 		across /= 2.03;
 	}
 	return sum;
 }
-// Bowls with a rim, of which each cell of a lattice has at most one.
-float craters(vec3 x) {
+// Bowls with a rim, of which each cell of a lattice has at most one. In xyz how steep they are.
+vec4 craters(vec3 x) {
 	ivec3 i = ivec3(floor(x - 0.5));
-	float h = 0.;
+	vec4 h = vec4(0.);
 	for (int n = 0; n < 8; n++) {
 		ivec3 cell = i + ivec3(n & 1, (n >> 1) & 1, n >> 2);
 		vec3 r = random3(cell);
 		float wide = 0.14 + 0.3 * r.x * r.x;
-		float d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4) / wide;
+		vec3 to = x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4;
+		float d = length(to) / wide;
 		if (r.z < 0.35 || d > 1.7) continue;
-		h += wide * (d < 1. ? 1.15 * d*d - 0.85 : 0.3 * exp(-9. * (d - 1.) * (d - 1.)) * (1.7 - d) / 0.7);
+		float rim = 0.3 / 0.7 * exp(-9. * (d - 1.) * (d - 1.));
+		h += d < 1. ? vec4(2.3 * to / wide, wide * (1.15 * d*d - 0.85)) : rim * vec4((18. * (1. - d) * (1.7 - d) - 1.) * to / (d * wide), wide * (1.7 - d));
 	}
 	return h;
 }
-/** The ground of a world of rock, ice or metal: wide and small hills, bowls, and the height of it all. */
-vec4 relief(vec3 q) {
-	float wide = hills(q * 1.7, pixels / 1.7), small = hills(q * 5.3 + 30., pixels / 5.3), pits = 0.;
+/** The ground of a world of rock, ice or metal: wide and small hills, bowls, and how steep it all is. */
+vec3 relief(vec3 q, out vec3 steep) {
+	vec4 wide = hills(q * 1.7, pixels / 1.7), small = hills(q * 5.3 + 30., pixels / 5.3), pits = vec4(0.);
 	for (int i = 0; i < 4; i++) {
 		float dense = i == 0 ? 2.3 : i == 1 ? 5.1 : i == 2 ? 11.7 : 27.;
 		float part = smoothstep(5., 16., pixels / dense);
 		if (part <= 0.) break;
-		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.));
+		pits += part * (i == 0 ? 1. : 0.9 - 0.1 * float(i)) * vec4(vec3(dense), 1.) * craters(q * dense + (i == 0 ? 0. : i == 1 ? 7. : i == 2 ? 3. : 1.));
 	}
-	return vec4(wide, small, pits, 0.35 * wide + 0.22 * small + pits * rough);
+	steep = 0.35 * 1.7 * wide.xyz + 0.22 * 5.3 * small.xyz + pits.xyz * rough;
+	return vec3(wide.w, small.w, pits.w);
 }
 vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
 
@@ -241,7 +262,7 @@ void main() {
 	vec3 ray = normalize(toward * away + w);
 	vec3 closest = (w * a2 - toward * away * w2) / (a2 + w2);
 	float cover = clamp((1. - h) / aa + 0.5, 0., 1.);
-	if (kind == ${surface.hole}) {
+	if (glowing && kind == ${surface.hole}) {
 		// Nothing but the light that is bent around it.
 		float ring = exp(-pow((h - 1.09) / 0.05, 2.)) * 1.7 + exp(-pow((h - 1.) / 0.35, 2.)) * step(1., h) * 0.5;
 		float inside = 1. - smoothstep(1. - aa, 1. + aa, h);
@@ -262,15 +283,14 @@ void main() {
 	vec3 prime = normalize(cross(pole, abs(pole.x) < 0.9 ? vec3(1., 0., 0.) : vec3(0., 1., 0.)));
 	vec3 s = vec3(dot(n, prime), dot(n, cross(pole, prime)), dot(n, pole));
 	vec3 q = s + seed * 31.7;
-	// Two ways along the surface, to see how steep it is. A step is about a pixel.
+	// Two ways along the surface, to see how steep it is.
 	vec3 east = normalize(cross(n, abs(n.x) < 0.7 ? vec3(1., 0., 0.) : vec3(0., 1., 0.))), north = cross(n, east);
 	vec3 side = cross(pole, prime);
-	float stride = 1.2 * aa;
-	vec3 qe = q + stride * vec3(dot(east, prime), dot(east, side), dot(east, pole)), qn = q + stride * vec3(dot(north, prime), dot(north, side), dot(north, pole));
+	mat2x3 along = mat2x3(dot(east, prime), dot(east, side), dot(east, pole), dot(north, prime), dot(north, side), dot(north, pole));
 	vec2 slope = vec2(0.);
 	int octaves = pixels > 220. ? 7 : pixels > 70. ? 6 : pixels > 24. ? 4 : 2;
 
-	if (kind == ${surface.star}) {
+	if (glowing && kind == ${surface.star}) {
 		// Boiling cells, threads between them, and a few dark spots. The edge is redder.
 		float near = smoothstep(6., 24., pixels), large = smoothstep(24., 110., pixels);
 		vec3 stir = q + 0.16 * vec3(clouds(q * 4., 3), clouds(q * 4. + 9., 3), clouds(q * 4. + 5., 3));
@@ -291,7 +311,7 @@ void main() {
 	vec3 ground;
 	float gloss = 0., veil = 0., ember = 0.;
 	if (pixels < 5.) ground = mix(base, second, 0.4);
-	else if (kind == ${surface.gas}) {
+	else if (glowing && kind == ${surface.gas}) {
 		// Ovals, around which the bands part.
 		float level = s.z, inside = 0.;
 		vec3 oval = vec3(0.);
@@ -324,7 +344,7 @@ void main() {
 		// Bright clouds would be white in the light of a star.
 		ground = mix(ground, oval, inside) * 0.8;
 		ember = glow * smoothstep(-0.05, 0.4, noise(q * vec3(2.4, 2.4, 14.) + 2.2 * pull));
-	} else if (kind == ${surface.land} || kind == ${surface.water}) {
+	} else if (living) {
 		float high = clouds(q * 1.55, octaves) + 0.05;
 		float shore = kind == ${surface.land} ? 0.04 : 0.46;
 		float land = smoothstep(shore, shore + 0.02 + aa, high);
@@ -333,19 +353,19 @@ void main() {
 		ground *= 1. - land * (0.18 + 0.4 * smoothstep(shore + 0.1, shore + 0.5, high)) + 0.35 * land * noise(q * 17.);
 		float ice = smoothstep(0.8, 0.86, abs(s.z) + 0.13 * noise(q * 5.));
 		ground = mix(ground, vec3(0.93, 0.96, 1.), ice);
-		if (pixels > 20.) slope = 0.12 * land * (vec2(hills(qe * 1.55, pixels / 1.55), hills(qn * 1.55, pixels / 1.55)) - hills(q * 1.55, pixels / 1.55));
+		if (pixels > 20.) slope = 0.12 * 1.55 * land * (hills(q * 1.55, pixels / 1.55).xyz * along);
 		vec3 drift = q * vec3(2., 2., 3.4) + 1.1 * vec3(noise(q * 2.1), noise(q * 2.3 + 7.), 0.);
 		drift += 0.35 * vec3(noise(drift * 2.7 + 3.), noise(drift * 2.9 + 8.), 0.);
 		veil = smoothstep(-0.02, 0.5, clouds(drift * 1.35, octaves) + (kind == ${surface.water} ? 0.12 : 0.05)) * 0.94;
 		gloss = (1. - land) * (1. - ice);
-	} else if (kind == ${surface.cloud}) {
+	} else if (glowing && kind == ${surface.cloud}) {
 		vec3 pull = vec3(noise(q * 1.7), noise(q * 1.9 + 9.), noise(q * 1.8 + 5.));
 		float a = clouds(q * vec3(2., 2., 3.) + 1.4 * pull, octaves);
 		ground = mix(mix(detail, base, smoothstep(-0.45, 0.05, a)), second, smoothstep(0., 0.45, a));
 		vec3 wider = vec3(2., 2., 3.);
-		if (pixels > 20.) slope = 0.05 * (vec2(hills(qe * wider + 1.4 * pull, pixels / 2.), hills(qn * wider + 1.4 * pull, pixels / 2.)) - hills(q * wider + 1.4 * pull, pixels / 2.));
-	} else {
-		vec4 here = relief(q);
+		if (pixels > 20.) slope = 0.05 * (hills(q * wider + 1.4 * pull, pixels / 2.).xyz * wider * along);
+	} else if (bare) {
+		vec3 steep, here = relief(q, steep);
 		float wide = here.x, small = here.y;
 		ground = mix(base, second, smoothstep(-0.22, 0.34, wide + 0.4 * small));
 		ground = mix(ground, detail, smoothstep(0.06, 0.42, small - 0.35 * wide) * 0.75);
@@ -357,10 +377,10 @@ void main() {
 		}
 		ground *= 1. + 0.5 * clamp(here.z * rough, -0.35, 0.4);
 		// One with fewer pixels has no room for shades.
-		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (vec2(relief(qe).w, relief(qn).w) - here.w);
+		if (pixels > 10.) slope = 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing) * (steep * along);
 	}
 
-	vec3 normal = normalize(n - (slope.x * east + slope.y * north) / stride);
+	vec3 normal = normalize(n - slope.x * east - slope.y * north);
 	float sun = dot(normal, light), day = smoothstep(-0.06, 0.1, dot(n, light));
 	float lit = max(sun, 0.) * day;
 	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(-0.22, 1.05, dot(n, light)), 0.5);
@@ -394,7 +414,7 @@ void main() {
 	}
 	color = surfaceColor * share;
 	if (cover <= 0. && color.r + color.g + color.b < 0.003) discard;
-}`;
+}`);
 
 /** Soft light around a star. */
 export const glowVertex = header + camera + `

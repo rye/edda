@@ -28,8 +28,11 @@ test("legacy, dual and format-specific manifest reads stay separate through with
 	const first = await Promise.all([read(), read("formats=1,2"), read("formats=2,1"), read("formats=1"), read("formats=2")]);
 	expect(first.map(feed => feed.status === "available" && feed.generation)).toEqual(["10", "11", "11", "10", "11"]);
 	expect(reads).toEqual(["1", "1,2", "2"]);
-	for (const query of ["formats=", "formats=0", "formats=3", "formats=1&formats=2", "formats=1,2,3"])
+	for (const query of ["formats=", "formats=0", "formats=4", "formats=1&formats=2", "formats=1,1", "formats=1,2,3,4"])
 		expect((await feeds.manifest(false, new URLSearchParams(query))).status).toBe(400);
+	expect(await read("formats=3")).toEqual({ status: "not_built" });
+	expect(await read("formats=3,1,2")).toMatchObject({ generation: "11" });
+	expect(reads.slice(3)).toEqual(["3", "1,2,3"]);
 	rows[0].withdrawn = true;
 	expect(await read("formats=1,2")).toMatchObject({ generation: "11" });
 	feeds = explorerFeeds(reader);

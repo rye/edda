@@ -392,6 +392,29 @@ export interface SearchRequestsFeed extends Feed {
 	samples?: { dropped_since_start: number; turned_away: number; without_shape: number };
 	foreground?: SearchSection;
 	background?: SearchSection;
+	comparisons?: SearchComparisons;
+}
+/** Incomplete searches that ran again with more time, by how the second run ended. */
+export interface SearchComparison {
+	comparisons: number;
+	/** The second run was cut off too, so a longer one could change more. */
+	is_lower_bound: boolean;
+	best_result: Record<"still_nothing" | "same" | "same_with_other_details" | "appeared" | "replaced", number>;
+	listed_results: Record<"new" | "gone" | "with_other_details" | "more", SearchTally> & { lists_at_the_limit: number };
+	all_matches: { counted: number; missing_from_the_first: SearchTally };
+	searched_radius_share: { first: number | null; again: number | null };
+	not_farther: number;
+	cost: Record<"first" | "again_from_the_start" | "beyond_the_first", { time_ms: SearchTimes; statement_time_ms: SearchTimes; statements: SearchTally; shells: SearchTally }>
+		& { not_slower: number };
+}
+export interface SearchComparisons {
+	status: string;
+	since_unix?: number;
+	policy?: { one_in: number; first_time_ms: number; time_ms: number; most_per_hour: number; most_total: number };
+	sampling?: Record<"incomplete" | "other_stop" | "private" | "not_drawn" | "total_reached" | "hour_full" | "queue_full" | "taken" | "missed", number>;
+	ended?: Record<"expired" | "yielded" | "canceled" | "failed" | "data_changed" | "completed" | "cut_off_again", number>;
+	completed?: SearchComparison;
+	cut_off_again?: SearchComparison;
 }
 
 export class ReaderRefused extends Error {

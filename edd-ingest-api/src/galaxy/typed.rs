@@ -2,8 +2,8 @@
 use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
 use crate::{
 	App, commanders,
-	database::Connection,
-	failure::{Failure, log_cause},
+	database::{Connection, GalaxyReader},
+	failure::{Failure, FailureKind, fail, log_cause},
 };
 use axum::{
 	Json,
@@ -19,7 +19,7 @@ use edd_galaxy_search::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,8 +35,17 @@ pub(super) struct Choice {
 /// Where a search looks, and whose journal it may ask. Most searches need none.
 #[derive(Clone, Copy)]
 struct Asked<'a> {
-	galaxy: &'a Galaxy,
+	reader: Option<&'a GalaxyReader>,
 	commander: Result<&'a App, Failure>,
+	time: Duration,
+	/// Where to look instead of the place that the request names.
+	center: Option<[f64; 3]>,
+}
+
+impl Asked<'_> {
+	async fn connect(self) -> Result<Connection, Error> {
+		connect_to(self.reader).await
+	}
 }
 
 pub(super) async fn find(
@@ -52,8 +61,36 @@ pub(super) async fn find(
 	};
 	let search = search_for(&state, &kind, &choice, &body);
 	let mut response = request.meter().scope(search).await.into_response();
+	state.metrics.sample(&request, &body, response.status());
 	request.finish(&mut response);
 	response
+}
+
+/// Answers a request for a search near a point again, from the center that it was
+/// answered for, and says only how that went. It is the search of [`find`] with
+/// another time, and no commander to ask: a request that needs one fails.
+pub(crate) async fn repeat(
+	reader: &GalaxyReader,
+	kind: &str,
+	body: &[u8],
+	center: [f64; 3],
+	time: Duration,
+) -> StatusCode {
+	let asked = Asked {
+		reader: Some(reader),
+		commander: Err(fail(FailureKind::Forbidden, "no_commander_to_ask")),
+		time,
+		center: Some(center),
+	};
+	let most = time + DEADLINE.saturating_sub(DEFAULT_TIME);
+	match tokio::time::timeout(most, answer(asked, kind, body)).await {
+		Ok(Ok(_)) => StatusCode::OK,
+		Ok(Err((status, _))) => status,
+		Err(_elapsed) => {
+			measure::deadline();
+			StatusCode::SERVICE_UNAVAILABLE
+		}
+	}
 }
 
 async fn search_for(
@@ -69,11 +106,13 @@ async fn search_for(
 		return Err((*refused).into());
 	}
 	let asked = Asked {
-		galaxy: state,
+		reader: state.reader.as_ref(),
 		commander: match &entry {
 			Ok(entry) => entry.app(),
 			Err(refused) => Err(*refused),
 		},
+		time: DEFAULT_TIME,
+		center: None,
 	};
 	let found = tokio::time::timeout(DEADLINE, answer(asked, kind, body))
 		.await
@@ -92,7 +131,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 	macro_rules! around {
 		($find:path) => {{
 			let mut start = Start::new(asked, body).await?;
-			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
+			let found = $find(&mut start.db, &start.filter, &start.near, asked.time).await;
 			start.answer(found, None)
 		}};
 		// A search with a station filter, which may ask for a kind of broker. The
@@ -108,7 +147,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			)
 			.await?;
 			let mut start = Start::with(asked, request).await?;
-			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
+			let found = $find(&mut start.db, &start.filter, &start.near, asked.time).await;
 			let evidence = evidence.map(|coverage| ("technology_broker_reports", coverage));
 			start.answer(found, evidence)
 		}};
@@ -119,8 +158,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			if start.filter.name_prefix.is_some() && !start.has_radius {
 				start.near.radius_ly = WHOLE_GALAXY;
 			}
-			let found =
-				search::find_systems(&mut start.db, &start.filter, &start.near, DEFAULT_TIME);
+			let found = search::find_systems(&mut start.db, &start.filter, &start.near, asked.time);
 			let found = found.await;
 			start.answer(found, None)
 		}
@@ -130,7 +168,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			let evidence = add_analyses(asked.commander, &mut request.filter).await?;
 			let mut start = Start::with(asked, request).await?;
 			let found =
-				search::find_bodies(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
+				search::find_bodies(&mut start.db, &start.filter, &start.near, asked.time).await;
 			let evidence = evidence.map(|coverage| ("analyzed_genera_reports", coverage));
 			start.answer(found, evidence)
 		}
@@ -156,32 +194,31 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		),
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
-		"boxel-gaps" => boxel_gaps(asked.galaxy, body).await,
+		"boxel-gaps" => boxel_gaps(asked, body).await,
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
-			let systems = search::read_systems(&mut *connect(asked.galaxy).await?, &request).await;
+			let systems = search::read_systems(&mut *asked.connect().await?, &request).await;
 			Ok(Json(
 				json!({"systems": systems.map_err(|error| failure(&error))?}),
 			))
 		}
 		"read-station" => {
 			let request: StationRead = read(body)?;
-			let station = search::read_station(&mut *connect(asked.galaxy).await?, &request).await;
+			let station = search::read_station(&mut *asked.connect().await?, &request).await;
 			Ok(Json(
 				json!({"station": station.map_err(|error| failure(&error))?}),
 			))
 		}
 		"history" => {
 			let request: HistorySearch = read(body)?;
-			let history = search::read_history(&mut *connect(asked.galaxy).await?, &request).await;
+			let history = search::read_history(&mut *asked.connect().await?, &request).await;
 			Ok(Json(
 				json!({"history": history.map_err(|error| failure(&error))?}),
 			))
 		}
 		"terms" => {
 			let request: Terms = read(body)?;
-			let terms =
-				search::list_terms(&mut *connect(asked.galaxy).await?, &request.vocabulary).await;
+			let terms = search::list_terms(&mut *asked.connect().await?, &request.vocabulary).await;
 			Ok(Json(
 				json!({"terms": terms.map_err(|error| failure(&error))?}),
 			))
@@ -190,10 +227,10 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 	}
 }
 
-async fn boxel_gaps(galaxy: &Galaxy, body: &[u8]) -> Result<Json<Value>, Error> {
+async fn boxel_gaps(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	let request: GapSearch = read(body)?;
-	let mut db = connect(galaxy).await?;
-	let gaps = search::find_gaps(&mut db, &request, DEFAULT_TIME).await;
+	let mut db = asked.connect().await?;
+	let gaps = search::find_gaps(&mut db, &request, asked.time).await;
 	Ok(Json(json!(gaps.map_err(|error| failure(&error))?)))
 }
 
@@ -273,9 +310,13 @@ pub(super) fn failure(failure: &anyhow::Error) -> Error {
 
 /// A connection to a database that has the typed tables.
 pub(super) async fn connect(state: &Galaxy) -> Result<Connection, Error> {
+	connect_to(state.reader.as_ref()).await
+}
+
+async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connection, Error> {
 	let unavailable = || error(StatusCode::SERVICE_UNAVAILABLE, "typed_galaxy_unavailable");
-	let reader = state.reader.as_ref().ok_or_else(unavailable)?;
 	reader
+		.ok_or_else(unavailable)?
 		.connect()
 		.await
 		.map_err(|error| failure(&error))?
@@ -309,8 +350,10 @@ impl<T: DeserializeOwned + Default> Start<T> {
 
 	/// Finds the place that a request read already names.
 	async fn with(asked: Asked<'_>, request: Around<T>) -> Result<Self, Error> {
-		let mut db = connect(asked.galaxy).await?;
-		let (center, context) = if let Some(name) = &request.near_system {
+		let mut db = asked.connect().await?;
+		let (center, context) = if let Some(center) = asked.center {
+			(center, Value::Null)
+		} else if let Some(name) = &request.near_system {
 			let place = search::locate(&mut db, name)
 				.await
 				.map_err(|error| failure(&error))?
@@ -342,6 +385,7 @@ impl<T: DeserializeOwned + Default> Start<T> {
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
 		measure::answered(&found, self.near.radius_ly);
+		measure::outlined(&found, &self.near);
 		let mut answer = serde_json::to_value(found).map_err(|cause| {
 			log_cause("encoding_failed", cause);
 			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
@@ -360,3 +404,6 @@ mod tests;
 
 #[cfg(test)]
 mod measure_tests;
+
+#[cfg(test)]
+mod comparison_tests;

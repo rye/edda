@@ -151,6 +151,21 @@ pub(crate) async fn vouchers(
 		Json(app.vouchers(query).await?),
 	))
 }
+pub(crate) async fn crime_debts(
+	State(app): State<App>,
+	headers: HeaderMap,
+	query: std::result::Result<Query<edd_domain::query::CrimeDebtsQuery>, QueryRejection>,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	let Query(query) =
+		query.map_err(|_invalid| error(StatusCode::BAD_REQUEST, "invalid_crime_debts_query"))?;
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.crime_debts(query).await?),
+	))
+}
 /// The whole answer is small, so a query is refused.
 pub(crate) async fn commander_profile(
 	State(app): State<App>,
@@ -511,6 +526,7 @@ pub(crate) fn private_router(app: App) -> Router {
 		.route("/v1/commander/ships", get(owned_ships))
 		.route("/v1/commander/missions", get(missions))
 		.route("/v1/commander/vouchers", get(vouchers))
+		.route("/v1/commander/crime-debts", get(crime_debts))
 		.route("/v1/commander/system-survey", get(system_survey))
 		.route("/v1/commander/profile", get(commander_profile))
 		.route("/v1/commander/wealth", get(wealth))

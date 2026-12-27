@@ -277,6 +277,14 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			);
 			json!({"schema_version":1,"bounties":{"credits":null,"reasons":["uncertain_death"]},"page":{"view":"lost","total":1,"rows":[{"type":"bounty","faction":"Synthetic","credits":1000,"loss_is_certain":false}]}})
 		}
+		"/v1/commander/crime-debts" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("view").map(String::as_str) == Some("crimes")
+					&& params.get("limit").map(String::as_str) == Some("5")
+			);
+			json!({"schema_version":1,"standing":"may_owe","fines":{"credits":null,"reasons":["start_unknown"]},"page":{"view":"crimes","total":1,"rows":[{"type":"bounty","name":"Synthetic","crime":"assault","credits":1000,"may_be_paid":true}]}})
+		}
 		"/v1/commander/system-survey" => {
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"current_system":{"system_address":u64::MAX.to_string(),"survey":{"body_count":null,"bodies_found":2}}})
@@ -517,6 +525,17 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	ensure!(
 		vouchers["page"]["rows"][0]["loss_is_certain"] == false
 			&& vouchers["bounties"]["credits"].is_null()
+	);
+	let debts = call(
+		&mut client,
+		"get_crime_debts",
+		json!({"view":"crimes","limit":5}),
+	)
+	.await?;
+	ensure!(
+		debts["standing"] == "may_owe"
+			&& debts["fines"]["credits"].is_null()
+			&& debts["page"]["rows"][0]["may_be_paid"] == true
 	);
 	let survey = call(&mut client, "get_system_survey", json!({})).await?;
 	ensure!(

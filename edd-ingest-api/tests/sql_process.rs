@@ -3,6 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "sql_process_support/construction.rs"]
 mod construction;
+#[path = "sql_process_support/crime_debts.rs"]
+mod crime_debts;
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 #[path = "sql_process_support/history_replay.rs"]

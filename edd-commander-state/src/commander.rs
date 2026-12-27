@@ -3,6 +3,7 @@ use crate::body_scans::BodyScans;
 use crate::commander_profile::Profile;
 use crate::community_goals::CommunityGoals;
 use crate::construction::Construction;
+use crate::crime_debts::CrimeDebts;
 use crate::engineers::Engineers;
 use crate::faction_reputation::FactionReputation;
 use crate::missions::Missions;
@@ -30,6 +31,7 @@ pub struct Commander {
 	ships: OwnedShips,
 	missions: Missions,
 	vouchers: Vouchers,
+	crime_debts: CrimeDebts,
 	ranks: Ranks,
 	faction_reputation: FactionReputation,
 	engineers: Engineers,
@@ -58,6 +60,7 @@ impl Commander {
 			self.ships.apply(event, sequence);
 			self.missions.apply(event, sequence);
 			self.vouchers.apply(event, sequence);
+			self.crime_debts.apply(event, sequence);
 			self.ranks.apply(event, sequence);
 			self.faction_reputation.apply(event, sequence);
 			self.engineers.apply(event, sequence);
@@ -72,6 +75,7 @@ impl Commander {
 			self.ships.unreadable_line(sequence);
 			self.missions.unreadable_line(sequence);
 			self.vouchers.unreadable_line();
+			self.crime_debts.unreadable_line();
 			self.ranks.unreadable_line(sequence);
 			self.faction_reputation.unreadable_line();
 			self.engineers.unreadable_line(sequence);
@@ -129,6 +133,12 @@ impl Commander {
 	#[must_use]
 	pub fn vouchers(&self) -> &Vouchers {
 		&self.vouchers
+	}
+
+	/// Fines and bounties they owe, never the vouchers they earned.
+	#[must_use]
+	pub fn crime_debts(&self) -> &CrimeDebts {
+		&self.crime_debts
 	}
 
 	/// Their ranks and their reputation with each superpower.
@@ -199,6 +209,7 @@ mod tests {
 			ships: _,
 			missions: _,
 			vouchers: _,
+			crime_debts: _,
 			ranks: _,
 			faction_reputation: _,
 			engineers: _,

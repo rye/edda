@@ -17,6 +17,7 @@ pub use construction::Query as ConstructionQuery;
 mod community_goals;
 mod config;
 mod credentials;
+mod crime_debts;
 mod dashboard;
 mod database;
 mod eddn_capture;
@@ -115,6 +116,9 @@ mod powerplay_tests;
 
 #[cfg(test)]
 mod vouchers_tests;
+
+#[cfg(test)]
+mod crime_debts_tests;
 
 mod admin;
 pub use admin::run_admin;

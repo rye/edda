@@ -54,8 +54,9 @@ Journals written by game build r337337 confirm three changes:
   bounty in addition to its global bounty.
 - `FSDJump` can report `Un-policed` system security with government `None`.
 
-The earned `Bounty` voucher event is unchanged. No `CommitCrime` example from
-4.5 has been seen yet. Announcing payoffs is tracked in #78.
+The earned `Bounty` voucher event is unchanged. `CommitCrime` has a new shape, and
+`CrimeConfirm` is new. [Crime debts](CRIME-DEBTS.md) describes both and what is
+read from them.
 
 The working recommendation stays the same: a High RES in a lawful High-security
 system. Re-confirm that police still assist there before relying on it. Eddington

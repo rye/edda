@@ -411,10 +411,11 @@ doesn't need the bridge.
 5. **Change one thing at a time.** Send a follow-up with all other arguments as they
    were.
 
-6. **Leave the cost to the player.** A wider radius and fewer filters take longer,
-   above all with an order by price or value, which has to look at the whole radius.
-   Offer such a search and wait for a yes, unless the player just asked for it. Don't
-   repeat a search that ran out of time with a higher `limit`.
+6. **Let the player choose a costlier search.** A wider price or value search can
+   take longer because it must account for a larger area. A rare filter can also
+   make a nearest search look farther for enough matches. Ask before broadening
+   the search unless the player already requested it. Raising `limit` won't
+   resolve a timeout.
 
 The examples below are from a made-up galaxy. Each has the arguments of `tools/call` and
 a possible reply.
@@ -558,10 +559,13 @@ used and when it was observed.
 | `search_complete` true, no rows | Nothing matching was reported within the radius. That is not proof that there is nothing |
 | `search_complete` false, with rows | These cover only `searched_radius_ly`. A better one can be farther out |
 | `search_complete` false, no rows | Nothing within `searched_radius_ly`. The rest is unknown |
-| Error `galaxy_query_timeout` | No answer. Try a smaller radius or more filters |
+| Error `galaxy_query_timeout` | No answer. Offer a smaller radius |
 | Error `galaxy_query_busy` | No answer. Try again shortly |
 
-A complete search for the nearest ends when it has `limit` rows, so its
+Give both the requested and covered radii for partial answers. If the covered
+radius is zero or missing, say that the search established no coverage.
+
+A complete search for the nearest can end when it has `limit` rows, so its
 `searched_radius_ly` can be less than the radius. If there are `limit` rows, there
 can be more matches.
 

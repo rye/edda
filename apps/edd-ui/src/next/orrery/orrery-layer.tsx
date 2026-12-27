@@ -7,6 +7,7 @@ import {
 	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import type { MapAudio } from "../explorer/audio/controls";
+import { holdSelection } from "../explorer/hold-selection";
 import { MapButtons, type Toggle, type ButtonLimits } from "../explorer/toolbar";
 import { pitchStep } from "../explorer/camera";
 import { Link } from "@tanstack/react-router";
@@ -15,6 +16,7 @@ import { ScaleBar, ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen } fr
 import type { Engine, Report } from "./engine";
 import { census, gaps, kindName } from "./facts";
 import { FactsPanel } from "./facts-panel";
+import { CopyButton } from "../ui/copy";
 import { loadEngine } from "./load";
 import { keyZoom, rememberedOptions, rememberOptions, type View } from "./settings";
 import { BodyStrip } from "./strip";
@@ -73,12 +75,15 @@ export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, nam
 	const selected = body === undefined ? -1 : model?.orrery.indexOf.get(body) ?? -1;
 
 	// What the engine calls is always the latest.
-	const latest = useRef({ model, setBody, zoomOut, onEngine });
-	latest.current = { model, setBody, zoomOut, onEngine };
+	const latest = useRef({ model, body, view, setBody, zoomOut, onEngine });
+	latest.current = { model, body, view, setBody, zoomOut, onEngine };
 	const select = useCallback((index: number) => {
-		const chosen = latest.current.model?.entries[index]?.body.body_id;
-		latest.current.setBody(chosen);
-	}, []);
+		const { model, body, view, setBody } = latest.current;
+		const chosen = model?.entries[index]?.body.body_id;
+		// Nothing changes for one that is selected already, but it can be out of sight by now.
+		if (chosen !== undefined && chosen === body && view === "orrery") engine.current?.visit(index);
+		setBody(chosen);
+	}, [engine]);
 	const listeners = useRef(new Set<(report: Report) => void>());
 	const listen = useCallback<Listen>(listener => {
 		listeners.current.add(listener);
@@ -313,7 +318,8 @@ export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, nam
 		</div>}
 		{(shown === "orrery" || embedded) && drawable && <BodyStrip model={drawable} selected={selected} select={select} />}
 	</div>;
-	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-buttons={buttons ? true : undefined} data-embedded={embedded || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-buttons={buttons ? true : undefined} data-embedded={embedded || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}
+		onPointerDownCapture={embedded && holdSelection}>
 		<div className="orr-ground" />
 		<canvas ref={gl} className="orr-canvas" aria-hidden="true" />
 		<canvas ref={ink} className="orr-canvas orr-ink" tabIndex={shown === "orrery" ? 0 : -1} aria-hidden={mapped || undefined} role="application" aria-roledescription="orrery"
@@ -344,7 +350,7 @@ export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, nam
 				{({ on: "Mute", off: "Sound", failed: "Retry", reload: "Reload page", loading: "Cancel" })[audio.state]}
 			</button>}
 			<div className="orr-title">
-				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
+				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}{(record?.name ?? name) && <CopyButton text={(record?.name ?? name)!} />}</h2>}
 				{model && <p>{census(model)}</p>}
 				{noOrrery && (drawable || !model) && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
 				{model && trouble && <p className="orr-missing" data-failed>This couldn't be refreshed. It shows what was loaded before.</p>}

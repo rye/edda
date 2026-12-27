@@ -445,9 +445,20 @@ fn cell(at: f64) -> i32 {
 
 /// The numbers of the cells that some cubes touch, as ranges that don't overlap.
 fn cells_of(cubes: &[Cube]) -> Vec<(i32, i32)> {
+	cells_between(
+		cubes
+			.iter()
+			.map(|cube| (cube.corner_ly(), cube.far_corner_ly())),
+	)
+}
+
+/// [`cells_of`] for boxes with a low and a high corner in light-years.
+pub(crate) fn cells_between(
+	boxes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
+) -> Vec<(i32, i32)> {
 	let mut columns = Columns::new();
-	for cube in cubes {
-		let (low, high) = (cube.corner_ly().map(cell), cube.far_corner_ly().map(cell));
+	for (low, high) in boxes {
+		let (low, high) = (low.map(cell), high.map(cell));
 		for x in low[0]..=high[0] {
 			for z in low[2]..=high[2] {
 				columns.entry((x, z)).or_default().push((low[1], high[1]));
@@ -536,7 +547,7 @@ fn push_slab(cells: &mut Vec<(i32, i32)>, x: i32, from: i32, to: i32) {
 }
 
 /// Adds the systems `s` in some ranges of cells.
-fn push_cells(query: &mut QueryBuilder<Postgres>, cells: Vec<(i32, i32)>) {
+pub(crate) fn push_cells(query: &mut QueryBuilder<Postgres>, cells: Vec<(i32, i32)>) {
 	let (first, last): (Vec<i32>, Vec<i32>) = cells.into_iter().unzip();
 	query.push("unnest(").push_bind(first).push("::integer[], ");
 	query.push_bind(last).push(

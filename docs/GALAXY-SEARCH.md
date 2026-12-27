@@ -15,13 +15,15 @@ has their limits and how to switch them on.
 | `galaxy_materials` | `materials` | Where do I collect a raw material, and where is the next trader? |
 | `galaxy_carrier_materials` | `carrier-materials` | Which fleet carrier sells or buys this on-foot material? |
 | `galaxy_changes` | `changes` | What changed near me since my last visit? |
+| `galaxy_boxel_gaps` | `boxel-gaps` | Which systems are probably missing in the records? ([guide](BOXEL-GAPS.md)) |
 | `galaxy_read_systems` | `read-systems` | What is in these systems? |
 | `galaxy_read_station` | `read-station` | What does this station have? |
 | `galaxy_history` | `history` | How did population, influence or prices change? |
 | `galaxy_terms` | `terms` | Which values does a filter know? |
 
-The dashboard has the same routes under `/v1/dashboard/search/galaxy/`. All are
-`POST` with a JSON body of at most 4096 bytes and need the reader credential.
+The dashboard has the same routes under `/v1/dashboard/search/galaxy/`, and one more there
+for [names](#stations-and-bodies-by-name). All are `POST` with a JSON body of at most 4096
+bytes and need the reader credential.
 
 ## Searches near a point
 
@@ -50,9 +52,14 @@ Names of values ignore case, spaces and punctuation, so `high_tech` and
 `High Tech` are the same. A name that does not exist is refused, and the answer
 lists those that do.
 
+`side` is what the player does. With `buy`, which it is if left out, stations count
+that sell the goods, and with `sell` those that want them. For how an assistant
+gets from a question to a search, see
+[Answer a player's question](MCP-BRIDGE.md#answer-a-players-question).
+
 | Search | Filters |
 | --- | --- |
-| `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
+| `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `catalog` (see [gaps in the catalog](#gaps-in-the-catalog)), `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
 | `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`), `hide_completed` (see below) |
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; see below), `max_broker_evidence_age_hours`, `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
@@ -76,9 +83,10 @@ two such lists, `hotspots` and `markets`, unless it asks for `sell_radius_ly`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
 which differs from a reported `none` or 0. Times such as `updated_at` and
-`market_at` say how old the facts are. A system without `updated_at` is known only
-from plotted routes. The reports come from players, so no match does not prove
-that there is nothing.
+`market_at` say how old the facts are. A system without `updated_at` has no
+dated visit evidence. Plotted routes and some carrier reports can name a
+system without establishing a visit. A search with no matches does not
+establish absence.
 
 ### Rings with a sell nearby
 
@@ -405,6 +413,68 @@ system or Stronghold and try a smaller radius.
   A System Architect still needs to plan for outfitting, verify local supply
   and pursue Powerplay acquisition separately.
 
+## Gaps in the catalog
+
+Use `catalog` to find systems without dated visits, systems without a reported
+body count, or bodies that were counted but never identified. In the
+dashboard, open **Search → Systems**, choose one or more
+options under **Gaps in the catalog**, set the center and radius, and submit.
+
+```json
+{"near_system": "Sol", "radius_ly": 200, "filter": {"catalog": ["missing_bodies", "no_total"]}}
+```
+
+Every system is in exactly one state. `catalog` accepts any of those it lists:
+
+| State | What the reports say | What could help |
+| --- | --- | --- |
+| `undated` | No report has a time at which somebody was in the system. | A honk (discovery scan) gives a date and the total |
+| `no_total` | Somebody was there, and nobody reported how many bodies there are. | A honk gives the total |
+| `missing_bodies` | The reported total is above the number of cataloged stars, planets and moons. | FSS scans identify bodies |
+| `zero_total` | The reported total is 0, and nothing is cataloged. Every system has a star at which ships arrive, so doubt the total. | A honk can correct it |
+| `inconsistent` | More stars and planets are cataloged than the reported total. | A honk can correct it |
+| `count_matches` | The total equals the number of cataloged stars and planets. | See `lacking_detail` |
+
+Mapping is a separate opportunity, whatever the state. A gap doesn't mean that
+nobody has been there: people explore without sending reports. So neither an
+undated system nor a missing body promises a discovery.
+
+With the filter, each result has `catalog`:
+
+- `state` and `reported_total`, the same number as `body_count`. The game counts
+  stars, planets and moons in it. Belt clusters, rings and barycenters are not
+  bodies here and never close a gap.
+- `cataloged`, split into `stars` and `planets` with moons. A body counts once per
+  body ID, also if it is known only because something orbits it.
+- `gap` is `reported_total` less `cataloged`. It is null in every state but
+  `missing_bodies`. A total of 37 with six known stars and planets has a gap of 31.
+- `lacking_detail` counts cataloged bodies without a class or a complete scan.
+  They are known, so they are not part of the gap.
+- `unknown_kind` counts records with signals of which nobody said whether they are
+  a star or a planet. They are not in `cataloged`, but can be bodies of the gap.
+  `no_record_at_least` is how much of the gap is left if they all are.
+- `route_only` is true if nothing but plotted routes names the system. An undated
+  system can also have a carrier that was reported there and may have moved. Then
+  it is false.
+- `newest_scan_at` and `oldest_scan_at` are about the cataloged stars and planets.
+  `updated_at` of the result says when the system was last seen. **The total has
+  no time of its own**, so it can be older than `updated_at`.
+- `unmapped`, `footfalls` and `oldest_claim_at` say the same as in `survey`:
+  planets that a scan reported as unmapped, and landable bodies without footfall
+  in a scan of the last 180 days. `footfalls` is null in an inhabited system.
+
+`catalog` works with every other filter. `survey` additionally requires a
+classified planet and no known population, so leave it out to find systems with
+only a star, or with nothing known. An undated system never matches
+`min_age_hours` or `max_age_hours`.
+
+Read `search_complete` before concluding that an area has no gaps. If it is
+false, nothing is known beyond `searched_radius_ly`. The numbers of each result
+are always whole, because one statement reads all bodies of its system.
+
+This compares what everybody has reported. What the commander has scanned in the
+current system is private, and has [its own answer](SYSTEM-SURVEY.md).
+
 ## What to know about some answers
 
 - **Landing pads.** `largest_pad`, which `min_pad` compares, comes from the
@@ -490,6 +560,28 @@ those cubes, and then reads that part of the map. Names in regions such as
 `Col 285 Sector` need the index `system_region` of migration 0077, which
 `eddington galaxy-store install` builds beside running work. Until then, a search for the
 name of a region can end without them.
+
+## Stations and bodies by name
+
+`POST /v1/dashboard/search/galaxy/names` is behind the
+[search bar](../apps/edd-ui/README.md#search-bar) of the dashboard. It is not an MCP tool, and
+`/v1/galaxy/search/` does not have it.
+
+```json
+{"prefix": "jameson", "limit": 5}
+```
+
+`prefix` is the start of a name in any letter case, from 2 characters to 256 bytes, and
+`limit` is 1 to 20 of each kind, or 8 if left out. The answer has `stations`, with their `id`,
+`name`, `type`, `system` and `updated_at`, and `bodies`, with their `body_id`, `class`, `name` and
+`system`, both in the order of their names. A carrier's name is its call sign.
+
+Bodies are found by a name of their own, and by their designation after the full name of
+their system, as in `Sol 3 a`. The lookup reads only indexes, takes no center, and has a second.
+`search_complete: false` means that more match, or that the time was up. A body of the request
+has at most 1024 bytes. The route has two request slots of its own, so that typing
+does not keep a search from running. It answers with public facts only, and needs the same
+credential as the other searches.
 
 ## One system, or many
 

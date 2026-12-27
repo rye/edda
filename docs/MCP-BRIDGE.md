@@ -105,6 +105,7 @@ names the commander ([several commanders](COMMANDERS.md)).
 | `get_body` | `system_address`, `game_body_id` | Public retained attributes, materials, unknowns or an unavailable identity stub |
 | `get_cache_coverage` | `system_address`, optional `limit`, `demand_id` | Retained source/system/tier states and generation; optional authenticated receipt progress, no hydration request |
 | `galaxy_systems`, `galaxy_bodies`, `galaxy_stations`, `galaxy_markets`, `galaxy_trades`, `galaxy_hotspots`, `galaxy_materials`, `galaxy_carrier_materials`, `galaxy_changes` | Optional `near_system` or `center`, `radius_ly`, `limit` and `filter` | Searches near a point in the typed galaxy tables ([filters](GALAXY-SEARCH.md)) |
+| `galaxy_boxel_gaps` | `boxel` or `bounds` (`low_ly`, `high_ly`); optional `size_classes`, `limit`, `continue_at` | Names to try in the game, from gaps in the numbers of boxels ([guide](BOXEL-GAPS.md)) |
 | `galaxy_read_systems` | `systems` (names or addresses, up to 100), optional `bodies`, `stations`, `offset`, `limit` | Whole systems, for example the stops of a route, with 40 bodies and stations of each at a time |
 | `galaxy_read_station` | `id`, optional `market`, `outfitting` | One station |
 | `galaxy_history` | `system` or `station_id`, optional `commodity`, `days` | How population, influence or prices changed |
@@ -378,6 +379,271 @@ and `journal_coverage` is null. An unavailable read has a safe reason in
 includes processed-prefix coverage and the index bounds. Addresses and body
 IDs are decimal strings.
 See the [private reader contract](COMPANION-FILES.md#route-scan-evidence).
+
+## Answer a player's question
+
+The assistant that uses the bridge interprets the question. No tool takes a
+sentence, and the server has no language model. The assistant chooses a typed
+`galaxy_*` search, fills in its arguments and words the answer. The dashboard's
+[Search page](../apps/edd-ui/README.md#search) offers the same searches as forms and
+doesn't need the bridge.
+
+1. **Choose the tool and the values.** Commodities to buy or sell are in
+   `galaxy_markets`, services, modules and ships in `galaxy_stations`, and stars,
+   planets and moons in `galaxy_bodies`. The [other searches](GALAXY-SEARCH.md) have a
+   tool each. `galaxy_terms` lists the values of a vocabulary, for example
+   `station_service` for "repair" or `body_class` for "water worlds".
+
+2. **Ask if the question is open.** "Where can I get platinum?" can mean to buy it
+   (`galaxy_markets`) or to mine it (`galaxy_hotspots`). Without a start the API uses
+   the last confirmed location of the commander that the caller may read. If it has
+   none, the call fails with `center_unavailable`. Ask for a system then, and don't put
+   in Sol, a plotted destination or another commander. `commander_required` means to
+   ask which commander.
+
+3. **Name what can't be searched.** No filter knows whether a landing pad is free
+   right now. Say so, and offer the search without that condition. An unknown argument
+   is refused, and so is a value that doesn't exist.
+
+4. **Say what you assumed:** the start, radius and order, and that carriers are left
+   out unless `include_carriers` is set.
+
+5. **Change one thing at a time.** Send a follow-up with all other arguments as they
+   were.
+
+6. **Let the player choose a costlier search.** A wider price or value search can
+   take longer because it must account for a larger area. A rare filter can also
+   make a nearest search look farther for enough matches. Ask before broadening
+   the search unless the player already requested it. Raising `limit` won't
+   resolve a timeout.
+
+The examples below are from a made-up galaxy. Each has the arguments of `tools/call` and
+a possible reply.
+
+### Sell a commodity
+
+`side` is what the player does. It is `buy` if left out, so a sale needs `sell`. The
+rows are then stations that want the commodity, with the highest `sell_price` in
+credits for a ton first and a `demand` of at least 1 t.
+
+**Where can I sell platinum?**
+
+```json
+{
+	"name": "galaxy_markets",
+	"arguments": {
+		"radius_ly": 50,
+		"limit": 5,
+		"filter": {"commodity": "platinum", "side": "sell", "order": "price"}
+	}
+}
+```
+
+The API has no confirmed location, so the call fails with `center_unavailable`:
+
+> Eddington has no confirmed location for you. Which system should I start from? I
+> would look within 50 ly for the best price and leave out fleet carriers.
+
+**From Sol.**
+
+```json
+{
+	"name": "galaxy_markets",
+	"arguments": {
+		"near_system": "Sol",
+		"radius_ly": 50,
+		"limit": 5,
+		"filter": {"commodity": "platinum", "side": "sell", "order": "price"}
+	}
+}
+```
+
+> Within 50 ly of Sol, Example Outpost in Example Beta pays most: 61,500 credits for a
+> ton. It is 25 ly away and wanted 120 t on 2026-12-01. Example Port in Example Alpha
+> pays 48,000. It is 13 ly away and wanted 900 t on 2026-12-20. Prices and demand can
+> have changed since. I left out fleet carriers.
+
+The follow-up changes only `radius_ly`. The commodity, side, order and start stay:
+
+**Only within 20 ly, please.**
+
+```json
+{
+	"name": "galaxy_markets",
+	"arguments": {
+		"near_system": "Sol",
+		"radius_ly": 20,
+		"limit": 5,
+		"filter": {"commodity": "platinum", "side": "sell", "order": "price"}
+	}
+}
+```
+
+> That leaves Example Port in Example Alpha, 13 ly from Sol. It paid 48,000 credits
+> for a ton and wanted 900 t on 2026-12-20.
+
+### Find a service
+
+`galaxy_stations` answers with the nearest first. `docked_at` says when the services
+were reported, `distance_ly` is in light-years from the start, and `arrival_ls` in
+light-seconds from the arrival star.
+
+**What is the nearest repair station within 30 ly of Sol?**
+
+```json
+{
+	"name": "galaxy_stations",
+	"arguments": {
+		"near_system": "Sol",
+		"radius_ly": 30,
+		"limit": 3,
+		"filter": {"services": ["repair"]}
+	}
+}
+```
+
+> Example Port in Example Alpha, 13 ly from Sol and 250 ls from the arrival star. It
+> offered repair when its services were last reported, on 2026-12-20. I left out fleet
+> carriers.
+
+**Is there one within 5 ly?**
+
+```json
+{
+	"name": "galaxy_stations",
+	"arguments": {
+		"near_system": "Sol",
+		"radius_ly": 5,
+		"limit": 3,
+		"filter": {"services": ["repair"]}
+	}
+}
+```
+
+`rows` is empty and `search_complete` is true:
+
+> No station with repair has been reported within 5 ly of Sol. The search covered the
+> whole 5 ly, but the reports do not have every station.
+
+### Rank bodies
+
+With `order` set to `value` the highest `value_cr` comes first, wherever it is
+within the radius. It is an [estimate](GALAXY-SEARCH.md) for scanning and mapping a
+body that others have already discovered and mapped. The question names no start, so
+the call leaves it out, and `center_context` in the answer says which location was
+used and when it was observed.
+
+**What are the highest value water worlds within 500 ly?**
+
+```json
+{
+	"name": "galaxy_bodies",
+	"arguments": {
+		"radius_ly": 500,
+		"limit": 3,
+		"filter": {"classes": ["water_world"], "order": "value"}
+	}
+}
+```
+
+> I started from your last confirmed location, Sol, as of 2026-12-20. The most
+> valuable is Example Epsilon 3, 300 ly away: about 1,229,057 credits for scanning and
+> mapping it if others have already done both. Next is Example Delta 3 for about
+> 439,920 credits, only 60 ly away. Both were last scanned on 2026-12-20.
+
+### Tell an incomplete answer from an empty one
+
+| Result | Meaning |
+| --- | --- |
+| `search_complete` true, with rows | These are all matches or the best `limit` of them |
+| `search_complete` true, no rows | Nothing matching was reported within the radius. That is not proof that there is nothing |
+| `search_complete` false, with rows | These cover only `searched_radius_ly`. A better one can be farther out |
+| `search_complete` false, no rows | Nothing within `searched_radius_ly`. The rest is unknown |
+| Error `galaxy_query_timeout` | No answer. Offer a smaller radius |
+| Error `galaxy_query_busy` | No answer. Try again shortly |
+
+Give both the requested and covered radii for partial answers. If the covered
+radius is zero or missing, say that the search established no coverage.
+
+A complete search for the nearest can end when it has `limit` rows, so its
+`searched_radius_ly` can be less than the radius. If there are `limit` rows, there
+can be more matches.
+
+**Now try 2,000 ly.**
+
+```json
+{
+	"name": "galaxy_bodies",
+	"arguments": {
+		"radius_ly": 2000,
+		"limit": 3,
+		"filter": {"classes": ["water_world"], "order": "value"}
+	}
+}
+```
+
+`search_complete` is false, and `searched_radius_ly` is 640:
+
+> The search ran out of time after 640 ly, so this is not the answer for 2,000 ly. The
+> most valuable within 640 ly is still Example Epsilon 3, 300 ly away, for about
+> 1,229,057 credits, last scanned on 2026-12-20. There may be better ones farther out.
+
+**Is there an ammonia world within 1,000 ly of Sol?**
+
+```json
+{
+	"name": "galaxy_bodies",
+	"arguments": {
+		"near_system": "Sol",
+		"radius_ly": 1000,
+		"limit": 1,
+		"filter": {"classes": ["ammonia_world"]}
+	}
+}
+```
+
+`search_complete` is false, `searched_radius_ly` is 310 and there are no rows:
+
+> I don't know yet. The search ran out of time after 310 ly and found none that near.
+> The rest of the 1,000 ly is unknown. I can search around another start if you name
+> one.
+
+**Where is the nearest Anaconda for sale within 500 ly of Sol?**
+
+```json
+{
+	"name": "galaxy_stations",
+	"arguments": {
+		"near_system": "Sol",
+		"radius_ly": 500,
+		"limit": 1,
+		"filter": {"ships": ["anaconda"]}
+	}
+}
+```
+
+The call fails with `galaxy_query_timeout`:
+
+> The search timed out without an answer, so I can't say whether there is one. Shall I
+> try again within 100 ly?
+
+Give the time of the facts with them: `market_at` for prices and demand, `docked_at`
+for services, `modules_at` and `ships_at` for what a station sells, and `scanned_at`
+for a body. A value of null was never reported.
+
+### Check the examples
+
+The calls, responses and replies are in
+[`question-examples.json`](../edd-mcp-server/tests/fixtures/question-examples.json).
+The first command checks them against the registered tools with a synthetic API, and
+that this page has the same. The second one asks the real API and searches in a
+disposable PostgreSQL database. Neither needs a language model.
+
+```sh
+cargo build -p eddington
+cargo test -p edd-mcp-server --test question_examples
+cargo test -p edd-mcp-server --test question_search -- --ignored
+```
 
 ## Buying and selling
 

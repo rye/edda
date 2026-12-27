@@ -67,6 +67,56 @@ async fn requests_are_authorized_and_checked_first() {
 	}
 }
 
+#[tokio::test]
+async fn names_need_the_reader_and_take_no_slot_from_a_search() {
+	let temp = Temp::new();
+	let router = routes(&query_test_app(&temp), None);
+	let (names, systems) = (format!("{DASHBOARD}/names"), format!("{DASHBOARD}/systems"));
+	let query = json!({"prefix": "port"});
+	let wrong = request(&names, "another-token-that-is-wrong", query.to_string());
+	let response = router.clone().oneshot(wrong).await.unwrap();
+	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+	let large = request(&names, READER, vec![b' '; 1025]);
+	let response = router.clone().oneshot(large).await.unwrap();
+	assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+	let stalled = || {
+		let body = Body::from_stream(futures_util::stream::pending::<std::io::Result<Bytes>>());
+		Box::pin(router.clone().oneshot(request(&names, READER, body)))
+	};
+	let mut held = [stalled(), stalled()];
+	for request in &mut held {
+		assert!(futures_util::poll!(request).is_pending());
+	}
+	let busy = call(&router, &names, &query).await;
+	assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+	// There is no galaxy here, which only a search that got its slot can say.
+	let search = call(&router, &systems, &json!({"center": [0, 0, 0]})).await;
+	assert_eq!(search.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn a_search_for_gaps_is_checked_before_the_database_is() {
+	let temp = Temp::new();
+	let router = routes(&query_test_app(&temp), None);
+	for path in [API, DASHBOARD] {
+		let path = format!("{path}/boxel-gaps");
+		let invalid = json!({"box": "Wregoe AA-A h"});
+		let response = call(&router, &path, &invalid).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+		let value = json_body(response).await;
+		assert!(value["detail"].as_str().unwrap().contains("size_classes"));
+		// Without a database there is an error, not an answer without gaps.
+		let query = json!({"boxel": "Wregoe AA-A h"});
+		let response = call(&router, &path, &query).await;
+		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+		assert_eq!(
+			json_body(response).await["error"],
+			"typed_galaxy_unavailable"
+		);
+	}
+}
+
 fn unlock(kind: &str, market: u64, time: &str, item: &str) -> Value {
 	json!({"timestamp": time, "event": "TechnologyBroker", "BrokerType": kind, "MarketID": market,
 		"ItemsUnlocked": [{"Name": item, "Name_Localised": "Synthetic item"}],
@@ -420,7 +470,9 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	record_location(&app, "Synthetic", [30.0, 4.0, 0.0])?;
 	places_to_start_from(&router, &query).await;
 	every_kind(&router, &query).await;
+	boxel_gaps(&router).await;
 	valuable_bodies(&router, &mut writer).await?;
+	names_by_their_start(&router).await;
 	readers_with_other_rights_are_refused(&database, &mut db, &app, &query).await?;
 	failures_are_told_apart(&mut db).await?;
 	pg.stop().await?;
@@ -479,6 +531,37 @@ async fn valuable_bodies(router: &Router, writer: &mut Writer) -> anyhow::Result
 		}
 	}
 	Ok(())
+}
+
+/// The dashboard's search bar looks up names, and tools have no such route.
+async fn names_by_their_start(router: &Router) {
+	let path = format!("{DASHBOARD}/names");
+	for (query, station, body) in [
+		(json!({"prefix": "po"}), json!("7"), Value::Null),
+		(
+			json!({"prefix": "sol 6", "limit": 1}),
+			Value::Null,
+			json!("Sol 6"),
+		),
+	] {
+		let response = call(router, &path, &query).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+		let value = json_body(response).await;
+		assert_eq!(value["stations"][0]["id"], station, "{value}");
+		assert_eq!(value["bodies"][0]["name"], body, "{value}");
+		assert_eq!(value["search_complete"], true);
+	}
+	for invalid in [
+		json!({"prefix": "p"}),
+		json!({"prefix": "port", "limit": 21}),
+		json!({"prefix": "port", "commander": "other"}),
+	] {
+		let response = call(router, &path, &invalid).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{invalid}");
+	}
+	let tools = call(router, &format!("{API}/names"), &json!({"prefix": "po"})).await;
+	assert_eq!(tools.status(), StatusCode::NOT_FOUND);
 }
 
 async fn every_kind(router: &Router, query: &Value) {
@@ -574,6 +657,47 @@ async fn every_kind(router: &Router, query: &Value) {
 		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{kind}");
 		let value = json_body(response).await;
 		assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
+	}
+}
+
+async fn boxel_gaps(router: &Router) {
+	for path in [API, DASHBOARD] {
+		let path = format!("{path}/boxel-gaps");
+		for (query, pointer, expected) in [
+			// Sol has number 0, so nothing is missing below it.
+			(
+				json!({"boxel": "Sol"}),
+				"/boxels/0/evidence/highest_number",
+				json!(0),
+			),
+			(
+				json!({"bounds": {"low_ly": [-1, -1, -1], "high_ly": [1, 1, 1]}}),
+				"/finished/known_systems",
+				json!(1),
+			),
+		] {
+			let response = call(router, &path, &query).await;
+			assert_eq!(response.status(), StatusCode::OK, "{query}");
+			let value = json_body(response).await;
+			assert_eq!(value.pointer(pointer), Some(&expected), "{value}");
+			let limited = if query.get("bounds").is_some() {
+				json!(["g", "h"])
+			} else {
+				json!([])
+			};
+			assert_eq!(value["limited_size_classes"], limited, "{value}");
+			assert_eq!(value["search_complete"], limited == json!([]), "{value}");
+		}
+		for (query, hint) in [
+			(json!({}), "either boxel or bounds"),
+			(json!({"boxel": "Nowhere"}), "Wregoe AA-A h"),
+			(json!({"boxel": "Sol", "size_classes": ["z"]}), "unknown"),
+		] {
+			let response = call(router, &path, &query).await;
+			assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+			let value = json_body(response).await;
+			assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
+		}
 	}
 }
 

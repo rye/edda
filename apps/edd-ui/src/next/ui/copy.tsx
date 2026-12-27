@@ -9,7 +9,7 @@ export function CopyButton({ text, label = `Copy ${text}` }: { text: string; lab
 	const [state, setState] = useState<"copied" | "failed">();
 	useEffect(() => {
 		if (!state) return;
-		const timer = setTimeout(() => setState(undefined), 2000);
+		const timer = setTimeout(() => setState(undefined), state === "failed" ? 5000 : 2000);
 		return () => clearTimeout(timer);
 	}, [state]);
 	const copy = async () => {
@@ -18,12 +18,12 @@ export function CopyButton({ text, label = `Copy ${text}` }: { text: string; lab
 			setState("copied");
 		} catch { setState("failed"); }
 	};
-	const said = state === "copied" ? "Copied" : state === "failed" ? "Your browser did not allow copying" : undefined;
-	return <button type="button" className={classes(styles.copy, state === "copied" && styles.done)} aria-label={label} title={said ?? label}
+	const said = state === "copied" ? "Copied" : state === "failed" ? "Copying was not allowed" : undefined;
+	return <button type="button" className={classes(styles.copy, state === "copied" && styles.done, state === "failed" && styles.failed)} aria-label={label} title={said ?? label}
 		// It may be in a row or tile that does something else on a click.
 		onClick={event => { event.stopPropagation(); event.preventDefault(); void copy(); }}>
 		<Icon name={state === "copied" ? "check" : state ? "x" : "copy"} />
-		<span className="visually-hidden" role="status">{said}</span>
+		<span className={state === "failed" ? undefined : "visually-hidden"} role="status">{said}</span>
 	</button>;
 }
 

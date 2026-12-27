@@ -3,7 +3,7 @@
 // One contact pans. A parallel vertical swipe with level fingers tilts in
 // 3D. Otherwise midpoint, span and angle independently pan, zoom and turn.
 // Keep the choice until the set of contacts changes.
-import { clampDistance, orbit, panBy, projection, unproject, type Camera, type ScreenPoint, type Viewport } from "./camera";
+import { clampDistance, ground, orbit, type Camera, type ScreenPoint, type Viewport } from "./camera";
 
 const gap = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const slop = 4;
@@ -16,25 +16,6 @@ function pair([a, b]: ScreenPoint[]) {
 		angle: Math.atan2(b.y - a.y, b.x - a.x),
 		span: Math.max(12, gap(a, b)),
 	};
-}
-
-// Ease the sample row toward a safe distance from the horizon. Carry
-// the remaining motion at target scale. Both position and speed match at
-// the join, and the ray never gets parallel to the plane.
-function ground(camera: Camera, viewport: Viewport, pixel: ScreenPoint) {
-	const p = projection(camera, viewport);
-	if (camera.mode === "2d") return unproject(p, pixel)!;
-	const sine = Math.abs(p.forward.y);
-	const cosine = p.up.y;
-	const margin = Math.min(sine, 0.18);
-	const side = Math.sign(camera.pitch);
-	const edge = p.cy - side * p.focal * (sine - margin) / cosine;
-	const offset = side * (pixel.y - edge);
-	if (offset >= 0) return unproject(p, pixel)!;
-	const width = p.focal * margin * 0.3;
-	const y = edge + side * width * Math.expm1(offset / width);
-	const target = unproject(p, { x: pixel.x, y })!;
-	return panBy({ ...camera, target }, viewport, 0, y - pixel.y).target;
 }
 
 function anchor(camera: Camera, next: Camera, viewport: Viewport, from: ScreenPoint, to: ScreenPoint) {

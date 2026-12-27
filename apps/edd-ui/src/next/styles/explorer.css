@@ -64,6 +64,7 @@
 	display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; min-height: 2rem; padding: 0; border: 0; background: none; font: inherit; text-align: start;
 }
 :is(.explorer-potential, .explorer-nearest) .caption { white-space: normal; color: var(--text); }
+.explorer-nearest .caption:empty { margin: 0; }
 .explorer-potential-height { display: inline-flex; gap: .4rem; }
 .explorer-potential-facts { margin: .5rem 0; }
 .explorer-potential-facts > div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .6rem; }

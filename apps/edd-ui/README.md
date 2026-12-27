@@ -1246,7 +1246,7 @@ old or all stale, and gray means no known date. The legend names the current rea
 Brightness shows how many there are, and the color their share of the known stars. Its panel lists the
 nearest ones to the commander or to a spot that somebody presses.
 [What counts and how to read it](../../docs/EXPLORATION-POTENTIAL.md). It needs tiles of format 3. Older ones
-only know the stars from plotted routes, and the panel says so.
+only know the stars without a dated visit, and the panel says so.
 **Estimate unlisted systems** in that panel draws cubes with an estimate of the systems that nobody reported. It needs
 `boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is on.
 **Plan expedition** orders the known survey targets of the area into a trip, for a start,
@@ -1445,7 +1445,8 @@ available it returns the highest numeric compatible `ready` generation from
 `started_at`, `completed_at` (RFC 3339 UTC) and stored manifest. Omit
 `formats` for format 1 only. Explorer and the fine density map request
 `?formats=1,2,3`. The endpoint accepts any set of these three, each once. Invalid or
-repeated parameters return 400. No matching generation yields `not_built`
+repeated parameters return 400 with `invalid_formats`. An older server answers so for a format that it does not
+know. A new page then asks for `1,2`, and then for `1`, but one that already has tiles of a newer format keeps them. No matching generation yields `not_built`
 and lets the viewer use its snapshot fallback.
 
 Setting the JSON boolean `withdrawn` to true in a ready generation's manifest

@@ -1,6 +1,8 @@
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { FeedHttpError } from "../feeds";
+import { stationPlace } from "../bookmarks/api";
+import { BookmarkButton } from "../bookmarks/button";
 import { useSystemRecord } from "../system-directory";
 import {
 	Ago, Badge, ButtonLink, Choices, CopyButton, Empty, ErrorNotice, Facts, Field, Hero, Icon, Loading, Notice, Panel, Stat, StatStrip, StationArt, Table, Tabs, useChoice, useNow, useTab, type Column, type Tab,
@@ -72,7 +74,9 @@ function Station({ record: reportedAs, depot, error, retry }: { record: StationR
 	const others = ports.filter(({ id }) => id !== record.id);
 	const name = stationName(record);
 	return <>
-		<Hero seed={name} title={<span className={styles.title}>{name}<CopyButton text={name} /></span>}
+		<Hero seed={name} title={<span className={styles.title}>{name}<CopyButton text={name} />
+			{/* A bookmark keeps the position, which comes with the system. */}
+			{(!system || !around.isPending) && <BookmarkButton place={stationPlace(record.id, name, system && { ...system, position: around.data?.position_ly })} />}</span>}
 			art={<StationArt type={portLook(record)} built={site && build?.stage !== "complete" ? build?.progress ?? 0 : 1} />}
 			eyebrow={<><span>{portKind(record)}</span>{state && <Badge tone={state[1]}>{state[0]}</Badge>}{site && build && <Badge tone={build.stage === "complete" ? "ok" : build.stage === "failed" ? "danger" : "info"}>{build.stage === "building" ? `${build.text} built` : build.stage === "delivered" ? "Everything delivered" : build.text}</Badge>}</>}
 			lede={system ? <>In <Link to="/system/$address" params={{ address: system.address }}>{system.name}</Link>{body && <>, {placeWord(placed)} {shortName(body, system.name)}{placed.guess && " (worked out)"}</>}{record.arrival_ls != null && <>, {arrival(record.arrival_ls)} from arrival</>}.</> : "Nobody has reported which system it is in."}

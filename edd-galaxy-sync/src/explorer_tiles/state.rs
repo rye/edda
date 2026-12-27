@@ -1,5 +1,5 @@
 //! The checkpoint of one build, stored in the scratch directory.
-use super::format::Format;
+use super::{format::Format, options::check_name};
 use crate::database::tiles as stored;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
@@ -37,6 +37,8 @@ pub(super) struct PartitionState {
 	pub(super) populated: u64,
 	#[serde(default)]
 	pub(super) population_unknown: u64,
+	#[serde(default)]
+	pub(super) unscanned: u64,
 	#[serde(default)]
 	pub(super) summary_digest: [u8; 32],
 	pub(super) tile_digest: [u8; 32],
@@ -76,6 +78,9 @@ pub(super) struct State {
 	pub(super) outside: u64,
 	pub(super) invalid_keys: u64,
 	pub(super) scan_seconds: f64,
+	/// Blocks per range, if a slow disk brought them below what was asked for.
+	#[serde(default)]
+	pub(super) range_blocks: Option<u64>,
 	pub(super) partitions: BTreeMap<u16, PartitionState>,
 	#[serde(default)]
 	pub(super) top_tiles: TileCounts,
@@ -90,7 +95,7 @@ impl State {
 	pub(super) fn stored(&self) -> stored::Generation {
 		stored::Generation {
 			number: self.generation,
-			format: self.codec.format,
+			format: self.codec.number,
 			started_at: self.started_at.clone(),
 			midnight: self.midnight,
 		}
@@ -149,6 +154,16 @@ impl State {
 		Ok(manifest)
 	}
 
+	pub(super) fn unscanned(&self) -> u64 {
+		self.partitions.values().map(|p| p.unscanned).sum()
+	}
+
+	/// The manifest as the generation's row gets it.
+	pub(super) fn stored_manifest(&self) -> Result<Value> {
+		self.codec
+			.manifest(self.manifest()?, self.unscanned(), self.midnight)
+	}
+
 	pub(super) fn report(&self) -> Value {
 		#[expect(clippy::cast_precision_loss, reason = "approximate progress")]
 		let percent = if self.end_block == 0 {
@@ -158,8 +173,8 @@ impl State {
 		};
 		let count =
 			|f: fn(&PartitionState) -> bool| self.partitions.values().filter(|p| f(p)).count();
-		json!({
-			"format": self.codec.format, "without_coordinates": self.without_coordinates, "duplicates": self.duplicates,
+		let mut report = json!({
+			"format": self.codec.number, "without_coordinates": self.without_coordinates, "duplicates": self.duplicates,
 			"generation": self.generation.to_string(), "phase": self.phase,
 			"started_at": self.started_at,
 			"completed_at": self.completed_at, "midnight": self.midnight,
@@ -169,7 +184,37 @@ impl State {
 			"partitions": self.partitions.len(), "partitions_deduped": count(|p| p.systems.is_some()),
 			"partitions_written": count(|p| p.written), "systems": self.systems(),
 			"tiles": self.tiles(), "payload_bytes": self.payload_bytes(),
-		})
+		});
+		if let Some(check) = self.codec.unscanned_check() {
+			report["unscanned_check"] = json!(check_name(check));
+			// Counted with the systems, in the summarize phase.
+			if self.phase > Phase::Summarize {
+				let (unscanned, systems) = (self.unscanned(), self.systems());
+				report["unscanned"] = json!(unscanned);
+				report["unscanned_percent"] = json!(share(unscanned, systems));
+				report["unscanned_warning"] = json!(unscanned_warning(unscanned, systems));
+			}
+		}
+		report
+	}
+}
+
+#[expect(clippy::cast_precision_loss, reason = "a share to read")]
+fn share(part: u64, whole: u64) -> Option<f64> {
+	(whole > 0).then(|| 100. * part as f64 / whole as f64)
+}
+
+/// What is wrong with a count that no real galaxy has.
+fn unscanned_warning(unscanned: u64, systems: u64) -> Option<&'static str> {
+	match unscanned {
+		_ if systems == 0 => None,
+		0 => Some(
+			"No system is without a scan. Check that body counts and bodies are complete before you publish.",
+		),
+		n if n == systems => Some(
+			"Every system is without a scan. Check that body counts and bodies were imported before you publish.",
+		),
+		_ => None,
 	}
 }
 
@@ -190,9 +235,6 @@ pub(super) fn current_state(stored: Value) -> Result<State> {
 		stored["version"]
 	);
 	let state: State = serde_json::from_value(stored)?;
-	ensure!(
-		state.codec == Format::new(state.codec.format)?,
-		"scratch height edges changed"
-	);
+	ensure!(state.codec.is_current()?, "scratch height edges changed");
 	Ok(state)
 }

@@ -104,12 +104,12 @@ export const useStation = (id?: string) => usePlaceQuery(["station", id], id ===
 
 const construction = "/v1/dashboard/commander/construction";
 /** What the commander's own journal says about a construction site. Null if it says nothing. */
-async function readConstruction<T>(query: string, signal: AbortSignal, { token, commander }: Credentials, urgent?: number): Promise<T | null> {
+async function readConstruction<T>(query: string, signal: AbortSignal, { token, commander, isWithoutCommander }: Credentials, urgent?: number): Promise<T | null> {
 	try {
 		return await inTurn(signal, signal => readJson<T>(forCommander(`${construction}?${query}`, commander), signal, token), urgent);
 	} catch (error) {
 		// An older API has no such answer, and one without commanders has nobody to ask.
-		if (error instanceof FeedHttpError && error.status === 404) return null;
+		if (error instanceof FeedHttpError && (error.status === 404 || isWithoutCommander && error.code === "commander_required")) return null;
 		throw error;
 	}
 }
@@ -129,4 +129,4 @@ export function useCommanderPlace(): CommanderLocation | undefined {
 		readJson<CommanderContext>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"]))), { every: minute });
 	return useMemo(() => commanderLocation(data), [data]);
 }
-export const distance = ({ x, y, z }: CommanderLocation["position"], place: Place["position_ly"]) => Math.hypot(x - place[0], y - place[1], z - place[2]);
+export const distance = ({ x, y, z }: CommanderLocation["position"], place: Readonly<Place["position_ly"]>) => Math.hypot(x - place[0], y - place[1], z - place[2]);

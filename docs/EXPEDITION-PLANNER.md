@@ -1,16 +1,19 @@
 # Plan an expedition
 
 **Plan expedition** orders the known survey targets of an area into a trip that finds
-much for few jumps. It is in the **Region** part of the
-[exploration potential](EXPLORATION-POTENTIAL.md) panel of the galaxy explorer.
+much for few jumps. The [exploration potential](EXPLORATION-POTENTIAL.md) of the galaxy explorer has two ways to it:
+
+- **Plan expedition to these** below the list takes the listed stars without a scan as targets. It also looks
+  for fuel and other targets in the box around them.
+- **Plan expedition** under **Region**, once **Estimate unlisted systems** is on, takes the area of the estimates.
 
 The result is a list of places to plot in the game. It is not a flight plan: nothing in it
 says that a leg can be flown, or that it is safe.
 
 ## Plan a trip
 
-1. Choose **Color by → Exploration potential**, and move the map or draw a box.
-2. Press **Plan expedition**. The area is then fixed, and the map can move.
+1. Choose **Color by → Exploration potential**. Look for stars near a spot, or move the map or draw a box for the estimates.
+2. Press one of the two buttons. The area is then fixed, and the map can move.
 3. Choose where you start: your last confirmed position, or the system selected on the map.
 4. Enter the jump range of the ship, fully laden. There is no usual value for it.
 5. Press **Plan**. To try other rules, open **Start and ship** again.

@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Star, StationIcon, useChoice, type Fact, type Option } from "../ui";
+import { bodyPlace } from "../bookmarks/api";
+import { BookmarkButton } from "../bookmarks/button";
 import { pictureOf } from "../orrery/looks";
 import type { SystemBody } from "../orrery/system";
 import { classes } from "../ui/classes";
@@ -52,17 +54,18 @@ function Details({ body }: { body: Body }) {
 	</div>;
 }
 
-function Row({ node, system, address, matches, stations }: { node: Orbiting; system: string; address: string; matches: (body: Body) => boolean; stations: ReadonlyMap<number, Port[]> }) {
+function Row({ node, system, address, position, matches, stations }: { node: Orbiting; system: string; address: string; position: SystemRecord["position_ly"]; matches: (body: Body) => boolean; stations: ReadonlyMap<number, Port[]> }) {
 	const { body, children } = node;
 	const [open, setOpen] = useState(false);
-	const inside = children.length > 0 && <ul>{children.map(child => <Row key={child.body.body_id} {...{ node: child, system, address, matches, stations }} />)}</ul>;
+	const inside = children.length > 0 && <ul>{children.map(child => <Row key={child.body.body_id} {...{ node: child, system, address, position, matches, stations }} />)}</ul>;
 	if (!isBody(body)) return <li className={styles.pair}><span><Icon name="git-fork" />{children.length > 1 ? `${children.map(child => shortName(child.body, system)).filter(name => name !== "Shared orbit").join(" and ") || "These"} orbit each other` : "Shared orbit"}</span>{inside}</li>;
 	const signals = surfaceSignals(body), rings = realRings(body), around = belts(body), ports = stations.get(body.body_id) ?? [];
 	return <li>
 		<details className={classes(styles.body, !matches(body) && styles.faded)} open={open} onToggle={event => { event.stopPropagation(); setOpen(event.currentTarget.open); }}>
 			<summary>
 				<BodyArt body={body} address={address} />
-				<span className={styles.title}><strong title={body.name ?? undefined}>{shortName(body, system)}</strong><small>{classWords(body) ?? "Class unknown"}</small></span>
+				<span className={styles.title}><strong title={body.name ?? undefined}>{shortName(body, system)}
+					<BookmarkButton place={bodyPlace({ address, name: system, position }, body.body_id, body.name)} /></strong><small>{classWords(body) ?? "Class unknown"}</small></span>
 				<span className={styles.marks}>
 					{body.landable && <Has icon="plane-landing">Landable</Has>}
 					{body.terraforming === "terraformable" && <Has icon="sprout">Terraformable</Has>}
@@ -100,6 +103,6 @@ export function BodiesPanel({ record }: { record: SystemRecord }) {
 	const missing = record.body_count == null ? undefined : record.body_count - bodies.length;
 	return <Panel title="Bodies" note={missing === undefined ? `${count(bodies.length, "body", "bodies")} reported. Nobody has reported how many there are.` : missing > 0 ? `${bodies.length} of ${count(record.body_count!, "body", "bodies")}. Eddington has no report about the other ${missing === 1 ? "one" : missing}.` : `All ${bodies.length} have been reported.`}>
 		<div className={styles.filters}><Choices choices={choices} label="Bodies to bring out" name="show" /></div>
-		<ul className={styles.tree}>{tree.map(node => <Row key={node.body.body_id} node={node} system={record.name} address={record.address} stations={stations} matches={filter === "all" ? () => true : filters[filter].test} />)}</ul>
+		<ul className={styles.tree}>{tree.map(node => <Row key={node.body.body_id} node={node} system={record.name} address={record.address} position={record.position_ly} stations={stations} matches={filter === "all" ? () => true : filters[filter].test} />)}</ul>
 	</Panel>;
 }

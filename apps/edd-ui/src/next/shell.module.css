@@ -79,7 +79,13 @@
 	.nav a > svg, .nav .side > svg { display: block; width: 1.4rem; height: 1.4rem; }
 	.nav a[aria-current=page]::after { inset: -1px 20% auto; }
 }
-/* Five labels side by side, with a gap between the long ones. */
-@media (width < 23rem) {
-	.nav a, .nav .side, .nav .push { font-size: .6875rem; }
+/* Six labels side by side, for administrators. */
+@media (width < 30rem) { .nav:has(> :nth-child(6)) > a { font-size: .6875rem; } }
+/* Five, with a gap between the long ones. */
+@media (width < 23rem) { .nav a, .nav .side, .nav .push { font-size: .6875rem; } }
+/* Of six, the last two have only their icons, and leave the others the room that their labels need. */
+@media (width < 24rem) {
+	.nav:has(> :nth-child(6)) > .side { flex: 0 0 2.6rem; }
+	.nav:has(> :nth-child(6)) > .side > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+@media (width < 23rem) { .nav:has(> :nth-child(6)) > a { font-size: .65rem; } }

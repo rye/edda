@@ -27,6 +27,7 @@ use std::{
 	io::Read,
 	path::{Path, PathBuf},
 };
+use uuid::Uuid;
 
 #[derive(Clone)]
 struct Inspector {
@@ -37,10 +38,13 @@ struct Inspector {
 	database: Option<std::sync::Arc<eddn_status::Reader>>,
 }
 
+mod bookmarks;
+mod colony_plans;
 mod commander;
 mod eddn_status;
 mod galaxy;
 mod maintenance;
+mod own;
 mod pwa;
 mod search_requests;
 #[derive(Clone, Default)]
@@ -209,6 +213,8 @@ impl Dashboard {
 				options.public_search.clone(),
 			))
 			.merge(deep_searches::router(reader, options.deep_searches.clone()))
+			.merge(bookmarks::router(reader, options.accounts.clone()))
+			.merge(colony_plans::router(reader, options.accounts.clone()))
 			.merge(maintenance::router(reader, database.clone()))
 			.merge(galaxy::router(commanders, root, database))
 			.route(
@@ -305,21 +311,29 @@ fn is_operational(path: &str) -> bool {
 		|| (path.starts_with("/v1/dashboard/galaxy/") && path != galaxy::DENSITY)
 }
 
-/// What a request does. Searches have a body, so they are sent with POST, but only read.
-fn needs(method: &Method, path: &str) -> (Operation, Resource) {
+/// What a request of this account does. Searches have a body, so they are sent with POST, but
+/// only read.
+fn needs(method: &Method, path: &str, account: Uuid) -> (Operation, Resource) {
 	let is_read = matches!(*method, Method::GET | Method::HEAD);
-	let deep = path.strip_prefix(deep_searches::PATH);
+	let operation = if is_read {
+		Operation::Read
+	} else {
+		Operation::Change
+	};
+	let is_below = |root: &str| {
+		path.strip_prefix(root)
+			.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+	};
 	if path == "/v1/dashboard/maintenance" {
 		(Operation::Change, Resource::Maintenance)
 	} else if is_operational(path) {
 		(Operation::Read, Resource::Maintenance)
-	} else if deep.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
-		let operation = if is_read {
-			Operation::Read
-		} else {
-			Operation::Change
-		};
+	} else if is_below(deep_searches::PATH) {
 		(operation, Resource::DeepSearches)
+	} else if is_below(bookmarks::PATH) {
+		(operation, Resource::Bookmarks(account))
+	} else if is_below(colony_plans::PATH) {
+		(operation, Resource::ColonyPlans(account))
 	} else if is_read || path.starts_with("/v1/dashboard/search/") {
 		(Operation::Read, Resource::Dashboard)
 	} else {
@@ -339,7 +353,7 @@ async fn account_access(
 			Ok(session) => session,
 			Err(refused) => return secured(refused),
 		};
-		let (operation, resource) = needs(request.method(), path);
+		let (operation, resource) = needs(request.method(), path, session.account());
 		if !session.can(operation, resource) {
 			return secured((
 				StatusCode::FORBIDDEN,

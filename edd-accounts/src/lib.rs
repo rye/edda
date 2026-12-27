@@ -1,9 +1,11 @@
 //! Accounts that sign in with passkeys, and the sessions that they start.
 //! [docs/ACCOUNTS.md](../../docs/ACCOUNTS.md) explains the setup.
+mod bookmarks;
 mod ceremony;
 mod cli;
 #[cfg(test)]
 mod collector_tests;
+mod colony_plans;
 mod config;
 mod database;
 mod device;
@@ -21,10 +23,15 @@ mod secret;
 mod service;
 #[cfg(test)]
 mod tests;
+mod text;
 
+pub use bookmarks::{BookmarkChange, BookmarkRemoval, MOST_BOOKMARKS, NewBookmarks};
 pub use cli::run_cli;
+pub use colony_plans::{
+	ColonyPlanChange, ColonyPlanRemoval, MOST_COLONY_PLANS, MOST_PLAN_BYTES, Saved,
+};
 pub use config::Config;
-pub use database::install;
+pub use database::{bookmarks::Bookmark, colony_plans::ColonyPlan, install};
 pub use failure::Failure;
 pub use live::Guard;
 pub use permission::{Operation, Resource};

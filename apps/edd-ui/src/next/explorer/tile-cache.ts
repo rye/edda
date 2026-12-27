@@ -217,9 +217,9 @@ export class TileCache {
 	}
 }
 
-// Format 2 allocates one additional fixed-width array of band counts.
+// Formats 2 and 3 allocate one or two more fixed-width arrays of band counts.
 function bufferSize(tile: Tile | "absent") {
 	if (tile === "absent") return 0;
 	if (tile.kind === "leaf") return tile.positions.buffer.byteLength;
-	return tile.cells.buffer.byteLength + (tile.heights?.byteLength ?? 0);
+	return tile.cells.buffer.byteLength + (tile.heights?.byteLength ?? 0) + (tile.unscanned?.byteLength ?? 0);
 }

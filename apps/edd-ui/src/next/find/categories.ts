@@ -1,6 +1,7 @@
 // What the search bar can look for.
 export const categories = [
 	{ id: "all", label: "Everything", one: "result", many: "results" },
+	{ id: "bookmarks", label: "Bookmarks", one: "bookmark", many: "bookmarks" },
 	{ id: "systems", label: "Systems", one: "system", many: "systems" },
 	{ id: "stations", label: "Ports", one: "port", many: "ports" },
 	{ id: "bodies", label: "Bodies", one: "body", many: "bodies" },

@@ -26,18 +26,22 @@ pub enum Resource {
 	Collectors,
 	/// A collector that this account has approved, with its commanders.
 	Collector(Uuid),
+	/// The bookmarks of one account. Nobody else sees them, not even an administrator.
+	Bookmarks(Uuid),
+	/// The colony plans of one account, which only that account sees, as with bookmarks.
+	ColonyPlans(Uuid),
 	/// Searches that go on in the background after their request. An account sees only its own.
 	DeepSearches,
 }
 
 impl Account {
-	/// Administrators may do everything. Users may read the dashboard, and manage their
-	/// own account and collectors.
+	/// Administrators may do everything but look into what belongs to one account alone.
+	/// Users may read the dashboard, and manage their own account, collectors, bookmarks and
+	/// colony plans.
 	pub(crate) fn can(&self, operation: Operation, resource: Resource) -> bool {
-		if self.is_admin {
-			return true;
-		}
 		match resource {
+			Resource::Bookmarks(owner) | Resource::ColonyPlans(owner) => owner == self.id,
+			_ if self.is_admin => true,
 			Resource::Dashboard => operation == Operation::Read,
 			Resource::Account(owner) | Resource::Collector(owner) => owner == self.id,
 			Resource::Maintenance
@@ -61,6 +65,16 @@ mod tests {
 			is_admin,
 		};
 		let (own, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+		for (owner, allowed) in [(own, true), (other, false)] {
+			for operation in [Operation::Read, Operation::Change] {
+				for is_admin in [false, true] {
+					for resource in [Resource::Bookmarks(owner), Resource::ColonyPlans(owner)] {
+						let may = account(is_admin).can(operation, resource);
+						assert_eq!(may, allowed, "{operation:?} {resource:?} {is_admin}");
+					}
+				}
+			}
+		}
 		for (resource, reads, changes) in [
 			(Resource::Dashboard, true, false),
 			(Resource::Account(own), true, true),

@@ -50,6 +50,32 @@ around a reported forwarding bug. Check the current Architect link preview and
 resulting Docked economy vector. Multiple ports on one body require more care
 than one port with supporting facilities.
 
+## Economies by body
+
+Frontier's notes for Trailblazers Update 3 list which economies a colony port gets
+from the body that it is on or orbits. They add up:
+
+| Body | Economies |
+| --- | --- |
+| Black hole, neutron star, white dwarf | High Tech, Tourism |
+| Brown dwarf or any other star | Military |
+| Earth-like world | Agriculture, High Tech, Military, Tourism |
+| Water world | Agriculture, Tourism |
+| Ammonia world | High Tech, Tourism |
+| Gas giant | High Tech, Industrial |
+| High metal content world, metal-rich body | Extraction |
+| Rocky ice world | Industrial, Refinery |
+| Rocky body | Refinery |
+| Icy body | Industrial |
+| Has rings, or a belt around a star | Extraction |
+| Has organics | Agriculture, Terraforming |
+| Has geologicals | Extraction, Industrial |
+
+[Official notes](https://forums.frontier.co.uk/threads/elite-dangerous-trailblazers-update-3-wednesday-april-30.636973/),
+[readable copy](https://devtrackers.gg/elite-dangerous/p/46291709-elite-dangerous-trailblazers-update-3-wednesday-april-30).
+How strong each one gets, and what buildings and links add, is player research. The search
+for [systems to colonize](GALAXY-SEARCH.md#systems-to-colonize) uses this table.
+
 ## Economy mixture and construction supply
 
 Frontier's August 22, 2025 change protects production of the top two economies

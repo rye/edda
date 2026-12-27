@@ -1,0 +1,121 @@
+{
+  "cases": [
+    {
+      "base": "aggregate-v3.bin",
+      "length": null,
+      "name": "no runs of all systems",
+      "set": [
+        [
+          244,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": null,
+      "name": "too many unscanned runs",
+      "set": [
+        [
+          257,
+          [
+            13
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": null,
+      "name": "empty unscanned run",
+      "set": [
+        [
+          259,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": null,
+      "name": "zero unscanned systems in a run",
+      "set": [
+        [
+          260,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": null,
+      "name": "more unscanned systems than systems",
+      "set": [
+        [
+          260,
+          [
+            5
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": null,
+      "name": "unscanned systems at an empty height",
+      "set": [
+        [
+          258,
+          [
+            6
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": 303,
+      "name": "missing unscanned profile",
+      "set": []
+    },
+    {
+      "base": "aggregate-v3.bin",
+      "length": 305,
+      "name": "trailing data",
+      "set": []
+    },
+    {
+      "base": "leaf-v3.bin",
+      "length": null,
+      "name": "wrong version",
+      "set": [
+        [
+          3,
+          [
+            50
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v3.bin",
+      "length": null,
+      "name": "leaf flag bit 3",
+      "set": [
+        [
+          120,
+          [
+            8
+          ]
+        ]
+      ]
+    }
+  ],
+  "format": 3
+}

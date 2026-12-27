@@ -4,7 +4,7 @@
 //! - `qualification fixture [BOOK]` measures a made-up galaxy in a PostgreSQL server of
 //!   its own and prints the report.
 //! - `qualification measure PLAN CRITERIA BOOK` measures the isolated copy at
-//!   `DATABASE_URL`, adds the run to the book, and prints the report.
+//!   `EDD_QUALIFICATION_COPY_URL`, adds the run to the book, and prints the report.
 //! - `qualification decide BOOK CRITERIA DEPLOYMENT KIND REQUEST` decides about one
 //!   request for the database at `DATABASE_URL`, without running it.
 use anyhow::{Context, Result, bail};
@@ -58,7 +58,9 @@ async fn main() -> Result<()> {
 				Book::default()
 			};
 			let data = Data::GalaxyCopy;
-			let run = run::measure(&plan, &criteria, options()?, data, DEFAULT_TIME).await?;
+			// Never inherit a live application's DATABASE_URL for a buffer-evicting benchmark.
+			let copy = options("EDD_QUALIFICATION_COPY_URL")?;
+			let run = run::measure(&plan, &criteria, copy, data, DEFAULT_TIME).await?;
 			let environment = run.environment.clone();
 			book.runs.push(run);
 			// A run can take hours, so nothing may lose the older ones.
@@ -69,7 +71,8 @@ async fn main() -> Result<()> {
 		}
 		["decide", book, criteria, deployment, kind, request] => {
 			let (book, criteria): (Book, Criteria) = (read(book)?, read(criteria)?);
-			let mut db = PgConnection::connect_with(&run::as_reader(options()?)).await?;
+			let mut db =
+				PgConnection::connect_with(&run::as_reader(options("DATABASE_URL")?)).await?;
 			let environment = Environment::read(&mut db, deployment).await?;
 			let present = Present {
 				at: Utc::now(),
@@ -95,9 +98,9 @@ fn print(book: &Book, criteria: &Criteria, environment: &Environment) -> Result<
 	Ok(())
 }
 
-fn options() -> Result<PgConnectOptions> {
-	Ok(std::env::var("DATABASE_URL")
-		.context("DATABASE_URL is not set")?
+fn options(name: &str) -> Result<PgConnectOptions> {
+	Ok(std::env::var(name)
+		.with_context(|| format!("{name} is not set"))?
 		.parse()?)
 }
 

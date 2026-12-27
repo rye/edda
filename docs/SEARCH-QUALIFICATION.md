@@ -100,11 +100,13 @@ Evidence for a deployment needs a copy of its galaxy that nobody else uses, on h
 the deployment's. Never point this at a live database: it empties the buffers and searches as
 fast as it can. It refuses a server that has other clients. For the cold phase the
 copy needs PostgreSQL 18 with the extension `pg_buffercache` in the schema `public`, and a
-login that may run `pg_buffercache_evict_all`. Before PostgreSQL 18 the blocks aren't
-known either, so nothing can be proven.
+login that may run `pg_buffercache_evict_all`. Measuring work needs PostgreSQL 18
+or newer with `track_counts` enabled. The benchmark requires its own copy URL so
+that a shell configured with the application's `DATABASE_URL` cannot accidentally
+run the benchmark there.
 
 ```sh
-DATABASE_URL=postgres:///galaxy_copy cargo run --release -p edd-galaxy-search \
+EDD_QUALIFICATION_COPY_URL=postgres:///galaxy_copy cargo run --release -p edd-galaxy-search \
 	--example qualification -- measure PLAN.json CRITERIA.json BOOK.json
 ```
 
@@ -179,28 +181,30 @@ that the method tells questions apart. They say nothing about a real galaxy.
 
 | Question | Systems nearby | Cold p99 | Warm p99 | Concurrent p99 | Statements | Most blocks | Samples show |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| systems `{}`, 100 ly, 20 rows, Sol | 1229–1240 | 10.8 | 2.0 | 9.4 | 3 | 2,118 | proven within bounds: measured |
-| systems `{}`, 100 ly, 20 rows, sparse place | 11–14 | 12.5 | 4.7 | 19.9 | 6 | 2,156 | proven within bounds: measured |
-| systems `{}`, 100 ly, 20 rows, empty place | 0–0 | 11.3 | 4.8 | 22.7 | 7 | 1,948 | proven within bounds: measured |
-| bodies `{"classes":["earthlike_world"]}`, 500 ly, 1 row, Sol | 1229–1240 | 9.8 | 3.1 | 9.2 | 4 | 1,946 | proven within bounds: measured |
-| bodies `{"classes":["earthlike_world"]}`, 450 ly, 2 rows, Sol | 1229–1240 | 41.0 | 33.9 | 150.6 | 12 | 2,273 | expensive: too many statements |
-| bodies `{"classes":["earthlike_world"]}`, 500 ly, 1 row, sparse place | 11–14 | 43.5 | 37.5 | 176.8 | 12 | 2,243 | expensive: too many statements |
-| bodies `{"landable":true}`, 500 ly, 10 rows, Sol | 1229–1240 | 8.6 | 1.6 | 7.8 | 3 | 2,235 | proven within bounds: measured |
-| bodies `{"order":"value"}`, 500 ly, 10 rows, Sol | 1229–1240 | 32.2 | 26.7 | 129.4 | 12 | 1,925 | expensive: too many statements |
-| bodies `{"landable":true,"order":"gravity"}`, 100 ly, 10 rows, Sol | 1229–1240 | 18.7 | 9.9 | 42.1 | 7 | 11,091 | proven within bounds: measured |
-| systems `{"bodies":[{"like":{"ring_classes":["metallic"]}}]}`, 100 ly, 10 rows, Sol | 1229–1240 | 10.5 | 3.4 | 15.0 | 4 | 4,177 | proven within bounds: measured |
-| stations `{"services":["market"]}`, 100 ly, 10 rows, Sol | 1229–1240 | 9.4 | 2.4 | 10.4 | 4 | 2,112 | proven within bounds: measured |
-| markets `{"commodity":"gold"}`, 100 ly, 10 rows, Sol | 1229–1240 | 8.5 | 1.7 | 7.8 | 3 | 2,312 | proven within bounds: measured |
-| trades `{}`, 30 ly, 10 rows, Sol | 1229–1240 | 12.3 | 5.3 | 30.2 | 5 | 2,473 | proven within bounds: measured |
-| hotspots `{"mineral":"platinum"}`, 50 ly, 10 rows, Sol | 1229–1240 | 13.3 | 6.0 | 22.9 | 5 | 3,749 | proven within bounds: measured |
-| hotspots `{"mineral":"platinum","sell_radius_ly":20.0}`, 50 ly, 10 rows, Sol | 1229–1240 | 27.1 | 21.4 | 80.9 | 16 | 9,854 | expensive: too many statements |
-| materials `{"materials":[{"name":"polonium"}]}`, 50 ly, 10 rows, Sol | 1229–1240 | 50.1 | 42.1 | 154.4 | 56 | 8,401 | expensive: too many statements |
-| carrier-materials `{"material":"aerogel"}`, 100 ly, 10 rows, Sol | 1229–1240 | 7.0 | 0.9 | 4.0 | 3 | 1,886 | proven within bounds: measured |
-| changes `{}`, 100 ly, 10 rows, Sol | 1229–1240 | 17.0 | 9.3 | 31.8 | 7 | 4,276 | proven within bounds: measured |
+| systems `{}`, 100 ly, 20 rows, Sol | 1229–1240 | 8.9 | 2.0 | 9.0 | 3 | 2,112 | within bounds |
+| systems `{}`, 100 ly, 20 rows, sparse place | 11–14 | 12.6 | 5.2 | 20.8 | 6 | 2,150 | within bounds |
+| systems `{}`, 100 ly, 20 rows, empty place | 0–0 | 11.5 | 4.9 | 18.0 | 7 | 1,942 | within bounds |
+| bodies `{"classes":["earthlike_world"]}`, 500 ly, 1 row, Sol | 1229–1240 | 8.9 | 2.5 | 16.2 | 4 | 1,941 | within bounds |
+| bodies `{"classes":["earthlike_world"]}`, 450 ly, 2 rows, Sol | 1229–1240 | 41.6 | 34.9 | 161.5 | 12 | 2,268 | too many statements |
+| bodies `{"classes":["earthlike_world"]}`, 500 ly, 1 row, sparse place | 11–14 | 46.1 | 38.1 | 176.1 | 12 | 2,238 | too many statements |
+| bodies `{"landable":true}`, 500 ly, 10 rows, Sol | 1229–1240 | 8.6 | 1.8 | 7.7 | 3 | 2,230 | within bounds |
+| bodies `{"order":"value"}`, 500 ly, 10 rows, Sol | 1229–1240 | 34.5 | 27.8 | 132.5 | 13 | 2,334 | too many statements |
+| bodies `{"landable":true,"order":"gravity"}`, 100 ly, 10 rows, Sol | 1229–1240 | 18.4 | 11.6 | 46.8 | 7 | 11,086 | within bounds |
+| systems `{"bodies":[{"like":{"ring_classes":["metallic"]}}]}`, 100 ly, 10 rows, Sol | 1229–1240 | 10.6 | 3.4 | 14.1 | 4 | 4,171 | within bounds |
+| stations `{"services":["market"]}`, 100 ly, 10 rows, Sol | 1229–1240 | 9.0 | 2.9 | 10.3 | 4 | 2,107 | within bounds |
+| markets `{"commodity":"gold"}`, 100 ly, 10 rows, Sol | 1229–1240 | 10.4 | 1.8 | 8.3 | 3 | 2,298 | within bounds |
+| trades `{}`, 30 ly, 10 rows, Sol | 1229–1240 | 11.9 | 6.2 | 32.6 | 5 | 2,459 | within bounds |
+| hotspots `{"mineral":"platinum"}`, 50 ly, 10 rows, Sol | 1229–1240 | 13.5 | 10.0 | 22.3 | 5 | 3,735 | within bounds |
+| hotspots `{"mineral":"platinum","sell_radius_ly":20.0}`, 50 ly, 10 rows, Sol | 1229–1240 | 25.8 | 18.6 | 75.9 | 16 | 9,840 | too many statements |
+| materials `{"materials":[{"name":"polonium"}]}`, 50 ly, 10 rows, Sol | 1229–1240 | 53.4 | 40.6 | 151.5 | 56 | 8,396 | too many statements |
+| carrier-materials `{"material":"aerogel"}`, 100 ly, 10 rows, Sol | 1229–1240 | 6.7 | 0.7 | 3.5 | 3 | 1,872 | within bounds |
+| changes `{}`, 100 ly, 10 rows, Sol | 1229–1240 | 14.2 | 7.8 | 28.0 | 7 | 4,270 | within bounds |
 
 "Systems nearby" counts a cube of 96 light-years around the place. The two searches for
 earthlike worlds near Sol differ by 50 light-years and one row. The smaller radius
-costs more, because there is no second one to find.
+costs more, because there is no second one to find. The value ranking includes a check
+for the optional `body_value_best` index. The fixture has no such index. Installing it
+invalidates the measurements, so measure again on a copy with the index.
 
 ## What stays uncertain
 

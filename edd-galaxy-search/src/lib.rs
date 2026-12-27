@@ -25,6 +25,7 @@ pub mod measure;
 mod mining;
 mod names;
 mod near;
+mod opportunity;
 mod place;
 pub mod qualify;
 mod resume;
@@ -63,6 +64,10 @@ pub use mining::{
 };
 pub use names::{Named, find_names};
 pub use near::Near;
+pub use opportunity::{
+	Causes, LookedAt, Opportunities, OpportunityKind, OpportunitySearch, PowerplayCycle,
+	find_opportunities, find_opportunities_at,
+};
 pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,
 };

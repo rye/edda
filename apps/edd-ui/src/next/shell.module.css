@@ -27,6 +27,7 @@
 .tools:empty { display: none; }
 .tools:has(select) { width: clamp(20rem, 36vw, 32rem); }
 .tools > * { flex: 1; min-width: 0; }
+.tools > .sound { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; color: var(--accent); }
 .tools label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--soft); }
 .tools select { flex: 1; width: 100%; min-width: 0; max-width: none; }
 

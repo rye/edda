@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { maxDistance, minDistance } from "../camera";
 import type { MapAudio } from "./controls";
-import { channels, parameters, parallax, type Parameter, type Tuning } from "./mix";
+import { channels, parameters, parallax, tidalControls, tidalKeys, type Parameter, type Tuning } from "./mix";
 import { smoothStep, soundPosition } from "./motion";
 import styles from "./tuning.module.css";
 
@@ -30,6 +30,15 @@ export function readTuning(text: string): Tuning {
 		throw new Error("Invalid map mix");
 	}
 	const tuning = structuredClone(parallax);
+	// Earlier exports have just the four Parallax stops.
+	if (value.tidal !== undefined) {
+		for (const key of tidalKeys) {
+			const [, , min = 0, max = 100] = tidalControls[key];
+			const level = value.tidal?.[key];
+			if (!Number.isInteger(level) || level < min || level > max) throw new Error("Invalid Tidal mix");
+			tuning.tidal[key] = level;
+		}
+	}
 	tuning.distances = value.distances;
 	tuning.chords = value.chords;
 	for (const key of parameters) tuning.curves[key] = value.curves[key];
@@ -164,6 +173,13 @@ export function TuningPanel({ settings, live, inert }: { inert?: boolean; settin
 			{undo && <button type="button" onClick={() => { save(undo); setUndo(undefined); }}>Undo replacement</button>}
 			<span>{saved ? "Saved in this browser only" : "Storage unavailable. Changes last until you leave."}</span>
 		</div>
+		<details>
+			<summary>Tidal · In-system sound</summary>
+			<p>The system harmony follows the map into the orrery. Move close to a star or planet to hear its chord.
+				Focus fade controls how long voices take to blend.</p>
+			<TidalSliders settings={settings} />
+			<button type="button" onClick={() => replace({ ...tuning, tidal: parallax.tidal })}>Reset Tidal</button>
+		</details>
 		<details><summary>Save or load a mix</summary>
 			<textarea rows={3} aria-label="Mix JSON" value={text} onChange={e => setText(e.target.value)} />
 			<div className={styles.row}>
@@ -176,4 +192,24 @@ export function TuningPanel({ settings, live, inert }: { inert?: boolean; settin
 		</details>
 		{message && <p role="status">{message}</p>}
 	</section>;
+}
+
+function TidalSliders({ settings }: { settings: ReturnType<typeof useTuning> }) {
+	const { tuning, save } = settings;
+	return <div className={styles.sliders}>
+		{tidalKeys.map(key => {
+			const [label, , min = 0, max = 100] = tidalControls[key];
+			return <label key={key}>{label} <output>{tuning.tidal[key]}</output>
+				<input type="range" min={min} max={max} aria-label={label} value={tuning.tidal[key]}
+					onChange={e => save({ ...tuning, tidal: { ...tuning.tidal, [key]: e.currentTarget.valueAsNumber } })} />
+			</label>;
+		})}
+	</div>;
+}
+
+export function SystemTuning({ settings }: { settings: ReturnType<typeof useTuning> }) {
+	return <details className={styles.system}>
+		<summary>Tidal · In-system sound</summary>
+		<TidalSliders settings={settings} />
+	</details>;
 }

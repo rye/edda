@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Window } from "happy-dom";
 import { act } from "react";
 import { lens } from "../src/next/orrery/camera";
@@ -887,6 +887,85 @@ test("Map buttons follow the galaxy preference inside a system and zoom out to t
 		await waitFor(() => where(fixture).orrery === "open");
 	}));
 }, 15_000);
+
+test("system links offer sound without autoplay and reserve the in-system mixer for maintainers", async () => {
+	for (const maintain of [true, false]) {
+		await explorer(`${inside}&view=map&tune=sound`, { explorer: tiles, boxes, directory: answers, maintain }, async ({ get, waitFor, fetched, setRange, window }) => {
+			await waitFor(() => get(".orr-spot"));
+			expect(get('.orr-head [aria-label="Play map sound"]')).not.toBeNull();
+			const pulse = get<HTMLInputElement>('.orr-foot [aria-label="Power tone"]');
+			if (maintain) {
+				expect(pulse?.value).toBe("29");
+				await setRange(pulse!, "38");
+				expect(JSON.parse(window.localStorage.getItem("eddington.mapSound.v1")!).tidal.pulse).toBe(38);
+			} else expect(pulse).toBeNull();
+			expect(fetched.some(f => f.path.startsWith("/next/audio/"))).toBe(false);
+		});
+	}
+});
+
+test("sound survives navigation and commander changes, and stops on mute or sign-out", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers, maintain: true }, async ({ get, click, waitFor, router, window, client, setSelect }) => {
+		const sound = await import("../src/next/explorer/audio/soundscape");
+		const fades: boolean[] = [];
+		let updates = 0, closed = 0;
+		const graph = spyOn(sound, "createSoundscape").mockReturnValue({
+			mix() { updates++; }, fade(on) { fades.push(on); }, volume() {}, depart() {}, chime() {}, silence() {},
+		});
+		Object.defineProperty(window, "AudioContext", { value: class {
+			state = "running";
+			currentTime = 1;
+			async decodeAudioData() { return {}; }
+			async resume() {}
+			async close() { closed++; }
+		} });
+		let signedOut = false;
+		const request = globalThis.fetch;
+		globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) =>
+			signedOut && String(args[0]) === "/v1/account" ? new Response(null, { status: 401 }) :
+			String(args[0]).startsWith("/next/audio/") ? new Response("sample") : request(...args), request);
+		try {
+			const button = (action: string) => get(`[aria-label="${action} map sound"]`);
+			await waitFor(() => button("Play"));
+			await click(button("Play")!);
+			await waitFor(() => button("Mute"));
+			const leave = () => act(async () => { await router.navigate({ to: "/search" }); });
+			await leave();
+			await waitFor(() => !get(".explorer") && button("Mute"));
+			await act(async () => {
+				client.setQueriesData({ queryKey: ["commanders"] }, ["A", "B"].map(id => ({ id, name: id, is_available: true })));
+			});
+			await waitFor(() => get(".commander-select select"));
+			await setSelect(get<HTMLSelectElement>(".commander-select select")!, "B");
+			expect(window.localStorage.getItem("eddington.commander")).toBe("B");
+			const before = updates;
+			await waitFor(() => updates > before);
+			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+			await waitFor(() => get(".orr-head") && button("Mute"));
+			expect(graph).toHaveBeenCalledTimes(1);
+			expect(fades).toEqual([true]);
+			await leave();
+			await waitFor(() => !get(".explorer") && button("Mute"));
+			await click(button("Mute")!);
+			await waitFor(() => closed === 1);
+			expect(fades).toEqual([true, false]);
+			expect(button("Mute")).toBeNull();
+
+			await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+			await waitFor(() => button("Play"));
+			await click(button("Play")!);
+			await waitFor(() => button("Mute"));
+			signedOut = true;
+			await act(async () => { await client.refetchQueries({ queryKey: ["account"] }); });
+			await waitFor(() => closed === 2);
+			expect(fades).toEqual([true, false, true, false]);
+			expect(button("Mute")).toBeNull();
+		} finally {
+			graph.mockRestore();
+			globalThis.fetch = request;
+		}
+	});
+});
 
 /** The triple as the system that the links here lead to: its pairs are the bodies 0 and 1. */
 const pairs = (url: URL) => /system\/\d/.test(url.pathname) ? Response.json({ ...triple, address: "1001", position_ly: [at.x, at.y, at.z] }) : answers(url);

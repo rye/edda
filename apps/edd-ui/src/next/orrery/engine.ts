@@ -559,6 +559,41 @@ export class Engine {
 		if (scene) this.camera = refocus(this.camera, index, scene.placeOf(this.camera.focus) ?? none, scene.placeOf(index) ?? none);
 	}
 
+	/** Sample the last drawn frame only while the map sound is on. */
+	listeningFocus() {
+		const { scene, view, camera } = this;
+		if (!scene || !this.known || !this.shown || !view || this.approach.share !== 1) return;
+		const { yaw, pitch } = camera;
+		if (!this.open.to) {
+			const entry = scene.model.entries[this.selected];
+			if (entry && (entry.kind === "planet" || entry.kind === "star")) return { entry, amount: 1, yaw, pitch };
+			return;
+		}
+		if (this.fitted || this.open.now < 1) return { amount: 0, yaw, pitch };
+		const { width, height } = this.free;
+		const extent = Math.min(width, height);
+		const { screen, pixels, visible } = scene.shown;
+		const ease = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+		let best = -1, amount = 0;
+		for (const i of scene.model.order) {
+			if (visible[i] < .9 || !(pixels[i] > 0)) continue;
+			const kind = scene.model.entries[i].kind;
+			if (kind !== "star" && kind !== "planet") continue;
+			const offset = Math.hypot(screen[3 * i] - view.cx, screen[3 * i + 1] - view.cy) / extent;
+			const framed = 1 - ease((offset - .13) / .43);
+			if (framed <= amount) continue;
+			// A ringed planet can fill the view while its disk is still small.
+			const near = camera.focus === i ? scene.fit(i, this.free, true) * this.viewport.height / height : 0;
+			const close = near > 0 ? ease(1 - Math.log2(camera.distance / near) / 4) : 0;
+			const strength = framed * Math.max(close, ease((pixels[i] / extent - .026) / .125));
+			if (strength > amount) {
+				amount = strength;
+				best = i;
+			}
+		}
+		return { entry: scene.model.entries[best], amount, yaw, pitch };
+	}
+
 	/** The barycenters that have a mark on the screen, and how much of it. */
 	private marks(scene: Scene, view: Lens) {
 		return scene.model.entries.flatMap(({ index, pair }) => {

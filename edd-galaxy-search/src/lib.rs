@@ -12,6 +12,7 @@ use std::{fmt, time::Duration};
 mod analyzed;
 mod batch;
 mod body;
+mod boxel;
 mod broker;
 mod carrier;
 mod directory;
@@ -31,6 +32,10 @@ pub use analyzed::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 pub use batch::{BatchRead, read_batch};
 pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
+};
+pub use boxel::{
+	Bounds, Boxel, Candidate, Evidence, Finished, GapSearch, Gaps, NameBasis, SizeClass, Stop,
+	Unread, find_gaps,
 };
 pub use broker::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict,

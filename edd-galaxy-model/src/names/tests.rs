@@ -83,6 +83,37 @@ fn generated_names_and_addresses_give_each_other() {
 }
 
 #[test]
+fn cubes_have_the_names_of_their_systems_without_the_number() {
+	for (value, name, _) in GENERATED {
+		let address = address(value);
+		let region = match naming(address, name) {
+			Naming::Region(id) => Some(id),
+			_ => None,
+		};
+		let spelled = cube_name(address.cube(), region).unwrap();
+		assert_eq!(format!("{spelled}{}", address.number()), name);
+		assert_eq!(cube_of(&spelled), Some(address.cube()), "{spelled}");
+		let shouted = format!(" {} ", spelled.to_uppercase());
+		assert_eq!(cube_of(&shouted), Some(address.cube()));
+		assert_eq!(cube_of(name), None, "{name}");
+	}
+	for name in [
+		"",
+		"d",
+		"Sol",
+		"Wregoe AA-A",
+		"Wregoe AA-A i",
+		"Wregoe AA-A d13",
+		"Nowhere AA-A d",
+	] {
+		assert_eq!(cube_of(name), None, "{name}");
+	}
+	// No sector has this number, so nobody knows how the game names its systems.
+	let unnamed = Cube::new(7, [0, 0, 0]).unwrap();
+	assert_eq!(cube_name(unnamed, None), None);
+}
+
+#[test]
 fn other_names_are_kept_as_they_are() {
 	let sol = address(10_477_373_803);
 	for name in [

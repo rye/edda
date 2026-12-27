@@ -61,7 +61,10 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 	const filter = (body.filter ?? {}) as Record<string, any>;
 	const ok = (row: (index: number) => object, most = 8, rest: object = {}) => ({ status: 200, body: { rows: Array.from({ length: most }, (_, index) => row(index)), search_complete: true, searched_radius_ly: 100, center_context, limitations, ...rest } });
 	switch (search) {
-		case "terms": return { status: 200, body: { terms: ["Gold", "Palladium", "Silver", "Steel", "Tea", "Tritium"] } };
+		case "terms": return { status: 200, body: { terms: body.vocabulary === "module" ? ["Fuel Scoop", "Fuel Tank", "Repair Limpet Controller"] : body.vocabulary === "ship" ? ["Python", "Type-9 Heavy"] : ["Gold", "Palladium", "Selenium", "Silver", "Steel", "Tea", "Tritium"] } };
+		case "names": return { status: 200, body: {
+			stations: ports.map(([name, type], index) => ({ id: station(index).id, name, type, system: place(index), updated_at: ago(index + 1) })).filter(({ name }) => name.toLowerCase().startsWith(String(body.prefix).toLowerCase())), bodies: [], search_complete: true,
+		} };
 		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0) :
 			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3 }) : ok(market);
 		case "stations": return ok(station);
@@ -73,7 +76,22 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 }
 
 const outdated = `(() => { const box = document.querySelector('[name="radius_ly"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, "40"); box.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+/** Opens the search bar with a text, and with some filters if `filters` says so. */
+const find = (text: string, filters = false) => `(async () => {
+	const wait = async selector => { for (let tries = 0; tries < 50; tries++) { await new Promise(done => setTimeout(done, 40)); if (!selector || document.querySelector(selector)) return; } };
+	const box = document.querySelector(".find input");
+	const set = (field, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };
+	box.focus(); set(box, ${JSON.stringify(text)});
+	if (!${filters}) return;
+	document.querySelector(".find-filters").click(); await wait(".find-category select");
+	set(document.querySelector(".find-category select"), "stations"); await wait(".find-form .search-options input");
+	document.querySelectorAll(".find-form .search-options input")[4].click(); await wait();
+	set(document.querySelector('.find-form [name="radius_ly"]'), "30"); await wait();
+})()`;
 export const searchPages = [
+	{ name: "find-shortcuts", path: "/search", act: find("selenium") },
+	{ name: "find-filters", path: "/search", act: find("", true) },
+	{ name: "find-map", path: "/explorer", act: find("repair") },
 	{ name: "search", path: "/search" },
 	{ name: "search-buy", path: "/search?mode=commodities&commodity=Gold" },
 	{ name: "search-sell", path: "/search?mode=commodities&commodity=Gold&side=sell&quantity=720&min_pad=large&max_age_days=30" },

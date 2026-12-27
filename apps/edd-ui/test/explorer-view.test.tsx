@@ -26,7 +26,7 @@ test("the explorer route fills the page below the header and draws the snapshot 
 		await waitFor(() => all('[role="combobox"]').length === 1);
 		expect(get('.explorer-toolbar [role="combobox"]')).not.toBeNull();
 		expect(get(".explorer-notice")!.textContent).toContain("the store snapshot's 1,000 ly galaxy grid");
-		expect(get(".explorer-status")!.textContent).toContain("Snapshot grid");
+		expect(get(".explorer-about")!.textContent).toContain("Snapshot grid");
 		// The view is written to the URL in canonical form.
 		await waitFor(() => search().m === "2d");
 		expect(search().t).toBe("0,0,25000");
@@ -157,8 +157,8 @@ test("tiles replace the fallback when a generation is built, and clicking a draw
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", { explorer: { status: "available", pyramid } },
 		async ({ get, waitFor, pointer, search, fetched, text }) => {
 			await waitFor(() => tileRequests(fetched).includes("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0"));
-			await waitFor(() => get(".explorer-status")!.textContent!.includes("Tiles · generation 7 · 4 systems"));
-			await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
+			await waitFor(() => get(".explorer-about")!.textContent!.includes("Tiles · generation 7 · 4 systems"));
+			await waitFor(() => get(".explorer-about")!.textContent!.includes("1 tile · 4 points"));
 			expect(text()).not.toContain("Map tiles are not built");
 			const canvas = get("canvas.explorer-map")!;
 			await pointer(canvas, "pointerdown", 480, 320);
@@ -180,7 +180,7 @@ test("tiles are drawn by level of detail and stay within the request budget", as
 	await explorer("/explorer?m=2d&t=0,0,8000&d=60000&yaw=0&pitch=45&layer=density", { explorer: { status: "available", pyramid }, tileDelayMs: 20 },
 		async ({ get, waitFor, fetched, tiles }) => {
 			await waitFor(() => tileRequests(fetched).length > 1);
-			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-status")!.textContent!) && !get(".explorer-status")!.textContent!.includes("Loading more detail…"));
+			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-about")!.textContent!) && !get(".explorer-status")!.textContent!.includes("Loading more detail…"));
 			const levels = tileRequests(fetched).map(path => Number(path.split("/").at(-3)));
 			expect(tileRequests(fetched)[0]).toBe("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0");
 			// At 60,000 ly a level-3 cell (256 ly) is under 4 px, so nothing finer is requested.
@@ -237,7 +237,7 @@ test("the tile staleness search lists the nearest stale systems and a row flies 
 	const pyramid = buildPyramid(fixtureSystems);
 	await explorer("/explorer?m=2d&t=100,10,200&d=2000&yaw=0&pitch=45&age=12", { explorer: { status: "available", pyramid } },
 		async ({ get, all, waitFor, click, key, search, fetched, router }) => {
-			await waitFor(() => get(".explorer-status")!.textContent!.includes("Tiles · generation 7"));
+			await waitFor(() => get(".explorer-about")!.textContent!.includes("Tiles · generation 7"));
 			await waitFor(() => get(".explorer-age output")?.textContent === "12 months");
 			// A settled camera move first, so later writes are not the initial canonical replace.
 			await key("-");
@@ -266,7 +266,7 @@ test("the tile staleness search lists the nearest stale systems and a row flies 
 test("a new generation replaces the whole map even when the root has the same key and manifest", async () => {
 	const options: { explorer: Explorer } = { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } };
 	await explorer("/explorer?m=3d&t=100,10,200&d=100&yaw=0&pitch=45", options, async ({ get, waitFor, client, fetched, pointer, search }) => {
-		const ready = () => get(".explorer-status")!.textContent!.includes("1 tile · 4 points");
+		const ready = () => get(".explorer-about")!.textContent!.includes("1 tile · 4 points");
 		await waitFor(ready);
 		for (const [generation, offset] of [["8", 1000n], ["9", 2000n]] as const) {
 			const next = fixtureSystems.map(row => ({ ...row, address: row.address + offset }));
@@ -286,13 +286,13 @@ test("a transient unavailable manifest keeps the drawn generation, and a definit
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", options, async ({ get, waitFor, client, fetched }) => {
 		const manifests = () => fetched.filter(entry => entry.path === "/v1/dashboard/galaxy/explorer?formats=1,2").length;
 		const refetch = () => act(async () => { await client.invalidateQueries({ queryKey: ["explorer-manifest"] }); });
-		await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
+		await waitFor(() => get(".explorer-about")!.textContent!.includes("1 tile · 4 points"));
 		const requests = tileRequests(fetched).length;
 		const before = manifests();
 		options.explorer = { status: "unavailable" };
 		await refetch();
 		await waitFor(() => manifests() > before);
-		expect(get(".explorer-status")!.textContent).toContain("Tiles · generation 7");
+		expect(get(".explorer-about")!.textContent).toContain("Tiles · generation 7");
 		expect(get(".explorer-notice")).toBeNull();
 		options.explorer = { status: "not_built" };
 		await refetch();
@@ -309,12 +309,13 @@ test("an absent or unmigrated tile store keeps the snapshot fallback and says wh
 	});
 });
 
-test("only people who maintain the store read the numbers of its tiles below the map", async () => {
+test("everyone reads how many systems the map has, and people who maintain the store read about its tiles in the options", async () => {
 	for (const [maintain, text] of [
-		[true, "Tiles · generation 7 · 4 systems · scan started 2026-12-12 10:00 UTC · built 2026-12-12 · 1 tile · 4 points"], [false, "4 systems · updated 2026-12-12"],
+		[true, "Tiles · generation 7 · 4 systems · scan started 2026-12-12 10:00 UTC · built 2026-12-12 · 1 tile · 4 points"], [false, undefined],
 	] as const) await explorer("/explorer?m=2d&t=100,0,200&d=2500&yaw=0&pitch=45", { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, maintain },
 		async ({ get, waitFor }) => {
-			await waitFor(() => get(".explorer-status p")?.textContent === text);
+			await waitFor(() => get(".explorer-caption")?.textContent === "4 systems · updated 2026-12-12");
+			await waitFor(() => get(".explorer-about")?.textContent === text);
 			expect(get(".explorer-hover")!.textContent).toBe("2D · 2,500 ly from X 100 · Z 200");
 		});
 });
@@ -341,12 +342,12 @@ test("someone who does not maintain the store reads nothing about how the map is
 	] as const) await explorer(`/explorer?m=2d&${at}&yaw=0&pitch=45&age=12`, { explorer: feed, maintain: false, density: true, directory: emptyDirectory },
 		async ({ get, waitFor, pointer }) => {
 			await waitFor(() => get(".explorer-stale"));
-			await waitFor(() => caption.test(get(".explorer-status p")!.textContent!));
+			await waitFor(() => caption.test(get(".explorer-caption")!.textContent!));
 			expect(get(".explorer-notice")?.textContent).toBe(notice);
 			await pointer(get("canvas.explorer-map")!, "pointerdown", 480, 320);
 			await pointer(get("canvas.explorer-map")!, "pointerup", 480, 320);
 			await waitFor(() => get('[aria-label="Systems in cell"]'));
-			for (const panel of [".explorer-panels", ".explorer-legend", ".explorer-status"]) expect(get(panel)!.textContent).not.toMatch(technical);
+			for (const panel of [".explorer-panels", ".explorer-legend", ".explorer-status", ".explorer-toolbar"]) expect(get(panel)!.textContent).not.toMatch(technical);
 		});
 });
 
@@ -445,11 +446,13 @@ test("the toolbar keeps its other controls in menus that close by themselves", a
 });
 
 test("the color buttons choose what the hue shows, and the legend says what it means", async () => {
-	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, waitFor, search }) => {
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, key, waitFor, search }) => {
 		await waitFor(() => get(".explorer-notice"));
+		// The sentences are in the help.
+		await key("?");
 		const [realistic, density, lastSeen, stale] = all('[aria-label="Color by"] button');
 		const pressed = () => get('[aria-label="Color by"] button[aria-pressed="true"]')!.textContent;
-		const legend = () => get(".explorer-legend")!.textContent!;
+		const legend = () => get(".explorer-legend")!.textContent! + get(".explorer-help-legend")!.textContent!;
 		expect([realistic.textContent, density.textContent, lastSeen.textContent, stale.textContent]).toEqual(["Realistic", "Density", "Last seen", "Stale share"]);
 		// The realistic view is the default; density is a choice.
 		expect(pressed()).toBe("Realistic");
@@ -467,10 +470,11 @@ test("the color buttons choose what the hue shows, and the legend says what it m
 		expect(legend()).toContain("Last seenRecently3 years ago or more");
 		expect(legend()).toContain("Never dated");
 		// The ramp runs from yellow to purple like its labels. A point is a system seen recently; gray has no date.
-		const background = (selector: string) => all(`.explorer-legend ${selector}`).map(element => (element as HTMLElement).style.background);
+		const background = (selector: string) => all(selector).map(element => (element as HTMLElement).style.background);
 		const ageLegend = () => {
-			expect(background(".density-ramp")).toEqual([expect.stringMatching(/^linear-gradient\(to right, #fbd46d, .*, #4b3a9e\)$/)]);
-			expect(background(".explorer-swatch")).toEqual(["#6b7785", "#fbd46d"]);
+			expect(background(".explorer-legend .density-ramp")).toEqual([expect.stringMatching(/^linear-gradient\(to right, #fbd46d, .*, #4b3a9e\)$/)]);
+			expect(background(".explorer-legend .explorer-swatch")).toEqual(["#6b7785"]);
+			expect(background(".explorer-help-legend .explorer-swatch")).toEqual(["#6b7785", "#fbd46d"]);
 		};
 		ageLegend();
 		expect(noteOf(lastSeen)).toContain("from yellow for recently to purple for long ago");
@@ -722,7 +726,7 @@ test("failed tiles raise a notice that clears once they load", async () => {
 		expect(get(".explorer-notices")!.getAttribute("role")).toBe("status");
 		busy = false;
 		await act(async () => { await Bun.sleep(1500); });
-		await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
+		await waitFor(() => get(".explorer-about")!.textContent!.includes("1 tile · 4 points"));
 		expect(notice()).toBeUndefined();
 	});
 	// A tile that cannot be decoded is not requested again, so nothing promises a retry.
@@ -747,7 +751,7 @@ test("tiles that take long to arrive raise a notice until they do", async () => 
 			await key("+");
 			await waitFor(() => get(".explorer-tile-notice")?.textContent?.startsWith("Still loading."));
 			await act(async () => held.resolve(new Response(pyramid.bytes.get("0/0/0")!.slice(0))));
-			await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
+			await waitFor(() => get(".explorer-about")!.textContent!.includes("1 tile · 4 points"));
 			expect(get(".explorer-tile-notice")).toBeNull();
 		});
 });
@@ -895,7 +899,7 @@ test("a small nudge selects without rotating, while dragging moves the camera", 
 	await explorer("/explorer?m=3d&t=100,10,200&d=100&yaw=30&pitch=45",
 		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } },
 		async ({ get, waitFor, pointer, search }) => {
-			await waitFor(() => get(".explorer-status")?.textContent?.includes("1 tile · 4 points"));
+			await waitFor(() => get(".explorer-about")?.textContent?.includes("1 tile · 4 points"));
 			const canvas = get("canvas.explorer-map")!;
 			await pointer(canvas, "pointerdown", 480, 320);
 			await pointer(canvas, "pointermove", 483, 322);
@@ -918,7 +922,7 @@ test("selection orbit approaches the picked star, turns at 3°/s and yields to i
 	await explorer("/explorer?m=3d&t=99,10,200&d=250&yaw=30&pitch=45",
 		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } },
 		async ({ get, all, click, waitFor, pointer, key, search, window }) => {
-			await waitFor(() => get(".explorer-status")?.textContent?.includes("1 tile · 4 points"));
+			await waitFor(() => get(".explorer-about")?.textContent?.includes("1 tile · 4 points"));
 			const canvas = get("canvas.explorer-map")!;
 			const toggle = all(".explorer-toolbar button").find(el => el.textContent === "Orbit selection")!;
 			expect(toggle.getAttribute("aria-pressed")).toBe("false");
@@ -965,12 +969,12 @@ test("a parked camera retries a busy root and reports completion without input",
 	await explorer("/explorer?m=3d&t=100,10,200&d=500&yaw=30&pitch=45",
 		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, busyOnce: true },
 		async ({ get, all, click, waitFor, fetched }) => {
-			await waitFor(() => get(".explorer-status")?.textContent?.includes("retrying"));
+			await waitFor(() => get(".explorer-tile-notice")?.textContent?.includes("Trying again"));
 			await click(all(".explorer button").find(b => b.textContent === "Performance")!);
 			expect(get(".explorer-profile")!.textContent).not.toContain("Last settled");
 			await act(async () => { await Bun.sleep(1100); });
 			await waitFor(() => get(".explorer-profile")?.textContent?.includes("Last settled"));
-			expect(get(".explorer-status")!.textContent).toContain("1 tile · 4 points");
+			expect(get(".explorer-about")!.textContent).toContain("1 tile · 4 points");
 			expect(fetched.filter(r => r.path.endsWith("/tiles/7/0/0/0"))).toHaveLength(2);
 		});
 });
@@ -1343,7 +1347,7 @@ test("the layout changes together with the page that shows", async () => {
 		const seen: string[] = [];
 		const look = () => {
 			const now = [shows(".explorer-map") && "map", shows("main > [role=status]") && "loading", shows(".search-form") && "form",
-				main.className, shows('header [placeholder="Search systems"]') && "box"].filter(Boolean).join(" ");
+				main.className, shows('header [placeholder="Search"]') && "box"].filter(Boolean).join(" ");
 			if (seen.at(-1) !== now) seen.push(now);
 		};
 		const observer = new window.MutationObserver(look);

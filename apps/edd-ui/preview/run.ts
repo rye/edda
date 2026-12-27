@@ -116,6 +116,8 @@ const coveredFocus = `async () => {
 	for (const element of [...all, ...all.toReversed()]) {
 		if (!element.isConnected) continue;
 		element.focus();
+		// What opened for the last one, such as the list of the search bar, closes first.
+		await Promise.resolve();
 		const { left, right, top, bottom } = element.getBoundingClientRect();
 		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
 		const seen = [.1, .3, .5, .7, .9].some(x => [.1, .3, .5, .7, .9].some(y => {

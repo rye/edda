@@ -1,9 +1,9 @@
 //! Tools for the searches in the typed galaxy tables.
 use crate::{Bridge, tools::json_result};
 use edd_galaxy_search::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, HistorySearch, HotspotSearch,
-	MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead, SystemSearch,
-	TradeSearch,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, GapSearch, HistorySearch,
+	HotspotSearch, MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead,
+	SystemSearch, TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
@@ -39,7 +39,7 @@ impl Bridge {
 #[tool_router(router = galaxy_router, vis = "pub(crate)")]
 impl Bridge {
 	#[tool(
-		description = "Find the nearest systems that match every filter: the start of the name (name_prefix, at any distance unless radius_ly is given), population, number of bodies, how long ago anybody reported from there (max_age_hours, min_age_hours), allegiance, government, economy, security, power and its state, class of the arrival star, a minor faction with its influence, states of factions, active wars and elections, signal sources (resource sites, navigation beacons, conflict zones, tourist beacons, titans), bodies that the system must have, or colonizable for uninhabited systems within reach of an inhabited one. departure_faction requires a different inhabited system controlled by that faction strictly under 15 ly away and returns its distance and factions_at. departure_power requires control at that same origin. claim_faction and claim_allegiance require a matching station with a reported colonisation contact there, even if a different faction controls the system. Returns departure.claim_station. For populated acquisition leads combine min_population=1, power_states=[unoccupied] and acquisition_power. survey=overview includes classified planets even with unknown footfall history. acquisition_power checks a separate Fortified (20 ly) or Stronghold (30 ly) support system. Combine with colonizable for prospective claims. A landable rocky world is only a lead for surface Refinery construction, not proof of available slots. For exploration, survey=scanned_only requires complete reported counts and explicit negative mapping and relevant footfall flags. no_activity_reported also allows missing data. footfall finds pockets of potential first footfalls even in partly mapped systems. The 30 ly totals only cover returned rows including the center, and value_cr is a partial scan and map estimate excluding bonuses. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find the nearest systems that match every filter: the start of the name (name_prefix, at any distance unless radius_ly is given), population, number of bodies, how long ago anybody reported from there (max_age_hours, min_age_hours), allegiance, government, economy, security, power and its state, class of the arrival star, a minor faction with its influence, states of factions, active wars and elections, signal sources (resource sites, navigation beacons, conflict zones, tourist beacons, titans), bodies that the system must have, or colonizable for uninhabited systems within reach of an inhabited one. departure_faction requires a different inhabited system controlled by that faction strictly under 15 ly away and returns its distance and factions_at. departure_power requires control at that same origin. claim_faction and claim_allegiance require a matching station with a reported colonisation contact there, even if a different faction controls the system. Returns departure.claim_station. For populated acquisition leads combine min_population=1, power_states=[unoccupied] and acquisition_power. survey=overview includes classified planets even with unknown footfall history. acquisition_power checks a separate Fortified (20 ly) or Stronghold (30 ly) support system. Combine with colonizable for prospective claims. A landable rocky world is only a lead for surface Refinery construction, not proof of available slots. For exploration, survey=scanned_only requires complete reported counts and explicit negative mapping and relevant footfall flags. no_activity_reported also allows missing data. footfall finds pockets of potential first footfalls even in partly mapped systems. The 30 ly totals only cover returned rows including the center, and value_cr is a partial scan and map estimate excluding bonuses. To find where a survey can add the most to the public catalog, list any of these in catalog: undated (nobody reported being there; route_only marks systems known only from plotted routes), no_total (no reported number of bodies), missing_bodies (the reported total is above the cataloged stars, planets and moons). zero_total, count_matches and inconsistent (more cataloged than reported) are the other states. Each result then has catalog with state, reported_total, cataloged, gap (null unless bodies are missing), no_record_at_least, lacking_detail for known bodies without a class or scan, unknown_kind, scan ages, and reported unmapped and no-footfall leads. A honk supplies a total, FSS scans identify bodies, and mapping is a separate opportunity. None of these states means unvisited or guarantees a discovery, and they say nothing about the commander's own scans, which get_system_survey has. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -189,6 +189,23 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("changes", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find names to try in the galaxy map of the game: systems that are probably missing in the records, from gaps in the numbers of a boxel (the cube that the end of a generated name spells, such as Wregoe BC-D d12-). If numbers 0, 1, 3 and 5 are known, 2 and 4 are candidates. Give boxel (its name, or the name or address of any system in it) or bounds (low_ly and high_ly corners in light-years from Sol, at most 1280 along each edge), which means every boxel that the box touches, optionally of some size_classes (a is 10 light-years wide, each class doubles, h is 1280). Each boxel has its bounds, the evidence (known_systems, own_names, undated, highest_number) and candidates with number, address, proposed_names and reason. A number is a candidate only after a lookup of its exact address found no record. That proves neither that the system exists nor where it is: say that it is unverified and could be anywhere in the bounds, and let the commander look for the name in the game. Numbers above highest_number and boxels without a known system are unknown, not empty. If continue_at is set, ask again with it and the same request for the next page. Check search_complete. unread lists parts that took too long. For limited_size_classes (g and h), only numbers 0 through 4095 were checked even on the last page. Addresses are decimal strings.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_boxel_gaps(
+		&self,
+		Parameters(args): Parameters<GapSearch>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("boxel-gaps", &args, ctx).await
 	}
 
 	#[tool(

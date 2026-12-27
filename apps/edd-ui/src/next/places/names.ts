@@ -82,7 +82,8 @@ export function serviceLook(name: string) {
 /** A power by its full name. */
 export const powerName = (name: string) => words(name).replace(/ [a-z]/g, letter => letter.toUpperCase());
 
-const planets: Record<string, string> = {
+/** Each has to be a name in BODY_CLASS in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them. */
+export const planetClasses: Readonly<Record<string, string>> = {
 	earth_like: "Earth-like world", water_world: "Water world", ammonia_world: "Ammonia world", high_metal_content: "High metal content world", metal_rich: "Metal-rich body",
 	rocky: "Rocky body", rocky_ice: "Rocky ice world", icy: "Icy body", water_giant_with_life: "Water giant with life", gas_giant_with_water_life: "Gas giant with water-based life",
 	gas_giant_with_ammonia_life: "Gas giant with ammonia-based life", gas_giant_class_1: "Class I gas giant", gas_giant_class_2: "Class II gas giant", gas_giant_class_3: "Class III gas giant",
@@ -92,7 +93,7 @@ const stars: Record<string, string> = { TTS: "T Tauri star", AeBe: "Herbig Ae/Be
 /** "K star" or "Class I gas giant". Undefined if the class is unknown. */
 export function classWords({ class: name, kind }: Pick<Body, "class" | "kind">) {
 	if (!name) return kind === "star" ? "Star" : kind === "planet" ? "Planet" : undefined;
-	if (planets[name] ?? stars[name]) return planets[name] ?? stars[name];
+	if (planetClasses[name] ?? stars[name]) return planetClasses[name] ?? stars[name];
 	if (/^[A-Z]_.*giant$/.test(name)) return `${name[0]} ${words(name.slice(2)).toLowerCase()}`;
 	if (/^D[A-Z]{0,2}$/.test(name)) return `White dwarf (${name})`;
 	if (/^W/.test(name)) return `Wolf-Rayet star (${name})`;

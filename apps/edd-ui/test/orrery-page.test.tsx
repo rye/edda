@@ -30,7 +30,7 @@ const answers = (url: URL) => {
 };
 const asked = (fetched: Fetched[]) => fetched.filter(({ path }) => path.startsWith("/v1/galaxy/system/")).map(({ path }) => path.split("/").at(-1));
 type Fixture = Parameters<Parameters<typeof explorer>[2]>[0];
-const drawn = ({ get, waitFor }: Fixture) => waitFor(() => /3 points/.test(get(".explorer-status")?.textContent ?? ""));
+const drawn = ({ get, waitFor }: Fixture) => waitFor(() => /3 points/.test(get(".explorer-about")?.textContent ?? ""));
 const press = async ({ get, pointer }: Fixture, [x, y]: readonly [number, number]) => {
 	await pointer(get("canvas.explorer-map")!, "pointerdown", x, y);
 	await pointer(get("canvas.explorer-map")!, "pointerup", x, y);
@@ -595,6 +595,51 @@ function contact({ window, dispatch }: Fixture, target: Element, type: string, p
 	}));
 }
 
+test("the click that brings the window back selects a body on the flat map, which stands still until then", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+		const { get, all, search, waitFor, dispatch, window } = fixture;
+		await waitFor(() => all(".orr-spot[data-index]").length > 10);
+		const over = get<HTMLElement>(".orr-map-over")!, map = get(".orr-map")!;
+		const [first, second, third] = all(".orr-spot[data-index]") as HTMLElement[];
+		const send = (target: Element, type: string, more: object = {}) => dispatch(target, Object.assign(new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 0, detail: 1 }), more));
+		const down = (target: Element) => send(target, "pointerdown", { pointerId: 1, pointerType: "mouse" }), up = (target: Element) => send(target, "pointerup", { pointerId: 1, pointerType: "mouse" });
+		const id = (spot: HTMLElement) => readSystem(record("1001")).entries[Number(spot.dataset.index)]!.body.body_id;
+		await act(async () => first!.focus());
+		// Far away from the body that has the focus.
+		for (let turns = 0; turns < 4; turns++) await send(map, "wheel", { clientX: 900, clientY: 500, deltaX: 0, deltaY: -400, deltaMode: 0 });
+		const before = over.style.transform;
+		// The window loses the focus and gets it back. The body has it all along.
+		for (const type of ["focusout", "focusin"]) await dispatch(first!, new window.FocusEvent(type, { bubbles: true }));
+		expect(document.activeElement).toBe(first!);
+		expect(over.style.transform).toBe(before);
+		await down(second!), await up(second!), await send(second!, "click");
+		await waitFor(() => search().body === id(second!));
+		// The window never hears of the end of a press that opened a menu of the browser, and then the mouse moves.
+		await down(map);
+		await send(map, "pointermove", { pointerId: 1, pointerType: "mouse", clientX: 340 });
+		await down(third!), await up(third!), await send(third!, "click");
+		await waitFor(() => search().body === id(third!));
+	});
+}, 30_000);
+
+test("a body that is selected already comes back into view when somebody chooses it again", async () => {
+	await withGraphics(0, () => explorer(`${inside}&view=orrery&body=5`, { explorer: tiles, boxes, directory: answers }, async ({ get, waitFor, click }) => {
+		const chosen = ".orr-strip [aria-current]";
+		await waitFor(() => get(chosen) && get(".orr-bar"));
+		const visit = spyOn(Engine.prototype, "visit");
+		try {
+			const index = Number((get(chosen) as HTMLElement).dataset.index);
+			await click(get(chosen)!);
+			expect(visit.mock.calls).toEqual([[index]]);
+			// Another one is on its way there by being selected, once.
+			visit.mockClear();
+			await click(get(".orr-strip [data-index]:not([aria-current])")!);
+			await waitFor(() => visit.mock.calls.length);
+			expect(visit).toHaveBeenCalledTimes(1);
+		} finally { visit.mockRestore(); }
+	}));
+}, 30_000);
+
 test("a two-pixel slip on release does not reverse a 2.2x pinch into a system", async () => {
 	await explorer(inside, { explorer: tiles, boxes, directory: answers }, async fixture => {
 		await drawn(fixture);
@@ -1098,3 +1143,11 @@ test("a finger beside the name of a pair on the flat map means the pair, and one
 		}
 	});
 }, 30_000);
+
+test("the name of the system and of the selected body can be copied", async () => {
+	await explorer(`${inside}&view=map&body=5`, { explorer: tiles, boxes, directory: answers }, async ({ get, waitFor }) => {
+		await waitFor(() => get(".orr-facts h3"));
+		const system = get(".orr-title h2")!, body = get(".orr-facts h3")!;
+		for (const name of [system, body]) expect(name.querySelector("button")!.getAttribute("aria-label")).toBe(`Copy ${name.textContent}`);
+	});
+});

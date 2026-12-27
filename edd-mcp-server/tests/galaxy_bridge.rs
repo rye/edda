@@ -55,7 +55,7 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			"galaxy_systems",
 			"systems",
 			json!({"center": [1.0, 2.0, 3.0], "filter": {"name_prefix": "Sol", "max_bodies": 5,
-				"min_age_hours": 24}}),
+				"min_age_hours": 24, "catalog": ["undated", "missing_bodies"]}}),
 		),
 		(
 			"galaxy_bodies",
@@ -86,6 +86,17 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			json!({"filter": {"material": "aerogel", "side": "sell"}}),
 		),
 		("galaxy_changes", "changes", json!({"filter": {"hours": 5}})),
+		(
+			"galaxy_boxel_gaps",
+			"boxel-gaps",
+			json!({"boxel": "Wregoe BC-D d12-", "limit": 5, "continue_at": "10477373803"}),
+		),
+		(
+			"galaxy_boxel_gaps",
+			"boxel-gaps",
+			json!({"bounds": {"low_ly": [0.0, 0.0, 0.0], "high_ly": [50.0, 50.0, 50.0]},
+				"size_classes": ["c", "d"]}),
+		),
 		(
 			"galaxy_read_systems",
 			"read-systems",

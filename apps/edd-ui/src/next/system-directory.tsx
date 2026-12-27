@@ -9,6 +9,7 @@ import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./
 import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import type { Body, Station, SystemRecord } from "./places/api";
+import { CopyButton } from "./ui/copy";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
 
@@ -21,7 +22,7 @@ export type DirectorySystem = {
 	updated_at: string | null;
 };
 /** Up to as many systems as the request allows. */
-type DirectoryAnswer = {
+export type DirectoryAnswer = {
 	systems: DirectorySystem[];
 	/** False if more systems match, or the server ran out of time before it had looked everywhere. */
 	search_complete: boolean;
@@ -41,14 +42,14 @@ export type MapCell = {
 	/** Labels for `ages`. */
 	ageLabels?: readonly string[];
 };
-const systemsPath = "/v1/galaxy/systems";
+export const systemsPath = "/v1/galaxy/systems";
 const DirectoryContext = createContext<{
 	available: boolean;
 	selection?: { row: DirectorySystem; revision: number };
 	remember: (row: DirectorySystem) => void;
 }>({ available: false, remember: () => {} });
 
-function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>, patient = false) {
+export function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>, patient = false) {
 	const { revision, token, onRefused } = useContext(sessionContext);
 	const query = useQuery({
 		queryKey: ["system-directory", revision, path],
@@ -82,6 +83,9 @@ export function SystemDirectory({ children }: { children: ReactNode }) {
 		{children}
 	</DirectoryContext.Provider>;
 }
+
+/** Whether this API has a directory, without which there is nothing to search. */
+export const useDirectory = () => useContext(DirectoryContext);
 
 function validAddress(address: string | null) {
 	return address && /^\d{1,20}$/.test(address) && BigInt(address) <= 18446744073709551615n ? BigInt(address).toString() : undefined;
@@ -133,11 +137,11 @@ function coordinates({ x, y, z }: Position3) {
 	return [x, y, z].map((value, i) => `${"XYZ"[i]} ${value === undefined ? "—" : value.toLocaleString("en-US", { maximumFractionDigits: 5 })}`).join(" · ") + " ly";
 }
 
-function resultLabel(row: DirectorySystem) {
+export function resultLabel(row: DirectorySystem) {
 	return <><strong>{row.name}</strong><small>{coordinates(systemPosition(undefined, row))} · {age(row.updated_at)}</small></>;
 }
 
-function failure(error: Error) {
+export function failure(error: Error) {
 	if (error instanceof FeedHttpError) {
 		if (error.code === "system_not_found") return "System not found.";
 		if (error.code === "busy" || error.code === "galaxy_directory_busy" ||
@@ -146,12 +150,9 @@ function failure(error: Error) {
 	return "System directory unavailable.";
 }
 
-/** Finds a system by name. It opens the selection unless `onSelect` takes it. */
-export function SystemSearch({ label = "Search systems", onSelect }: {
-	label?: string; onSelect?: (row: DirectorySystem) => void;
-}) {
-	const { available, select } = useSystemSelection();
-	const input = useRef<HTMLInputElement>(null);
+/** Picks a system by name, and finds nothing else. The bar in the header is `FindBar`. */
+export function SystemSearch({ label, onSelect }: { label: string; onSelect: (row: DirectorySystem) => void }) {
+	const { available } = useDirectory();
 	const list = useId();
 	const [value, setValue] = useState("");
 	const [debounced, setDebounced] = useState("");
@@ -170,36 +171,17 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 	const hidden = !available || query.error instanceof FeedHttpError && query.error.status === 404;
 	const expanded = open && prefix.length > 0;
 	useEffect(() => {
-		// The page's own search keeps the shortcut.
-		if (hidden || onSelect) return;
-		function shortcut(event: KeyboardEvent) {
-			if (event.defaultPrevented || event.isComposing) return;
-			const target = event.target;
-			const editing = target instanceof window.Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
-			if ((event.key === "/" && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-				(event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.altKey)) {
-				event.preventDefault();
-				input.current?.focus();
-				setOpen(true);
-			}
-		}
-		window.addEventListener("keydown", shortcut);
-		return () => window.removeEventListener("keydown", shortcut);
-	}, [hidden, onSelect]);
-	useEffect(() => {
 		if (expanded) document.getElementById(`${list}-${active}`)?.scrollIntoView({ block: "nearest" });
 	}, [active, expanded, list]);
 	if (hidden) return null;
 	function choose(row: DirectorySystem) {
-		if (onSelect) {
-			onSelect(row);
-			setValue("");
-		} else select(row);
+		onSelect(row);
+		setValue("");
 		setOpen(false);
 	}
 	return <div className="system-search">
 		<div className="system-search-field">
-			<input ref={input} type="search" role="combobox" aria-label={label} aria-autocomplete="list"
+			<input type="search" role="combobox" aria-label={label} aria-autocomplete="list"
 				aria-expanded={expanded && rows.length > 0} aria-controls={expanded && rows.length ? list : undefined}
 				aria-activedescendant={expanded && rows[active] ? `${list}-${active}` : undefined}
 				placeholder={label} value={value} autoComplete="off" maxLength={256}
@@ -219,7 +201,6 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 						if (rows[active]) choose(rows[active]);
 					}
 				}} />
-			{!onSelect && <kbd aria-hidden="true">/</kbd>}
 		</div>
 		{expanded && <div className="system-search-popover">
 			{rows.length > 0 && <ul role="listbox" id={list} aria-label="System results" className="system-results">
@@ -270,10 +251,13 @@ export function SystemInspector({ address, summary, record, close, open }: {
 }) {
 	const data = record.data;
 	const observed = data?.updated_at ?? summary?.updated_at;
+	const name = data?.name ?? summary?.name;
+	const position = systemPosition(data, summary);
+	const pasted = [position.x, position.y, position.z];
 	const panel = useRef<HTMLElement>(null);
 	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
-		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
+		<div className="system-panel-header"><h2>{name ?? "System inspector"}{name && <CopyButton text={name} />}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
 			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}
@@ -284,7 +268,8 @@ export function SystemInspector({ address, summary, record, close, open }: {
 			</p>}
 			<dl className="system-facts">
 				<div><dt>Address</dt><dd>{address}</dd></div>
-				<div><dt>Coordinates</dt><dd>{coordinates(systemPosition(data, summary))}</dd></div>
+				<div><dt>Coordinates</dt><dd>{coordinates(position)}
+					{!pasted.includes(undefined) && <CopyButton text={pasted.join(" / ")} label="Copy coordinates as X / Y / Z" />}</dd></div>
 				<div><dt>Observed</dt><dd><Observed value={observed} /></dd></div>
 				{data?.population != null && <div><dt>Population</dt><dd>{number(data.population)}</dd></div>}
 				{data?.allegiance && <div><dt>Allegiance</dt><dd>{words(data.allegiance)}</dd></div>}

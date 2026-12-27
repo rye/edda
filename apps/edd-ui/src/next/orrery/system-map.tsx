@@ -316,6 +316,8 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 		window.addEventListener("keydown", key, true);
 		return () => window.removeEventListener("keydown", key, true);
 	}, []);
+	/** What had the focus when the window lost it. The window gives it back just before the press that brings it to the front. */
+	const kept = useRef<EventTarget>(undefined);
 	// The buttons are as small as what they are for, and a finger is not that exact.
 	const closeTo = (pixel: { x: number; y: number }): Pointed | undefined => {
 		const { x, y, zoom } = at.current.view;
@@ -373,6 +375,8 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 		</div>
 		<div ref={box} className="orr-map" role="group" aria-label="Flat map" aria-describedby="orr-map-help" onKeyDown={onKeyDown}
 			onPointerDown={event => {
+				// A mouse that comes down was up. The window may have missed that, such as behind the menu of the browser.
+				if (event.pointerType === "mouse") pointers.current.clear();
 				if (!pointers.current.size && !touch.input.active) {
 					press.current = undefined;
 					drag.current.moved = false;
@@ -402,14 +406,17 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 				setFocused(spot.body);
 				if (event.target.matches(":focus-visible") && !quiet?.()) pointAt(spot);
 				// A press goes to what is already in sight, which must not move away before the click.
-				if (press.current) return;
+				if (press.current || kept.current === event.target) return void (kept.current = undefined);
 				// At once, so that what has the focus is never out of sight.
 				halt();
 				show(bringIn(chart, areaOf(frame), at.current.view, spotAt(chart, spot.body)!));
 				// The map can be a part of a page, which scrolled to where the body was before.
 				event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 			}}
-			onBlur={() => pointAt(undefined)}
+			onBlur={event => {
+				kept.current = document.activeElement === event.target ? event.target : undefined;
+				pointAt(undefined);
+			}}
 			onClickCapture={event => { if (drag.current.moved && event.detail) event.stopPropagation(); }}
 			onClick={event => {
 				const spot = press.current?.body ?? spotOf(event.target);

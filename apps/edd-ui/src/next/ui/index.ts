@@ -14,7 +14,7 @@ export { Icon, type IconName } from "./icon";
 export { MaterialGrade, MaterialKind, Rank, careers, materialGrades, materialKinds, type Career, type Grade, type Kind } from "./icons/game";
 export { StationIcon } from "./icons/station";
 export { Medal, medalTiers, type MedalTier } from "./medal";
-export { Menu, MenuItem } from "./menu";
+export { Menu, MenuFold, MenuItem, MenuLink } from "./menu";
 export { FillBox, Meter, Ring, Scale } from "./meter";
 export { Facts, Grid, Panel, type Fact } from "./panel";
 export { ShipArt } from "./ship-art";

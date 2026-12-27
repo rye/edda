@@ -269,6 +269,14 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			);
 			json!({"schema_version":1,"page":{"view":"ended","total":1,"rows":[{"mission_id":u64::MAX.to_string()}]}})
 		}
+		"/v1/commander/vouchers" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("view").map(String::as_str) == Some("lost")
+					&& params.get("limit").map(String::as_str) == Some("5")
+			);
+			json!({"schema_version":1,"bounties":{"credits":null,"reasons":["uncertain_death"]},"page":{"view":"lost","total":1,"rows":[{"type":"bounty","faction":"Synthetic","credits":1000,"loss_is_certain":false}]}})
+		}
 		"/v1/commander/system-survey" => {
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"current_system":{"system_address":u64::MAX.to_string(),"survey":{"body_count":null,"bodies_found":2}}})
@@ -500,6 +508,16 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	)
 	.await?;
 	ensure!(ended["page"]["rows"][0]["mission_id"] == u64::MAX.to_string());
+	let vouchers = call(
+		&mut client,
+		"get_vouchers",
+		json!({"view":"lost","limit":5}),
+	)
+	.await?;
+	ensure!(
+		vouchers["page"]["rows"][0]["loss_is_certain"] == false
+			&& vouchers["bounties"]["credits"].is_null()
+	);
 	let survey = call(&mut client, "get_system_survey", json!({})).await?;
 	ensure!(
 		survey["current_system"]["system_address"] == "18446744073709551615"

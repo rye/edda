@@ -256,6 +256,41 @@ impl MissionsQuery {
 	}
 }
 
+/// The rows that one vouchers page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum VouchersView {
+	#[default]
+	Held,
+	Lost,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct VouchersQuery {
+	/// held (default) lists vouchers that are not redeemed, by type and faction,
+	/// the largest amount first. lost lists what deaths took off that list, the
+	/// latest death first.
+	pub view: VouchersView,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20.
+	pub limit: Option<usize>,
+}
+
+impl VouchersQuery {
+	pub const MAX_ROWS: usize = 50;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(20);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
 /// A check that can open a query performance finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]

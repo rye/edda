@@ -51,6 +51,7 @@ mod store_reads;
 mod system_survey;
 mod technology_brokers;
 mod unsold_data;
+mod vouchers;
 mod wealth;
 mod work;
 use application::{App, StoreAuthority};
@@ -109,6 +110,9 @@ mod community_goals_tests;
 
 #[cfg(test)]
 mod powerplay_tests;
+
+#[cfg(test)]
+mod vouchers_tests;
 
 mod admin;
 pub use admin::run_admin;

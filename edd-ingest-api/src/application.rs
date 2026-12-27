@@ -120,6 +120,16 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn vouchers(
+		&self,
+		query: edd_domain::query::VouchersQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::vouchers::view(commander.vouchers(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_vouchers_query"))
+		})
+		.await
+	}
 	pub(crate) async fn commander_profile(&self) -> Result<Value, Failure> {
 		self.read_journal(move |commander, position| {
 			Ok(crate::commander_profile::view(

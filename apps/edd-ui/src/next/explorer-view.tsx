@@ -21,8 +21,9 @@ import { spectrum, starClasses, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
+import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
-import { ExplorerToolbar, MapButtons } from "./explorer/toolbar";
+import { ExplorerToolbar, MapButtons, useMapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -222,14 +223,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	/** How many CSS pixels the glide after a flick still has to go. */
 	const gliding = useRef(0);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
-	const buttonsKey = "eddington.explorer.mapButtons";
-	const [mapButtons, setMapButtons] = useState(() => {
-		try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
-	});
-	const toggleMapButtons = () => {
-		setMapButtons(!mapButtons);
-		try { window.localStorage.setItem(buttonsKey, String(!mapButtons)); } catch { /* Keep the in-memory choice. */ }
-	};
+	const mapButtons = useMapButtons();
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
 	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
@@ -557,7 +551,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const settings = useTuning(maintains);
 	const audio = useMapAudio({ camera: cameraRef, selected: selectedPosition, cues, systemShare, tuning: settings.tuning });
 	const orrery = useOrrery({
-		systemShare, mute: audio.state === "on" ? audio.toggle : undefined,
+		mapButtons, systemShare, mute: audio.state === "on" ? audio.toggle : undefined,
 		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
 		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
 		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),
@@ -733,6 +727,7 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	// Pointer, wheel and touch input.
 	const [touch] = useState(() => new MapTouch());
+	const grip = useRef<GripContact | null>(null);
 	const touchFrame = useRef(0);
 	const touchOrigin = useRef({ left: 0, top: 0 });
 	const returning = useRef(new Map<number, { source: Element; clientX: number; clientY: number }>());
@@ -757,12 +752,12 @@ function Explorer({ coverage, explorer, credentials }: {
 		};
 	}, [path, clearInput]);
 	useLayoutEffect(() => {
-		// Keep the orrery in control until the pinch finishes crossing, so it
-		// can reverse. The flat map can unmount before then and must hand off early.
-		if ((orrery.moving || orrery.covered) && [...returning.current.values()].some(({ source }) => source.matches(".orr-ink"))) return;
+		// Both system views keep the pinch through reversals. Transfer only
+		// once the galaxy has taken over, even if the flat map just unmounted.
+		if (returning.current.size && (orrery.moving || orrery.covered)) return;
 		if (orrery.covered) return clearInput();
 		const canvas = canvasRef.current;
-		// Reduced motion may remove the source in this same commit, releasing
+		// The transition may remove the source in this same commit, releasing
 		// capture. Pointer up and cancel already remove ended contacts.
 		if (canvas && returning.current.size === 2 && [...returning.current].every(([id, { source }]) =>
 			!source.isConnected || source.hasPointerCapture(id))) {
@@ -799,22 +794,30 @@ function Explorer({ coverage, explorer, credentials }: {
 		const rect = canvasRef.current!.getBoundingClientRect();
 		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 	};
+	const addContact = (event: ReactPointerEvent, select: boolean) => {
+		flushTouch();
+		const canvas = canvasRef.current!;
+		if (!touch.active) touchOrigin.current = canvas.getBoundingClientRect();
+		const held = grip.current?.take();
+		if (held) {
+			canvas.setPointerCapture?.(held.pointerId);
+			touch.down(held.pointerId, touchPixel(held), event.timeStamp, false);
+		}
+		canvas.setPointerCapture?.(event.pointerId);
+		touch.down(event.pointerId, touchPixel(event), event.timeStamp, select);
+	};
 	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (event.button !== 0 && event.button !== 2) return;
 		if (drawing && pointers.current.size) return;
 		// A touch that stops a glide does not select, unless the map had all but stopped.
 		const select = event.button === 0 && gliding.current < tapSlack;
-		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
 		cancelReplay();
 		cancelFlight();
 		if (!drawing && (event.pointerType === "touch" || event.pointerType === "pen")) {
-			flushTouch();
-			// A loading notice may move the stage during this gesture.
-			if (!touch.active) touchOrigin.current = event.currentTarget.getBoundingClientRect();
-			touch.down(event.pointerId, touchPixel(event), event.timeStamp, select);
-			return;
+			return addContact(event, select);
 		}
+		event.currentTarget.setPointerCapture?.(event.pointerId);
 		pointers.current.set(event.pointerId, pixel);
 		if (pointers.current.size === 1) {
 			const plane = drawing ? unproject(projection(cameraRef.current, viewport), pixel) : undefined;
@@ -856,6 +859,16 @@ function Explorer({ coverage, explorer, credentials }: {
 			return;
 		}
 	};
+	const glide = (step: (now: number) => { camera: Camera; left: number; done: boolean }) => {
+		gliding.current = Infinity;
+		const tick = (now: number) => {
+			const next = step(now);
+			moveCamera(next.camera, true);
+			gliding.current = next.done ? 0 : next.left;
+			if (!next.done) flight.current = window.requestAnimationFrame(tick);
+		};
+		flight.current = window.requestAnimationFrame(tick);
+	};
 	/** The last tap that selected, in case a second one follows it. */
 	const lastTap = useRef<{ address: string; position: Vec3; time: number; x: number; y: number }>(undefined);
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -870,15 +883,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				if (again && directory) openOrrery("orrery", system.position);
 			}
 			if (coast && !orrery.moving) {
-				gliding.current = Infinity;
 				const from = cameraRef.current;
-				const tick = (now: number) => {
-					const step = coast(from, viewport, now);
-					moveCamera(step.camera, true);
-					gliding.current = step.done ? 0 : step.left;
-					if (!step.done) flight.current = window.requestAnimationFrame(tick);
-				};
-				flight.current = window.requestAnimationFrame(tick);
+				glide(now => coast(from, viewport, now));
 			}
 			return;
 		}
@@ -904,7 +910,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	useEffect(() => {
 		const canvas = canvasRef.current!;
+		const stage = stageRef.current!;
 		const wheel = (event: WheelEvent) => {
+			if (event.target !== canvas && !stage.querySelector(".explorer-height")?.contains(event.target as Node)) return;
 			event.preventDefault();
 			const rect = canvas.getBoundingClientRect();
 			const pixel = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -913,8 +921,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			// While the map turns between 2D and 3D, it zooms the view that it turns to.
 			if (projectionGoal.current || !zoomInto(amount, pixel)) moveCamera(zoomAt(projectionGoal.current ?? cameraRef.current, viewport, pixel, Math.exp(amount)));
 		};
-		canvas.addEventListener("wheel", wheel, { passive: false });
-		return () => canvas.removeEventListener("wheel", wheel);
+		stage.addEventListener("wheel", wheel, { passive: false });
+		return () => stage.removeEventListener("wheel", wheel);
 	}, [viewport, moveCamera, zoomInto]);
 	useEffect(() => {
 		// A tap opens a panel, perhaps under the finger. Without this, the browser
@@ -984,7 +992,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (mode !== from.mode) fly(toggleMode(from, mode));
 	};
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
-	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const handled = () => event.preventDefault();
 		if (event.key === "Escape") {
@@ -1017,6 +1025,32 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 	};
 
+	// The galaxy may put another control under a held or repeatedly tapped
+	// system button. Wait for release and a quiet interval before accepting it.
+	const leavingButton = useRef(false);
+	const blockedUntil = useRef(0);
+	const heldButton = useRef<number | undefined>(undefined);
+	useLayoutEffect(() => {
+		if (!orrery.covered && !orrery.moving && leavingButton.current) {
+			leavingButton.current = false;
+			blockedUntil.current = performance.now() + 600;
+		}
+	}, [orrery.covered, orrery.moving]);
+	useEffect(() => {
+		const released = (event: PointerEvent) => {
+			if (heldButton.current !== event.pointerId) return;
+			heldButton.current = undefined;
+			blockedUntil.current = performance.now() + 600;
+		};
+		window.addEventListener("pointerup", released, true);
+		window.addEventListener("pointercancel", released, true);
+		return () => {
+			window.removeEventListener("pointerup", released, true);
+			window.removeEventListener("pointercancel", released, true);
+		};
+	}, []);
+	const blocked = () => heldButton.current !== undefined || performance.now() < blockedUntil.current;
+
 	const status = sourceStatus(source, explorer, maintains, choice);
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
@@ -1035,8 +1069,17 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
 		onPointerDownCapture={event => {
-			if (!orrery.covered || event.pointerType === "mouse") return;
 			const target = event.target as Element;
+			if (orrery.covered) {
+				leavingButton.current = !!target.closest('.orr [data-map-controls] button[aria-label="Zoom out"]');
+				if (leavingButton.current) heldButton.current = event.pointerId;
+			} else if (blocked() && target.closest(".explorer-stage [data-map-controls]")) {
+				heldButton.current = event.pointerId;
+				event.preventDefault();
+				event.stopPropagation();
+				return;
+			}
+			if (!orrery.covered || event.pointerType === "mouse") return;
 			if (!target.closest(".orr-ink, .orr-map") || target.closest(".orr-map-more")) return;
 			returning.current.set(event.pointerId, { source: target, clientX: event.clientX, clientY: event.clientY });
 		}}
@@ -1045,10 +1088,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			if (contact) Object.assign(contact, { clientX: event.clientX, clientY: event.clientY });
 		}}
 		onClickCapture={event => {
-			// On a phone, the panel that a tap opened is where the second tap lands.
+			// Opening a panel can put it or a repositioned camera control under the second tap.
 			const tap = lastTap.current;
 			if (!tap || event.timeStamp - tap.time > doublePressMs || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 2 * pressReach.finger
-				|| !(event.target as Element).closest(".explorer-panels")) return;
+				|| !(event.target as Element).closest(".explorer-panels, .explorer-stage [data-map-controls]")) return;
 			lastTap.current = undefined;
 			event.preventDefault();
 			event.stopPropagation();
@@ -1058,7 +1101,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}
 		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={{ on: mapButtons, toggle: toggleMapButtons }} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -1066,7 +1109,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			help={{ on: helpOpen, toggle: () => setHelpOpen(open => !open) }} options={{
 				button: optionsButton, audio, tuning: maintains ? { on: tuningOpen, toggle: () => setTuningOpen(open => !open) } : undefined,
 			}} />
-		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}>
+		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}
+			onClickCapture={event => {
+				if (event.detail && blocked() && (event.target as Element).closest("[data-map-controls]")) event.stopPropagation();
+			}}>
 			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
 				data-drawing={drawing || undefined}
@@ -1086,7 +1132,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
 				Pinch to zoom and, at the closest view, enter a system. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Lift before switching between tilt and other gestures. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
-				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
+				In 3D, drag the height grip to move vertically. Double-tap it to return to the galactic plane.
+				Keys: arrows pan, Page Up and Page Down change height, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets, O goes into the selected system,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
 			</p>
@@ -1131,10 +1178,19 @@ function Explorer({ coverage, explorer, credentials }: {
 			<div className="explorer-legend" aria-label="Legend" role="group">
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
-			{mapButtons && !orrery.covered && !orrery.moving && <MapButtons camera={camera} step={key => {
+			{mapButtons.on && !orrery.covered && !orrery.moving && <MapButtons camera={camera} enter={!!selectedPosition && directory} step={key => {
+				if (key === "+" && !projectionGoal.current && zoomInto(keyZoom)) return;
 				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
 				if (next) moveCamera(next, true);
 			}} />}
+			{camera.mode === "3d" && !orrery.covered && !orrery.moving && <HeightGrip ref={grip} camera={camera} viewport={viewport}
+				start={() => { cancelFlight(); return cameraRef.current; }} move={next => moveCamera(next, true)} glide={glide}
+				current={() => cameraRef.current} fly={fly} mapKey={onKeyDown} focusMap={() => canvasRef.current?.focus({ preventScroll: true })}
+				join={event => {
+					if (!touch.active && !grip.current?.active()) return false;
+					addContact(event, false);
+					return true;
+				}} />}
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
 					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>

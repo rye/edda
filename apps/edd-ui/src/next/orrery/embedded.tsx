@@ -1,6 +1,7 @@
 /** The orrery and the flat map as a part of a page, without the galaxy map around them. */
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useMapButtons } from "../explorer/toolbar";
 import { usePageLocation } from "../page-location";
 import type { Engine } from "./engine";
 import { OrreryLayer, type EngineState } from "./orrery-layer";
@@ -13,6 +14,7 @@ const hintMs = 1_800;
 /** Fills the box that it is in. `controls` is where the time and the list of bodies go. */
 export function SystemInPage({ record, title, controls }: { record: OrreryRecord; title: ReactNode; controls: HTMLElement | null }) {
 	const router = useRouter();
+	const mapButtons = useMapButtons();
 	const search = usePageLocation().search as Record<string, unknown>;
 	const { view = "orrery", body } = readPlace(search);
 	const box = useRef<HTMLDivElement>(null);
@@ -47,7 +49,7 @@ export function SystemInPage({ record, title, controls }: { record: OrreryRecord
 	const setBody = useCallback((next?: number, step = false) => change({ body: next }, step), [change]);
 
 	return <div ref={box} className="orr-page" tabIndex={-1}>
-		<OrreryLayer embedded={{ title, controls }} root={root} engine={engine} phase="system" name={record.name} record={record} view={view} body={body} setView={setView} setBody={setBody}
+		<OrreryLayer mapButtons={mapButtons} embedded={{ title, controls }} root={root} engine={engine} phase="system" name={record.name} record={record} view={view} body={body} setView={setView} setBody={setBody}
 			leave={nothing} zoomOut={nothing} onEngine={setState} />
 		<p className="orr-hint" data-on={hint || undefined} aria-hidden="true">Click the view to zoom with the wheel</p>
 	</div>;

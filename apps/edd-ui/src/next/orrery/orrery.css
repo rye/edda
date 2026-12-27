@@ -81,7 +81,11 @@
 .orr-date { margin-inline-start: .35rem; font-size: .86rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orr-estimated { color: var(--orr-muted); font-size: .8rem; }
 .orr-scale { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; color: var(--orr-muted); font-size: .8rem; }
+/* Keep zoom under a resting finger when the Show all action comes and goes. */
+.orr[data-buttons] .orr-scale { min-height: 2rem; align-content: end; }
 .orr-scale p { margin: 0; padding: .15rem .55rem; border-radius: var(--radius); background: rgb(8 6 5 / 78%); }
+.orr[data-buttons] .orr-outside[hidden] { display: block; visibility: hidden; }
+.orr[data-buttons] .orr-outside { min-width: 12rem; }
 .orr button.orr-outside { min-height: 0; padding: .2rem .7rem; pointer-events: auto; border-radius: 1rem; font-size: .8rem; color: var(--orr-accent); }
 /* The bar shows on all of the way from the galaxy map, whose own one goes. */
 .orr-measure { position: absolute; z-index: 2; left: 1.1rem; bottom: calc(max(var(--orr-low, 0px), 9.6rem) + .7rem); margin: 0; display: grid; gap: .25rem; color: var(--orr-text); font-size: .8rem; font-variant-numeric: tabular-nums; opacity: var(--orr-away, 0); pointer-events: none; }
@@ -274,8 +278,19 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.explorer:not([data-aimed]) .explorer-panels:has(> .system-panel) { max-height: calc(50% - 4.25rem); }
 }
 
+/* Give the scale its own row on narrow tablets. */
+@media (760px < width <= 960px) {
+	.orr[data-buttons] .orr-scale { order: -1; flex-basis: 100%; height: 3.75rem; overflow: auto; }
+}
+/* Keep the time and scale on one row even as the scale description changes. */
+@media (width > 960px) {
+	.orr[data-buttons] .orr-bar { flex-wrap: nowrap; }
+	.orr[data-buttons] .orr-scale { flex: 1; min-width: 0; flex-wrap: nowrap; justify-content: end; height: 3.75rem; }
+	.orr[data-buttons] .orr-scale p { max-height: 100%; overflow: auto; }
+}
+
 /* All of the options in a row would push each other down onto the panel. */
-@media (max-width: 1240px) {
+@media (max-width: 1280px) {
 	.orr-tools { flex: none; flex-wrap: nowrap; }
 	.orr .orr-more { display: block; }
 	.orr-options { display: none; }
@@ -288,16 +303,22 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr-title { flex: 1; }
 	.orr-tools { flex: 1 0 100%; justify-content: flex-start; }
 	.orr .orr-more { margin-inline-start: auto; }
+	.orr[data-view=map] .orr-tools { flex-wrap: wrap; }
 	.orr button, .orr select { min-height: 2.3rem; }
 	.orr .orr-play { width: 2.3rem; height: 2.3rem; padding: .62rem; }
 	.orr[data-view=map] .orr-side { bottom: .5rem; }
 	.orr-bar { padding-inline: .7rem; }
 	.orr-scale { order: -1; flex-basis: 100%; }
+	.orr[data-buttons] .orr-scale { height: 5rem; overflow: auto; align-content: start; }
 	.orr-scale .orr-cell { display: none; }
 	.orr-measure { left: .8rem; }
 	.orr:has(.orr-facts) .orr-measure { bottom: auto; top: calc(var(--orr-high, 7rem) + .5rem); }
 	.orr-date small, .orr-date[data-live] { display: none; }
 	.orr-time select { max-width: 9.5rem; }
+	/* Leave one row of map buttons between the header and the scrollable facts. */
+	.orr[data-buttons][data-view=orrery]:not([data-embedded]) .orr-facts {
+		max-height: min(38dvh, calc(var(--orr-height) - var(--orr-high) - 6.6rem - 72px));
+	}
 	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: 6.6rem; width: auto; }
 	.orr-facts, .orr[data-view=map] .orr-facts { max-height: calc(100dvh * .38); padding: .7rem .8rem; }
 	.orr-facts dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }

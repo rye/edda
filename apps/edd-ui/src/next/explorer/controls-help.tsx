@@ -5,6 +5,7 @@ import { useId, type ReactNode } from "react";
 const pointer: readonly (readonly [string, string])[] = [
 	["Drag", "Pan in 2D, orbit in 3D"],
 	["Shift-drag or right-drag", "Pan in 3D"],
+	["Height grip", "Drag vertically in 3D. Double-click to return to the galactic plane."],
 	["Scroll", "Zoom"],
 	["Click", "Select a system, also by its name, or open a cell"],
 	["Double-click", "Go into a system"],
@@ -13,6 +14,7 @@ const pointer: readonly (readonly [string, string])[] = [
 const touch: readonly (readonly [string, string])[] = [
 	["Finger or pen", "Drag to pan, flick to glide, touch to stop"],
 	["Two fingers side by side", "Slide up toward the horizon or down toward overhead in 3D. Lift before switching between tilt and other gestures. In 2D, pan."],
+	["Height grip", "Drag up or down in 3D to move the map vertically. Flick to glide, touch to stop. Double-tap to return to the galactic plane."],
 	["Map buttons", "Turn on in Options. Tap or hold a button to zoom, turn or tilt."],
 	["Pinch", "Zoom around the midpoint and, at the closest view, go into a system"],
 	["Twist", "Turn around the midpoint in 3D"],
@@ -20,6 +22,7 @@ const touch: readonly (readonly [string, string])[] = [
 	["Double-tap", "Go into a system"],
 ];
 const keys: readonly (readonly [string, string])[] = [
+	["Page Up and Page Down", "Raise or lower the view in 3D. With the height grip focused, arrows change height, Home and End go to 5,000 ly below and above the plane, and Enter returns to the plane."],
 	["Arrows", "Pan"],
 	["+ and −", "Zoom"],
 	["Q and E", "Turn in 3D"],

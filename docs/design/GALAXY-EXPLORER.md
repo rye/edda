@@ -618,6 +618,10 @@ states when the scan started and completed, and the explorer shows it.
   drawn system within 10 px of the press. The first 4 px of movement count
   as a click until the drag threshold is crossed. Clicking an aggregate cell
   opens its system list.
+- **Height in 3D.** Drag the right-hand grip vertically to move the map
+  along galactic Y. Flick to glide and touch to stop. Double-tap or
+  double-click to return to Y = 0. Page Up and Page Down raise and lower
+  the camera target. The URL keeps its height in the middle coordinate of `t`.
 - **Orbit selection.** When enabled in 3D, selecting a system centers it,
   zooms to 60% of the current distance or 60 ly, whichever is closer, then
   orbits at 3° per second. The destination settles once for URL history and

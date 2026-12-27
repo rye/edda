@@ -34,7 +34,7 @@ import { isMissing, useExpeditions } from "./explorer/expedition/progress";
 import { ExpeditionProgress } from "./explorer/expedition/progress-panel";
 import { drawPotential, pickCube, planCubes, type Plan, type Potential, type SizeClass } from "./explorer/potential";
 import { cubeText, PotentialPanel, usePotential } from "./explorer/potential-panel";
-import { areaOf, knowsScans, withoutScan, type Near, type Unscanned } from "./explorer/unscanned";
+import { areaOf, knowsScans, spanOf, withoutScan, type Near, type Unscanned } from "./explorer/unscanned";
 import { UnscannedPanel } from "./explorer/unscanned-panel";
 import { RegionChoice, type RegionControl } from "./explorer/region-choice";
 import { holdSelection } from "./explorer/hold-selection";
@@ -161,6 +161,8 @@ const complete = (point: { x?: number; y?: number; z?: number }): Vec3 | undefin
 
 const plural = (value: number, unit: string) => `${number(value)} ${unit}${value === 1 ? "" : "s"}`;
 const ly = (value: number) => `${number(Math.round(value * 10) / 10, 1)} ly`;
+
+const noStars: readonly Unscanned[] = [];
 
 function Explorer({ coverage, explorer, credentials }: {
 	coverage?: CoverageFeed;
@@ -616,7 +618,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	/** The stars that it is planned to, if they are from the list of those without a scan. */
 	const [goals, setGoals] = useState<readonly Lead[]>();
 	const estimates = useRemembered("estimates", false);
-	const [unscanned, setUnscanned] = useState<readonly Unscanned[]>([]);
+	const [unscanned, setUnscanned] = useState(noStars);
 	const [planned, setPlanned] = useState<Route>();
 	/** The trip that the commander follows. Nobody asks for it on a first visit, so an active one shows by itself. */
 	const trips = useExpeditions(credentials);
@@ -652,9 +654,12 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Nearest targets: the panel owns the search; the map marks what it found.
 	const [targetsOpen, setTargetsOpen] = useState(false);
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
+	// From far away, the numbers of stars next to each other would only cover the map.
+	const numbered = showsPotential && !expedition && unscanned.length > 0 && settled.distance < 40 * spanOf(unscanned);
+	const listed = numbered ? unscanned : noStars;
 	const targetMarks = useMemo(() => [
-		...[...targets, ...showsPotential && !expedition ? unscanned : []].map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
-	], [targets, unscanned, showsPotential, expedition, route]);
+		...[...targets, ...listed].map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
+	], [targets, listed, route]);
 	const commanderAt = commander.location?.position;
 	const pressed = showsPotential && near === "spot" ? spot : undefined;
 	const marks = useMemo(() => [...landmarks, ...pressed ? [{ name: "Chosen spot", priority: true, position: pressed }] : [], ...commanderAt ? [{ name: "Commander (last confirmed)", priority: true, position: commanderAt, address: commander.location?.address }] : []],

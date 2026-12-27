@@ -5,7 +5,7 @@ import { hazeBudgets, selectTiles } from "../src/next/explorer/select";
 import { buildFrame, createFrame, createSplatState, frameSources, renderFrame, type FrameStyle } from "../src/next/explorer/splat";
 import { searchTiles } from "../src/next/explorer/stale";
 import { unknownDay } from "../src/next/explorer/tile-format";
-import { areaOf, knowsScans, listed, nearestUnscanned, placeOf, readNow, unscannedFinder, withoutScan } from "../src/next/explorer/unscanned";
+import { areaOf, knowsScans, listed, nearestUnscanned, placeOf, readNow, spanOf, unscannedFinder, withoutScan } from "../src/next/explorer/unscanned";
 import { SearchFailure, type SearchRequest } from "../src/next/search-api";
 import { buildPyramid, syntheticGalaxy, withUnscanned, type Pyramid, type SyntheticSystem } from "./explorer-fixtures";
 
@@ -87,7 +87,9 @@ test("a list begins at the spot, else at the commander, else in the middle of th
 
 test("the area of a trip holds all of its stars", () => {
 	const at = (x: number, y: number, z: number) => ({ address: "1", position: { x, y, z } }) as Parameters<typeof areaOf>[0][0];
-	expect(areaOf([at(5, -3, 100), at(-20, 8, 60)])).toMatchObject({ low: [-30, -13, 50], high: [15, 18, 110], clipped: false });
+	const stars = [at(5, -3, 100), at(-20, 8, 60)];
+	expect(areaOf(stars)).toMatchObject({ low: [-30, -13, 50], high: [15, 18, 110], clipped: false });
+	expect(spanOf(stars)).toBe(60);
 });
 
 describe("the picture", () => {

@@ -106,7 +106,8 @@ const galaxy = () => {
 };
 
 /** Expand weighted samples only for requested leaves. Every record stays
- * inside the same parent cell so refinement conserves density and ages. */
+ * inside the same parent cell so refinement conserves density and ages. One in six has a scan where the
+ * others have none, or the other way around. */
 function galaxyTile(key: string) {
 	const data = galaxy(), tile = data.tiles.get(key);
 	if (tile?.kind !== "leaf") return data.bytes.get(key);
@@ -118,7 +119,7 @@ function galaxyTile(key: string) {
 		return {
 			address: (tile.addresses[i] / BigInt(clusterSize)) * BigInt(clusterSize) + BigInt(n % clusterSize),
 			x: scatter(tile.positions[i * 3]), y: tile.positions[i * 3 + 1], z: scatter(tile.positions[i * 3 + 2]),
-			seenDay: tile.seenDays[i], flags: tile.systemFlags[i],
+			seenDay: tile.seenDays[i], flags: tile.systemFlags[i] & 2 || next() > 1 / 6 ? tile.systemFlags[i] : tile.systemFlags[i] ^ 4,
 		};
 	}), { format: 3 });
 };
@@ -330,7 +331,7 @@ export const pages: Page[] = [
 	{ name: "galaxy-trip-unchecked", path: "/explorer?m=2d&t=45,0,20&d=200", as: "user", before: following(uncheckedExpedition), act: openTrip(), quiet: 1000 },
 	{ name: "galaxy-trip-finished", path: "/explorer?m=2d&t=45,0,20&d=200", before: following(finishedExpedition), act: openTrip('button("Delete").click();'), quiet: 1000 },
 	...[["whole", "m=2d"], ["whole-3d", "m=3d&d=70000&t=0,0,20000&yaw=20&pitch=45"], ["pockets", "m=2d&t=3000,0,9000&d=9000"], ["pockets-3d", "m=3d&t=3000,0,9000&d=9000&yaw=20&pitch=35"],
-		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3000,0,9000&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
+		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3480,80,8720&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
 		.map(([part, view]): Page => ({ name: `galaxy-unscanned-${part}`, path: `/explorer?${view}&layer=potential`, quiet: 1500 })),
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },

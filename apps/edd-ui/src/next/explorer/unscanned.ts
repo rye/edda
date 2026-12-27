@@ -85,3 +85,8 @@ export function areaOf(stars: readonly Lead[]): Plan {
 	const side = (pick: typeof Math.min, by: number) => (["x", "y", "z"] as const).map(axis => pick(...stars.map(({ position }) => position[axis])) + by) as unknown as Corner;
 	return { size: "d", edgeLy: 80, cubes: 0, clipped: false, low: side(Math.min, -10), high: side(Math.max, 10) };
 }
+/** How far these are apart along the longest side of the box around them. */
+export function spanOf(stars: readonly Lead[]) {
+	const { low, high } = areaOf(stars);
+	return Math.max(...high.map((end, axis) => end - low[axis]));
+}

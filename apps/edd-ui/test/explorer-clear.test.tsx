@@ -35,7 +35,10 @@ test("Shift+H hides and shows the toolbar and the header, apart from the legend,
 		await toggle(page, document.body, { repeat: true });
 		await press(page, "h", get(".explorer-map")!, { repeat: true });
 		// With another key it is a shortcut of the browser or the system.
-		for (const other of ["ctrlKey", "altKey", "metaKey"]) await toggle(page, document.body, { [other]: true });
+		for (const other of ["ctrlKey", "altKey", "metaKey"]) {
+			await toggle(page, document.body, { [other]: true });
+			expect([other, hidden(page)]).toEqual([other, false]);
+		}
 		expect([hidden(page), !!get(".explorer-legend")]).toEqual([false, false]);
 		// Caps Lock is not Shift.
 		await key("H");

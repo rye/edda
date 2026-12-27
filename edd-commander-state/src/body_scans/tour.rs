@@ -166,19 +166,11 @@ impl BodyScans {
 		samples
 	}
 
-	/// What the commander has done in some region. A system counts too if the journal
-	/// doesn't say where it is.
 	#[must_use]
-	pub fn done(&self, is_near: impl Fn([f64; 3]) -> bool) -> Done {
-		let is_near = |system: u64| {
-			let place = self.log.place(system);
-			place
-				.and_then(|place| place.position_ly)
-				.is_none_or(&is_near)
-		};
+	pub fn done(&self) -> Done {
 		let mut done = Done::default();
 		for (address, system) in &self.systems {
-			if system.epoch != self.epoch || !is_near(*address) {
+			if system.epoch != self.epoch {
 				continue;
 			}
 			if system.discovery.is_some() || system.all_found.is_some() {
@@ -195,7 +187,7 @@ impl BodyScans {
 		}
 		for entry in self.log.entries() {
 			match entry.fact {
-				Fact::Landed { body } | Fact::Sampled { body, .. } if is_near(entry.system) => {
+				Fact::Landed { body } | Fact::Sampled { body, .. } => {
 					done.walked.insert((entry.system, body));
 				}
 				Fact::Reset => done.walked.clear(),
@@ -264,7 +256,7 @@ mod tests {
 	}
 
 	#[test]
-	fn what_was_done_is_that_of_this_commander_and_near() {
+	fn what_was_done_is_that_of_this_commander() {
 		let mut events = vec![
 			jump(1000, 1, 0.0),
 			honk(1010, 1, 5),
@@ -275,12 +267,11 @@ mod tests {
 			jump(1300, 2, 500.0),
 			scan(1310, 2, 1),
 		];
-		let done = journal(&events).done(|at| at[0] < 100.0);
-		assert_eq!(done.bodies, HashSet::from([(1, 1)]));
+		let done = journal(&events).done();
+		assert_eq!(done.bodies, HashSet::from([(1, 1), (2, 1)]));
 		assert_eq!(done.systems, HashSet::from([1]));
 		assert_eq!(done.walked, HashSet::from([(1, 2), (1, 4)]));
-		assert_eq!(journal(&events).done(|_| true).bodies.len(), 2);
 		events.push(game(2000, "NewCommander"));
-		assert_eq!(journal(&events).done(|_| true), Done::default());
+		assert_eq!(journal(&events).done(), Done::default());
 	}
 }

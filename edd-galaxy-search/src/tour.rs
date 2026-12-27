@@ -5,10 +5,7 @@
 //! at the commander's own pace, and puts the best of them into the time. Then it plots
 //! the jumps between them and corrects the plan with what they really take. The answer is
 //! a good tour, not proof of the best one. docs/GRAND-TOUR.md
-use crate::{
-	Near, Pad, Place, RouteLegs, RouteRules, RouteStatus, RouteStop, StationSearch, count_jumps,
-	find_stations, plot_legs, refuse,
-};
+use crate::{Near, Pad, Place, RouteRules, RouteStop, StationSearch, find_stations, refuse};
 use anyhow::{Result, ensure};
 use plan::{MOST_VISITS, Problem, Solver, Tour, Visit};
 use serde::{Deserialize, Serialize};
@@ -19,12 +16,14 @@ use std::{
 	collections::{HashMap, HashSet},
 	time::{Duration, Instant},
 };
+use ways::{Leg, Way};
 
 mod pace;
 mod plan;
 mod spots;
 #[cfg(test)]
 mod tests;
+mod ways;
 
 pub use pace::{Pace, PaceSamples, Rate, Seconds};
 pub use spots::{Task, TaskBody};
@@ -247,6 +246,9 @@ pub struct GrandTour {
 	/// The time was up, or there was more to look at than one plan can. Another try can
 	/// be better.
 	pub is_best_so_far: bool,
+	/// No route within the range leads to the destination, or to anything that there is to
+	/// do. Then there are no stops.
+	pub is_out_of_range: bool,
 	/// Whether the pinned stops alone take longer, or more jumps, than asked for.
 	pub is_over: bool,
 	pub jumps: usize,
@@ -353,8 +355,7 @@ impl TourSearch {
 	}
 
 	/// How far a tour can take the player from the straight way, or from the start.
-	#[must_use]
-	pub fn reach_ly(&self) -> f64 {
+	fn reach_ly(&self) -> f64 {
 		let jumps = match (self.aim, self.budget()) {
 			(TourAim::ScenicRoute, _) => f64::from(self.extra()) / 2.0,
 			// A third of the time to get out, a third to get back, a third for the rest.
@@ -376,24 +377,6 @@ fn address(text: &str) -> Result<i64> {
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 	let squares = a.iter().zip(b).map(|(a, b)| (a - b).powi(2));
 	squares.sum::<f64>().sqrt()
-}
-
-/// Whether a place is so near to the straight way between two others.
-#[must_use]
-pub fn is_near_way(from: [f64; 3], to: [f64; 3], place: [f64; 3], reach_ly: f64) -> bool {
-	let way: Vec<f64> = from.iter().zip(to).map(|(a, b)| b - a).collect();
-	let length: f64 = way.iter().map(|part| part * part).sum();
-	let along = way
-		.iter()
-		.zip(place.iter().zip(from))
-		.map(|(way, (at, from))| way * (at - from));
-	let share = if length > 0.0 {
-		(along.sum::<f64>() / length).clamp(0.0, 1.0)
-	} else {
-		0.0
-	};
-	let nearest = [0, 1, 2].map(|axis| from[axis] + share * way[axis]);
-	distance(nearest, place) <= reach_ly
 }
 
 /// Plans a tour from a place, and to a place if the request has a `to_system`.
@@ -426,6 +409,7 @@ pub async fn plan_tour(
 		ends: Vec::new(),
 		choices: 0,
 		is_cut_short: false,
+		is_out_of_range: false,
 	};
 	planner.look().await?;
 	planner.run().await
@@ -469,12 +453,14 @@ struct Planner<'a> {
 	/// The spots before the shortlist.
 	choices: usize,
 	is_cut_short: bool,
+	is_out_of_range: bool,
 }
 
-/// How a tour goes through the plotted routes.
+/// A tour and what was plotted of it.
+#[derive(Default)]
 struct Plotted {
 	tour: Tour,
-	legs: Option<RouteLegs>,
+	legs: Vec<Leg>,
 }
 
 impl Planner<'_> {
@@ -618,10 +604,10 @@ impl Planner<'_> {
 				self.ends.clear();
 				end = TourEnd::NowhereToSell;
 				let (plotted, direct) = self.plot().await?;
-				(plotted.unwrap_or_else(Plotted::nothing), direct)
+				(plotted.unwrap_or_default(), direct)
 			}
 			Some(plotted) => (plotted, direct),
-			None => (Plotted::nothing(), direct),
+			None => (Plotted::default(), direct),
 		};
 		Ok(self.answer(&plotted, end, direct))
 	}
@@ -802,24 +788,28 @@ impl Planner<'_> {
 	async fn plot(&mut self) -> Result<(Option<Plotted>, Option<usize>)> {
 		let places = self.places(true);
 		if places.len() < 2 {
-			return Ok((Some(Plotted::nothing()), None));
+			return Ok((Some(Plotted::default()), None));
 		}
 		let rules = &self.search.rules;
-		let table = count_jumps(self.db, &places, rules, self.clock.until(0.75)).await?;
-		// Without the time to look, a guess is better than nothing.
-		let is_cut_short = matches!(
-			table.status,
-			RouteStatus::OutOfTime | RouteStatus::ReadLimit
-		);
-		self.is_cut_short |= is_cut_short;
-		let count = |from: usize, to: usize| match table.jumps[from][to] {
-			Some(jumps) => f64::from(jumps),
-			None if is_cut_short => self.guess(places[from], places[to]) * 1.3,
-			None => f64::INFINITY,
+		let table = ways::count(self.db, &places, rules, self.clock.until(0.75)).await?;
+		self.is_cut_short |= table.iter().flatten().any(|way| *way == Way::Unknown);
+		// The first one is no way at all.
+		let mut goals = table[0][1..].iter();
+		self.is_out_of_range = if self.to.is_some() {
+			goals.next_back() == Some(&Way::None)
+		} else {
+			goals.take(self.spots.len()).all(|way| *way == Way::None) && !self.spots.is_empty()
 		};
-		let all = 0..places.len();
-		let row = |from| -> Vec<f64> { all.clone().map(|to| count(from, to)).collect() };
-		let mut problem = self.problem(all.clone().map(row).collect(), true);
+		let row = |(from, row): (usize, &Vec<Way>)| -> Vec<f64> {
+			let jumps = |(to, way): (usize, &Way)| match *way {
+				Way::Jumps(jumps) => jumps,
+				Way::None => f64::INFINITY,
+				// A guess is better than nothing.
+				Way::Unknown => self.guess(places[from], places[to]) * 1.3,
+			};
+			row.iter().enumerate().map(jumps).collect()
+		};
+		let mut problem = self.problem(table.iter().enumerate().map(row).collect(), true);
 		let direct = self.to.map(|_| problem.jumps[0][places.len() - 1]);
 		let direct = direct.filter(|jumps| jumps.is_finite()).map(whole);
 		let mut best: Option<Plotted> = None;
@@ -834,10 +824,12 @@ impl Planner<'_> {
 			let time = self.clock.until(0.97);
 			if stops.len() < 2 || time < Duration::from_millis(200) {
 				self.is_cut_short |= stops.len() > 1;
-				best = best.or(Some(Plotted { tour, legs: None }));
+				let legs = Vec::new();
+				best = best.or(Some(Plotted { tour, legs }));
 				break;
 			}
-			let legs = plot_legs(self.db, &stops, rules, time).await?;
+			let legs = ways::plot(self.db, &stops, rules, time).await?;
+			self.is_cut_short |= legs.iter().any(|leg| leg.way == Way::Unknown);
 			let is_as_expected = correct(&mut problem, &tour, &legs);
 			// It can take longer than the table said. Then another one may be better.
 			let solver = Solver::new(&problem, 0);
@@ -847,7 +839,6 @@ impl Planner<'_> {
 				new && (!old || tour.worth > best.tour.worth)
 			});
 			if tour.jumps.is_finite() && is_better {
-				let legs = Some(legs);
 				best = Some(Plotted { tour, legs });
 			}
 			if is_as_expected {
@@ -873,17 +864,18 @@ impl Planner<'_> {
 		let mut from = self.from;
 		let mut leg = 0;
 		let mut stop = |own: &End, role, visit: Option<&Visit>| {
-			let route = legs.as_ref().and_then(|legs| legs.legs.get(leg));
-			let route = route.filter(|route| route.status == RouteStatus::Found);
+			let plotted = legs.get(leg).and_then(|leg| match leg.way {
+				Way::Jumps(jumps) => Some((whole(jumps), &leg.stops)),
+				Way::None | Way::Unknown => None,
+			});
 			leg += 1;
-			let jumps = route
-				.and_then(|route| route.jumps)
-				.unwrap_or_else(|| whole(self.guess(from, own.place)));
+			let jumps = plotted.map(|(jumps, _)| jumps);
+			let jumps = jumps.unwrap_or_else(|| whole(self.guess(from, own.place)));
 			from = own.place;
 			#[expect(clippy::cast_precision_loss, reason = "a few hundred jumps")]
 			let travel = self.pace.jump.value * jumps as f64;
 			let spot = visit.map(|visit| (&self.spots[visit.spot], visit.tasks));
-			let last = route.and_then(|route| route.stops.last());
+			let last = plotted.and_then(|(_, stops)| stops.last());
 			TourStop {
 				role,
 				address: own.place.address.to_string(),
@@ -896,12 +888,12 @@ impl Planner<'_> {
 				tasks: spot.map_or_else(Vec::new, |(spot, tasks)| spot.tasks(tasks, &self.pace)),
 				sell_at: own.market.clone(),
 				jumps,
-				route: route.map(|route| route.stops.iter().skip(1).cloned().collect()),
+				route: plotted.map(|(_, stops)| stops.clone()),
 				travel,
 				stay: own.stay,
 			}
 		};
-		let nothing = tour.visits.is_empty() && end != TourEnd::Destination;
+		let nothing = tour.visits.is_empty() && end != TourEnd::Destination || self.is_out_of_range;
 		for visit in &tour.visits {
 			let spot = &self.spots[visit.spot];
 			let own = End {
@@ -939,6 +931,7 @@ impl Planner<'_> {
 			end,
 			is_plotted: stops.iter().all(|stop| stop.route.is_some()),
 			is_best_so_far: self.is_cut_short,
+			is_out_of_range: self.is_out_of_range,
 			is_over: is_late || is_far,
 			jumps,
 			direct_jumps: direct,
@@ -954,16 +947,20 @@ impl Planner<'_> {
 }
 
 /// Puts what the plotted routes take into the table. False if one takes longer than the
-/// table said, or if a leg has no route.
-fn correct(problem: &mut Problem, tour: &Tour, legs: &RouteLegs) -> bool {
+/// table said, or if there is no route for a leg.
+fn correct(problem: &mut Problem, tour: &Tour, legs: &[Leg]) -> bool {
 	let spots = problem.spots.len();
 	let visits = tour.visits.iter().map(|visit| visit.spot + 1);
 	let end = tour.end.map(|end| spots + 1 + end);
 	let way: Vec<usize> = std::iter::once(0).chain(visits).chain(end).collect();
 	let mut is_right = true;
-	for (pair, leg) in way.windows(2).zip(&legs.legs) {
-		#[expect(clippy::cast_precision_loss, reason = "a few hundred jumps")]
-		let jumps = leg.jumps.map_or(f64::INFINITY, |jumps| jumps as f64);
+	for (pair, leg) in way.windows(2).zip(legs) {
+		let jumps = match leg.way {
+			Way::Jumps(jumps) => jumps,
+			Way::None => f64::INFINITY,
+			// Nothing speaks against the estimate.
+			Way::Unknown => continue,
+		};
 		let known = &mut problem.jumps[pair[0]][pair[1]];
 		is_right &= jumps <= *known;
 		*known = jumps;
@@ -978,15 +975,6 @@ fn correct(problem: &mut Problem, tour: &Tour, legs: &RouteLegs) -> bool {
 )]
 fn whole(jumps: f64) -> usize {
 	jumps.round() as usize
-}
-
-impl Plotted {
-	fn nothing() -> Self {
-		Self {
-			tour: Tour::default(),
-			legs: None,
-		}
-	}
 }
 
 impl End {

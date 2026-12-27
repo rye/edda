@@ -57,11 +57,3 @@ fn what_is_left_out_depends_on_the_aim() {
 	assert_eq!(payday.reach_ly(), FARTHEST);
 	assert_eq!(search(json!({"minutes": 12})).reach_ly(), 200.0);
 }
-
-#[test]
-fn a_place_can_be_near_a_way() {
-	let near = |place| is_near_way([0.0; 3], [100.0, 0.0, 0.0], place, 10.0);
-	assert!(near([50.0, 9.0, 0.0]) && near([-6.0, 8.0, 0.0]) && near([109.0, 0.0, 0.0]));
-	assert!(!near([50.0, 11.0, 0.0]) && !near([111.0, 0.0, 0.0]));
-	assert!(is_near_way([5.0; 3], [5.0; 3], [5.0; 3], 0.0));
-}

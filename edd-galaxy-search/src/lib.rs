@@ -80,7 +80,7 @@ pub use terms::list_terms;
 pub use tour::{
 	AskedStop, Done, Find, GrandTour, Market, Pace, PaceSamples, Rate, Seconds, StopRole,
 	TOUR_TIME, Task, TaskBody, TourAim, TourEnd, TourSearch, TourStart, TourStop, Traveler, Worth,
-	is_near_way, plan_tour,
+	plan_tour,
 };
 
 /// The answer to a search near a point.

@@ -16,11 +16,13 @@ use axum::{
 };
 use edd_galaxy_search::DEFAULT_TIME;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
 
 mod batch;
 mod continuation;
 mod directory;
+mod grand_tour;
 mod names;
 #[cfg(test)]
 pub(crate) mod test_routes;
@@ -41,6 +43,8 @@ struct Galaxy {
 	continuations: continuation::Continuations,
 	/// How long one request may search.
 	time: Duration,
+	/// Room for one Grand Tour at a time.
+	tours: Arc<Semaphore>,
 }
 
 impl Galaxy {
@@ -51,6 +55,7 @@ impl Galaxy {
 			metrics,
 			continuations: continuation::Continuations::default(),
 			time: DEFAULT_TIME,
+			tours: Arc::new(Semaphore::new(1)),
 		}
 	}
 }
@@ -96,7 +101,8 @@ fn api_routes(galaxy: Galaxy) -> Router {
 			credential,
 			batch::REQUEST_BYTES,
 		))
-		.with_state(galaxy)
+		.with_state(galaxy.clone())
+		.merge(grand_tour::router("/v1/galaxy/search/grand-tour", &galaxy))
 }
 
 /// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
@@ -130,7 +136,11 @@ fn search_routes(galaxy: Galaxy) -> Router {
 			credential,
 			1024,
 		))
-		.with_state(galaxy)
+		.with_state(galaxy.clone())
+		.merge(grand_tour::router(
+			"/v1/dashboard/search/galaxy/grand-tour",
+			&galaxy,
+		))
 }
 
 /// System directory reads. The dashboard mounts these with its own reader

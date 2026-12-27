@@ -269,6 +269,7 @@ second row for it, which does no harm.
 | Fleet carriers that sell or buy an on-foot material | `find_carrier_materials` |
 | Where population, influence or prices changed | `find_changes` |
 | The best systems to claim, by [points](../GALAXY-SEARCH.md#systems-to-colonize) | `find_colonies` |
+| Where somebody can be helped or hindered, by the [rules](../POLITICS.md#the-rules-behind-it) of the game | `find_opportunities` |
 | How they changed in one place | `read_history` |
 | Numbers without a system in a boxel | `find_gaps` |
 | One system, or the stops of a route, with everything in them | `read_systems` |

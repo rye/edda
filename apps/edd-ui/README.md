@@ -1028,6 +1028,11 @@ tiles.
   own were for Systems. `search-moved.ts` rewrites those with `colonizable`. The others, and
   saved background searches, keep working in Systems, which shows their old fields only if
   they are set.
+- **Politics** finds where to help those that a player supports or hinder those they oppose,
+  through `POST /v1/dashboard/search/galaxy/opportunities` ([guide](../../docs/POLITICS.md)).
+  Both boxes take several names, a field of the kind `names`. `causes` in
+  `search-politics.tsx` sorts them into powers, superpowers and minor factions, which are all
+  the others. `search-opportunity.ts` describes a result and puts it into sentences.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A

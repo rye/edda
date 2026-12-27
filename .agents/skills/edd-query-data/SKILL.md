@@ -24,6 +24,9 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 - Systems worth claiming: `galaxy_colonies`, with `weights` for what the player cares
   about. Say how completely each was scanned, repeat its `warnings` with their
   dates, and say that claims, permits and free building sites are only visible in the game.
+- Helping or hindering powers, minor factions and superpowers: `galaxy_opportunities`,
+  with only the names that the player gave. Say how sure and how old each report is,
+  and that `outdated` ones have to be checked in the game ([rules](../../../docs/POLITICS.md)).
 - Systems missing from the records: `galaxy_boxel_gaps`. Call them unverified names
   to try in the game, within the bounds of their boxel, not known systems.
 - On-foot materials that fleet carriers trade: `galaxy_carrier_materials`. Report

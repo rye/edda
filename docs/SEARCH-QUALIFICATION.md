@@ -87,7 +87,7 @@ galaxy and suits no real one.
 ## Measure
 
 The made-up galaxy needs only local PostgreSQL programs. It starts a server of its own,
-measures 19 questions of all ten kinds, prints the report and removes the server. It takes
+measures 20 questions of all eleven kinds, prints the report and removes the server. It takes
 about a minute.
 
 ```sh

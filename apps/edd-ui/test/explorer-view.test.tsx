@@ -1347,7 +1347,7 @@ test("the layout changes together with the page that shows", async () => {
 		const seen: string[] = [];
 		const look = () => {
 			const now = [shows(".explorer-map") && "map", shows("main > [role=status]") && "loading", shows(".search-form") && "form",
-				main.className, shows('header [placeholder="Search systems"]') && "box"].filter(Boolean).join(" ");
+				main.className, shows('header [placeholder="Search"]') && "box"].filter(Boolean).join(" ");
 			if (seen.at(-1) !== now) seen.push(now);
 		};
 		const observer = new window.MutationObserver(look);

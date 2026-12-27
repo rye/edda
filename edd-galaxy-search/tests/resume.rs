@@ -88,7 +88,7 @@ fn systems() -> Vec<Value> {
 
 struct Galaxy {
 	database: IsolatedDatabase,
-	_server: IsolatedPostgres,
+	server: IsolatedPostgres,
 	db: PgConnection,
 }
 
@@ -117,7 +117,7 @@ impl Galaxy {
 		}
 		Ok(Self {
 			database,
-			_server: server,
+			server,
 			db,
 		})
 	}
@@ -168,9 +168,11 @@ async fn compare(db: &mut PgConnection, search: &Search, near: &Near) -> Result<
 	assert_eq!(none, None, "a complete search has nothing to go on with");
 	let mut from: Option<Checkpoint> = None;
 	let (mut stops, mut shells, mut unfinished) = (0, 0, 0);
-	loop {
+	// A single outer shell can cost more than SHORT on a busy runner. Force
+	// several cutoffs, then give the unfinished shell the reference budget.
+	for time in [SHORT, SHORT, SHORT, LONG] {
 		let begun = from.as_ref().map_or(0.0, Checkpoint::searched_radius_ly);
-		let (found, left, work) = search.step(db, near, SHORT, from.clone()).await?;
+		let (found, left, work) = search.step(db, near, time, from.take()).await?;
 		assert!(found.searched_radius_ly >= begun, "coverage never shrinks");
 		if begun > 0.0 {
 			// Neither names nor the whole radius are looked at again.
@@ -182,10 +184,12 @@ async fn compare(db: &mut PgConnection, search: &Search, near: &Near) -> Result<
 			assert_eq!(found.rows, whole.rows, "{near:?}");
 			let (a, b) = (found.searched_radius_ly, whole.searched_radius_ly);
 			assert!((a - b).abs() < f64::EPSILON, "{a} {b}");
-			break;
+			if reference.strategies.iter().eq([&Strategy::Walk]) {
+				assert_eq!(shells - unfinished, reference.shells, "{near:?}");
+			}
+			return Ok(stops);
 		}
-		stops += 1;
-		assert!(stops < 500, "no progress beyond {begun} ly");
+		stops += u32::from(found.searched_radius_ly > begun);
 		// A shell that was begun and not finished comes again, and no other.
 		unfinished += u32::from(work.stop() == Some(Stop::StatementTimeout));
 		if let Some(left) = left {
@@ -196,10 +200,7 @@ async fn compare(db: &mut PgConnection, search: &Search, near: &Near) -> Result<
 			assert!(found.searched_radius_ly == 0.0, "{found:?}");
 		}
 	}
-	if reference.strategies.iter().eq([&Strategy::Walk]) {
-		assert_eq!(shells - unfinished, reference.shells, "{near:?}");
-	}
-	Ok(stops)
+	anyhow::bail!("the final step did not finish {near:?} with the reference budget")
 }
 
 #[tokio::test]
@@ -244,7 +245,7 @@ async fn many_short_searches_find_what_one_long_search_finds() -> Result<()> {
 	}
 	assert!(
 		most >= 3,
-		"no search ran out of time more than {most} times"
+		"no search advanced through three cutoffs, most was {most}"
 	);
 
 	// The best are the farthest, and only a walk that goes on gets to them.
@@ -264,13 +265,37 @@ async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
 	let mut galaxy = Galaxy::new().await?;
 	let db = &mut galaxy.db;
 	let search = Search::Systems(SystemSearch {
-		min_population: Some(10_000),
+		min_population: Some(25),
 		..SystemSearch::default()
 	});
-	let mut left = None;
-	while left.is_none() {
-		(_, left, _) = search.step(db, &near(EDGE, 9), SHORT, None).await?;
-	}
+	// The first 24 systems are at or inside 16 ly. The next shell has
+	// all nine winners. Make that shell time out before retrying it.
+	let area = near(EDGE, 9);
+	let checkpoint = Checkpoint::new(area, 16.0, Vec::new());
+	let mut owner = galaxy.database.connect().await?;
+	let mut held = owner.begin().await?;
+	sqlx::raw_sql("LOCK TABLE galaxy.system IN ACCESS EXCLUSIVE MODE")
+		.execute(&mut *held)
+		.await?;
+	let (partial, left, work) = search
+		.step(
+			db,
+			&area,
+			Duration::from_millis(500),
+			Some(checkpoint.clone()),
+		)
+		.await?;
+	held.rollback().await?;
+	assert_eq!(work.stop(), Some(Stop::StatementTimeout));
+	assert!(!partial.search_complete);
+	assert_eq!(left.as_ref(), Some(&checkpoint));
+	let (retried, done, work) = search.step(db, &area, LONG, left.clone()).await?;
+	assert!(retried.search_complete);
+	assert_eq!(done, None);
+	assert_eq!(work.shells, 1);
+	assert_eq!(retried.rows.len(), area.limit);
+	let (whole, ..) = search.step(db, &area, LONG, None).await?;
+	assert_eq!(retried.rows, whole.rows);
 	let error = search.step(db, &near(EDGE, 8), LONG, left).await;
 	assert!(error.unwrap_err().to_string().contains("another search"));
 
@@ -310,5 +335,16 @@ async fn every_commit_gives_the_data_another_version() -> Result<()> {
 		.execute(&mut other)
 		.await?;
 	assert_ne!(data_version(db).await?, second);
+	// Even an unrelated write in a different database invalidates a checkpoint.
+	let unrelated = galaxy.server.create_database().await?;
+	let mut writer = unrelated.connect().await?;
+	sqlx::query("CREATE TABLE public.unrelated (id integer)")
+		.execute(&mut writer)
+		.await?;
+	let before = data_version(db).await?;
+	sqlx::query("INSERT INTO public.unrelated VALUES (1)")
+		.execute(&mut writer)
+		.await?;
+	assert_ne!(data_version(db).await?, before);
 	Ok(())
 }

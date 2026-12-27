@@ -2,13 +2,16 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-pub(crate) const TOOLS: [&str; 46] = [
+pub(crate) const TOOLS: [&str; 49] = [
 	"list_commanders",
 	"get_construction_depot",
 	"suggest_construction_haul",
 	"get_unsold_data",
 	"get_owned_ships",
 	"get_missions",
+	"get_vouchers",
+	"get_crime_debts",
+	"get_trades",
 	"get_system_survey",
 	"get_commander_profile",
 	"get_wealth_history",

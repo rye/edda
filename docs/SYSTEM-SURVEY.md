@@ -12,6 +12,8 @@ The answer comes from the same in-memory index as
 is counted once. It is rebuilt at startup from the verified processed records
 and needs no table, migration or particular parser version.
 
+An [expedition](EXPEDITION-PROGRESS.md) counts the same facts for a span of time and several systems.
+
 ## Where the facts come from
 
 | Event | Effect |

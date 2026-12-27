@@ -22,14 +22,14 @@ use tower::ServiceExt;
 const COLLECTOR: &str = "synthetic-collector-audience-token";
 const READER: &str = "synthetic-reader-audience-token";
 const PATH: &str = "/v1/commander/routes/reconnaissance";
-const PLACE: [f64; 3] = [-251.25, 130.75, 294.6875];
+pub(crate) const PLACE: [f64; 3] = [-251.25, 130.75, 294.6875];
 
 /// A generated name, which gives its system an address and a place.
-fn name(number: u32) -> String {
+pub(crate) fn name(number: u32) -> String {
 	format!("Col 359 Sector IL-V c3-{number}")
 }
 
-fn address(number: u32) -> u64 {
+pub(crate) fn address(number: u32) -> u64 {
 	address_of(&name(number)).unwrap().to_i64().unsigned_abs()
 }
 
@@ -106,7 +106,7 @@ fn app(temp: &Temp, galaxy: Option<GalaxyReader>) -> (App, Router) {
 }
 
 /// The message that a program sends when a route is plotted.
-fn public_route(numbers: &[u32]) -> eddn::Message {
+pub(crate) fn public_route(numbers: &[u32]) -> eddn::Message {
 	let stops: Vec<_> = numbers
 		.iter()
 		.map(|number| {
@@ -120,14 +120,14 @@ fn public_route(numbers: &[u32]) -> eddn::Message {
 	)
 }
 
-fn message(schema: &str, content: &Value) -> eddn::Message {
+pub(crate) fn message(schema: &str, content: &Value) -> eddn::Message {
 	let envelope = json!({"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
 		"header": {"gameversion": "4.5.0.0", "uploaderID": "example"}, "message": content});
 	eddn::read(envelope.to_string().as_bytes()).unwrap()
 }
 
 /// A visit that counts the bodies.
-fn honk(number: u32, at: DateTime<Utc>) -> eddn::Message {
+pub(crate) fn honk(number: u32, at: DateTime<Utc>) -> eddn::Message {
 	message(
 		"fssdiscoveryscan/1",
 		&json!({"timestamp": at.to_rfc3339(), "StarSystem": name(number), "SystemAddress": address(number),
@@ -135,15 +135,15 @@ fn honk(number: u32, at: DateTime<Utc>) -> eddn::Message {
 	)
 }
 
-struct Catalog {
-	pg: IsolatedPostgres,
+pub(crate) struct Catalog {
+	pub(crate) pg: IsolatedPostgres,
 	db: sqlx::PgConnection,
-	writer: edd_galaxy_store::Writer,
-	reader: GalaxyReader,
+	pub(crate) writer: edd_galaxy_store::Writer,
+	pub(crate) reader: GalaxyReader,
 }
 
 /// 1 is surveyed to its count and 2 lacks bodies. Nobody reported any other.
-async fn catalog() -> anyhow::Result<Catalog> {
+pub(crate) async fn catalog() -> anyhow::Result<Catalog> {
 	let pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
@@ -186,7 +186,7 @@ async fn catalog() -> anyhow::Result<Catalog> {
 }
 
 impl Catalog {
-	async fn stored(&mut self) -> anyhow::Result<Vec<i64>> {
+	pub(crate) async fn stored(&mut self) -> anyhow::Result<Vec<i64>> {
 		Ok(
 			sqlx::query_scalar("SELECT address FROM galaxy.system ORDER BY address")
 				.fetch_all(&mut self.db)

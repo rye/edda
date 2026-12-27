@@ -1,5 +1,5 @@
-//! The contracts of the wealth, faction and engineer tools, checked on the
-//! registered tools only.
+//! The contracts of the wealth, faction, engineer, voucher, crime debt and trade tools,
+//! checked on the registered tools only.
 use super::Bridge;
 use serde_json::{Value, to_value};
 
@@ -17,6 +17,9 @@ fn the_tools_are_closed_read_only_queries_with_their_own_arguments() {
 		("get_wealth_history", &["limit", "offset"][..]),
 		("get_faction_reputation", &["limit", "offset"]),
 		("get_engineers", &[]),
+		("get_vouchers", &["limit", "offset", "view"]),
+		("get_crime_debts", &["limit", "offset", "view"]),
+		("get_trades", &["from", "limit", "offset", "to", "view"]),
 	] {
 		let tool = tool(name);
 		let schema = to_value(&*tool.input_schema).unwrap();
@@ -65,6 +68,30 @@ fn the_tools_say_what_is_unknown() {
 				"null means unknown or not stated, not zero",
 				"not a statement that the engineer is undiscovered",
 				"may_be_outdated",
+			],
+		),
+		(
+			"get_vouchers",
+			[
+				"credits null means unknown, not zero",
+				"combat bonds are never certain",
+				"vouchers from before the captured journal are missing",
+			],
+		),
+		(
+			"get_crime_debts",
+			[
+				"credits null means unknown, not zero",
+				"no_known_debt is not a clean record",
+				"debts from before the captured journal are missing",
+			],
+		),
+		(
+			"get_trades",
+			[
+				"null means unknown, not zero",
+				"all of the sale counts as profit",
+				"what was before the captured journal is missing",
 			],
 		),
 	] {

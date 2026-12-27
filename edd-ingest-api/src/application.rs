@@ -120,6 +120,36 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn vouchers(
+		&self,
+		query: edd_domain::query::VouchersQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::vouchers::view(commander.vouchers(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_vouchers_query"))
+		})
+		.await
+	}
+	pub(crate) async fn crime_debts(
+		&self,
+		query: edd_domain::query::CrimeDebtsQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::crime_debts::view(commander.crime_debts(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_crime_debts_query"))
+		})
+		.await
+	}
+	pub(crate) async fn trades(
+		&self,
+		query: edd_domain::query::TradesQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::trades::view(commander.trades(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_trades_query"))
+		})
+		.await
+	}
 	pub(crate) async fn commander_profile(&self) -> Result<Value, Failure> {
 		self.read_journal(move |commander, position| {
 			Ok(crate::commander_profile::view(

@@ -1,7 +1,7 @@
 //! Private companion capture, retention, and authenticated reads.
 use crate::failure::{Failure, FailureKind, fail};
 use crate::{
-	App, Credentials, construction_haul, http_boundary,
+	App, Credentials, construction_haul, expeditions, http_boundary,
 	plotted_routes::{self, baselines::Baselines, reconnaissance},
 };
 use axum::{
@@ -12,6 +12,7 @@ use axum::{
 };
 use edd_journal_protocol::{
 	CompanionSnapshot, MAX_BATCH_BYTES,
+	expeditions::EXPEDITIONS_FILE,
 	route_history::{ROUTE_BASELINES_FILE, ROUTE_HISTORY_FILE},
 	valid_companion_name,
 };
@@ -41,8 +42,15 @@ impl Companion {
 	pub(crate) fn dashboard(&self, reader: crate::Credential) -> Router {
 		let mut files = self.files.clone();
 		files.credentials.reader = reader;
+		let expeditions = files.expeditions.as_ref();
 		plotted_router("/v1/dashboard/commander", self.app.clone(), files.clone())
+			.merge(expeditions.map_or_else(Router::new, |own| own.dashboard(reader)))
 			.merge(holds::router("/v1/dashboard/commander", files))
+	}
+
+	#[cfg(test)]
+	pub(crate) fn expeditions(&self) -> &expeditions::Own {
+		self.files.expeditions.as_ref().unwrap()
 	}
 }
 
@@ -56,6 +64,8 @@ struct Files {
 	history: Arc<Mutex<crate::market_history::History>>,
 	/// None without a galaxy database.
 	baselines: Option<Baselines>,
+	/// None only while the files are opened.
+	expeditions: Option<expeditions::Own>,
 }
 
 #[cfg(test)]
@@ -77,6 +87,16 @@ pub(crate) fn routes(
 		baselines.fill();
 		baselines
 	});
+	let expeditions = expeditions::Own::new(
+		expeditions::Files {
+			root: Arc::clone(&files.root),
+			collector: Arc::clone(&files.collector),
+			lock: Arc::clone(&files.lock),
+		},
+		app,
+		galaxy.clone(),
+	);
+	files.expeditions = Some(expeditions.clone());
 	let haul = Router::new()
 		.route("/v1/commander/construction/haul", get(suggest_haul))
 		.route(
@@ -88,6 +108,7 @@ pub(crate) fn routes(
 	let routes = file_routes(files.clone())
 		.merge(holds::router("/v1/commander", files.clone()))
 		.merge(plotted_router("/v1/commander", app.clone(), files.clone()))
+		.merge(expeditions.reads("/v1/commander", app.credentials.reader))
 		.merge(haul);
 	Ok(Companion {
 		routes,
@@ -134,6 +155,7 @@ fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> any
 		reads: Arc::new(tokio::sync::Semaphore::new(4)),
 		history: Arc::new(Mutex::new(history)),
 		baselines: None,
+		expeditions: None,
 	})
 }
 
@@ -150,7 +172,7 @@ fn file_routes(files: Files) -> Router {
 	.with_state(files)
 }
 
-async fn no_store(mut response: axum::response::Response) -> axum::response::Response {
+pub(crate) async fn no_store(mut response: axum::response::Response) -> axum::response::Response {
 	response.headers_mut().insert(
 		axum::http::header::CACHE_CONTROL,
 		axum::http::HeaderValue::from_static("no-store"),
@@ -367,10 +389,8 @@ async fn upload(
 	if !snapshot.valid() {
 		return Err((StatusCode::BAD_REQUEST, "invalid companion snapshot"));
 	}
-	let plotted = files
-		.baselines
-		.clone()
-		.filter(|_| snapshot.name == "NavRoute.json");
+	let plotted = (snapshot.name == "NavRoute.json")
+		.then(|| (files.baselines.clone(), files.expeditions.clone()));
 	let stored = tokio::task::spawn_blocking(move || {
 		let _permit = permit;
 		let _lock = files.lock.lock().map_err(|_poisoned| unavailable())?;
@@ -385,7 +405,7 @@ async fn upload(
 				.map_err(internal)?
 				.filter(|entry| {
 					!entry.as_ref().is_ok_and(|entry| {
-						[ROUTE_HISTORY_FILE, ROUTE_BASELINES_FILE]
+						[ROUTE_HISTORY_FILE, ROUTE_BASELINES_FILE, EXPEDITIONS_FILE]
 							.iter()
 							.any(|name| entry.file_name() == *name)
 					})
@@ -411,6 +431,10 @@ async fn upload(
 			.map_err(internal)?;
 		if snapshot.name == "NavRoute.json" {
 			plotted_routes::capture(&files.root, &files.collector, &value).map_err(internal)?;
+			// The route is stored either way.
+			if let Err(error) = expeditions::note_plot(&files.root, &files.collector) {
+				crate::failure::log_cause("expedition_plot_unsaved", error);
+			}
 		}
 		let bytes = serde_json::to_vec(&value).map_err(internal)?;
 		publish(&files.root, &path, &bytes).map_err(internal)?;
@@ -423,10 +447,15 @@ async fn upload(
 	})
 	.await
 	.map_err(internal)??;
-	if let Some(baselines) = plotted {
+	if let Some((baselines, expeditions)) = plotted {
 		// Now, before a public report of the same route can hide what was missing.
 		// The collector doesn't wait for it.
-		baselines.fill();
+		if let Some(baselines) = baselines {
+			baselines.fill();
+		}
+		if let Some(expeditions) = expeditions {
+			expeditions.check();
+		}
 	}
 	Ok(stored)
 }

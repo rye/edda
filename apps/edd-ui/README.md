@@ -981,8 +981,8 @@ serves enrollment links at `/enroll`. This server refuses to start when accounts
 are configured.
 
 In both modes, requests from other sites are refused, so that a page open in the
-same browser cannot run maintenance. Trusted mode checks `Sec-Fetch-Site` and
-Origin against Host; maintenance and WebSockets require a matching Origin. Bun
+same browser cannot change anything. Trusted mode checks `Sec-Fetch-Site` and
+Origin against Host; changes and WebSockets require a matching Origin. A search is no change. Bun
 then rewrites an accepted dashboard Origin to match the upstream Host.
 
 Every dashboard route asks the `Access` policy in `src/access.ts`. Finer
@@ -1245,6 +1245,9 @@ in it can suggest names to search for in the game.
 **Plan expedition** in that panel orders the known survey targets of the area into a trip, for a start,
 a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
 a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
+**Start this expedition** hands the plan to the API, and the **Expedition** panel then follows it: the state of each stop,
+what the commander observed, and apart from that what is confirmed as added to the public records. An active one shows
+folded on every map, and **Fly to → Expedition** opens it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

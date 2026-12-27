@@ -256,6 +256,146 @@ impl MissionsQuery {
 	}
 }
 
+/// The rows that one vouchers page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum VouchersView {
+	#[default]
+	Held,
+	Lost,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct VouchersQuery {
+	/// held (default) lists vouchers that are not redeemed, by type and faction,
+	/// the largest amount first. lost lists what deaths took off that list, the
+	/// latest death first.
+	pub view: VouchersView,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20.
+	pub limit: Option<usize>,
+}
+
+impl VouchersQuery {
+	pub const MAX_ROWS: usize = 50;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(20);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
+/// The rows that one crime debts page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CrimeDebtsView {
+	#[default]
+	Debts,
+	Crimes,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct CrimeDebtsQuery {
+	/// debts (default) lists what is owed to each faction or power, confirmed
+	/// debts first. crimes lists the crimes behind them, the latest first.
+	pub view: CrimeDebtsView,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20.
+	pub limit: Option<usize>,
+}
+
+impl CrimeDebtsQuery {
+	pub const MAX_ROWS: usize = 50;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(20);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
+/// The rows that one trades page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TradesView {
+	#[default]
+	Trades,
+	Cargo,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct TradesQuery {
+	/// trades (default) lists purchases and sales in the time range, the latest
+	/// first. cargo lists what is aboard now with its cost, the largest known
+	/// cost first.
+	pub view: TradesView,
+	/// Optional start of the time range, inclusive: an RFC 3339 game time such as
+	/// 2026-12-01T00:00:00Z. Without it, the range starts with the first record.
+	pub from: Option<String>,
+	/// Optional end of the time range, exclusive: an RFC 3339 game time after
+	/// `from`. Without it, the range has no end.
+	pub to: Option<String>,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20.
+	pub limit: Option<usize>,
+}
+
+/// The time range of trades is not usable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidTradeRange;
+
+type GameTime = chrono::DateTime<chrono::FixedOffset>;
+
+impl TradesQuery {
+	pub const MAX_ROWS: usize = 50;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(20);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+
+	/// The start and the end of the time range, as far as they are given.
+	///
+	/// # Errors
+	///
+	/// When a bound is not an RFC 3339 time, or the range holds no time.
+	pub fn range(&self) -> Result<(Option<GameTime>, Option<GameTime>), InvalidTradeRange> {
+		let time = |bound: &Option<String>| {
+			bound
+				.as_deref()
+				.map(|text| {
+					(text.len() <= 64)
+						.then(|| GameTime::parse_from_rfc3339(text).ok())
+						.flatten()
+						.ok_or(InvalidTradeRange)
+				})
+				.transpose()
+		};
+		let (from, to) = (time(&self.from)?, time(&self.to)?);
+		if from.zip(to).is_some_and(|(from, to)| from >= to) {
+			return Err(InvalidTradeRange);
+		}
+		Ok((from, to))
+	}
+}
+
 /// A check that can open a query performance finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]

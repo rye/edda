@@ -269,6 +269,31 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			);
 			json!({"schema_version":1,"page":{"view":"ended","total":1,"rows":[{"mission_id":u64::MAX.to_string()}]}})
 		}
+		"/v1/commander/vouchers" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("view").map(String::as_str) == Some("lost")
+					&& params.get("limit").map(String::as_str) == Some("5")
+			);
+			json!({"schema_version":1,"bounties":{"credits":null,"reasons":["uncertain_death"]},"page":{"view":"lost","total":1,"rows":[{"type":"bounty","faction":"Synthetic","credits":1000,"loss_is_certain":false}]}})
+		}
+		"/v1/commander/crime-debts" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("view").map(String::as_str) == Some("crimes")
+					&& params.get("limit").map(String::as_str) == Some("5")
+			);
+			json!({"schema_version":1,"standing":"may_owe","fines":{"credits":null,"reasons":["start_unknown"]},"page":{"view":"crimes","total":1,"rows":[{"type":"bounty","name":"Synthetic","crime":"assault","credits":1000,"may_be_paid":true}]}})
+		}
+		"/v1/commander/trades" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("from").map(String::as_str) == Some("2026-01-01T00:00:00+01:00")
+					&& params.get("limit").map(String::as_str) == Some("5")
+					&& !params.contains_key("to")
+			);
+			json!({"schema_version":1,"trades":{"sales":{"profit":-20},"reasons":["unreadable_line"]},"cargo":{"cost":null},"page":{"view":"trades","total":1,"rows":[{"type":"sale","commodity":"gold","profit":-20,"stolen":false}]}})
+		}
 		"/v1/commander/system-survey" => {
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"current_system":{"system_address":u64::MAX.to_string(),"survey":{"body_count":null,"bodies_found":2}}})
@@ -500,6 +525,38 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	)
 	.await?;
 	ensure!(ended["page"]["rows"][0]["mission_id"] == u64::MAX.to_string());
+	let vouchers = call(
+		&mut client,
+		"get_vouchers",
+		json!({"view":"lost","limit":5}),
+	)
+	.await?;
+	ensure!(
+		vouchers["page"]["rows"][0]["loss_is_certain"] == false
+			&& vouchers["bounties"]["credits"].is_null()
+	);
+	let debts = call(
+		&mut client,
+		"get_crime_debts",
+		json!({"view":"crimes","limit":5}),
+	)
+	.await?;
+	ensure!(
+		debts["standing"] == "may_owe"
+			&& debts["fines"]["credits"].is_null()
+			&& debts["page"]["rows"][0]["may_be_paid"] == true
+	);
+	let trades = call(
+		&mut client,
+		"get_trades",
+		json!({"from":"2026-01-01T00:00:00+01:00","limit":5}),
+	)
+	.await?;
+	ensure!(
+		trades["trades"]["sales"]["profit"] == -20
+			&& trades["cargo"]["cost"].is_null()
+			&& trades["page"]["rows"][0]["stolen"] == false
+	);
 	let survey = call(&mut client, "get_system_survey", json!({})).await?;
 	ensure!(
 		survey["current_system"]["system_address"] == "18446744073709551615"

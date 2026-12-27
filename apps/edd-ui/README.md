@@ -154,7 +154,7 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map or lie on the panel about a body in the orrery. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,
@@ -201,7 +201,20 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   in that system. `profiles.ts` turns both into strips of colors once per body, which the shaders and the pictures share. A
   ring that weighs little for its size is a faint veil. `ringSolidity` is how much an ordinary one hides of what is behind it.
   `pictureOf` is worked out once per record of a body and address, and every page asks it, so a planet looks the same
-  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
+  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly. It does know what
+  the air of the other worlds depends on. A scan that only the commander has comes without a pressure, so its air is a typical one.
+- `airs.ts` has the air of worlds of rock and ice, from its gas, its pressure and the temperature: a colored edge for a thin
+  one, a haze for a thicker one and clouds without a gap for the thickest. The ground stays in sight wherever ships can land.
+- `fires.ts` has the volcanoes: lava, geysers and fresh ice. How much lava there is (`lavaOf`) follows from the reported level
+  and the temperature, so cold worlds have a few cracks and hot ones whole fields. Ground that is hot enough glows.
+- `worlds.ts` has worlds with seas: their ice, deserts and clouds follow from the temperature and the pressure, and their
+  coasts are made up. `earth.ts` has those of Earth, simplified from [Natural Earth](https://www.naturalearthdata.com/), which
+  is in the public domain.
+- `lights.ts` has the lights on night sides: a dot for each recorded port on the ground of a world where ships can land, and
+  the lights of cities on worlds like Earth, by the population of their system. At most eight ports show, the largest ones
+  first. Orbital stations, carriers and building sites have no light. A million people show as a few towns, and below some
+  hundred thousand there is hardly anything to see. Neither place nor population is recorded for a
+  world, so nothing on the page may say how many people live on one.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
   Three programs draw bodies (`drawnBy` in `shaders.ts`): one for stars and giants, one for rock and ice, and one for worlds

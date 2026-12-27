@@ -651,6 +651,7 @@ fn body_row(f: &str, per_ring: bool) -> String {
 			'temperature_k', b.temperature_k,
 			'radius_km', b.radius_km,
 			'atmosphere', {atmosphere},
+			'pressure_atm', b.pressure_atm,
 			'volcanism', {volcanism},
 			'terraforming', {terraforming},
 			'reserve', {reserve},

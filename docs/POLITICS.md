@@ -39,7 +39,7 @@ dashboard doesn't suggest the name, and says so if you type it.
 | `conflict` | A war, civil war or election, pending or active | The same, for the other side |
 | `control` | The faction that has the system is only just ahead of the strongest other one | The same, for its rival |
 | `retreat` | The game reports that a faction is about to leave | The same: keep it low |
-| `expansion` | A faction is close to expanding | The same: pull it down, also above the threshold. Not if it is the only faction there |
+| `expansion` | A faction is close to expanding, and has not begun | The same: pull it down, also above the threshold. Not if it is the only faction there |
 
 Each row has:
 
@@ -115,9 +115,10 @@ update of the game.
 - From 75% a faction starts to expand. That then can't be stopped, and costs it 15% influence
   at the end (*measured*) [[6]].
 - The search shows control as at stake while the faction that has it leads by at most 5 points, and
-  an expansion from 65%. Those are judgments, to leave time to act. A faction can also overtake
-  another one without a conflict [[8]]. Where one is already ahead of the faction in control nothing
-  is shown, because more influence for it would lead away from a conflict.
+  an expansion from 65%. Those are judgments, to leave time to act. Expanding is a state of the whole
+  faction, so once its newest report within the radius shows it, no system is listed for it. A faction
+  can also overtake another one without a conflict [[8]]. Where one is already ahead of the faction in
+  control nothing is shown, because more influence for it would lead away from a conflict.
 
 [1]: https://heatmap.sotl.org.uk/powers/refcard
 [2]: https://edfieldmanual.com/wiki/Powerplay

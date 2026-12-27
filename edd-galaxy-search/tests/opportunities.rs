@@ -430,6 +430,43 @@ async fn a_faction_is_helped_and_another_hindered() -> Result<()> {
 	Ok(())
 }
 
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_faction_that_expands_already_needs_no_help_for_it() -> Result<()> {
+	let mut galaxy = Galaxy::new().await?;
+	let search = OpportunitySearch {
+		support: minor(&["Blue"]),
+		kinds: vec![OpportunityKind::Expansion],
+		..OpportunitySearch::default()
+	};
+	let answer = galaxy.find(&search).await?;
+	assert_eq!(found(&answer), [("Growing", "expansion")]);
+
+	// The state is one of the whole faction. A newer report from anywhere shows it.
+	let elsewhere = |name, x, hours, states: Value| {
+		let mut blue = presence("Blue", 0.4);
+		blue["PendingStates"] = states;
+		let fields =
+			json!({"SystemFaction": {"Name": "Green"}, "Factions": [presence("Green", 0.6), blue]});
+		jump(name, x, hours, &fields)
+	};
+	let mut writer = Writer::new(galaxy.database.connect().await?).await?;
+	let begun = json!([{"State": "Expansion", "Trend": 0}]);
+	writer
+		.messages(vec![elsewhere("Begun", 90.0, 1, begun)])
+		.await?;
+	assert_eq!(found(&galaxy.find(&search).await?), []);
+	// And a still newer one shows that it is over.
+	writer
+		.messages(vec![elsewhere("Over", 95.0, 0, json!([]))])
+		.await?;
+	assert_eq!(
+		found(&galaxy.find(&search).await?),
+		[("Growing", "expansion")]
+	);
+	Ok(())
+}
+
 /// Red gets into so many far systems that they can't be looked up one by one.
 async fn spread_red(galaxy: &mut Galaxy) -> Result<()> {
 	for sql in [

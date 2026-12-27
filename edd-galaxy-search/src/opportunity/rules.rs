@@ -44,7 +44,7 @@ pub(super) fn is_daily_outdated(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
 
 /// A conflict takes at most a day to start and seven to end, and a retreat takes one
 /// and six. What was reported before that is over.
-fn is_over(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+pub(super) fn is_over(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
 	now - at > TimeDelta::days(8)
 }
 
@@ -174,6 +174,11 @@ pub(super) struct Presence {
 }
 
 impl Presence {
+	/// Whether its report says that it expands, now or next.
+	pub(super) fn expands(&self) -> bool {
+		self.active.contains(&EXPANDING) || self.pending.contains(&EXPANDING)
+	}
+
 	fn fights(&self) -> bool {
 		let mut states = self.active.iter().chain(&self.pending);
 		states.any(|state| FIGHTING.contains(state))

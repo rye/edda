@@ -64,7 +64,7 @@ export function useClearView({ searches, options, focusMap }: {
 		window.addEventListener("keydown", listen);
 		return () => window.removeEventListener("keydown", listen);
 	}, []);
-	return { bar, notice, find: searches ? find : undefined, popup: finding && <SearchPopup close={close} focusMap={focusMap} /> };
+	return { bar, notice: notice ? () => setNotice(false) : undefined, find: searches ? find : undefined, popup: finding && <SearchPopup close={close} focusMap={focusMap} /> };
 }
 
 /** Choosing a system, Escape and a press outside close it, and the map gets the focus. */

@@ -156,12 +156,14 @@
 }
 
 /* Without the toolbar, its button is in the top right corner. */
-@media (width >= 52rem) { .explorer[data-clear] .explorer-panels { top: 4.25rem; } }
+@media (width >= 52rem) { .explorer[data-clear] .explorer-panels { top: calc(4.25rem + env(safe-area-inset-top, 0px)); } }
 .explorer[data-clear] .explorer-height { top: max(112px, min(30%, calc(100% - 252px))); }
 @media (width < 52rem) {
 	.explorer[data-clear] .explorer-notices { max-width: calc(100% - 4.75rem); }
 	.explorer[data-clear] .explorer-panels:not(:empty) ~ .explorer-height { top: max(112px, 22%); }
 }
+/* It goes by itself, or with a press. */
+.explorer-toolbar-notice { pointer-events: auto; cursor: pointer; }
 @media (hover: none) { .explorer-key { display: none; } }
 /* The search over the map. Its results open below the field, outside the box. */
 .explorer-search {

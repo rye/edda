@@ -1163,7 +1163,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
 				{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
 				{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
-				{toolbarNotice && <p className="explorer-notice">The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>}
+				{toolbarNotice && <p className="explorer-notice explorer-toolbar-notice" onClick={toolbarNotice}>The toolbar is hidden. The button at the top right brings it back<span className="explorer-key">, and so does Shift+H</span>.</p>}
 				{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 			</div>
 			<div className="explorer-panels">

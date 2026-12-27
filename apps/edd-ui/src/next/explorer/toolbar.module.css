@@ -62,7 +62,7 @@
 }
 /* Hidden, only the options button is left, over the map. The rest is in its menu. */
 .toolbar[data-hidden] {
-	position: absolute; inset: 0 0 auto; justify-content: end; padding: calc(.75rem + env(safe-area-inset-top, 0px)) .75rem 0; background: none; border: 0; pointer-events: none;
+	position: absolute; inset: 0 0 auto; justify-content: end; padding: calc(.75rem + env(safe-area-inset-top, 0px)) max(.75rem, env(safe-area-inset-right, 0px)) 0; background: none; border: 0; pointer-events: none;
 }
 .toolbar[data-hidden] > * { pointer-events: auto; }
 .toolbar[data-hidden] .options > button {

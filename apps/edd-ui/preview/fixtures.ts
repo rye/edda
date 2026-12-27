@@ -201,6 +201,13 @@ export const pages: Page[] = [
 	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
 	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
 	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
+	...[["", ""], ["-options", 'await wait(300); document.querySelector(".explorer-toolbar button").click();'], ["-search", 'await wait(300); key("/", false);']]
+		.map(([more, then]): Page => ({ name: `galaxy-clear${more}`, path: "/explorer", low: true, act: `(async () => {
+			const wait = ms => new Promise(done => setTimeout(done, ms));
+			const key = (key, shiftKey) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+			key("H", true);
+			${then}
+		})()` })),
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "orrery-on-the-way", path: inside(wide.address, ""), share: 0.55 },
 	{ name: "orrery", path: inside(wide.address, "orrery") },

@@ -20,7 +20,7 @@ const popup = ({ get }: Fixture) => get<HTMLDialogElement>("dialog");
 
 test("Shift+H hides and shows the toolbar and the header, apart from the legend, and the browser remembers it", async () => {
 	await explorer(near, { explorer: tiles() }, async page => {
-		const { get, key, waitFor, window, router, search } = page;
+		const { get, all, key, waitFor, window, router, search } = page;
 		await waitFor(() => get(".explorer-caption"));
 		const options = choice(page, "Options"), before = JSON.stringify(search());
 		// It works from anywhere on the page. The button that stays is the same one.
@@ -43,7 +43,10 @@ test("Shift+H hides and shows the toolbar and the header, apart from the legend,
 		expect(get("[data-clear]")).toBeNull();
 		await act(async () => { await router.navigate({ to: "/explorer" }); });
 		await waitFor(() => get(".explorer-map"));
-		expect(hidden(page)).toBe(true);
+		expect([hidden(page), choice(page, "Options").getAttribute("aria-label")]).toEqual([true, "Map options"]);
+		// The Tab key comes to it first, and no notice is needed again.
+		expect(all(".explorer button, .explorer a, .explorer input, .explorer [tabindex]")[0] === choice(page, "Options")).toBe(true);
+		expect(get(".explorer-toolbar-notice")).toBeNull();
 		// Full screen is something else.
 		await key("f");
 		expect([get(".explorer")!.getAttribute("data-fullscreen"), hidden(page)]).toEqual(["filled", true]);
@@ -58,6 +61,10 @@ test("only the first time, a notice says how the toolbar comes back", async () =
 		await page.waitFor(() => page.get(".explorer-caption"));
 		await toggle(page);
 		expect(notice()).toBe("The toolbar is hidden. The button at the top right brings it back, and so does Shift+H.");
+		// It is a new part of the live region that was there before.
+		expect(page.all("[role=status] .explorer-toolbar-notice").length).toBe(1);
+		await page.click(page.get(".explorer-toolbar-notice")!);
+		expect([hidden(page), notice()]).toEqual([true, ""]);
 		await toggle(page);
 		expect(notice()).toBe("");
 		await toggle(page);
@@ -117,7 +124,11 @@ test("a slash searches over the map while the toolbar is hidden", async () => {
 		await press(page, "Escape");
 		expect([popup(page), onMap(), search().system]).toEqual([null, true, undefined]);
 
-		await press(page, "/");
+		await act(async () => map.blur());
+		await press(page, "/", document.body);
+		// Typing a capital there is not the key for the toolbar.
+		await toggle(page, get("dialog input")!);
+		expect([popup(page)?.open, hidden(page)]).toEqual([true, true]);
 		await click(popup(page)!);
 		expect([popup(page), onMap()]).toEqual([null, true]);
 

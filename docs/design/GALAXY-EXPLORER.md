@@ -613,6 +613,12 @@ states when the scan started and completed, and the explorer shows it.
   hide all of it, and the browser remembers that. Notices and the loading message
   stay. The generation, tile and point counts are at the end of **Options**, for
   the people who maintain the store.
+- **Map alone.** `Shift+H` and **Hide toolbar** in **Options** hide the toolbar, the
+  page's header and a phone's links, so the map fills the window. The options button
+  stays at the top right, first in the Tab order, and its menu takes over the toolbar's
+  choices, a search over the map and links to Search and Commander. `/` opens that search
+  too. The camera keeps its target and distance. The browser remembers the choice, for
+  this page only.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
 - **Mouse.** Drag pans in 2D and orbits in 3D. Dragging right swings the
   near side of the disk to the right. Shift-drag or secondary-button
@@ -646,7 +652,7 @@ states when the scan started and completed, and the explorer shows it.
   pointer. Hold a button to repeat. The browser remembers this setting.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
-  targets, `F` toggles full screen, `H` hides or shows the legend and scale, `/` focuses search, `[` and `]` step the
+  targets, `F` toggles full screen, `H` hides or shows the legend and scale, `Shift+H` the toolbar, `/` focuses search, `[` and `]` step the
   age threshold, and `Escape` closes the inspector. A ring marks the point
   selected by Enter while the canvas has keyboard focus. **Help** in the
   options and `?` toggle map controls and the current legend even on narrow screens.

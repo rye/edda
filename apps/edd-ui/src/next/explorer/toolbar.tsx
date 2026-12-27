@@ -186,7 +186,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 		{bar.on && projection}
 		{bar.on && <Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={colorLabel} name={`Color by: ${colorLabel}`}>{colors}</Menu>}
 		{bar.on && <Menu className={styles.menu} icon="compass" label="Fly to">{places}</Menu>}
-		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options.button}>
+		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" name={bar.on ? undefined : "Map options"} button={options.button}>
 			<MenuItem icon={bar.on ? "eye-off" : "eye"} hotkey="Shift+H" onClick={bar.toggle}
 				note={bar.on ? "Give the map the whole window. A small button stays." : undefined}>{bar.on ? "Hide toolbar" : "Show toolbar"}</MenuItem>
 			{!bar.on && <>

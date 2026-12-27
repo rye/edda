@@ -2,33 +2,44 @@
 import type { IconName, Tone } from "../ui";
 import { words } from "../words";
 import type { Body, Station } from "./api";
+import { canMove, isLostShip, isOnGround, whereIs, type Placed } from "./whereabouts";
 
 const stationTypes: Record<string, string> = {
 	coriolis: "Coriolis starport", orbis: "Orbis starport", ocellus: "Ocellus starport", dodec: "Dodec starport", asteroid_base: "Asteroid base", mega_ship: "Megaship",
-	dockable_planet_station: "Surface station", space_construction_depot: "Orbital construction site", planetary_construction_depot: "Surface construction site", construction_depot: "Construction site",
+	planetary_port: "Surface port", planetary_outpost: "Surface outpost", dockable_planet_station: "Surface port", surface_settlement: "Settlement",
+	fleet_carrier: "Fleet carrier", squadron_carrier: "Squadron carrier", space_construction_depot: "Orbital construction site", planetary_construction_depot: "Surface construction site", construction_depot: "Construction site",
 };
-export const stationType = (type?: string | null) => type == null ? "Station" : stationTypes[type] ?? words(type);
+/** What a port is, in words. */
+export const portKind = (station: Placed) => isLostShip(station) ? "Ship" : station.type ? stationTypes[station.type] ?? words(station.type) : isOnGround(station) ? "Port or settlement" : "Kind unknown";
+/** The type to draw it as. */
+export const portLook = (station: Placed) => isLostShip(station) ? "mega_ship" : station.type ?? (isOnGround(station) ? "planetary_port" : undefined);
+/** What to call it in a sentence. */
+export const portNoun = (station: Placed) => canMove(station) ? /carrier$/.test(station.type ?? "") ? "carrier" : "ship" : whereIs(station) === "space" ? "station" : /settlement$/.test(station.type ?? "") ? "settlement" : "port";
 export const isDepot = (type?: string | null) => type != null && /^(?:space_|planetary_)?construction_depot$/.test(type);
 /** Whether the public report is about a construction site. A colonization ship has the type of a surface port, and only its services say what it is. */
 export const isBuilding = ({ type, services }: Pick<Station, "type" | "services">) => isDepot(type) || services?.includes("construction") === true;
-/** Calls a station a construction site if it is one but has the type of something else. */
-export const siteLook = <Kind extends Pick<Station, "type">>(station: Kind, site: boolean): Kind => site && !isDepot(station.type) ? { ...station, type: "construction_depot" } : station;
+/** Calls a station a construction site if it is one but has the type of something else, which then says nothing about where it is. */
+export const siteLook = <Kind extends Placed>(station: Kind, site: boolean): Kind =>
+	site && !isDepot(station.type) ? { ...station, type: isLostShip(station) ? "space_construction_depot" : "construction_depot" } : station;
 export const isCarrier = (type?: string | null) => type === "fleet_carrier" || type === "squadron_carrier";
 
 /** The game puts these in front of the name of a site. The page says it with the type. */
-export const stationName = (station: { name?: string | null }) => station.name?.replace(/^(?:planetary|orbital) construction site:\s*/i, "") || "Unnamed station";
+export const stationName = (station: { name?: string | null }) => station.name?.replace(/^(?:planetary|orbital) construction site:\s*/i, "") || "Unnamed port";
 
 /** What a site is by the name that the game gives it, for one that only the commander's journal knows. */
 export const siteType = (name?: string | null) => /^orbital construction site:/i.test(name ?? "") ? "space_construction_depot" : /^planetary construction site:/i.test(name ?? "") ? "planetary_construction_depot" : "construction_depot";
 
-export const stationGroups: { id: string; label: string; types: string[] }[] = [
-	{ id: "building", label: "Construction sites", types: ["space_construction_depot", "planetary_construction_depot", "construction_depot"] },
-	{ id: "orbit", label: "In orbit", types: ["coriolis", "orbis", "ocellus", "dodec", "asteroid_base", "outpost"] },
-	{ id: "surface", label: "On the surface", types: ["planetary_port", "planetary_outpost", "dockable_planet_station"] },
-	{ id: "settlements", label: "Settlements", types: ["settlement", "surface_settlement"] },
-	{ id: "ships", label: "Carriers and megaships", types: ["mega_ship", "fleet_carrier", "squadron_carrier"] },
-];
-export const otherStations = { id: "other", label: "Other stations", types: [] as string[] };
+export const portGroups = [
+	{ id: "building", label: "Construction sites" }, { id: "stations", label: "Stations" }, { id: "surface", label: "Surface ports" }, { id: "settlements", label: "Settlements" },
+	{ id: "ground", label: "Ports or settlements" }, { id: "ships", label: "Carriers and megaships" }, { id: "other", label: "Others" },
+] as const;
+export function groupOf(station: Placed): typeof portGroups[number]["id"] {
+	const { type } = station, where = whereIs(station);
+	if (isDepot(type)) return "building";
+	if (canMove(station)) return "ships";
+	if (where === "ground") return !type ? "ground" : /settlement$/.test(type) ? "settlements" : "surface";
+	return where === "space" ? "stations" : "other";
+}
 
 export const stationStates: Record<string, [label: string, tone: Tone]> = {
 	construction: ["Under construction", "info"], damaged: ["Damaged", "danger"], damaged_human: ["Damaged", "danger"], under_attack: ["Under attack", "danger"],

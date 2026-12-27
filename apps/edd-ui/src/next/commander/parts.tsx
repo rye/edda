@@ -84,12 +84,12 @@ export const StationLink = ({ name, id }: { name: string; id?: string | null }) 
 export const PlaceLink = ({ at: { station_name, star_system, market_id } }: { at: Pick<ShipPlace, "star_system" | "station_name" | "market_id"> }) =>
 	<>{station_name && <StationLink name={station_name} id={market_id} />}{station_name && star_system && ", "}{star_system}</>;
 
-/** Ways from a system to the map and to the stations around it. An unknown address leads nowhere. */
+/** Ways from a system to the map and to the ports around it. An unknown address leads nowhere. */
 export function SystemLinks({ address, primary }: { address?: string | null; primary?: boolean }) {
 	if (!usable(address)) return null;
 	return <>
 		<ButtonLink look={primary ? "primary" : "plain"} icon="orbit" to="/explorer" search={{ system: address } as never}>Show on the map</ButtonLink>
-		<ButtonLink icon="store" to="/search" search={{ mode: "stations", system: address } as never}>Stations nearby</ButtonLink>
+		<ButtonLink icon="store" to="/search" search={{ mode: "stations", system: address } as never}>Ports nearby</ButtonLink>
 	</>;
 }
 /** A station search with one service, around a system. */

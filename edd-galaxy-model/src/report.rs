@@ -75,6 +75,13 @@ pub fn can_move(kind: Option<i16>) -> bool {
 	matches!(kind, None | Some(7..=9 | FIRST_NEW_CODE..))
 }
 
+/// Whether a station with this code of [`STATION_TYPE`](crate::vocabulary::STATION_TYPE)
+/// is on the ground of a planet or moon.
+#[must_use]
+pub fn is_on_ground(kind: i16) -> bool {
+	matches!(kind, 10..=14 | 16)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemReport {
 	pub address: SystemAddress,

@@ -650,7 +650,7 @@ test("the targets panel also finds services and farms, and opens the same search
 			await run();
 			await waitFor(() => all(".explorer-target-list > li").length === 1);
 			expect(asked[0]).toEqual(["stations", { filter: { services: ["Vista Genomics"], min_pad: "medium", include_carriers: false }, radius_ly: 500, limit: 50, center: [50, 0, -70] }]);
-			expect(status()).toBe("1 station in 1 system, nearest first");
+			expect(status()).toBe("1 port in 1 system, nearest first");
 			expect(lines()).toEqual(["Fixture Port · Coriolis starport · 412 ls · large pad · services reported 3 days ago"]);
 			expect(get(".explorer-target-list ul a")!.getAttribute("href")).toBe("/station/3700000001");
 			const link = () => get(".explorer-targets .controls a")!.getAttribute("href");

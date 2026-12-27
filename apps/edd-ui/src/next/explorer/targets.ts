@@ -4,8 +4,8 @@
 // groups the results by system. The searches run in the API (docs/GALAXY-SEARCH.md).
 import { bodyPlace, stationPlace, systemPlace, type Place } from "../bookmarks/api";
 import { hotspots } from "../places/body-tree";
-import { arrival, classWords, stationName, stationType } from "../places/names";
-import type { Row } from "../search-columns";
+import { arrival, classWords, portKind, stationName } from "../places/names";
+import { portOf, type Row } from "../search-columns";
 import { emptyDraft, readDraft, type Draft, type Values } from "../search-fields";
 import { modes, type Farm, type FarmingAnswer, type Mode } from "../search-modes";
 import type { SearchRequest } from "../search-api";
@@ -33,9 +33,9 @@ type Entry = readonly [id: string, label: string, note: string, fields: Draft, a
 const kinds = (group: string, search: Mode, noun: TargetKind["noun"], entries: readonly Entry[]) => entries.map(([id, label, note, fields, asks = []]): TargetKind =>
 	({ id, group, label, note, mode: search, fields, asks, noun }));
 const bodies = (group: string, search: Mode, ...entries: Entry[]) => kinds(group, search, ["body", "bodies"], entries);
-const stations = (group: string, ...entries: Entry[]) => kinds(group, mode("stations"), ["station", "stations"],
+const stations = (group: string, ...entries: Entry[]) => kinds(group, mode("stations"), ["port", "ports"],
 	entries.map(([id, label, note, fields, asks = ["min_pad"]]) => [id, label, `${note} Fleet carriers are left out.`, fields, asks]));
-const trader = (material: string) => [`trader-${material}`, `${words(material)} material trader`, `Stations whose trader should exchange ${material} materials. Reports do not say what a trader takes, so this is a guess from the station’s economy.`, { material_trader: material }] as const;
+const trader = (material: string) => [`trader-${material}`, `${words(material)} material trader`, `Ports whose trader should exchange ${material} materials. Reports do not say what a trader takes, so this is a guess from the port’s economy.`, { material_trader: material }] as const;
 
 export const targetKinds: readonly TargetKind[] = [
 	...bodies("Explore", mode("exploration"),
@@ -44,15 +44,15 @@ export const targetKinds: readonly TargetKind[] = [
 		["biology", "Biological signals", "Bodies with at least one biological signal. Genera are listed once a surface scan has reported them.", { kind: "biology" }],
 		["value", "Valuable to map", "Bodies with a high estimated mapping value, assuming others have already discovered and mapped them.", { kind: "value" }]),
 	...stations("Sell discoveries",
-		["cartographics", "Sell exploration data", "Stations with Universal Cartographics, which buys your scans and maps.", { services: "Universal Cartographics" }],
-		["genomics", "Sell biological samples", "Stations with Vista Genomics, which buys what you sampled on foot.", { services: "Vista Genomics" }]),
+		["cartographics", "Sell exploration data", "Ports with Universal Cartographics, which buys your scans and maps.", { services: "Universal Cartographics" }],
+		["genomics", "Sell biological samples", "Ports with Vista Genomics, which buys what you sampled on foot.", { services: "Vista Genomics" }]),
 	...bodies("Materials", mode("farming"),
 		["farm", "Place to farm a raw material", "Places where players reported farming it, then the nearest landable bodies whose scans report it.", { farming_order: "distance" }, ["material"]]),
 	...stations("Materials", trader("raw"), trader("manufactured"), trader("encoded")),
 	...stations("Services",
-		["repair", "Large pad with repair and refuel", "Stations with a large pad that repair and refuel your ship.", { services: "Refuel,Repair", min_pad: "large" }, []],
-		["broker", "Technology broker", "Stations that unlock Guardian or human technology. The reports do not say which of the two.", { services: "Technology Broker" }],
-		["factors", "Interstellar Factors", "Stations where you can pay fines and bounties from elsewhere, for a fee.", { services: "Interstellar Factors" }]),
+		["repair", "Large pad with repair and refuel", "Ports with a large pad that repair and refuel your ship.", { services: "Refuel,Repair", min_pad: "large" }, []],
+		["broker", "Technology broker", "Ports that unlock Guardian or human technology. The reports do not say which of the two.", { services: "Technology Broker" }],
+		["factors", "Interstellar Factors", "Ports where you can pay fines and bounties from elsewhere, for a fee.", { services: "Interstellar Factors" }]),
 	...bodies("Mining", mode("exploration"),
 		["hotspot", "Mining hotspot", "Bodies with a ring where a scan found a hotspot of the mineral.", { kind: "hotspot" }, ["mineral"]]),
 ];
@@ -76,7 +76,7 @@ export interface TargetPlace {
 	place: Place;
 	/** Without the name of its system, which is above it. */
 	name: string;
-	/** Set for a station, which has a page. */
+	/** Set for a port, which has a page. */
 	station?: string;
 	facts: string[];
 	/** What was reported, and when. */
@@ -151,7 +151,7 @@ function targetPlace(row: Row, values: Values): TargetPlace {
 		return {
 			place: stationPlace(row.market_id, name, system), name, station: row.market_id, seen: "services reported", observedAt: text(row.docked_at),
 			facts: [
-				stationType(row.station_type), arrival(row.distance_to_arrival_ls) ?? "distance from the star unknown",
+				portKind(portOf(row)), arrival(row.distance_to_arrival_ls) ?? "distance from the star unknown",
 				row.largest_pad ? `${row.largest_pad} pad${row.pad_inferred ? ", going by its type" : ""}` : "pads unknown",
 			],
 		};

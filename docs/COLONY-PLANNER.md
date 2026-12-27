@@ -11,7 +11,9 @@ no commander, only an answer about the system. `plan=<id>` opens one plan, and `
 `order`, `bodies`, `economies` or `shopping`. `add=<body number>` is the list of buildings for a body.
 
 A plan starts with what stands in the system: stations and construction sites that
-reports know, with a guess which building each is. The player corrects or removes
+reports know, with a guess which building each is. For a station in space without a
+reported body, the start page takes the one that [fits its distance](design/STATION-HOSTS.md)
+if there is exactly one, and calls it worked out. The player corrects or removes
 them. No report says which port claimed the system, so the planner takes the first
 standing one in orbit in the build order. As long as any port is known there, no
 planned port is free or asks for the materials of a claim, even if the player leaves

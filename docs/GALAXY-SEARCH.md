@@ -75,6 +75,10 @@ gets from a question to a search, see
 | `colonies` | `weights`, `must_have` (*every*), `min_landable`, `home_system`, `claim_faction`, `claim_allegiance`, `departure_faction`, `departure_power`, `acquisition_power` (see [systems to colonize](#systems-to-colonize)) |
 | `opportunities` | `support`, `oppose` (each with `powers`, `factions`, `superpowers`), `kinds`, `include_outdated` (see [politics](POLITICS.md)) |
 
+`surface` finds only ports on the ground (`true`) or in space (`false`). One of which nobody knows is in
+neither ([where ports are](design/STATION-HOSTS.md)). `latitude_deg` and `longitude_deg` in the
+answers are there if somebody reported them.
+
 The answer has `rows`, nearest first unless the search ranks them. With
 `search_complete: false` the time was up: nothing is missing nearer than
 `searched_radius_ly`, and nothing is known beyond it. Ask again with a smaller

@@ -269,6 +269,8 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
 		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
 	});
+	expect(["space", "surface"].map(where => (request(stations, { where }).body!.filter as { surface: boolean }).surface)).toEqual([false, true]);
+	expect(request(stations, {}).body!.filter).not.toHaveProperty("surface");
 	expect(request(stations, { name: "Fixture", material_trader: "raw" }).body!.filter).toEqual({ name: "Fixture", material_trader: "raw", include_carriers: false });
 	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
@@ -352,7 +354,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		expect(cells[0]).toEqual(["Near PortOrbis starport", "Near SystemOn the map", "9,000 Cr", "500 t", "1 ly", "Large", "320 ls", "3 days ago"]);
 		expect(cells[1]).toEqual(["Cheap PortOrbis starport", "Cheap SystemOn the map", "Lowest100 Cr", "1,200,000 t", "5 ly", "MediumBy its type", "320 ls", "Unknown"]);
-		expect(cells[2]).toEqual(["Bare PortStation", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
+		expect(cells[2]).toEqual(["Bare PortKind unknown", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
 		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
 			[`/station/${market}`, null], [`/system/${address}`, null], [`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System on the galaxy map"],
 		]);
@@ -376,7 +378,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, value, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
-			.toEqual([["Commodities", "page"], ["Stations", null], ["Colonization", null], ["Politics", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
+			.toEqual([["Commodities", "page"], ["Ports", null], ["Colonization", null], ["Politics", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
 		await submit();
 		expect(text(".search-problem")).toBe("Enter a value.");
 		expect(document.activeElement).toBe(get('[name="commodity"]'));
@@ -411,7 +413,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 		expect(get<HTMLInputElement>('[name="quantity"]').value).toBe("64");
 		expect(calls).toHaveLength(3);
 
-		await click(".search-modes a", "Stations");
+		await click(".search-modes a", "Ports");
 		await waitFor(() => all('[name="services"]').length === stationServices.length);
 		expect(router.history.location.href).toBe("/search?mode=stations&radius_ly=25");
 		// Every station will do until something is asked for.
@@ -511,7 +513,7 @@ test("a linked center is looked up by its full address before the search runs", 
 		await act(async () => lookup.resolve(Response.json({ address, name: "Far Reach", position_ly: [1.5, -2, 3], updated_at: null })));
 		await waitFor(() => all("tbody tr").length === 1);
 		expect(calls[0].body!.center).toEqual([1.5, -2, 3]);
-		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
+		expect(text(status)).toBe("1 port found. Nearest first.Centered on Far Reach.");
 		expect(text(".search-center")).toContain("Far Reach");
 		// The age is the service list's, not another fact's.
 		expect(text("tbody tr td:last-child")).toBe("1 day ago");
@@ -618,7 +620,7 @@ test("a module or ship shows when its list was seen, and the form suggests names
 		expect(all('[name="module_class"], [name="module_rating"]')).toHaveLength(0);
 		await set("ship", "");
 		await submit();
-		await waitFor(() => calls.length === 2 && text(status).startsWith("2 stations"));
+		await waitFor(() => calls.length === 2 && text(status).startsWith("2 ports"));
 		expect(calls[1].body!.filter).toEqual({ include_carriers: false });
 		expect(all("thead th").at(-1)!.textContent).toBe("Reported");
 	});

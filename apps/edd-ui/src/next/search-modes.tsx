@@ -11,6 +11,7 @@ import { politics } from "./search-politics";
 import { commodityPresets, stationPresets, systemPresets, type Preset } from "./search-presets";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import { planetClasses, serviceLook } from "./places/names";
+import { placeWords } from "./places/whereabouts";
 import { Panel, SystemName, type IconName } from "./ui";
 import { words } from "./words";
 
@@ -86,7 +87,7 @@ const minPad: Field = {
 	key: "min_pad", label: "Smallest pad that will do", kind: "choice", initial: "",
 	options: [["", "Any"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]],
 };
-const maxArrival: Field = { key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out stations with an unknown distance." };
+const maxArrival: Field = { key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out ports with an unknown distance." };
 const maxAge: Field = { key: "max_age_days", label: "Oldest report (days)", kind: "number", min: 0, max: 36_500, initial: "" };
 const carriers = (initial: "true" | "false"): Field => ({ key: "include_carriers", label: "Include carriers", kind: "toggle", initial });
 /** The API takes whole numbers of 32 bits. */
@@ -103,6 +104,8 @@ interface Station {
 	system: { address: string; name: string | null; position_ly: readonly number[] } | null;
 	distance_ly: number;
 	arrival_ls: number | null;
+	body_id?: string;
+	latitude_deg?: number | null;
 	pads: Record<PadSize, number | null>;
 	largest_pad: PadSize | null;
 	buy_price?: number;
@@ -186,17 +189,18 @@ const commodities: Mode = {
 };
 
 const stations: Mode = {
-	id: "stations", label: "Stations", icon: "warehouse", near: true, noun: ["station", "stations"],
-	about: "Find a station by what it offers.",
+	id: "stations", label: "Ports", icon: "warehouse", near: true, noun: ["port", "ports"],
+	about: "Find a station, port or settlement by what it offers.",
 	presets: { label: "Quick picks", items: stationPresets },
 	fields: [
-		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
+		{ key: "services", label: "Services", hint: "A port must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
 		{ key: "name", label: "Name contains", hint: "Finds carriers too, by call sign or name.", kind: "text", maxBytes: 128, initial: "" },
-		{ key: "material_trader", label: "Material trader", kind: "choice", initial: "", options: [["", "Any station"], ["raw", "Raw"], ["manufactured", "Manufactured"], ["encoded", "Encoded"]] },
+		{ key: "material_trader", label: "Material trader", kind: "choice", initial: "", options: [["", "Any"], ["raw", "Raw"], ["manufactured", "Manufactured"], ["encoded", "Encoded"]] },
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
 		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
 		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
 		{ key: "ship", label: "Sells ship", hint: "Start typing, then choose a name.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "ship", initial: "" },
+		{ key: "where", label: "Where", hint: "Leaves out ports of which nobody knows.", kind: "choice", initial: "", options: [["", "Anywhere"], ["space", placeWords.space.label], ["surface", placeWords.ground.label]] },
 		radius, minPad, maxArrival,
 		{ ...maxAge, hint: "Of the lists of what you search for." },
 		carriers("false"), limit,
@@ -211,6 +215,7 @@ const stations: Mode = {
 			...(values.module_rating !== undefined && { rating: values.module_rating }),
 		}] }),
 		...(values.ship !== undefined && { ships: [values.ship] }),
+		...(values.where !== undefined && { surface: values.where === "surface" }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 		...stationFilter(values),
 	}),
@@ -239,8 +244,8 @@ const catalogNote = "A honk supplies the body total, and FSS scans identify the 
 /** Older links and saved searches can have these, which are in Colonization now. Whoever has none does not see them. */
 const earlier: readonly Field[] = [
 	{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false" },
-	{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128 },
-	{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
+	{ key: "claim_faction", label: "Claim port owner", kind: "text", initial: "", maxBytes: 128 },
+	{ key: "claim_allegiance", label: "Claim port allegiance", kind: "choice", initial: "",
 		options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
 	{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128, hint: "It must control a system under 15 ly away." },
 	{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128, hint: "It must control the same system." },

@@ -7,7 +7,9 @@
  * It is worked out along and across the line of a star. On a narrow screen that line
  * runs down instead, and all of it is turned over.
  */
-import { landable, onSurface, surfacePorts } from "./facts";
+import { isOnGround, whereIs } from "../places/whereabouts";
+import { stationName } from "../places/names";
+import { landable, surfacePorts } from "./facts";
 import { radiusKm, ringReach } from "./layout";
 import { hasStar, kmPerAu, type Entry, type Ring, type SystemModel, type SystemStation } from "./system";
 
@@ -112,6 +114,9 @@ const letter = 7;
 
 /** The words beside the mark for all that is on the surface of a body. */
 export const groundText = (count: number) => `${count} on the surface`;
+/** The words beside the mark that several stations share, after those with a mark of their own. */
+export const moreText = (stations: readonly SystemStation[]) =>
+	`${stations.length} more${stations.every(isOnGround) ? "" : stations.every(station => whereIs(station) === "space") ? " stations" : " ports"}`;
 
 /** The radius on the map of a body, as a part of the height of the view. */
 export function mapRadius(entry: Entry) {
@@ -141,8 +146,8 @@ function past(before: readonly Box[], next: readonly Box[], gap: number, way: "a
 	}
 	return by;
 }
-/** Where the map goes down the screen, such a text stands in three lines above what it is about. */
-const noteAbove = 58;
+/** Where the map goes down the screen, such a text stands in up to four lines above what it is about, and is this wide. */
+const noteAbove = 73, noteWide = 88;
 
 function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: gapSize, text: textSize }: Sizes, down: boolean, names: boolean) {
 	const { entries, orrery: { nodes } } = model;
@@ -192,16 +197,16 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 	/** `last` says that its line ends there. */
 	const stationBlock = (stations: readonly SystemStation[], host: number, level: number, ground: boolean, last: boolean): Block => {
 		const side = way(level) === "y" || last ? "right" : "below";
-		const text = ground ? groundText(stations.length) : !names ? "" : stations.length > 1 ? `${stations.length} more stations` : stations[0]!.name ?? "Unnamed station";
+		const text = ground ? groundText(stations.length) : !names ? "" : stations.length > 1 ? moreText(stations) : stationName(stations[0]!);
 		return {
 			parts: [{ kind: "station", a: 0, c: 0, r: iconSize, stations, host, ground, side }],
 			boxes: [{ a0: -iconSize, a1: iconSize, c0: -iconSize, c1: iconSize }, ...nameBox(text, side, iconSize, iconSize)], end: 0,
 		};
 	};
 	const stationBlocks = (stations: readonly SystemStation[], host: number, level: number, last = false) => {
-		const ground = host < 0 ? [] : stations.filter(onSurface);
-		const many = ground.length > mostGround;
-		const others = many ? stations.filter(station => !onSurface(station)) : stations;
+		const ground = stations.filter(isOnGround), above = stations.filter(station => !isOnGround(station));
+		const many = host >= 0 && ground.length > mostGround;
+		const others = many ? above : [...above, ...ground];
 		const alone = others.length > mostStations ? others.slice(0, mostStations - 1) : others;
 		const rest = others.slice(alone.length);
 		const marks = [...alone.map(station => ({ stations: [station], ground: false })), ...rest.length ? [{ stations: rest, ground: false }] : [], ...many ? [{ stations: ground, ground: true }] : []];
@@ -379,7 +384,7 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 	/** Things that belong to no line. */
 	const loose = (text: string, items: Block[], bodies: readonly number[]) => {
 		if (!items.length) return;
-		const block: Block = { parts: [{ kind: "note", a: -widest, c: 0, text }], boxes: [{ a0: -widest - (down ? noteAbove * textSize : 0), a1: 0, c0: -8, c1: 8 }], end: 0 };
+		const block: Block = { parts: [{ kind: "note", a: -widest, c: 0, text }], boxes: [{ a0: -widest - (down ? noteAbove * textSize : 0), a1: 0, c0: -8, c1: down ? noteWide * textSize : 8 }], end: 0 };
 		const line: Block = { parts: [], boxes: [], end: 0 };
 		for (const item of items) {
 			const at = line.boxes.length ? past(line.boxes, item.boxes, unit * 0.022, "a", unit) : -widest - Math.min(...item.boxes.map(box => box.a0));
@@ -394,7 +399,9 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 	};
 	const lost = tops.filter(index => !hasStar(model, index));
 	loose("Nobody has reported what these orbit", lost.map(index => whole(index, light, 0)), lost.flatMap(members));
-	loose("Nobody has reported where these stations are", stationBlocks(model.freeStations, -1, 1), []);
+	for (const [where, text] of [["space", "In space, reported without a planet"], ["ground", "On the surface, reported without a planet"], [undefined, "Reported without a planet"]] as const) {
+		loose(text, stationBlocks(model.freeStations.filter(station => whereIs(station) === where), -1, 1), []);
+	}
 	return { all, lines, rows, halves };
 }
 

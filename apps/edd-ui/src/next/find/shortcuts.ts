@@ -62,11 +62,11 @@ function materialShortcuts(material: Material, held: Sources["held"]): Shortcut[
 			page: { to: "/commander", search: { tab: "inventory", ...(category !== "Raw" && { kind }) } },
 		}] : [],
 		...raw ? [form("farming", { material: raw }, `Farm ${name}`, "Bodies whose scans report it", "pickaxe")] : [],
-		...isTraded(material) ? [form("stations", { material_trader: kind }, `Trade for ${name}`, `Stations with a trader for ${kind} materials`, "arrow-left-right")] : [],
+		...isTraded(material) ? [form("stations", { material_trader: kind }, `Trade for ${name}`, `Ports with a trader for ${kind} materials`, "arrow-left-right")] : [],
 	];
 }
 
-const service = (name: string) => form("stations", { services: name }, serviceLook(name).label, "Stations that offer it", serviceLook(name).icon);
+const service = (name: string) => form("stations", { services: name }, serviceLook(name).label, "Ports that offer it", serviceLook(name).icon);
 const planet = ([id, name]: readonly [string, string]) => form("exploration", { kind: "class", body_class: id }, name, "Nearest bodies of this type", "globe");
 const life = (name: string) => form("exploration", { kind: "biology", genus: name }, name, "Bodies where a scan found it", "dna");
 
@@ -85,9 +85,9 @@ export function shortcuts(text: string, category: Exclude<Category, "all">, { te
 		case "modules": {
 			const { name, fields } = sized(text), size = Object.values(fields).join("");
 			return first(terms.module, name => name, plainText(name)).map(({ item }) => form("stations", { module: item, ...fields },
-				size ? `${item}, ${size}` : item, "Stations that reported selling it", "wrench"));
+				size ? `${item}, ${size}` : item, "Ports that reported selling it", "wrench"));
 		}
-		case "ships": return first(terms.ship, name => name).map(({ item }) => form("stations", { ship: item }, item, "Stations that reported selling it", "rocket"));
+		case "ships": return first(terms.ship, name => name).map(({ item }) => form("stations", { ship: item }, item, "Ports that reported selling it", "rocket"));
 		case "services": {
 			const found = first(stationServices, name => [serviceLook(name).label, name]);
 			const presets = first(stationPresets, ({ label }) => label);

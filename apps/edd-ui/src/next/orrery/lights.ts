@@ -2,9 +2,9 @@
  * What shines on the night side of a world where people live. Ports and settlements are recorded, but not where on the
  * ground they are, so their places are made up. Nobody records how many people live on one body.
  */
-import { onSurface } from "./facts";
 import { classKey } from "./looks";
 import { isBuilding } from "../places/names";
+import { isOnGround } from "../places/whereabouts";
 import type { SystemBody, SystemStation } from "./system";
 
 /** Where a port is, as a direction from the middle of the body, and how large its light is, in radii of the body. */
@@ -19,7 +19,7 @@ export type Lights = {
 export const mostTowns = 8;
 
 /** Larger than they are, because nobody would find a port of a few kilometers: some pixels where a body fills the view. */
-const sizes: readonly (readonly [RegExp, number])[] = [[/_port$/, 0.0048], [/outpost$/, 0.0039], [/./, 0.0031]];
+const sizes: readonly (readonly [RegExp, number])[] = [[/_port$/, 0.0048], [/outpost$/, 0.0039], [/^/, 0.0031]];
 
 /** A number from 0 to 1 that is always the same for a text. */
 function chance(text: string) {
@@ -33,8 +33,8 @@ function chance(text: string) {
 /** `population` is that of the system. Undefined for a world without lights. */
 export function lightsOf(body: SystemBody, stations: readonly SystemStation[], population?: number | null): Lights | undefined {
 	if (body.kind === "star") return undefined;
-	// Some ships are recorded as outposts on the ground, even on worlds where nobody can land. Nobody lives at a building site yet.
-	const ports = body.landable === true ? stations.filter(station => onSurface(station) && !isBuilding(station) && !/\bcarrier\b/i.test(station.name ?? "")) : [];
+	// Nobody lives at a building site yet.
+	const ports = body.landable === true ? stations.filter(station => isOnGround(station) && !isBuilding(station)) : [];
 	const towns = ports.toSorted((one, other) => one.id < other.id ? -1 : 1).map(({ id, type }): Town => {
 		// Hardly anybody builds near a pole.
 		const height = 1.5 * chance(`${id} up`) - 0.75, turn = 2 * Math.PI * chance(id), flat = Math.sqrt(1 - height * height);

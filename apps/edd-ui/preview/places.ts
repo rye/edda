@@ -83,22 +83,25 @@ const modules = [["Beam Laser", "hardpoint", [1, 2, 3], "CDE"], ["Multi-Cannon",
 
 const station = (id: string, name: string, type: string | null, rest: Partial<StationRecord>): StationRecord => ({ id, name, type, updated_at: ago(1), docked_at: null, market_at: null, modules_at: null, ships_at: null, services: null, system, ...rest });
 const stations: StationRecord[] = [
+	// The game never says which body a station in space is at.
 	station("3700000001", "Calloway Dock", "orbis", {
-		arrival_ls: 421, body_id: 5, faction: "Velloran Cooperative", allegiance: "alliance", government: "cooperative", economy: "industrial", economies: ["industrial", "high_tech"], pads: { small: 17, medium: 18, large: 9 }, largest_pad: "large", services: full,
+		arrival_ls: 417.6, faction: "Velloran Cooperative", allegiance: "alliance", government: "cooperative", economy: "industrial", economies: ["industrial", "high_tech"], pads: { small: 17, medium: 18, large: 9 }, largest_pad: "large", services: full,
 		updated_at: ago(.4), docked_at: ago(.4), market_at: ago(.4), modules_at: ago(3), ships_at: ago(19), prohibited: ["Imperial Slaves", "Narcotics"],
 		market: market.map(([commodity, category, buy_price, sell_price, supply, demand]) => ({ commodity, category, buy_price, sell_price, supply, demand, rare: commodity === "Velloran Glass" })),
 		modules: modules.flatMap(([name, category, sizes, ratings]) => sizes.flatMap(size => [...ratings].map(rating => ({ name, category, class: size, rating })))),
 		ships: ["Adder", "Asp Explorer", "Cobra Mk III", "Diamondback Explorer", "Hauler", "Krait Phantom", "Sidewinder", "Type-6 Transporter", "Viper Mk III"],
 	}),
-	station("3700000002", "Merrin Hub", "outpost", { arrival_ls: 1299, body_id: 7, faction: "Free Haulers of Osk", government: "confederacy", economy: "refinery", pads: { small: 3, medium: 1, large: 0 }, largest_pad: "medium", services: ["market", "refuel", "repair", "restock", "missions", "black_market"], updated_at: ago(2), market_at: ago(2) }),
+	station("3700000002", "Merrin Hub", "outpost", { arrival_ls: 262.4, docked_at: ago(2), faction: "Free Haulers of Osk", government: "confederacy", economy: "refinery", pads: { small: 3, medium: 1, large: 0 }, largest_pad: "medium", services: ["market", "refuel", "repair", "restock", "missions", "black_market"], updated_at: ago(2), market_at: ago(2) }),
 	station("3700000003", "Sable Terminal", "planetary_port", { arrival_ls: 418, body_id: 6, faction: "Velloran Cooperative", government: "cooperative", economy: "extraction", pads: { small: 4, medium: 4, large: 2 }, largest_pad: "large", services: ["market", "outfitting", "refuel", "repair", "restock", "cartographics", "vista_genomics", "missions", "material_trader"], updated_at: ago(6) }),
-	station("3700000004", "Ostrava Gate", "coriolis", { arrival_ls: 24_826, body_id: 13, faction: "Praxis Logistics", allegiance: "federation", government: "corporate", economy: "high_tech", state: "damaged", pads: { small: 8, medium: 12, large: 8 }, largest_pad: "large", services: ["refuel", "repair", "search_and_rescue"], updated_at: ago(41) }),
+	station("3700000004", "Ostrava Gate", "coriolis", { arrival_ls: 24_826, docked_at: ago(4), faction: "Praxis Logistics", allegiance: "federation", government: "corporate", economy: "high_tech", state: "damaged", pads: { small: 8, medium: 12, large: 8 }, largest_pad: "large", services: ["refuel", "repair", "search_and_rescue"], updated_at: ago(41) }),
 	station("3700000005", "Dunmore Orchard", "settlement", { arrival_ls: 418, body_id: 6, faction: "Hiluwa Assembly", economy: "agriculture", largest_pad: "small", services: ["missions"], updated_at: ago(9) }),
 	station("3700000006", "Pike's Rest", "settlement", { arrival_ls: 24_822, body_id: 13, faction: "Red Lanterns", economy: "extraction", largest_pad: "medium", updated_at: ago(70) }),
 	station("3700000007", "Orbital Construction Site: Tamsin Relay", "space_construction_depot", { arrival_ls: 1302, body_id: 11, faction: "Tamsin Builders", pads: { small: 0, medium: 0, large: 4 }, largest_pad: "large", services: ["dock", "construction"], updated_at: ago(.2) }),
 	station("3700000008", "Planetary Construction Site: Corvane Flats", "planetary_construction_depot", { arrival_ls: 14, body_id: 3, largest_pad: "large", services: ["dock", "construction"], updated_at: ago(3) }),
 	station("3700000009", "Lantern of Nemora K3X-72Z", "fleet_carrier", { arrival_ls: 1310, docking_access: "all", largest_pad: "large", services: ["market", "refuel", "repair", "restock", "carrier_management"], updated_at: ago(1.2) }),
 	station("3700000010", "Nyx Anchorage H0W-41B", "fleet_carrier", { arrival_ls: 2, docking_access: "squadron_friends", largest_pad: "large", services: ["refuel"], updated_at: ago(26) }),
+	// Only ships that came close named it.
+	station("3700000014", "Harrow Point", null, { body_id: 10, latitude_deg: -12.4071, longitude_deg: 88.1203, updated_at: ago(12) }),
 ];
 /** It has the type of a surface port, and only its services say that it is a construction site. */
 const ship = station("3700000013", "Colony Ship Wren", "planetary_outpost", { arrival_ls: 96, largest_pad: "large", services: ["dock", "construction", "market"], updated_at: ago(33), docked_at: ago(33), system: { address: "7207301546803", name: "Ardent Hollow" } });
@@ -183,12 +186,17 @@ export const placePages = [
 	{ name: "system-month", path: `/system/${address}?days=30` },
 	{ name: "system-bodies", path: `/system/${address}?tab=bodies` },
 	{ name: "system-stations", path: `/system/${address}?tab=stations` },
+	{ name: "system-stations-ground", path: `/system/${address}?tab=stations&where=ground` },
+	{ name: "system-map", path: `/system/${address}?tab=map&view=map`, quiet: 2000 },
+	{ name: "system-map-body", path: `/system/${address}?tab=map&view=map&body=5`, quiet: 2000 },
 	{ name: "system-empty", path: "/system/7207301546800" },
 	{ name: "system-old", path: "/system/7207301546801" },
 	{ name: "system-sparse", path: "/system/7207301546803?days=all" },
 	{ name: "system-failed", path: "/system/7207301546802" },
 	{ name: "system-missing", path: "/system/7207301546899" },
 	{ name: "station", path: "/station/3700000001" },
+	{ name: "station-ground", path: "/station/3700000014" },
+	{ name: "station-lost", path: "/station/3700000004" },
 	{ name: "station-market", path: "/station/3700000001?tab=market" },
 	{ name: "station-outfitting", path: "/station/3700000001?tab=outfitting" },
 	{ name: "station-shipyard", path: "/station/3700000001?tab=shipyard" },

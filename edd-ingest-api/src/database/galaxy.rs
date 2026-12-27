@@ -18,7 +18,7 @@ use std::{
 	sync::{Arc, Mutex},
 	time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct GalaxyConfig<'a> {
@@ -43,6 +43,9 @@ pub(crate) struct GalaxyReader {
 	/// The oldest first. Another process may face another database, so they are only
 	/// in memory.
 	marks: Arc<Mutex<VecDeque<CatalogMark>>>,
+	/// Room for one tour at a time, whoever asks. It holds a connection for much longer
+	/// than a search, which has to find another one.
+	tours: Arc<Semaphore>,
 }
 
 /// What becomes of a connection after its use.
@@ -130,6 +133,11 @@ impl GalaxyReader {
 		})
 	}
 
+	/// The place for a tour, or None while there is another one.
+	pub(crate) fn place_for_tour(&self) -> Option<OwnedSemaphorePermit> {
+		Arc::clone(&self.tours).try_acquire_owned().ok()
+	}
+
 	/// How many connections are in use or being opened.
 	pub(crate) fn in_use(&self) -> usize {
 		(self.pool.size() as usize).saturating_sub(self.pool.num_idle())
@@ -152,6 +160,7 @@ impl GalaxyReader {
 			pool,
 			sessions: Sessions::Kept,
 			marks: Arc::default(),
+			tours: Arc::new(Semaphore::new(1)),
 		}
 	}
 

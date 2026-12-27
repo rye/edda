@@ -33,7 +33,7 @@ fn address(kind: u64, at: [f64; 3]) -> i64 {
 
 struct Region {
 	db: PgConnection,
-	_database: IsolatedDatabase,
+	database: IsolatedDatabase,
 	_server: IsolatedPostgres,
 }
 
@@ -57,7 +57,7 @@ impl Region {
 		install(&mut db).await?;
 		let mut region = Self {
 			db,
-			_database: database,
+			database,
 			_server: server,
 		};
 		for number in -LINE..=LINE {
@@ -68,7 +68,7 @@ impl Region {
 			"coords": {"x": -30.0, "y": 10.0, "z": 0.0}, "date": "2026-01-02T00:00:00Z",
 			"stations": [{"id": 7, "name": "Synthetic Port", "type": "Coriolis Starport", "updateTime": "2026-01-02T00:00:00Z",
 				"distanceToArrival": 300.0, "landingPads": {"small": 1, "medium": 1, "large": 1}, "services": ["Universal Cartographics"]}]});
-		let mut writer = Writer::new(region._database.connect().await?).await?;
+		let mut writer = Writer::new(region.database.connect().await?).await?;
 		writer
 			.reports(vec![spansh::read(port.to_string().as_bytes())?])
 			.await?;

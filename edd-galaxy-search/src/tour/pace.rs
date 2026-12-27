@@ -23,26 +23,26 @@ const fn seconds(low: f64, likely: f64, high: f64) -> Seconds {
 impl Add for Seconds {
 	type Output = Self;
 
-	fn add(self, other: Self) -> Self {
+	fn add(self, rhs: Self) -> Self {
 		seconds(
-			self.low + other.low,
-			self.likely + other.likely,
-			self.high + other.high,
+			self.low + rhs.low,
+			self.likely + rhs.likely,
+			self.high + rhs.high,
 		)
 	}
 }
 
 impl AddAssign for Seconds {
-	fn add_assign(&mut self, other: Self) {
-		*self = *self + other;
+	fn add_assign(&mut self, rhs: Self) {
+		*self = *self + rhs;
 	}
 }
 
 impl Mul<f64> for Seconds {
 	type Output = Self;
 
-	fn mul(self, times: f64) -> Self {
-		seconds(self.low * times, self.likely * times, self.high * times)
+	fn mul(self, rhs: f64) -> Self {
+		seconds(self.low * rhs, self.likely * rhs, self.high * rhs)
 	}
 }
 

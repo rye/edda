@@ -208,17 +208,14 @@ impl<'a> Solver<'a> {
 		let before = gap.checked_sub(1).map_or(0, |gap| visits[gap].spot + 1);
 		let here = spot + 1;
 		let to = self.problem.jumps[before][here];
-		let (jumps, seconds) = match visits.get(gap) {
-			Some(after) => {
-				let after = after.spot + 1;
-				let old = self.problem.jumps[before][after];
-				(to + self.problem.jumps[here][after] - old, 0.0)
-			}
-			None => {
-				let (old, new) = (self.exits[before], self.exits[here]);
-				// The old one may be no way at all.
-				(to + new.jumps - old.jumps, new.seconds - old.seconds)
-			}
+		let (jumps, seconds) = if let Some(after) = visits.get(gap) {
+			let after = after.spot + 1;
+			let old = self.problem.jumps[before][after];
+			(to + self.problem.jumps[here][after] - old, 0.0)
+		} else {
+			let (old, new) = (self.exits[before], self.exits[here]);
+			// The old one may be no way at all.
+			(to + new.jumps - old.jumps, new.seconds - old.seconds)
 		};
 		(jumps, seconds + jumps * self.problem.jump_seconds)
 	}

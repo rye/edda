@@ -95,7 +95,7 @@ async fn a_tour_starts_where_the_commander_is_and_leaves_out_what_they_did() -> 
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
 	let reader = GalaxyReader::with_options(options.username("tour_reader"), false);
-	let router = routes(&app, Some(reader));
+	let router = routes(&app, Some(reader.clone()));
 	let sol = json!({"timestamp": "2026-02-01T10:00:00Z", "event": "Location", "StarSystem": "Sol",
 		"SystemAddress": 10_477_373_803_u64, "StarPos": [0, 0, 0]});
 	record_journal(&app, std::slice::from_ref(&sol))?;
@@ -113,6 +113,16 @@ async fn a_tour_starts_where_the_commander_is_and_leaves_out_what_they_did() -> 
 		assert_eq!(stops[1]["sell_at"]["name"], "Port");
 		assert_eq!(tour["pace"]["jump"]["is_own"], false);
 	}
+
+	// The tools and the dashboard share the one place.
+	let place = reader.place_for_tour();
+	assert!(place.is_some());
+	for path in PATHS {
+		let response = call(&router, path, &payday()).await;
+		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+		assert_eq!(json_body(response).await["error"], "grand_tour_busy");
+	}
+	drop(place);
 
 	// They mapped it already, so nothing is left to do.
 	let rich = 10_477_373_803_u64 + (1_u64 << 40);

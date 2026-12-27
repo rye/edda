@@ -16,8 +16,7 @@ use axum::{
 };
 use edd_galaxy_search::DEFAULT_TIME;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
+use std::time::Duration;
 
 mod batch;
 mod continuation;
@@ -43,8 +42,6 @@ struct Galaxy {
 	continuations: continuation::Continuations,
 	/// How long one request may search.
 	time: Duration,
-	/// Room for one Grand Tour at a time.
-	tours: Arc<Semaphore>,
 }
 
 impl Galaxy {
@@ -55,7 +52,6 @@ impl Galaxy {
 			metrics,
 			continuations: continuation::Continuations::default(),
 			time: DEFAULT_TIME,
-			tours: Arc::new(Semaphore::new(1)),
 		}
 	}
 }
@@ -79,10 +75,10 @@ pub(crate) fn api_router(
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 ) -> Router {
-	api_routes(Galaxy::new(commanders, reader, metrics))
+	api_routes(&Galaxy::new(commanders, reader, metrics))
 }
 
-fn api_routes(galaxy: Galaxy) -> Router {
+fn api_routes(galaxy: &Galaxy) -> Router {
 	let credential = galaxy.commanders.reader;
 	let search = crate::http_boundary::protect_with_body_limit(
 		Router::new()
@@ -102,7 +98,7 @@ fn api_routes(galaxy: Galaxy) -> Router {
 			batch::REQUEST_BYTES,
 		))
 		.with_state(galaxy.clone())
-		.merge(grand_tour::router("/v1/galaxy/search/grand-tour", &galaxy))
+		.merge(grand_tour::router("/v1/galaxy/search/grand-tour", galaxy))
 }
 
 /// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
@@ -113,10 +109,10 @@ pub(crate) fn search_router(
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 ) -> Router {
-	search_routes(Galaxy::new(commanders, reader, metrics))
+	search_routes(&Galaxy::new(commanders, reader, metrics))
 }
 
-fn search_routes(galaxy: Galaxy) -> Router {
+fn search_routes(galaxy: &Galaxy) -> Router {
 	let credential = galaxy.commanders.reader;
 	let search = crate::http_boundary::protect_with_body_limit(
 		Router::new()
@@ -139,7 +135,7 @@ fn search_routes(galaxy: Galaxy) -> Router {
 		.with_state(galaxy.clone())
 		.merge(grand_tour::router(
 			"/v1/dashboard/search/galaxy/grand-tour",
-			&galaxy,
+			galaxy,
 		))
 }
 

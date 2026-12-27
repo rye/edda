@@ -70,6 +70,10 @@ pub struct TaskBody {
 	pub seconds: Seconds,
 }
 
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde passes a reference"
+)]
 fn text<S: Serializer>(id: &i64, to: S) -> Result<S::Ok, S::Error> {
 	to.collect_str(id)
 }

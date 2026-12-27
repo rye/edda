@@ -182,7 +182,7 @@ async fn a_refused_request_reads_nothing_and_uses_nothing_up() {
 	let app = query_test_app(&temp);
 	let galaxy = Galaxy::new(&app.into(), None, SearchMetrics::new());
 	let store = galaxy.continuations.clone();
-	let router = api_routes(galaxy);
+	let router = api_routes(&galaxy);
 	let path = format!("{API}/{CONTINUE}");
 	let mut kept = search(caller(&format!("Bearer {READER}")));
 	kept.commander = Some(commander("synthetic"));
@@ -231,7 +231,7 @@ async fn a_search_ends_with_its_session() -> anyhow::Result<()> {
 	let temp = Temp::new();
 	let galaxy = Galaxy::new(&query_test_app(&temp).into(), None, SearchMetrics::new());
 	let store = galaxy.continuations.clone();
-	let routes = search_routes(galaxy);
+	let routes = search_routes(&galaxy);
 	// All sessions have the same credential behind the account check.
 	let of = |session: usize| routes.clone().layer(Extension(sessions[session].1.clone()));
 	let mut own = caller(&format!("Bearer {READER}"));
@@ -319,7 +319,7 @@ impl Fixture {
 
 	/// The API routes, with this much time for one request.
 	fn router(&self, time: Duration) -> Router {
-		api_routes(Galaxy {
+		api_routes(&Galaxy {
 			time,
 			..self.galaxy.clone()
 		})

@@ -8,7 +8,7 @@ use super::{
 		Choice, confirmed_system, connect, failure, named_place, no_start, read, system_context,
 	},
 };
-use crate::{App, commanders, failure::Failure};
+use crate::{App, commanders, database::GalaxyReader, failure::Failure};
 use axum::{
 	Json, Router,
 	body::Bytes,
@@ -20,19 +20,11 @@ use axum::{
 use edd_commander::body_scans::BodyScans;
 use edd_galaxy_search::{Done, PaceSamples, TOUR_TIME, TourSearch, Traveler, plan_tour};
 use serde_json::json;
-use std::{collections::HashSet, sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
+use std::{collections::HashSet, time::Duration};
 
 /// Bounds a whole plan, with the wait for a connection and for the journal.
 const DEADLINE: Duration = Duration::from_secs(20);
 const REQUEST_BYTES: usize = 8192;
-
-#[derive(Clone)]
-struct Tours {
-	galaxy: Galaxy,
-	/// Everybody plans on the same few connections as the searches.
-	place: Arc<Semaphore>,
-}
 
 pub(super) fn router(path: &str, galaxy: &Galaxy) -> Router {
 	crate::http_boundary::protect_with_body_limit(
@@ -42,27 +34,22 @@ pub(super) fn router(path: &str, galaxy: &Galaxy) -> Router {
 		galaxy.commanders.reader,
 		REQUEST_BYTES,
 	)
-	.with_state(Tours {
-		galaxy: galaxy.clone(),
-		place: galaxy.tours.clone(),
-	})
+	.with_state(galaxy.clone())
 }
 
 async fn plan(
-	State(state): State<Tours>,
+	State(galaxy): State<Galaxy>,
 	Query(choice): Query<Choice>,
 	body: Bytes,
 ) -> Result<Response, Error> {
 	let request: TourSearch = read(&body)?;
 	request.check().map_err(|error| failure(&error))?;
-	let entry = state
-		.galaxy
-		.commanders
-		.choose(choice.commander.as_deref())?;
-	let Ok(_place) = state.place.try_acquire() else {
+	let entry = galaxy.commanders.choose(choice.commander.as_deref())?;
+	let place = galaxy.reader.as_ref().map(GalaxyReader::place_for_tour);
+	if matches!(place, Some(None)) {
 		return Err(error(StatusCode::SERVICE_UNAVAILABLE, "grand_tour_busy"));
-	};
-	let planned = tokio::time::timeout(DEADLINE, find(&state.galaxy, entry.app(), &request));
+	}
+	let planned = tokio::time::timeout(DEADLINE, find(&galaxy, entry.app(), &request));
 	let mut response = planned
 		.await
 		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))??;

@@ -235,6 +235,10 @@ pub struct Worth {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "they are independent answers about one plan"
+)]
 pub struct GrandTour {
 	pub aim: TourAim,
 	pub look_for: Find,
@@ -615,7 +619,7 @@ impl Planner<'_> {
 	/// Stations near the start and near where a tour would lead.
 	async fn find_ends(&mut self) -> Result<TourEnd> {
 		self.add_ends(self.from.position_ly).await?;
-		let far = self.estimate(&self.problem_of_estimates(false));
+		let far = estimate(&self.problem_of_estimates(false));
 		if let Some(last) = far.visits.last() {
 			let at = self.spots[last.spot].place.position_ly;
 			self.add_ends(at).await?;
@@ -623,7 +627,7 @@ impl Planner<'_> {
 		let problem = self.problem_of_estimates(true);
 		let solver = Solver::new(&problem, 0);
 		let is_possible = !self.ends.is_empty() && {
-			let tour = self.estimate(&problem);
+			let tour = estimate(&problem);
 			!tour.visits.is_empty() && (solver.fits(&tour) || problem.has_pins())
 		};
 		if is_possible {
@@ -730,10 +734,6 @@ impl Planner<'_> {
 		}
 	}
 
-	fn estimate(&self, problem: &Problem) -> Tour {
-		Solver::new(problem, WORK / 4).solve()
-	}
-
 	/// Keeps the stops of the first plan, and those of the plans without them. So there
 	/// are few enough places to count the jumps between them, and all are near a good way.
 	fn shortlist(&mut self) {
@@ -750,7 +750,7 @@ impl Planner<'_> {
 			SHORTLIST
 		};
 		while chosen.len() < most {
-			let tour = self.estimate(&problem);
+			let tour = estimate(&problem);
 			let before = chosen.len();
 			for Visit { spot, .. } in tour.visits {
 				if chosen.len() < most {
@@ -968,6 +968,10 @@ fn correct(problem: &mut Problem, tour: &Tour, legs: &[Leg]) -> bool {
 	is_right
 }
 
+fn estimate(problem: &Problem) -> Tour {
+	Solver::new(problem, WORK / 4).solve()
+}
+
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
@@ -978,10 +982,10 @@ fn whole(jumps: f64) -> usize {
 }
 
 impl End {
-	fn new(place: Place, station: &Value, pace: &Pace) -> Self {
+	fn new(at: Place, station: &Value, pace: &Pace) -> Self {
 		let arrival_ls = station["arrival_ls"].as_f64();
 		Self {
-			place,
+			place: at,
 			name: spots::string(&station["system"]["name"]),
 			stay: pace.cruise(arrival_ls.unwrap_or(1000.0)) + Pace::sell(),
 			market: Some(Market {

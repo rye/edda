@@ -27,6 +27,7 @@ whether an account may read or change a resource (`edd-accounts/src/permission.r
 | --- | --- |
 | Dashboard pages and their data, event streams included | A signed-in session |
 | The reports about the installation, `POST /v1/dashboard/maintenance`, and `/v1/account/people` | A session of an administrator |
+| Any other change below `/v1/dashboard/`, such as to an [expedition](EXPEDITION-PROGRESS.md). A search is no change | A session of an administrator |
 | `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session of an administrator, or the reader token, which the MCP server sends |
 | `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
 | `/v1/public/search` and the searches below it, if [public search](PUBLIC-SEARCH.md) is enabled | Nothing |

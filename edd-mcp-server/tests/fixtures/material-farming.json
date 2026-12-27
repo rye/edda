@@ -1,0 +1,503 @@
+{
+	"path": "/v1/dashboard/search/galaxy/materials",
+	"request": {
+		"radius_ly": 100,
+		"limit": 20,
+		"filter": {
+			"materials": [
+				{
+					"name": "selenium"
+				}
+			],
+			"farming": true
+		}
+	},
+	"answer": {
+		"center_context": {
+			"kind": "last_confirmed_commander",
+			"location": {
+				"observation": {
+					"event_kind": null,
+					"observed_at": "2026-12-20T18:00:00Z",
+					"receipt_age_status": "known",
+					"sequence": "1",
+					"source": "private_journal",
+					"source_age_status": "known",
+					"source_time_status": "reported",
+					"stale": null,
+					"version": 1
+				},
+				"observed_at": "2026-12-20T18:00:00Z",
+				"sequence": 1,
+				"source_time_status": "reported",
+				"star_pos_ly": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"system_address": "10477373803",
+				"system_name": "Example Start"
+			},
+			"transport_gap": false
+		},
+		"center_ly": [
+			0.0,
+			0.0,
+			0.0
+		],
+		"documented_farms": [
+			{
+				"distance_ly": 12.0,
+				"evidence": "documented_farm",
+				"farm": {
+					"also_drops": [
+						"technetium",
+						"niobium",
+						"tin"
+					],
+					"body": "HR 3230 3 a a",
+					"coordinates": [
+						17.89,
+						173.34
+					],
+					"headings": "10° → 270° → 310°",
+					"landmark": "Block Valley",
+					"material": "selenium",
+					"method": "Brain tree patches (4)",
+					"reported_yield": "Up to 180 selenium and 237 technetium",
+					"source": {
+						"game_version": null,
+						"published": "2025-04-18",
+						"title": "Raw Material Collection: Fill G4 Raw Materials Fast in Small Areas Without Relogging",
+						"url": "https://inara.cz/elite/cmdr-logbook-entry/481139/86501/"
+					},
+					"system": "HR 3230"
+				},
+				"position_ly": [
+					12.0,
+					0.0,
+					0.0
+				],
+				"system_address": "69697687",
+				"verified_by_eddington": false
+			},
+			{
+				"distance_ly": null,
+				"evidence": "documented_farm",
+				"farm": {
+					"also_drops": [],
+					"body": "Synuefe SE-V b49-4 B 3 a",
+					"coordinates": [
+						-51.48,
+						63.9
+					],
+					"headings": "280° → 255°",
+					"landmark": "Snake Wizard",
+					"material": "selenium",
+					"method": "Brain tree patches (3)",
+					"reported_yield": "Up to 237 selenium",
+					"source": {
+						"game_version": null,
+						"published": "2025-04-18",
+						"title": "Raw Material Collection: Fill G4 Raw Materials Fast in Small Areas Without Relogging",
+						"url": "https://inara.cz/elite/cmdr-logbook-entry/481139/86501/"
+					},
+					"system": "Synuefe SE-V b49-4"
+				},
+				"position_ly": null,
+				"system_address": null,
+				"verified_by_eddington": false
+			},
+			{
+				"distance_ly": null,
+				"evidence": "documented_farm",
+				"farm": {
+					"also_drops": [],
+					"body": "Synuefe AN-H D11-101 AB 1",
+					"coordinates": [
+						71.63,
+						-33.85
+					],
+					"headings": null,
+					"landmark": null,
+					"material": "selenium",
+					"method": "Brain tree patch",
+					"reported_yield": "The patch yielded only selenium (one visit)",
+					"source": {
+						"game_version": null,
+						"published": "2024-05-17",
+						"title": "Synuefe AN-H D11-101 AB 1",
+						"url": "https://inara.cz/elite/logbook/81657/"
+					},
+					"system": "Synuefe AN-H D11-101"
+				},
+				"position_ly": null,
+				"system_address": null,
+				"verified_by_eddington": false
+			}
+		],
+		"farm_lookup_complete": true,
+		"material": "selenium",
+		"method": {
+			"caveats": [
+				"EDTools marks this method obsolete in Odyssey. Geological signals do not locate individual nodes.",
+				"Missing competitors can inflate the estimated share. Check the dated brain-tree reports separately."
+			],
+			"found_at": "geological sites",
+			"members": [
+				"arsenic",
+				"chromium",
+				"germanium",
+				"manganese",
+				"selenium",
+				"vanadium",
+				"zinc",
+				"zirconium"
+			],
+			"name": "Crystalline Fragments",
+			"rule": "The historical Selenium Finder estimate divides selenium abundance by the combined abundance of the reported pool members.",
+			"sources": [
+				{
+					"game_version": null,
+					"published": "2020-05-16",
+					"title": "Selenium Finder method and pool",
+					"url": "https://www.reddit.com/r/EliteMiners/comments/gkye2i"
+				}
+			]
+		},
+		"ranking": "Reported geology first, then unknown geology, then scans with none reported. Within each group, larger historical pool shares come first, unknown shares last. Distance breaks ties.",
+		"rows": [
+			{
+				"arrival_ls": 100,
+				"atmosphere": null,
+				"body_id": 1,
+				"claims": null,
+				"class": "rocky",
+				"distance_ly": 9.0,
+				"farming": {
+					"competing_materials": [
+						{
+							"name": "zinc",
+							"surface_percent": 1.5
+						}
+					],
+					"evidence": "catalog_candidate",
+					"geological_signals": 3,
+					"geological_sites": "reported",
+					"method": {
+						"at": "geological sites",
+						"collect": "Crystalline Fragments"
+					},
+					"pool_share_percent": 50.0,
+					"reasons": [
+						"3 geological signals reported.",
+						"Historical estimate of 50.0% of the reported Crystalline Fragments pool, shared with zinc.",
+						"1.5% of the surface, which does not set the drop rate."
+					],
+					"surface_percent": 1.5
+				},
+				"genera_at": null,
+				"gravity_g": 0.2,
+				"landable": true,
+				"materials_percent": {
+					"iron": 25,
+					"selenium": 1.5,
+					"zinc": 1.5
+				},
+				"name": "Example Lean 1",
+				"pressure_atm": null,
+				"radius_km": null,
+				"raw_material_trader": {
+					"search_complete": true,
+					"station": null
+				},
+				"reserve": null,
+				"rings": null,
+				"scanned_at": "2026-12-01T09:00:00+00:00",
+				"signals": [
+					{
+						"count": 3,
+						"name": "geological",
+						"ring": null
+					}
+				],
+				"signals_at": "2026-12-20T18:00:00+00:00",
+				"system": {
+					"address": "19366039",
+					"name": "Example Lean",
+					"position_ly": [
+						9,
+						0,
+						0
+					]
+				},
+				"temperature_k": null,
+				"terraforming": null,
+				"value_cr": null,
+				"volcanism": "none"
+			},
+			{
+				"arrival_ls": 100,
+				"atmosphere": null,
+				"body_id": 1,
+				"claims": null,
+				"class": "rocky",
+				"distance_ly": 5.0,
+				"farming": {
+					"competing_materials": [
+						{
+							"name": "chromium",
+							"surface_percent": 6.0
+						},
+						{
+							"name": "zinc",
+							"surface_percent": 6.0
+						}
+					],
+					"evidence": "catalog_candidate",
+					"geological_signals": 2,
+					"geological_sites": "reported",
+					"method": {
+						"at": "geological sites",
+						"collect": "Crystalline Fragments"
+					},
+					"pool_share_percent": 25.0,
+					"reasons": [
+						"2 geological signals reported.",
+						"Historical estimate of 25.0% of the reported Crystalline Fragments pool, shared with chromium, zinc.",
+						"4.0% of the surface, which does not set the drop rate."
+					],
+					"surface_percent": 4.0
+				},
+				"genera_at": null,
+				"gravity_g": 0.2,
+				"landable": true,
+				"materials_percent": {
+					"chromium": 6,
+					"iron": 20,
+					"selenium": 4,
+					"zinc": 6
+				},
+				"name": "Example Rich 1",
+				"pressure_atm": null,
+				"radius_km": null,
+				"raw_material_trader": {
+					"search_complete": true,
+					"station": null
+				},
+				"reserve": null,
+				"rings": null,
+				"scanned_at": "2026-12-01T09:00:00+00:00",
+				"signals": [
+					{
+						"count": 2,
+						"name": "geological",
+						"ring": null
+					}
+				],
+				"signals_at": "2026-12-20T18:00:00+00:00",
+				"system": {
+					"address": "10977431",
+					"name": "Example Rich",
+					"position_ly": [
+						5,
+						0,
+						0
+					]
+				},
+				"temperature_k": null,
+				"terraforming": null,
+				"value_cr": null,
+				"volcanism": "none"
+			},
+			{
+				"arrival_ls": 100,
+				"atmosphere": null,
+				"body_id": 1,
+				"claims": null,
+				"class": "rocky",
+				"distance_ly": 4.0,
+				"farming": {
+					"competing_materials": null,
+					"evidence": "catalog_candidate",
+					"geological_signals": 1,
+					"geological_sites": "reported",
+					"method": {
+						"at": "geological sites",
+						"collect": "Crystalline Fragments"
+					},
+					"pool_share_percent": null,
+					"reasons": [
+						"1 geological signals reported.",
+						"Too little composition data to estimate the pool share.",
+						"3.0% of the surface, which does not set the drop rate."
+					],
+					"surface_percent": 3.0
+				},
+				"genera_at": null,
+				"gravity_g": 0.2,
+				"landable": true,
+				"materials_percent": {
+					"selenium": 3
+				},
+				"name": "Example Sparse 1",
+				"pressure_atm": null,
+				"radius_km": null,
+				"raw_material_trader": {
+					"search_complete": true,
+					"station": null
+				},
+				"reserve": null,
+				"rings": null,
+				"scanned_at": "2026-12-01T09:00:00+00:00",
+				"signals": [
+					{
+						"count": 1,
+						"name": "geological",
+						"ring": null
+					}
+				],
+				"signals_at": "2026-12-20T18:00:00+00:00",
+				"system": {
+					"address": "27754647",
+					"name": "Example Sparse",
+					"position_ly": [
+						4,
+						0,
+						0
+					]
+				},
+				"temperature_k": null,
+				"terraforming": null,
+				"value_cr": null,
+				"volcanism": "none"
+			},
+			{
+				"arrival_ls": 100,
+				"atmosphere": null,
+				"body_id": 1,
+				"claims": null,
+				"class": "rocky",
+				"distance_ly": 3.0,
+				"farming": {
+					"competing_materials": [
+						{
+							"name": "zinc",
+							"surface_percent": 1.0
+						}
+					],
+					"evidence": "catalog_candidate",
+					"geological_signals": null,
+					"geological_sites": "unknown",
+					"method": null,
+					"pool_share_percent": 85.71428571428571,
+					"reasons": [
+						"No surface signal scan is available.",
+						"Historical estimate of 85.7% of the reported Crystalline Fragments pool, shared with zinc.",
+						"6.0% of the surface, which does not set the drop rate."
+					],
+					"surface_percent": 6.0
+				},
+				"genera_at": null,
+				"gravity_g": 0.2,
+				"landable": true,
+				"materials_percent": {
+					"selenium": 6,
+					"zinc": 1
+				},
+				"name": "Example Unseen 1",
+				"pressure_atm": null,
+				"radius_km": null,
+				"raw_material_trader": {
+					"search_complete": true,
+					"station": null
+				},
+				"reserve": null,
+				"rings": null,
+				"scanned_at": "2026-12-01T09:00:00+00:00",
+				"signals": null,
+				"signals_at": null,
+				"system": {
+					"address": "36143255",
+					"name": "Example Unseen",
+					"position_ly": [
+						3,
+						0,
+						0
+					]
+				},
+				"temperature_k": null,
+				"terraforming": null,
+				"value_cr": null,
+				"volcanism": "none"
+			},
+			{
+				"arrival_ls": 100,
+				"atmosphere": null,
+				"body_id": 1,
+				"claims": null,
+				"class": "rocky",
+				"distance_ly": 2.0,
+				"farming": {
+					"competing_materials": [
+						{
+							"name": "zinc",
+							"surface_percent": 1.0
+						}
+					],
+					"evidence": "catalog_candidate",
+					"geological_signals": null,
+					"geological_sites": "none_reported",
+					"method": null,
+					"pool_share_percent": 88.88888888888889,
+					"reasons": [
+						"The signal scan lists no geological signals.",
+						"Historical estimate of 88.9% of the reported Crystalline Fragments pool, shared with zinc.",
+						"8.0% of the surface, which does not set the drop rate."
+					],
+					"surface_percent": 8.0
+				},
+				"genera_at": null,
+				"gravity_g": 0.2,
+				"landable": true,
+				"materials_percent": {
+					"selenium": 8,
+					"zinc": 1
+				},
+				"name": "Example Bare 1",
+				"pressure_atm": null,
+				"radius_km": null,
+				"raw_material_trader": {
+					"search_complete": true,
+					"station": null
+				},
+				"reserve": null,
+				"rings": null,
+				"scanned_at": "2026-12-01T09:00:00+00:00",
+				"signals": [
+					{
+						"count": 2,
+						"name": "biological",
+						"ring": null
+					}
+				],
+				"signals_at": "2026-12-20T18:00:00+00:00",
+				"system": {
+					"address": "44531863",
+					"name": "Example Bare",
+					"position_ly": [
+						2,
+						0,
+						0
+					]
+				},
+				"temperature_k": null,
+				"terraforming": null,
+				"value_cr": null,
+				"volcanism": "none"
+			}
+		],
+		"search_complete": true,
+		"searched_radius_ly": 100.0
+	}
+}

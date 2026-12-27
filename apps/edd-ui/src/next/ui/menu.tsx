@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Icon, type IconName } from "./icon";
 import styles from "./menu.module.css";
@@ -12,7 +13,7 @@ const closeMenu = createContext(() => {});
 export function Menu({ label, name, icon, button, className, children }: {
 	/** What the button shows. */
 	label?: ReactNode;
-	/** What it is called, if the label does not say it. */
+	/** What it is called, if the label does not say it. The pointer shows it too. */
 	name?: string;
 	icon?: IconName;
 	button?: RefObject<HTMLButtonElement | null>;
@@ -55,7 +56,7 @@ export function Menu({ label, name, icon, button, className, children }: {
 	}, [open]);
 	return <div ref={root} className={styles.menu + (className ? ` ${className}` : "")}
 		onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-		<button ref={trigger} type="button" className={styles.trigger} aria-label={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+		<button ref={trigger} type="button" className={styles.trigger} aria-label={name} title={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
 			{icon && <Icon name={icon} />}<span>{label}</span><Icon name="chevron-down" /></button>
 		<div ref={panel} id={id} className={styles.panel} hidden={!open}><closeMenu.Provider value={close}>{children}</closeMenu.Provider></div>
 	</div>;
@@ -83,4 +84,23 @@ export function MenuItem({ icon, note, hotkey, pressed, disabled, stay, onClick,
 		{hotkey && <kbd aria-hidden="true">{hotkey}</kbd>}
 		{note && <small id={id}>{note}</small>}
 	</div>;
+}
+
+/** A page to go to, looking like the choices around it. */
+export function MenuLink({ icon, to, children }: { icon: IconName; to: string; children: ReactNode }) {
+	return <div className={styles.item}><Icon name={icon} /><Link to={to}>{children}</Link></div>;
+}
+
+/** Choices that a long menu shows only when they are asked for. */
+export function MenuFold({ icon, label, value, children }: {
+	icon: IconName;
+	label: string;
+	/** What is chosen now. */
+	value?: string;
+	children: ReactNode;
+}) {
+	return <details className={styles.fold}>
+		<summary><Icon name={icon} /><span>{label}</span>{value && <small>{value}</small>}<Icon name="chevron-down" /></summary>
+		{children}
+	</details>;
 }

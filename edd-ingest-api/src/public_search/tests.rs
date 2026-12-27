@@ -3,6 +3,7 @@ use super::*;
 use crate::{
 	App,
 	accounts_tests::{ORIGIN, accounts, signed_in},
+	commanders::{Commanders, Entry},
 	dashboard,
 	galaxy::test_routes::READER,
 	startup::all_routes,
@@ -696,8 +697,8 @@ fn system() -> Value {
 	})
 }
 
-/// A commander with a position and an unlock at the broker.
-fn commander(temp: &Temp) -> App {
+/// Include the companion routes as well as the journal position and broker unlock.
+fn commander(temp: &Temp) -> Commanders {
 	let app = query_test_app(temp);
 	let unlock = json!({"timestamp": "2026-05-10T00:00:00Z", "event": "TechnologyBroker",
 		"BrokerType": "guardian", "MarketID": 4, "Commodities": [], "Materials": [],
@@ -705,7 +706,13 @@ fn commander(temp: &Temp) -> App {
 	let place = json!({"timestamp": "2026-05-10T00:01:00Z", "event": "Location",
 		"StarSystem": "Hideout", "SystemAddress": 9, "StarPos": [30, 4, 0]});
 	record_journal(&app, &[unlock, place]).unwrap();
-	app
+	let reader = app.credentials.reader;
+	let companion = crate::companion::routes(temp.0.join("companion"), &app, None).unwrap();
+	let entry = Entry {
+		companion: Some(companion),
+		..app.into()
+	};
+	Commanders::new(reader, vec![entry])
 }
 
 /// The status of one request for everybody, by the headers that they send.
@@ -756,7 +763,7 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 	let galaxy = GalaxyReader::from(pool.clone());
 
 	let temp = Temp::new();
-	let app = commander(&temp);
+	let commanders = commander(&temp);
 	let files = Files::new(&galaxy.environment(DEPLOYMENT).await?);
 	let build = |enabled| {
 		let metrics = SearchMetrics::new();
@@ -768,7 +775,10 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 			public_search: Some(public.clone()),
 			..Default::default()
 		};
-		(routes(&app, reader, &options), public)
+		(
+			all_routes(&commanders, None, reader, None, &options).unwrap(),
+			public,
+		)
 	};
 	let ((off, _), (on, public)) = (build(false), build(true));
 	public.refresh().await;
@@ -828,6 +838,16 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 		),
 		(
 			"/v1/dashboard/commander/context".into(),
+			None,
+			[401, 401, 200, 200, 401],
+		),
+		(
+			"/v1/commander/expeditions".into(),
+			None,
+			[401, 401, 401, 401, 200],
+		),
+		(
+			"/v1/dashboard/commander/expeditions".into(),
 			None,
 			[401, 401, 200, 200, 401],
 		),

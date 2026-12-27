@@ -3,27 +3,20 @@
 //! made-up galaxy. Together with `question_examples` this shows that the documented
 //! answers are what a client gets.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
+#[path = "support/galaxy_api.rs"]
+mod galaxy_api;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private_fixture;
 #[path = "support/questions.rs"]
 mod questions;
 mod support;
 use anyhow::{Context, Result, ensure};
-use edd_galaxy_model::{
-	address::{Cube, SystemAddress},
-	spansh,
-};
-use edd_galaxy_store::{Writer, install};
-use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
+use edd_test_support::IsolatedPostgres;
+use galaxy_api::{Api, by_value, catalog};
 use private_fixture::{Archive, Temp, record};
 use questions::{Outcome, examples};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
-use support::{Client, TemporaryToken, eddington};
-use tokio::{
-	io::{AsyncBufReadExt, BufReader},
-	process::{Child, Command},
-};
+use support::{Client, TemporaryToken};
 
 const READER: &str = "synthetic-question-reader-token";
 const COLLECTOR: &str = "synthetic-question-collector-token";
@@ -31,23 +24,8 @@ const SOL: u64 = 10_477_373_803;
 const EARLIER: &str = "2026-12-01T09:00:00Z";
 const LATER: &str = "2026-12-20T18:00:00Z";
 
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	reason = "places are near Sol"
-)]
-fn system(name: &str, number: u64, [x, y, z]: [f64; 3], fields: &Value) -> Value {
-	let cube = |at: f64, corner: f64| ((at + corner) / 1280.0) as u16;
-	let cube = Cube::new(7, [cube(x, 49_985.0), cube(y, 40_985.0), cube(z, 24_105.0)]).unwrap();
-	let address = SystemAddress::from_parts(cube, number).unwrap().get();
-	let mut system = json!({"id64": address, "name": name, "date": EARLIER,
-		"coords": {"x": x, "y": y, "z": z}});
-	let known = system.as_object_mut().unwrap();
-	known.extend(fields.as_object().unwrap().clone());
-	for body in system["bodies"].as_array_mut().into_iter().flatten() {
-		body["id64"] = json!(address + (body["bodyId"].as_u64().unwrap() << 55));
-	}
-	system
+fn system(name: &str, number: u64, at: [f64; 3], fields: &Value) -> Value {
+	galaxy_api::system(name, number, at, EARLIER, fields)
 }
 
 /// A station with its price to buy platinum, price to sell it, supply and demand.
@@ -134,89 +112,11 @@ fn galaxy() -> Vec<Value> {
 	]
 }
 
-/// The same with numbers that are equal however they are written, such as 13.00.
-fn by_value(value: &Value) -> Value {
-	match value {
-		Value::Number(number) => json!(number.as_f64()),
-		Value::Array(items) => items.iter().map(by_value).collect(),
-		Value::Object(fields) => {
-			let fields = fields.iter();
-			fields
-				.map(|(name, value)| (name.clone(), by_value(value)))
-				.collect()
-		}
-		_ => value.clone(),
-	}
-}
-
-struct Api {
-	_child: Child,
-	base: String,
-}
-
-impl Api {
-	/// An API that reads the galaxy, for a commander with a location or without.
-	async fn start(
-		archive: &Archive,
-		database: &IsolatedDatabase,
-		[reader, collector]: [&TemporaryToken; 2],
-	) -> Result<Self> {
-		let options = database.options();
-		let mut child = Command::from(eddington::command("ingest-api"))
-			.env("PGHOST", options.get_socket().context("no socket")?)
-			.env("PGPORT", options.get_port().to_string())
-			.env_remove("PGHOSTADDR")
-			.env_remove("PGPASSWORD")
-			.args(["--bind", "127.0.0.1:0", "--commander-id", "synthetic"])
-			.arg("--data-dir")
-			.arg(&archive.path)
-			.args(["--collector-id", &archive.collector])
-			.arg("--reader-token-file")
-			.arg(&reader.0)
-			.arg("--token-file")
-			.arg(&collector.0)
-			.args(["--galaxy-database", database.name(), "--galaxy-user"])
-			.arg(options.get_username())
-			.arg("--galaxy-allow-privileged-login")
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::piped())
-			.kill_on_drop(true)
-			.spawn()?;
-		let mut lines = BufReader::new(child.stderr.take().context("no stderr")?).lines();
-		let base = tokio::time::timeout(Duration::from_secs(20), async {
-			while let Some(line) = lines.next_line().await? {
-				if let Some(address) = line
-					.strip_prefix("Eddington journal prototype listening on ")
-					.and_then(|rest| rest.split_whitespace().next())
-				{
-					return Ok(format!("http://{address}"));
-				}
-			}
-			anyhow::bail!("the API ended before it listened")
-		})
-		.await??;
-		tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-		Ok(Self {
-			_child: child,
-			base,
-		})
-	}
-}
-
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server and a real API"]
 async fn the_searches_give_the_documented_answers() -> Result<()> {
 	let mut server = IsolatedPostgres::start().await?;
-	let database = server.create_database().await?;
-	install(&mut database.connect().await?).await?;
-	let reports = galaxy()
-		.iter()
-		.map(|system| spansh::read(system.to_string().as_bytes()))
-		.collect::<Result<Vec<_>, _>>()?;
-	let mut writer = Writer::new(database.connect().await?).await?;
-	writer.reports(reports).await?;
-	drop(writer);
+	let database = catalog(&server, &galaxy()).await?;
 
 	let temp = Temp::new("questions")?;
 	let tokens = [

@@ -76,8 +76,9 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			const dashboard = path.startsWith("/v1/dashboard/") ||
 				path === "/v1/galaxy/systems" || path.startsWith("/v1/galaxy/system/");
 			const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-			const maintenance = path === "/v1/dashboard/maintenance" && request.method === "POST";
-			if (dashboard && (config.trustedDevices || upgrade || maintenance) && originRefused(request.headers, upgrade || (maintenance && config.trustedDevices))) {
+			// A search is a read, whatever its method.
+			const changes = !read && !path.startsWith("/v1/dashboard/search/");
+			if (dashboard && (config.trustedDevices || upgrade || changes) && originRefused(request.headers, upgrade || (changes && config.trustedDevices))) {
 				return json('{"error":"dashboard_origin_refused"}', 403);
 			}
 			const feed = galaxyFeeds.native.get(path);

@@ -15,7 +15,7 @@ pub(crate) struct Progress {
 	pub(crate) deferred: u64,
 	#[serde(default)]
 	pub(crate) outside: u64,
-	/// Archive records that carry impossible data.
+	/// Records that cannot be read, or whose data the database refuses.
 	#[serde(default)]
 	pub(crate) implausible: u64,
 	/// Archive records of a kind that the file is not for, which a writer cannot

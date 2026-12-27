@@ -5,8 +5,8 @@ use chrono::{DateTime, Utc};
 use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
-	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog, measure,
-	qualify::Environment, read_catalog,
+	BatchRead, CatalogBody, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog,
+	measure, qualify::Environment, read_catalog, read_catalog_bodies,
 };
 use serde_json::{Map, Value};
 use sqlx::{
@@ -240,6 +240,26 @@ impl GalaxyReader {
 		let read = read_catalog(&mut tx, addresses, mark.as_ref(), most_bytes).await?;
 		tx.commit().await?;
 		read.ok_or_else(|| anyhow::anyhow!("the catalog's answer is too large"))
+	}
+
+	/// What the catalog has about the systems now, with each star and planet.
+	pub(crate) async fn catalog_with_bodies(
+		&self,
+		addresses: &[i64],
+		most_bytes: usize,
+	) -> Result<(CatalogRead, HashMap<i64, Vec<CatalogBody>>)> {
+		let mut db = self
+			.connect()
+			.await?
+			.ok_or_else(|| anyhow::anyhow!("the galaxy tables are not ready"))?;
+		let mut tx = db
+			.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+			.await?;
+		let read = read_catalog(&mut tx, addresses, None, most_bytes).await?;
+		let bodies = read_catalog_bodies(&mut tx, addresses, most_bytes).await?;
+		tx.commit().await?;
+		read.zip(bodies)
+			.ok_or_else(|| anyhow::anyhow!("the catalog's answer is too large"))
 	}
 }
 

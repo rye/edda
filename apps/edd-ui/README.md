@@ -124,7 +124,7 @@ hashes open their React routes.
 | `Choices`, `useChoice` | What a part of the page shows, such as a time span. Also in the address |
 | `Segments` | One of a few values in a form, all in view |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
-| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does, or of a few settings |
+| `Menu`, `MenuItem`, `MenuLink`, `MenuFold` | A button that opens a panel of choices, each with a note about what it does, or of a few settings. A long one can have links, and folds for choices that few need |
 | `Table` | Rows that sort. On a phone each row becomes a card. `card` draws every row as a card at any width, and `remember` keeps the sort while people are on another page |
 | `Choice` | One of several large choices, each with a few words about it |
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
@@ -981,8 +981,8 @@ serves enrollment links at `/enroll`. This server refuses to start when accounts
 are configured.
 
 In both modes, requests from other sites are refused, so that a page open in the
-same browser cannot run maintenance. Trusted mode checks `Sec-Fetch-Site` and
-Origin against Host; maintenance and WebSockets require a matching Origin. Bun
+same browser cannot change anything. Trusted mode checks `Sec-Fetch-Site` and
+Origin against Host; changes and WebSockets require a matching Origin. A search is no change. Bun
 then rewrites an accepted dashboard Origin to match the upstream Host.
 
 Every dashboard route asks the `Access` policy in `src/access.ts`. Finer
@@ -1153,7 +1153,7 @@ The browser remembers the choice. On small screens, close the facts panel to mak
 In 3D, drag the height grip to move vertically or use Page Up and Page Down. Double-tap the grip to return to the galactic plane.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
-screen, `H` hides or shows the legend and scale, `T` opens the nearest targets, `[` and `]` step the age threshold,
+screen, `H` hides or shows the legend and scale, `Shift+H` the toolbar and the header, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
 the selection. Use `/` to search for a system and fly to it.
 
@@ -1170,6 +1170,14 @@ Notices and the loading message, both at the top left, stay. In windows narrower
 place, and the button then says **Hide scale**. In windows narrower than 40rem the legend is only in the help, and the
 switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
 generation, tiles and points of the map.
+
+**Options**, **Hide toolbar** or `Shift+H` gives the map the whole window, without the toolbar, the page's header and,
+on a phone, the links at the bottom. The key works wherever the focus is, except in text fields, lists of choices and
+dialogs, such as the search over the map. A round button stays at the top right, and its menu has the options and what
+was in the toolbar, with **Show toolbar** first. The first time, a notice says so. It has a button to close it, and
+goes by itself after 15 seconds. `/` or **Quick search** then opens the search bar over the map. A choice, Escape or a
+press outside closes it. The browser remembers the choice for the map, and other pages always have their header. A
+system keeps its own header. The legend and full screen have their own switches.
 
 A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
 the names of systems and bodies and the coordinates of a system have a copy button. If the browser refuses, the button says so.
@@ -1211,6 +1219,12 @@ few, gray without enough evidence. Its panel covers the view or a drawn box, and
 in it can suggest names to search for in the game.
 [How to read it and check a name](../../docs/EXPLORATION-POTENTIAL.md). It needs
 `boxel-estimates` and `boxel-gaps` in the Rust API, and asks for them only while it is chosen.
+**Plan expedition** in that panel orders the known survey targets of the area into a trip, for a start,
+a jump range, a fuel rule and an optional return. Its jumps are lower bounds, and areas without
+a confirmed system stay apart from it. [How it chooses](../../docs/EXPEDITION-PLANNER.md).
+**Start this expedition** hands the plan to the API, and the **Expedition** panel then follows it: the state of each stop,
+what the commander observed, and apart from that what is confirmed as added to the public records. An active one shows
+folded on every map, and **Fly to → Expedition** opens it. [What counts](../../docs/EXPEDITION-PROGRESS.md).
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.

@@ -2,7 +2,7 @@
 // rest is in three menus, which a finger and the Tab key reach alike.
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { FindBar } from "../find/find-bar";
-import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
+import { Button, Icon, Menu, MenuFold, MenuItem, MenuLink, type IconName } from "../ui";
 import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
 import type { MapAudio } from "./audio/controls";
@@ -29,7 +29,7 @@ const stepsByKey = [
 ] as const;
 
 /** A choice that this browser keeps. */
-function useRemembered(name: string, first: boolean): Toggle {
+export function useRemembered(name: string, first: boolean): Toggle {
 	const key = `eddington.explorer.${name}`;
 	const [on, set] = useState(() => {
 		try { return (window.localStorage.getItem(key) ?? String(first)) === "true"; } catch { return first; }
@@ -115,7 +115,7 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, legend, explain, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -130,6 +130,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	flyTo: (position: Vec3) => void;
 	reset: () => void;
 	targets: Toggle;
+	/** The expedition that the commander follows. Undefined if the server keeps none. */
+	trip?: Toggle;
 	orbit: Toggle;
 	fullscreen: Toggle;
 	performance: Toggle & { busy: boolean };
@@ -138,6 +140,10 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	legend: Toggle;
 	/** The part of the help that explains the legend. */
 	explain: Toggle;
+	/** This bar itself. */
+	bar: Toggle;
+	/** Opens the search over the map, where there is one. */
+	find?: () => void;
 	options: {
 		/** Give focus back to this button when help or tuning closes. */
 		button: RefObject<HTMLButtonElement | null>;
@@ -151,35 +157,54 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 }) {
 	const { audio, tuning, about } = options;
 	const colorLabel = colorModes.find(([id]) => id === color)![1];
-	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls" inert={inert}>
-		<div className={styles.projection} role="group" aria-label="Projection">
-			{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
+	/** One that fits beside the other menus. */
+	const shortColor = color === "potential" ? "Potential" : colorLabel;
+	const projection = <div className={styles.projection} role="group" aria-label="Projection">
+		{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
+	</div>;
+	const colors = <>
+		<div className={styles.group} role="group" aria-label="Color by">
+			{colorModes.map(([id, label, note]) => <MenuItem key={id} pressed={color === id} note={note} stay={id === "stale"}
+				disabled={(id === "age" || id === "stale") && !steps.length} onClick={() => setColor(id)}>{label}</MenuItem>)}
 		</div>
-		<Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={color === "potential" ? "Potential" : colorLabel} name={`Color by: ${colorLabel}`}>
-			<div className={styles.group} role="group" aria-label="Color by">
-				{colorModes.map(([id, label, note]) => <MenuItem key={id} pressed={color === id} note={note} stay={id === "stale"}
-					disabled={(id === "age" || id === "stale") && !steps.length} onClick={() => setColor(id)}>{label}</MenuItem>)}
-			</div>
-			<label className={`explorer-age ${styles.age}`}>Not seen in
-				<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
-					aria-valuetext={step ? step.label : "Off"}
-					onChange={event => {
-						const index = Number(event.target.value);
-						setAge(index > 0 ? steps[index - 1].months : null);
-					}} />
-				<output>{steps.length ? step?.label ?? "Off" : "No ages"}</output>
-			</label>
-		</Menu>
-		<Menu className={styles.menu} icon="compass" label="Fly to">
-			<MenuItem icon="rocket" hotkey="C" disabled={!commander.location} onClick={flyToCommander}
-				note={commander.location ? `Last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
-					: unavailableText(commander.error)}>Commander</MenuItem>
-			<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore.">Targets</MenuItem>
-			<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
-			<h3>Landmarks</h3>
-			{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
-		</Menu>
-		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options.button}>
+		<label className={`explorer-age ${styles.age}`}>Not seen in
+			<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
+				aria-valuetext={step ? step.label : "Off"}
+				onChange={event => {
+					const index = Number(event.target.value);
+					setAge(index > 0 ? steps[index - 1].months : null);
+				}} />
+			<output>{steps.length ? step?.label ?? "Off" : "No ages"}</output>
+		</label>
+	</>;
+	const places = <>
+		<MenuItem icon="rocket" hotkey="C" disabled={!commander.location} onClick={flyToCommander}
+			note={commander.location ? `Last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
+				: unavailableText(commander.error)}>Commander</MenuItem>
+		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore.">Targets</MenuItem>
+		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Track your stops, scans and changes to the public catalog.">Expedition</MenuItem>}
+		<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
+		<h3>Landmarks</h3>
+		{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
+	</>;
+	// Hidden, the bar is only its options button, which stays the same one and keeps the focus.
+	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls" data-hidden={!bar.on || undefined} inert={inert}>
+		{bar.on && projection}
+		{bar.on && <Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={shortColor} name={`Color by: ${colorLabel}`}>{colors}</Menu>}
+		{bar.on && <Menu className={styles.menu} icon="compass" label="Fly to">{places}</Menu>}
+		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" name={bar.on ? undefined : "Map options"} button={options.button}>
+			<MenuItem icon={bar.on ? "eye-off" : "eye"} hotkey="Shift+H" onClick={bar.toggle}
+				note={bar.on ? "Give the map the whole window. A small button stays." : undefined}>{bar.on ? "Hide toolbar" : "Show toolbar"}</MenuItem>
+			{!bar.on && <>
+				{find && <MenuItem icon="search" hotkey="/" onClick={find}>Quick search</MenuItem>}
+				{projection}
+				<MenuFold icon="layers" label="Color by" value={shortColor}>{colors}</MenuFold>
+				<MenuFold icon="compass" label="Fly to">{places}</MenuFold>
+				<h3>Other pages</h3>
+				<div className={styles.pages}><MenuLink icon="search" to="/search">Search</MenuLink><MenuLink icon="rocket" to="/commander">Commander</MenuLink></div>
+				<h3>Map</h3>
+				<div className={styles.wide}><MenuItem pressed={legend.on} hotkey="H" onClick={legend.toggle}>Legend and scale</MenuItem></div>
+			</>}
 			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
 				note="Show zoom, turn and tilt controls on the galaxy map and inside systems.">Map buttons</MenuItem>
 			{/* Narrow windows have no room for the button beside this menu, nor for the legend. */}
@@ -201,10 +226,10 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			<MenuItem icon="info" hotkey="?" pressed={help.on} onClick={help.toggle} note="The map's controls and legend.">Help</MenuItem>
 			{about && <><h3>About this map</h3><p className={`explorer-about ${styles.about}`}>{about}</p></>}
 		</Menu>
-		<button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
+		{bar.on && <button type="button" className={styles.legend} title={`${legend.on ? "Hide" : "Show"} the legend, scale and position (H)`} onClick={legend.toggle}>
 			<Icon name={legend.on ? "eye-off" : "eye"} />
 			{/* In a narrow window an open panel has the legend's place, and only the scale is left to hide. */}
-			<span>{legend.on ? "Hide " : "Show "}<span className={styles.whole}>legend</span><span className={styles.part}>scale</span></span></button>
-		<FindBar />
+			<span>{legend.on ? "Hide " : "Show "}<span className={styles.whole}>legend</span><span className={styles.part}>scale</span></span></button>}
+		{bar.on && <FindBar />}
 	</div>;
 }

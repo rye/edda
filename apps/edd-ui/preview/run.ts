@@ -150,8 +150,10 @@ const spilledText = `() => {
 	return [...names];
 }`;
 
-/** Runs in the page: names what lies over something else beside the galaxy map, and a logo that no header holds. */
-const mapOverlaps = `() => {
+/** Runs in the page: names what lies over something else beside the galaxy map, a logo that no header holds, and what takes room from a map without its toolbar. */
+const mapOverlaps = `async () => {
+	// What measures itself, such as the map, can have its old size for a frame.
+	for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
 	const map = document.querySelector(".explorer:not([data-orrery])"), found = [];
 	if (!map) return found;
 	const boxes = selector => [...map.querySelectorAll(selector)].filter(element => element.checkVisibility()).map(element => {
@@ -163,11 +165,16 @@ const mapOverlaps = `() => {
 		const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left), high = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
 		if (wide > .5 && high > .5) found.push(a.name + " and " + b.name + " overlap by " + Math.round(wide) + " by " + Math.round(high) + " px");
 	}))));
-	compare([".explorer-legend", ".explorer-position", ".explorer-caption", ".explorer-panels > *", "[data-map-controls]", ".explorer-notices p"].map(boxes));
+	compare([".explorer-legend", ".explorer-position", ".explorer-caption", ".explorer-panels > *", "[data-map-controls]", ".explorer-notice", ".explorer-loading", ".explorer-toolbar[data-hidden] > * > button"].map(boxes));
 	compare([".explorer-legend-title", ".explorer-legend .density-ramp", ".explorer-legend-ends span", ".explorer-legend .explorer-spectrum", ".explorer-legend-keys", ".explorer-legend-help"].map(selector => boxes(selector)));
 	const header = document.querySelector("header");
 	// Without its links and fields, it is only as high as the logo.
 	if (header.offsetHeight < 40 && [...header.children].some(part => part.matches("a") && part.checkVisibility())) found.push("the logo shows without its header");
+	if (map.matches("[data-clear]")) {
+		if (["header", "header nav", "header nav a"].some(selector => document.querySelector(selector)?.checkVisibility())) found.push("shows the header or its links, which are hidden with the toolbar");
+		const { left, top, right, bottom } = map.querySelector(".explorer-stage").getBoundingClientRect();
+		if (Math.max(Math.abs(left), Math.abs(top), Math.abs(right - innerWidth), Math.abs(bottom - innerHeight)) > .5) found.push("does not give the map the whole window without the toolbar");
+	}
 	return found;
 }`;
 
@@ -225,7 +232,9 @@ const stationaryButtons = `async () => {
 /** Takes one screenshot, and returns what was wrong with the page. */
 async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, { width, height: visible, name }: Size) {
 	const problems: string[] = [];
-	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: visible });
+	// With a storage of its own, so what one page remembers does not change the next.
+	const { browserContextId } = await send("Target.createBrowserContext");
+	const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId, newWindow: true, width, height: visible });
 	const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 	const call = (method: string, params?: Params) => send(method, params, sessionId);
 	const evaluate = async (expression: string) => (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
@@ -257,7 +266,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		})`);
 		if (page.share !== undefined) await evaluate(`window.orreryHeld.show(${page.share}); new Promise(done => setTimeout(done, 400))`);
 		if (page.act) {
-			await evaluate(page.act);
+			const wrong = await evaluate(page.act);
+			if (Array.isArray(wrong)) problems.push(...wrong);
 			await evaluate("new Promise(done => setTimeout(done, 300))");
 		}
 		problems.push(...await evaluate(`(${mapOverlaps})()`), ...await evaluate(`(${coveredFacts})()`));
@@ -300,6 +310,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 	} finally {
 		listeners.delete(sessionId);
 		await send("Target.closeTarget", { targetId });
+		await send("Target.disposeBrowserContext", { browserContextId });
 	}
 	return problems.map(problem => `${page.name} at ${name}: ${problem}`);
 }

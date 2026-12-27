@@ -83,7 +83,7 @@
 	.explorer-names-list li button { min-width: 2.75rem; min-height: 2.75rem; }
 }
 /* The legend says it too, where there is room for one. */
-@media (width >= 52rem) { .explorer-potential > .explorer-potential-key { display: none; } }
+.explorer-potential > .explorer-potential-key { display: none; }
 /* The whole box folds and opens it. What explains more lies above that. */
 .explorer-legend {
 	position: absolute; left: .75rem; bottom: .75rem; width: 15.5rem; padding: .5rem .65rem; touch-action: pan-y;
@@ -142,6 +142,7 @@
 	.explorer-corner { left: .5rem; max-width: calc(100% - 1rem); }
 	/* The panels take the whole width, and the legend's place. */
 	.explorer-panels:not(:empty) ~ .explorer-legend, .explorer-panels:not(:empty) ~ .explorer-status > .explorer-caption { display: none; }
+	.explorer-potential > .explorer-potential-key { display: block; }
 	/* The scale beside it says how far away the camera is. */
 	.explorer-distance { display: none; }
 }

@@ -640,6 +640,10 @@ pub(crate) async fn serve(bridge: Bridge, config: Config) -> Result<()> {
 }
 
 #[cfg(all(test, unix))]
+#[path = "../tests/support/discovery.rs"]
+mod discovery;
+
+#[cfg(all(test, unix))]
 #[expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 mod tests {
 	use super::*;
@@ -986,17 +990,7 @@ mod tests {
 		let value: Value = serde_json::from_slice(
 			&axum::body::to_bytes(response.into_body(), MAX_RESPONSE).await?,
 		)?;
-		ensure!(
-			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 45
-					&& rows.iter().any(|r| r["name"] == "galaxy_stations")
-					&& rows.iter().any(|r| r["name"] == "galaxy_bodies")
-					&& rows.iter().any(|r| r["name"] == "get_current_route")
-					&& rows.iter().any(|r| r["name"] == "get_commander_context")
-					&& rows.iter().any(|r| r["name"] == "recent_commander_events")
-			}),
-			"official SDK tool inventory differs from the expected contract"
-		);
+		discovery::validate_discovery(&value["result"])?;
 		for (name, value, code) in [
 			("authorization", "Bearer invalid", StatusCode::UNAUTHORIZED),
 			("host", "evil.example", StatusCode::FORBIDDEN),

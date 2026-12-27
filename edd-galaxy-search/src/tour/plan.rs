@@ -4,9 +4,19 @@
 //! It adds the stop that brings the most for its cost, again and again, then looks for a
 //! shorter order and for stops that are better replaced. It starts over with other first
 //! stops and keeps the best. This finds good tours, and does not prove that one is best.
+//!
+//! If a tour has as many stops as it may, a place in it is worth something too. Then it
+//! tries again with a price for each stop, so that a few rich ones win over many quick
+//! poor ones.
 
-/// The most stops of a tour, without its end.
-pub(super) const MOST_VISITS: usize = 24;
+/// The most stops of a tour, without its end. The plotter takes 64 places with the start
+/// and the ends to choose from, and an expedition keeps as many stops.
+pub(super) const MOST_VISITS: usize = 48;
+/// What a place in a full tour costs, in shares of all the time or jumps.
+const PLACE_PRICES: [f64; 3] = [1.0, 4.0, 20.0];
+/// A stop like one that the tour has counts for so much of its worth, and one like two of
+/// them for so much of that.
+const ALIKE: f64 = 0.6;
 /// First stops to begin with.
 const BEGINNINGS: usize = 10;
 /// Jumps are what a detour costs. The time counts a little, so that of two equal
@@ -30,6 +40,8 @@ pub(super) struct Spot {
 	pub order: Option<usize>,
 	/// Not to be used now.
 	pub banned: bool,
+	/// Small numbers that stops of the same kind share. More of the same counts for less.
+	pub groups: Vec<usize>,
 }
 
 /// All places have an index: the start is 0, then come the spots, then the ends.
@@ -44,6 +56,7 @@ pub(super) struct Problem {
 	pub jump_seconds: f64,
 	pub most_seconds: Option<f64>,
 	pub most_jumps: Option<f64>,
+	pub most_visits: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +96,8 @@ struct Exit {
 pub(super) struct Solver<'a> {
 	problem: &'a Problem,
 	exits: Vec<Exit>,
+	/// What each stop costs besides its time and jumps.
+	place_price: f64,
 	/// Comparisons that are left.
 	work: u32,
 }
@@ -95,6 +110,7 @@ impl<'a> Solver<'a> {
 		Self {
 			problem,
 			exits,
+			place_price: 0.0,
 			work,
 		}
 	}
@@ -112,8 +128,29 @@ impl<'a> Solver<'a> {
 		if !self.fits(&best) {
 			return best;
 		}
+		best = self.solve_from(&base, best);
+		if best.visits.len() >= self.problem.most_visits {
+			let share = self.share();
+			for price in PLACE_PRICES {
+				self.place_price = share * price;
+				best = self.solve_from(&base, best);
+			}
+			self.place_price = 0.0;
+		}
+		best
+	}
+
+	/// What one of all the stops may take, in the measure of the limit that matters.
+	#[expect(clippy::cast_precision_loss, reason = "a few stops")]
+	fn share(&self) -> f64 {
+		let limit = self.problem.most_jumps.or(self.problem.most_seconds);
+		(limit.unwrap_or(3600.0) / self.problem.most_visits as f64).max(1.0)
+	}
+
+	/// The best tour with the pinned stops, or the one from before if that is better.
+	fn solve_from(&mut self, base: &[Visit], mut best: Tour) -> Tour {
 		let mut beginnings: Vec<_> = (0..self.problem.spots.len())
-			.filter(|spot| self.is_free(&base, *spot))
+			.filter(|spot| self.is_free(base, *spot))
 			.collect();
 		let most = |spot: &usize| {
 			let steps = &self.problem.spots[*spot].steps;
@@ -122,7 +159,7 @@ impl<'a> Solver<'a> {
 		beginnings.sort_by(|a, b| most(b).total_cmp(&most(a)).then(a.cmp(b)));
 		beginnings.truncate(BEGINNINGS);
 		for beginning in std::iter::once(None).chain(beginnings.into_iter().map(Some)) {
-			let mut tour = self.measure(base.clone());
+			let mut tour = self.measure(base.to_vec());
 			if let Some(spot) = beginning {
 				let Some(with) = self.with_best(&tour, spot) else {
 					continue;
@@ -235,8 +272,49 @@ impl<'a> Solver<'a> {
 		tour.jumps += exit.jumps;
 		tour.seconds += exit.seconds + tour.jumps * self.problem.jump_seconds;
 		tour.end = exit.end;
+		if self.has_groups() {
+			tour.worth = self.worth_of_kinds(&visits);
+		}
 		tour.visits = visits;
 		tour
+	}
+
+	fn has_groups(&self) -> bool {
+		self.problem
+			.spots
+			.iter()
+			.any(|spot| !spot.groups.is_empty())
+	}
+
+	/// The worth if more of the same counts for less, the best of each kind in full.
+	fn worth_of_kinds(&self, visits: &[Visit]) -> f64 {
+		let worth = |visit: &Visit| self.problem.spots[visit.spot].steps[visit.tasks].worth;
+		let mut order: Vec<_> = visits.iter().collect();
+		order.sort_by(|a, b| worth(b).total_cmp(&worth(a)).then(a.spot.cmp(&b.spot)));
+		let mut sum = 0.0;
+		let mut seen = Vec::new();
+		for visit in order {
+			sum += worth(visit) * self.left_of(&seen, visit.spot);
+			self.count(&mut seen, visit.spot);
+		}
+		sum
+	}
+
+	/// Counts the groups of a stop.
+	fn count(&self, seen: &mut Vec<i32>, spot: usize) {
+		for group in &self.problem.spots[spot].groups {
+			if seen.len() <= *group {
+				seen.resize(group + 1, 0);
+			}
+			seen[*group] += 1;
+		}
+	}
+
+	/// How much of its worth a stop has beside these.
+	fn left_of(&self, seen: &[i32], spot: usize) -> f64 {
+		let groups = &self.problem.spots[spot].groups;
+		let alike = groups.iter().map(|group| seen.get(*group).unwrap_or(&0));
+		ALIKE.powi(alike.sum())
 	}
 
 	pub(super) fn fits(&self, tour: &Tour) -> bool {
@@ -266,15 +344,21 @@ impl<'a> Solver<'a> {
 
 	/// The tour with this spot, with its first task, where it costs the least.
 	fn with_best(&mut self, tour: &Tour, spot: usize) -> Option<Tour> {
-		let (_, visit, gap) = self.best_place(tour, spot)?;
+		let (_, visit, gap) = self.best_place(tour, spot, &[])?;
 		let mut visits = tour.visits.clone();
 		visits.insert(gap, visit);
 		Some(self.measure(visits))
 	}
 
 	/// The worth for its price, and where.
-	fn best_place(&mut self, tour: &Tour, spot: usize) -> Option<(f64, Visit, usize)> {
+	fn best_place(
+		&mut self,
+		tour: &Tour,
+		spot: usize,
+		seen: &[i32],
+	) -> Option<(f64, Visit, usize)> {
 		let step = self.problem.spots[spot].steps.get(1)?;
+		let worth = step.worth * self.left_of(seen, spot);
 		let mut best: Option<(f64, Visit, usize)> = None;
 		for gap in 0..=tour.visits.len() {
 			self.work = self.work.saturating_sub(1);
@@ -286,7 +370,7 @@ impl<'a> Solver<'a> {
 			if !self.fits_in(tour.jumps + jumps, tour.seconds + seconds) {
 				continue;
 			}
-			let rate = step.worth / self.price(jumps, seconds);
+			let rate = worth / (self.price(jumps, seconds) + self.place_price);
 			if best.is_none_or(|(most, ..)| rate > most) {
 				best = Some((rate, Visit { spot, tasks: 1 }, gap));
 			}
@@ -298,6 +382,10 @@ impl<'a> Solver<'a> {
 	fn fill(&mut self, mut tour: Tour, not: Option<usize>, may: impl Fn(&Spot) -> bool) -> Tour {
 		while !self.is_exhausted() {
 			let mut best: Option<(f64, Visit, usize)> = None;
+			let mut seen = Vec::new();
+			for visit in &tour.visits {
+				self.count(&mut seen, visit.spot);
+			}
 			for (place, visit) in tour.visits.iter().enumerate() {
 				let steps = &self.problem.spots[visit.spot].steps;
 				let Some(next) = steps.get(visit.tasks + 1) else {
@@ -307,7 +395,14 @@ impl<'a> Solver<'a> {
 				if !self.fits_in(tour.jumps, tour.seconds + seconds) {
 					continue;
 				}
-				let rate = (next.worth - steps[visit.tasks].worth) / self.price(0.0, seconds);
+				let more = next.worth - steps[visit.tasks].worth;
+				let alike = (
+					self.left_of(&seen, visit.spot),
+					&self.problem.spots[visit.spot],
+				);
+				// It is one of those that it is like.
+				let groups = i32::try_from(alike.1.groups.len()).unwrap_or(0);
+				let rate = more * alike.0 / ALIKE.powi(groups) / self.price(0.0, seconds);
 				if best.is_none_or(|(most, ..)| rate > most) {
 					let visit = Visit {
 						spot: visit.spot,
@@ -316,13 +411,13 @@ impl<'a> Solver<'a> {
 					best = Some((rate, visit, place));
 				}
 			}
-			if tour.visits.len() < MOST_VISITS {
+			if tour.visits.len() < self.problem.most_visits {
 				for spot in 0..self.problem.spots.len() {
 					let is_wanted = not != Some(spot) && may(&self.problem.spots[spot]);
 					if !is_wanted || !self.is_free(&tour.visits, spot) {
 						continue;
 					}
-					if let Some(place) = self.best_place(&tour, spot)
+					if let Some(place) = self.best_place(&tour, spot, &seen)
 						&& best.is_none_or(|(most, ..)| place.0 > most)
 					{
 						best = Some(place);
@@ -436,6 +531,7 @@ mod tests {
 			pinned: false,
 			order: None,
 			banned: false,
+			groups: Vec::new(),
 		}
 	}
 
@@ -450,6 +546,7 @@ mod tests {
 			jump_seconds: 60.0,
 			most_seconds: Some(minutes * 60.0),
 			most_jumps: None,
+			most_visits: 24,
 		}
 	}
 
@@ -598,6 +695,7 @@ mod tests {
 				jump_seconds: 60.0,
 				most_seconds: Some(2400.0),
 				most_jumps: None,
+				most_visits: 24,
 			};
 			let mut solver = Solver::new(&problem, WORK);
 			let tour = solver.solve();
@@ -606,6 +704,43 @@ mod tests {
 			possible += best(&problem, &mut Vec::new());
 		}
 		assert!(found >= 0.98 * possible, "{found} of {possible}");
+	}
+
+	/// Forty quick poor stops and as many rich ones as a tour can have.
+	#[test]
+	fn poor_stops_do_not_take_the_places_of_rich_ones() {
+		let poor = (0..40).map(|_| spot(&[(60.0, 3.0)]));
+		let rich = (0..24).map(|_| spot(&[(1200.0, 11.0)]));
+		let spots: Vec<_> = poor.chain(rich).collect();
+		let problem = line(&vec![0.0; spots.len() + 1], spots, vec![], 1200.0);
+		let mut solver = Solver::new(&problem, WORK);
+		let tour = solver.solve();
+		assert!(solver.fits(&tour) && tour.visits.len() == 24);
+		assert!(tour.worth >= 0.95 * 264.0, "{} of 264", tour.worth);
+	}
+
+	#[test]
+	fn a_tour_has_some_of_each_kind_and_not_all_at_its_start() {
+		// Ten of one kind, then a single one of another that is worth half as much.
+		let many = (0..10).map(|_| Spot {
+			groups: vec![0, 2],
+			..spot(&[(60.0, 10.0)])
+		});
+		let other = Spot {
+			groups: vec![1, 3],
+			..spot(&[(60.0, 5.0)])
+		};
+		let spots: Vec<_> = many.chain([other]).collect();
+		let mut problem = line(&[0.0; 12], spots, vec![], 60.0);
+		problem.most_visits = 3;
+		let (visits, tour) = solve(&problem);
+		assert!(visits.contains(&(10, 1)), "{visits:?}");
+		// The second of a kind at the same part of the way counts for 0.36.
+		assert!(
+			(tour.worth - (10.0 + 3.6 + 5.0)).abs() < 1e-9,
+			"{}",
+			tour.worth
+		);
 	}
 
 	#[test]

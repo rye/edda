@@ -715,6 +715,7 @@ impl Planner<'_> {
 				pinned: asked.is_some_and(|(_, pinned)| *pinned),
 				order: asked.map(|(place, _)| *place),
 				banned: false,
+				groups: Vec::new(),
 			}
 		});
 		let direct = jumps[0].last().copied().unwrap_or_default();
@@ -731,6 +732,7 @@ impl Planner<'_> {
 			jump_seconds: self.pace.jump.value.likely,
 			most_seconds: budget.map(|time| time - self.search.reserve()),
 			most_jumps: is_scenic.then(|| direct + f64::from(self.search.extra())),
+			most_visits: MOST_VISITS,
 			jumps,
 		}
 	}

@@ -6,7 +6,7 @@ import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { sessionContext } from "../src/next/access";
 import { MapTilesView } from "../src/next/backend/map-tiles";
-import { differences, findings, phaseOf, reasonText, type TilesFeed } from "../src/next/backend/tiles";
+import { differences, findings, phaseOf, reasonText, tileAlerts, type TilesFeed } from "../src/next/backend/tiles";
 import { tilesFeed, tileScenarios, type TileScenario } from "./tiles-fixtures";
 
 const now = Date.now();
@@ -33,6 +33,9 @@ test.each<[TileScenario, string | undefined, string[]]>([
 	["tiles-publishing", "running", ["Publishing the new map", "cannot be stopped"]],
 	["tiles-automatic", "none", ["The next one starts in"]],
 	["tiles-full", "none", ["not enough free disk space"]],
+	["tiles-memory", "none", ["more memory than the 1 GiB"]],
+	["tiles-review", "ready", ["Check the problems"]],
+	["tiles-leftover", "leftover", ["Cleanup failed", "the cleanup after it failed", "Go back to it"]],
 	["tiles-off", "none", ["The maintenance service is not running"]],
 	["tiles-migration", undefined, ["The database was not migrated"]],
 ])("%s says what there is to know and to do", (scenario, phase, expected) => {
@@ -61,6 +64,17 @@ test("an unknown count is not zero, and unknown codes still get a sentence", () 
 	expect(unscanned()?.live).toBeUndefined();
 	expect(findings(["something_new"], fresh)).toMatchObject([{ warning: true }]);
 	expect(reasonText("something_new")).toContain("log of the maintenance service");
+});
+
+test("Status names what happened without anybody at this page", () => {
+	const title = (scenario: TileScenario, changes = {}) => tileAlerts({ ...tilesFeed(scenario, now).job!, ...changes }).map(({ title }) => title);
+	expect(title("tiles-review")).toEqual(["A new galaxy map waits for you"]);
+	expect(title("tiles-leftover")).toEqual(["Old galaxy maps could not be removed"]);
+	expect(title("tiles-failed", { is_automatic: true })).toEqual(["The automatic build of the galaxy map failed"]);
+	// Whoever asked for a build looks at this page.
+	for (const scenario of ["tiles-ready", "tiles-failed", "tiles-live", "tiles-automatic", "tiles-building"] as const) expect(title(scenario)).toEqual([]);
+	expect(title("tiles-building", { is_automatic: true })).toEqual([]);
+	expect(tileAlerts(undefined)).toEqual([]);
 });
 
 let window: Window, root: Root | undefined, mount: HTMLDivElement;
@@ -115,6 +129,36 @@ test.each<[TileScenario, string[], object]>([
 	expect(sent).toEqual([expected]);
 	// Until the feed shows the request, nothing else can be asked.
 	for (const name of ["Build a new map", "Publish", "Discard", "Continue"]) expect(button(name)?.disabled ?? true).toBe(true);
+});
+
+test("a question about one map is not answered for another", async () => {
+	await open("tiles-ready");
+	await press("Publish");
+	const feed = tilesFeed("tiles-ready", now);
+	feed.job!.status!.build!.generation = "14";
+	await act(async () => root!.render(view(feed)));
+	expect(button("Publish it")).toBeUndefined();
+	await press("Publish");
+	await press("Publish it");
+	expect(sent).toEqual([{ tiles: "publish", generation: "14", apply: true }]);
+});
+
+test("an accepted request is confirmed in words, and the keyboard goes there", async () => {
+	await open("tiles-ready");
+	button("Publish")!.focus();
+	await press("Publish");
+	await press("Publish it");
+	const status = mount.querySelector("[role=status]")!;
+	expect(status.textContent).toContain("Asked");
+	expect(window.document.activeElement).toBe(status as never);
+});
+
+test("a cleanup that failed can be tried again, and nothing says that it waits or that the old map stays", async () => {
+	await open("tiles-leftover");
+	expect(mount.textContent).toContain("The new map is live, but the cleanup");
+	for (const words of ["live one stays", "It starts within"]) expect(mount.textContent).not.toContain(words);
+	await press("Try again");
+	expect(sent).toEqual([{ tiles: "publish", generation: "13", apply: true }]);
 });
 
 test("a confirmation can be taken back, and the keyboard stays where it was", async () => {

@@ -1,6 +1,7 @@
 /** The galaxy map's tiles in words: what is live, what runs, and what the check before publishing found. */
 import { bytes, number, type Feed } from "../feeds";
 import { duration } from "../timeline-data";
+import type { Alert } from "./maintenance";
 
 /** How a build finds the systems without a scan. */
 export type Check = "bodies" | "totals";
@@ -26,6 +27,8 @@ export interface TileStatus {
 	activity: "idle" | "measuring" | "building" | "publishing" | "discarding" | "removing";
 	waiting: string | null; is_stopping: boolean; other_build: boolean; has_volume: boolean;
 	room: { needed_bytes: number; free_bytes: number } | null; next_automatic_at: string | null;
+	/** What a build could take now. Null if the server does not say. */
+	available_memory_bytes: number | null;
 	/** The generation that going back would show. Null if that is impossible now. */
 	back_to: string | null; build: TileBuild | null;
 	/** Old maps that nobody needs. Pages from before an update may still ask for the last one of a format. */
@@ -44,11 +47,12 @@ export interface TileJob {
 export interface TilesFeed extends Feed { job?: TileJob; maps?: TileMap[] }
 
 /** What the panel about the new map shows. */
-export type Phase = "none" | "waiting" | "running" | "stopped" | "stuck" | "ready";
-export function phaseOf({ status, is_wanted, is_waiting }: TileJob): Phase {
+export type Phase = "none" | "waiting" | "running" | "stopped" | "stuck" | "ready" | "leftover";
+export function phaseOf({ status, is_wanted, is_waiting, failure }: TileJob): Phase {
 	const { activity, build } = status ?? {};
 	if (activity && activity !== "idle") return "running";
-	if (is_waiting || is_wanted || build?.step === "prune") return "waiting";
+	if (is_waiting || is_wanted) return "waiting";
+	if (build?.step === "prune") return failure ? "leftover" : "waiting";
 	if (!build) return "none";
 	return build.trouble ? "stuck" : build.is_staged ? "ready" : "stopped";
 }
@@ -143,8 +147,20 @@ const reasons: Record<string, string> = {
 	measure_failed: `The size could not be estimated. ${log}`,
 	build_failed: `The build failed three times and was given up. What is done is kept. ${log}`,
 	publish_failed: `The new map could not be published, and the live one stays. ${log}`,
+	prune_failed: "The new map is live, but the cleanup after it failed. Older maps still take space, and no new build can start. The service tries again in a few hours.",
 	discard_failed: `The build could not be discarded completely. Try again. ${log}`,
 	remove_failed: `The old map could not be removed completely. Try again. ${log}`,
 	roll_back_failed: `Going back failed, and the live map stays. ${log}`,
 };
 export const reasonText = (reason: string) => reasons[reason] ?? `This did not work. ${log}`;
+
+/** What happened without anybody at this page, and needs a look. */
+export function tileAlerts(job?: TileJob): Alert[] {
+	if (!job) return [];
+	const alert = (title: string, detail: string): Alert[] => [{ id: "tiles", level: "warning", title, details: [detail], links: ["tiles"] }];
+	const phase = phaseOf(job);
+	if (phase === "leftover") return alert("Old galaxy maps could not be removed", reasonText("prune_failed"));
+	if (!job.is_automatic || phase === "running" || phase === "waiting") return [];
+	if (phase === "ready") return alert("A new galaxy map waits for you", "It was built automatically, but did not publish itself. Check it, then publish or discard it. No other automatic build starts before that.");
+	return job.failure ? alert("The automatic build of the galaxy map failed", reasonText(job.failure)) : [];
+}

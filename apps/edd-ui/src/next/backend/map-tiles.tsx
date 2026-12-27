@@ -11,6 +11,9 @@ type Ask =
 	| { tiles: "discard" | "publish" | "roll_back" | "remove"; generation: string } | { tiles: "schedule"; every_days: number };
 type Send = (ask: Ask) => void;
 
+const asked: Record<Ask["tiles"], string> = {
+	measure: "for an estimate", build: "for a build", stop: "to stop", discard: "to discard the build", publish: "to publish the new map", roll_back: "to go back to the kept map", remove: "to remove the old map", schedule: "",
+};
 const answers: Record<string, string> = {
 	request_pending: "Something else was asked just before, maybe by another administrator. Nothing was changed. Look below, then try again.",
 	request_unavailable: "Nothing was asked. The maintenance service is not running, or the dashboard’s database login lacks the permission.",
@@ -32,14 +35,15 @@ export function MapTilesView({ feed, error }: { feed?: TilesFeed; error?: string
 	const [busy, setBusy] = useState(false);
 	const [answer, setAnswer] = useState<{ tone: Tone; text: string }>();
 	/** The feed can repeat an older sample after a request, so nothing else can be pressed until it shows the new one. */
-	const [accepted, setAccepted] = useState<{ before: string | null }>();
+	const [accepted, setAccepted] = useState<{ before: string | null; ask: Ask["tiles"] }>();
 	const pending = useRef(false);
 	const answered = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		if (!busy) pending.current = false;
+		if (busy) return;
+		pending.current = false;
 		// The button that had the focus can be gone now, and the keyboard would start again at the top.
-		if (answer && !busy && (document.activeElement === document.body || document.activeElement?.matches(":disabled"))) answered.current?.focus({ preventScroll: true });
-	}, [answer, busy]);
+		if ((answer || accepted) && (document.activeElement === document.body || document.activeElement?.matches(":disabled"))) answered.current?.focus({ preventScroll: true });
+	}, [answer, accepted, busy]);
 
 	if (credentials.canMaintain === false) return null;
 	if (!feed) return error ? <Notice tone="danger">The state of the map cannot be read. This page keeps trying.</Notice> : <Panel><Loading label="Reading the state of the map…" lines={5} /></Panel>;
@@ -57,23 +61,25 @@ export function MapTilesView({ feed, error }: { feed?: TilesFeed; error?: string
 		pending.current = true;
 		setBusy(true);
 		setAnswer(undefined);
+		setAccepted(undefined);
 		const outcome = await request(ask, credentials.token);
 		if (outcome === "queued") {
 			if (ask.tiles === "schedule") setAnswer({ tone: "ok", text: ask.every_days ? "Automatic builds are on." : "Automatic builds are off." });
-			else setAccepted({ before: job?.commanded_at ?? null });
+			else setAccepted({ before: job?.commanded_at ?? null, ask: ask.tiles });
 		} else setAnswer({ tone: "warn", text: answers[outcome] ?? answers.unknown });
 		if (outcome === "refused") credentials.onRefused?.(answers.refused);
 		else await client.invalidateQueries({ queryKey: ["tiles", credentials.revision] });
 		setBusy(false);
 	}
 	const isAsked = accepted !== undefined && accepted.before === job.commanded_at;
+	const said = answer ?? (accepted && (isAsked || job.is_waiting) ? { tone: "info" as const, text: `Asked ${asked[accepted.ask]}. The maintenance service takes it within a few seconds.` } : undefined);
 	const current = isAsked ? { ...job, is_waiting: true } : job;
 	const live = maps.find(({ state }) => state === "live"), kept = maps.find(({ state }) => state === "kept");
 	const props = { job: current, live, send: (ask: Ask) => void send(ask), disabled: busy || isAsked || Boolean(error) || !job.worker_ready };
 	return <>
 		{error && <Notice tone="warn">The last request to the server failed, so this may have changed since. This page keeps trying.</Notice>}
 		{!job.worker_ready && <Notice tone="warn">The maintenance service is not running, or it is an older version that builds no maps. Nothing can be built, published or undone until it is back. This page notices by itself.</Notice>}
-		<div ref={answered} tabIndex={-1} role="status">{answer && <Notice tone={answer.tone}>{answer.text}</Notice>}</div>
+		<div ref={answered} tabIndex={-1} role="status">{said && <Notice tone={said.tone}>{said.text}</Notice>}</div>
 		<LivePanel {...props} kept={kept} others={maps.filter(({ state }) => state === "old" || state === "withdrawn")} />
 		<NewPanel {...props} />
 		<AutomaticPanel {...props} disabled={busy || Boolean(error)} />
@@ -97,7 +103,8 @@ async function request(ask: Ask, token?: string): Promise<string> {
 	}
 }
 
-/** A button that asks once more, in its place, before anything happens. Escape takes it back. */
+/** A button that asks once more, in its place, before anything happens. Escape takes it back.
+ * Its `key` has to be the map that the question is about, so that nobody confirms something for another one. */
 function Confirm({ label, name, question, yes, disabled, look, onConfirm }: { label: string; /** For screen readers, if several have the same label. */ name?: string; question: ReactNode; yes: string; disabled: boolean; look?: "primary"; onConfirm: () => void }) {
 	const [open, setOpen] = useState(false);
 	const id = useId();
@@ -145,7 +152,7 @@ function LivePanel({ job, live, kept, others, send, disabled }: PanelProps & { k
 				{kept && <>
 					<p><strong>The map before it is kept.</strong> Its data is from <Ago time={kept.started_at} />, with {number(kept.numbers.systems)} systems, {bytes(kept.numbers.payload_bytes)}, in format {kept.format}.</p>
 					{status?.back_to === kept.generation
-						? <div className={styles.go}><Confirm label="Go back to it" yes="Go back" disabled={disabled || !isIdle} onConfirm={() => send({ tiles: "roll_back", generation: live.generation })}
+						? <div className={styles.go}><Confirm key={`${live.generation}-${kept.generation}`} label="Go back to it" yes="Go back" disabled={disabled || !isIdle} onConfirm={() => send({ tiles: "roll_back", generation: live.generation })}
 							question={<>Show the map from {relativeTime(Date.parse(kept.started_at), now)} again? The live one is withdrawn, and only a new build brings its data back.{lacking(kept.format) && ` ${lacking(kept.format)!.replace("This map", "The kept map").replace(/ A new build.*/, "")}`}</>} /></div>
 						: <p className={styles.quiet}>{build ? "Going back is possible when the new map is published or discarded." : "Going back to it is impossible, because the maps do not fit together."}</p>}
 				</>}
@@ -170,13 +177,13 @@ function OldMap({ map, found, send, disabled }: { map: TileMap; found?: { last_o
 }
 
 const badges: Record<ReturnType<typeof phaseOf>, [string, Tone] | undefined> = {
-	none: undefined, waiting: ["Waiting", "warn"], running: ["Running", "accent"], stopped: ["Stopped", "quiet"], stuck: ["Needs a decision", "warn"], ready: ["Ready to publish", "ok"],
+	none: undefined, waiting: ["Waiting", "warn"], running: ["Running", "accent"], stopped: ["Stopped", "quiet"], stuck: ["Needs a decision", "warn"], ready: ["Ready to publish", "ok"], leftover: ["Cleanup failed", "warn"],
 };
 
 function NewPanel({ job, live, send, disabled }: PanelProps) {
 	const { status } = job;
 	const phase = phaseOf(job), build = status?.build;
-	const problem = job.is_waiting ? undefined : job.refusal ?? job.failure;
+	const problem = job.is_waiting || phase === "leftover" ? undefined : job.refusal ?? job.failure;
 	const isDoubtful = phase === "ready" && build?.numbers && findings(build.problems ?? [], build.numbers).some(({ warning }) => warning);
 	const badge: [string, Tone] | undefined = isDoubtful ? ["Check the problems", "danger"] : badges[phase];
 	return <Panel title="New map" actions={badge && <Badge tone={badge[1]}>{badge[0]}</Badge>}
@@ -186,6 +193,7 @@ function NewPanel({ job, live, send, disabled }: PanelProps) {
 			{status?.other_build && phase !== "waiting" && <Notice tone="info">A build that was started on the command line is running.</Notice>}
 			{phase === "none" ? <StartForm job={job} send={send} disabled={disabled} />
 				: phase === "ready" && build?.numbers ? <Review job={job} live={live} send={send} disabled={disabled} />
+				: phase === "leftover" ? <Leftover job={job} send={send} disabled={disabled} />
 				: phase === "waiting" || phase === "running" ? <Progress job={job} send={send} disabled={disabled} />
 				: <Unfinished job={job} send={send} disabled={disabled} />}
 		</div>
@@ -214,9 +222,17 @@ function Progress({ job, send, disabled }: Omit<PanelProps, "live">) {
 	</>;
 }
 
+function Leftover({ job, send, disabled }: Omit<PanelProps, "live">) {
+	const { generation } = job.status!.build!;
+	return <>
+		<Notice tone="warn">{reasonText("prune_failed")}</Notice>
+		<div className={styles.go}><Button look="primary" disabled={disabled} onClick={() => send({ tiles: "publish", generation })}>Try again</Button></div>
+	</>;
+}
+
 function Discard({ job, send, disabled }: Omit<PanelProps, "live">) {
 	const generation = job.status?.build?.generation;
-	return generation === undefined ? null : <Confirm label="Discard" yes="Discard it" disabled={disabled} onConfirm={() => send({ tiles: "discard", generation })}
+	return generation === undefined ? null : <Confirm key={generation} label="Discard" yes="Discard it" disabled={disabled} onConfirm={() => send({ tiles: "discard", generation })}
 		question="Discard the unfinished map? Everything it has read and drawn is deleted. The live map stays as it is." />;
 }
 
@@ -249,7 +265,7 @@ function Review({ job, live, send, disabled }: PanelProps) {
 		<Table label="The new map beside the live one" columns={columns} rows={differences(numbers, live?.numbers)} rowKey={row => row.id} />
 		<Facts min="9rem" facts={[["Format", `${build.format}${live && live.format !== build.format ? `, the live map has ${live.format}` : ""}`], ...build.unscanned_check ? [["Check for scans", checks[build.unscanned_check].label] as [string, ReactNode]] : []]} />
 		<div className={styles.go}>
-			<Confirm label="Publish" look="primary" yes={warnings ? "Publish it anyway" : "Publish it"} disabled={disabled} onConfirm={() => send({ tiles: "publish", generation: build.generation })}
+			<Confirm key={build.generation} label="Publish" look="primary" yes={warnings ? "Publish it anyway" : "Publish it"} disabled={disabled} onConfirm={() => send({ tiles: "publish", generation: build.generation })}
 				question={warnings ? `The check found ${warnings === 1 ? "a problem" : `${warnings} problems`}. Publish this map for everyone anyway?` : `Publish this map for everyone?${live ? " The live one is kept, so you can go back to it." : ""}`} />
 			<Discard job={job} send={send} disabled={disabled} />
 		</div>
@@ -262,6 +278,7 @@ function StartForm({ job, send, disabled }: Omit<PanelProps, "live">) {
 	const measured = estimate?.check === check ? estimate : undefined;
 	const room = measured && status?.room;
 	const isFull = room ? room.needed_bytes > room.free_bytes : false;
+	const memory = status?.available_memory_bytes;
 	const isOff = disabled || status?.has_volume === false;
 	return <>
 		{status?.has_volume === false && <Notice tone="info">{reasonText("no_volume")}</Notice>}
@@ -276,6 +293,7 @@ function StartForm({ job, send, disabled }: Omit<PanelProps, "live">) {
 			]} />
 			<p className={styles.quiet}>Estimated from a sample <Ago time={measured.at} />. Imports that are due go first, and add to the time.</p>
 		</> : <p className={styles.quiet}>Nothing is estimated for this choice yet. An estimate reads a sample of the systems and changes nothing. A build makes one first, and does not start if the space is not enough.</p>}
+		{measured && memory != null && measured.memory_bytes > memory && <Notice tone="warn">This may need more memory than the {bytes(memory)} that the server has free now. The build can then end the maintenance service, which starts over from the last safe point and gives up after three times.</Notice>}
 		{isFull && <Notice tone="danger">{reasonText("no_space")}</Notice>}
 		<div className={styles.go}>
 			<Button look="primary" disabled={isOff || isFull} onClick={() => send({ tiles: "build", unscanned_check: check })}>Build a new map</Button>
@@ -298,6 +316,7 @@ function AutomaticPanel({ job, send, disabled }: PanelProps) {
 			{every_days != null && next !== undefined && job.worker_ready && <p>{status?.build ? "The next one waits until the unfinished map is published or discarded."
 				: job.is_wanted ? "A build is on its way."
 				: next <= now ? "The next one starts within a few seconds." : <>The next one starts {relativeTime(next, now)}.</>}</p>}
+			{every_days == null && job.is_wanted && job.is_automatic && status?.build && <p>The build that is running goes on, and then waits here for you.</p>}
 			<p className={styles.quiet}>An automatic build uses the same check for scans as the live map. It publishes itself only if the live map has the same format and the new numbers hold up against it. Otherwise it waits here for you.</p>
 		</div>
 	</Panel>;

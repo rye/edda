@@ -517,14 +517,17 @@ does the work, with its own login. It always builds format 3.
   older format lacks. The map before it is kept, and **Go back to it** withdraws the live one.
   Older maps are listed with their size, and **Remove** deletes one of them. Nothing removes
   the last two maps of an older format otherwise.
-- **New map** estimates time, disk space and memory from a sample, then builds. A build can
+- **New map** estimates time, disk space and memory from a sample, then builds. It warns if the
+  server has less free memory than that. A build can
   be stopped and continued. It is never published by itself, except by an automatic build
   that finds nothing wrong.
 - The check before **Publish** compares the numbers with the live map. It warns if the new map
   has over 1% fewer systems or over 5% fewer tiles, if the share of systems left out is over
   one percentage point higher, and if no system or every system counts as unscanned.
 - **Automatic builds** are off at first. They publish themselves only if the live map has the
-  same format and the check finds nothing. Otherwise the new map waits.
+  same format and the check finds nothing. Otherwise the new map waits, and **Status** says
+  so. After a change to **Never**, a build that is running goes on and then waits too. A build
+  that someone began on the command line is never published automatically.
 
 Publishing, discarding, removing and going back ask for a confirmation. All of it needs the
 permission to change `Resource::Maintenance`.
@@ -616,8 +619,9 @@ installed app can still open a cached legacy shell while offline.
 **Urgent** is a feed that is not capturing or a broken Spansh chain. **Warning**
 covers a feed that falls behind, further warnings on a healthy feed, rejected
 messages that are still kept, coverage gaps nobody accepted, a failed check,
-failed archive recovery, and a schedule that is stopped or was more than 10
-minutes overdue when the server read its status. **Unknown** names what cannot be
+failed archive recovery, a schedule that is stopped or was more than 10
+minutes overdue when the server read its status, and an [automatic map build](#map-tiles)
+that failed or waits for a check. **Unknown** names what cannot be
 checked, so a missing or old report never reads as a clean one. A report is old
 30 seconds after this browser last received it, whatever the server's clock says.
 A page that was hidden shows **Checking…** for up to 10 seconds first.

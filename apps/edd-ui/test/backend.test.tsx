@@ -19,7 +19,7 @@ import { feedFixtures } from "./next-fixtures";
 const shared = ["/dashboard/session", "/v1/dashboard/commanders", "/v1/dashboard/events", "/v1/galaxy/systems"];
 const feeds: Record<string, string[]> = {
 	coverage: ["/v1/dashboard/galaxy/coverage", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports"],
-	status: ["/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports"],
+	status: ["/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports", "/v1/dashboard/galaxy/tiles"],
 	ingest: ["/v1/dashboard/eddn", "/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status"],
 	events: [],
 	backfill: ["/v1/dashboard/galaxy/imports"],

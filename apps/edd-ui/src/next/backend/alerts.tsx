@@ -28,6 +28,7 @@ const targets: Record<AlertLink, { to: string; label: string }> = {
 	ingest: { to: "/backend/ingest", label: "Open Live capture" },
 	backfill: { to: "/backend/backfill", label: "Open Import worker" },
 	coverage: { to: "/backend/coverage", label: "Open Coverage & imports" },
+	tiles: { to: "/backend/map-tiles", label: "Open Map tiles" },
 };
 const tones: Record<Alert["level"], Tone> = { urgent: "danger", warning: "warn", unknown: "quiet" };
 

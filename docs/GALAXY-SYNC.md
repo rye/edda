@@ -1168,10 +1168,14 @@ be able to write to its root. If its login does not own the schema, it needs `SE
 
 A stop of the service saves a checkpoint, and the next start goes on. If the service ended
 three times in the middle, or a build failed three times, it is given up and waits for an
-administrator. A lack of memory can cause that, so compare the estimate with the server.
+administrator. A lack of memory can cause that, so the page compares the estimate with the
+memory that is available on the server (`MemAvailable` and the limits of the control groups on
+Linux). If the cleanup after a publication fails three times, the new map stays live, and the
+service tries again after six hours or when an administrator asks.
 
 An automatic build starts when the map, the last build or the last discarded one is as old as
-the setting says, and when no unfinished build is in the way.
+the setting says, and when no unfinished build is in the way. It publishes only what it began
+itself, and only while the setting is on.
 
 #### Status and signals
 

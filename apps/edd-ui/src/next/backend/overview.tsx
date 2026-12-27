@@ -10,6 +10,7 @@ import { healthLooks, useEddnHealth } from "./eddn-health";
 import { FeedNotice, since, Updated } from "./freshness";
 import { busyNote, isBusy, isHandling, review, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
 import styles from "./report.module.css";
+import type { TilesFeed } from "./tiles";
 
 const More = ({ to, children }: { to: string; children: ReactNode }) =>
 	<Link to={to}>{children}<Icon name="chevron-right" /></Link>;
@@ -32,8 +33,8 @@ export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: st
 
 const tones = { urgent: "danger", warning: "warn", unknown: "quiet" } as const;
 
-export function OverviewView({ result, ...spansh }: { result: Assessment } & SpanshInput) {
-	const { headline, pending, alerts } = review({ result, ...spansh });
+export function OverviewView({ result, tiles, ...spansh }: { result: Assessment; tiles?: TilesFeed } & SpanshInput) {
+	const { headline, pending, alerts } = review({ result, tiles, ...spansh });
 	const { imports, importStatus } = spansh;
 	const { backlog, checking, stale, verdict, reason, worker } = result;
 	const held = readOutcomes(worker?.outcomes).outcomes?.held;
@@ -73,6 +74,7 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 
 export function Overview() {
 	const { result, now, resumed } = useEddnHealth();
-	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
-	return <OverviewView result={result} imports={imports.data} importStatus={imports.status} now={now} resumed={resumed} />;
+	const session = useContext(sessionContext);
+	const imports = useFeed<ImportFeed>("imports", session), tiles = useFeed<TilesFeed>("tiles", session);
+	return <OverviewView result={result} tiles={tiles.data} imports={imports.data} importStatus={imports.status} now={now} resumed={resumed} />;
 }

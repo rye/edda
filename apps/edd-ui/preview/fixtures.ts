@@ -494,6 +494,7 @@ export const pages: Page[] = [
 	...tileScenarios.map((scenario): Page => ({ name: `maintenance-${scenario}`, path: "/backend/map-tiles", scenario })),
 	{ name: "maintenance-tiles-confirm", path: "/backend/map-tiles", scenario: "tiles-problems", act: `(() => { [...document.querySelectorAll("button")].find(button => button.textContent === "Publish").click(); return []; })()` },
 	{ name: "maintenance-status", path: "/backend/status", as: "open" },
+	{ name: "maintenance-status-tiles", path: "/backend/status", scenario: "tiles-review" },
 	{ name: "maintenance-status-broken", path: "/backend/status", scenario: "broken" },
 	{ name: "maintenance-ingest", path: "/backend/ingest" },
 	{ name: "maintenance-ingest-rejected", path: "/backend/ingest", scenario: "broken" },

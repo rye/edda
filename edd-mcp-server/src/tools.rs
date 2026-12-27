@@ -7,8 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edd_domain::query::{
-	ConstructionHaulQuery, ConstructionQuery, FactionReputationQuery, MissionsQuery,
-	OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, VouchersQuery, WealthQuery,
+	ConstructionHaulQuery, ConstructionQuery, CrimeDebtsQuery, FactionReputationQuery,
+	MissionsQuery, OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, VouchersQuery,
+	WealthQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -139,6 +140,26 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/vouchers", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the fines and bounties that the commander owes, by faction and power, rebuilt from their own journal. This is debt, not the bounty vouchers they earned (get_vouchers). No event lists debts, so amounts are the crimes minus the payments, without a broker's fee. Read standing first, for all and for bounties and fines apart: owes; may_owe (everything listed is unconfirmed or may have been paid); no_known_debt (nothing is listed, but debts can be missing); clean (everything since a new commander is accounted for). no_known_debt is not a clean record: say so. view=debts (default): what is owed to each jurisdiction, confirmed debts first. view=crimes: each crime with its amount, crime and time, the latest first. credits null means unknown, not zero; known_credits is the part that is known. confirmed false: the authorities have not recorded the crime, and the journal never says when it is dropped. No event says what a death or respawn paid, so older debts stay listed with death_since, and crimes with may_be_paid. Docking permission is not stated. reasons of each type: start_unknown (debts from before the captured journal are missing), transport_gap, events_not_yet_processed, unreadable_line, malformed_event, limit_reached, unmatched_payment (rows still include it), more_than_known (a crime is missing), less_than_known (the rest may not be owed), uncertain_death and unconfirmed_crime.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_crime_debts(
+		&self,
+		Parameters(args): Parameters<CrimeDebtsQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/crime-debts", &args) => result,
 		})
 	}
 

@@ -291,6 +291,40 @@ impl VouchersQuery {
 	}
 }
 
+/// The rows that one crime debts page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CrimeDebtsView {
+	#[default]
+	Debts,
+	Crimes,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct CrimeDebtsQuery {
+	/// debts (default) lists what is owed to each faction or power, confirmed
+	/// debts first. crimes lists the crimes behind them, the latest first.
+	pub view: CrimeDebtsView,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20.
+	pub limit: Option<usize>,
+}
+
+impl CrimeDebtsQuery {
+	pub const MAX_ROWS: usize = 50;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(20);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
 /// A check that can open a query performance finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]

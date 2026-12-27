@@ -35,6 +35,8 @@ pub enum Reader {
 	Missions,
 	/// [`crate::vouchers::Vouchers`].
 	Vouchers,
+	/// [`crate::crime_debts::CrimeDebts`].
+	CrimeDebts,
 	/// [`crate::ranks::Ranks`].
 	Ranks,
 	/// [`crate::faction_reputation::FactionReputation`].
@@ -70,6 +72,7 @@ impl Reader {
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
 			Self::Vouchers => "vouchers",
+			Self::CrimeDebts => "crime debts",
 			Self::Ranks => "ranks",
 			Self::FactionReputation => "faction reputation",
 			Self::Engineers => "engineers",
@@ -184,7 +187,6 @@ const TRADE: Gap = gap(
 	&[],
 );
 const MINING: Gap = gap("What did I mine, where, and at what rate?", &[203]);
-const CRIME: Gap = gap("Which fines and bounties do I owe, and to whom?", &[]);
 const POWERPLAY_GOODS: Gap = gap(
 	"Which Powerplay goods did I collect and deliver, and where?",
 	&[],
@@ -269,18 +271,11 @@ const fn index_only(kind: &'static str, readers: &'static [Reader]) -> JournalEv
 	}
 }
 
-impl JournalEvent {
-	const fn live(mut self, live: &'static [LiveUse]) -> Self {
-		self.live = live;
-		self
-	}
-}
-
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
-	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Engineers, Exploration,
-	FactionReputation, Location, Materials, Missions, OwnedShips, Powerplay, Profile, Ranks,
-	Routes, SystemSurvey, TechnologyBrokers, UnsoldData, Vouchers,
+	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, CrimeDebts, Engineers,
+	Exploration, FactionReputation, Location, Materials, Missions, OwnedShips, Powerplay, Profile,
+	Ranks, Routes, SystemSurvey, TechnologyBrokers, UnsoldData, Vouchers,
 };
 
 /// Sorted by kind.
@@ -345,6 +340,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			Vouchers,
+			CrimeDebts,
 			Ranks,
 			FactionReputation,
 			Engineers,
@@ -383,11 +379,11 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Commander",
 		1,
-		&[Profile, Vouchers, FactionReputation, Engineers],
+		&[Profile, Vouchers, CrimeDebts, FactionReputation, Engineers],
 		&[],
 		None,
 	),
-	open("CommitCrime", 3, CRIME).live(&[Narrated]),
+	modeled("CommitCrime", 3, &[CrimeDebts], &[Narrated], None),
 	modeled("CommunityGoal", 3, &[CommunityGoals], &[], None),
 	modeled("CommunityGoalDiscard", 3, &[CommunityGoals], &[], None),
 	modeled("CommunityGoalJoin", 3, &[CommunityGoals], &[], None),
@@ -401,7 +397,8 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("CrewAssign", 3, CREW),
 	raw("CrewFire", 4, CREW),
 	raw("CrewHire", 4, CREW),
-	open("CrimeBountyPayoff", 5, CRIME).live(&[Narrated]),
+	modeled("CrimeBountyPayoff", 5, &[CrimeDebts], &[Narrated], None),
+	index_only("CrimeConfirm", &[CrimeDebts]),
 	raw(
 		"CrimeVictim",
 		3,
@@ -412,7 +409,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Type of a scanned data link, without its contents.",
 	),
-	modeled("Died", 3, &[UnsoldData, OwnedShips, Vouchers], &[], None),
+	modeled(
+		"Died",
+		3,
+		&[UnsoldData, OwnedShips, Vouchers, CrimeDebts],
+		&[],
+		None,
+	),
 	modeled(
 		"Disembark",
 		3,
@@ -559,7 +562,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"LoadGame",
 		1,
-		&[Profile, Vouchers, FactionReputation, Engineers],
+		&[Profile, Vouchers, CrimeDebts, FactionReputation, Engineers],
 		&[],
 		None,
 	),
@@ -637,6 +640,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			Vouchers,
+			CrimeDebts,
 			Ranks,
 			FactionReputation,
 			Engineers,
@@ -657,8 +661,8 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Passengers aboard at startup; MissionAccepted has the count.",
 	),
-	open("PayBounties", 3, CRIME),
-	open("PayFines", 3, CRIME),
+	modeled("PayBounties", 3, &[CrimeDebts], &[], None),
+	modeled("PayFines", 3, &[CrimeDebts], &[], None),
 	modeled("Powerplay", 3, &[Powerplay], &[], None),
 	open("PowerplayCollect", 3, POWERPLAY_GOODS),
 	index_only("PowerplayDefect", &[Powerplay]),
@@ -685,7 +689,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Resurrect",
 		3,
-		&[UnsoldData, OwnedShips, Vouchers],
+		&[UnsoldData, OwnedShips, Vouchers, CrimeDebts],
 		&[],
 		None,
 	),
@@ -981,6 +985,7 @@ mod tests {
 			(OwnedShips, before.ships() != after.ships()),
 			(Missions, before.missions() != after.missions()),
 			(Vouchers, before.vouchers() != after.vouchers()),
+			(CrimeDebts, before.crime_debts() != after.crime_debts()),
 			(Ranks, before.ranks() != after.ranks()),
 			(
 				FactionReputation,
@@ -1016,6 +1021,8 @@ mod tests {
 			include_str!("commander_profile.rs"),
 			include_str!("community_goals.rs"),
 			include_str!("construction.rs"),
+			include_str!("crime_debts.rs"),
+			include_str!("crime_debts/debt.rs"),
 			include_str!("engineers.rs"),
 			include_str!("event.rs"),
 			include_str!("faction_reputation.rs"),

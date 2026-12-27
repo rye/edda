@@ -48,6 +48,7 @@ mod commander;
 pub mod commander_profile;
 pub mod community_goals;
 pub mod construction;
+pub mod crime_debts;
 mod disposition;
 pub mod engineers;
 mod event;

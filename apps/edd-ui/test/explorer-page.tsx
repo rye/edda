@@ -43,7 +43,7 @@ export type Explorer = { status: "not_built" | "migration_required" | "unavailab
 export type Fetched = { path: string; signal: AbortSignal };
 export type TileTraffic = { inflight: number; max: number };
 
-export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response },
+export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response; /** Estimates and gaps. Without it, the server does not know such searches. */ potential?: (kind: "boxel-estimates" | "boxel-gaps", body: Record<string, unknown>, signal: AbortSignal) => Response | Promise<Response> },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -118,6 +118,8 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 			if (url.pathname === "/v1/dashboard/search/galaxy/bodies" && init.method === "POST" && options.exploration) {
 				return options.exploration(JSON.parse(String(init.body)));
 			}
+			const potential = url.pathname.match(/^\/v1\/dashboard\/search\/galaxy\/(boxel-estimates|boxel-gaps)$/)?.[1];
+			if (potential && init.method === "POST" && options.potential) return options.potential(potential as "boxel-estimates", JSON.parse(String(init.body)), init.signal!);
 			if (url.pathname.startsWith("/v1/galaxy/")) return directory(url);
 			return new Response(null, { status: 404 });
 		},

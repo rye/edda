@@ -13,7 +13,7 @@ import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, 
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, minDistance, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
-	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
+	unproject, zoomAt, type Camera, type Mode, type Projection, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
 import { usePageLocation } from "./page-location";
 import { runSearch } from "./search-api";
@@ -23,8 +23,11 @@ import { SystemTuning, TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
-import { Legend, LegendBox, type Reading } from "./explorer/legend";
+import { Legend, LegendBox, type MapReading, type Reading } from "./explorer/legend";
 import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
+import { drawPotential, pickCube, planCubes, type Potential, type SizeClass } from "./explorer/potential";
+import { cubeText, PotentialPanel, usePotential } from "./explorer/potential-panel";
+import { RegionChoice, type RegionControl } from "./explorer/region-choice";
 import { holdSelection } from "./explorer/hold-selection";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
@@ -35,7 +38,7 @@ import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, step
 import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	buildFrame, createFrame, createSplatState, deviceSize, frameMode, frameSources, gridSource, pickCell, pickSystem, renderFrame, type FrameMode, type FrameSource, type PickedCell,
+	buildFrame, createFrame, createSplatState, deviceSize, frameMode, frameSources, gridSource, pickCell, pickSystem, renderFrame, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
 import { slowTileMs, tileNotice } from "./explorer/tile-notice";
@@ -236,11 +239,14 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [step, age]);
 	// What the hue shows. A threshold always means the stale share, so the control and the map cannot disagree.
 	const colorMode = frameMode({ layer, threshold: step?.threshold ?? null });
+	// Estimates of unreported systems lie over the realistic map.
+	const showsPotential = layer === "potential" && !step;
+	const mapReading: MapReading = showsPotential ? "potential" : colorMode;
 	const lastAge = useRef(initial.age);
 	useEffect(() => {
 		if (age !== null) lastAge.current = age;
 	}, [age]);
-	const chooseColor = (mode: FrameMode) => {
+	const chooseColor = (mode: MapReading) => {
 		if (mode === "stale") setAge(stepFor(steps, lastAge.current ?? 12)?.months ?? null);
 		else {
 			setLayer(mode);
@@ -408,14 +414,15 @@ function Explorer({ coverage, explorer, credentials }: {
 	const { x, y, z } = settled.target;
 	const nearby = useQuery({
 		queryKey: ["explorer-stars", revision, generation, x, y, z],
-		enabled: !!generation && colorMode === "realistic" && settled.mode === "3d" && settled.distance <= 250,
+		// The tints of the classes would look like estimates.
+		enabled: !!generation && mapReading === "realistic" && settled.mode === "3d" && settled.distance <= 250,
 		queryFn: async ({ signal }) => stellarResults(await runSearch({
 			path: "/v1/dashboard/search/galaxy/systems",
 			body: { center: [x, y, z], radius_ly: 250, limit: 100, filter: { star_classes: starClasses } },
 		}, signal, credentials)),
 		staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
 	});
-	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
+	const lights = camera.mode === "3d" && camera.distance <= 250 && mapReading === "realistic" ? nearby.data : undefined;
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
 	const moving = colorMode === "realistic" && !orbitAnchor && (!!projectionGoal.current || diskMoving(camera, settled, format === 2));
@@ -519,6 +526,9 @@ function Explorer({ coverage, explorer, credentials }: {
 		const marks = names ? spots.current : spots.current.map(({ name: _, ...mark }) => mark);
 		return pickMark(marks, pixel, reach, star?.distancePx, performance.now() - pickedAt.current < doublePressMs) ?? star;
 	}, [source, frame, viewport]);
+	/** The cube of the exploration potential that is selected, and the one at a point. */
+	const [cubeId, setCubeId] = useState<string>();
+	const cubeAt = useRef<(pixel: ScreenPoint) => Potential | undefined>(() => undefined);
 	const activate = useCallback((pixel: ScreenPoint, reach = pressReach.mouse, names = true) => {
 		const system = systemAt(pixel, reach, names);
 		if (system) {
@@ -526,6 +536,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			pickedAt.current = performance.now();
 			return system;
 		}
+		const cube = cubeAt.current(pixel);
+		if (cube) return void setCubeId(cube.id);
 		const hit = pickCell(frame, cameraRef.current, viewport, pixel);
 		if (hit) openPickedCell(hit);
 	}, [systemAt, frame, viewport, selectAddress, openPickedCell]);
@@ -572,13 +584,26 @@ function Explorer({ coverage, explorer, credentials }: {
 	});
 	const { zoom: zoomInto, open: openOrrery } = orrery;
 	useEffect(() => setEntering(orrery.moving), [orrery.moving]);
-	// Region for the staleness search.
+	// Region for the staleness search and the exploration potential.
 	const [region, setRegion] = useState<"view" | "box">("view");
 	const [box, setBox] = useState<Box>();
 	const [drawing, setDrawing] = useState(false);
 	const [draft, setDraft] = useState<Box>();
 
 	const searchBox = useMemo(() => region === "box" && box ? box : viewBox(settled, viewport), [region, box, settled, viewport]);
+	const [sizeClass, setSizeClass] = useState<SizeClass>();
+	const covered = orrery.covered || orrery.moving;
+	const plan = useMemo(() => {
+		if (!showsPotential || covered) return;
+		const drawn = region === "box" && box;
+		return planCubes(searchBox, settled.target.y, drawn ? { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 } : settled.target, sizeClass);
+	}, [showsPotential, covered, searchBox, region, box, settled, sizeClass]);
+	const potential = usePotential(plan, credentials);
+	const cube = potential.cubes.find(({ id }) => id === cubeId);
+	cubeAt.current = pixel => pickCube(potential.cubes, projection(cameraRef.current, viewport), pixel);
+	const paintPotential = useMemo(() => !plan ? undefined : (ctx: CanvasRenderingContext2D, p: Projection) =>
+		drawPotential(ctx, p, p.mode, { cubes: potential.cubes, plan, selected: cube, waiting: potential.waiting }),
+		[plan, potential.cubes, potential.waiting, cube]);
 	const centerPoint = selectedPosition ?? settled.target;
 	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
 
@@ -667,7 +692,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			const tokens = window.getComputedStyle(overlay);
 			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
 			spots.current = drawOverlay(context, {
-				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+				before: spots.current, camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined), under: paintPotential,
 				colors: {
 					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
@@ -686,7 +711,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			});
 		}
 	}, [frame, scene.dust, camera, viewport, dpr, moving, settled, tileFade, fadeView, landing, landed, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
-		marks, targetMarks, draft, box, region, cpuOnly, glUnavailable, painted]);
+		marks, targetMarks, draft, box, region, paintPotential, cpuOnly, glUnavailable, painted]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -713,6 +738,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				return `System ${hit.address}${spectral} · X ${number(hit.position.x)} Y ${number(hit.position.y)} Z ${number(hit.position.z)}${seen}`;
 			}
 		}
+		const estimated = cubeAt.current(pixel);
+		if (estimated) return `${where} · ${cubeText(estimated)}`;
 		const hit = pickCell(frame, current, viewport, pixel);
 		if (!hit) return where;
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
@@ -1021,6 +1048,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			} else if (help) setHelp(undefined);
 			else if (address || invalid) select();
 			else if (cell) setCell(undefined);
+			else if (cube) setCubeId(undefined);
 			else if (targetsOpen) setTargetsOpen(false);
 			else if (fullscreen === "filled") setFullscreen("none");
 			else return;
@@ -1077,7 +1105,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
 	const specks = !cpuOnly && !glUnavailable && !!scene.dust && !scene.dust.heights && camera.distance > 3000
 		&& (camera.mode === "3d" || scene.dust.cellLy * projection(camera, viewport).scale < 60);
-	const reading: Reading = { specks, camera, points: frame.count > frame.cells, classified: frame.lights.size, mode: colorMode, step, steps };
+	const reading: Reading = { specks, camera, points: frame.count > frame.cells, classified: frame.lights.size, mode: mapReading, size: plan?.size, step, steps };
 	const trouble = source.kind === "tiles" ? source.cache.trouble(scene.requests) : undefined;
 	// Time only a view that stands still. A moving one asks for new tiles all the time.
 	const slow = useOverdue(loading && viewCamera === settled, slowTileMs, settled);
@@ -1086,6 +1114,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		setBox(viewBox(cameraRef.current, viewport));
 		setRegion("box");
 	};
+
+	const regionControl: RegionControl = { region, setRegion, boxed: !!box, drawing, startDrawing: () => setDrawing(true), boxView: recenterBox };
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
 		onPointerDownCapture={event => {
@@ -1122,7 +1152,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}
 		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={mapReading} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -1189,9 +1219,19 @@ function Explorer({ coverage, explorer, credentials }: {
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
 				{targetsOpen && <TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
 					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
-				{step && <StalePanel source={source} step={step} region={region} setRegion={setRegion} box={box} searchBox={searchBox}
-					center={center} centerLabel={selectedPosition ? "the selected system" : "the view center"} drawing={drawing}
-					startDrawing={() => setDrawing(true)} boxView={recenterBox}
+				{showsPotential && <PotentialPanel plan={plan} reading={potential} credentials={credentials} region={regionControl} choice={sizeClass} choose={setSizeClass}
+					selected={cube} select={found => setCubeId(found?.id)} mapSource={source.kind === "tiles" ? `generation ${source.feed.generation} of ${source.feed.startedAt.slice(0, 10)}` : "a coarse snapshot"}
+					changeHeight={by => {
+						const from = projectionGoal.current ?? cameraRef.current;
+						moveCamera({ ...from, target: { ...from.target, y: from.target.y + by } });
+					}}
+					fly={({ low, high }) => {
+						const from = projectionGoal.current ?? cameraRef.current;
+						const middle = (axis: 0 | 1 | 2) => (low[axis] + high[axis]) / 2;
+						fly(cameraAt(from, { x: middle(0), y: middle(1), z: middle(2) }, Math.min(from.distance, 8 * (high[0] - low[0]))));
+					}} />}
+				{step && <StalePanel source={source} step={step} control={regionControl} box={box} searchBox={searchBox}
+					center={center} centerLabel={selectedPosition ? "the selected system" : "the view center"}
 					selectRow={row => selectAddress(row.address, { x: row.x, y: row.y, z: row.z }, true)}
 					openCell={(target, index) => {
 						const point = cellCenter(target, index);
@@ -1289,37 +1329,24 @@ function useOverdue(waiting: boolean, delay: number, subject: unknown) {
 
 type StaleSearchState = { key: string; running: boolean; rows: StaleRow[]; result?: StaleResult; error?: string };
 
-function StalePanel({ source, step, region, setRegion, box, searchBox, center, centerLabel, drawing, startDrawing, boxView, selectRow, openCell }: {
+function StalePanel({ source, step, control, box, searchBox, center, centerLabel, selectRow, openCell }: {
 	source: Source;
 	step: AgeStep;
-	region: "view" | "box";
-	setRegion: (region: "view" | "box") => void;
+	control: RegionControl;
 	box?: Box;
 	searchBox: Box;
 	center: Vec3;
 	centerLabel: string;
-	drawing: boolean;
-	startDrawing: () => void;
-	boxView: () => void;
 	selectRow: (row: StaleRow) => void;
 	openCell: (layer: CellLayer, index: number) => void;
 }) {
 	const heading = useId();
-	const name = useId();
-	const regionText = region === "box" && box
+	const regionText = control.region === "box" && box
 		? `box X ${number(Math.round(box.minX))} to ${number(Math.round(box.maxX))}, Z ${number(Math.round(box.minZ))} to ${number(Math.round(box.maxZ))} ly`
 		: "the current view";
 	return <section className="panel explorer-stale" aria-labelledby={heading}>
 		<h2 id={heading}>Not seen in {step.label}</h2>
-		<fieldset className="explorer-region">
-			<legend>Region</legend>
-			<label><input type="radio" name={name} checked={region === "view"} onChange={() => setRegion("view")} /> Current view</label>
-			<label><input type="radio" name={name} checked={region === "box"} disabled={!box} onChange={() => setRegion("box")} /> Drawn box</label>
-			<div className="controls">
-				<button type="button" aria-pressed={drawing} onClick={startDrawing}>Draw box</button>
-				<button type="button" onClick={boxView}>Box this view</button>
-			</div>
-		</fieldset>
+		<RegionChoice {...control} />
 		{source.kind === "tiles" ? <TileStaleList key={source.feed.generation + "/" + source.feed.format} manifest={source.manifest} cache={source.cache} step={step}
 			box={searchBox} center={center} centerLabel={centerLabel} regionText={regionText} selectRow={selectRow} />
 			: source.kind === "snapshot" ? <SnapshotStaleList layer={source.choice.layer} step={step} box={searchBox} center={center}

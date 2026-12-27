@@ -1,20 +1,27 @@
 //! The bodies that the commander's journal reports as scanned, and how much of
 //! each system the commander has surveyed.
 //!
-//! One index serves two reads, so a scan is counted once:
+//! One index serves three reads, so a scan is counted once:
 //!
 //! - [`BodyScans::scanned`] says whether any `Scan` named a body, over the whole
 //!   journal. Commander resets don't clear it.
 //! - [`BodyScans::current`] says how much of the current system has been found
 //!   and mapped since the last `ClearSavedGame` or `NewCommander`.
+//! - [`BodyScans::trip`] says the same for each system of one trip, from its
+//!   start to its end.
 //!
 //! Built from the processed journal prefix, independent of parser checkpoints.
+mod log;
 #[cfg(test)]
 mod tests;
+mod trip;
+
+pub use trip::{BodySeen, MARGIN_SECONDS, Span, SystemTrip, Trip};
 
 use crate::event::starts_over;
 use crate::fields::{decimal, label};
 use crate::{Evidence, Source};
+use log::{Fact, Log};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -28,11 +35,14 @@ pub struct Limits {
 	pub body_keys: usize,
 	/// Systems with at least one fact kept.
 	pub systems: usize,
+	/// Facts kept in their order, for the trips.
+	pub facts: usize,
 }
 
 pub const LIMITS: Limits = Limits {
 	body_keys: 1_000_000,
 	systems: 262_144,
+	facts: 262_144,
 };
 
 /// How a body was revealed, from the least to the most direct.
@@ -104,6 +114,19 @@ struct Body {
 	mapped: bool,
 }
 
+impl Body {
+	fn scan(&mut self, revealed: Revealed, class: Option<Class>) {
+		self.scanned = true;
+		self.revealed = self.revealed.max(Some(revealed));
+		self.class = class.or(self.class);
+	}
+
+	fn map(&mut self, class: Option<Class>) {
+		self.mapped = true;
+		self.class = self.class.or(class);
+	}
+}
+
 /// A count that the game states, with the event that stated it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Stated {
@@ -137,6 +160,77 @@ impl System {
 				..Self::default()
 			};
 		}
+	}
+
+	fn survey(&self) -> Survey {
+		let mut survey = Survey {
+			body_count: None,
+			non_body_count: None,
+			discovery_scan: None,
+			all_bodies_found: self.all_found.clone(),
+			nav_beacon: self.nav_beacon.clone(),
+			complete: None,
+			complete_by: None,
+			bodies_found: 0,
+			bodies_not_found: None,
+			found_by: FoundBy::default(),
+			stars: 0,
+			planets: 0,
+			planets_mapped: 0,
+			rings_mapped: 0,
+			belt_clusters: 0,
+			unclassified: 0,
+			may_be_outdated: self.truncated
+				|| self.missed.is_some_and(|missed| {
+					self.all_found
+						.as_ref()
+						.is_none_or(|found| found.evidence.sequence < missed)
+				}),
+			mapped_may_be_outdated: self.truncated || self.missed.is_some(),
+		};
+		if let Some((stated, non_body_count)) = &self.discovery {
+			survey.body_count = stated.count;
+			survey.non_body_count = *non_body_count;
+			survey.discovery_scan = Some(stated.evidence.clone());
+		}
+		let bodies = self.bodies.values();
+		for body in bodies.filter(|body| body.epoch == self.epoch) {
+			match (body.class, body.revealed) {
+				(Some(class @ (Class::Star | Class::Planet)), Some(revealed)) => {
+					survey.bodies_found += 1;
+					let by = &mut survey.found_by;
+					*match revealed {
+						Revealed::Detailed => &mut by.detailed_scan,
+						Revealed::Auto => &mut by.auto_scan,
+						Revealed::NavBeacon => &mut by.nav_beacon,
+						Revealed::Other => &mut by.other_scan,
+					} += 1;
+					if class == Class::Star {
+						survey.stars += 1;
+					} else {
+						survey.planets += 1;
+						survey.planets_mapped += u64::from(body.mapped);
+					}
+				}
+				(Some(Class::BeltCluster), Some(_)) => survey.belt_clusters += 1,
+				(Some(Class::Ring), _) => survey.rings_mapped += u64::from(body.mapped),
+				(None, _) if body.revealed.is_some() || body.mapped => survey.unclassified += 1,
+				_ => {}
+			}
+		}
+		survey.bodies_not_found = survey
+			.body_count
+			.map(|total| total.saturating_sub(survey.bodies_found));
+		if survey.all_bodies_found.is_some() {
+			survey.bodies_not_found = survey.body_count.map(|_| 0);
+			survey.complete = Some(true);
+			survey.complete_by = Some(CompleteBy::AllBodiesFound);
+		} else if let Some(total) = survey.body_count {
+			let counted = survey.bodies_found >= total;
+			survey.complete = Some(counted);
+			survey.complete_by = counted.then_some(CompleteBy::Count);
+		}
+		survey
 	}
 }
 
@@ -243,6 +337,7 @@ pub struct BodyScans {
 	/// The latest lost record since the last commander reset.
 	last_missed: Option<u64>,
 	omissions: Omissions,
+	log: Log,
 }
 
 impl Default for BodyScans {
@@ -275,6 +370,7 @@ impl BodyScans {
 			pending_missed: None,
 			last_missed: None,
 			omissions: Omissions::default(),
+			log: Log::new(limits.facts),
 		}
 	}
 
@@ -294,7 +390,7 @@ impl BodyScans {
 				self.scan(event, sequence);
 				Some(())
 			}
-			"SAAScanComplete" => self.mapped(event),
+			"SAAScanComplete" => self.mapped(event, sequence),
 			"FSSDiscoveryScan" => self.discovery(event, sequence),
 			"FSSAllBodiesFound" => self.all_found(event, sequence),
 			"NavBeaconScan" => self.nav_beacon(event, sequence),
@@ -307,6 +403,7 @@ impl BodyScans {
 				self.pending_missed = None;
 				self.last_missed = None;
 				self.omissions = Omissions::default();
+				self.log.add(event, sequence, 0, Fact::Reset);
 				Some(())
 			}
 			_ => return,
@@ -315,8 +412,9 @@ impl BodyScans {
 			self.omissions.invalid_events += 1;
 			if matches!(kind, "FSDJump" | "Location" | "CarrierJump") {
 				self.last_missed = Some(sequence);
+				self.log.add(event, sequence, 0, Fact::LostArrival);
 			} else {
-				self.miss(sequence, address(event));
+				self.lose(event, sequence, address(event));
 			}
 		}
 	}
@@ -326,11 +424,20 @@ impl BodyScans {
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.last_missed = Some(sequence);
+		self.log.add(&Value::Null, sequence, 0, Fact::LostLine);
 		self.miss(sequence, None);
 		// A late scan of the system just left may be written after the jump.
 		if let Some(previous) = self.previous_system {
 			self.miss(sequence, Some(previous));
 		}
+	}
+
+	/// Notes an event that was too malformed to use.
+	fn lose(&mut self, event: &Value, sequence: u64, system: Option<u64>) {
+		let fact = system.map_or(Fact::LostHere, |_| Fact::Lost);
+		self.log
+			.add(event, sequence, system.unwrap_or_default(), fact);
+		self.miss(sequence, system);
 	}
 
 	fn miss(&mut self, sequence: u64, system: Option<u64>) {
@@ -387,33 +494,44 @@ impl BodyScans {
 		let Some((system, body_id)) = address(event).zip(event["BodyID"].as_u64()) else {
 			self.unscoped_scan_events += 1;
 			self.omissions.unscoped_scans += 1;
-			self.miss(sequence, address(event));
+			self.lose(event, sequence, address(event));
 			return;
 		};
 		if !event["ScanType"].is_string() {
 			self.omissions.invalid_events += 1;
-			self.miss(sequence, Some(system));
+			self.lose(event, sequence, Some(system));
 		}
 		let revealed = Revealed::of(event["ScanType"].as_str());
 		let class = Class::of_scan(event);
+		self.log.add(
+			event,
+			sequence,
+			system,
+			Fact::Scan {
+				body: body_id,
+				revealed,
+				class,
+				was_discovered: event["WasDiscovered"].as_bool(),
+				was_mapped: event["WasMapped"].as_bool(),
+			},
+		);
 		let Some(body) = self.body_mut(system, body_id, true) else {
 			return;
 		};
 		let first = !body.scanned;
-		body.scanned = true;
-		body.revealed = body.revealed.max(Some(revealed));
-		body.class = class.or(body.class);
+		body.scan(revealed, class);
 		if first {
 			self.scanned_keys += 1;
 		}
 	}
 
-	fn mapped(&mut self, event: &Value) -> Option<()> {
-		let (system, body_id) = address(event).zip(event["BodyID"].as_u64())?;
+	fn mapped(&mut self, event: &Value, sequence: u64) -> Option<()> {
+		let (system, body) = address(event).zip(event["BodyID"].as_u64())?;
 		let class = Class::of_mapping(event);
-		if let Some(body) = self.body_mut(system, body_id, false) {
-			body.mapped = true;
-			body.class = body.class.or(class);
+		self.log
+			.add(event, sequence, system, Fact::Mapped { body, class });
+		if let Some(body) = self.body_mut(system, body, false) {
+			body.map(class);
 		}
 		Some(())
 	}
@@ -426,6 +544,15 @@ impl BodyScans {
 			count: Some(body_count),
 			evidence: Evidence::new(event, sequence),
 		};
+		self.log.add(
+			event,
+			sequence,
+			system,
+			Fact::Discovery {
+				bodies: body_count,
+				others: non_body_count,
+			},
+		);
 		if let Some(system) = self.system_mut(system) {
 			system.discovery = Some((stated, non_body_count));
 		}
@@ -434,10 +561,12 @@ impl BodyScans {
 
 	fn all_found(&mut self, event: &Value, sequence: u64) -> Option<()> {
 		let system = address(event)?;
+		let count = count(&event["Count"])?;
 		let stated = Stated {
-			count: Some(count(&event["Count"])?),
+			count: Some(count),
 			evidence: Evidence::new(event, sequence),
 		};
+		self.log.add(event, sequence, system, Fact::AllFound(count));
 		if let Some(system) = self.system_mut(system) {
 			system.all_found = Some(stated);
 		}
@@ -446,10 +575,13 @@ impl BodyScans {
 
 	fn nav_beacon(&mut self, event: &Value, sequence: u64) -> Option<()> {
 		let system = address(event)?;
+		let count = count(&event["NumBodies"])?;
 		let stated = Stated {
-			count: Some(count(&event["NumBodies"])?),
+			count: Some(count),
 			evidence: Evidence::new(event, sequence),
 		};
+		self.log
+			.add(event, sequence, system, Fact::NavBeacon(count));
 		if let Some(system) = self.system_mut(system) {
 			system.nav_beacon = Some(stated);
 		}
@@ -467,6 +599,9 @@ impl BodyScans {
 			self.current = None;
 			return None;
 		};
+		let jump = kind == "FSDJump";
+		self.log
+			.add(event, sequence, system_address, Fact::Arrived { jump });
 		self.current = Some(Arrival {
 			system_address,
 			name: label(event, "StarSystem"),
@@ -533,10 +668,10 @@ impl BodyScans {
 	pub fn current(&self) -> Option<Current> {
 		let arrival = self.current.as_ref()?;
 		let survey = match self.systems.get(&arrival.system_address) {
-			Some(system) => Some(self.survey(system)),
+			Some(system) if system.epoch == self.epoch => Some(system.survey()),
 			// No fact of the system was captured, unless one did not fit.
 			None if self.systems.len() >= self.limits.systems => None,
-			None => Some(self.survey(&System::default())),
+			_ => Some(System::default().survey()),
 		};
 		Some(Current {
 			system_address: arrival.system_address,
@@ -544,80 +679,5 @@ impl BodyScans {
 			arrived: arrival.source.clone(),
 			survey,
 		})
-	}
-
-	fn survey(&self, system: &System) -> Survey {
-		let fresh = system.epoch == self.epoch;
-		let empty = System::default();
-		let system = if fresh { system } else { &empty };
-		let mut survey = Survey {
-			body_count: None,
-			non_body_count: None,
-			discovery_scan: None,
-			all_bodies_found: system.all_found.clone(),
-			nav_beacon: system.nav_beacon.clone(),
-			complete: None,
-			complete_by: None,
-			bodies_found: 0,
-			bodies_not_found: None,
-			found_by: FoundBy::default(),
-			stars: 0,
-			planets: 0,
-			planets_mapped: 0,
-			rings_mapped: 0,
-			belt_clusters: 0,
-			unclassified: 0,
-			may_be_outdated: system.truncated
-				|| system.missed.is_some_and(|missed| {
-					system
-						.all_found
-						.as_ref()
-						.is_none_or(|found| found.evidence.sequence < missed)
-				}),
-			mapped_may_be_outdated: system.truncated || system.missed.is_some(),
-		};
-		if let Some((stated, non_body_count)) = &system.discovery {
-			survey.body_count = stated.count;
-			survey.non_body_count = *non_body_count;
-			survey.discovery_scan = Some(stated.evidence.clone());
-		}
-		let bodies = system.bodies.values();
-		for body in bodies.filter(|body| body.epoch == self.epoch) {
-			match (body.class, body.revealed) {
-				(Some(class @ (Class::Star | Class::Planet)), Some(revealed)) => {
-					survey.bodies_found += 1;
-					let by = &mut survey.found_by;
-					*match revealed {
-						Revealed::Detailed => &mut by.detailed_scan,
-						Revealed::Auto => &mut by.auto_scan,
-						Revealed::NavBeacon => &mut by.nav_beacon,
-						Revealed::Other => &mut by.other_scan,
-					} += 1;
-					if class == Class::Star {
-						survey.stars += 1;
-					} else {
-						survey.planets += 1;
-						survey.planets_mapped += u64::from(body.mapped);
-					}
-				}
-				(Some(Class::BeltCluster), Some(_)) => survey.belt_clusters += 1,
-				(Some(Class::Ring), _) => survey.rings_mapped += u64::from(body.mapped),
-				(None, _) if body.revealed.is_some() || body.mapped => survey.unclassified += 1,
-				_ => {}
-			}
-		}
-		survey.bodies_not_found = survey
-			.body_count
-			.map(|total| total.saturating_sub(survey.bodies_found));
-		if survey.all_bodies_found.is_some() {
-			survey.bodies_not_found = survey.body_count.map(|_| 0);
-			survey.complete = Some(true);
-			survey.complete_by = Some(CompleteBy::AllBodiesFound);
-		} else if let Some(total) = survey.body_count {
-			let counted = survey.bodies_found >= total;
-			survey.complete = Some(counted);
-			survey.complete_by = counted.then_some(CompleteBy::Count);
-		}
-		survey
 	}
 }

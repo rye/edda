@@ -4,7 +4,10 @@ use crate::{
 	body::{RING_KEY, Signal},
 };
 use chrono::{DateTime, Utc};
-use edd_galaxy_model::vocabulary::{BODY_SIGNAL, RING_CLASS, Vocabulary};
+use edd_galaxy_model::{
+	report::FIRST_BELT,
+	vocabulary::{BODY_SIGNAL, RING_CLASS, Vocabulary},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{cmp::Reverse, collections::BTreeSet};
@@ -41,6 +44,22 @@ fn same(vocabulary: &Vocabulary, one: &str, other: &str) -> bool {
 		(Some(one), Some(other)) => one == other,
 		_ => one.to_lowercase() == other.trim().to_lowercase(),
 	}
+}
+
+/// The name of a ring. The store leaves it out if the name of the body and the
+/// ordinal give it, so without this an ordinary ring would look unnamed.
+fn ring_name(ring: &Value, body: &Value, ordinal: i64) -> Option<String> {
+	if let Some(name) = ring["name"].as_str() {
+		return Some(name.to_owned());
+	}
+	let first_belt = i64::from(FIRST_BELT);
+	let (kind, place) = if ordinal >= first_belt {
+		("Belt", ordinal - first_belt)
+	} else {
+		("Ring", ordinal - 1)
+	};
+	let letter = char::from(b'A' + u8::try_from(place).ok().filter(|place| *place < 26)?);
+	Some(format!("{} {letter} {kind}", body["name"].as_str()?))
 }
 
 /// One ring with hotspots of the mineral, and its place in the order.
@@ -102,7 +121,7 @@ impl Ring {
 				"reserve": body["reserve"],
 				"ring": {
 					"ordinal": ordinal,
-					"name": ring["name"],
+					"name": ring_name(ring, body, ordinal),
 					"class": ring["class"],
 					"signals_at": ring["signals_at"],
 				},
@@ -321,6 +340,24 @@ mod tests {
 	fn store_only_names_keep_their_punctuation() {
 		assert!(same(&BODY_SIGNAL, "New-Ice", " new-ice "));
 		assert!(!same(&BODY_SIGNAL, "New-Ice", "New Ice"));
+	}
+
+	#[test]
+	fn an_ordinary_ring_gets_its_name_back() {
+		let body = json!({"name": "Example 2"});
+		let unnamed = json!({"name": null});
+		for (ordinal, name) in [
+			(1, Some("Example 2 A Ring")),
+			(2, Some("Example 2 B Ring")),
+			(101, Some("Example 2 A Belt")),
+			(0, None),
+			(27, None),
+		] {
+			assert_eq!(ring_name(&unnamed, &body, ordinal).as_deref(), name);
+		}
+		let halo = json!({"name": "Halo"});
+		assert_eq!(ring_name(&halo, &body, 1).as_deref(), Some("Halo"));
+		assert_eq!(ring_name(&unnamed, &json!({"name": null}), 1), None);
 	}
 
 	#[test]

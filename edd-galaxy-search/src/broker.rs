@@ -189,7 +189,12 @@ impl BrokerReports {
 			return None;
 		}
 		let broker = broker.cloned().unwrap_or_default();
-		let mut value = serde_json::to_value(judge(&broker.evidence, now, max_age)).ok()?;
+		let verdict = judge(&broker.evidence, now, max_age);
+		let mut value = serde_json::to_value(&verdict).ok()?;
+		if let Some(at) = verdict.observed_at {
+			let elapsed = (now - at).to_std().unwrap_or_default();
+			value["age_hours"] = Value::from(elapsed.as_secs_f64() / 3600.0);
+		}
 		value["observed_unlocks"] = serde_json::to_value(broker.observed_unlocks).ok()?;
 		Some(value)
 	}

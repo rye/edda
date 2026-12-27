@@ -572,7 +572,7 @@ mod tests {
 		assert_eq!(
 			rows[0]["technology_broker"],
 			json!({"type": "human", "status": "verified",
-				"observed_at": "2026-05-01T00:00:00Z", "contradicted": true})
+				"observed_at": "2026-05-01T00:00:00Z", "age_hours": 744.0, "contradicted": true})
 		);
 		assert_eq!(rows[1]["technology_broker"]["contradicted"], false);
 		let mut generic = vec![json!({"id": "1", "services": ["technology_broker"]})];
@@ -679,6 +679,8 @@ mod tests {
 			(&json!("human"), &json!("verified"))
 		);
 		assert_eq!(superseded["contradicted"], true);
+		assert_eq!(superseded["age_hours"], 31.0 * 24.0);
+		assert!(unknown.unwrap().get("age_hours").is_none());
 		assert_eq!(superseded["evidence"][1]["type"], "guardian");
 		let mut stale = json!({"id": "1", "services": ["technology_broker"]});
 		add_broker(&mut stale, &reports, now(), Some(Duration::from_hours(24)));

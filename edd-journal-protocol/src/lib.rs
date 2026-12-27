@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod expeditions;
 pub mod route_history;
 
 pub const SCHEMA_VERSION: u32 = 1;

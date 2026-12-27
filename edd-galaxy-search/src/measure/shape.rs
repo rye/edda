@@ -26,6 +26,62 @@ pub fn kind(name: &str) -> Option<&'static str> {
 	KINDS.into_iter().find(|kind| *kind == name)
 }
 
+/// Does something with the type of the filter of a kind of search.
+macro_rules! by_kind {
+	($kind:expr, $Filter:ident => $then:expr, $otherwise:expr) => {
+		match $kind {
+			"systems" => by_kind!(@ $Filter = SystemSearch, $then),
+			"bodies" => by_kind!(@ $Filter = BodySearch, $then),
+			"stations" => by_kind!(@ $Filter = StationSearch, $then),
+			"markets" => by_kind!(@ $Filter = MarketSearch, $then),
+			"trades" => by_kind!(@ $Filter = TradeSearch, $then),
+			"hotspots" => by_kind!(@ $Filter = HotspotSearch, $then),
+			"materials" => by_kind!(@ $Filter = MaterialSearch, $then),
+			"carrier-materials" => by_kind!(@ $Filter = CarrierMaterialSearch, $then),
+			"changes" => by_kind!(@ $Filter = ChangeSearch, $then),
+			_ => $otherwise,
+		}
+	};
+	(@ $Filter:ident = $type:ty, $then:expr) => {{
+		type $Filter = $type;
+		$then
+	}};
+}
+
+/// Whether a request for a search in [`KINDS`] can be answered without a commander's
+/// journal. This is only for comparisons that omit private enrichment. It grants
+/// no access to the original handler or its response.
+#[must_use]
+pub fn can_compare(kind: &str, body: &[u8]) -> bool {
+	fn of<T: DeserializeOwned + Serialize + Default>(body: &[u8]) -> Option<bool> {
+		let request: Around<T> = serde_json::from_slice(body).ok()?;
+		let has_place = request.center.is_some() != request.near_system.is_some();
+		let filter = serde_json::to_value(&request.filter).ok()?;
+		Some(has_place && !has_private(&filter))
+	}
+	by_kind!(kind, Filter => of::<Filter>(body), None).unwrap_or(false)
+}
+
+fn has_private(filter: &Value) -> bool {
+	match filter {
+		Value::Object(fields) => fields.iter().any(|(field, value)| match field.as_str() {
+			"hide_completed" => value != false,
+			name if is_private(name) => !value.is_null(),
+			_ => has_private(value),
+		}),
+		Value::Array(values) => values.iter().any(has_private),
+		_ => false,
+	}
+}
+
+/// Whether a filter reads a commander's journal.
+fn is_private(field: &str) -> bool {
+	matches!(
+		field,
+		"hide_completed" | "technology_broker_type" | "max_broker_evidence_age_hours"
+	)
+}
+
 /// The shape of a request. Every part is one of a few fixed words: no name, number
 /// or place of the request is in it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -45,18 +101,7 @@ impl Shape {
 	/// read, and then the search refuses it too.
 	#[must_use]
 	pub fn read(kind: &str, body: &[u8]) -> Option<Self> {
-		match kind {
-			"systems" => Self::of::<SystemSearch>(kind, body),
-			"bodies" => Self::of::<BodySearch>(kind, body),
-			"stations" => Self::of::<StationSearch>(kind, body),
-			"markets" => Self::of::<MarketSearch>(kind, body),
-			"trades" => Self::of::<TradeSearch>(kind, body),
-			"hotspots" => Self::of::<HotspotSearch>(kind, body),
-			"materials" => Self::of::<MaterialSearch>(kind, body),
-			"carrier-materials" => Self::of::<CarrierMaterialSearch>(kind, body),
-			"changes" => Self::of::<ChangeSearch>(kind, body),
-			_ => None,
-		}
+		by_kind!(kind, Filter => Self::of::<Filter>(kind, body), None)
 	}
 
 	fn of<T: DeserializeOwned + Serialize + Default>(kind: &str, body: &[u8]) -> Option<Self> {
@@ -108,9 +153,7 @@ fn category(field: &str) -> Option<&'static str> {
 		// How the rows are ordered is told apart from what they must be like.
 		"order" | "farming_order" => return None,
 		// These read a commander's journal, so nobody is told that they were used.
-		"hide_completed" | "technology_broker_type" | "max_broker_evidence_age_hours" => {
-			return None;
-		}
+		field if is_private(field) => return None,
 		"name_prefix" => "name_prefix",
 		"name" => "name",
 		"min_population" | "max_population" => "population",
@@ -261,6 +304,39 @@ mod tests {
 		);
 		let private = json!({"hide_completed": true, "signals": [{"name": "stratum"}]});
 		assert_eq!(filters("bodies", &private), ["signals"]);
+	}
+
+	#[test]
+	fn only_requests_without_a_journal_can_be_compared() {
+		let public = |kind: &str, request: Value| can_compare(kind, request.to_string().as_bytes());
+		for name in KINDS {
+			assert!(public(name, json!({"center": [0, 0, 0]})), "{name}");
+			assert!(public(name, json!({"near_system": "Sol"})), "{name}");
+			assert!(!public(name, json!({})), "{name} starts at the commander");
+		}
+		let near = |filter: Value| json!({"center": [0, 0, 0], "filter": filter});
+		assert!(public("bodies", near(json!({"hide_completed": false}))));
+		assert!(!public("bodies", near(json!({"hide_completed": true}))));
+		for filter in [
+			json!({"technology_broker_type": "human"}),
+			json!({"max_broker_evidence_age_hours": 5}),
+		] {
+			assert!(!public("stations", near(filter.clone())), "{filter}");
+			for name in ["markets", "trades", "hotspots", "materials"] {
+				let nested = near(json!({"station": filter}));
+				assert!(!public(name, nested), "{name} {filter}");
+			}
+		}
+		let inside = json!({"bodies": [{"like": {"hide_completed": true}}]});
+		assert!(!public("systems", near(inside)));
+		let ordinary = json!({"bodies": [{"like": {"landable": true}}]});
+		assert!(public("systems", near(ordinary)));
+		assert!(!public(
+			"systems",
+			json!({"center": [1, 2, 3], "near_system": "Sol"})
+		));
+		assert!(!public("terms", json!({"center": [0, 0, 0]})));
+		assert!(!can_compare("systems", b"not json"));
 	}
 
 	#[test]

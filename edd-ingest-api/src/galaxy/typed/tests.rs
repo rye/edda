@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
 	dashboard,
-	database::GalaxyReader,
 	galaxy::test_routes::{READER, call, json_body, request, routes},
 	tests::{Temp, query_test_app, record_journal, record_location},
 };

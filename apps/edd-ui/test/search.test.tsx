@@ -1158,12 +1158,12 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 		// The API's ranking stays: less selenium with fewer competitors comes first.
 		expect(names(page)).toEqual(["Lean 1", "Rich 2", "Quiet 3"]);
 		expect(facts(page)).toMatchObject({
-			Collect: "Crystalline Fragmentsat geological sites", "Geological sites": "Reported3 signals", "Share of drops": "50%", "Drops with it": "Zinc", "On the surface": "1.5%", Gravity: "0.2 g",
+			Collect: "Crystalline Fragmentsat geological sites", "Geological sites": "Reported3 signals", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%", Gravity: "0.2 g",
 		});
-		expect(facts(page, 1)).toMatchObject({ "Share of drops": "25%", "Drops with it": "Zinc, Chromium" });
+		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Zinc, Chromium" });
 		expect(facts(page, 2)).toMatchObject({ "Geological sites": "Nobody has looked" });
-		expect(facts(page, 2)).not.toHaveProperty("Share of drops");
-		expect(all(".search-card > p").map(line => line.textContent)).toEqual(["Unknown: share of drops, collect, drops with it."]);
+		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
+		expect(all(".search-card > p").map(line => line.textContent)).toEqual(["Unknown: estimated pool share, collect, drops with it."]);
 		expect(all(".search-card details")[0].textContent).toContain("does not set the drop rate");
 		expect(text(status)).toContain("3 candidates found.");
 
@@ -1179,6 +1179,35 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 		expect(ranked).toContain("Missing competitors can inflate the estimated share.");
 		expect(ranked).toContain("game version 3.3");
 		expect(text("main")).not.toMatch(/per hour:|guaranteed (?!yield)|verified farm/i);
+	});
+});
+
+// The answer is what the API gave in edd-mcp-server/tests/search_parity/farming.rs, which finds the same through MCP.
+test("material farming asks for and shows what the API really answers", async () => {
+	const { path, request, answer } = await Bun.file(`${import.meta.dir}/../../../edd-mcp-server/tests/fixtures/material-farming.json`).json();
+	await page("/search?mode=farming", () => Response.json(answer), async page => {
+		await page.waitFor(() => page.all(".search-card").length === 5);
+		expect(page.calls.map(call => [call.path, call.body])).toEqual([[path, request]]);
+		expect(names(page)).toEqual(["Example Lean 1", "Example Rich 1", "Example Sparse 1", "Example Unseen 1", "Example Bare 1"]);
+		expect(facts(page)).toMatchObject({ Collect: "Crystalline Fragmentsat geological sites", "Estimated pool share": "50%", "Drops with it": "Zinc", "On the surface": "1.5%" });
+		expect(facts(page, 1)).toMatchObject({ "Estimated pool share": "25%", "Drops with it": "Chromium, Zinc" });
+		expect(facts(page, 2)).not.toHaveProperty("Estimated pool share");
+		expect(facts(page, 3)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 4)).toMatchObject({ "Geological sites": "None reported" });
+		for (const [index, { farming: { reasons } }] of answer.rows.entries()) {
+			expect(page.all(".search-card details")[index].textContent).toContain(reasons.join(""));
+		}
+		expect(page.text("main")).toContain("Example Start");
+		const farms = panel(page, "Documented farms");
+		for (const { farm } of answer.documented_farms) {
+			expect(farms).toContain(farm.body);
+			expect(farms).toContain(farm.coordinates.join(", "));
+			expect(farms).toContain(`${farm.source.title}, ${farm.source.published}`);
+			expect(names(page)).not.toContain(farm.body);
+		}
+		const ranked = panel(page, "How these are ranked");
+		expect(ranked).toContain(answer.ranking);
+		expect(ranked).toContain("The historical Selenium Finder estimate");
 	});
 });
 

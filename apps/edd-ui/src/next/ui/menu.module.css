@@ -23,15 +23,28 @@
 }
 .item:hover:not(:has([aria-disabled=true])) { background: var(--hover); }
 .item > svg { grid-area: 1 / 1; color: var(--accent); }
-.item > button { grid-column: 2; padding: 0; border: 0; background: none; color: var(--text); font: 600 .9375rem/1.3 var(--font); text-align: start; cursor: pointer; }
-.item > button::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
-.item > button:focus-visible { outline: none; }
-.item > button:focus-visible::after { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+.item > :is(button, a) { grid-column: 2; padding: 0; border: 0; background: none; color: var(--text); font: 600 .9375rem/1.3 var(--font); text-align: start; text-decoration: none; cursor: pointer; }
+.item > :is(button, a)::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.item > :is(button, a):focus-visible { outline: none; }
+.item > :is(button, a):focus-visible::after { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
 .item > small { grid-column: 2; margin-top: .15rem; color: var(--muted); font-size: var(--text-small); line-height: 1.35; }
 .item > kbd { grid-area: 1 / 3; }
 .item:has([aria-pressed=true]) { background: var(--accent-wash); }
 .item:has([aria-pressed=true]) > button { color: var(--accent-strong); }
 .item:has([aria-disabled=true]) > :is(svg, button) { opacity: .55; }
 .item > [aria-disabled=true] { cursor: default; }
+
+.fold > summary {
+	display: grid; grid-template-columns: 1.3rem auto minmax(0, 1fr) auto; align-items: center; column-gap: .7rem; width: auto; min-height: 2.75rem; padding: .5rem .7rem;
+	border-radius: var(--radius); color: var(--text); font: 600 .9375rem/1.3 var(--font); list-style: none; cursor: pointer;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:hover { background: var(--hover); }
+.fold > summary:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+.fold > summary > svg { color: var(--accent); }
+.fold > summary > small { color: var(--muted); font-size: var(--text-small); font-weight: 400; text-align: end; }
+.fold > summary > svg:last-child { grid-column: 4; width: 1rem; color: var(--muted); }
+.fold[open] > summary > svg:last-child { rotate: 180deg; }
+.fold[open] { padding-block-end: .3rem; border-block-end: 1px solid var(--line); }
 @media (hover: none) { .item > kbd { display: none; } }
 @media (pointer: coarse) { .trigger { min-height: 2.75rem; } }

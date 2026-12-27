@@ -1,0 +1,12 @@
+{
+	"max_latency_ms": 100,
+	"max_statements": 10,
+	"max_blocks": 20000,
+	"min_share_within": 0.95,
+	"confidence": 0.95,
+	"min_samples": 59,
+	"min_clients": 8,
+	"max_evidence_age_hours": 168,
+	"max_environment_age_minutes": 60,
+	"max_size_change": 1.2
+}

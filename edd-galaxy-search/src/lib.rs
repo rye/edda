@@ -25,6 +25,7 @@ mod mining;
 mod names;
 mod near;
 mod place;
+pub mod qualify;
 mod rings;
 mod station;
 mod system;
@@ -32,7 +33,8 @@ mod terms;
 
 pub use analyzed::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 pub use batch::{
-	BatchRead, CatalogEntry, CatalogMark, CatalogRead, mark_catalog, read_batch, read_catalog,
+	BatchRead, CatalogBody, CatalogEntry, CatalogMark, CatalogRead, mark_catalog, read_batch,
+	read_catalog, read_catalog_bodies,
 };
 pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,

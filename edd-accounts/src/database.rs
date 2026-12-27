@@ -16,6 +16,7 @@ use webauthn_rs::prelude::{AuthenticationResult, Passkey};
 
 pub(crate) mod bookmarks;
 mod collectors;
+pub(crate) mod colony_plans;
 mod schema;
 pub(crate) type Connection = sqlx::PgConnection;
 pub(crate) use collectors::{Added, CollectorRow, NewCollector, PairedCollector};
@@ -575,6 +576,16 @@ async fn insert_passkey(
 impl Database {
 	async fn begin(&self) -> Result<Transaction<'static, Postgres>, Failure> {
 		self.0.begin().await.map_err(unavailable)
+	}
+
+	/// Changes to what belongs to one account alone happen one after another.
+	async fn own(&self, account: Uuid) -> Result<Transaction<'static, Postgres>, Failure> {
+		let mut tx = self.begin().await?;
+		lock_account(&mut tx, account)
+			.await
+			.map_err(unavailable)?
+			.ok_or(Failure::SignedOut)?;
+		Ok(tx)
 	}
 
 	/// The passkeys of an account that work on one domain.

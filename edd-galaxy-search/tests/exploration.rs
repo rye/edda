@@ -3,15 +3,16 @@
 //! plain reading of the same facts finds.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::Result;
+use edd_galaxy_model::{eddn, names::address_of};
 use edd_galaxy_search::{
-	AnalyzedGenera, BodyCount, BodyOrder, BodySearch, DEFAULT_TIME, Found, Near, SignalFilter,
-	SystemSearch, find_bodies, find_systems,
+	AnalyzedGenera, BodyCount, BodyOrder, BodySearch, CatalogState, DEFAULT_TIME, Found, Near,
+	SignalFilter, Survey, SystemSearch, find_bodies, find_systems,
 };
-use edd_galaxy_store::install;
+use edd_galaxy_store::{Writer, install};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection as _, PgConnection};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 const DAY: i32 = 24;
 const THIN_AMMONIA: i16 = 9;
@@ -575,9 +576,9 @@ async fn survey_matches_one_controlled_departure_and_a_separate_support_system()
 		let mut change = db.begin().await?;
 		sqlx::query(sql).execute(&mut *change).await?;
 		for (survey, count) in [
-			(edd_galaxy_search::Survey::ScannedOnly, strict),
-			(edd_galaxy_search::Survey::NoActivityReported, partial),
-			(edd_galaxy_search::Survey::Footfall, leads),
+			(Survey::ScannedOnly, strict),
+			(Survey::NoActivityReported, partial),
+			(Survey::Footfall, leads),
 		] {
 			search.survey = Some(survey);
 			let found = find_systems(&mut change, &search, &near, DEFAULT_TIME).await?;
@@ -628,5 +629,309 @@ async fn claim_contact_can_have_a_different_owner_from_its_system() -> Result<()
 	let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
 	assert!(found.search_complete);
 	assert_eq!(found.rows, Vec::<Value>::new());
+	Ok(())
+}
+
+/// Each system is as many light-years from the center as its address says.
+/// Barycenters have kind 1, and belts are rings whose ordinal is above 100.
+const CATALOG_FIXTURE: &str = "INSERT INTO galaxy.system(address,x,y,z,population,name,body_count,updated_at) VALUES
+	(1,1,0,0,null,'Route only',null,null),
+	(2,2,0,0,null,'Carrier on a route',null,null),
+	(3,3,0,0,null,'No total',null,now()),
+	(4,4,0,0,null,'Zero',0,now()),
+	(5,5,0,0,null,'Thirty-seven',37,now() - interval '400 days'),
+	(6,6,0,0,null,'Lone star',1,now()),
+	(7,7,0,0,50,'Star of three',3,now()),
+	(8,8,0,0,null,'Too many',1,now()),
+	(9,9,0,0,null,'Zero with a star',0,now()),
+	(10,10,0,0,null,'Only signals',2,now()),
+	(11,11,0,0,null,'No class',2,now()),
+	(12,12,0,0,null,'Counted, nothing known',12,now());
+INSERT INTO galaxy.station(id,system_address,updated_at,x,y,z,kind,source,name) VALUES (1,2,now(),2,0,0,8,2,'X0X-X0X');
+INSERT INTO galaxy.body(system_address,body_id,kind,class,landable,scanned_at,signals_at) VALUES
+	(3,0,2,1,null,now(),null),
+	(5,0,2,1,null,now() - interval '400 days',null),(5,1,1,null,null,now(),null),(5,2,1,null,null,null,null),
+	(5,3,3,103,true,now() - interval '9 days',null),(5,4,3,103,true,now() - interval '9 days',null),
+	(5,5,3,102,false,now() - interval '9 days',null),(5,6,3,null,null,null,now()),(5,7,3,102,null,null,null),
+	(6,0,2,1,null,now(),null),
+	(7,0,2,1,null,now(),null),(7,1,1,null,null,now(),null),
+	(8,0,2,1,null,now(),null),(8,1,3,103,true,now(),null),
+	(9,0,2,1,null,now(),null),
+	(10,0,2,1,null,now(),null),(10,1,null,null,null,null,now()),
+	(11,0,2,1,null,now(),null),(11,1,3,null,null,null,now());
+INSERT INTO galaxy.ring(system_address,body_id,ordinal,class,ring_body_id) VALUES
+	(5,0,101,1,20),(5,0,102,1,21),(5,5,1,1,22),(5,5,2,1,23),(6,0,101,1,20);
+INSERT INTO galaxy.body_claim(system_address,body_id,mapped,footfall,observed_at) VALUES
+	(5,3,false,false,now() - interval '9 days'),(5,4,false,true,now() - interval '9 days'),(5,5,true,null,now()),
+	(8,1,false,false,now());
+";
+
+const WHOLE_FIXTURE: Near = Near {
+	center: [0.; 3],
+	radius_ly: 20.,
+	limit: 100,
+};
+
+fn addresses(found: &Found) -> Vec<&str> {
+	let addresses = found.rows.iter().map(|row| &row["address"]);
+	addresses.map(|address| address.as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn every_system_is_in_one_catalog_state() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let mut db = server.create_database().await?.connect().await?;
+	install(&mut db).await?;
+	sqlx::raw_sql(CATALOG_FIXTURE).execute(&mut db).await?;
+	let mut all = Vec::new();
+	for (state, name, expected) in [
+		(CatalogState::Undated, "undated", vec!["1", "2"]),
+		(CatalogState::NoTotal, "no_total", vec!["3"]),
+		(CatalogState::ZeroTotal, "zero_total", vec!["4"]),
+		(
+			CatalogState::MissingBodies,
+			"missing_bodies",
+			vec!["5", "7", "10", "12"],
+		),
+		(CatalogState::CountMatches, "count_matches", vec!["6", "11"]),
+		(CatalogState::Inconsistent, "inconsistent", vec!["8", "9"]),
+	] {
+		let search = SystemSearch {
+			catalog: vec![state],
+			..SystemSearch::default()
+		};
+		let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		assert_eq!(addresses(&found), expected, "{name}");
+		for row in &found.rows {
+			assert_eq!(row["catalog"]["state"], name);
+			assert_eq!(row["catalog"]["gap"].is_null(), name != "missing_bodies");
+		}
+		all.push(state);
+	}
+	let search = SystemSearch {
+		catalog: all,
+		..SystemSearch::default()
+	};
+	let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 12);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn reported_totals_are_compared_with_stars_and_planets_only() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let mut db = server.create_database().await?.connect().await?;
+	install(&mut db).await?;
+	sqlx::raw_sql(CATALOG_FIXTURE).execute(&mut db).await?;
+	let search: SystemSearch = serde_json::from_value(json!({"catalog": ["undated", "no_total",
+		"zero_total", "missing_bodies", "count_matches", "inconsistent"]}))?;
+	let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+	for (address, expected) in [
+		// Two barycenters, two belts and two rings are in none of these numbers.
+		(
+			5,
+			json!({"reported_total": 37, "cataloged": 6, "stars": 1, "planets": 5, "gap": 31,
+				"no_record_at_least": 31, "lacking_detail": 2, "unknown_kind": 0, "route_only": false,
+				"unmapped": 2, "footfalls": 1}),
+		),
+		// A star without planets, with everything known and with something missing.
+		// Reports of footfall mean nothing where people live.
+		(6, json!({"stars": 1, "planets": 0, "lacking_detail": 0})),
+		(
+			7,
+			json!({"stars": 1, "planets": 0, "gap": 2, "footfalls": null}),
+		),
+		// Somebody recorded the second body, but not what it is.
+		(
+			10,
+			json!({"cataloged": 1, "gap": 1, "no_record_at_least": 0, "unknown_kind": 1}),
+		),
+		// The planet is known and lacks its class, so nothing is missing.
+		(
+			11,
+			json!({"cataloged": 2, "gap": null, "lacking_detail": 1, "unknown_kind": 0}),
+		),
+		(
+			12,
+			json!({"cataloged": 0, "gap": 12, "newest_scan_at": null}),
+		),
+		(9, json!({"reported_total": 0, "cataloged": 1, "gap": null})),
+		(
+			1,
+			json!({"route_only": true, "reported_total": null, "cataloged": 0}),
+		),
+		// Somebody docked at a carrier there, which can be elsewhere by now.
+		(2, json!({"route_only": false})),
+	] {
+		let catalog = &found.rows[address - 1]["catalog"];
+		for (key, value) in expected.as_object().unwrap() {
+			assert_eq!(&catalog[key], value, "{address} {key}");
+		}
+	}
+	let ages: bool = sqlx::query_scalar(
+		"SELECT ($1::jsonb->>'newest_scan_at')::timestamptz BETWEEN now() - interval '10 days' AND now() - interval '8 days'
+			AND ($1::jsonb->>'oldest_scan_at')::timestamptz < now() - interval '399 days'
+			AND ($1::jsonb->>'oldest_claim_at')::timestamptz < now() - interval '8 days'",
+	)
+	.bind(&found.rows[4]["catalog"])
+	.fetch_one(&mut db)
+	.await?;
+	assert!(ages);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn catalog_states_leave_other_filters_and_the_survey_alone() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let mut db = server.create_database().await?.connect().await?;
+	install(&mut db).await?;
+	sqlx::raw_sql(CATALOG_FIXTURE).execute(&mut db).await?;
+	// The survey still needs a classified planet and leaves inhabited systems out.
+	for (survey, expected) in [
+		(Survey::Overview, vec!["5", "8"]),
+		(Survey::Footfall, vec!["5", "8"]),
+		(Survey::NoActivityReported, vec!["8"]),
+		(Survey::ScannedOnly, vec![]),
+	] {
+		let search = SystemSearch {
+			survey: Some(survey),
+			..SystemSearch::default()
+		};
+		let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+		assert_eq!(addresses(&found), expected, "{survey:?}");
+		assert!(found.rows.iter().all(|row| row.get("catalog").is_none()));
+	}
+	let gaps = json!(["undated", "no_total", "missing_bodies"]);
+	for (filter, expected) in [
+		(
+			json!({"catalog": gaps}),
+			vec!["1", "2", "3", "5", "7", "10", "12"],
+		),
+		(json!({"catalog": gaps, "min_age_hours": 24}), vec!["5"]),
+		(json!({"catalog": gaps, "min_population": 1}), vec!["7"]),
+		(json!({"catalog": gaps, "name_prefix": "star"}), vec!["7"]),
+		(json!({"catalog": gaps, "survey": "overview"}), vec!["5"]),
+	] {
+		let search: SystemSearch = serde_json::from_value(filter.clone())?;
+		let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+		assert_eq!(addresses(&found), expected, "{filter}");
+		for row in &found.rows {
+			assert!(row["catalog"].is_object());
+			// Both say the same about the leads of a system.
+			if let Some(survey) = row.get("survey") {
+				assert_eq!(survey["unmapped"], row["catalog"]["unmapped"]);
+				assert_eq!(survey["footfalls"], row["catalog"]["footfalls"]);
+			}
+		}
+	}
+	// The nearest come first, and a search without time does not claim that there
+	// is nothing.
+	let search: SystemSearch = serde_json::from_value(json!({"catalog": gaps}))?;
+	let two = Near {
+		limit: 2,
+		..WHOLE_FIXTURE
+	};
+	let found = find_systems(&mut db, &search, &two, DEFAULT_TIME).await?;
+	assert_eq!(addresses(&found), ["1", "2"]);
+	let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, Duration::ZERO).await?;
+	assert!(!found.search_complete && found.rows.is_empty());
+	assert!(found.searched_radius_ly < WHOLE_FIXTURE.radius_ly);
+	Ok(())
+}
+
+const COUNTED: &str = "Col 359 Sector IL-V c3-9";
+const PLOTTED: &str = "Col 359 Sector IL-V c3-10";
+const PLACE: [f64; 3] = [-251.25, 130.75, 294.6875];
+
+/// A message about [`COUNTED`] as a collector sends it.
+fn message(schema: &str, fields: &Value) -> eddn::Message {
+	let mut message = json!({"timestamp": "2026-01-02T00:00:00Z", "StarSystem": COUNTED,
+		"SystemAddress": address_of(COUNTED).unwrap().to_i64(), "StarPos": PLACE});
+	let all = message.as_object_mut().unwrap();
+	all.extend(fields.as_object().unwrap().clone());
+	if schema == "navroute/1" {
+		all.retain(|field, _| matches!(&**field, "timestamp" | "Route"));
+	}
+	let envelope = json!({"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+		"header": {"gameversion": "4.5.0.0", "uploaderID": "example"}, "message": message});
+	eddn::read(envelope.to_string().as_bytes()).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn messages_about_belts_barycenters_and_routes_leave_the_right_gap() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let database = server.create_database().await?;
+	let mut db = database.connect().await?;
+	install(&mut db).await?;
+	let mut writer = Writer::new(database.connect().await?).await?;
+	let ring = |name: &str| {
+		json!([{"Name": format!("{COUNTED}{name}"), "RingClass": "eRingClass_Icy",
+			"MassMT": 5.0, "InnerRad": 2000.0, "OuterRad": 3000.0}])
+	};
+	let messages = [
+		(
+			"fssdiscoveryscan/1",
+			json!({"BodyCount": 4, "NonBodyCount": 9}),
+		),
+		(
+			"journal/1",
+			json!({"event": "Scan", "BodyID": 0, "BodyName": COUNTED, "StarType": "K",
+				"StellarMass": 0.7, "Rings": ring(" A Belt")}),
+		),
+		(
+			"journal/1",
+			json!({"event": "Scan", "BodyID": 5, "BodyName": format!("{COUNTED} A Belt Cluster 1"),
+				"Parents": [{"Ring": 4}, {"Star": 0}]}),
+		),
+		(
+			"journal/1",
+			json!({"event": "Scan", "BodyID": 2, "BodyName": format!("{COUNTED} 1"),
+				"Parents": [{"Null": 1}, {"Star": 0}], "PlanetClass": "Rocky body", "MassEM": 0.5,
+				"Landable": true, "Rings": ring(" 1 A Ring")}),
+		),
+		(
+			"fssbodysignals/1",
+			json!({"BodyID": 3, "BodyName": format!("{COUNTED} 2"),
+				"Signals": [{"Type": "$SAA_SignalType_Biological;", "Count": 1}]}),
+		),
+		(
+			"navroute/1",
+			json!({"Route": [{"StarSystem": PLOTTED, "StarPos": PLACE, "StarClass": "K",
+				"SystemAddress": address_of(PLOTTED).unwrap().to_i64()}]}),
+		),
+	];
+	let messages = messages.map(|(schema, fields)| message(schema, &fields));
+	writer.messages(messages.into()).await?;
+	let search: SystemSearch =
+		serde_json::from_value(json!({"catalog": ["undated", "missing_bodies"]}))?;
+	let near = Near {
+		center: PLACE,
+		radius_ly: 1.,
+		limit: 10,
+	};
+	let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 2);
+	let row = |name: &str| found.rows.iter().find(|row| row["name"] == name).unwrap();
+	// The star and the planet are cataloged. The belt cluster, the barycenter and
+	// the ring are not bodies, and nobody said what the body with signals is.
+	for (key, value) in [
+		("reported_total", 4),
+		("stars", 1),
+		("planets", 1),
+		("gap", 2),
+		("unknown_kind", 1),
+		("no_record_at_least", 1),
+	] {
+		assert_eq!(row(COUNTED)["catalog"][key], value, "{key}");
+	}
+	let plotted = row(PLOTTED);
+	assert_eq!(plotted["catalog"]["state"], "undated");
+	assert_eq!(plotted["catalog"]["route_only"], true);
+	assert!(plotted["updated_at"].is_null());
 	Ok(())
 }

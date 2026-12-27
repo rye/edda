@@ -8,7 +8,11 @@
 //! Every system has one address, which belongs to one boxel of one class. So boxels
 //! of different classes share their space but no system, and their expected numbers
 //! can be added.
-use crate::{directory::push_cubes, near::run, refuse};
+use crate::{
+	directory::{cells_between, push_cells},
+	near::run,
+	refuse,
+};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use edd_galaxy_model::address::{Cube, SystemAddress};
@@ -34,16 +38,7 @@ const CELL: f64 = 32.0;
 /// Less time than this is not worth a statement.
 const MIN_TIME: Duration = Duration::from_millis(5);
 
-/// A box in the galaxy, in light-years from Sol as `[x, y, z]`.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct Bounds {
-	/// The corner with the lowest coordinates.
-	pub low_ly: [f64; 3],
-	/// The corner with the highest coordinates.
-	pub high_ly: [f64; 3],
-}
+pub use crate::Bounds;
 
 /// Which boxels to estimate.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
@@ -155,13 +150,11 @@ impl Scope {
 			refuse("each edge of the bounds must be longer than 0")
 		);
 		let origin = Cube::new(size, [0; 3]).context("the first cube")?;
-		let steps = |axis: usize, at: f64| (at - origin.corner_ly()[axis]) / origin.edge_ly();
-		let low = std::array::from_fn(|axis| steps(axis, low_ly[axis]).floor());
-		// The bounds of a boxel touch the next one, but have no space in it.
-		let high = std::array::from_fn(|axis| steps(axis, high_ly[axis]).ceil() - 1.0);
-		let (Some(low), Some(high)) = (position(size, low), position(size, high)) else {
-			return Err(refuse("the bounds are not in the galaxy"));
-		};
+		let (low, high) = request
+			.bounds
+			.cubes(size)
+			.ok_or_else(|| refuse("the bounds are not in the galaxy"))?;
+		let (low, high) = (low.position(), high.position());
 		let boxels: usize = (0..3)
 			.map(|axis| usize::from(high[axis] - low[axis]) + 1)
 			.product();
@@ -253,24 +246,6 @@ impl Scope {
 	}
 }
 
-/// The cube at so many edges from the first one, if the grid has it.
-fn position(size: u8, steps: [f64; 3]) -> Option<[u16; 3]> {
-	let mut position = [0; 3];
-	for (at, steps) in position.iter_mut().zip(steps) {
-		if !(0.0..=f64::from(u16::MAX)).contains(&steps) {
-			return None;
-		}
-		#[expect(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			reason = "a whole number in the range of the type"
-		)]
-		let steps = steps as u16;
-		*at = steps;
-	}
-	Cube::new(size, position).map(Cube::position)
-}
-
 /// What the store has about the boxels of a scope and their neighbors.
 struct Records {
 	sequences: Vec<(Cube, Sequence)>,
@@ -293,8 +268,13 @@ async fn read(db: &mut PgConnection, scope: &Scope, time: Duration) -> Result<Op
 	let mut query = QueryBuilder::new(
 		"SELECT max(s.address) AS highest, count(*) AS systems, to_jsonb(max(s.updated_at)) AS newest FROM ",
 	);
-	let cubes: Vec<_> = Scope::cubes(scope.read, scope.size).collect();
-	push_cubes(&mut query, &cubes);
+	let low = Cube::new(scope.size, scope.read.0)
+		.context("first cube")?
+		.corner_ly();
+	let high = Cube::new(scope.size, scope.read.1)
+		.context("last cube")?
+		.far_corner_ly();
+	push_cells(&mut query, cells_between([(low, high)]));
 	// The model uses two smaller classes and the next larger one.
 	query.push(" WHERE s.address & 7 BETWEEN ");
 	query.push_bind(i64::from(scope.size.saturating_sub(2)));

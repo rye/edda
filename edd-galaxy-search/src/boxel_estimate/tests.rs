@@ -234,3 +234,11 @@ fn an_answer_has_every_boxel_once_and_says_when_nothing_was_read() {
 		SystemAddress::from_parts(cube, 0).unwrap().to_string()
 	);
 }
+
+#[test]
+fn a_thin_slice_at_the_corner_stays_in_its_cube() {
+	let corner = [15.0_f64, -25.0, -25.0];
+	let thin = scope('d', corner, corner.map(f64::next_up)).unwrap();
+	assert_eq!(thin.wanted.0, thin.wanted.1);
+	assert_eq!(cube(3, thin.wanted.0).corner_ly(), corner);
+}

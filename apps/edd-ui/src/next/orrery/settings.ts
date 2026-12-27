@@ -5,7 +5,7 @@ import { zoomStep } from "../explorer/camera";
  * What a page and the engine expect of each other. Raise it when a change to either needs
  * the other one: a page that is still open after an update gets the new `/next/orrery.js`.
  */
-export const engineVersion = 3;
+export const engineVersion = 4;
 
 export type Options = { compressed: boolean; grid: boolean; stalks: boolean; names: boolean };
 export const usualOptions: Options = { compressed: false, grid: true, stalks: false, names: true };

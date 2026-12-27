@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
+import type { Toggle } from "../explorer/toolbar";
 import { FeedHttpError } from "../feeds";
 import type { Engine } from "./engine";
 import {
@@ -20,7 +21,7 @@ import type { OrreryRecord } from "./system";
 
 export type Change = { view?: View; body?: number };
 type Props = {
-	mapButtons: boolean;
+	mapButtons: Toggle;
 	/** The share on screen, which can trail the animation while the galaxy draws. */
 	systemShare: RefObject<number>;
 	mute?: () => void;

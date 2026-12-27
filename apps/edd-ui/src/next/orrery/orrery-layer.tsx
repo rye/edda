@@ -6,7 +6,7 @@ import {
 	useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
 	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
-import { MapButtons } from "../explorer/toolbar";
+import { MapButtons, type Toggle, type ButtonLimits } from "../explorer/toolbar";
 import { pitchStep } from "../explorer/camera";
 import { Link } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
@@ -25,7 +25,7 @@ import { MapLegend, SystemMap, type Frame } from "./system-map";
 export type EngineState = "loading" | "ready" | "no-graphics" | "no-script";
 
 export type LayerProps = {
-	mapButtons: boolean;
+	mapButtons: Toggle;
 	mute?: () => void;
 	root: RefObject<HTMLDivElement | null>;
 	engine: RefObject<Engine | undefined>;
@@ -65,6 +65,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	const [state, setState] = useState<EngineState>("loading");
 	const [options, setOptions] = useState(rememberedOptions);
 	const [mapNames, setMapNames] = useState(false);
+	const [limits, setLimits] = useState<ButtonLimits>({});
 	const [legend, setLegend] = useState(false);
 	const [frame, setFrame] = useState<Frame>();
 	const selected = body === undefined ? -1 : model?.orrery.indexOf.get(body) ?? -1;
@@ -134,6 +135,10 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	const mapped = shown === "map" && !!drawable && !!frame;
 	const waits = !trouble && !model || shown === "orrery" && state === "loading" && !!drawable;
 
+	useEffect(() => listen(({ limits: next }) => {
+		if (mapButtons.on && !mapped) setLimits(old => old["+"] === next["+"] && old["-"] === next["-"] && old.r === next.r && old.v === next.v ? old : next);
+	}), [listen, mapButtons.on, mapped]);
+
 	// Sizes first, so that the first picture of a system fits.
 	useLayoutEffect(() => {
 		const box = root.current!;
@@ -147,7 +152,10 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			const low = embedded ? 0 : top + height - (foot.current?.getBoundingClientRect().top ?? top + height);
 			const below = Math.max(low, facts && !wide ? top + height - facts.top : 0);
 			const right = facts && wide ? left + width - facts.left : 0;
-			engine.current?.setInsets({ left: 0, top: above, right, bottom: below });
+			// Reserve the row above a bottom sheet, or a column beside a side panel.
+			const pad = mapButtons.on && shown === "orrery" && facts && height - above - below >= 100;
+			const row = height - above - below < 165 || height <= 480;
+			engine.current?.setInsets({ left: 0, top: above, right: right + (pad && !row ? 118 : 0), bottom: below + (pad && row ? 72 : 0) });
 			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right), low: Math.round(low) };
 			box.style.setProperty("--orr-height", `${height}px`);
 			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
@@ -158,7 +166,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 		const observer = new window.ResizeObserver(measure);
 		for (const element of [box, head.current, foot.current, side.current]) if (element) observer.observe(element);
 		return () => observer.disconnect();
-	}, [root, engine, state, selected, shown, !embedded]);
+	}, [root, engine, state, selected, shown, !embedded, mapButtons.on]);
 	useEffect(() => {
 		const style = root.current && window.getComputedStyle(root.current);
 		if (!style || state !== "ready") return;
@@ -191,7 +199,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	const spot = () => root.current?.querySelector<HTMLElement>(".orr-map [data-index][tabindex='0']");
 	useLayoutEffect(() => {
 		const has = document.activeElement;
-		if (mapped && has === ink.current) spot()?.focus({ preventScroll: true });
+		if (mapped && (has === ink.current || viaMap.current)) spot()?.focus({ preventScroll: true });
 		else if (!mapped && viaMap.current && (!has || has === document.body)) ink.current?.focus({ preventScroll: true });
 		viaMap.current = false;
 	}, [mapped]);
@@ -214,7 +222,10 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 		const next = model.order[at < 0 ? by > 0 ? 0 : model.order.length - 1 : (at + by + model.order.length) % model.order.length]!;
 		setBody(model.entries[next]!.body.body_id, true);
 	};
-	const touch = useSystemTouch(false, motion => engine.current?.touch(motion), phase !== "galaxy" && shown === "orrery");
+	const touch = useSystemTouch(false, motion => {
+		if (!touch.input.single) undoPan.current = undefined;
+		engine.current?.touch(motion);
+	}, phase !== "galaxy" && shown === "orrery");
 	const pixelOf = (event: { clientX: number; clientY: number }) => {
 		const rect = ink.current!.getBoundingClientRect();
 		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -237,7 +248,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 		if (touch.input.has(event.pointerId)) {
 			const tap = touch.end(event);
 			if (event.type === "pointercancel") undoPan.current?.();
-			undoPan.current = undefined;
+			if (!touch.input.active || event.type === "pointercancel") undoPan.current = undefined;
 			if (tap) engine.current?.tap(tap);
 			return;
 		}
@@ -271,7 +282,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 		if (key === "m" || key === "M") {
 			handled();
 			if (noOrrery) return;
-			viaMap.current = !!target.closest(".orr-map");
+			viaMap.current = !!target.closest(".orr-map, [data-map-controls]");
 			return setView(shown === "map" ? "orrery" : "map");
 		}
 		if (shown === "map") return;
@@ -289,8 +300,8 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	// buttons above the page navigation in the first screenful.
 	const below = frame ? Math.max(frame.below, embedded ? frame.height - window.innerHeight + 128 : 0) : 0;
 	const room = frame ? frame.height - frame.above - below : 0;
-	const buttons = mapButtons && there && drawable && frame && (!embedded || room >= 72)
-		? { flat: mapped, compact: room < 165, right: frame.right, below } : undefined;
+	const buttons = mapButtons.on && there && drawable && frame && (room >= (mapped || !entry ? 72 : 100))
+		? { flat: mapped, compact: room < 165, right: frame.right, below, embedded: !!embedded } : undefined;
 	const controls = <div ref={foot} className="orr-foot">
 		{shown === "orrery" && state === "ready" && engine.current && drawable && <div className="orr-bar">
 			<TimeBar engine={engine.current} listen={listen} />
@@ -300,18 +311,6 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	</div>;
 	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-buttons={buttons ? true : undefined} data-embedded={embedded || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
-		{mapped && <SystemMap model={drawable} quiet={() => !!root.current?.hasAttribute("data-quiet")} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
-			frame={frame} names={mapNames} zoomOut={zoomOut} moving={phase === "between"} buttons={buttons} />}
-		{buttons && !mapped && state === "ready" && <MapButtons system={buttons} step={key => {
-			touch.stop();
-			const current = engine.current;
-			if (!current) return;
-			if (key === "r" || key === "v") {
-				const center = current.rest ?? { x: 0, y: 0 };
-				current.stop();
-				current.touch({ from: center, to: center, factor: 1, rotation: 0, tilt: key === "r" ? pitchStep : -pitchStep });
-			} else current.key(key);
-		}} />}
 		<canvas ref={gl} className="orr-canvas" aria-hidden="true" />
 		<canvas ref={ink} className="orr-canvas orr-ink" tabIndex={shown === "orrery" ? 0 : -1} aria-hidden={mapped || undefined} role="application" aria-roledescription="orrery"
 			aria-label={`Orrery of ${name ?? "the system"}. The list of bodies below has the same bodies.`} aria-describedby="orr-help"
@@ -320,7 +319,7 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 				event.currentTarget.setPointerCapture?.(event.pointerId);
 				if (event.pointerType === "touch" || event.pointerType === "pen") {
 					engine.current?.stop();
-					undoPan.current = embedded && !touch.input.active ? engine.current?.rememberPan() : undefined;
+					if (embedded && !touch.input.active) undoPan.current = engine.current?.rememberPan();
 					return touch.down(event);
 				}
 				touch.stop();
@@ -346,13 +345,26 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			</div>
 			{(model ? drawable : !trouble) && <div className="orr-tools">
 				<ViewSwitch view={shown} setView={setView} noOrrery={noOrrery} />
-				{shown === "orrery" && <ViewOptions options={options} setOptions={setOptions} />}
+				{shown === "orrery" && <ViewOptions options={options} setOptions={setOptions} mapButtons={mapButtons} />}
 				{shown === "map" && <div className="orr-toggles" role="group" aria-label="Show">
 					<button type="button" aria-pressed={mapNames} title="The names of everything, with more room for them" onClick={() => setMapNames(!mapNames)}>Names</button>
+					<button type="button" aria-pressed={mapButtons.on} onClick={mapButtons.toggle}>Map buttons</button>
 					<button type="button" aria-pressed={legend} title="What the marks mean" onClick={() => setLegend(!legend)}>Legend</button>
 				</div>}
 			</div>}
 		</header>
+		{mapped && <SystemMap model={drawable} quiet={() => !!root.current?.hasAttribute("data-quiet")} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
+			frame={frame} names={mapNames} zoomOut={zoomOut} moving={phase === "between"} buttons={buttons} />}
+		{buttons && !mapped && state === "ready" && <MapButtons system={{ ...buttons, limits: { ...limits, "-": !!embedded && limits["-"] } }} step={key => {
+			touch.stop();
+			const current = engine.current;
+			if (!current) return;
+			if (key === "r" || key === "v") {
+				const center = current.rest ?? { x: 0, y: 0 };
+				current.stop();
+				current.touch({ from: center, to: center, factor: 1, rotation: 0, tilt: key === "r" ? pitchStep : -pitchStep });
+			} else current.key(key);
+		}} />}
 		{shown === "map" && legend && <MapLegend />}
 		<div className="orr-ring" data-on={waits || undefined} aria-hidden="true" />
 		<div className="orr-wait" role="status">

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type { Toggle } from "../explorer/toolbar";
 import { Menu, MenuItem } from "../ui";
 import type { Engine, Report } from "./engine";
 import { exactTime, fromNow, howLong } from "./facts";
@@ -24,7 +25,7 @@ const marks = [
 ] as const;
 
 /** The options in a line, and in a menu where there is no room for that. */
-export function ViewOptions({ options, setOptions }: { options: Options; setOptions: Dispatch<SetStateAction<Options>> }) {
+export function ViewOptions({ options, setOptions, mapButtons }: { mapButtons: Toggle; options: Options; setOptions: Dispatch<SetStateAction<Options>> }) {
 	const set = (change: Partial<Options>) => setOptions(before => ({ ...before, ...change }));
 	return <>
 		<div className="orr-options">
@@ -33,6 +34,7 @@ export function ViewOptions({ options, setOptions }: { options: Options; setOpti
 					<button key={label} type="button" aria-pressed={options.compressed === compressed} title={title} onClick={() => set({ compressed })}>{label}</button>)}
 			</div>
 			<div className="orr-toggles" role="group" aria-label="Show">
+				<button type="button" aria-pressed={mapButtons.on} onClick={mapButtons.toggle}>Map buttons</button>
 				{marks.map(([key, label, title]) => <button key={key} type="button" aria-pressed={options[key]} title={title} onClick={() => set({ [key]: !options[key] })}>{label}</button>)}
 			</div>
 		</div>
@@ -41,6 +43,7 @@ export function ViewOptions({ options, setOptions }: { options: Options; setOpti
 				{scales.map(([compressed, label, note]) => <MenuItem key={label} pressed={options.compressed === compressed} note={note} onClick={() => set({ compressed })}>{label}</MenuItem>)}
 			</div>
 			<h3>Show</h3>
+			<MenuItem pressed={mapButtons.on} stay onClick={mapButtons.toggle}>Map buttons</MenuItem>
 			{marks.map(([key, label, note]) => <MenuItem key={key} pressed={options[key]} note={key === "names" ? undefined : note} stay onClick={() => set({ [key]: !options[key] })}>{label}</MenuItem>)}
 		</Menu>
 	</>;
@@ -91,7 +94,7 @@ export function ScaleNote({ model, engine, compressed, grid, listen }: { model: 
 		setOld(days === undefined ? undefined : howLong(days));
 	}), [listen, model]);
 	return <div className="orr-scale">
-		{outside > 0 && <button type="button" className="orr-outside" onClick={() => engine.visit(-1)}>{outside} farther out <span aria-hidden="true">·</span> Show all</button>}
+		<button type="button" hidden={!outside} className="orr-outside" onClick={() => engine.visit(-1)}>{outside} farther out <span aria-hidden="true">·</span> Show all</button>
 		<p>
 			{compressed ? "Distances and sizes are compressed." : real ? "To scale." : "Distances are to scale. Bodies are drawn larger."}
 			{!compressed && grid && cell > 0 && <span className="orr-cell"> Bright grid lines are {lightSeconds(cell)} apart.</span>}

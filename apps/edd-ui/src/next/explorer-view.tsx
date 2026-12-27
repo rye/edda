@@ -22,7 +22,7 @@ import { useMapAudio, type MapCues } from "./explorer/audio/controls";
 import { TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { ControlsHelp } from "./explorer/controls-help";
-import { ExplorerToolbar, MapButtons, buttonsKey, rememberedButtons } from "./explorer/toolbar";
+import { ExplorerToolbar, MapButtons, useMapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -214,11 +214,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const flight = useRef(0);
 	const gliding = useRef(false);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
-	const [mapButtons, setMapButtons] = useState(rememberedButtons);
-	const toggleMapButtons = () => {
-		setMapButtons(!mapButtons);
-		try { window.localStorage.setItem(buttonsKey, String(!mapButtons)); } catch { /* Keep the in-memory choice. */ }
-	};
+	const mapButtons = useMapButtons();
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
 	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
@@ -978,6 +974,32 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 	};
 
+	// The galaxy may put another control under a held or repeatedly tapped
+	// system button. Wait for release and a quiet interval before accepting it.
+	const leavingButton = useRef(false);
+	const blockedUntil = useRef(0);
+	const heldButton = useRef<number | undefined>(undefined);
+	useLayoutEffect(() => {
+		if (!orrery.covered && !orrery.moving && leavingButton.current) {
+			leavingButton.current = false;
+			blockedUntil.current = performance.now() + 600;
+		}
+	}, [orrery.covered, orrery.moving]);
+	useEffect(() => {
+		const released = (event: PointerEvent) => {
+			if (heldButton.current !== event.pointerId) return;
+			heldButton.current = undefined;
+			blockedUntil.current = performance.now() + 600;
+		};
+		window.addEventListener("pointerup", released, true);
+		window.addEventListener("pointercancel", released, true);
+		return () => {
+			window.removeEventListener("pointerup", released, true);
+			window.removeEventListener("pointercancel", released, true);
+		};
+	}, []);
+	const blocked = () => heldButton.current !== undefined || performance.now() < blockedUntil.current;
+
 	const status = sourceStatus(source, explorer, maintains, choice);
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
@@ -996,8 +1018,17 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
 		onPointerDownCapture={event => {
-			if (!orrery.covered || event.pointerType === "mouse") return;
 			const target = event.target as Element;
+			if (orrery.covered) {
+				leavingButton.current = !!target.closest('.orr [data-map-controls] button[aria-label="Zoom out"]');
+				if (leavingButton.current) heldButton.current = event.pointerId;
+			} else if (blocked() && target.closest(".explorer-stage [data-map-controls]")) {
+				heldButton.current = event.pointerId;
+				event.preventDefault();
+				event.stopPropagation();
+				return;
+			}
+			if (!orrery.covered || event.pointerType === "mouse") return;
 			if (!target.closest(".orr-ink, .orr-map") || target.closest(".orr-map-more")) return;
 			returning.current.set(event.pointerId, { source: target, clientX: event.clientX, clientY: event.clientY });
 		}}
@@ -1009,7 +1040,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		onPointerCancelCapture={event => returning.current.delete(event.pointerId)}
 		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={{ on: mapButtons, toggle: toggleMapButtons }} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} mapButtons={mapButtons} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -1017,7 +1048,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			help={{ on: helpOpen, toggle: () => setHelpOpen(open => !open) }} options={{
 				button: optionsButton, audio, tuning: maintains ? { on: tuningOpen, toggle: () => setTuningOpen(open => !open) } : undefined,
 			}} />
-		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}>
+		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}
+			onClickCapture={event => {
+				if (event.detail && blocked() && (event.target as Element).closest("[data-map-controls]")) event.stopPropagation();
+			}}>
 			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
 				data-drawing={drawing || undefined}
@@ -1082,7 +1116,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			<div className="explorer-legend" aria-label="Legend" role="group">
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
-			{mapButtons && !orrery.covered && !orrery.moving && <MapButtons camera={camera} step={key => {
+			{mapButtons.on && !orrery.covered && !orrery.moving && <MapButtons camera={camera} enter={!!selectedPosition && directory} step={key => {
+				if (key === "+" && !projectionGoal.current && zoomInto(keyZoom)) return;
 				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
 				if (next) moveCamera(next, true);
 			}} />}

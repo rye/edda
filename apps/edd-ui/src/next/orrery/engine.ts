@@ -28,6 +28,7 @@ export type Approach = { share: number; distance?: (end: number) => number; star
 /** What to multiply places on the flat map by, and then to move them by, for their pixels on the canvas. */
 export type MapView = { x: number; y: number; zoom: number };
 export type Report = {
+	limits: { "+": boolean; "-": boolean; r: boolean; v: boolean };
 	/** The size of a cell of the grid, in light-seconds. */
 	cell: number;
 	/** A length for the bar of the scale, if there is one: it is in light-years as long as that is a good unit. */
@@ -758,10 +759,14 @@ export class Engine {
 		else if (clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
 	}
 
-	private reportOf(scene: Scene, { focus, distance }: OrreryCamera, view: Lens): Report {
+	private reportOf(scene: Scene, { focus, distance, pitch }: OrreryCamera, view: Lens): Report {
 		const { left, top, right, bottom } = this.insets;
 		const wide = this.approach.share === 1 && !this.flight && (focus === this.start.focus || focus === this.home) && distance > this.whole * 0.7;
 		return {
+			limits: {
+				"+": distance <= scene.nearest(focus), "-": focus === this.home && distance >= this.farthest * 0.999,
+				r: Math.abs(pitch) >= 89.9, v: Math.abs(pitch) <= 0.1,
+			},
 			cell: gridCell(distance).ls * 10, clock: { ...this.clock },
 			// Beside the flat map, which is not to scale, there is none, nor while that turns into the orrery.
 			bar: this.squeeze < 0.001 && this.open.now === 1 ? barOf(view.focal / distance) : undefined,

@@ -49,6 +49,24 @@ fn settings_are_finite_and_apart_from_archives() {
 	read(json!({"directory": "x", "for_everybody": true})).unwrap_err();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_directory_alias_cannot_put_searches_in_a_commander_archive() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let archive = temp.path().join("commanders");
+	let alias = temp.path().join("alias");
+	std::fs::create_dir(&archive)?;
+	std::os::unix::fs::symlink(&archive, &alias)?;
+	let settings = Settings {
+		directory: alias.join("jobs"),
+		minutes: 10,
+		keep_days: 7,
+	};
+	assert!(settings.validate([archive.as_path()]).is_err());
+	assert!(!archive.join("jobs").exists());
+	Ok(())
+}
+
 /// Places and prices of the only markets. The farthest pays the most.
 const MARKETS: [(u64, f64, i32); 7] = [
 	(1, 8.0, 500),
@@ -127,7 +145,7 @@ impl Fixture {
 
 	fn start(&self, limits: Limits) -> DeepSearches {
 		let settings = Settings {
-			directory: self.files.path().to_owned(),
+			directory: self.files.path().join("jobs"),
 			minutes: 1,
 			keep_days: 1,
 		};

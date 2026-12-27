@@ -1,4 +1,4 @@
-//! Searches that an administrator has go on in the background, and their results.
+//! Background searches and results for individual administrator accounts.
 //!
 //! One search runs at a time, on a connection of its own. As long as it works, it reads
 //! one snapshot, so all of its results are from the same moment, whatever is written
@@ -7,7 +7,7 @@
 //! runs again from the start, as a new search with the data of that time.
 //!
 //! What was asked and found is kept in private files, and belongs to the account that
-//! asked. No log has any of it.
+//! asked. Application logs omit the search and its results.
 use crate::{
 	Credential,
 	commanders::Commanders,
@@ -89,12 +89,12 @@ impl Settings {
 			(1..=60).contains(&self.minutes) && (1..=90).contains(&self.keep_days),
 			"deep_searches allows minutes 1–60 and keep_days 1–90"
 		);
-		let own = path::absolute(&self.directory)?;
+		let own = store_path(&self.directory)?;
 		for data in data {
-			let data = path::absolute(data)?;
+			let data = store_path(data)?;
 			ensure!(
 				!own.starts_with(&data) && !data.starts_with(&own),
-				"the directory of deep_searches needs to be apart from every data_dir"
+				"the directory of deep_searches needs to be apart from every data_dir and commanders_dir"
 			);
 		}
 		Ok(Limits {
@@ -103,6 +103,26 @@ impl Settings {
 			..Limits::USUAL
 		})
 	}
+}
+
+/// Resolve aliases in the existing part of a path before creating any directories.
+fn store_path(directory: &path::Path) -> Result<PathBuf> {
+	let absolute = path::absolute(directory)?;
+	for parent in absolute.ancestors() {
+		match parent.canonicalize() {
+			Ok(base) => {
+				let tail = absolute.strip_prefix(parent)?;
+				ensure!(
+					!tail.components().any(|c| c == path::Component::ParentDir),
+					"cannot resolve a parent of a missing directory"
+				);
+				return Ok(base.join(tail));
+			}
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+			Err(e) => return Err(e.into()),
+		}
+	}
+	anyhow::bail!("cannot locate the directory for deep searches")
 }
 
 /// What bounds the searches, beside the sizes in [`book`].

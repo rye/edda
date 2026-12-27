@@ -139,7 +139,7 @@ test("an administrator has a partial search go on in the background and follows 
 		await click("Show results");
 		await waitFor(() => all(`${panel} tbody tr`).length === 2);
 		expect(text(`${panel} tbody tr`)).toContain("Far Port");
-		expect(text(`${panel} li`)).toContain("from the database as it was 1 hour ago. Changes after that are not in it.");
+		expect(text(`${panel} li`)).toContain("Results use a snapshot from 1 hour ago. Run again to include newer reports.");
 		expect(calls[1]).toEqual({ method: "GET", path: `${deepPath}/${searches[0].id}`, body: undefined });
 	});
 });
@@ -148,18 +148,19 @@ test("a stopped search says why, what it covers, and what can be done", async ()
 	for (const [reason, can_resume, words] of [
 		["canceled", true, "You stopped it."],
 		["data_changed", false, "The database has changed since"],
-		["restarted", false, "The server restarted meanwhile."],
-		["time_limit", false, "It had all the time that one search may take."],
+		["restarted", false, "The server restarted."],
+		["time_limit", false, "The search reached its time limit."],
 	] as const) {
 		const stopped = search({ state: "stopped", reason, can_resume, finished_at: at, expires_at: at });
 		await page({ list: () => lists(stopped), reply: ({ method }) => method === "DELETE" ? new Response(null, { status: 204 }) : Response.json(stopped) }, async ({ all, calls, click, text, waitFor }) => {
 			await waitFor(() => all(`${panel} li`).length === 1);
 			expect(text(`${panel} li`)).toContain("Searched only 400 of 1,000 ly.");
 			expect(text(`${panel} li`)).toContain(words);
+			expect(text(`${panel} li`).includes("Resume from the last completed radius")).toBe(can_resume);
 			expect(text(`${panel} li`)).toContain("There may be better ones farther out.");
 			const buttons = all(`${panel} button`).map(({ textContent }) => textContent);
-			expect(buttons).toEqual(["Show results", ...can_resume ? ["Go on"] : [], "Run again", "Delete"]);
-			for (const [label, method, end] of [...can_resume ? [["Go on", "POST", "/resume"]] : [], ["Run again", "POST", "/rerun"], ["Delete", "DELETE", ""]]) {
+			expect(buttons).toEqual(["Show results", ...can_resume ? ["Resume"] : [], "Run again", "Delete"]);
+			for (const [label, method, end] of [...can_resume ? [["Resume", "POST", "/resume"]] : [], ["Run again", "POST", "/rerun"], ["Delete", "DELETE", ""]]) {
 				await waitFor(() => all(`${panel} button:disabled`).length === 0);
 				await click(label);
 				await waitFor(() => calls.at(-1)?.method === method && calls.at(-1)?.path === `${deepPath}/${stopped.id}${end}`);

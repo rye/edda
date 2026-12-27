@@ -85,8 +85,8 @@ fn unavailable(cause: &anyhow::Error) -> End {
 /// snapshot is only open while it is used.
 async fn work(deep: &DeepSearches, run: &Run, worked: &mut Duration) -> Result<(), End> {
 	let limits = deep.0.limits;
-	is_allowed(deep, run).await?;
 	wait_for_quiet(deep).await;
+	is_allowed(deep, run).await?;
 	let mut db = connect(deep).await?;
 	let mut snapshot = match timeout(ANSWER, Snapshot::take(&mut db)).await {
 		Ok(snapshot) => snapshot.map_err(|cause| unavailable(&cause))?,

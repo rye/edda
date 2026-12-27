@@ -6,6 +6,16 @@ use std::{fs, path::Path};
 const OWNER: Uuid = Uuid::from_u128(1);
 const OTHER: Uuid = Uuid::from_u128(2);
 
+fn private_store() -> tempfile::TempDir {
+	let temp = tempfile::tempdir().unwrap();
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+	}
+	temp
+}
+
 fn open(directory: &Path) -> Book {
 	open_with(directory, Limits::USUAL)
 }
@@ -74,7 +84,7 @@ fn files(directory: &Path) -> usize {
 
 #[test]
 fn the_queue_and_the_store_are_bounded() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let mut book = open(temp.path());
 	let first = add(&mut book, 1);
 	let run = book.take().unwrap();
@@ -115,7 +125,7 @@ fn the_queue_and_the_store_are_bounded() {
 
 #[test]
 fn a_search_belongs_to_one_account() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let mut book = open(temp.path());
 	let id = add(&mut book, 1);
 	let unknown = "0".repeat(32);
@@ -134,7 +144,7 @@ fn a_search_belongs_to_one_account() {
 
 #[test]
 fn a_stopped_search_keeps_what_it_found_and_can_go_on() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let mut book = open(temp.path());
 	let id = add(&mut book, 100);
 	let run = book.take().unwrap();
@@ -197,7 +207,7 @@ fn a_stopped_search_keeps_what_it_found_and_can_go_on() {
 
 #[test]
 fn a_pause_and_the_work_have_an_end() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let limits = Limits {
 		pause: Duration::from_millis(1),
 		work: Duration::from_secs(60),
@@ -235,7 +245,7 @@ fn a_pause_and_the_work_have_an_end() {
 
 #[test]
 fn work_that_is_cut_off_counts_too() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let limits = Limits {
 		work: Duration::from_millis(20_050),
 		..Limits::USUAL
@@ -254,7 +264,7 @@ fn work_that_is_cut_off_counts_too() {
 
 #[test]
 fn results_are_bounded() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let mut book = open(temp.path());
 	let id = add(&mut book, 1);
 	let run = book.take().unwrap();
@@ -280,7 +290,7 @@ fn results_are_bounded() {
 
 #[test]
 fn a_restart_keeps_what_waited_and_what_was_found() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let mut book = open(temp.path());
 	let done = add(&mut book, 1);
 	let run = book.take().unwrap();
@@ -308,6 +318,8 @@ fn a_restart_keeps_what_waited_and_what_was_found() {
 	drop(book);
 	fs::write(temp.path().join("not-ours.txt"), "x").unwrap();
 	fs::write(temp.path().join(".left.tmp"), "x").unwrap();
+	let interrupted = temp.path().join(format!(".{}.tmp", Uuid::new_v4()));
+	fs::write(&interrupted, "unfinished").unwrap();
 	let broken = temp.path().join(format!("{}.json", "a".repeat(32)));
 	fs::write(&broken, "{\"secret\": ").unwrap();
 	// Another name than the ID in it.
@@ -332,12 +344,26 @@ fn a_restart_keeps_what_waited_and_what_was_found() {
 	assert_eq!(found["can_resume"], false, "its place was only in memory");
 	assert_eq!(book.waiting, waited, "in the same order");
 	assert!(broken.exists() && copy.exists() && temp.path().join("not-ours.txt").exists());
-	assert!(!temp.path().join(".left.tmp").exists());
+	assert!(temp.path().join(".left.tmp").exists());
+	assert!(!interrupted.exists());
+}
+
+#[test]
+fn a_mistaken_directory_is_left_alone() {
+	let temp = private_store();
+	let path = temp.path();
+	let existing = path.join(".unrelated.tmp");
+	fs::write(&existing, b"unrelated").unwrap();
+	let before = fs::metadata(path).unwrap().permissions();
+	assert!(Book::open(path.to_owned(), Limits::USUAL).is_err());
+	assert_eq!(fs::metadata(path).unwrap().permissions(), before);
+	assert_eq!(fs::read(existing).unwrap(), b"unrelated");
+	assert!(!path.join("deep-searches.lock").exists());
 }
 
 #[test]
 fn old_searches_go_away() {
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let mut book = open(temp.path());
 	let (old, recent) = (add(&mut book, 1), add(&mut book, 2));
 	for id in [&old, &recent] {
@@ -355,9 +381,24 @@ fn old_searches_go_away() {
 
 #[cfg(unix)]
 #[test]
+fn a_shared_directory_keeps_its_permissions() {
+	use std::os::unix::fs::PermissionsExt;
+	let temp = private_store();
+	let path = temp.path();
+	fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+	assert!(Book::open(path.to_owned(), Limits::USUAL).is_err());
+	assert_eq!(
+		fs::metadata(path).unwrap().permissions().mode() & 0o777,
+		0o755
+	);
+	assert!(!path.join("deep-searches.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn nobody_else_can_read_the_files() {
 	use std::os::unix::fs::PermissionsExt;
-	let temp = tempfile::tempdir().unwrap();
+	let temp = private_store();
 	let directory = temp.path().join("deep");
 	let mut book = open(&directory);
 	let id = add(&mut book, 1);

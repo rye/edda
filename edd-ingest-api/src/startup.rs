@@ -133,12 +133,13 @@ impl Settings {
 		let galaxy_db = GalaxyReader::new(galaxy_config(&args))?;
 		let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;
 		let settings = config::commanders(&args, services.commanders)?;
+		let added_root = config::added_commanders(added_root, &settings);
 		let deep_searches = DeepSetup::new(
 			services.deep_searches,
 			&args,
 			accounts.as_ref(),
 			galaxy_db.as_ref(),
-			&settings,
+			archive_paths(&settings, added_root.as_deref().ok()),
 		)?;
 		let (shutdown_sender, shutdown) = watch::channel(false);
 		let search_metrics = search_metrics(
@@ -166,7 +167,6 @@ impl Settings {
 				shutdown.clone(),
 			)
 		});
-		let added_root = config::added_commanders(added_root, &settings);
 		let opening = Opening {
 			credentials,
 			freshness: args
@@ -236,14 +236,25 @@ struct DeepSetup {
 	reader: GalaxyReader,
 }
 
+/// Include the root for future pairings as well as the configured commanders.
+fn archive_paths<'a>(
+	settings: &'a [(CommanderId, CommanderSettings)],
+	added: Option<&'a std::path::Path>,
+) -> impl Iterator<Item = &'a std::path::Path> {
+	settings
+		.iter()
+		.map(|(_, one)| one.data_dir.as_path())
+		.chain(added)
+}
+
 impl DeepSetup {
 	/// None if there are none.
-	fn new(
+	fn new<'a>(
 		settings: Option<deep_searches::Settings>,
 		args: &config::Args,
 		accounts: Option<&edd_accounts::Accounts>,
 		galaxy: Option<&GalaxyReader>,
-		commanders: &[(CommanderId, CommanderSettings)],
+		data: impl IntoIterator<Item = &'a std::path::Path>,
 	) -> Result<Option<Self>> {
 		let Some(settings) = settings else {
 			return Ok(None);
@@ -251,7 +262,6 @@ impl DeepSetup {
 		let accounts = accounts.context(
 			"[edd-ingest-api.deep_searches] needs [edd-ingest-api.accounts], which say who asks",
 		)?;
-		let data = commanders.iter().map(|(_, one)| one.data_dir.as_path());
 		Ok(Some(Self {
 			limits: settings.validate(data)?,
 			settings,

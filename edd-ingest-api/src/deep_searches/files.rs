@@ -8,6 +8,7 @@ use std::{
 	io::{ErrorKind, Read},
 	path::{Path, PathBuf},
 };
+use uuid::Uuid;
 
 /// Files that are read when the API starts. There are never nearly as many.
 const MOST_FILES: usize = 1000;
@@ -24,11 +25,35 @@ impl Files {
 	/// Also reads what an earlier process kept, and says how many files it can't read.
 	/// Those stay where they are.
 	pub(super) fn open(directory: PathBuf) -> Result<(Self, Vec<Kept>, usize)> {
-		fs::create_dir_all(&directory).context("create the directory of deep searches")?;
+		let mut create = fs::DirBuilder::new();
+		create.recursive(true);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::DirBuilderExt;
+			create.mode(0o700);
+		}
+		create
+			.create(&directory)
+			.context("create the directory of deep searches")?;
+		let info = directory.symlink_metadata()?;
+		ensure!(info.is_dir(), "deep searches need a dedicated directory");
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::PermissionsExt;
-			fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+			ensure!(
+				info.permissions().mode() & 0o777 == 0o700,
+				"deep searches need a private directory (0700)"
+			);
+		}
+		// A mistaken path must never claim an existing store or change its permissions.
+		let lock_path = directory.join("deep-searches.lock");
+		match lock_path.symlink_metadata() {
+			Ok(meta) => ensure!(meta.is_file(), "invalid deep search lock file"),
+			Err(e) if e.kind() == ErrorKind::NotFound => ensure!(
+				fs::read_dir(&directory)?.next().is_none(),
+				"deep searches need an empty directory on first use"
+			),
+			Err(e) => return Err(e.into()),
 		}
 		let mut options = OpenOptions::new();
 		options.read(true).write(true).create(true).truncate(false);
@@ -37,7 +62,7 @@ impl Files {
 			use std::os::unix::fs::OpenOptionsExt;
 			options.mode(0o600);
 		}
-		let lock = options.open(directory.join("deep-searches.lock"))?;
+		let lock = options.open(lock_path)?;
 		lock.try_lock()
 			.context("another process uses the directory of deep searches")?;
 		let (mut kept, mut unreadable) = (Vec::new(), 0);
@@ -47,6 +72,9 @@ impl Files {
 				"the directory of deep searches has too many files"
 			);
 			let entry = entry?;
+			if !entry.file_type()?.is_file() {
+				continue;
+			}
 			let name = entry.file_name();
 			let Some(name) = name.to_str() else {
 				continue;
@@ -56,9 +84,10 @@ impl Files {
 					Ok(one) if one.is_from(id) => kept.push(one),
 					_ => unreadable += 1,
 				}
-			} else if name.starts_with('.') && entry.path().extension().is_some_and(|e| e == "tmp")
+			} else if let Some(stem) = name.strip_prefix('.').and_then(|s| s.strip_suffix(".tmp"))
+				&& Uuid::parse_str(stem).is_ok_and(|id| id.to_string() == stem)
 			{
-				// A process ended while it wrote this.
+				// Only interrupted writes in the format used by legacy::atomic_write.
 				fs::remove_file(entry.path())?;
 			}
 		}

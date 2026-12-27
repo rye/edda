@@ -44,11 +44,11 @@ interface List {
 /** Why a search has only a part of the results, and what helps. */
 const reasons: Record<Reason, string> = {
 	canceled: "You stopped it.",
-	time_limit: "It had all the time that one search may take. A smaller radius or stricter limits help.",
-	no_progress: "The next part of the area takes too long. A smaller radius or stricter limits help.",
+	time_limit: "The search reached its time limit. Try a smaller radius or narrower filters.",
+	no_progress: "The next part of the area takes too long. Try a smaller radius or narrower filters.",
 	too_large: "There is no room for more results. Ask for fewer, or delete an earlier search.",
-	restarted: "The server restarted meanwhile. Run it again.",
-	data_changed: "The database has changed since, so it can't go on from there. Run it again.",
+	restarted: "The server restarted. Run it again.",
+	data_changed: "The database has changed since this search stopped. Run again to search the latest data.",
 	not_allowed: "Your account was not allowed to search in the background at that time.",
 	gave_way: "The database needed the tables for something else.",
 	failed: "Something went wrong.",
@@ -58,7 +58,7 @@ const reasons: Record<Reason, string> = {
 const refusals: Readonly<Record<string, string>> = {
 	deep_search_queue_full: "Too many background searches are waiting. Try again when one has finished.",
 	deep_search_storage_full: "There is no room for another background search. Delete one first.",
-	deep_search_cannot_resume: "This search can't go on anymore. Run it again.",
+	deep_search_cannot_resume: "This search can no longer resume. Run it again.",
 	deep_search_not_found: "This search is not there anymore.",
 	deep_search_unsupported: "This search can't go on in the background.",
 	admin_required: "Only administrators can search in the background.",
@@ -131,7 +131,7 @@ export function useDeepSearches(credentials: Credentials): DeepSearches | undefi
 		list: query.data, ...state,
 		submit: (request, view) => void send("The search goes on in the background. You can leave this page.", () =>
 			change(forCommander(path, commander), "POST", credentials, { kind: request.path.split("/").pop(), request: request.body ?? {}, view })),
-		act: (search, action) => void send({ stop: "Stopped.", resume: "The search goes on.", rerun: "The search runs again, with the data of now.", delete: "Deleted." }[action], () =>
+		act: (search, action) => void send({ stop: "Stopped.", resume: "Resuming your search.", rerun: "Searching again with current data.", delete: "Deleted." }[action], () =>
 			action === "delete" ? change(`${path}/${search.id}`, "DELETE", credentials) : change(`${path}/${search.id}/${action}`, "POST", credentials)),
 	};
 }
@@ -145,7 +145,7 @@ export function DeepOffer({ answer, deep, start }: { answer: Answer; deep?: Deep
 	const minutes = Math.round((deep.list?.limits?.work_seconds ?? 600) / 60);
 	return <div className="search-recovery">
 		<Button icon="clock" disabled={deep.busy} onClick={start}>Search in the background</Button>
-		<p>The server searches the whole area from the start, for up to {minutes} minutes. You can leave this page meanwhile.</p>
+		<p>Start a new search from the center with up to {minutes} {minutes === 1 ? "minute" : "minutes"} to finish. You can leave this page.</p>
 	</div>;
 }
 
@@ -186,7 +186,7 @@ function Found({ search, credentials }: { search: DeepSearch; credentials: Crede
 	const rows = data.answer ? mode.rows(data.answer, values) : [];
 	return <>
 		{rows.length ? <div className="search-results"><Results mode={mode} values={values} rows={rows} name={`${search.id}:${search.searched_radius_ly}`} /></div> : <p>No matches in the area that was searched.</p>}
-		{search.data_at && <p className="search-note">All of it is from the database as it was <Ago time={search.data_at} />. Changes after that are not in it.</p>}
+		{search.data_at && <p className="search-note">Results use a snapshot from <Ago time={search.data_at} />. Run again to include newer reports.</p>}
 	</>;
 }
 
@@ -202,10 +202,11 @@ function Item({ search, deep, credentials, focus }: { search: DeepSearch; deep: 
 		<h3 id={name}>{title(mode, draft)}</h3>
 		<p className="search-note">Within {ly(search.radius_ly)}, started <Ago time={search.created_at} />.{search.expires_at && <> Kept until {new Date(search.expires_at).toLocaleDateString("en", { month: "long", day: "numeric" })}.</>}</p>
 		<Status search={search} />
+		{search.can_resume && <p className="search-note">Resume from the last completed radius if the database is unchanged. Run again starts from the center with current data.</p>}
 		<div className="search-recovery">
 			{Number(search.rows) > 0 && <Button aria-expanded={open} aria-describedby={name} onClick={() => setOpen(!open)}>{open ? "Hide results" : "Show results"}</Button>}
 			{active && button("Stop", "stop")}
-			{search.can_resume && button("Go on", "resume")}
+			{search.can_resume && button("Resume", "resume")}
 			{!active && button("Run again", "rerun")}
 			{!active && button("Delete", "delete")}
 		</div>

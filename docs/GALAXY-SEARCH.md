@@ -164,7 +164,10 @@ minutes = 10                         # 1–60: how long one search may work
 keep_days = 7                        # 1–90: how long it is kept after its end
 ```
 
-The API refuses to start with other values, and without accounts or a galaxy database.
+The API requires accounts, a galaxy database and the limits shown above. Choose a dedicated
+directory outside every `data_dir` and the `commanders_dir` used for newly paired collectors.
+The API creates it if needed. On first use an existing directory must be empty and private
+(0700 on Unix). A shared or unrelated directory is refused without changing its permissions.
 
 | Request under `/v1/dashboard/deep-searches` | Effect |
 | --- | --- |
@@ -210,8 +213,8 @@ waits or has stopped holds no connection and no transaction. Resuming takes a ne
 and goes on only if it shows the same data as the first. That is possible within 10
 minutes, if a part was finished, and with the time that is left. That comparison counts writes in every database of the PostgreSQL
 server, accounts included, so **on a server that takes in reports, resuming usually ends
-with `data_changed`**. The earlier results stay. Running again always works: it starts from
-the center with the data of now, and the earlier search stays beside it to compare with.
+with `data_changed`**. The earlier results stay. Running again starts from
+the center with current data. The earlier search stays available for comparison.
 Results of two searches are never mixed.
 
 **Limits.** One search runs at a time and five wait. An account keeps 20 searches, and all
@@ -230,8 +233,8 @@ table that it reads, such as a migration, and stops if so. That can take a minut
 **Who can see them.** Only the account that added a search, and only while it is an
 administrator. This is checked for each request and before each part. Other
 administrators get 404, like for a search that doesn't exist. Trusted devices and the
-reader token don't say who asks, so they get 403. Signing out doesn't stop a search;
-disabling the account or removing its role does, at the next part. Each search is a file
+reader token don't say who asks, so they get 403. Signing out leaves a search running.
+Disabling the account or removing its role stops it before the next part. Each search is a file
 with mode 0600 in a directory with mode 0700, not encrypted. Leave the directory out of
 backups that others can read. The API's log has no search or result, but PostgreSQL logs
 the values of slow statements if `log_min_duration_statement` is set.

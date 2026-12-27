@@ -13,9 +13,9 @@ have separate digests. If present, the bounded `.route-history` companion file
 is included in the summary digest and contributes to its byte count. So is
 `.route-baselines`, with
 [what the catalog had about each route](COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot).
-It can't be made again after a loss, because the catalog changes. Versions without
-this read refuse to back up or restore a companion directory that has the file. Empty
-directory presence is preserved and bound
+The catalog changes, so lost baselines cannot be reconstructed. Keep a pre-upgrade
+backup for rollback. Older versions refuse to back up or restore a companion
+directory containing `.route-baselines`. Empty directory presence is preserved and bound
 by the manifest's structural/hash checks; hashes do not establish authenticity.
 
 Limits remain 64 latest filenames and 4,096 market observations / 256 MiB history,

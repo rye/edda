@@ -119,8 +119,8 @@ pub async fn mark_catalog(db: &mut PgConnection) -> Result<CatalogMark> {
 pub struct CatalogRead {
 	/// Not after the moment, by the clock of the database.
 	pub checked_at: DateTime<Utc>,
-	/// When the last batch of a whole dump was stored. None if no dump was, or if a
-	/// batch of it is missing. Then a missing system says nothing.
+	/// When the full stream was verified. A contiguous prefix alone cannot prove
+	/// that the loader reached the end of the dump.
 	pub dump_loaded_at: Option<DateTime<Utc>>,
 	/// When a source of later reports was last merged.
 	pub merged_at: Option<DateTime<Utc>>,
@@ -165,8 +165,13 @@ pub async fn read_catalog(
 ) -> Result<Option<CatalogRead>> {
 	let (checked_at, dump_loaded_at, merged_at, server): (_, _, _, DateTime<Utc>) = sqlx::query_as(
 		"SELECT now(),
-			(SELECT CASE WHEN min(step) = 0 AND max(step) = count(*) - 1 THEN max(done_at) END
-				FROM galaxy.progress WHERE task = 'load'),
+			(SELECT CASE WHEN batches.first = 0 AND batches.last = batches.total - 1
+					AND receipt.expected = batches.total AND receipt.sealed >= batches.loaded
+				THEN receipt.sealed END
+			 FROM (SELECT count(*) AS total, min(step) AS first, max(step) AS last, max(done_at) AS loaded
+				   FROM galaxy.progress WHERE task = 'load') AS batches
+			 CROSS JOIN (SELECT min(step) AS expected, min(done_at) AS sealed
+				   FROM galaxy.progress WHERE task LIKE 'verified-stream %' HAVING count(*) = 1) AS receipt),
 			(SELECT max(updated_at) FROM galaxy.source_position),
 			pg_postmaster_start_time()",
 	)

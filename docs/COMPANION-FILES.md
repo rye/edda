@@ -170,7 +170,7 @@ Each waypoint has one `class`:
 | `uncertain_because` | Reason |
 | --- | --- |
 | `not_checked` | The catalog wasn't read for this system |
-| `catalog_incomplete` | The system was missing, but no whole galaxy dump was loaded by the time of the plot |
+| `catalog_incomplete` | The check predates the plot or a verified full import by plot time could not be established |
 | `may_have_come_from_plot` | The catalog had the system, and nothing proves that it did before the plot |
 | `reported_since_plot` | A report from the system came in between the plot and the check |
 | `undated_facts` | The catalog had facts about the system that carry no time |
@@ -184,8 +184,8 @@ has the baseline and totals of the other route and `shared_systems`, and each wa
 `baseline.status` is `complete`, `partial`, `pending`, `not_retained` (its baseline
 is gone), `not_configured` (the API has no galaxy database) or `unreadable`. In every
 one but the first, systems without a check are `uncertain` and never count as missing.
-`baseline.catalog` says when the whole dump was loaded and when the last reports were
-added, so the scope of a check stays visible.
+`baseline.catalog` describes the first check. It gives the full import verification time,
+when available, and the last merge time. A complete check can still have uncertain results.
 
 An unknown route returns 404 `route_not_found`, and an invalid query returns 400
 `invalid_route_reconnaissance_query`.
@@ -196,23 +196,30 @@ A public report of the same route can reach the catalog before or after the priv
 arrives, and the catalog doesn't store when it first got a system. So the API looks up
 the systems of each captured route once, right after the upload, and keeps the answer.
 
-- **Missing.** The catalog drops no system. One that is missing at the check was
-  missing before the plot too, and a later report can't change the stored answer.
-- **There.** This proves nothing by itself, because the report of this very route may
-  have been faster. It needs one of three proofs that the system is older than the plot: its row was
-  written before a mark that the API takes in memory each minute and keeps for a day,
-  it has a report dated before the plot, or the check of an earlier route found it. The mark
-  and the earlier check must be at least a minute older than the plot. A missing visit time is never taken as proof of absence.
+- **Missing.** The catalog retains systems. An absence at or after plot time counts
+  only if the loader verified the full import by plot time. A later report cannot
+  change the saved result. The API checks for one `verified-stream` receipt matching
+  the contiguous load batches in `galaxy.progress`. An interrupted load can have
+  contiguous batches too. Older or manual loads without a receipt leave missing
+  systems uncertain. Import verification says nothing about unexplored space.
+- **Present.** A public report of this route may have arrived first. A system counts
+  as previously known only if its row predates a database snapshot mark or another
+  route check already found it. That mark or check must precede the plot by at least
+  one minute. The API takes marks every minute and keeps them in memory for a day.
+  An old report may arrive late, so its date alone cannot prove membership. A missing
+  visit time never establishes absence.
 - **Older checks.** If the check of an earlier route didn't find a system, `absent_at_earlier_check`
   has that time. It establishes absence only for then, so the class doesn't change.
 
-The API has no marks from before it started. For the first minutes after a start, a system that is
-known only from routes is therefore `uncertain`. The game writes the time
+The galaxy reader needs read access to `galaxy.progress` and `galaxy.source_position`
+as well as the catalog tables. The API loses its marks on restart. For the first
+minutes, even dated systems can be `uncertain` without a prior check. The game writes the time
 of the player's computer. If that clock is visibly fast, the plot counts as earlier. A clock that is
 slow by more than a minute can go unnoticed.
 
-A lookup that fails is tried again for about twelve minutes, and then with the next upload or
-start. Routes captured before this version are looked up at the first start, so most of
+One worker per commander checks pending routes. After a failure it retries for about
+thirteen minutes. New uploads can wake it sooner. A later upload or restart also retries
+outstanding work. Routes captured before this version are looked up at the first start, so most of
 their systems that are there now are `uncertain`.
 
 Baselines are in `companion/.route-baselines`, for the routes in the retained history and up

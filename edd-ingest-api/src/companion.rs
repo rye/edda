@@ -63,8 +63,8 @@ pub(crate) fn router(root: PathBuf, app: &App) -> anyhow::Result<Router> {
 	Ok(routes(root, app, None)?.routes)
 }
 
-/// The companion routes. `galaxy` is the read-only galaxy database, which only an
-/// explicit public construction-supply request reads.
+/// The companion routes. Construction supply requests and route baseline checks
+/// use the read-only galaxy database when configured.
 pub(crate) fn routes(
 	root: PathBuf,
 	app: &App,

@@ -16,7 +16,7 @@ use serde_json::json;
 use std::{
 	collections::BTreeSet,
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex},
+	sync::{Arc, Mutex, OnceLock},
 	time::Duration,
 };
 
@@ -39,12 +39,17 @@ const TRIES: [Duration; 5] = [
 /// Looks up the routes of one commander.
 #[derive(Clone)]
 pub(crate) struct Baselines {
+	worker: Worker,
+	requests: Arc<OnceLock<tokio::sync::mpsc::Sender<()>>>,
+}
+
+#[derive(Clone)]
+struct Worker {
 	root: Arc<PathBuf>,
 	collector: Arc<String>,
 	/// Of all writers of the companion files.
 	files: Arc<Mutex<()>>,
 	galaxy: GalaxyReader,
-	turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Systems of one route that were never looked up.
@@ -62,11 +67,13 @@ impl Baselines {
 		galaxy: GalaxyReader,
 	) -> Self {
 		Self {
-			root: Arc::clone(root),
-			collector: Arc::clone(collector),
-			files: Arc::clone(files),
-			galaxy,
-			turn: Arc::default(),
+			worker: Worker {
+				root: Arc::clone(root),
+				collector: Arc::clone(collector),
+				files: Arc::clone(files),
+				galaxy,
+			},
+			requests: Arc::default(),
 		}
 	}
 
@@ -75,20 +82,36 @@ impl Baselines {
 		let Ok(runtime) = tokio::runtime::Handle::try_current() else {
 			return;
 		};
-		let baselines = self.clone();
-		runtime.spawn(async move {
+		// A pass covers all retained routes. During a database outage keep at
+		// most one more pass queued, even if the same upload is retried.
+		let requests = self.requests.get_or_init(|| {
+			let (tx, rx) = tokio::sync::mpsc::channel(1);
+			runtime.spawn(self.worker.clone().run(rx));
+			tx
+		});
+		let _ = requests.try_send(());
+	}
+}
+
+impl Worker {
+	async fn run(self, mut requests: tokio::sync::mpsc::Receiver<()>) {
+		while requests.recv().await.is_some() {
 			for wait in TRIES {
-				tokio::time::sleep(wait).await;
-				match baselines.fill_now().await {
-					Ok(()) => return,
+				if !wait.is_zero() {
+					tokio::select! {
+						() = tokio::time::sleep(wait) => (),
+						request = requests.recv() => if request.is_none() { return },
+					}
+				}
+				match self.fill_now().await {
+					Ok(()) => break,
 					Err(error) => crate::failure::log_cause("route_baseline_unavailable", error),
 				}
 			}
-		});
+		}
 	}
 
-	pub(crate) async fn fill_now(&self) -> anyhow::Result<()> {
-		let _turn = self.turn.lock().await;
+	async fn fill_now(&self) -> anyhow::Result<()> {
 		while let Some(pending) = self.stored(Self::next).await? {
 			let before = DateTime::<Utc>::from_timestamp(pending.plotted_at - MARGIN, 0)
 				.ok_or_else(|| anyhow::anyhow!("a route has an impossible time"))?;
@@ -241,7 +264,7 @@ fn evict(baselines: &mut RouteBaselines) {
 fn add(baselines: &mut RouteBaselines, pending: &Pending, read: &CatalogRead) {
 	let check = RouteCheck {
 		at: read.checked_at.timestamp(),
-		dump_loaded_at: read.dump_loaded_at.map(|at| at.timestamp()),
+		dump_loaded_at: read.dump_loaded_at.map(seconds),
 		merged_at: read.merged_at.map(|at| at.timestamp()),
 	};
 	let earlier = |address: u64| {

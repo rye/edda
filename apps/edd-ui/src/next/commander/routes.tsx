@@ -18,8 +18,8 @@ const kinds: readonly (readonly [id: Exclude<WaypointClass, "uncertain">, label:
 ];
 const doubts: Readonly<Record<WaypointDoubt, string>> = {
 	not_checked: "The catalog was not checked for it.",
-	catalog_incomplete: "It was missing, but the catalog was not known to be whole at the time.",
-	may_have_come_from_plot: "The catalog had it, but perhaps only because of this route.",
+	catalog_incomplete: "No verified catalog check covers the time you plotted.",
+	may_have_come_from_plot: "It could have arrived later, perhaps only because of this route.",
 	reported_since_plot: "A new report came in between the plot and the check.",
 	undated_facts: "The catalog has facts about it that say no time.",
 };
@@ -27,8 +27,9 @@ const doubtText = (reason: string | null) => doubts[reason as WaypointDoubt] ?? 
 
 /** The start is a system, and no jump. */
 const jumpsOf = ({ waypoint_count }: PlottedRoute) => waypoint_count === null ? null : Math.max(0, Number(waypoint_count) - 1);
+const endpoints = (route: PlottedRoute) => route.first_system && route.last_system ? `${route.first_system.star_system} to ${route.last_system.star_system}` : "A route";
 const title = (route: PlottedRoute, now: number) => [
-	route.first_system && route.last_system ? `${route.first_system.star_system} to ${route.last_system.star_system}` : "A route",
+	endpoints(route),
 	jumpsOf(route) !== null && plural(jumpsOf(route)!, "jump"), route.plotted_at && relativeTime(milliseconds(route.plotted_at)!, now),
 ].filter(Boolean).join(", ");
 
@@ -43,7 +44,7 @@ export function Routes() {
 		if (!chosen) return <><Trust of={{ "your routes": read }} dated /><Empty title="No route yet" icon="route">{latest ? "The game said that you plotted one, but its waypoints did not arrive." : "Plot one in the galaxy map, and it shows up here."}</Empty></>;
 		const other = captured.find(({ route_id }) => route_id === compare && route_id !== chosen.route_id);
 		return <>
-			<div className={styles.controls}>
+			<div className={`${styles.controls} ${styles.routeChoices}`}>
 				<Field label="Route"><select value={chosen.route_id} onChange={({ target }) => choose({ route: target.value === captured[0].route_id ? undefined : target.value, compare: target.value === other?.route_id ? undefined : other?.route_id })}>
 					{captured.map(route => <option key={route.route_id} value={route.route_id}>{title(route, now)}</option>)}
 				</select></Field>
@@ -83,8 +84,8 @@ function Baseline({ baseline, about }: { baseline: RouteBaseline; about: string 
 	if (status === "not_retained") return <Notice>What the catalog had before {about} is no longer kept. The catalog of today cannot say it.</Notice>;
 	return <>
 		{status === "partial" && <Notice tone="warn">The catalog was checked for only some systems of {about}. The others are uncertain.</Notice>}
-		<p className={styles.trust}>The public catalog was checked for {about} <Ago time={checked} />.{catalog?.dump_loaded_at && <> Its copy of the whole galaxy was complete <Ago time={catalog.dump_loaded_at} />.</>}
-			{catalog?.last_merged_at && <> The last reports in it came in <Ago time={catalog.last_merged_at} />.</>}</p>
+		<p className={styles.trust}>The public catalog was checked for {about} <Ago time={checked} />.{catalog?.dump_loaded_at ? <> The full catalog import was verified <Ago time={catalog.dump_loaded_at} />.</> : <> The full import could not be verified at that check. Missing entries from it stay uncertain.</>}
+			{catalog?.last_merged_at && <> The latest reports were added <Ago time={catalog.last_merged_at} />.</>}</p>
 	</>;
 }
 
@@ -101,8 +102,8 @@ function Summary({ check: { route, baseline, summary }, compared, caveat }: { ch
 	], [summary, compared]);
 	return <Panel title="What the catalog had" note={<>{route.plotted_at && <>Plotted <Ago time={route.plotted_at} />{route.ended_at && <>, {route.end_reason === "cleared" ? "cleared" : "replaced"} <Ago time={route.ended_at} /></>}. </>}The start counts as a system, but not as a jump.</>}>
 		<div className={styles.stack}>
-			<Baseline baseline={baseline} about="this route" />
-			{compared && <Baseline baseline={compared.baseline} about="the other route" />}
+			<Baseline baseline={baseline} about={endpoints(route)} />
+			{compared && <Baseline baseline={compared.baseline} about={endpoints(compared.route)} />}
 			<Facts facts={[["Whole route", units(summary)], ...compared ? [["Other route", units(compared.summary)], ["On both routes", plural(compared.shared_systems, "system")]] as const : []].map(([label, value]) => [label, value])} min="14rem" />
 			<Table label="What the catalog had" columns={columns} rows={kinds} rowKey={([id]) => id} />
 			<Uncertain summary={summary} about={compared ? "Uncertain on this route" : "Uncertain"} />
@@ -117,7 +118,7 @@ function Uncertain({ summary, about }: { summary: CheckedRoute["summary"]; about
 	if (!Number(summary.classes.uncertain.systems)) return null;
 	return <div>
 		<h3>{about}: {units(summary.classes.uncertain)}</h3>
-		<ul className={styles.tally}>{Object.entries(summary.uncertain_because).map(([reason, value]) => <li key={reason}><span>{doubtText(reason)}</span><b>{units(value)}</b></li>)}</ul>
+		<ul className={styles.tally}>{Object.entries(summary.uncertain_because).map(([reason, value], _, reasons) => <li key={reason}><span>{doubtText(reason)}</span>{reasons.length > 1 && <b>{units(value)}</b>}</li>)}</ul>
 	</div>;
 }
 

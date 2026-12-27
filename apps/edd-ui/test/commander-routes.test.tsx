@@ -35,6 +35,12 @@ test("a route says what the catalog lacked, in jumps and in systems, with the do
 	expect(rows[5][2]).toBe("3 of 12");
 });
 
+test("route coverage distinguishes a completed check from a verified import", async () => {
+	const page = await open("", ({ routeCheck: { baseline } }) => { baseline!.catalog!.dump_loaded_at = null; });
+	expect(page.text()).toContain("The full import could not be verified");
+	expect(page.text()).not.toContain("The full catalog import was verified");
+});
+
 test("without a check nothing counts as missing", async () => {
 	for (const [status, words] of [["pending", "still to be checked"], ["not_configured", "has no galaxy catalog"], ["unreadable", "could not be read"], ["not_retained", "no longer kept"], ["partial", "only some systems"]]) {
 		const page = await open("", ({ routeCheck: { baseline } }) => { baseline!.status = status; });

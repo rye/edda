@@ -103,13 +103,18 @@ fn classify(plotted_at: i64, check: &RouteCheck, system: &CheckedSystem) -> Verd
 	let Some(known) = &system.known else {
 		// The catalog drops no system. So what a check after the plot does not find
 		// was not there before either.
-		return if by_plot(check.dump_loaded_at) {
+		return if check.at >= plotted_at && by_plot(check.dump_loaded_at) {
 			(Class::NotInCatalog, None)
 		} else {
 			doubt(Doubt::CatalogIncomplete)
 		};
 	};
-	if !known.stored_before_plot && !by_plot(known.oldest_report_at) {
+	// A report can be imported long after its observation time. Only a mark or
+	// an earlier check establishes that the catalog had the system by the plot.
+	if !known.stored_before_plot {
+		if by_plot(known.oldest_report_at) && known.updated_at.is_some_and(|at| at > plotted_at) {
+			return doubt(Doubt::ReportedSincePlot);
+		}
 		return doubt(Doubt::MayHaveComeFromPlot);
 	}
 	if known.updated_at.is_none() {

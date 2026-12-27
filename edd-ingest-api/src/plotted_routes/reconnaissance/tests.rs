@@ -41,6 +41,7 @@ fn known() -> KnownSystem {
 
 fn dated(state: &str, oldest: i64, newest: i64) -> KnownSystem {
 	KnownSystem {
+		stored_before_plot: oldest < PLOT,
 		updated_at: Some(newest),
 		oldest_report_at: Some(oldest),
 		state: state.into(),
@@ -114,6 +115,27 @@ fn every_kind_of_evidence_has_one_class() {
 	let after = PLOT + 1;
 
 	assert_eq!(verdict(Some(DUMP), None), (Class::NotInCatalog, None));
+	let late = KnownSystem {
+		stored_before_plot: false,
+		..dated("count_matches", before, before)
+	};
+	assert_eq!(
+		verdict(Some(DUMP), Some(late)),
+		doubt(Doubt::MayHaveComeFromPlot)
+	);
+	let early = RouteCheck {
+		at: before,
+		..check(Some(DUMP))
+	};
+	let missing = CheckedSystem {
+		check: 0,
+		known: None,
+		absent_at: None,
+	};
+	assert_eq!(
+		classify(PLOT, &early, &missing),
+		doubt(Doubt::CatalogIncomplete)
+	);
 	// Without a whole dump from before the plot, a missing system says nothing.
 	for dump in [None, Some(after)] {
 		assert_eq!(verdict(dump, None), doubt(Doubt::CatalogIncomplete));

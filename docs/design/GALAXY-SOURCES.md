@@ -120,8 +120,8 @@ and messages of every kind go through it.
 A system that is known only from routes has no last-seen time. The catalog doesn't store
 when it first got a system either, so a missing last-seen time never shows that a system
 was missing earlier. For a commander's own routes, a
-[private check at the time of the plot](../COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot)
-answers that.
+[private check after capture](../COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot)
+can establish earlier membership or absence when the evidence allows it.
 
 ## What carriers trade on foot
 

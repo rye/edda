@@ -171,7 +171,8 @@ async fn catalog() -> anyhow::Result<Catalog> {
 		.execute(&mut db)
 		.await?;
 	sqlx::query(
-		"INSERT INTO galaxy.progress (task, step, done_at) VALUES ('load', 0, '2025-07-01')",
+		"INSERT INTO galaxy.progress (task, step, done_at) VALUES
+			('load', 0, '2025-06-30'), ('verified-stream fixture', 1, '2025-07-01')",
 	)
 	.execute(&mut db)
 	.await?;
@@ -206,8 +207,9 @@ async fn a_plot_before_its_public_report_keeps_what_was_missing() -> anyhow::Res
 	upload(&router, plot, &route).await;
 	let first = checked(&router).await;
 	let expected = [
-		"count_matches",
-		"survey_incomplete",
+		// Dated facts without a pre-plot mark could have arrived late.
+		"uncertain",
+		"uncertain",
 		"not_in_catalog",
 		"not_in_catalog",
 		"not_in_catalog",
@@ -269,12 +271,20 @@ async fn a_plot_after_a_public_report_claims_only_what_is_older() -> anyhow::Res
 		.writer
 		.messages(vec![honk(1, plot + TimeDelta::seconds(9))])
 		.await?;
-	let route = [1, 5, 6, 7].map(address);
+	let route = [1, 5, 6, 7, 2].map(address);
 	upload(&router, plot, &route).await;
 	let answer = checked(&router).await;
 	assert_eq!(
 		classes(&answer),
-		["uncertain", "route_only", "uncertain", "not_in_catalog"]
+		// The synthetic plot time is ahead of the check, so even the absence
+		// of 7 only establishes its absence at the earlier check.
+		[
+			"uncertain",
+			"route_only",
+			"uncertain",
+			"uncertain",
+			"survey_incomplete"
+		]
 	);
 	let because = |index: usize| &answer["page"]["rows"][index]["uncertain_because"];
 	assert_eq!(because(0), "reported_since_plot");
@@ -285,7 +295,7 @@ async fn a_plot_after_a_public_report_claims_only_what_is_older() -> anyhow::Res
 	// The report of the plot itself comes last.
 	catalog
 		.writer
-		.messages(vec![public_route(&[1, 5, 6, 7])])
+		.messages(vec![public_route(&[1, 5, 6, 7, 2])])
 		.await?;
 	assert_eq!(get(&router, READER, "").await.1, answer);
 
@@ -316,6 +326,19 @@ async fn a_plot_after_a_public_report_claims_only_what_is_older() -> anyhow::Res
 #[ignore = "explicit isolated PostgreSQL route baseline proof"]
 async fn a_catalog_that_is_not_whole_or_not_there_proves_no_absence() -> anyhow::Result<()> {
 	let mut catalog = catalog().await?;
+	// An interrupted load can have an unbroken prefix. Neither a missing
+	// receipt nor a receipt for a different number of batches proves EOF.
+	for sql in [
+		"DELETE FROM galaxy.progress WHERE task LIKE 'verified-stream %'",
+		"INSERT INTO galaxy.progress (task, step, done_at) VALUES ('verified-stream fixture', 2, '2025-07-01')",
+	] {
+		sqlx::query(sql).execute(&mut catalog.db).await?;
+		let read = catalog
+			.reader
+			.catalog(&[3], Utc::now(), ANSWER_BYTES)
+			.await?;
+		assert!(read.dump_loaded_at.is_none());
+	}
 	// A batch of the dump is missing.
 	sqlx::query(
 		"INSERT INTO galaxy.progress (task, step, done_at) VALUES ('load', 2, '2025-07-01')",
@@ -326,7 +349,7 @@ async fn a_catalog_that_is_not_whole_or_not_there_proves_no_absence() -> anyhow:
 	let (_app, router) = app(&temp, Some(catalog.reader.clone()));
 	upload(&router, Utc::now(), &[1, 3].map(address)).await;
 	let answer = checked(&router).await;
-	assert_eq!(classes(&answer), ["count_matches", "uncertain"]);
+	assert_eq!(classes(&answer), ["uncertain", "uncertain"]);
 	assert_eq!(
 		answer["page"]["rows"][1]["uncertain_because"],
 		"catalog_incomplete"

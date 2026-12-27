@@ -1,15 +1,24 @@
 //! Reads of the typed `galaxy` tables through a login that cannot write.
 use super::{Connection, options};
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
-use edd_galaxy_search::{BatchRead, DEFAULT_TIME, is_ready, measure};
+use edd_galaxy_search::{
+	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog, measure,
+	read_catalog,
+};
 use serde_json::{Map, Value};
 use sqlx::{
 	Connection as _, PgPool,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{collections::HashMap, time::Duration};
+use std::{
+	collections::{HashMap, VecDeque},
+	sync::{Arc, Mutex},
+	time::Duration,
+};
+use tokio::sync::watch;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct GalaxyConfig<'a> {
@@ -20,9 +29,21 @@ pub(crate) struct GalaxyConfig<'a> {
 	pub(crate) allow_privileged_login: bool,
 }
 
+/// How often to mark the catalog. It bounds how recently something can have been
+/// stored and still be known to be older than a plot.
+const MARK_EVERY: Duration = Duration::from_secs(60);
+/// A day of marks, for routes that arrive late.
+const MARKS: usize = 24 * 60;
+
 /// The galaxy database, as a login that may only read. It connects when first used.
 #[derive(Clone)]
-pub(crate) struct GalaxyReader(PgPool, Sessions);
+pub(crate) struct GalaxyReader {
+	pool: PgPool,
+	sessions: Sessions,
+	/// The oldest first. Another process may face another database, so they are only
+	/// in memory.
+	marks: Arc<Mutex<VecDeque<CatalogMark>>>,
+}
 
 /// What becomes of a connection after its use.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,7 +76,7 @@ impl GalaxyReader {
 			.context("search comparisons need galaxy_database and galaxy_user")?
 			.application_name(COMPARISON)
 			.options([CHECK_CLIENT]);
-		Ok(Self(audited_pool(options), Sessions::SingleUse))
+		Ok(Self::single_use(audited_pool(options)))
 	}
 
 	fn options(config: GalaxyConfig<'_>) -> Result<Option<PgConnectOptions>> {
@@ -95,21 +116,36 @@ impl GalaxyReader {
 					("work_mem", "4MB"),
 					("search_path", "pg_catalog,public"),
 				]));
-			return Self(pool, Sessions::Kept);
+			return Self::over(pool);
 		}
-		Self(audited_pool(options), Sessions::Kept)
+		Self::over(audited_pool(options))
 	}
 
 	/// How many connections are in use or being opened.
 	pub(crate) fn in_use(&self) -> usize {
-		(self.0.size() as usize).saturating_sub(self.0.num_idle())
+		(self.pool.size() as usize).saturating_sub(self.pool.num_idle())
+	}
+
+	fn single_use(pool: PgPool) -> Self {
+		Self {
+			sessions: Sessions::SingleUse,
+			..Self::over(pool)
+		}
+	}
+
+	fn over(pool: PgPool) -> Self {
+		Self {
+			pool,
+			sessions: Sessions::Kept,
+			marks: Arc::default(),
+		}
 	}
 
 	/// A connection that may lead to a database without the typed tables.
 	pub(crate) async fn acquire(&self) -> Result<Connection> {
 		let _waiting = measure::pool_wait();
-		let mut db = self.0.acquire().await?;
-		if self.1 == Sessions::SingleUse {
+		let mut db = self.pool.acquire().await?;
+		if self.sessions == Sessions::SingleUse {
 			db.close_on_drop();
 		}
 		Ok(db)
@@ -147,6 +183,59 @@ impl GalaxyReader {
 		tx.commit().await?;
 		Ok(found)
 	}
+
+	/// Marks the catalog until the shutdown, so that [`Self::catalog`] can tell what
+	/// was in it before. A mark that fails leaves a gap, which proves nothing.
+	pub(crate) async fn keep_marks(self, mut shutdown: watch::Receiver<bool>) {
+		let mut every = tokio::time::interval(MARK_EVERY);
+		every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+		loop {
+			tokio::select! {
+				_ = shutdown.wait_for(|stop| *stop) => return,
+				_ = every.tick() => {}
+			}
+			// The pool logs why it can't connect.
+			let _unmarked = self.mark().await;
+		}
+	}
+
+	pub(crate) async fn mark(&self) -> Result<()> {
+		let mark = mark_catalog(&mut *self.acquire().await?).await?;
+		if let Ok(mut marks) = self.marks.lock() {
+			if marks.len() == MARKS {
+				marks.pop_front();
+			}
+			marks.push_back(mark);
+		}
+		Ok(())
+	}
+
+	/// The newest mark that is not after `until`.
+	fn marked(&self, until: DateTime<Utc>) -> Option<CatalogMark> {
+		let marks = self.marks.lock().ok()?;
+		marks.iter().rev().find(|mark| mark.at() <= until).cloned()
+	}
+
+	/// What the catalog has about the systems now, and whether it had them at a mark
+	/// that is not after `before`.
+	pub(crate) async fn catalog(
+		&self,
+		addresses: &[i64],
+		before: DateTime<Utc>,
+		most_bytes: usize,
+	) -> Result<CatalogRead> {
+		let mark = self.marked(before);
+		let mut db = self
+			.connect()
+			.await?
+			.ok_or_else(|| anyhow::anyhow!("the galaxy tables are not ready"))?;
+		let mut tx = db
+			.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+			.await?;
+		let read = read_catalog(&mut tx, addresses, mark.as_ref(), most_bytes).await?;
+		tx.commit().await?;
+		read.ok_or_else(|| anyhow::anyhow!("the catalog's answer is too large"))
+	}
 }
 
 #[cfg(test)]
@@ -157,14 +246,14 @@ impl GalaxyReader {
 			.application_name(COMPARISON)
 			.options([("default_transaction_read_only", "on"), CHECK_CLIENT]);
 		let pool = PgPoolOptions::new().max_connections(2);
-		Self(pool.connect_lazy_with(options), Sessions::SingleUse)
+		Self::single_use(pool.connect_lazy_with(options))
 	}
 }
 
 #[cfg(test)]
 impl From<PgPool> for GalaxyReader {
 	fn from(pool: PgPool) -> Self {
-		Self(pool, Sessions::Kept)
+		Self::over(pool)
 	}
 }
 

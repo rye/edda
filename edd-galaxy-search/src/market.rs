@@ -43,14 +43,18 @@ pub struct MarketSearch {
 	pub commodity: Option<String>,
 	/// Any of the rare goods that only a few stations sell.
 	pub rare: bool,
+	/// What the player does. `buy`, if left out, finds stations that sell the
+	/// commodity, and `sell` finds stations that want it.
 	pub side: Side,
 	/// Least supply when buying, or demand when selling, in tons. 1 if left out, and
 	/// with 0 stations count that trade it but have nothing left or need no more.
 	pub min_quantity: Option<i32>,
-	/// Most credits to pay, or least to get, for a ton.
+	/// Most credits to pay when buying, or least to get when selling, for a ton.
 	pub price_limit: Option<i32>,
 	/// The market was reported within so many hours.
 	pub max_market_age_hours: Option<i32>,
+	/// The best price first if left out: the lowest when buying, the highest when
+	/// selling.
 	pub order: Order,
 	pub station: StationSearch,
 }

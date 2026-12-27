@@ -14,7 +14,7 @@ edd-galaxy-model = { path = "../edd-galaxy-model" }
 schemars = { version = "1.2", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "chrono"] }
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]

@@ -19,7 +19,7 @@ export function CopyButton({ text, label = `Copy ${text}` }: { text: string; lab
 		} catch { setState("failed"); }
 	};
 	const said = state === "copied" ? "Copied" : state === "failed" ? "Your browser did not allow copying" : undefined;
-	return <button type="button" className={classes(styles.copy, state === "copied" && styles.done)} aria-label={label} title={said ?? label}
+	return <button type="button" className={classes(styles.copy, state === "copied" && styles.done, state === "failed" && styles.failed)} aria-label={label} title={said ?? label}
 		// It may be in a row or tile that does something else on a click.
 		onClick={event => { event.stopPropagation(); event.preventDefault(); void copy(); }}>
 		<Icon name={state === "copied" ? "check" : state ? "x" : "copy"} />

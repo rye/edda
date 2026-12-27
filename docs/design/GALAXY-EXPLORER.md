@@ -607,6 +607,12 @@ states when the scan started and completed, and the explorer shows it.
   **Full screen** uses the Fullscreen API on the explorer element and falls
   back to the filled viewport where the API is unavailable. `/galaxy` redirects
   here and keeps the selected system.
+- **Legend and status.** The legend has only its title, ramp and marks, and folds
+  to a chip. Its sentences are in **Help**. The scale, position, number of systems
+  and date float over the map without a strip of their own. One button and `H`
+  hide all of it, and the browser remembers that. Notices and the loading message
+  stay. The generation, tile and point counts are at the end of **Options**, for
+  the people who maintain the store.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
 - **Mouse.** Drag pans in 2D and orbits in 3D. Dragging right swings the
   near side of the disk to the right. Shift-drag or secondary-button
@@ -640,7 +646,7 @@ states when the scan started and completed, and the explorer shows it.
   pointer. Hold a button to repeat. The browser remembers this setting.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
-  targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the
+  targets, `F` toggles full screen, `H` hides or shows the legend and scale, `/` focuses search, `[` and `]` step the
   age threshold, and `Escape` closes the inspector. A ring marks the point
   selected by Enter while the canvas has keyboard focus. **Help** in the
   options and `?` toggle map controls and the current legend even on narrow screens.

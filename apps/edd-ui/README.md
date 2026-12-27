@@ -1077,7 +1077,7 @@ The browser remembers the choice. On small screens, close the facts panel to mak
 In 3D, drag the height grip to move vertically or use Page Up and Page Down. Double-tap the grip to return to the galactic plane.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
-screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
+screen, `H` hides or shows the legend and scale, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
 the selection. Use `/` to search for a system and fly to it.
 
@@ -1085,6 +1085,17 @@ The toolbar has the projection, the search and three menus: the color reading,
 **Fly to** and **Options**. Escape, a press outside and moving the focus away
 close a menu. Choose **Options**, **Help** or press `?` with the map focused to
 see the controls and legend.
+
+The legend at the bottom left shows the title, the colors and the marks of the current reading.
+Press it to fold it to its title and colors, or **Explain the legend** for the sentences in the help.
+The scale, the position, the number of systems and the date of the map are at the bottom right.
+**Hide legend** in the toolbar or `H` hides and shows all of this, and the browser remembers both choices.
+Notices and the loading message stay. In windows narrower than 40rem the legend is only in the help, and the
+switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
+generation, tiles and points of the map.
+
+A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
+the names of systems and bodies and the coordinates of a system have a copy button.
 
 **Fly to**, **Commander** and `C` check the commander's last confirmed location in
 `/v1/dashboard/commander/context` and fly there. The notice gives the age

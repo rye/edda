@@ -9,6 +9,7 @@ import { expeditionsPath, type ExpeditionsFeed } from "../src/next/explorer/expe
 import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, finishedExpedition, noExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
+import { isTileScenario, tilesFeed, tileScenarios, type TileScenario } from "../test/tiles-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
@@ -134,7 +135,8 @@ const readUnscanned = (address: string, i: number) => {
 };
 
 /** The answer to a request, or undefined if the server has none. */
-export async function answer(request: Request, persona: Persona, commanders: number, state: State, scenario: Scenario = "covered", asked = 0): Promise<Response | undefined> {
+export async function answer(request: Request, persona: Persona, commanders: number, state: State, asScenario: Scenario | TileScenario = "covered", asked = 0): Promise<Response | undefined> {
+	const [scenario, tiles]: [Scenario, TileScenario] = isTileScenario(asScenario) ? ["covered", asScenario] : [asScenario, "tiles-live"];
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
 	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" && persona !== "token" });
@@ -179,6 +181,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		const bytes = galaxyTile(tile[1]);
 		return bytes && new Response(bytes.slice(0));
 	}
+	if (pathname === "/v1/dashboard/galaxy/tiles") return reply(tilesFeed(tiles, now));
 	if (pathname === "/v1/dashboard/galaxy/imports") return scenario === "stale" && asked ? reply({ error: "unavailable" }, 503) : reply(importsFeed(scenario, now));
 	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers(scenario));
 	if (pathname === "/v1/dashboard/galaxy/density") return reply(feeds().coverage);
@@ -203,7 +206,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario;
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario | TileScenario;
 	/** A selector of what to press first. */
 	press?: string;
 	/** A script that runs before the page's own. */
@@ -424,6 +427,8 @@ export const pages: Page[] = [
 	{ name: "maintenance-coverage-fresh", path: "/backend/coverage", scenario: "fresh" },
 	{ name: "maintenance-coverage-short", path: "/backend/coverage", scenario: "short" },
 	{ name: "maintenance-coverage-broken", path: "/backend/coverage", scenario: "broken" },
+	...tileScenarios.map((scenario): Page => ({ name: `maintenance-${scenario}`, path: "/backend/map-tiles", scenario })),
+	{ name: "maintenance-tiles-confirm", path: "/backend/map-tiles", scenario: "tiles-problems", act: `(() => { [...document.querySelectorAll("button")].find(button => button.textContent === "Publish").click(); return []; })()` },
 	{ name: "maintenance-status", path: "/backend/status", as: "open" },
 	{ name: "maintenance-status-broken", path: "/backend/status", scenario: "broken" },
 	{ name: "maintenance-ingest", path: "/backend/ingest" },

@@ -14,6 +14,9 @@ measured budget, commands and recovery plan. The examples assume an installed
 schema and a configured writer connection in the environment. Use the same
 sync root throughout for the Spansh coverage included in the snapshot.
 
+An administrator can do all of this for format 3 on the page
+[Map tiles](../../apps/edd-ui/README.md#map-tiles). The steps below are for the command line.
+
 ## Budget and stage
 
 Set `EDDINGTON` to the `eddington` binary, `ROOT` to the sync root, `SCRATCH` to a dedicated

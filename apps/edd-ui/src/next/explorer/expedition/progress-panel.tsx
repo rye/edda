@@ -11,7 +11,7 @@ import {
 } from "./progress";
 import { aimTitle, tripTitle } from "./trail";
 import { Totals, TrailLog, WayBack } from "./trail-log";
-import { AddStop, Aims, ChangeAim, NextStop, reveal, type Selected } from "./trip-now";
+import { AddStop, Aims, ChangeAim, NextStop, PlanTour, reveal, type Selected } from "./trip-now";
 import { Records, Stop } from "./trip-records";
 import { plural } from "./words";
 import styles from "./panel.module.css";
@@ -45,7 +45,7 @@ function Stops({ trip, fly, skip, busy }: { trip: TripProgress; fly: Fly; skip?:
 type Asking = "aim" | "stop" | "back" | "delete";
 
 /** Give it the revision of the credentials as its key: all that it holds belongs to one commander. */
-export function ExpeditionProgress({ credentials, asked, selected, show, fly, choose, close }: {
+export function ExpeditionProgress({ credentials, asked, selected, show, fly, choose, planTour, close }: {
 	credentials: Credentials;
 	/** Somebody opened it. Otherwise it is there because a trip is active, and stays folded. */
 	asked: boolean;
@@ -56,6 +56,8 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 	fly: Fly;
 	/** Selects a system on the map. The journal may not say where it is. */
 	choose: (address: string, at?: Vec3) => void;
+	/** Opens the planner of a Grand Tour. */
+	planTour: () => void;
 	close: () => void;
 }) {
 	const client = useQueryClient();
@@ -131,7 +133,7 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 			{gone && <><p className="readout">{trip ? "This is from before. It is read again by itself." : "Try again in a moment."}</p><Button onClick={() => void refetch()}>Try again</Button></>}
 			{trip && <>
 				{may && trip.is_active && <div className="controls"><Button icon="flag" {...ask("aim")}>Change aim</Button><Button icon="plus" {...ask("stop")}>Add a stop</Button></div>}
-				{asking === "aim" && <ChangeAim trip={trip} disabled={busy} change={(aim, keep) => change.mutate({ action: "change_aim", expedition: trip.id, aim, keep })} />}
+				{asking === "aim" && <ChangeAim trip={trip} disabled={busy} change={(aim, keep) => change.mutate({ action: "change_aim", expedition: trip.id, aim, keep })} plan={planTour} />}
 				{asking === "stop" && <AddStop trip={trip} selected={selected} disabled={busy} add={(stop, next) => change.mutate({ action: "add_stops", expedition: trip.id, stops: [stop], next })} />}
 				{missing && <p className={styles.warning}>{missing}</p>}
 				<h3>{trip.is_active ? "So far" : "What it brought"}</h3>
@@ -155,6 +157,8 @@ export function ExpeditionProgress({ credentials, asked, selected, show, fly, ch
 			</>}
 			{feed && !trip && (may ? <>
 				<p>Start one now, from where you are. It keeps your trail and what you find. You can add stops and change the aim on the way.</p>
+				<PlanTour note="Say how long you have, and get the stops that are worth it." disabled={busy} plan={planTour} />
+				<p>Or start with an aim alone:</p>
 				<Aims disabled={busy} choose={aim => change.mutate({ action: "start", aim })} />
 				<p className="readout">For a list of stops with gaps in the public records, choose “Color by”, then “Exploration potential”, then “Plan expedition”, and start it there.</p>
 			</> : <p>Nothing is under way.</p>)}

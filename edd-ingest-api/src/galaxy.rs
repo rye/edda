@@ -21,6 +21,7 @@ use std::time::Duration;
 mod batch;
 mod continuation;
 mod directory;
+mod grand_tour;
 mod names;
 #[cfg(test)]
 pub(crate) mod test_routes;
@@ -74,10 +75,10 @@ pub(crate) fn api_router(
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 ) -> Router {
-	api_routes(Galaxy::new(commanders, reader, metrics))
+	api_routes(&Galaxy::new(commanders, reader, metrics))
 }
 
-fn api_routes(galaxy: Galaxy) -> Router {
+fn api_routes(galaxy: &Galaxy) -> Router {
 	let credential = galaxy.commanders.reader;
 	let search = crate::http_boundary::protect_with_body_limit(
 		Router::new()
@@ -96,7 +97,8 @@ fn api_routes(galaxy: Galaxy) -> Router {
 			credential,
 			batch::REQUEST_BYTES,
 		))
-		.with_state(galaxy)
+		.with_state(galaxy.clone())
+		.merge(grand_tour::router("/v1/galaxy/search/grand-tour", galaxy))
 }
 
 /// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
@@ -107,10 +109,10 @@ pub(crate) fn search_router(
 	reader: Option<GalaxyReader>,
 	metrics: SearchMetrics,
 ) -> Router {
-	search_routes(Galaxy::new(commanders, reader, metrics))
+	search_routes(&Galaxy::new(commanders, reader, metrics))
 }
 
-fn search_routes(galaxy: Galaxy) -> Router {
+fn search_routes(galaxy: &Galaxy) -> Router {
 	let credential = galaxy.commanders.reader;
 	let search = crate::http_boundary::protect_with_body_limit(
 		Router::new()
@@ -130,7 +132,11 @@ fn search_routes(galaxy: Galaxy) -> Router {
 			credential,
 			1024,
 		))
-		.with_state(galaxy)
+		.with_state(galaxy.clone())
+		.merge(grand_tour::router(
+			"/v1/dashboard/search/galaxy/grand-tour",
+			galaxy,
+		))
 }
 
 /// System directory reads. The dashboard mounts these with its own reader

@@ -33,6 +33,7 @@ import type { Lead } from "./explorer/expedition/leads";
 import { ExpeditionPanel } from "./explorer/expedition/panel";
 import { isMissing, useExpeditions } from "./explorer/expedition/progress";
 import { ExpeditionProgress } from "./explorer/expedition/progress-panel";
+import { TourPanel } from "./explorer/expedition/tour-panel";
 import { drawPotential, pickCube, planCubes, type Plan, type Potential, type SizeClass } from "./explorer/potential";
 import { cubeText, PotentialPanel, usePotential } from "./explorer/potential-panel";
 import { areaOf, knowsScans, spanOf, withoutScan, type Near, type Unscanned } from "./explorer/unscanned";
@@ -635,11 +636,13 @@ function Explorer({ coverage, explorer, credentials }: {
 	/** The trip that the commander follows. Nobody asks for it on a first visit, so an active one shows by itself. */
 	const trips = useExpeditions(credentials);
 	const [tripAsked, setTripAsked] = useState((location.search as Record<string, unknown>).trip === "open" ? true : undefined as boolean | undefined);
-	const tripShown = !expedition && (tripAsked ?? !!trips.feed?.selected);
+	/** The planner of a Grand Tour, and what it found. */
+	const [touring, setTouring] = useState((location.search as Record<string, unknown>).trip === "plan"), [toured, setToured] = useState<Route>();
+	const tripShown = !expedition && !touring && (tripAsked ?? !!trips.feed?.selected);
 	const [followed, setFollowed] = useState<{ revision: Revision; route: Route }>();
 	const follow = useCallback((route?: Route) => setFollowed(route && { revision, route }), [revision]);
 	// Not even one frame may show a stop of the commander who was chosen before.
-	const route = expedition ? planned : tripShown && followed?.revision === revision ? followed.route : undefined;
+	const route = expedition ? planned : touring ? toured : tripShown && followed?.revision === revision ? followed.route : undefined;
 	const plan = useMemo(() => {
 		if (!showsPotential || !estimates.on || covered || goals) return;
 		if (expedition) return expedition;
@@ -1088,6 +1091,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const planTrip = (area?: Plan, leads?: readonly Lead[]) => {
 		setExpedition(area);
 		setGoals(area && leads);
+		setTouring(false);
 	};
 	const closeExpedition = () => {
 		planTrip();
@@ -1096,11 +1100,22 @@ function Explorer({ coverage, explorer, credentials }: {
 			(opener?.checkVisibility() ? opener : canvasRef.current)?.focus({ preventScroll: opener === null });
 		});
 	};
-	const hideTrip = () => {
-		setTripAsked(false);
+	const planTour = () => {
+		planTrip();
+		setTouring(true);
+	};
+	const forgetTrip = () => {
 		const { trip, ...search } = locationRef.current.search as Record<string, unknown>;
 		if (trip !== undefined) setSearch(search, true);
 		canvasRef.current?.focus({ preventScroll: true });
+	};
+	const closeTour = () => {
+		setTouring(false);
+		forgetTrip();
+	};
+	const hideTrip = () => {
+		setTripAsked(false);
+		forgetTrip();
 	};
 	const flyToPlace = (to: Vec3, distance = Math.min(cameraRef.current.distance, 400)) => fly(cameraAt(projectionGoal.current ?? cameraRef.current, to, distance));
 	/** The part of the help that was asked for. */
@@ -1150,6 +1165,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			else if (cube) setCubeId(undefined);
 			else if (targetsOpen) setTargetsOpen(false);
 			else if (expedition) closeExpedition();
+			else if (touring) closeTour();
 			else if (tripShown) hideTrip();
 			else if (fullscreen === "filled") setFullscreen("none");
 			else return;
@@ -1260,7 +1276,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				if (tripShown) return hideTrip();
 				planTrip();
 				setTripAsked(true);
-			} }}
+			} }} tour={{ on: touring, toggle: () => touring ? closeTour() : planTour() }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
 			performance={{ on: profile.open, toggle: () => profile.setOpen(!profile.open), busy: !!profile.active }}
 			help={{ on: !!help, toggle: () => setHelp(open => open ? undefined : "controls") }} legend={legendShown} explain={explain} bar={toolbar} find={find} options={{
@@ -1331,8 +1347,10 @@ function Explorer({ coverage, explorer, credentials }: {
 					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} /></Suspense>}
 				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} goals={goals} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setPlanned}
 					fly={flyToPlace} started={() => { planTrip(); setTripAsked(true); }} close={closeExpedition} />}
+				{touring && <TourPanel key={credentials.revision} credentials={credentials} commander={commander.location} selected={marker} show={setToured} fly={flyToPlace}
+					started={() => { setTouring(false); setTripAsked(true); }} close={closeTour} />}
 				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={marker} show={follow} fly={flyToPlace}
-					choose={(address, at) => at ? chooseTarget({ address, position: at }) : setSearch({ ...locationRef.current.search, system: address }, false)} close={hideTrip} />}
+					choose={(address, at) => at ? chooseTarget({ address, position: at }) : setSearch({ ...locationRef.current.search, system: address }, false)} planTour={planTour} close={hideTrip} />}
 				{showsPotential && <div hidden={!!expedition}><UnscannedPanel tiles={source.kind === "tiles" ? { generation: source.feed.generation, manifest: source.manifest, cache: source.cache } : undefined}
 					places={{ spot, commander: commanderAt, view: settled.target }} near={near} setNear={setNear} credentials={credentials} covered={!!expedition} show={setUnscanned} fly={chooseTarget}
 					plan={stars => planTrip(areaOf(stars), stars)} estimates={estimates} /></div>}

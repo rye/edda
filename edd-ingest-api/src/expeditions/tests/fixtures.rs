@@ -183,7 +183,7 @@ fn check(own: &mut Expedition, seconds: i64, systems: &[Known]) {
 fn trip() -> Expedition {
 	let position = Position::at(1, 1, false);
 	let mut kept = Expeditions::default();
-	start(&mut kept, Aim::Survey, stops(), &[], START, position).unwrap();
+	start(&mut kept, Aim::Survey.into(), stops(), &[], START, position).unwrap();
 	let mut own = kept.expeditions.remove(0);
 	own.id = "00000000-0000-4000-8000-000000000001".into();
 	own.stops[1].skipped = true;
@@ -348,7 +348,7 @@ fn changing_trip(scans: &BodyScans) -> Expeditions {
 		.filter(|stop| stop.kind == StopKind::Lead)
 		.collect();
 	let (now, position) = at((0, 2));
-	start(&mut kept, Aim::Payday, plan, &[], now, position).unwrap();
+	start(&mut kept, Aim::Payday.into(), plan, &[], now, position).unwrap();
 	let id = "00000000-0000-4000-8000-000000000002".to_owned();
 	kept.expeditions[0].id = id.clone();
 	let mut change = |when, action| {
@@ -358,7 +358,7 @@ fn changing_trip(scans: &BodyScans) -> Expeditions {
 	change(
 		CHANGED,
 		Action::ChangeAim {
-			aim: Aim::FirstLight,
+			goal: Aim::FirstLight.into(),
 			stops: Vec::new(),
 			keep: false,
 		},
@@ -568,4 +568,10 @@ fn a_changed_trip_shows_its_legs_and_what_each_brought() {
 fn feeds_by_name(name: &str) -> Value {
 	let found = feeds().into_iter().find(|(own, _)| *own == name);
 	found.unwrap().1
+}
+
+impl From<Aim> for Goal {
+	fn from(aim: Aim) -> Self {
+		Self { aim, minutes: None }
+	}
 }

@@ -97,7 +97,7 @@ impl RouteRules {
 		}
 	}
 
-	fn check(&self) -> Result<()> {
+	pub(crate) fn check(&self) -> Result<()> {
 		ensure!(
 			(1.0..=500.0).contains(&self.jump_range_ly),
 			refuse("jump_range_ly must be 1 to 500 light-years")

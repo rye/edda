@@ -155,15 +155,21 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 	}
 	farming(&mut client).await?;
 	route(&mut client).await?;
+	tour(&mut client).await?;
 	refusals(&mut client).await?;
 	client.close().await?;
+	wrong_credential(&url).await?;
+	task.abort();
+	Ok(())
+}
+
+async fn wrong_credential(url: &str) -> Result<()> {
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
-	let mut client = support::Client::start_at(&wrong.0, &url, None, &[]).await?;
+	let mut client = support::Client::start_at(&wrong.0, url, None, &[]).await?;
 	let call = json!({"name": "galaxy_systems", "arguments": {"near_system": "Sol"}});
 	let result = client.request("tools/call", call).await?;
 	ensure!(result["isError"] == true && result.to_string().contains("401"));
 	client.close().await?;
-	task.abort();
 	Ok(())
 }
 
@@ -204,6 +210,20 @@ async fn route(client: &mut support::Client) -> Result<()> {
 	let call = json!({"name": "galaxy_route", "arguments": {"to_system": "Sol", "rules": {}}});
 	let refused = client.request("tools/call", call).await?.to_string();
 	ensure!(refused.contains("jump_range_ly"), "{refused}");
+	Ok(())
+}
+
+async fn tour(client: &mut support::Client) -> Result<()> {
+	let request = json!({
+		"aim": "payday", "minutes": 90,
+		"rules": {"jump_range_ly": 40.5, "avoid_remnants": true, "neutron_boost": false, "white_dwarf_boost": false},
+		"stops": [{"address": "10477373803", "pinned": true}], "dropped": ["42"]
+	});
+	let answer = client.call("galaxy_grand_tour", request.clone()).await?;
+	ensure!(
+		answer["kind"] == "grand-tour" && answer["query"] == request,
+		"{answer}"
+	);
 	Ok(())
 }
 

@@ -35,7 +35,7 @@ use edd_journal_protocol::expeditions::{
 	Aim, EXPEDITIONS_FILE, Expedition, ExpeditionEnd, ExpeditionLeg, ExpeditionPart,
 	ExpeditionStop, Expeditions, MAX_EXPEDITION_KEPT_STOPS, MAX_EXPEDITION_LEGS,
 	MAX_EXPEDITION_PARTS, MAX_EXPEDITION_STOPS, MAX_EXPEDITION_SYSTEMS, MAX_EXPEDITIONS,
-	MAX_EXPEDITIONS_BYTES, StopAdded, StopKind,
+	MAX_EXPEDITIONS_BYTES, StopAdded, StopKind, is_playtime,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -386,6 +386,8 @@ struct Change {
 	stops: Option<Vec<NewStop>>,
 	/// To start with, or the new one.
 	aim: Option<Aim>,
+	/// The time to play that a new leg is planned for.
+	minutes: Option<u16>,
 	/// The stops that are left stay with a new aim.
 	keep: Option<bool>,
 	/// The new stops come before those that are left.
@@ -414,6 +416,7 @@ impl Change {
 			action,
 			stops,
 			aim,
+			minutes,
 			keep,
 			next,
 			expedition,
@@ -423,6 +426,9 @@ impl Change {
 			..
 		} = self;
 		let has_stops = stops.is_some();
+		if minutes.is_some_and(|minutes| aim.is_none() || !is_playtime(minutes)) {
+			return None;
+		}
 		let stops = NewStop::read_all(stops.unwrap_or_default())?;
 		let alter = |action| expedition.clone().map(|id| Step::Alter(id, action));
 		match (action, stop, name, skipped, keep, next) {
@@ -430,10 +436,11 @@ impl Change {
 			(Kind::Start, None, None, None, None, None)
 				if expedition.is_none() && (aim.is_some() || !stops.is_empty()) =>
 			{
-				Some(Step::Start(aim.unwrap_or_default(), stops))
+				let aim = aim.unwrap_or_default();
+				Some(Step::Start(Goal { aim, minutes }, stops))
 			}
 			(Kind::ChangeAim, None, None, None, keep, None) => alter(Action::ChangeAim {
-				aim: aim?,
+				goal: Goal { aim: aim?, minutes },
 				stops,
 				keep: keep.unwrap_or_default(),
 			}),
@@ -459,9 +466,25 @@ impl Change {
 	}
 }
 
+/// What a leg is for, and the time to play that it is planned for.
+#[derive(Clone, Copy)]
+struct Goal {
+	aim: Aim,
+	minutes: Option<u16>,
+}
+
+impl Goal {
+	/// A leg that begins now.
+	const fn leg(self, now: i64, position: Position) -> ExpeditionLeg {
+		let mut leg = ExpeditionLeg::new(self.aim, now, position.received_through);
+		leg.minutes = self.minutes;
+		leg
+	}
+}
+
 /// A change whose parts are checked.
 enum Step {
-	Start(Aim, Vec<ExpeditionStop>),
+	Start(Goal, Vec<ExpeditionStop>),
 	/// Of the trip with this ID.
 	Alter(String, Action),
 }
@@ -476,7 +499,7 @@ enum Action {
 		skipped: bool,
 	},
 	ChangeAim {
-		aim: Aim,
+		goal: Goal,
 		stops: Vec<ExpeditionStop>,
 		keep: bool,
 	},
@@ -558,7 +581,9 @@ async fn change(
 					return Ok(Ok((kept, plots, chosen)));
 				}
 				let chosen = match step {
-					Step::Start(aim, stops) => start(&mut kept, aim, stops, &plots, now, position),
+					Step::Start(goal, stops) => {
+						start(&mut kept, goal, stops, &plots, now, position)
+					}
 					Step::Alter(id, action) => {
 						alter(&mut kept, id, action, now, commander.body_scans(), position)
 					}
@@ -579,7 +604,7 @@ async fn change(
 
 fn start(
 	kept: &mut Expeditions,
-	aim: Aim,
+	goal: Goal,
 	stops: Vec<ExpeditionStop>,
 	plots: &[reconnaissance::Plot],
 	now: i64,
@@ -590,8 +615,8 @@ fn start(
 	}
 	let id = uuid::Uuid::new_v4().to_string();
 	// An older program can read a survey of its stops, and nothing else.
-	let is_plain = aim == Aim::Survey && !stops.is_empty();
-	let leg = (!is_plain).then(|| ExpeditionLeg::new(aim, now, position.received_through));
+	let is_plain = goal.aim == Aim::Survey && goal.minutes.is_none() && !stops.is_empty();
+	let leg = (!is_plain).then(|| goal.leg(now, position));
 	let mut own = Expedition {
 		id: id.clone(),
 		parts: vec![ExpeditionPart {
@@ -672,15 +697,14 @@ fn alter(
 		Action::ChangeAim { .. } | Action::AddStops { .. } if !own.is_active() => {
 			return conflict("expedition_finished");
 		}
-		Action::ChangeAim { aim, stops, keep } => {
+		Action::ChangeAim { goal, stops, keep } => {
 			if own.legs().len() >= MAX_EXPEDITION_LEGS {
 				return conflict("expedition_aim_changed_too_often");
 			}
 			let left = view::Context::new(own, scans, position).stops();
 			let before = own.leg();
 			own.legs = own.legs();
-			own.legs
-				.push(ExpeditionLeg::new(aim, now, position.received_through));
+			own.legs.push(goal.leg(now, position));
 			let kept = own
 				.stops
 				.iter_mut()

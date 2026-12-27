@@ -34,6 +34,7 @@ mod route;
 mod station;
 mod system;
 mod terms;
+mod tour;
 
 pub use analyzed::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 pub use batch::{
@@ -83,6 +84,11 @@ pub use route::{
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, CatalogState, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;
+pub use tour::{
+	AskedStop, Done, Find, Gap, GrandTour, Market, Pace, PaceSamples, Rate, Seconds, Sight,
+	StopRole, TOUR_TIME, Task, TaskBody, TourAim, TourEnd, TourSearch, TourStart, TourStop,
+	Traveler, Worth, plan_tour,
+};
 
 /// The answer to a search near a point.
 #[derive(Clone, Debug, Serialize)]

@@ -32,6 +32,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 - A way to a system: `galaxy_route`, with the jump range that the player gives. No
   route found is not proof that there is none. `get_current_route` is what the
   player plotted in the game.
+- What to do in the time that the player has: `galaxy_grand_tour`, with the aim, the
+  minutes and the jump range from the player. Its times are ranges, and a first is a chance.
 - On-foot materials that fleet carriers trade: `galaxy_carrier_materials`. Report
   `placed_at` with the place, because the carrier may have left.
 - Engineering materials: `galaxy_materials` and `search_bodies` for where to

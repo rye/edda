@@ -74,7 +74,7 @@ export interface Found {
 	/** Null if too little was played to tell. */
 	credits_per_hour: number | null;
 }
-export interface TripLeg extends Found { aim: Aim; started_at: string | null; ended_at: string | null; stops: { all: number; done: number; left_out: number } }
+export interface TripLeg extends Found { aim: Aim; /** The time to play that it was planned for. */ minutes: number | null; started_at: string | null; ended_at: string | null; stops: { all: number; done: number; left_out: number } }
 export interface TripSummary { id: string; aims: Aim[]; is_active: boolean; started_at: string | null; ended_at: string | null; stops: number; first_stop: string | null; last_stop: string | null }
 export interface TripProgress extends Omit<TripSummary, "stops"> {
 	parts: { started_at: string | null; ended_at: string | null }[];
@@ -125,9 +125,10 @@ export interface TrailFeed {
 
 export interface NewStop { kind: StopKind; address: string | null; name: string; position_ly: [number, number, number]; note?: string }
 export type TripChange =
-	| { action: "start"; aim?: Aim; stops?: NewStop[] }
+	/** `minutes` is the time to play that the leg is planned for. */
+	| { action: "start"; aim?: Aim; stops?: NewStop[]; minutes?: number }
 	/** Without `keep`, the stops that are left are left out. */
-	| { action: "change_aim"; expedition: string; aim: Aim; stops?: NewStop[]; keep?: boolean }
+	| { action: "change_aim"; expedition: string; aim: Aim; stops?: NewStop[]; keep?: boolean; minutes?: number }
 	/** With `next`, before the first one that is left. */
 	| { action: "add_stops"; expedition: string; stops: NewStop[]; next?: boolean }
 	| { action: "finish" | "resume" | "delete"; expedition: string }

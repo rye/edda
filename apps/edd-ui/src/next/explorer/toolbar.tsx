@@ -115,7 +115,7 @@ function CameraButton({ label, icon, step, disabled }: {
 	</Button>;
 }
 
-export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, bookmarks, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, trip, tour, bookmarks, orbit, fullscreen, performance, help, legend, explain, bar, find, options, inert }: {
 	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -132,6 +132,8 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 	targets: Toggle;
 	/** The expedition that the commander follows. Undefined if the server keeps none. */
 	trip?: Toggle;
+	/** The planner of a Grand Tour. */
+	tour: Toggle;
 	/** The marks of the player's bookmarks. Undefined for those who can't keep any. */
 	bookmarks?: Toggle;
 	orbit: Toggle;
@@ -185,6 +187,7 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 				: unavailableText(commander.error)}>Commander</MenuItem>
 		<MenuItem icon="crosshair" hotkey="T" pressed={targets.on} onClick={targets.toggle} note="Find the nearest places to explore, trade, repair, farm or mine.">Targets</MenuItem>
 		{trip && <MenuItem icon="flag" pressed={trip.on} onClick={trip.toggle} note="Your trip: the next stop, your trail and what you found.">Expedition</MenuItem>}
+		<MenuItem icon="route" pressed={tour.on} onClick={tour.toggle} note="Say how long you have, and get the stops that are worth it.">Grand Tour</MenuItem>
 		<MenuItem icon="globe" hotkey="0" onClick={reset}>Whole galaxy</MenuItem>
 		<h3>Landmarks</h3>
 		{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}

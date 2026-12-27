@@ -40,7 +40,7 @@ struct Terms {
 
 #[derive(Deserialize)]
 pub(super) struct Choice {
-	commander: Option<String>,
+	pub(super) commander: Option<String>,
 	/// Whether an answer that ran out of time says how to go on.
 	#[serde(default)]
 	resumable: bool,
@@ -433,7 +433,7 @@ async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	Ok(Json(answer))
 }
 
-fn no_start() -> Error {
+pub(super) fn no_start() -> Error {
 	error(
 		StatusCode::CONFLICT,
 		"center_unavailable: no confirmed system of the commander; supply from_system",
@@ -441,7 +441,9 @@ fn no_start() -> Error {
 }
 
 /// The system where the commander was last confirmed to be, and the evidence.
-async fn confirmed_system(commander: Result<&App, Failure>) -> Result<(Place, Value), Error> {
+pub(super) async fn confirmed_system(
+	commander: Result<&App, Failure>,
+) -> Result<(Place, Value), Error> {
 	let (position_ly, context) = resolve_center(commander, None).await?;
 	let address = context["location"]["system_address"]
 		.as_str()
@@ -456,14 +458,14 @@ async fn confirmed_system(commander: Result<&App, Failure>) -> Result<(Place, Va
 	))
 }
 
-async fn named_place(db: &mut Session, name: &str) -> Result<Place, Error> {
+pub(super) async fn named_place(db: &mut Session, name: &str) -> Result<Place, Error> {
 	search::locate(db, name)
 		.await
 		.map_err(|error| failure(&error))?
 		.ok_or_else(|| refused(&format!("unknown system {name:?}")))
 }
 
-fn system_context(place: Place, name: &str) -> Value {
+pub(super) fn system_context(place: Place, name: &str) -> Value {
 	json!({"kind": "system", "address": place.address.to_string(), "system": name})
 }
 
@@ -546,7 +548,7 @@ pub(super) async fn connect(state: &Galaxy) -> Result<Connection, Error> {
 	connect_to(state.reader.as_ref()).await
 }
 
-async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connection, Error> {
+pub(super) async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connection, Error> {
 	let unavailable = || error(StatusCode::SERVICE_UNAVAILABLE, "typed_galaxy_unavailable");
 	reader
 		.ok_or_else(unavailable)?

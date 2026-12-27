@@ -93,6 +93,9 @@ pub struct ExpeditionLeg {
 	pub started_at: i64,
 	/// The last journal record that the server had received by then.
 	pub after_sequence: u64,
+	/// The time to play that it was planned for.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub minutes: Option<u16>,
 	/// Stops that made room for newer ones.
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub forgotten_stops: usize,
@@ -103,6 +106,12 @@ pub struct ExpeditionLeg {
 	pub forgotten_left_out: usize,
 }
 
+/// Whether a leg can be planned for so many minutes: from ten of them to a whole day.
+#[must_use]
+pub const fn is_playtime(minutes: u16) -> bool {
+	10 <= minutes && minutes <= 1440
+}
+
 impl ExpeditionLeg {
 	/// A leg that begins now, after this journal record.
 	#[must_use]
@@ -111,6 +120,7 @@ impl ExpeditionLeg {
 			aim,
 			started_at,
 			after_sequence,
+			minutes: None,
 			forgotten_stops: 0,
 			forgotten_done: 0,
 			forgotten_left_out: 0,
@@ -330,6 +340,7 @@ impl Expedition {
 			&& self.parts[..last].iter().all(|part| part.ended.is_some())
 			&& self.legs.len() <= MAX_EXPEDITION_LEGS
 			&& self.legs.windows(2).all(in_order)
+			&& self.legs.iter().all(|leg| leg.minutes.is_none_or(is_playtime))
 			// Without legs it is a trip to its stops.
 			&& (!self.stops.is_empty() || !self.legs.is_empty())
 			&& self.stops.iter().all(|stop| stop.leg <= self.leg())
@@ -450,7 +461,7 @@ mod tests {
 		let own = &mut value["expeditions"][0];
 		own["legs"] = json!([
 			{"aim": "survey", "started_at": 100, "after_sequence": 7},
-			{"aim": "first_light", "started_at": 320, "after_sequence": 12, "forgotten_stops": 2}]);
+			{"aim": "first_light", "started_at": 320, "after_sequence": 12, "minutes": 90, "forgotten_stops": 2}]);
 		own["stops"].as_array_mut().unwrap().push(
 			json!({"kind": "waypoint", "address": 5, "name": "Synthetic Bend",
 			"position_ly": [0.0, 0.0, 0.0], "leg": 1, "added": {"at": 320, "after_sequence": 12}}),
@@ -484,8 +495,9 @@ mod tests {
 
 	#[test]
 	fn a_changed_trip_keeps_its_bounds() {
-		let broken: [fn(&mut Value); 5] = [
+		let broken: [fn(&mut Value); 6] = [
 			|own| own["stops"][1]["leg"] = json!(2),
+			|own| own["legs"][1]["minutes"] = json!(9),
 			|own| own["legs"][1]["after_sequence"] = json!(6),
 			|own| own["legs"] = json!(vec![own["legs"][0].clone(); MAX_EXPEDITION_LEGS + 1]),
 			|own| own["legs"][0]["aim"] = json!("plunder"),

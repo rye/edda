@@ -4,6 +4,10 @@ use anyhow::{Context, Result, ensure};
 use reqwest::{Response, StatusCode};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
+
+/// What the server has for an answer, unless a call says something else.
+const USUAL_TIME: Duration = Duration::from_secs(8);
+
 impl Bridge {
 	pub(crate) async fn get(&self, path: &str) -> Result<Value> {
 		self.get_limit(path, MAX_HTTP_BYTES).await
@@ -24,11 +28,21 @@ impl Bridge {
 	/// Posts a search of the typed tables. It passes on why the API refused a
 	/// request, because that says what to ask instead.
 	pub(crate) async fn post_search(&self, kind: &str, body: &Value) -> Result<Value> {
+		self.post_search_within(kind, body, USUAL_TIME).await
+	}
+	pub(crate) async fn post_search_within(
+		&self,
+		kind: &str,
+		body: &Value,
+		time: Duration,
+	) -> Result<Value> {
 		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let url = self.base.join("/v1/galaxy/search/")?.join(kind)?;
-		let response = self.send(self.http.post(url).json(body)).await?;
+		let response = self
+			.send_within(self.http.post(url).json(body), time)
+			.await?;
 		let status = response.status();
 		if status.is_success() {
 			return bounded_json(response, MAX_HTTP_BYTES).await;
@@ -66,9 +80,17 @@ impl Bridge {
 	}
 
 	pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> Result<Response> {
+		self.send_within(request, USUAL_TIME).await
+	}
+
+	async fn send_within(
+		&self,
+		request: reqwest::RequestBuilder,
+		time: Duration,
+	) -> Result<Response> {
 		let response = self
 			.authorize(request)
-			.timeout(Duration::from_secs(8))
+			.timeout(time)
 			.send()
 			.await
 			.context("server request failed")?;
@@ -127,7 +149,7 @@ fn search_error(status: StatusCode, body: Option<&Value>) -> String {
 			format!("refused: {detail}")
 		}
 		(StatusCode::CONFLICT, _) => "center_unavailable: no confirmed commander coordinates; \
-			supply center [x,y,z] or near_system, or from_system for a route"
+			supply center [x,y,z] or near_system, or from_system for a route or a tour"
 			.to_owned(),
 		(
 			StatusCode::SERVICE_UNAVAILABLE,
@@ -135,7 +157,8 @@ fn search_error(status: StatusCode, body: Option<&Value>) -> String {
 				code @ ("typed_galaxy_unavailable"
 				| "galaxy_query_timeout"
 				| "galaxy_query_busy"
-				| "galaxy_query_unavailable"),
+				| "galaxy_query_unavailable"
+				| "grand_tour_busy"),
 			),
 		) => code.to_owned(),
 		_ => format!("server returned HTTP {status}; response body withheld"),

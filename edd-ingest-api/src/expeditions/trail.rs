@@ -144,6 +144,7 @@ pub(super) fn totals(
 			.collect();
 		let mut row = total(&steps, trail.legs[index], unsold);
 		row["aim"] = json!(leg.aim);
+		row["minutes"] = json!(leg.minutes);
 		row["started_at"] = json!(time(leg.started_at));
 		let next = legs.get(index + 1).map(|next| next.started_at);
 		row["ended_at"] = json!(next.or_else(|| own.ended_at()).and_then(time));

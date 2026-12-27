@@ -401,6 +401,9 @@ async fn a_change_that_makes_no_sense_changes_nothing() {
 		json!({"action": "start"}),
 		json!({"action": "start", "aim": "plunder"}),
 		json!({"action": "start", "aim": "free", "keep": true}),
+		json!({"action": "start", "aim": "payday", "minutes": 9}),
+		json!({"action": "start", "minutes": 60, "stops": []}),
+		json!({"action": "add_stops", "expedition": "any", "minutes": 60, "stops": [place("lead", FIRST)]}),
 		json!({"action": "change_aim", "expedition": "any"}),
 		json!({"action": "change_aim", "aim": "free"}),
 		json!({"action": "add_stops", "expedition": "any", "stops": []}),
@@ -454,7 +457,7 @@ fn the_oldest_finished_trips_make_room() {
 	let position = Position::at(5, 5, false);
 	for number in 0..=MAX_EXPEDITIONS {
 		let stops = vec![stop(StopKind::Lead, FIRST)];
-		let id = start(&mut kept, Aim::Survey, stops, &[], START, position)
+		let id = start(&mut kept, Aim::Survey.into(), stops, &[], START, position)
 			.unwrap()
 			.unwrap();
 		if number < MAX_EXPEDITIONS {
@@ -584,10 +587,14 @@ async fn a_new_aim_keeps_what_was_done_and_drops_or_keeps_the_rest() {
 	);
 	assert!(stored().contains("legs"));
 	server.play(&[soon(2, jump(0, SECOND))]);
-	let (_, new) = server
-		.change(&change_aim(trip, "free", &json!([]), false))
-		.await;
+	let mut free = change_aim(trip, "free", &json!([]), false);
+	free["minutes"] = json!(90);
+	let (_, new) = server.change(&free).await;
 	let new = &new["selected"];
+	assert_eq!(
+		(&new["legs"][1]["minutes"], &new["legs"][2]["minutes"]),
+		(&Value::Null, &json!(90))
+	);
 	assert_eq!(new["progress"]["remaining"], 0);
 	let left_out: Vec<_> = new["stops"]
 		.as_array()
@@ -669,7 +676,7 @@ async fn stops_that_were_left_out_make_room_and_only_those_ahead_have_a_limit() 
 fn wandering(aim: Aim) -> (Expeditions, String) {
 	let mut kept = Expeditions::default();
 	let position = Position::at(1, 1, false);
-	let id = start(&mut kept, aim, Vec::new(), &[], START, position);
+	let id = start(&mut kept, aim.into(), Vec::new(), &[], START, position);
 	(kept, id.unwrap().unwrap())
 }
 
@@ -707,7 +714,7 @@ fn a_long_trip_can_always_go_on() {
 		let stops = waypoints(from, MAX_EXPEDITION_STOPS);
 		let action = if round < 4 {
 			Action::ChangeAim {
-				aim: Aim::Payday,
+				goal: Aim::Payday.into(),
 				stops,
 				keep: true,
 			}
@@ -749,7 +756,7 @@ fn a_survey_with_many_stops_counts_those_that_it_forgets() {
 	let stops = |round: i64| waypoints(1000 * round, MAX_EXPEDITION_STOPS);
 	let id = start(
 		&mut kept,
-		Aim::Survey,
+		Aim::Survey.into(),
 		stops(1),
 		&[],
 		START,
@@ -805,7 +812,7 @@ fn what_was_found_on_routes_takes_no_room_from_the_stops() {
 	let position = Position::at(1, 1, false);
 	for from in [1000, 2000, 3000, 4000] {
 		let action = Action::ChangeAim {
-			aim: Aim::Payday,
+			goal: Aim::Payday.into(),
 			stops: waypoints(from, MAX_EXPEDITION_STOPS),
 			keep: false,
 		};

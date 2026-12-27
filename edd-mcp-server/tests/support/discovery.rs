@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-pub(crate) const TOOLS: [&str; 52] = [
+pub(crate) const TOOLS: [&str; 53] = [
 	"list_commanders",
 	"get_construction_depot",
 	"suggest_construction_haul",
@@ -51,6 +51,7 @@ pub(crate) const TOOLS: [&str; 52] = [
 	"galaxy_opportunities",
 	"galaxy_boxel_gaps",
 	"galaxy_route",
+	"galaxy_grand_tour",
 	"galaxy_read_systems",
 	"galaxy_read_station",
 	"galaxy_history",

@@ -52,7 +52,7 @@ function bearing(camera: Camera, viewport: Viewport, points: ScreenPoint[]) {
 }
 
 // CSS pixels along the circle with the finger line as its diameter.
-const turnArc = 20;
+const turnArc = 16;
 
 type Sample = { point: ScreenPoint; time: number };
 
@@ -123,8 +123,7 @@ export class MapTouch {
 			const level = Math.abs(a.y - b.y) < first.span * 0.5;
 			const single = Math.min(...travel) < 3;
 			const sideways = Math.max(Math.abs(dx), Math.abs(otherDx));
-			const vertical = single ? sideways < Math.max(3, Math.max(Math.abs(left), Math.abs(right)) * 0.22)
-				: sideways < Math.abs(now.mid.y - first.mid.y) * 0.45;
+			const vertical = sideways < Math.max(single ? 3 : 0, Math.max(Math.abs(left), Math.abs(right)) * 0.5);
 			if (!flat && level && vertical) {
 				// A rest before the first movement consumes none of the wait.
 				if (Math.max(...travel) < 3) return;

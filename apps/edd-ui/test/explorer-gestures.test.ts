@@ -141,7 +141,7 @@ test("a turn around a still thumb never replays the wait for a second finger", (
 		input.down(0, point(-65, 0), 0);
 		input.down(1, point(65, 0), 0);
 		let pose = camera;
-		for (let n = 1; n * speed * 1000 / hz <= 145; n++) {
+		for (let n = 1; n * speed * 1000 / hz <= 220; n++) {
 			const time = n * 1000 / hz;
 			const angle = time * speed / 130;
 			input.move(1, point(-65 + 130 * Math.cos(angle), 130 * Math.sin(angle)), time);
@@ -248,5 +248,23 @@ test("a turn about a stationary contact also follows a changing span", () => {
 		expect((pose.yaw - camera.yaw + 540) % 360 - 180).toBeLessThan(-15);
 		expect(pose.pitch).toBe(45);
 		expect(Math.abs(pose.distance * scale / camera.distance - 1)).toBeLessThan(0.06);
+	}
+});
+
+test("a 15 degree lean stays a tilt with a 32 ms lead", () => {
+	for (const hz of [60, 120]) for (const direction of [-1, 1]) for (const speed of [0.5, 1]) {
+		const input = new MapTouch();
+		for (const id of [0, 1]) input.down(id, point(id * 130, 0), 0);
+		let pose = camera;
+		for (let n = 1; n <= hz / 2; n++) {
+			const time = n * 1000 / hz;
+			for (const id of [0, 1]) {
+				const dy = speed * Math.max(0, time - id * 32);
+				input.move(id, point(id * 130 + direction * dy * Math.tan(Math.PI / 12), -dy), time);
+			}
+			pose = input.frame(pose, view) ?? pose;
+			expect(pose).toEqual({ ...camera, pitch: pose.pitch });
+		}
+		expect(pose.pitch).toBe(5);
 	}
 });

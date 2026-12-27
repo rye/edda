@@ -75,7 +75,7 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Materials | `?tab=inventory` | Materials by grade or as a list, cargo (`view=cargo`) and the ship locker (`view=locker`) |
 | Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
 | Missions | `?tab=missions` | Active missions, community goals and past missions |
-| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
+| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit, the body at hand and pockets of [stars without a scan](../../docs/EXPLORATION-POTENTIAL.md#near-the-commander) nearby |
 | Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
 
 A section reads only what it shows, once a minute and after the game writes something

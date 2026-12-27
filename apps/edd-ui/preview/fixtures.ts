@@ -100,7 +100,10 @@ const galaxy = () => {
 			z: Math.fround(25_900 + radius * Math.sin(angle)),
 		};
 	});
-	pyramid = buildPyramid(withUnscanned(systems), { format: 3, leafCap: 128, weight: clusterSize });
+	// Around the commander, so that something is near enough to go to.
+	const [x, y, z] = system.position_ly, near = [[70, -20, 60], [-150, 30, 20], [30, 60, -190], [-90, -40, -120], [160, 10, 130]]
+		.map(([dx, dy, dz], i) => ({ address: BigInt(700_001 + i) << 24n, x: x + dx, y: y + dy, z: z + dz, seenDay: i % 2 ? 65_535 : 4000, flags: 4 }));
+	pyramid = buildPyramid([...withUnscanned(systems), ...near], { format: 3, leafCap: 128, weight: clusterSize });
 	pyramid.manifestJson.leaf_cap = 128 * clusterSize;
 	return pyramid;
 };

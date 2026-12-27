@@ -55,6 +55,20 @@ In a crowd where all are scanned, the nearest one can be far away. The panel the
 **Fly there** selects the star on the map. **Plan expedition to these** gives the list to the
 [planner](EXPEDITION-PLANNER.md) as targets.
 
+## Near the commander
+
+**Commander → Exploration** has a card, **Unscanned nearby**, with up to five pockets within 250 light-years of the
+last confirmed position. Each has the number of stars without a scan within 20 light-years of a system to fly to, and
+**Show on the map** opens the map there with this layer on.
+
+The best pocket has the most stars for its distance: at 100 light-years it needs twice as many as one right here. Pockets
+do not share stars. The count is from the map. The system to fly to is checked with the catalog, and gives way to
+the next star if somebody has scanned it since.
+
+The card reads at most 24 map tiles, which the browser keeps, and names up to 15 stars with one request. It repeats that
+when the commander is somewhere else, or after ten minutes when the page opens again. In a crowd it can look less far, and says how far it looked if it found nothing.
+There is no card while the position is unknown or the map has no single systems.
+
 ## The API behind it
 
 Places come from the map's tiles. One request to `POST /v1/galaxy/search/read-systems` for at most 25 addresses gives

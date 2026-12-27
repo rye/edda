@@ -16,7 +16,9 @@ export interface Stances {
 	/** The names of those with this side. Of one kind, or of all. */
 	names: (side: Side, kind?: Kind) => string[];
 	/** Takes a side, or none. */
-	set: (one: Named, side?: Side) => void;
+	set: (one: Named, side: Side) => void;
+	/** Takes one off the list, and offers to undo that. */
+	remove: (one: Named) => void;
 }
 interface Reading { stances?: Stances; failed: boolean; retry: () => void; want: () => void }
 /** Whoever has no list gets no buttons either. */
@@ -92,16 +94,30 @@ export function StancesProvider({ children }: { children: ReactNode }) {
 	const stances = useMemo((): Stances | undefined => {
 		if (!list) return undefined;
 		const all = waiting.reduce<Stance[]>(changed, list.stances);
+		const set = (one: Named, side?: Side) => {
+			const before = find(all, one), was = before?.side;
+			if (was !== side) mutate({ list, change: { kind: one.kind, name: before?.name ?? one.name, was, side } });
+		};
 		return {
 			list: all.filter(({ side }) => side !== "neither"),
 			of: one => find(all, one)?.side,
 			names: (side, kind) => all.filter(one => one.side === side && (kind === undefined || one.kind === kind)).map(({ name }) => name),
-			set: (one, side) => {
-				const before = find(all, one), was = before?.side;
-				if (was !== side) mutate({ list, change: { kind: one.kind, name: before?.name ?? one.name, was, side } });
+			set,
+			remove: one => {
+				const before = find(all, one);
+				if (!before || before.side === "neither") return;
+				// Taking a power off is an answer to the journal's pledge too, so nobody suggests it again.
+				set(before, before.kind === "power" ? "neither" : undefined);
+				say({ text: `${nameOf(before)} is off your list.`, action: { icon: "undo", label: "Undo", run: async () => {
+					say({ text: `${nameOf(before)} is back on your list.` });
+					now.current?.set(before, before.side);
+				} } });
 			},
 		};
 	}, [list, waiting, mutate]);
+	/** An Undo is pressed later, when the list may be another one. */
+	const now = useRef(stances);
+	now.current = stances;
 	const latest = useRef(query.refetch);
 	latest.current = query.refetch;
 	const reading = useMemo((): Reading => ({ stances, failed: query.isError && !list, retry: () => void latest.current(), want: () => setWanted(true) }), [stances, query.isError, list]);

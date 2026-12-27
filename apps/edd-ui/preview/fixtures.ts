@@ -469,6 +469,7 @@ export const pages: Page[] = [
 	{ name: "targets-trip", path: "/explorer?m=2d&t=425,-38,1908&d=120", before: following(activeExpedition), act: findTargets("repair"), quiet: 1000 },
 	{ name: "bookmarks-map-found", path: "/explorer?m=2d&t=440,-38,1890&d=260", act: find("field") },
 	{ name: "stances", path: "/commander?tab=ranks&view=reputation" },
+	{ name: "stances-removed", path: "/commander?tab=ranks&view=reputation", act: `document.querySelector('[aria-label="Remove Alliance from your list"]').click(); document.querySelector('[aria-label="Oppose Aisling Duval"]').focus()` },
 	{ name: "stances-none", path: "/commander?tab=ranks&view=reputation", state: "old" },
 	{ name: "stances-form", path: "/search?mode=politics" },
 	{ name: "stances-presets-systems", path: "/search?mode=systems", act: pressPreset("Systems my power") },

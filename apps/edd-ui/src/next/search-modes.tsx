@@ -1,6 +1,7 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
+import { powerOf } from "./stances/api";
 import { biology, hotspotsReportedAt, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import { starClasses } from "./explorer/stellar";
 import type { SearchRequest } from "./search-api";
@@ -300,8 +301,10 @@ const systems: Mode = {
 		...earlier,
 	],
 	// A search without a radius is one for a name at any distance, or within 100 ly.
-	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+	request: ({ q, min_leads, metal, rocky, min_age_days, max_age_days, radius_ly, limit, acquisition_power: power, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
 		...values,
+		// The form shows the name as people write it.
+		...(power !== undefined && { acquisition_power: powerOf(String(power)) ?? power }),
 		...((min_leads || metal || rocky) && { bodies: [
 			...(rocky ? [{ like: { classes: ["rocky"], landable: true } }] : []),
 			...(min_leads ? [{ like: { no_footfall: true }, min_count: min_leads }] : []),

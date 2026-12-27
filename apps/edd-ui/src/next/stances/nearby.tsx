@@ -9,7 +9,7 @@ import { ly } from "../search-colony";
 import { emptyDraft, encodeSearch, readDraft } from "../search-fields";
 import { icons, politics } from "../search-politics";
 import { heading, task, type Opportunity } from "../search-opportunity";
-import { Ago, ButtonLink, Icon, Loading, Panel, SystemName } from "../ui";
+import { Ago, ButtonLink, Icon, Loading, Panel } from "../ui";
 import { started } from "./fill";
 import { PledgeSuggestion } from "./panel";
 import { useStances } from "./state";
@@ -45,6 +45,6 @@ export function OpportunitiesNearby() {
 }
 
 const Spot = ({ found }: { found: Opportunity }) => <li><Icon name={icons[found.kind]} size="1.6rem" /><div>
-	<strong>{task(found)}</strong>
-	<span><SystemName name={found.name ?? "Unnamed system"} address={found.address} /> · {heading(found)} · {ly(found.distance_ly)} away · Reported <Ago time={found.reported_at} /></span>
+	<strong>{task(found, found.name ?? undefined)}</strong>
+	<span>{heading(found)} · {ly(found.distance_ly)} away · Reported <Ago time={found.reported_at} /></span>
 </div><ButtonLink to="/system/$address" params={{ address: found.address }} aria-label={`Open ${found.name ?? "the system"}`}>Open system</ButtonLink></li>;

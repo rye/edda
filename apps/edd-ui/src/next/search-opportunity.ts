@@ -80,20 +80,21 @@ export function heading(found: Opportunity) {
 }
 
 /** What to do there. */
-export function task(found: Opportunity) {
+export function task(found: Opportunity, /** To name the system, where the sentence is not under its name. */ place?: string) {
+	const there = place ? ` in ${place}` : "", it = place ?? "it";
 	switch (found.kind) {
 		case "hold_system":
-		case "raise_system": return `Reinforce it for ${power(found.why.power)}.`;
-		case "undermine_system": return `Undermine ${power(found.why.power)} here.`;
-		case "acquire_system": return `Help ${power(found.why.power)} win it.`;
+		case "raise_system": return `Reinforce ${it} for ${power(found.why.power)}.`;
+		case "undermine_system": return `Undermine ${power(found.why.power)}${there || " here"}.`;
+		case "acquire_system": return `Help ${power(found.why.power)} win ${it}.`;
 		case "conflict": {
 			const { conflict, work_for: ours, against: theirs } = found.why;
 			const verb = conflict === "election" ? "Campaign" : "Fight";
-			return `${verb}${ours ? ` for ${faction(ours.faction)}` : ""}${theirs ? ` against ${faction(theirs.faction)}` : ""}.`;
+			return `${verb}${ours ? ` for ${faction(ours.faction)}` : ""}${theirs ? ` against ${faction(theirs.faction)}` : ""}${there}.`;
 		}
-		case "control": return `Work for ${faction(found.why.work_for)} against ${faction(found.why.against)}.`;
-		case "retreat": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)} so that it can stay.` : `Work for the others so that ${faction(found.why.faction)} has to leave.`;
-		case "expansion": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)} so that it expands.` : `Work for the others so that ${faction(found.why.faction)} can’t expand.`;
+		case "control": return `Work for ${faction(found.why.work_for)} against ${faction(found.why.against)}${there}.`;
+		case "retreat": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)}${there} so that it can stay.` : `Work for the others${there} so that ${faction(found.why.faction)} has to leave.`;
+		case "expansion": return found.helps.length ? `Raise the influence of ${faction(found.why.faction)}${there} so that it expands.` : `Work for the others${there} so that ${faction(found.why.faction)} can’t expand.`;
 	}
 }
 

@@ -1,14 +1,23 @@
 .named { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
 .pair { display: inline-flex; align-items: center; vertical-align: middle; }
-/* As large as the button for bookmarks, which can be beside it. */
-.button {
-	display: inline-flex; align-items: center; justify-content: center; gap: .35em; min-width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0 .3rem; border: 0; border-radius: .3rem;
-	background: none; color: var(--muted); font: 600 var(--text-small)/1 var(--font); white-space: nowrap;
+/* What can be pressed is larger than what can be seen of it. */
+.button { position: relative; display: inline-grid; place-items: center; min-width: 1.75rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: 99rem; background: none; color: var(--muted); }
+.button[aria-pressed=true] { background: none; }
+.face { display: inline-flex; align-items: center; justify-content: center; gap: .35em; min-width: 1.75rem; height: 1.75rem; border-radius: .3rem; font: 600 var(--text-small)/1 var(--font); white-space: nowrap; }
+.button:hover:not(:disabled) { background: none; }
+.button:hover:not(:disabled) .face { background: var(--hover); color: var(--accent); }
+.button.support .face, .button.support:hover:not(:disabled) .face { padding-inline: .55rem; border-radius: 99rem; color: var(--ok); background: var(--ok-wash); }
+.button.oppose .face, .button.oppose:hover:not(:disabled) .face { padding-inline: .55rem; border-radius: 99rem; color: var(--danger); background: var(--danger-wash); }
+.tip {
+	position: absolute; z-index: 5; inset: auto auto calc(100% + .15rem) 50%; display: none; translate: -50%; padding: .3rem .55rem; border: 1px solid var(--line-strong); border-radius: var(--radius);
+	background: var(--raised); color: var(--text); font: 600 var(--text-small)/1.2 var(--font); white-space: nowrap; pointer-events: none;
 }
-.button:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
-.button:focus-visible { outline-offset: -2px; }
-.button.support, .button.support:hover:not(:disabled) { padding-inline: .55rem; border-radius: 99rem; color: var(--ok); background: var(--ok-wash); }
-.button.oppose, .button.oppose:hover:not(:disabled) { padding-inline: .55rem; border-radius: 99rem; color: var(--danger); background: var(--danger-wash); }
+.button:focus-visible .tip { display: block; }
+@media (hover: hover) { .button:hover .tip { display: block; } }
+@media (pointer: coarse), (width < 40rem) { .button { min-width: 2.75rem; min-height: 2.75rem; } .pair { margin-block: -.4rem; } }
+.lists:focus-visible { outline: 0; }
+.entry { display: inline-flex; flex: none; align-items: center; }
+
 .mark { margin-left: .35em; white-space: nowrap; }
 .mark svg { vertical-align: -.15em; }
 .mark.support { color: var(--ok); }

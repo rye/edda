@@ -56,6 +56,10 @@ describe("while something moves, the orrery", () => {
 			sharpness.note(900, 900, full);
 		}
 		expect(sharpness.share).toBe(full);
+		// Two in a row that take long, for once.
+		for (let index = 0; index < 9; index++) sharpness.note(10, 30, full);
+		for (let index = 0; index < 2; index++) sharpness.note(200, 200, full);
+		expect(sharpness.share).toBe(full);
 	});
 	test("only counts pictures that take long and come late", () => {
 		const queued = new Sharpness(), slowly = new Sharpness();
@@ -145,62 +149,51 @@ describe("while something moves, the orrery", () => {
 		for (let index = 0; index < 4; index++) sharpness.note(300, 100, full);
 		moves(sharpness, 1_000, 10);
 		expect(sharpness.share).toBe(full);
-		// Not even if it was just about to find out what a picture in full takes.
-		const checks = new Sharpness();
-		moves(checks, 1_300, 22);
-		until(checks, least, 90);
-		until(checks, full, 90);
-		checks.startOver();
-		expect(moves(checks, 5_000, 28)).toEqual([full, some]);
 	});
-	test("stays sharp if fewer pixels are no help", () => {
-		const sharpness = new Sharpness();
-		expect(moves(sharpness, 3_000, 1, 45)).toEqual([full, least, full]);
-		expect(moves(sharpness, 20_000, 1, 45)).toEqual([full]);
-		// It may be something else by now, or another system.
-		expect(moves(sharpness, 15_000, 45)).toEqual([full, least]);
-		const other = new Sharpness();
-		moves(other, 3_000, 1, 45);
-		other.startOver();
-		expect(moves(other, 2_000, 45)).toEqual([full, least]);
-	});
-	test("stays coarse if the picture gets costlier after the first step", () => {
-		for (const [first, then] of [[22, 50], [24, 90], [30, 70], [33, 120]] as const) {
-			const sharpness = new Sharpness();
-			moves(sharpness, 1_300, first);
-			let sharp = 0, longest = 0, returned = 0;
-			for (let time = 0, share: number = full; time < 60_000;) {
-				const took = then * sharpness.share ** 2;
-				if (sharpness.share === full && share !== full) returned++;
-				share = sharpness.share;
-				sharp = share === full ? sharp + 1 : 0;
-				longest = Math.max(longest, sharp);
-				sharpness.note(took, took, share);
-				time += took;
+	test("never goes back to full on a slow card, whatever happens to the cost in between", () => {
+		/** A card that draws one picture after the other, with so many on the way at most, on a screen with 60 a second. */
+		const slowly = (cost: (time: number) => number, queue: number) => {
+			const sharpness = new Sharpness(), seen: number[] = [], way: { ms: number; gap: number; share: number; end: number }[] = [];
+			for (let time = 0, free = 0, before = 0; time < 12_000; time += 1_000 / 60) {
+				while (way[0] && way[0].end <= time) {
+					const { ms, gap, share } = way.shift()!;
+					sharpness.note(ms, gap, share);
+				}
+				if (way.length >= queue) continue;
+				const { share } = sharpness, start = Math.max(time, free);
+				if (seen.at(-1) !== share) seen.push(share);
+				free = start + cost(time) * share ** 2;
+				way.push({ ms: free - start, gap: time - before, share, end: free });
+				before = time;
 			}
-			expect(sharpness.share).toBe(least);
-			// It checks once what a picture in full takes, and knows it then.
-			expect(returned).toBeLessThanOrEqual(1);
-			expect(longest).toBeLessThan(14);
+			return seen;
+		};
+		for (const card of [28, 45, 110]) for (const queue of [1, 2, 3]) for (const lasts of [300, 600, 1_500, 5_000]) for (const from of [600, 2_500, 2_900]) {
+			const part = (time: number) => Math.min(1, Math.max(0, (time - from) / lasts));
+			// A zoom in and out again, and something else to draw for a while.
+			for (const times of [2, 4]) expect(slowly(time => card * (1 + (times - 1) * Math.sin(Math.PI * part(time)) ** 2), queue).filter(share => share === full)).toHaveLength(1);
+			for (const more of [15, 70]) expect(slowly(time => card + (part(time) > 0 && part(time) < 1 ? more : 0), queue).filter(share => share === full)).toHaveLength(1);
 		}
 	});
-	test("doesn't check that again right away if it gets costlier and costlier", () => {
+	test("gets sharp again even if fewer pixels were no help, once it is quick enough", () => {
 		const sharpness = new Sharpness();
-		moves(sharpness, 1_300, 22);
-		let returned = 0;
-		for (let time = 0, cost = 40, share = sharpness.share; time < 9_000; cost *= 1.01) {
-			const took = cost * sharpness.share ** 2;
-			if (sharpness.share === full && share !== full) returned++;
-			share = sharpness.share;
-			sharpness.note(took, took, share);
-			time += took;
+		expect(moves(sharpness, 20_000, 1, 45)).toEqual([full, least]);
+		expect(moves(sharpness, 5_000, 8)).toEqual([least, some, full]);
+	});
+	test("forgets that more pixels looked cheap enough as soon as they don't, even in the coarsest", () => {
+		const sharpness = new Sharpness();
+		moves(sharpness, 2_000, 60);
+		for (let round = 0; round < 10; round++) {
+			for (let index = 0; index < 24; index++) sharpness.note(5, 33, least);
+			for (let index = 0; index < 24; index++) sharpness.note(25, 33, least);
 		}
-		expect(returned).toBe(1);
+		expect(sharpness.share).toBe(least);
 	});
 	test("goes by what the screen can show", () => {
 		const slowScreen = () => {
 			const sharpness = new Sharpness();
-			sharpness.screen(33.3);
+			// One picture that comes late, and the next one all the earlier.
+			sharpness.screen([33.3, 33.3, 50, 16.7, 33.3, 33.3, 33.3]);
 			return sharpness;
 		};
 		// The screen wouldn't show more pictures than that.
@@ -209,7 +202,7 @@ describe("while something moves, the orrery", () => {
 		// A quick one doesn't ask for more than 60 a second, and a page that is busy says nothing about the screen.
 		for (const ms of [8.3, 61]) {
 			const sharpness = new Sharpness();
-			sharpness.screen(ms);
+			sharpness.screen([ms, ms, ms]);
 			expect(moves(sharpness, 20_000, 16, 0, 8.3)).toEqual([full]);
 			expect(moves(sharpness, 20_000, 26)).toEqual([full, some]);
 		}
@@ -341,14 +334,51 @@ test("whatever moves the view counts, but not a clock in real time nor a picture
 		await wait(600);
 		expect(sharp.at(-1)).toBe(full);
 	}, 48);
-	await drawing(slow, async ({ engine, sharp, wait }) => {
-		await again(engine, wait, index => engine.setApproach({ share: 0.3 + index / 100 }, { yaw: 20, pitch: 30 }));
-		expect(coarse(sharp)).toBe(true);
+	const pointer = { x: 400, y: 300 }, ways: Record<string, (engine: Engine, index: number) => void> = {
+		"to the system": (engine, index) => engine.setApproach({ share: 0.3 + index / 100 }),
+		zoom: engine => engine.zoomBy(0.02),
+		pan: (engine, index) => {
+			if (!index) engine.pointerDown(1, pointer, true);
+			engine.pointerMove(1, { x: pointer.x + 10 + index * 3, y: pointer.y }, true);
+		},
+		turn: (engine, index) => {
+			if (!index) engine.pointerDown(1, pointer, false);
+			engine.pointerMove(1, { x: pointer.x + 10 + index * 3, y: pointer.y }, true);
+		},
+		tilt: (engine, index) => {
+			if (!index) engine.pointerDown(1, pointer, false);
+			engine.pointerMove(1, { x: pointer.x, y: pointer.y + 10 + index }, true);
+		},
+		// The room stays the same, only its place doesn't.
+		"panel at the side": (engine, index) => engine.setInsets({ left: index * 5, right: 200 - index * 5, top: 0, bottom: 0 }),
+		"panel above": (engine, index) => engine.setInsets({ left: 0, right: 0, top: index * 5, bottom: 200 - index * 5 }),
+		scale: (engine, index) => { if (index % 10 === 0) engine.setOptions({ ...usualOptions, scale: index % 20 ? "true" : "larger" }); },
+		"to the flat map": (engine, index) => {
+			if (!index) engine.setMap({ bodies: new Map([[0, { index: 0, x: 100, y: 100, r: 20, star: -1 }]]), down: false } as never, { x: 0, y: 0, zoom: 1 });
+			if (index % 18 === 0) engine.setOpen(index % 36 > 0);
+		},
+		"arrival of the planets": (engine, index) => { if (!index) engine.setSystem(readSystem({ ...singleStar, address: "77" }), true, true); },
+	};
+	for (const [name, change] of Object.entries(ways)) await drawing(slow, async ({ engine, sharp, wait }) => {
+		await again(engine, wait, index => change(engine, index));
+		expect([name, coarse(sharp)]).toEqual([name, true]);
+		await wait(2_000);
+		expect([name, sharp.at(-1)]).toEqual([name, full]);
 	}, 48);
-	await drawing(slow, async ({ engine, sharp, wait }) => {
-		await again(engine, wait, index => { if (index % 10 === 0) engine.setOptions({ ...usualOptions, scale: index % 20 ? "true" : "larger" }); });
-		expect(coarse(sharp)).toBe(true);
-	}, 48);
+});
+test("a picture's time belongs to how sharp that picture was, even if it is only known later", async () => {
+	await drawing(45, async ({ engine, sharp, turn, wait }) => {
+		const later: (() => void)[] = [], shares: (number | undefined)[] = [], seen = spyOn(engine["sharpness"], "note");
+		engine["renderer"]!.timed = () => new Promise(tell => {
+			shares.push(sharp.at(-1));
+			later.push(() => tell(45 * sharp.at(-1)! ** 2));
+			if (later.length > 4) later.shift()!();
+		});
+		await turn(40, 48);
+		await wait(48);
+		expect(new Set(shares)).toEqual(new Set([full, least]));
+		expect(seen.mock.calls.map(([, , share]) => share)).toEqual(shares.slice(0, seen.mock.calls.length) as number[]);
+	});
 });
 test("a clock in real time goes on after the view was turned, and that is drawn in full soon", async () => {
 	await drawing(45, async ({ engine, sharp, turn, wait }) => {
@@ -375,7 +405,7 @@ test("a view on a screen that shows 30 pictures a second stays sharp if the card
 		expect(sharp.at(-1)).toBe(some);
 		expect(seen).not.toHaveBeenCalled();
 		await wait(1_000);
-		expect(seen.mock.calls).toEqual([[16]]);
+		expect(seen.mock.calls).toEqual([[Array(7).fill(16)]]);
 		// It moves again before the screen has shown enough.
 		await turn(5);
 		await wait(340);
@@ -384,6 +414,12 @@ test("a view on a screen that shows 30 pictures a second stays sharp if the card
 		// Once is enough for a rest, even if a clock in real time draws now and then.
 		engine.setClock({ playing: true, rate: 1 });
 		await wait(3_000);
+		expect(seen).toHaveBeenCalledTimes(2);
+		// Nothing goes on once the orrery is gone.
+		await turn(5);
+		await wait(340);
+		engine.dispose();
+		await wait(1_000);
 		expect(seen).toHaveBeenCalledTimes(2);
 	});
 });

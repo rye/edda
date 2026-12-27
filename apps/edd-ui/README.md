@@ -222,7 +222,10 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   all at once. A new program needs a body in `sample` there.
 - `sharpness.ts` draws fewer pixels while something moves and the graphics card can't keep up, and `engine.ts` draws the
   view in full as soon as it rests. A clock that runs faster than real time moves everything, so on a slow device the view
-  stays softer until somebody pauses it. Names are on a canvas of their own, and what a press hits doesn't depend on it.
+  stays softer until somebody pauses it. What a screen can show sets the limits, but one with fewer than about 28 pictures a
+  second is taken for a busy page and changes nothing. A page that holds itself up for more than 50 ms at every picture gets
+  no help, since nobody can time the card then. Names are on a canvas of their own, and what a press hits doesn't depend on
+  the number of pixels.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody

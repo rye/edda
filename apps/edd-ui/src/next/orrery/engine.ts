@@ -68,8 +68,8 @@ const arriveMs = 1_300;
 const idleMs = 400;
 /** Without a change for so long, nothing moves any more. The next picture of something that moves may take longer. */
 const stillMs = 300, lateMs = 1_500;
-/** From so many pictures it knows how often the screen shows one. */
-const screenPictures = 6;
+/** From so many times between two pictures it knows how often the screen shows one. */
+const screenGaps = 7;
 const reportMs = 200;
 const labelFade = 4;
 /** As long as the system grows, only this many of the largest have names. */
@@ -844,7 +844,7 @@ export class Engine {
 		const host = hostOf(scene.model, camera.focus);
 		const ground = scene.placeOf(host) ?? none;
 		const { yaw, pitch, distance } = camera;
-		const goes = this.moves(now, [yaw, pitch, distance, camera.focus, ...camera.offset, middle.x, middle.y, share, flat, arrived, this.shares.larger, this.shares.compressed, clock.playing && clock.rate > 1 ? clock.time : 0]);
+		const goes = this.moves(now, [yaw, pitch, distance, ...camera.offset, middle.x, middle.y, share, flat, arrived, this.shares.larger, this.shares.compressed, clock.playing && clock.rate > 1 ? clock.time : 0]);
 		const sharp = goes ? this.sharpness.share : 1;
 		const drawn = renderer.draw({
 			scene, camera, view, viewport: this.viewport, ratio: this.ratio, sharp, time: clock.time,
@@ -892,14 +892,15 @@ export class Engine {
 	/** Finds out how often the screen shows a new picture, as long as nothing is drawn. It can change, for example to save power. */
 	private watch() {
 		const { last: drawn } = this;
-		let before = 0, shortest = Infinity, left = screenPictures;
+		const gaps: number[] = [];
+		let before = 0;
 		const look = (now: number) => {
 			if (this.disposed || this.last !== drawn) return;
-			if (before) shortest = Math.min(shortest, now - before);
+			if (before) gaps.push(now - before);
 			before = now;
-			if (left--) return void window.requestAnimationFrame(look);
+			if (gaps.length < screenGaps) return void window.requestAnimationFrame(look);
 			this.watched = true;
-			this.sharpness.screen(shortest);
+			this.sharpness.screen(gaps);
 		};
 		window.requestAnimationFrame(look);
 	}

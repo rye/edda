@@ -44,9 +44,13 @@ test("a slow twist never replays the dead zone", () => {
 test("tap wobble stays still and drag does not replay the wobble", () => {
 	const input = new MapTouch();
 	input.down(0, center, 0);
-	input.move(0, point(4, 0), 10);
+	input.move(0, point(9, 4), 10);
 	expect(input.frame(camera, view)).toBeUndefined();
-	input.move(0, point(5, 0), 20);
+	expect(input.end(0, point(9, 4), 14, false, false).tap).toEqual(center);
+	input.down(0, center, 16);
+	input.move(0, point(10, 0), 18);
+	expect(input.frame(camera, view)).toBeUndefined();
+	input.move(0, point(11, 0), 20);
 	const pose = input.frame(camera, view)!;
 	expect(project(projection(pose, view), camera.target)!.x).toBeCloseTo(center.x + 1);
 });

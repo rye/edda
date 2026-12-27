@@ -25,7 +25,7 @@ const empty = (reads: CommanderReads) => void Object.assign(reads, structuredClo
 const notices = (page: CommanderPage) => page.all('[role="alert"], [role="status"]').map(({ textContent }) => textContent).filter(Boolean).join(" ");
 const sections = ["Overview", "Ships", "Materials", "Ranks & reputation", "Missions", "Exploration", "Travel"];
 const everywhere = ["", "?tab=ships", "?tab=ships&ship=7", "?tab=ships&view=modules", "?tab=inventory", "?tab=inventory&look=list", "?tab=inventory&view=cargo", "?tab=inventory&view=locker", "?tab=ranks", "?tab=ranks&view=reputation",
-	"?tab=ranks&view=engineers", "?tab=ranks&view=milestones", "?tab=missions", "?tab=missions&view=goals", "?tab=missions&view=history", "?tab=exploration", "?tab=travel", "?tab=travel&view=live"];
+	"?tab=ranks&view=engineers", "?tab=ranks&view=milestones", "?tab=missions", "?tab=missions&view=goals", "?tab=missions&view=history", "?tab=exploration", "?tab=travel", "?tab=travel&view=routes", "?tab=travel&view=live"];
 
 test("identifiers stay exact text", () => {
 	expect(parseExact('{"body_id":5,"system_address":9007199254740993,"count":0,"distance":12.25}', new Set(["body_id", "system_address"])))

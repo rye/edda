@@ -75,7 +75,7 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
 | Missions | `?tab=missions` | Active missions, community goals and past missions |
 | Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
-| Travel | `?tab=travel` | What happened lately, and the live journal (`view=live`) with a filter and details |
+| Travel | `?tab=travel` | What happened lately, plotted routes (`view=routes`) with what the public catalog lacked before the plot, and the live journal (`view=live`) with a filter and details |
 
 A section reads only what it shows, once a minute and after the game writes something
 that can change it. `changes.ts` has the reads that each event can change, and a test
@@ -89,6 +89,11 @@ most over the whole page and starts with what it still lacks. It asks again up t
 times, after a growing, slightly random wait, while the old values stay. Factions and past missions
 are read a page at a time. The others come with a search or on request, and until then
 the page says how many are missing.
+
+A route is in the address as `route`, and a second one to compare it with as `compare`. An
+unknown one opens the latest. Its totals and waypoints come from the
+[reconnaissance read](../../docs/COMPANION-FILES.md#what-the-catalog-lacked-before-a-plot),
+64 waypoints at a time and always for one route ID, so a new plot can't mix with the pages of an older one.
 
 Each part of a section says how old the newest journal entry behind it is. If a read
 fails, the section keeps the last answer, says how old that is, and offers another

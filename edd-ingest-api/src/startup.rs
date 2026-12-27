@@ -142,6 +142,9 @@ impl Settings {
 			"journal_credentials legacy_shared_development={}",
 			credentials.legacy_shared
 		);
+		if let Some(galaxy) = &galaxy_db {
+			tokio::spawn(galaxy.clone().keep_marks(shutdown.clone()));
+		}
 		let added_root = config::added_commanders(added_root, &settings);
 		let parser = args.journal_parser_version;
 		let opening = Opening {

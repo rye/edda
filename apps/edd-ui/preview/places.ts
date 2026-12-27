@@ -13,7 +13,7 @@ const landable = (gravity_g: number, temperature_k: number, radius_km: number, m
 const bodies: Body[] = [
 	{ body_id: 0, name: "Barycenter", kind: "barycenter" },
 	{ body_id: 1, parent_id: 0, name: `${name} A`, kind: "star", class: "K", luminosity: "V", arrival_ls: 0, temperature_k: 4640, radius_km: 531_000, scanned_at: ago(5),
-		rings: [{ ordinal: 1, name: `${name} A A Belt`, class: "rocky" }] },
+		rings: [{ ordinal: 101, name: null, class: "rocky" }] },
 	planet(3, 1, "A 1", "metal_rich", 14.2, { ...landable(.41, 1284, 2210, { iron: 34.6, nickel: 26.2, chromium: 15.6, manganese: 14.3, zirconium: 4.0, tin: 2.1, tungsten: 1.9, mercury: 1.5 }), volcanism: "minor_metallic_magma", signals: [{ name: "geological", count: 4 }] }),
 	planet(4, 1, "A 2", "high_metal_content", 262, { gravity_g: 1.12, temperature_k: 388, radius_km: 6120, atmosphere: "thick_carbon_dioxide", terraforming: "terraformable" }),
 	planet(5, 1, "A 3", "earth_like", 417, { gravity_g: .94, temperature_k: 289, radius_km: 6034, atmosphere: "earth_like" }),

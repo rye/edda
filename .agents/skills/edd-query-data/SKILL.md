@@ -96,5 +96,9 @@ migrate, grant roles or download sources just to inspect a result. `search_bodie
 can submit hydration intent: use its exposed opt-out for pure reads, and never
 treat a receipt as completed hydration.
 
+For the way from a question to a typed search, with worked examples of follow-ups and
+of partial, empty and timed-out answers, read "Answer a player's question" in
+`docs/MCP-BRIDGE.md`.
+
 Read `docs/GALAXY-SEARCH.md`, `docs/GALAXY-QUERY.md`, `docs/COMPANION-FILES.md`,
 `docs/CONSTRUCTION-QUERIES.md` and `docs/MATERIAL-QUERY.md` as relevant.

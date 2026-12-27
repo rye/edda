@@ -15,6 +15,7 @@
 		"--dashboard-sync-dir",
 		"--dashboard-trusted-devices",
 		"--data-dir",
+		"--disable-galaxy-search-metrics",
 		"--galaxy-allow-privileged-login",
 		"--galaxy-database",
 		"--galaxy-database-host",

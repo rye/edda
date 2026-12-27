@@ -419,13 +419,18 @@ only when you enable it. As you zoom into a system, the sound clears as
 the planets appear. You can also start listening with **Sound** in the
 system header. The last sound continues while you visit other dashboard
 pages in the same tab. Use **Mute** in the system header, **Map sound** in
-the explorer or the speaker button on other pages to stop it. Hiding the
-tab suspends playback. Reloading starts with sound off.
+the explorer or the speaker button on other pages to stop it. After you
+mute from the dashboard header, the same button lets you resume the last
+mix until you leave that page. Hiding the tab suspends playback.
+Reloading starts with sound off.
 
 Tidal adds a slow pulse and sustained harmony inside a system. As a body
 fills the view, its chord blends in. On the flat map, selecting a body
 brings in its voice. Stars vary by class. Planet and moon voices draw
 on composition, rings, life-bearing classes and biological signals.
+Herbig Ae/Be, Wolf–Rayet, carbon, S and MS stars, black holes and other
+unassigned stellar classes keep the system harmony. Ammonia worlds share
+the Stone voice with rocky bodies.
 
 Administrators can choose **Maintenance → Map sound → Tune on the galaxy map**
 or **Options → Tune map sound**. Choose **Listen**, select a scale and fly to

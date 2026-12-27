@@ -14,11 +14,31 @@ type Motion = (t: number, x: number) => void;
 type Bank = { gain: GainNode; sources: OscillatorNode[]; motion: Motion[]; target: number; lag: number; silent: number };
 type Channel = "pulse" | "tide" | "resolve" | "life";
 
+// The room is the same on every visit. Keep its impulse for the lifetime
+// of the listening context, even when the system voices have been released.
+const impulses = new WeakMap<BaseAudioContext, AudioBuffer>();
+function impulse(c: BaseAudioContext) {
+	const cached = impulses.get(c);
+	if (cached) return cached;
+	const noise = stream(3191);
+	const ir = c.createBuffer(2, c.sampleRate * 3.8, c.sampleRate);
+	for (let i = 0; i < 2; i++) {
+		const data = ir.getChannelData(i);
+		let last = 0;
+		for (let j = 0; j < data.length; j++) {
+			const t = j / c.sampleRate;
+			last = 0.61 * last + 0.39 * (noise() * 2 - 1);
+			data[j] = last * Math.exp(-1.7 * t) * clamp((t - 0.029) * 84);
+		}
+	}
+	impulses.set(c, ir);
+	return ir;
+}
+
 // Only instantiate a bank when its voice enters the mix. Its oscillator
 // phases survive a change of focus until the release is inaudible.
 export function createTidal(c: BaseAudioContext, destination: AudioNode) {
-	const r = stream(69331),
-		noise = stream(3191);
+	const r = stream(69331);
 	function route(dest: AudioNode | AudioParam, value = 1) {
 		const g = c.createGain();
 		g.gain.value = value;
@@ -34,17 +54,7 @@ export function createTidal(c: BaseAudioContext, destination: AudioNode) {
 	send.type = "highpass";
 	send.frequency.value = 170;
 	send.connect(verb).connect(room);
-	const ir = c.createBuffer(2, c.sampleRate * 3.8, c.sampleRate);
-	for (let i = 0; i < 2; i++) {
-		const data = ir.getChannelData(i);
-		let last = 0;
-		for (let j = 0; j < data.length; j++) {
-			const t = j / c.sampleRate;
-			last = 0.61 * last + 0.39 * (noise() * 2 - 1);
-			data[j] = last * Math.exp(-1.7 * t) * clamp((t - 0.029) * 84);
-		}
-	}
-	verb.buffer = ir;
+	verb.buffer = impulse(c);
 
 	const channels = { pulse: route(output, 0), tide: route(output, 0), resolve: route(output, 0), life: route(output, 0) };
 	for (const bus of [channels.tide, channels.resolve, channels.life]) bus.connect(send);
@@ -301,6 +311,8 @@ export function createTidal(c: BaseAudioContext, destination: AudioNode) {
 				bank = make();
 				active.set(name, bank);
 			}
+			// Give the first update a shorter attack. Subsequent updates retarget
+			// the same gain with the chosen fade, even if the level hasn't changed.
 			const lag = (t - onset < 0.02 ? 0.6 : s.fade / 3) * (pipe && stops ? (name === "principal" ? 0.69 : 1.36) : 1);
 			if (target !== bank.target || lag !== bank.lag) {
 				adjust(bank.gain, target, lag);

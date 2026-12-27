@@ -8,11 +8,12 @@ import { signedOut, useAccount } from "./account-state";
 import { PairView } from "./collectors";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
-import { Listening, useListening } from "./explorer/audio/controls";
+import { Listening, useListening, type MapAudio } from "./explorer/audio/controls";
 import { ExplorerRoute } from "./explorer-view";
 import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
 import { Icon, type IconName } from "./ui/icon";
+import { ErrorNotice } from "./ui/states";
 
 /** Pages for everyone. Each needs a route below, and a path in `edd-ui/src/routes.rs` and in `reactRoutes` in `server.ts`. */
 const pages: { to: string; label: string; icon: IconName }[] = [
@@ -48,19 +49,28 @@ function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
 	</nav>;
 }
 
+// Only active playback travels between pages. Key this component by path
+// so mute and failure keep the button focused until the user leaves.
+function PageSound({ audio, slot }: { audio: MapAudio; slot: HTMLDivElement }) {
+	const [listeningOnArrival] = useState(audio.state === "on" || audio.state === "loading");
+	if (!listeningOnArrival) return null;
+	return <>
+		{createPortal(<button className={styles.sound} type="button" title={audio.label} aria-label={audio.label} onClick={audio.toggle}>
+			<Icon name={audio.error ? "refresh-cw" : audio.state === "off" ? "play" : audio.state === "loading" ? "x" : "volume-2"} />
+		</button>, slot)}
+		{audio.error && <ErrorNotice>{audio.error}</ErrorNotice>}
+	</>;
+}
+
 // Keep the outlet element stable when only playback controls change.
 // Access loss unmounts the session. Navigation and commander changes do not.
-function DashboardPages({ slot, explorer, children }: { slot: HTMLDivElement | null; explorer: boolean; children: ReactNode }) {
+function DashboardPages({ slot, path, children }: { slot: HTMLDivElement | null; path: string; children: ReactNode }) {
 	const listening = useListening();
 	const { audio } = listening;
-	const active = audio.state === "on" || audio.state === "loading";
-	const label = audio.state === "loading" ? "Cancel map sound" : "Mute map sound";
+	const explorer = path === "/explorer";
 	return <Listening.Provider value={listening}>
-		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}
-			{active && !explorer && <button className={styles.sound} type="button" title={label} aria-label={label} onClick={audio.toggle}>
-				<Icon name="volume-2" />
-			</button>}
-		</>, slot)}
+		{slot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}</>, slot)}
+		{slot && !explorer && <PageSound key={path} audio={audio} slot={slot} />}
 		{children}
 	</Listening.Provider>;
 }
@@ -80,7 +90,7 @@ function Dashboard() {
 			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
 		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
-			<DashboardPages slot={searchSlot} explorer={explorer}>
+			<DashboardPages slot={searchSlot} path={path}>
 				{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 				<EventsSession><Outlet /></EventsSession>
 			</DashboardPages>

@@ -340,8 +340,8 @@ export function OrreryLayer({ mapButtons, audio, tuner, root, engine, phase, nam
 		<header ref={head} className="orr-head">
 			{!embedded && <button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>}
 			{audio && <button type="button" onClick={audio.toggle}
-				aria-label={({ on: "Mute map sound", off: "Play map sound", failed: "Retry map sound", loading: "Cancel map sound" })[audio.state]}>
-				{({ on: "Mute", off: "Sound", failed: "Retry", loading: "Cancel" })[audio.state]}
+				aria-label={audio.label} title={audio.error}>
+				{({ on: "Mute", off: "Sound", failed: "Retry", reload: "Reload page", loading: "Cancel" })[audio.state]}
 			</button>}
 			<div className="orr-title">
 				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}

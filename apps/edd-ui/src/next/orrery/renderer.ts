@@ -193,7 +193,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 		depthBuffer = gl.createRenderbuffer();
 		const orbits = instances([3, 3, 3, 4, 4], 1), stalks = instances([3, 4], 2), stars = instances([4], 0);
 
-		// The far stars and the haze between them, once and for all.
+		// The far stars, once and for all.
 		const sprinkled = new Float32Array(farStars * 4);
 		let seed = 20_011;
 		const next = () => (seed = seed * 16_807 % 2_147_483_647) / 2_147_483_647;
@@ -205,17 +205,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 		const haze = texture(gl.TEXTURE_CUBE_MAP, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
 		gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.RGBA16F, hazeSize, hazeSize);
-		const side = gl.createFramebuffer();
-		gl.bindFramebuffer(gl.FRAMEBUFFER, side);
-		gl.bindVertexArray(empty);
-		gl.viewport(0, 0, hazeSize, hazeSize);
-		hazy.use();
-		for (let index = 0; index < 6; index++) {
-			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + index, haze, 0);
-			gl.uniform1i(hazy.at("side"), index);
-			gl.drawArrays(gl.TRIANGLES, 0, 3);
-		}
-		gl.deleteFramebuffer(side);
+		let hazed = false;
+		/** Draws the haze between the far stars, once and for all. Not before the first picture, because it has to wait for its program. */
+		const spread = () => {
+			hazed = true;
+			const side = gl.createFramebuffer();
+			gl.bindFramebuffer(gl.FRAMEBUFFER, side);
+			gl.bindVertexArray(empty);
+			gl.viewport(0, 0, hazeSize, hazeSize);
+			hazy.use();
+			for (let index = 0; index < 6; index++) {
+				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + index, haze, 0);
+				gl.uniform1i(hazy.at("side"), index);
+				gl.drawArrays(gl.TRIANGLES, 0, 3);
+			}
+			gl.deleteFramebuffer(side);
+		};
 
 		let orbitData = new Float32Array(), stalkData = new Float32Array();
 		/** What doesn't change as long as the system stays the same. */
@@ -265,6 +270,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, grown, detail, plane, selected, hovered, flat, only, ...options }: Picture) => {
 			if (gl.isContextLost() || !right()) return false;
+			if (!hazed) spread();
 			const { width, height, ratio } = drawnPixels(viewport, wanted);
 			if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
 			if (size(main, width, height)) {

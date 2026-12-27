@@ -105,13 +105,16 @@ export function middleOnWay(share: number, star: ScreenPoint, middle: ScreenPoin
 	return { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
 }
 
-/** A star with a belt, and a planet with a ring and a moon. */
+const around = (au: number, days: number, degrees: number) => ({
+	parent_id: 0, kind: "planet" as const, semi_major_axis_au: au, orbital_period_days: days, eccentricity: 0, mean_anomaly_deg: degrees, mean_anomaly_at: "1970-01-01T00:00:00Z",
+});
+/** A star with a belt, a giant with a ring, a world with a sea and one of rock: something for each program to draw. */
 export const sample: OrreryRecord = {
 	address: "0", name: "", bodies: [
 		{ body_id: 0, kind: "star", class: "G", radius_km: 700_000, rings: [{ ordinal: 101, inner_radius_km: 1.2e8, outer_radius_km: 1.6e8 }] },
-		{ body_id: 1, parent_id: 0, kind: "planet", class: "gas_giant_class_1", radius_km: 70_000, semi_major_axis_au: 3, orbital_period_days: 1_898, rings: [{ ordinal: 1, class: "icy", inner_radius_km: 90_000, outer_radius_km: 130_000 }] },
-		{ body_id: 2, parent_id: 1, kind: "planet", class: "earth_like", radius_km: 6_000, semi_major_axis_au: 0.01, orbital_period_days: 11 },
-		{ body_id: 3, parent_id: 1, kind: "planet", class: "rocky", radius_km: 6_000, semi_major_axis_au: 0.02, orbital_period_days: 31 },
+		{ body_id: 1, class: "gas_giant_class_1", radius_km: 70_000, ...around(3, 1_898, 0), rings: [{ ordinal: 1, class: "icy", inner_radius_km: 90_000, outer_radius_km: 130_000 }] },
+		{ body_id: 2, class: "earth_like", radius_km: 6_000, ...around(2, 1_033, 120) },
+		{ body_id: 3, class: "rocky", radius_km: 6_000, ...around(1.5, 671, 240) },
 	],
 };
 

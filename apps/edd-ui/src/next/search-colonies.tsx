@@ -21,6 +21,8 @@ export const powers = [
 	"aisling_duval", "archon_delaine", "arissa_lavigny_duval", "denton_patreus", "edmund_mahon", "felicia_winters", "jerome_archer",
 	"li_yong_rui", "nakato_kaine", "pranav_antal", "yuri_grom", "zachary_hudson", "zemina_torval",
 ] as const;
+/** Those of them that the game no longer has, with who came after. */
+export const formerPowers: Readonly<Record<string, string>> = { zachary_hudson: "jerome_archer" };
 // Each has to be a name of MustHave in edd-galaxy-search/src/colony.rs; a test compares them.
 export const mustHaves: Readonly<Record<string, { label: string; icon?: IconName; popular?: boolean }>> = {
 	landable_rocky: { label: "Landable rocky world", popular: true },

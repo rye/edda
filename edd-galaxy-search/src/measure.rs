@@ -4,7 +4,7 @@
 //! ends, also when it was dropped halfway. Without a meter nothing is measured.
 //! Nothing here reads the database or changes what a search does, and the work holds no
 //! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
-use crate::{Found, HotspotAnswer, Materials, Near, Refused};
+use crate::{Found, HotspotAnswer, Materials, Near, Opportunities, Refused};
 use anyhow::Error;
 use serde::Serialize;
 use serde_json::Value;
@@ -337,6 +337,16 @@ pub trait Answer: Serialize {
 }
 
 impl Answer for Found {
+	fn reach(&self) -> (usize, f64) {
+		(self.rows.len(), self.searched_radius_ly)
+	}
+
+	fn lists(&self) -> Vec<(&[Value], f64)> {
+		vec![(&self.rows, self.searched_radius_ly)]
+	}
+}
+
+impl Answer for Opportunities {
 	fn reach(&self) -> (usize, f64) {
 		(self.rows.len(), self.searched_radius_ly)
 	}

@@ -16,6 +16,7 @@ has their limits and how to switch them on.
 | `galaxy_carrier_materials` | `carrier-materials` | Which fleet carrier sells or buys this on-foot material? |
 | `galaxy_changes` | `changes` | What changed near me since my last visit? |
 | `galaxy_colonies` | `colonies` | Which system is worth claiming? ([scores](#systems-to-colonize)) |
+| `galaxy_opportunities` | `opportunities` | Where can I help those I support, or hinder those I oppose? ([guide](POLITICS.md)) |
 | `galaxy_boxel_gaps` | `boxel-gaps` | Which systems are probably missing in the records? ([guide](BOXEL-GAPS.md)) |
 | – | `boxel-estimates` | How many systems are probably missing in each cube? ([guide](BOXEL-ESTIMATES.md)) |
 | `galaxy_route` | `route` | How does my ship get there in few jumps? ([guide](ROUTES.md)) |
@@ -72,6 +73,7 @@ gets from a question to a search, see
 | `carrier-materials` | `material`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_age_hours`, `order` (`price`, `distance`) |
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
 | `colonies` | `weights`, `must_have` (*every*), `min_landable`, `home_system`, `claim_faction`, `claim_allegiance`, `departure_faction`, `departure_power`, `acquisition_power` (see [systems to colonize](#systems-to-colonize)) |
+| `opportunities` | `support`, `oppose` (each with `powers`, `factions`, `superpowers`), `kinds`, `include_outdated` (see [politics](POLITICS.md)) |
 
 `surface` finds only ports on the ground (`true`) or in space (`false`). One of which nobody knows is in
 neither ([where ports are](design/STATION-HOSTS.md)). `latitude_deg` and `longitude_deg` in the

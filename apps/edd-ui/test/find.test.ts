@@ -7,7 +7,7 @@ import { planetClasses } from "../src/next/places/names";
 import { decodeSearch, encodeSearch, readDraft } from "../src/next/search-fields";
 import { modes } from "../src/next/search-modes";
 
-const [commodities, stations, , systems, exploration, farming] = modes;
+const [commodities, stations, , , systems, exploration, farming] = modes;
 const sources: Sources = { terms: { commodity: ["Gold", "Selenium", "Low Temperature Diamonds"], module: ["Fuel Scoop", "Fuel Tank", "Power Plant"], ship: ["Type-9 Heavy", "Python", "Python Mk II"] } };
 const labels = (found: readonly Shortcut[]) => found.map(({ label }) => label);
 const forms = (found: readonly Shortcut[]) => found.map(({ form, page }) => form ? { mode: form.mode, ...form.fields } : page!.search);

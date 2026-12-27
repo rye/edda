@@ -7,6 +7,7 @@ import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type CatalogState, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
 import { colonies } from "./search-colonies";
+import { politics } from "./search-politics";
 import { commodityPresets, stationPresets, systemPresets, type Preset } from "./search-presets";
 import { allegiances, limit, nearRequest, radius, rowsOf } from "./search-shared";
 import { planetClasses, serviceLook } from "./places/names";
@@ -19,6 +20,8 @@ export interface Mode extends FieldSet {
 	icon: IconName;
 	/** What the search is for, in one sentence. */
 	about: string;
+	/** What to ask if the form lacks something. */
+	question?: string;
 	/** Shortcuts that fill the form. */
 	presets?: { label: string; items: readonly Preset[] };
 	/** Advice for what the form asks for. */
@@ -37,6 +40,8 @@ export interface Mode extends FieldSet {
 	card?: (row: Row, values: Values) => ReactNode;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
+	/** How far each part of a search got that ran out of time, if that differs. */
+	parts?: (payload: unknown) => string | undefined;
 	/** What to try when nothing in the whole area matches. */
 	widen: string;
 	/** Which matches the data cannot show. */
@@ -501,4 +506,4 @@ const farming: Mode = {
 };
 
 /** Tabs in display order. The first is the default. */
-export const modes: readonly Mode[] = [commodities, stations, colonies, systems, exploration, farming];
+export const modes: readonly Mode[] = [commodities, stations, colonies, politics, systems, exploration, farming];

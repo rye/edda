@@ -9,10 +9,10 @@
 //! values of the filters and the place, and those decide what a search costs.
 use crate::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_RADIUS,
-	DEFAULT_TIME, HotspotSearch, MarketSearch, MaterialSearch, Near, StationSearch, SystemSearch,
-	TradeSearch, WHOLE_GALAXY, find_bodies, find_carrier_materials, find_changes, find_colonies,
-	find_markets, find_stations, find_systems, find_trades, measure, search_hotspots,
-	search_materials,
+	DEFAULT_TIME, HotspotSearch, MarketSearch, MaterialSearch, Near, OpportunitySearch,
+	StationSearch, SystemSearch, TradeSearch, WHOLE_GALAXY, find_bodies, find_carrier_materials,
+	find_changes, find_colonies, find_markets, find_opportunities, find_stations, find_systems,
+	find_trades, measure, search_hotspots, search_materials,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -35,7 +35,7 @@ use evidence::{Breach, Judged};
 /// Raise the number of a kind when a change can alter what its requests cost: other
 /// statements, steps, strategies, limits or a new index. All evidence for the kind is
 /// void from then on, until somebody measures again.
-const REVISIONS: [(&str, u32); 10] = [
+const REVISIONS: [(&str, u32); 11] = [
 	("systems", 2), // Distance ties now sort by system address before the limit.
 	("bodies", 2),  // Wide value rankings can probe for and use body_value_best.
 	("stations", 1),
@@ -46,6 +46,7 @@ const REVISIONS: [(&str, u32); 10] = [
 	("carrier-materials", 1),
 	("changes", 1),
 	("colonies", 1),
+	("opportunities", 1),
 ];
 
 /// The current revision of a kind of search, or nothing if there is no such kind.
@@ -93,6 +94,7 @@ impl Candidate {
 			"carrier-materials" => normalize::<CarrierMaterialSearch>(body),
 			"changes" => normalize::<ChangeSearch>(body),
 			"colonies" => normalize::<ColonySearch>(body),
+			"opportunities" => normalize::<OpportunitySearch>(body),
 			_ => return Err(Reason::UnknownSearch),
 		}
 		.ok_or(Reason::InvalidRequest)?;
@@ -182,6 +184,7 @@ impl Candidate {
 			"carrier-materials" => find!(find_carrier_materials),
 			"changes" => find!(find_changes),
 			"colonies" => find!(find_colonies),
+			"opportunities" => find!(find_opportunities),
 			kind => anyhow::bail!("no search {kind}"),
 		})
 	}

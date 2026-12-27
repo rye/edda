@@ -21,7 +21,7 @@ const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/galaxy/systems";
 const explorationPath = "/v1/dashboard/search/galaxy/bodies";
-const [commodities, stations, colonies, systems, exploration, farming] = modes;
+const [commodities, stations, colonies, , systems, exploration, farming] = modes;
 const materialsPath = "/v1/dashboard/search/galaxy/materials";
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
@@ -378,7 +378,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, value, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
-			.toEqual([["Commodities", "page"], ["Ports", null], ["Colonization", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
+			.toEqual([["Commodities", "page"], ["Ports", null], ["Colonization", null], ["Politics", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
 		await submit();
 		expect(text(".search-problem")).toBe("Enter a value.");
 		expect(document.activeElement).toBe(get('[name="commodity"]'));
@@ -423,6 +423,45 @@ test("typing does not search; submitting does, and back, forward and links resto
 		await waitFor(() => calls.length === 5);
 		expect(calls[4]).toMatchObject({ path: stationPath, body: { radius_ly: 25, filter: { services: ["Refuel", "Repair"], include_carriers: false } } });
 		expect(router.history.location.href).toBe("/search?mode=stations&services=Refuel%2CRepair&radius_ly=25");
+	});
+});
+
+test("names are typed one after the other, and one that was not added yet counts too", async () => {
+	const found = { address: "9", name: "Target", distance_ly: 2, position_ly: [1, 2, 3], score: 50, certainty: "possible", outdated: false, reported_at: "2026-03-04T00:00:00Z", helps: [{ type: "faction", name: "Red" }], hinders: [], actions: ["missions"] };
+	const rows = [{ ...found, kind: "retreat", why: { faction: "Red", influence_percent: 2, change_in_a_week: null, state: "active" } }, { ...found, kind: "conflict", score: 80, why: { conflict: "war", status: "pending", work_for: { faction: "Red", days_won: 0, stake: null }, against: null, is_about_control: false } }];
+	await page("/search?mode=politics", () => Response.json({ rows, search_complete: true, searched_radius_ly: 100 }), async ({ all, calls, click, get, key, router, set, submit, text, value, waitFor }) => {
+		expect(text(".search-found")).toContain("Whom do you support or oppose?");
+		await submit();
+		expect(text(".search-problem")).toBe("Name somebody that you support or oppose.");
+		expect(document.activeElement).toBe(get('[name="support"]'));
+		// A name on the other side is enough.
+		await set("oppose", "Blue");
+		expect(all(".search-problem")).toHaveLength(0);
+		await set("support", "Red");
+		await key('[name="support"]', "Enter");
+		expect([value("support"), all(".search-names li").map(item => item.textContent)]).toEqual(["", ["Remove Red faction"]]);
+		await set("support", "Aisling Duval");
+		await click(".search-add");
+		await set("support", "Empire");
+		await click(".search-names li button", "Remove Red faction");
+		await submit();
+		await waitFor(() => calls.length === 1);
+		expect(calls[0]).toMatchObject({ path: "/v1/dashboard/search/galaxy/opportunities", body: { filter: {
+			support: { powers: ["aisling_duval"], superpowers: ["empire"], factions: [] }, oppose: { powers: [], superpowers: [], factions: ["Blue"] },
+		} } });
+		expect(router.history.location.href).toBe("/search?mode=politics&support=Aisling+Duval%3BEmpire%3B&oppose=Blue%3B");
+		// Both are in the same system, the more urgent one first.
+		await waitFor(() => all(".search-card").length === 2);
+		expect(all(".search-card header").map(header => header.textContent)).toEqual([expect.stringContaining("War"), expect.stringContaining("Retreat")]);
+	});
+});
+
+test("a search for politics says how far each part of it got", async () => {
+	const answer = { rows: [], search_complete: false, searched_radius_ly: 0, powers_radius_ly: 100, factions_radius_ly: 0 };
+	await page("/search?mode=politics&support=Aisling+Duval%3BRed%3B&radius_ly=100", () => Response.json(answer), async ({ text, waitFor }) => {
+		await waitFor(() => text(status).includes("ran out of time"));
+		expect(text(status)).toContain("Powers were compared within 100 ly, minor factions nowhere yet. Nothing is known farther out.");
+		expect(text(status)).not.toContain("Coverage was not established");
 	});
 });
 

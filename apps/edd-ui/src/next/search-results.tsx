@@ -8,7 +8,7 @@ import type { Mode } from "./search-modes";
 import { Button, Chip, Chips, Table } from "./ui";
 import { ageText } from "./ui/time";
 
-const rowKey = (row: Row) => `${row.system_address}:${row.market_id ?? row.body_id ?? ""}`;
+const rowKey = (row: Row) => `${row.system_address}:${row.market_id ?? row.body_id ?? row.opportunity?.id ?? ""}`;
 const content = (column: Column, row: Row): ReactNode => column.cell ? column.cell(row) : column.value(row);
 
 function Card({ columns: [title, place, ...facts], row }: { columns: readonly Column[]; row: Row }) {
@@ -80,6 +80,13 @@ function Found({ mode, values, center, answer }: { mode: Mode; values: Values; c
 	const stopped = stoppedAt(answer);
 	const asked = askedFor(mode, values);
 	const within = stopped?.radius && ly(stopped.radius);
+	const parts = stopped && mode.parts?.(answer);
+	if (parts) return <>
+		<p className="search-stopped"><strong>The search ran out of time.</strong> {parts} Nothing is known farther out.</p>
+		<p>{length ? <><strong>{count}.</strong> {text}{more}</> : <><strong>No matches there.</strong> {mode.unknown}</>}</p>
+		{length > 0 && note && <p className="search-note">{note}</p>}
+		{mode.near && <p>{centerText(answer, center)}</p>}
+	</>;
 	return <>
 		{!stopped ? <p>{length ? <><strong>{count}.</strong> {text}{more}</> : <><strong>No matches.</strong> {mode.widen} {mode.unknown}</>}</p> : within ? <>
 			<p className="search-stopped"><strong>Searched only {asked === undefined ? within : `${plain(stopped.radius!)} of ${ly(asked)}`}.</strong> The search ran out of time, so nothing is known farther out.</p>

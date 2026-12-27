@@ -2,14 +2,14 @@
 export const categories = [
 	{ id: "all", label: "Everything", one: "result", many: "results" },
 	{ id: "systems", label: "Systems", one: "system", many: "systems" },
-	{ id: "stations", label: "Stations", one: "station", many: "stations" },
+	{ id: "stations", label: "Ports", one: "port", many: "ports" },
 	{ id: "bodies", label: "Bodies", one: "body", many: "bodies" },
 	{ id: "commodities", label: "Commodities", one: "commodity search", many: "commodity searches" },
 	{ id: "materials", label: "Materials", one: "material shortcut", many: "material shortcuts" },
 	{ id: "modules", label: "Modules", one: "module search", many: "module searches" },
 	{ id: "ships", label: "Ships", one: "ship search", many: "ship searches" },
 	{ id: "engineers", label: "Engineers", one: "engineer", many: "engineers" },
-	{ id: "services", label: "Station services", one: "service search", many: "service searches" },
+	{ id: "services", label: "Port services", one: "service search", many: "service searches" },
 ] as const;
 
 export type Category = typeof categories[number]["id"];

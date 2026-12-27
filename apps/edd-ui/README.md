@@ -254,6 +254,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   second is taken for a busy page and changes nothing. A page that holds itself up for more than 50 ms at every picture gets
   no help, since nobody can time the card then. Names are on a canvas of their own, and what a press hits doesn't depend on
   the number of pixels.
+- `hosts.ts` works out the planet of a station in space ([where ports are](../../docs/design/STATION-HOSTS.md)). On the map
+  such a mark has a dashed ring.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
@@ -1051,7 +1053,7 @@ tiles.
 
 - **Commodities** finds markets to buy from or sell to, nearest or best price
   first, through `POST /v1/dashboard/search/galaxy/markets`.
-- **Stations** finds stations that offer every chosen service and sell a module
+- **Ports** (`mode=stations`) finds stations, ports and settlements, in space, on the surface or both, that offer every chosen service and sell a module
   or ship, by a part of their name or by their material trader, through
   `POST /v1/dashboard/search/galaxy/stations`. A column shows when the services, the
   outfitting or the shipyard were last seen.
@@ -1135,9 +1137,9 @@ interpret sentences. It is in `src/next/find`, and all but the box loads when it
 | Bodies, by type of planet or genus of life | Lists in the page | Search, Exploration |
 | Commodities | `terms` of the galaxy search | Search, to buy or to sell |
 | Materials | The list of materials in the page | Search, for farming or for a trader. The inventory too, if the commander's journal may be read |
-| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Stations |
+| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Ports |
 | Engineers | The commander's own journal | Commander, Engineers |
-| Station services | Lists in the page | Search, Stations |
+| Port services | Lists in the page | Search, Ports |
 
 A shortcut to a form says nothing about stock or distance. The search it opens does.
 
@@ -1172,7 +1174,11 @@ To choose a center, the forms keep a picker of their own that finds systems only
 `/system/{address}` and `/station/{id}` are in `src/next/places`. They read
 `GET /v1/galaxy/system/{address}`, and `history` and `read-station` of the
 [galaxy search](../../docs/GALAXY-SEARCH.md). `?tab=` is the open part of the page, `?days=`
-the time span of the influence chart, and `?show=` the bodies or offers to bring out.
+the time span of the influence chart, `?show=` the bodies or offers to bring out, and `?where=` the ports to list, `space` or `ground`.
+
+`whereabouts.ts` decides for every page whether a port is in space or on the ground, and has the words
+for both ([where ports are](../../docs/design/STATION-HOSTS.md)). `usePorts` gives the ports of a system with their
+bodies, also those that are worked out. Such a port has a `guess`, and whatever shows its body has to say so.
 
 The influence chart draws stored changes as steps, because a value holds until the next one.
 Eddington stores changes and not every report, so a steady line can also be a time without any,

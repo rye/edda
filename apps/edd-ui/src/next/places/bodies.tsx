@@ -5,12 +5,15 @@ import type { SystemBody } from "../orrery/system";
 import { classes } from "../ui/classes";
 import { drawnRings, Planet } from "../ui/system-art";
 import { words } from "../words";
+import type { WithHost } from "../orrery/hosts";
 import type { Body, Station, SystemRecord } from "./api";
 import styles from "./bodies.module.css";
 import { belts, bodyTree, filters, genera, isBody, realRings, ringName, shortName, surfaceSignals, type BodyFilter, type Orbiting } from "./body-tree";
-import { arrival, classWords, count, stationName } from "./names";
-import { StationLink } from "./stations";
+import { arrival, classWords, count, portKind, portLook, stationName } from "./names";
+import { StationLink, usePorts } from "./stations";
+import { guessText, isOnGround, placeWords } from "./whereabouts";
 
+type Port = WithHost<Station>;
 const digits = (value: number, most = 2) => value.toLocaleString("en", { maximumFractionDigits: most });
 
 /** The body as the orrery shows it. */
@@ -49,7 +52,7 @@ function Details({ body }: { body: Body }) {
 	</div>;
 }
 
-function Row({ node, system, address, matches, stations }: { node: Orbiting; system: string; address: string; matches: (body: Body) => boolean; stations: ReadonlyMap<number, Station[]> }) {
+function Row({ node, system, address, matches, stations }: { node: Orbiting; system: string; address: string; matches: (body: Body) => boolean; stations: ReadonlyMap<number, Port[]> }) {
 	const { body, children } = node;
 	const [open, setOpen] = useState(false);
 	const inside = children.length > 0 && <ul>{children.map(child => <Row key={child.body.body_id} {...{ node: child, system, address, matches, stations }} />)}</ul>;
@@ -72,7 +75,11 @@ function Row({ node, system, address, matches, stations }: { node: Orbiting; sys
 			</summary>
 			{open && <Details body={body} />}
 		</details>
-		{ports.length > 0 && <ul className={styles.ports}>{ports.map(station => <li key={station.id}><StationIcon type={station.type} size="1.25em" /><StationLink station={station}>{stationName(station)}</StationLink></li>)}</ul>}
+		{[false, true].map(ground => {
+			const some = ports.filter(station => isOnGround(station) === ground);
+			return some.length > 0 && <ul key={String(ground)} className={styles.ports} aria-label={ground ? placeWords.ground.label : placeWords.space.label}>{some.map(station => <li key={station.id}><StationIcon type={portLook(station)} size="1.25em" /><StationLink station={station}>{stationName(station)}</StationLink>
+				<small title={station.guess && guessText(station.guess)}>{portKind(station)}{station.guess && (station.guess === "near" ? ", here or at a moon (worked out)" : " (worked out)")}</small></li>)}</ul>;
+		})}
 		{inside}
 	</li>;
 }
@@ -83,11 +90,12 @@ export function BodiesPanel({ record }: { record: SystemRecord }) {
 		...(Object.keys(filters) as BodyFilter[]).map(id => ({ id, label: filters[id].label, count: bodies.filter(filters[id].test).length }))], [bodies]);
 	const filter = useChoice(choices, "show");
 	const tree = useMemo(() => bodyTree(record.bodies ?? []), [record.bodies]);
+	const placed = usePorts(record);
 	const stations = useMemo(() => {
-		const byBody = new Map<number, Station[]>();
-		for (const station of record.stations ?? []) if (station.body_id != null) byBody.set(station.body_id, [...byBody.get(station.body_id) ?? [], station]);
+		const byBody = new Map<number, Port[]>();
+		for (const station of placed) if (station.body_id != null) byBody.set(station.body_id, [...byBody.get(station.body_id) ?? [], station]);
 		return byBody;
-	}, [record.stations]);
+	}, [placed]);
 	if (!bodies.length) return <Panel title="Bodies"><Empty title="No bodies reported" icon="orbit">Its stars, planets and moons appear here once somebody does.</Empty></Panel>;
 	const missing = record.body_count == null ? undefined : record.body_count - bodies.length;
 	return <Panel title="Bodies" note={missing === undefined ? `${count(bodies.length, "body", "bodies")} reported. Nobody has reported how many there are.` : missing > 0 ? `${bodies.length} of ${count(record.body_count!, "body", "bodies")}. Eddington has no report about the other ${missing === 1 ? "one" : missing}.` : `All ${bodies.length} have been reported.`}>

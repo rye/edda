@@ -11,13 +11,15 @@ import { ease } from "../explorer/camera";
 import { StarField } from "../ui/art";
 import { BodyArt } from "./disc";
 import type { Engine, MapView } from "./engine";
-import { bodyFacts, kindName, landable, landingText, lifeSigns, ringClass, stationType, surfacePorts } from "./facts";
+import { bodyFacts, kindName, landable, landingText, lifeSigns, ringClass, surfacePorts } from "./facts";
 import { css, ringColors } from "./looks";
-import { chartOf, groundText, namesOn, spotAt, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
+import { chartOf, groundText, moreText, namesOn, spotAt, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
 import { beyond, bringIn, closest, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
 import { MapButtons } from "../explorer/toolbar";
 import { useSystemTouch } from "./use-system-touch";
+import { portKind, stationName } from "../places/names";
+import { guessText, whereIs } from "../places/whereabouts";
 import { StationIcon } from "./station-icon";
 import type { Entry, SystemModel } from "./system";
 
@@ -116,7 +118,10 @@ function described(model: SystemModel, index: number) {
 		entry.fullName, kindName(model, index),
 		host?.pair?.includes(index) ? `circles a barycenter with ${model.entries[partner!]!.name}` : host?.kind === "barycenter" && !host.pair ? "circles others with its partner" : host ? `orbits ${host.name}` : entry.kind === "star" || entry.pair ? undefined : "nobody has reported what it orbits",
 		landingText(entry)?.toLowerCase(), lifeSigns(entry) && "signs of life",
-		entry.stations.length > 0 && `${entry.stations.length === 1 ? "station" : "stations"}: ${entry.stations.slice(0, 8).map(({ name }) => name ?? "unnamed").join(", ")}${entry.stations.length > 8 ? ` and ${entry.stations.length - 8} more` : ""}`,
+		...([["space", "in space"], ["ground", "on the surface"], [undefined, "ports"]] as const).map(([where, title]) => {
+			const some = entry.stations.filter(station => whereIs(station) === where);
+			return some.length > 0 && `${title}: ${listed(some.map(station => `${stationName(station)}${station.guess === "at" ? " (worked out)" : station.guess ? " (worked out, here or at a moon)" : ""}`), 7).join(", ")}`;
+		}),
 	].filter(Boolean).join(", ");
 }
 
@@ -133,7 +138,7 @@ const Buttons = memo(function Buttons({ chart, model, selected, tab, all }: { ch
 		{[...chart.pairs.values()].map(({ index, x, y }) => <button key={index} type="button" className="orr-spot-pair" data-index={index} aria-pressed={index === selected} aria-label={described(model, index)}
 			tabIndex={index === tab ? 0 : -1} style={{ left: x, top: y }}><span aria-hidden="true">{model.entries[index]!.name}</span></button>)}
 		{chart.stations.map(({ station, rest, ground, side, x, y, r }, place) => <span key={station.id} className="orr-spot orr-spot-station" data-station={place} style={{ left: x, top: y, "--r": `${r}px`, "--hx": `${r}px`, "--hy": `${r}px` } as CSSProperties}>
-			{(all || ground) && <span className="orr-spot-name" data-side={side}>{ground ? groundText(rest.length + 1) : rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
+			{(all || ground) && <span className="orr-spot-name" data-side={side}>{ground ? groundText(rest.length + 1) : rest.length ? moreText([station, ...rest]) : stationName(station)}</span>}
 		</span>)}
 		{chart.belts.map(({ x, y, wide, high }, place) => <span key={place} className="orr-spot-belt" data-belt={place} style={{ left: x, top: y, width: chart.down ? high * 2 : wide, height: chart.down ? wide : high * 2 }} />)}
 		{chart.notes.map(({ text, x, y }) => <span key={text} className="orr-map-note" data-down={chart.down || undefined} style={{ left: x, top: y }}>{text}</span>)}
@@ -149,14 +154,15 @@ const listed = (names: readonly string[], most = 5) => names.length > most + 1 ?
 function Card({ model, chart, pointed }: { model: SystemModel; chart: Chart; pointed: Pointed }) {
 	if ("station" in pointed) {
 		const { station, rest }: MapStation = chart.stations[pointed.station]!;
-		if (rest.length) return <>{listed([station, ...rest].map(one => one.name ?? "Unnamed station"), 9).map((name, place) => <span key={place}>{name}</span>)}</>;
-		return <><strong>{station.name ?? "Unnamed station"}</strong><span>{stationType(station)}</span></>;
+		if (rest.length) return <>{listed([station, ...rest].map(stationName), 9).map((name, place) => <span key={place}>{name}</span>)}</>;
+		return <><strong>{stationName(station)}</strong><span>{portKind(station)}</span>{station.guess && <small>{guessText(station.guess)}</small>}</>;
 	}
 	if ("belt" in pointed) return <strong>{ringClass(chart.belts[pointed.belt]!.ring)} belt</strong>;
 	const entry = model.entries[pointed.body]!;
 	const facts = entry.pair ? bodyFacts(model, pointed.body).filter(({ label }) => label === "Average distance" || label === "Period").map(({ label, value }) => `${label}: ${value}`).join(" · ") : quick(entry);
 	return <><strong>{entry.fullName}</strong><span>{kindName(model, pointed.body)}</span>{facts && <small>{facts}</small>}
-		{listed(entry.stations.map(({ name }) => name ?? "Unnamed station")).map((name, place) => <small key={place} className="orr-card-station">{name}</small>)}</>;
+		{entry.stations.slice(0, entry.stations.length > 6 ? 5 : 6).map(station => <small key={station.id} className="orr-card-station"><StationIcon station={station} />{stationName(station)}</small>)}
+		{entry.stations.length > 6 && <small className="orr-card-station">and {entry.stations.length - 5} more</small>}</>;
 }
 
 export function SystemMap({ moving, buttons, model, selected, select, engine, drawn, frame, names, zoomOut, quiet }: Props) {
@@ -442,7 +448,7 @@ export function SystemMap({ moving, buttons, model, selected, select, engine, dr
 
 /** What the marks on the map mean. */
 export function MapLegend() {
-	const station = (type: string) => <StationIcon station={{ id: type, type }} />;
+	const station = (type: string, guess?: "at") => <StationIcon station={{ id: type, type, guess }} />;
 	const drawing = (content: React.ReactNode) => <svg viewBox="0 0 32 20" aria-hidden="true">{content}</svg>;
 	const root = useRef<HTMLElement>(null);
 	// On a phone the end of a page can be below the screen.
@@ -453,7 +459,8 @@ export function MapLegend() {
 			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g>)}Ships can land, with a port or settlement</li>
 			<li>{drawing(<path className="orr-lives" d={leaf} transform="translate(11 5)" />)}Signs of life</li>
 			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle the same barycenter</li>
-			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li>
+			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li><li>{station("")}Kind unknown</li>
+			<li>{station("coriolis", "at")}Place worked out, not reported</li>
 		</ul>
 		<p>Planets are in order of distance, and larger ones are drawn larger. Nothing is to scale. Where a mark is missing, it can also be that nobody has reported it.</p>
 	</section>;

@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { Body } from "./places/api";
 import { BodyArt } from "./places/bodies";
-import { arrival as lightSeconds, classWords, people, powerName, stationName, stationType } from "./places/names";
+import { arrival as lightSeconds, classWords, people, portKind, portLook, powerName, stationName } from "./places/names";
 import { StationLink } from "./places/stations";
 import type { Values } from "./search-fields";
 import { Ago, Badge, StationIcon, SystemName, type Column as TableColumn } from "./ui";
@@ -101,6 +101,8 @@ export interface Row {
 	market_id?: string;
 	station_name?: string | null;
 	station_type?: string | null;
+	/** Where it is on the ground. */
+	latitude_deg?: number | null;
 	largest_pad?: PadSize | null;
 	/** Nobody reported the pads, but every station of the type has this one. */
 	pad_inferred?: boolean;
@@ -198,11 +200,12 @@ const system: Column = {
 };
 const named = (picture: ReactNode, name: ReactNode, note: ReactNode) =>
 	<div className="search-name">{picture}<div>{name}{note && <small>{note}</small>}</div></div>;
+const portOf = ({ station_type, station_name, market_id, body_id, latitude_deg }: Row) => ({ type: station_type, name: station_name, body_id: market_id ? body_id : undefined, latitude_deg });
 const station: Column = {
-	id: "station", label: "Station", value: row => row.station_name ?? null,
+	id: "station", label: "Port", value: row => row.station_name ?? null,
 	cell: row => {
 		const name = stationName({ name: row.station_name });
-		return named(<StationIcon type={row.station_type} size="2rem" />, row.market_id ? <StationLink station={{ id: row.market_id }}>{name}</StationLink> : name, stationType(row.station_type));
+		return named(<StationIcon type={portLook(portOf(row))} size="2rem" />, row.market_id ? <StationLink station={{ id: row.market_id }}>{name}</StationLink> : name, portKind(portOf(row)));
 	},
 };
 const body: Column = {
@@ -214,7 +217,7 @@ const body: Column = {
 /** The columns that name a place, without the links to its page, by their ids. */
 export const places: Readonly<Record<string, Column["cell"]>> = {
 	system: row => <SystemName name={row.system_name ?? "Unnamed system"} />,
-	station: row => named(<StationIcon type={row.station_type} size="2rem" />, <strong>{stationName({ name: row.station_name })}</strong>, stationType(row.station_type)),
+	station: row => named(<StationIcon type={portLook(portOf(row))} size="2rem" />, <strong>{stationName({ name: row.station_name })}</strong>, portKind(portOf(row))),
 	body: row => named(<BodyArt body={row.body ?? { body_id: Number(row.body_id), name: row.body_name, kind: "planet", class: row.sub_type }} address={row.system_address} size="2rem" tight />,
 		<strong>{row.body_name ?? "Unnamed body"}</strong>, classWords({ class: row.sub_type })),
 	claim_port: undefined, departure: undefined, support: undefined,

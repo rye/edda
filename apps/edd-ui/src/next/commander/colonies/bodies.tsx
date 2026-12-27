@@ -6,7 +6,7 @@ import { corrected, limits } from "../../colony/plan";
 import type { Station } from "../../places/api";
 import { BodyArt } from "../../places/bodies";
 import { bodyTree, isBody, type Orbiting } from "../../places/body-tree";
-import { arrival, classWords, isCarrier, stationName } from "../../places/names";
+import { arrival, classWords, isCarrier, portKind, portLook, stationName } from "../../places/names";
 import { Badge, ButtonLink, Chip, Chips, Empty, Field, Has, Icon, Panel, StationIcon } from "../../ui";
 import styles from "./colonies.module.css";
 import { toColonies } from "./data";
@@ -54,7 +54,7 @@ function Branch(props: Node) {
 			<ButtonLink icon="plus" {...toColonies({ plan: plan.id, view: "bodies", add: String(ground.id) })}>Build<span className="visually-hidden"> at {ground.name}</span></ButtonLink>
 			{(steps.length > 0 || stations.length > 0) && <ul className={styles.here}>
 				{steps.map(({ step, name, state, building }) => <li key={step.id}><Icon name={building.place === "orbit" ? "orbit" : "map-pin"} /><span>{plan.steps.indexOf(step) + 1}. {name}</span>{state !== "planned" && <Badge tone={state === "built" ? "ok" : "info"}>{state === "built" ? "Built" : "Under construction"}</Badge>}</li>)}
-				{stations.map(station => <li key={station.id}><StationIcon type={station.type} size="1.2em" /><span>{stationName(station)}</span><Badge>Not in the plan</Badge></li>)}
+				{stations.map(station => <li key={station.id}><StationIcon type={portLook(station)} size="1.2em" /><span>{stationName(station)}<span className="visually-hidden">, {portKind(station)}</span></span><Badge>Not in the plan</Badge></li>)}
 			</ul>}
 			<Facts {...props} ground={ground} steps={steps} />
 		</div>

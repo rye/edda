@@ -212,7 +212,7 @@ test("too much of one commodity does not hide what another lacks", () => {
 
 test("names are words, and services that a station lacks are only the usual ones", () => {
 	expect(["Orbital Construction Site: Ex Hub", "Planetary Construction Site: Ex Hub", "Ex Hub", null].map(name => [siteType(name), stationName({ name })])).toEqual([
-		["space_construction_depot", "Ex Hub"], ["planetary_construction_depot", "Ex Hub"], ["construction_depot", "Ex Hub"], ["construction_depot", "Unnamed station"],
+		["space_construction_depot", "Ex Hub"], ["planetary_construction_depot", "Ex Hub"], ["construction_depot", "Ex Hub"], ["construction_depot", "Unnamed port"],
 	]);
 	const list = serviceList(["market", "dock", "brand_new_service"]);
 	expect(list.filter(({ off }) => !off).map(({ label }) => label)).toEqual(["Market", "Brand new service"]);
@@ -269,7 +269,7 @@ test("a system leads to its map, to search and to its stations, and going back r
 		expect(router.state.location.pathname).toBe("/station/3700000001");
 		await act(async () => router.history.back());
 		await waitFor(() => text("h1") === "Velloran Reach");
-		expect(all('nav[aria-label="Parts of the system"] [aria-current]').map(tab => tab.textContent)).toEqual(["Stations10"]);
+		expect(all('nav[aria-label="Parts of the system"] [aria-current]').map(tab => tab.textContent)).toEqual(["Ports11"]);
 	});
 });
 
@@ -308,12 +308,12 @@ test("what nobody reported is unknown and never zero", async () => {
 		await waitFor(() => text("h1") === "Tau Serrat");
 		expect(text()).toContain("Nobody has reported whether people live here.");
 		for (const label of ["Population", "Economy", "Security", "Bodies", "Last report"]) expect(text()).toContain(`${label}Unknown`);
-		expect(mount.querySelector("nav[aria-label='Parts of the system']")!.textContent).toBe("OverviewSystem viewBodiesStations");
+		expect(mount.querySelector("nav[aria-label='Parts of the system']")!.textContent).toBe("OverviewSystem viewBodiesPorts");
 	});
 	// People live at stations, so only their number is unknown.
 	await open("/system/7207301546800", async ({ text, waitFor }) => {
 		await waitFor(() => text("h1") === "Tau Serrat");
-		expect(text()).toContain("17 stations, and nobody has reported how many people live here.");
+		expect(text()).toContain("17 ports, and nobody has reported how many people live here.");
 		expect(text()).not.toContain("whether people live here");
 	}, (asked, usual) => asked.path === "/v1/galaxy/system/7207301546800" ? { status: 200, body: { ...usual!.body as SystemRecord, known_stations: 17 } } : usual);
 	const empty: SystemRecord = { address: "5", name: "Quiet Ex", position_ly: [0, 3, 4], updated_at: new Date().toISOString(), population: 0, body_count: 0, factions: [], bodies: [], stations: [] };
@@ -328,7 +328,7 @@ test("what nobody reported is unknown and never zero", async () => {
 test("missing, failed and impossible places each say what they are", async () => {
 	for (const [path, words] of [
 		["/system/7207301546899", "Nobody has reported this system"], ["/system/7207301546802", "The system could not be loaded. The server is busy."], ["/system/18446744073709551616", "That is not a system"],
-		["/station/3700000098", "Nobody has reported this station"], ["/station/3700000099", "The station could not be loaded. The server took too long."], ["/station/18446744073709551616", "That is not a station"],
+		["/station/3700000098", "Nobody has reported this port"], ["/station/3700000099", "The port could not be loaded. The server took too long."], ["/station/18446744073709551616", "That is not a port"],
 	]) await open(path, async ({ text, waitFor }) => { await waitFor(() => text().includes(words)); });
 });
 
@@ -364,7 +364,7 @@ test("a station that took over the number of a site is a station", async () => {
 	await open(`/station/${building}`, async ({ text, all, waitFor }) => {
 		await waitFor(() => text("h1") === "Tamsin Relay" && text().includes("Coriolis starport"));
 		await act(async () => { await Bun.sleep(20); });
-		expect(all('nav[aria-label="Parts of the station"] a').map(tab => tab.textContent)).toEqual(["Overview", "Market", "Outfitting", "Shipyard"]);
+		expect(all('nav[aria-label^="Parts of the"] a').map(tab => tab.textContent)).toEqual(["Overview", "Market", "Outfitting", "Shipyard"]);
 		expect(text()).not.toContain("61%");
 	}, (asked, usual) => asked.path.endsWith("/read-station") ? { status: 200, body: { station: { id: building, name: "Tamsin Relay", type: "coriolis", updated_at: new Date().toISOString(), docked_at: new Date().toISOString(), services: ["refuel"], system: { address: system, name: "Velloran Reach" } } } } : usual);
 });
@@ -654,7 +654,7 @@ const reportedAs = (station: object, own: ReturnType<typeof depot> = depot({ con
 	asked.path.endsWith("/read-station") ? { status: 200, body: { station: { id: building, name: "Ex Ship", system: null, ...station } } } : own(asked, usual);
 test("progress outlasts a public report that is older or still offers construction", async () => {
 	const at = (days: number) => new Date(Date.now() - days * day).toISOString();
-	const tabs = (all: Page["all"]) => all('nav[aria-label="Parts of the station"] a').map(tab => tab.textContent);
+	const tabs = (all: Page["all"]) => all('nav[aria-label^="Parts of the"] a').map(tab => tab.textContent);
 	for (const station of [
 		{ type: "planetary_outpost", services: ["dock", "construction"], docked_at: at(30), updated_at: at(30) }, { type: "planetary_outpost", services: ["dock", "construction"], docked_at: at(.1), updated_at: at(.1) },
 		{ type: "planetary_outpost", services: ["dock"], docked_at: at(30), updated_at: at(.1) },
@@ -664,7 +664,7 @@ test("progress outlasts a public report that is older or still offers constructi
 		expect(tabs(all)).toEqual(["Construction", "Overview", "Market"]);
 	}, reportedAs(station));
 	await open(`/station/${building}`, async ({ text, all, waitFor }) => {
-		await waitFor(() => text().includes("Planetary outpost"));
+		await waitFor(() => text().includes("Surface outpost"));
 		await act(async () => { await Bun.sleep(20); });
 		expect(tabs(all)).toEqual(["Overview", "Market", "Outfitting", "Shipyard"]);
 		expect(text()).not.toContain("28%");
@@ -687,7 +687,7 @@ test("a failed read of the commander's reports is not a station that nobody know
 	let fail = true;
 	await open(`/station/${complete}`, async ({ text, waitFor, click }) => {
 		await waitFor(() => text().includes("your own construction reports could not be loaded. The server is busy."));
-		expect(text()).not.toContain("Nobody has reported this station");
+		expect(text()).not.toContain("Nobody has reported this port");
 		fail = false;
 		await click("main button", "Try again");
 		await waitFor(() => text().includes("Finished"));
@@ -784,4 +784,29 @@ test("a private read that never ends makes room for the next one after 15 second
 	} finally {
 		AbortSignal.timeout = usual;
 	}
+});
+
+test("ports are listed by where they are, with the body that was reported or worked out", async () => {
+	await open(`/system/${system}?tab=stations`, async ({ text, all, waitFor, click }) => {
+		await waitFor(() => text().includes("Calloway Dock"));
+		const card = (name: string) => all("article").find(card => card.textContent!.includes(name))!.textContent;
+		expect(card("Calloway Dock")).toContain("Near A 3 (worked out)");
+		expect(card("Sable Terminal")).toContain("Surface portOn A 3 a");
+		expect(card("Ostrava Gate")).not.toContain("worked out");
+		await click('nav[aria-label="Where the ports are"] a', "On the surface");
+		await waitFor(() => !text().includes("Calloway Dock"));
+		for (const name of ["Sable Terminal", "Harrow Point", "Dunmore Orchard"]) expect(text()).toContain(name);
+	});
+});
+
+test("the page of a port says what matters for a visit, as far as it is known", async () => {
+	for (const [id, has, lacks] of [
+		["3700000014", ["Port or settlement", "On the surfaceStands onA 4 bGravity0.17 gAtmosphereThin argonLatitude and longitude-12.4071, 88.1203", "About the port"], ["Worked out"]],
+		["3700000001", ["near A 3 (worked out)", "In spaceAt this planet or one of its moons. Worked out from its distance to the star.OrbitsNear A 3Largest padLarge", "About the station"], ["Gravity"]],
+		["3700000004", ["In spaceOrbitsReported without a planetLargest padLarge"], ["Worked out"]],
+		["3700000009", ["Carriers move.", "About the carrier"], ["Orbits", "without a planet"]],
+	] as const) await open(`/station/${id}`, async ({ text, waitFor }) => {
+		await waitFor(() => has.every(words => text().includes(words)));
+		for (const words of lacks) expect(text("main")).not.toContain(words);
+	});
 });

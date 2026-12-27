@@ -6,7 +6,7 @@ import { sessionContext } from "../access";
 import { materialCount } from "../commander-api";
 import { useRead } from "../commander/reads";
 import { FeedHttpError, ReaderRefused, readJson } from "../feeds";
-import { classWords, stationName, stationType } from "../places/names";
+import { classWords, portKind, stationName } from "../places/names";
 import { runSearch, SearchFailure } from "../search-api";
 import { CenterControl, FieldControl, useCenter } from "../search-form";
 import { useTerms, type Terms } from "../search-terms";
@@ -110,7 +110,7 @@ export function FindPanel({ find, change, filtering, keys, input, onList, close 
 		stations: {
 			options: (wants("stations") ? names.data?.stations ?? [] : []).map(station => ({
 				id: `station ${station.id}`, go: open("/station/$id", { id: station.id }),
-				content: <span><strong>{stationName(station)}</strong><small>{stationType(station.type)} · {station.system?.name ?? "Unknown system"}</small></span>,
+				content: <span><strong>{stationName(station)}</strong><small>{portKind(station)} · {station.system?.name ?? "Unknown system"}</small></span>,
 			})), note: unfiltered,
 		},
 		bodies: {
@@ -187,7 +187,7 @@ export function FindPanel({ find, change, filtering, keys, input, onList, close 
 	const chip = (key: string) => <li key={key}><button type="button" onClick={() => remove(key)}><span className="visually-hidden">Remove </span>{say(key)}<Icon name="x" /></button></li>;
 
 	const failed = [
-		{ what: "systems", query: systems }, { what: "stations and bodies", query: names }, { what: "commodities", query: commodity }, { what: "modules", query: module }, { what: "ships", query: ship },
+		{ what: "systems", query: systems }, { what: "ports and bodies", query: names }, { what: "commodities", query: commodity }, { what: "modules", query: module }, { what: "ships", query: ship },
 	].filter(({ query: { error, isFetching } }) => error && !isFetching && (category !== "all" || !isAbsent(error)));
 	const privately = category === "engineers" && long && engineers.error ? "Your engineers could not be read." : undefined;
 	const counts = groups.map(({ category, options }) => `${options.length} ${options.length === 1 ? categoryOf(category).one : categoryOf(category).many}`);

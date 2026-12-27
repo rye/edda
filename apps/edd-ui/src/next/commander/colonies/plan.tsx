@@ -48,7 +48,7 @@ export function PlanPage({ plan, update, remove }: { plan: Plan; update: Plans["
 			</StatStrip>} tabs={<Tabs tabs={views} label="Plan" name="view" />} />
 		<NotKept />
 		{rejected && <Notice tone="danger">Your last change could not be kept. The plan is as it was before.</Notice>}
-		{Boolean(system.error) && !record && <ErrorNotice retry={() => void system.refetch()}>The bodies and stations of this system could not be loaded, so the plan can't check what fits. {explain(system.error)}</ErrorNotice>}
+		{Boolean(system.error) && !record && <ErrorNotice retry={() => void system.refetch()}>The bodies and ports of this system could not be loaded, so the plan can't check what fits. {explain(system.error)}</ErrorNotice>}
 		{Boolean(depots.error) && <ErrorNotice retry={() => void depots.refetch()}>Your construction reports could not be loaded, so the plan may be behind. {explain(depots.error)}</ErrorNotice>}
 		{system.isPending ? <Panel><Loading label="Loading the system" lines={8} /></Panel>
 			: adding ? <Add {...shared} /> : view === "bodies" ? <Bodies {...shared} /> : view === "economies" ? <Forecasts {...shared} /> : view === "shopping" ? <Shopping {...shared} /> : <Order {...shared} missing={missingFrom(plan, known)} />}

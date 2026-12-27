@@ -14,9 +14,10 @@ import { BodiesPanel } from "./bodies";
 import { isBody } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
 import { classWords, count, people, powerName } from "./names";
-import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
+import { mainStations, StationCard, StationCards, StationsPanel, usePorts } from "./stations";
 import styles from "./system-view.module.css";
 import { SystemMap } from "./system-map-slot";
+import { portCount } from "./whereabouts";
 import { FeedHttpError } from "../feeds";
 import { pictureOf } from "../orrery/looks";
 import type { SystemBody } from "../orrery/system";
@@ -50,8 +51,8 @@ const governed: Record<string, string> = {
 };
 /** What someone would say about the system in one or two sentences. */
 function introduction(record: SystemRecord) {
-	const stations = record.known_stations || record.stations?.length || 0;
-	if (record.population == null) return stations ? `${count(stations, "station")}, and nobody has reported how many people live here.` : "Nobody has reported whether people live here.";
+	const listed = record.stations ?? [], known = record.known_stations || listed.length;
+	if (record.population == null) return known ? `${known > listed.length ? count(known, "port") : portCount(listed)}, and nobody has reported how many people live here.` : "Nobody has reported whether people live here.";
 	if (record.population === 0) return "Nobody lives here.";
 	const held = record.controlling_faction && `${record.controlling_faction} ${governed[record.government ?? ""] ? `runs it as ${governed[record.government!]}` : "is in charge"}`;
 	return `Home to ${people(record.population)} people.${held ? ` ${held}.` : ""}`;
@@ -83,12 +84,12 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const art = useMemo(() => artwork(record), [record]);
 	const here = useCommanderPlace();
 	const now = useNow();
-	const stations = record.stations ?? [];
+	const stations = usePorts(record);
 	const tabs: Tab<Part>[] = [
 		{ id: "overview", label: "Overview", icon: "layout-grid" },
 		{ id: "map", label: "System view", icon: "orbit" },
 		{ id: "bodies", label: "Bodies", icon: "globe", count: bodies.length || undefined },
-		{ id: "stations", label: "Stations", icon: "warehouse", count: record.known_stations || stations.length || undefined },
+		{ id: "stations", label: "Ports", icon: "warehouse", count: record.known_stations || stations.length || undefined },
 	];
 	const tab = useTab(tabs);
 	const room = useRoom(tab);
@@ -100,7 +101,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const actions = <>
 		<ButtonLink look="primary" icon="orbit" to="/explorer" search={{ system: record.address } as never}>Show on the galaxy map</ButtonLink>
 		<ButtonLink icon="store" to="/search" search={{ system: record.address } as never}>Search markets nearby</ButtonLink>
-		<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find stations nearby</ButtonLink>
+		<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find ports nearby</ButtonLink>
 	</>;
 	const title = <span className={styles.title}>{record.name}<CopyButton text={record.name} /></span>;
 	const [controls, setControls] = useState<HTMLElement | null>(null);
@@ -145,8 +146,8 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 				]} /></Panel>
 			</Grid>
 			{main.length > 0 && <section className={styles.section}>
-				<header><h2>Main stations</h2>{stations.length > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {(record.known_stations ?? stations.length).toLocaleString("en")} stations</ButtonLink>}</header>
-				<StationCards>{main.map(station => <StationCard key={station.id} station={station} />)}</StationCards>
+				<header><h2>Main ports</h2>{stations.length > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {(record.known_stations ?? stations.length).toLocaleString("en")} ports</ButtonLink>}</header>
+				<StationCards>{main.map(station => <StationCard key={station.id} station={station} record={record} />)}</StationCards>
 			</section>}
 		</>}
 	</>;

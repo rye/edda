@@ -14,19 +14,19 @@ export function StationList({ stations }: { stations: readonly SystemStation[] }
 	</li>)}</ul>;
 }
 
-/** The time and speed that the orrery shows, again whenever that changes what `say` says about it. */
-function useClock(listen: Listen | undefined, say: (time: number, rate: number) => unknown) {
-	const [{ time, rate }, set] = useState(() => ({ time: Date.now(), rate: 0 }));
-	useEffect(() => listen ? listen(({ clock }) => {
-		const next = { time: clock.time, rate: clock.playing ? clock.rate : 0 };
-		set(before => say(before.time, before.rate) === say(next.time, next.rate) ? before : next);
-	}) : set({ time: Date.now(), rate: 0 }), [listen, say]);
-	return [time, rate] as const;
+/** The time and speed that the orrery shows, and whether the selected body is too fast for it, again whenever that changes what `say` says about it. */
+function useClock(listen: Listen | undefined, say: (time: number, rate: number, left: boolean) => unknown) {
+	const [{ time, rate, left }, set] = useState(() => ({ time: Date.now(), rate: 0, left: false }));
+	useEffect(() => listen ? listen(({ clock, left }) => {
+		const next = { time: clock.time, rate: clock.playing ? clock.rate : 0, left: left.selected };
+		set(before => say(before.time, before.rate, before.left) === say(next.time, next.rate, next.left) ? before : next);
+	}) : set({ time: Date.now(), rate: 0, left: false }), [listen, say]);
+	return [time, rate, left] as const;
 }
 
 /** How sure the place of a body is depends on the time that the orrery shows. */
 function PlaceNote({ model, index, listen }: { model: SystemModel; index: number; listen: Listen }) {
-	const say = useCallback((time: number, rate: number) => placeNote(model, index, time, rate), [model, index]);
+	const say = useCallback((time: number, rate: number, left: boolean) => placeNote(model, index, time, rate, left), [model, index]);
 	const note = say(...useClock(listen, say));
 	return note && <p className="orr-note">{note}</p>;
 }
@@ -38,7 +38,7 @@ function PairDistance({ model, index, listen, orrery }: { model: SystemModel; in
 	// A number that changes too fast to read says nothing.
 	const fact = useCallback((time: number, rate: number) => rate && blurredPair(model, index, rate) >= 0 ? undefined : pairDistance(model, index, time), [model, index]);
 	const say = useCallback((time: number, rate: number) => fact(time, rate)?.value, [fact]);
-	const now = fact(...useClock(orrery ? listen : undefined, say));
+	const [time, rate] = useClock(orrery ? listen : undefined, say), now = fact(time, rate);
 	return now && <Facts facts={[now]} />;
 }
 

@@ -5,7 +5,7 @@
 import type { Viewport } from "../explorer/camera";
 import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
-import { offsetAt } from "./orbits";
+import { eccentricAnomaly, offsetAt } from "./orbits";
 import { clearOf, drawnPart, drawnSize, enlarged, firstFrame, grownAt, pixelScale, sizesOf, starRings, whole, type Frame, type Sizes } from "./sizes";
 import { sharesOf, tooFast, type Shares } from "./settings";
 import { hasStar, hostOf, kmPerAu, type SystemModel } from "./system";
@@ -88,6 +88,8 @@ export class Scene {
 	private readonly quick: Uint8Array;
 	/** 1 for what doesn't show in this picture because it moves too fast, or because something that it orbits does. */
 	readonly away: Uint8Array;
+	/** Whether a planet or moon is among them that one could see if it moved more slowly. */
+	leavesOut = false;
 
 	constructor(readonly model: SystemModel) {
 		const { nodes } = model.orrery;
@@ -167,6 +169,12 @@ export class Scene {
 		}
 	}
 
+	/** Whether a body is one of two that are drawn as one point on their barycenter. */
+	private isMerged(index: number) {
+		const { parent } = this.model.orrery.nodes[index]!;
+		return parent >= 0 && this.merged[parent]! > 0 && !!this.model.entries[parent]!.pair?.includes(index);
+	}
+
 	/** Works out where all bodies are at a time. */
 	move(time: number) {
 		const { nodes } = this.model.orrery;
@@ -178,7 +186,7 @@ export class Scene {
 			else if (node.parent < 0) places[at] = places[at + 1] = places[at + 2] = 0;
 			else {
 				const parent = node.parent * 3;
-				if (this.merged[node.parent] && this.model.entries[node.parent]!.pair!.includes(index)) {
+				if (this.isMerged(index)) {
 					for (let axis = 0; axis < 3; axis++) places[at + axis] = places[parent + axis]!;
 					continue;
 				}
@@ -246,12 +254,16 @@ export class Scene {
 			const tight = sizes.ringRoom[index]! < Infinity ? starRings(sizes, index, free * pixel, real) ** larger : 1;
 			disc[index] = known && seen ? mixed(free * pixel * tight, real) : 0;
 		}
+		this.leavesOut = false;
 		for (let index = 0; index < this.count; index++) {
 			const { parent } = nodes[index]!;
 			clear[index] = this.clears(index);
 			// What orbits something hidden is hidden too. A barycenter has nothing to hide.
-			visible[index] = this.away[index] ? 0 : Math.min(whole(Math.min(this.appears(index, view), clear[index]!)), parent < 0 ? 1 : visible[parent]!);
+			visible[index] = Math.min(whole(Math.min(this.appears(index, view), clear[index]!)), parent < 0 ? 1 : visible[parent]!);
+			const { kind } = this.model.entries[index]!;
+			if (this.away[index] && visible[index]! >= 0.9 && kind !== "star" && kind !== "barycenter") this.leavesOut = true;
 		}
+		for (let index = 0; index < this.count; index++) if (this.away[index]) visible[index] = 0;
 		return view;
 	}
 
@@ -376,16 +388,38 @@ export class Scene {
 		const { kind } = this.model.entries[index]!;
 		if (parent < 0 || kind === "star" || kind === "barycenter") return 1;
 		// From afar, the larger one of a pair stands for both.
-		if (this.sizes.leads[index]) return this.orbitShows(parent, view) || +(nodes[parent]!.parent < 0);
+		if (this.sizes.leads[index]) return this.orbitWould(parent, view) || +(nodes[parent]!.parent < 0);
 		const depth = this.shown.screen[index * 3 + 2]!;
-		return Math.max(this.orbitShows(index, view), smooth(2.5, 4.5, depth > 0 ? this.layout.radius[index]! * view.focal / depth : 0));
+		return Math.max(this.orbitWould(index, view), smooth(2.5, 4.5, depth > 0 ? this.layout.radius[index]! * view.focal / depth : 0));
+	}
+
+	/**
+	 * Where the line of an orbit starts, from the middle of the view, and the eccentric anomaly there. That is where the
+	 * body is, which its trail ends at, or else periapsis. Then `trail` is 0, and the line is as bright all around.
+	 */
+	orbitLine(index: number, time: number): { start: Triple; anomaly: number; trail: -1 | 0 | 1 } {
+		const { place } = this.shown, node = this.model.orrery.nodes[index]!, { axes, eccentricity, parent } = node;
+		const from = (at: number): Triple => [place[at * 3]!, place[at * 3 + 1]!, place[at * 3 + 2]!];
+		// One that moves too fast to show, or stands for two on their barycenter, is nowhere on its orbit.
+		if (node.place === "unknown" || this.away[index] || this.isMerged(index)) {
+			const by = this.layout.orbit[index]! * (1 - eccentricity);
+			return { start: add(from(parent), [axes[0]! * by, axes[1]! * by, axes[2]! * by]), anomaly: 0, trail: 0 };
+		}
+		const turns = (time - node.epoch) / 86_400_000 / node.period;
+		return { start: from(index), anomaly: eccentricAnomaly((node.phase + turns - Math.trunc(turns)) * 2 * Math.PI, eccentricity), trail: node.period < 0 ? -1 : 1 };
 	}
 
 	/** How much of an orbit shows, even if nobody knows where on it the body is. */
 	orbitShows(index: number, view: Lens) {
+		const { parent } = this.model.orrery.nodes[index]!;
+		return parent >= 0 && (this.away[parent] || this.inside[parent]) ? 0 : this.orbitWould(index, view);
+	}
+
+	/** The same if nothing were left out for being too fast. */
+	private orbitWould(index: number, view: Lens) {
 		const { screen } = this.shown;
 		const node = this.model.orrery.nodes[index]!;
-		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!) || this.away[node.parent] || this.inside[node.parent]) return 0;
+		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!)) return 0;
 		const depth = Math.max(screen[node.parent * 3 + 2]!, view.distance * 0.05);
 		// The orbits of two stars belong together, so the small one of the heavier star shows with the other one.
 		const { nodes } = this.model.orrery, both = this.model.entries[node.parent]!.pair?.includes(index) && node.partner >= 0;

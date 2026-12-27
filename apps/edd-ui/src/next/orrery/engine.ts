@@ -39,6 +39,8 @@ export type Report = {
 	/** Stars and planets that a view of most of the system leaves out. */
 	outside: number;
 	clock: Clock;
+	/** What moves too fast to show: anything that one could see otherwise, and the selected body. */
+	left: { any: boolean; selected: boolean };
 };
 export type Events = {
 	select: (index: number) => void;
@@ -816,6 +818,7 @@ export class Engine {
 			bar: this.shares.compressed < 0.001 && this.open.now === 1 ? barOf(view.focal / distance) : undefined,
 			estimated: scene.model.order.some(index => placeAt(scene.model.orrery.nodes[index]!, this.clock.time) === "approximate" && scene.shown.visible[index]! > 0.9),
 			real: scene.lifelike(this.viewport),
+			left: { any: scene.leavesOut, selected: scene.away[this.selected] === 1 },
 			outside: wide ? scene.outside({ left, top, right: this.viewport.width - right, bottom: this.viewport.height - bottom }) : 0,
 		};
 	}
@@ -968,8 +971,8 @@ export class Engine {
 		ink.globalAlpha = detail;
 		for (const held of [this.hovered, this.selected]) {
 			if (held < 0) continue;
-			const mark = marks.find(({ index }) => index === held), index = mark ? held : scene.standIn(held);
-			if (!mark && !(pixels[index]! > 0)) continue;
+			const mark = marks.find(({ index }) => index === held), index = mark ? held : scene.standIn(scene.away[held] ? scene.meant(held) : held);
+			if (!mark && !(pixels[index]! > 0) || scene.away[index] && !scene.shown.visible[index]) continue;
 			const [x, y] = [screen[index * 3]!, screen[index * 3 + 1]!];
 			const radius = (mark ? markPixels : pixels[index]!) + 7;
 			ink.strokeStyle = colors.accent;

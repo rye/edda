@@ -204,10 +204,11 @@ export function blurredPair({ entries, orrery: { nodes } }: SystemModel, index: 
 	return found;
 }
 
-/** What to know about the place where a body is drawn, unless it is exact. `rate` is how many seconds pass in one. */
-export function placeNote(model: SystemModel, index: number, time = Date.now(), rate = 0): string | undefined {
-	const { pair } = model.entries[index]!;
+/** What to know about the place where a body is drawn, unless it is exact. `rate` is how many seconds pass in one, and `left` says that the body isn't drawn for moving too fast. */
+export function placeNote(model: SystemModel, index: number, time = Date.now(), rate = 0, left = false): string | undefined {
+	const { pair, kind } = model.entries[index]!;
 	const blurred = rate ? blurredPair(model, index, rate) : -1;
+	if (left && (blurred < 0 || kind !== "star" && !pair)) return "It moves too fast to show at this speed. Pause, or choose a slower speed, to see it.";
 	if (blurred >= 0) return `At this speed ${model.entries[blurred]!.pair!.map(at => asOne(model.entries[at]!.name)).join(" and ")} circle each other too fast to follow, so one point stands for both.`;
 	if (pair) {
 		const both = pair.map(at => model.orrery.nodes[at]!), places = both.map(one => placeAt(one, time));

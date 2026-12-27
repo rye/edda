@@ -390,6 +390,90 @@ test("a planet that the camera goes along with stays, however fast the time pass
 	expect(["AB 1", "AB 2", "AB 3"].map(name => scene.shown.visible[at(name)])).toEqual([1, 0, 0]);
 });
 
+test("the orbits of what is too fast to follow stay where they are, and as bright all around", () => {
+	for (const still of [false, true]) {
+		Object.assign(browser, { matchMedia: () => ({ matches: still }) });
+		try {
+			for (const [record, focus, fast] of [[triple, "A + B", ["A", "B"]], [quadruple, "AB + CD", ["A", "B", "C", "D"]], [showcase, "Halcyon Drift", ["1", "2", "3"]]] as const) for (const scale of scales) {
+				const { engine, scene, model, at, settle } = open(record, large, scale);
+				engine.select(Math.max(0, at(focus)));
+				settle();
+				// The line is drawn from where it starts, so that says where its middle is, and where the orbit is around its parent.
+				const line = (name: string, time: number) => {
+					const index = at(name), { axes, eccentricity, parent } = model.orrery.nodes[index]!, by = scene.layout.orbit[index]!;
+					const { start, anomaly, trail } = scene.orbitLine(index, time);
+					const middle = start.map((from, axis) => from - by * (axes[axis]! * Math.cos(anomaly) + axes[axis + 3]! * Math.sin(anomaly)));
+					const off = middle.map((from, axis) => (from - scene.shown.place[parent * 3 + axis]! + axes[axis]! * eccentricity * by) / by / Math.hypot(axes[0]!, axes[1]!, axes[2]!));
+					return { off: Math.hypot(...off), trail };
+				};
+				for (const playing of [false, true]) {
+					engine.setClock({ rate: 315_360_000, playing });
+					for (let picture = 0; picture < 12; picture++) {
+						engine["paint"](2e7 + picture * 23);
+						for (const name of fast) {
+							const { off, trail } = line(name, engine["clock"].time);
+							expect([record.name, scale, name, playing, picture, off < 1e-3, trail]).toEqual([record.name, scale, name, playing, picture, true, playing ? 0 : 1]);
+						}
+					}
+				}
+			}
+		} finally { Reflect.deleteProperty(browser, "matchMedia"); }
+	}
+});
+
+test("a chosen planet that is too fast to show has no ring, and the panel says how to see it", () => {
+	for (const [viewport, scale] of [[large, "true"], [large, "compressed"], [phone, "compressed"]] as const) {
+		const { engine, scene, model, at, arcs, settle, written } = open(showcase, viewport, scale), name = "3";
+		const planet = at(name), report = () => engine["reportOf"](scene, engine["camera"], engine["view"]!).left;
+		engine.select(planet, false);
+		engine.key("0");
+		settle();
+		const shows = scene.orbitShows(planet, engine["view"]!);
+		expect([scene.shown.visible[planet], arcs.length > 0, written.includes(name), report()]).toEqual([1, true, true, { any: false, selected: false }]);
+		engine.setClock({ rate: 315_360_000, playing: true });
+		engine["hovered"] = planet;
+		settle();
+		expect([scene.shown.visible[planet], arcs.length, written.includes(name), report()]).toEqual([0, 0, false, { any: true, selected: true }]);
+		// Its orbit is still there.
+		expect(shows).toBeGreaterThan(0.3);
+		expect(scene.orbitShows(planet, engine["view"]!)).toBeCloseTo(shows, 6);
+		expect(placeNote(model, planet, start + 1e12, 315_360_000, true)).toBe("It moves too fast to show at this speed. Pause, or choose a slower speed, to see it.");
+		engine.setClock({ playing: false });
+		settle();
+		expect([scene.shown.visible[planet], arcs.length > 0, report()]).toEqual([1, true, { any: false, selected: false }]);
+	}
+	// Of two stars that are one point, the point has the ring, and the panel has said why.
+	const { engine, scene, model, at, arcs, settle, pixel } = open(triple);
+	engine.select(at("A + B"));
+	engine.setClock({ rate: 315_360_000, playing: true });
+	settle();
+	engine.select(at("B"), false);
+	settle();
+	expect([scene.shown.visible[at("B")], arcs.length > 0]).toEqual([0, true]);
+	for (const arc of arcs) expect(Math.hypot(arc.x - pixel(at("A")).x, arc.y - pixel(at("A")).y)).toBeLessThan(1e-6);
+	expect(placeNote(model, at("B"), start, 315_360_000, true)).toStartWith("At this speed A and B circle");
+});
+
+test("only what one could see otherwise is said to be left out", () => {
+	const { engine, scene, at, settle } = open(showcase);
+	const leavesOut = (rate: number) => {
+		engine.setClock({ rate, playing: true });
+		settle();
+		return scene.leavesOut;
+	};
+	engine.select(0);
+	settle();
+	const moon = at("4 a"), days = Math.abs(scene.model.orrery.nodes[moon]!.period);
+	expect(scene.shown.visible[moon]).toBe(0);
+	// Fast enough for the moons, which are too close to their planets to show here, but not for a planet.
+	const slow = 86_400 * days * 7;
+	expect([leavesOut(slow), scene.away[moon]]).toEqual([false, 1]);
+	expect([leavesOut(315_360_000), scene.away[at("1")]]).toEqual([true, 1]);
+	engine.setClock({ playing: false });
+	settle();
+	expect(scene.leavesOut).toBe(false);
+});
+
 test("a selected pair still fills the view when the time bar takes some of its room, unless somebody has moved it", () => {
 	const { engine, at, inside, settle, model } = open(triple, phone);
 	engine.select(at("A + B"));

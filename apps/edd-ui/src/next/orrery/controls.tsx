@@ -55,8 +55,10 @@ const dated = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short",
 export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) {
 	const [clock, setClock] = useState<Clock>(realTime);
 	const [estimated, setEstimated] = useState(false);
-	useEffect(() => listen(({ clock: next, estimated }) => {
+	const [leftOut, setLeftOut] = useState(false);
+	useEffect(() => listen(({ clock: next, estimated, left }) => {
 		setEstimated(estimated);
+		setLeftOut(left.any);
 		setClock(before => before.playing === next.playing && before.rate === next.rate && Math.abs(before.time - next.time) < 500 ? before : next);
 	}), [listen]);
 	const live = isLive(clock);
@@ -76,6 +78,7 @@ export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) 
 			{live ? "Where everything is now" : <>{dated.format(clock.time)} <small>{fromNow(clock.time)}</small></>}
 		</span>
 		{estimated && <span className="orr-estimated"><span aria-hidden="true">≈</span><span className="visually-hidden">The sign for approximately</span> marks places estimated from older scans</span>}
+		{leftOut && <span className="orr-estimated">Bodies that move too fast to show are left out</span>}
 	</div>;
 }
 

@@ -1,0 +1,497 @@
+[
+	{
+		"name": "sell_platinum",
+		"question": "Where can I sell platinum?",
+		"tool": "galaxy_markets",
+		"arguments": {
+			"radius_ly": 50,
+			"limit": 5,
+			"filter": {"commodity": "platinum", "side": "sell", "order": "price"}
+		},
+		"reproducible": true,
+		"response": {
+			"status": 409,
+			"body": {"error": "center_unavailable: no confirmed commander coordinates; supply center"}
+		},
+		"outcome": "needs_start",
+		"reply": "Eddington has no confirmed location for you. Which system should I start from? I would look within 50 ly for the best price and leave out fleet carriers."
+	},
+	{
+		"name": "sell_platinum_from_sol",
+		"question": "From Sol.",
+		"follows": "sell_platinum",
+		"changed": ["/near_system"],
+		"tool": "galaxy_markets",
+		"arguments": {
+			"near_system": "Sol",
+			"radius_ly": 50,
+			"limit": 5,
+			"filter": {"commodity": "platinum", "side": "sell", "order": "price"}
+		},
+		"reproducible": true,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {"address": "10477373803", "kind": "system", "system": "Sol"},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [
+					{
+						"allegiance": null,
+						"arrival_ls": 250,
+						"body_id": null,
+						"buy_price": 0,
+						"commodity": "Platinum",
+						"demand": 120,
+						"distance_ly": 25.0,
+						"docked_at": "2026-12-01T09:00:00+00:00",
+						"docking_access": null,
+						"economies": null,
+						"economy": "refinery",
+						"faction": null,
+						"government": null,
+						"id": "103",
+						"largest_pad": "medium",
+						"market_at": "2026-12-01T09:00:00+00:00",
+						"modules_at": null,
+						"name": "Example Outpost",
+						"pads": {"large": 0, "medium": 1, "small": 2},
+						"sell_price": 61500,
+						"services": ["dock", "market", "repair"],
+						"ships_at": null,
+						"state": null,
+						"supply": 0,
+						"system": {"address": "27754647", "name": "Example Beta", "position_ly": [0, 7, 24]},
+						"type": "outpost",
+						"updated_at": "2026-12-01T09:00:00+00:00"
+					},
+					{
+						"allegiance": null,
+						"arrival_ls": 250,
+						"body_id": null,
+						"buy_price": 0,
+						"commodity": "Platinum",
+						"demand": 900,
+						"distance_ly": 13.0,
+						"docked_at": "2026-12-20T18:00:00+00:00",
+						"docking_access": null,
+						"economies": null,
+						"economy": "refinery",
+						"faction": null,
+						"government": null,
+						"id": "102",
+						"largest_pad": "large",
+						"market_at": "2026-12-20T18:00:00+00:00",
+						"modules_at": null,
+						"name": "Example Port",
+						"pads": {"large": 4, "medium": 1, "small": 2},
+						"sell_price": 48000,
+						"services": ["dock", "market", "repair"],
+						"ships_at": null,
+						"state": null,
+						"supply": 0,
+						"system": {"address": "19366039", "name": "Example Alpha", "position_ly": [5, 12, 0]},
+						"type": "coriolis",
+						"updated_at": "2026-12-20T18:00:00+00:00"
+					}
+				],
+				"search_complete": true,
+				"searched_radius_ly": 50.0
+			}
+		},
+		"outcome": "complete",
+		"reply": "Within 50 ly of Sol, Example Outpost in Example Beta pays most: 61,500 credits for a ton. It is 25 ly away and wanted 120 t on 2026-12-01. Example Port in Example Alpha pays 48,000. It is 13 ly away and wanted 900 t on 2026-12-20. Prices and demand can have changed since. I left out fleet carriers.",
+		"cites": {
+			"/rows/0/name": "Example Outpost",
+			"/rows/0/sell_price": "61,500",
+			"/rows/0/distance_ly": "25",
+			"/rows/0/demand": "120",
+			"/rows/0/market_at": "2026-12-01",
+			"/rows/1/name": "Example Port",
+			"/rows/1/sell_price": "48,000",
+			"/rows/1/distance_ly": "13",
+			"/rows/1/demand": "900",
+			"/rows/1/market_at": "2026-12-20"
+		}
+	},
+	{
+		"name": "sell_platinum_nearer",
+		"question": "Only within 20 ly, please.",
+		"follows": "sell_platinum_from_sol",
+		"changed": ["/radius_ly"],
+		"tool": "galaxy_markets",
+		"arguments": {
+			"near_system": "Sol",
+			"radius_ly": 20,
+			"limit": 5,
+			"filter": {"commodity": "platinum", "side": "sell", "order": "price"}
+		},
+		"reproducible": true,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {"address": "10477373803", "kind": "system", "system": "Sol"},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [
+					{
+						"allegiance": null,
+						"arrival_ls": 250,
+						"body_id": null,
+						"buy_price": 0,
+						"commodity": "Platinum",
+						"demand": 900,
+						"distance_ly": 13.0,
+						"docked_at": "2026-12-20T18:00:00+00:00",
+						"docking_access": null,
+						"economies": null,
+						"economy": "refinery",
+						"faction": null,
+						"government": null,
+						"id": "102",
+						"largest_pad": "large",
+						"market_at": "2026-12-20T18:00:00+00:00",
+						"modules_at": null,
+						"name": "Example Port",
+						"pads": {"large": 4, "medium": 1, "small": 2},
+						"sell_price": 48000,
+						"services": ["dock", "market", "repair"],
+						"ships_at": null,
+						"state": null,
+						"supply": 0,
+						"system": {"address": "19366039", "name": "Example Alpha", "position_ly": [5, 12, 0]},
+						"type": "coriolis",
+						"updated_at": "2026-12-20T18:00:00+00:00"
+					}
+				],
+				"search_complete": true,
+				"searched_radius_ly": 20.0
+			}
+		},
+		"outcome": "complete",
+		"reply": "That leaves Example Port in Example Alpha, 13 ly from Sol. It paid 48,000 credits for a ton and wanted 900 t on 2026-12-20.",
+		"cites": {
+			"/rows/0/name": "Example Port",
+			"/rows/0/sell_price": "48,000",
+			"/rows/0/distance_ly": "13",
+			"/rows/0/demand": "900",
+			"/rows/0/market_at": "2026-12-20"
+		}
+	},
+	{
+		"name": "nearest_repair",
+		"question": "What is the nearest repair station within 30 ly of Sol?",
+		"tool": "galaxy_stations",
+		"arguments": {"near_system": "Sol", "radius_ly": 30, "limit": 3, "filter": {"services": ["repair"]}},
+		"reproducible": true,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {"address": "10477373803", "kind": "system", "system": "Sol"},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [
+					{
+						"allegiance": null,
+						"arrival_ls": 250,
+						"body_id": null,
+						"distance_ly": 13.0,
+						"docked_at": "2026-12-20T18:00:00+00:00",
+						"docking_access": null,
+						"economies": null,
+						"economy": "refinery",
+						"faction": null,
+						"government": null,
+						"id": "102",
+						"largest_pad": "large",
+						"market_at": "2026-12-20T18:00:00+00:00",
+						"modules_at": null,
+						"name": "Example Port",
+						"pads": {"large": 4, "medium": 1, "small": 2},
+						"services": ["dock", "market", "repair"],
+						"ships_at": null,
+						"state": null,
+						"system": {"address": "19366039", "name": "Example Alpha", "position_ly": [5, 12, 0]},
+						"type": "coriolis",
+						"updated_at": "2026-12-20T18:00:00+00:00"
+					},
+					{
+						"allegiance": null,
+						"arrival_ls": 250,
+						"body_id": null,
+						"distance_ly": 25.0,
+						"docked_at": "2026-12-01T09:00:00+00:00",
+						"docking_access": null,
+						"economies": null,
+						"economy": "refinery",
+						"faction": null,
+						"government": null,
+						"id": "103",
+						"largest_pad": "medium",
+						"market_at": "2026-12-01T09:00:00+00:00",
+						"modules_at": null,
+						"name": "Example Outpost",
+						"pads": {"large": 0, "medium": 1, "small": 2},
+						"services": ["dock", "market", "repair"],
+						"ships_at": null,
+						"state": null,
+						"system": {"address": "27754647", "name": "Example Beta", "position_ly": [0, 7, 24]},
+						"type": "outpost",
+						"updated_at": "2026-12-01T09:00:00+00:00"
+					}
+				],
+				"search_complete": true,
+				"searched_radius_ly": 30.0
+			}
+		},
+		"outcome": "complete",
+		"reply": "Example Port in Example Alpha, 13 ly from Sol and 250 ls from the arrival star. It offered repair when its services were last reported, on 2026-12-20. I left out fleet carriers.",
+		"cites": {
+			"/rows/0/name": "Example Port",
+			"/rows/0/distance_ly": "13",
+			"/rows/0/arrival_ls": "250",
+			"/rows/0/docked_at": "2026-12-20"
+		}
+	},
+	{
+		"name": "no_repair_nearer",
+		"question": "Is there one within 5 ly?",
+		"follows": "nearest_repair",
+		"changed": ["/radius_ly"],
+		"tool": "galaxy_stations",
+		"arguments": {"near_system": "Sol", "radius_ly": 5, "limit": 3, "filter": {"services": ["repair"]}},
+		"reproducible": true,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {"address": "10477373803", "kind": "system", "system": "Sol"},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [],
+				"search_complete": true,
+				"searched_radius_ly": 5.0
+			}
+		},
+		"outcome": "complete_empty",
+		"reply": "No station with repair has been reported within 5 ly of Sol. The search covered the whole 5 ly, but the reports do not have every station.",
+		"cites": {"/searched_radius_ly": "5"}
+	},
+	{
+		"name": "valuable_water_worlds",
+		"question": "What are the highest value water worlds within 500 ly?",
+		"tool": "galaxy_bodies",
+		"arguments": {"radius_ly": 500, "limit": 3, "filter": {"classes": ["water_world"], "order": "value"}},
+		"reproducible": true,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {
+					"kind": "last_confirmed_commander",
+					"location": {
+						"observed_at": "2026-12-20T18:00:00Z",
+						"sequence": 1,
+						"source_time_status": "reported",
+						"star_pos_ly": [0.0, 0.0, 0.0],
+						"system_address": "10477373803",
+						"system_name": "Sol"
+					},
+					"transport_gap": false
+				},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [
+					{
+						"arrival_ls": 400,
+						"atmosphere": null,
+						"body_id": 3,
+						"claims": null,
+						"class": "water_world",
+						"distance_ly": 300.0,
+						"genera_at": null,
+						"gravity_g": null,
+						"landable": false,
+						"materials_percent": null,
+						"name": "Example Epsilon 3",
+						"radius_km": null,
+						"reserve": null,
+						"rings": null,
+						"scanned_at": "2026-12-20T18:00:00+00:00",
+						"signals": null,
+						"signals_at": null,
+						"system": {
+							"address": "52920479",
+							"name": "Example Epsilon",
+							"position_ly": [0, 0, 300]
+						},
+						"temperature_k": null,
+						"terraforming": "terraformable",
+						"value_cr": 1229057,
+						"volcanism": "none"
+					},
+					{
+						"arrival_ls": 400,
+						"atmosphere": null,
+						"body_id": 3,
+						"claims": null,
+						"class": "water_world",
+						"distance_ly": 60.0,
+						"genera_at": null,
+						"gravity_g": null,
+						"landable": false,
+						"materials_percent": null,
+						"name": "Example Delta 3",
+						"radius_km": null,
+						"reserve": null,
+						"rings": null,
+						"scanned_at": "2026-12-20T18:00:00+00:00",
+						"signals": null,
+						"signals_at": null,
+						"system": {"address": "44531863", "name": "Example Delta", "position_ly": [60, 0, 0]},
+						"temperature_k": null,
+						"terraforming": "none",
+						"value_cr": 439920,
+						"volcanism": "none"
+					}
+				],
+				"search_complete": true,
+				"searched_radius_ly": 500.0
+			}
+		},
+		"outcome": "complete",
+		"reply": "I started from your last confirmed location, Sol, as of 2026-12-20. The most valuable is Example Epsilon 3, 300 ly away: about 1,229,057 credits for scanning and mapping it if others have already done both. Next is Example Delta 3 for about 439,920 credits, only 60 ly away. Both were last scanned on 2026-12-20.",
+		"cites": {
+			"/center_context/location/system_name": "Sol",
+			"/center_context/location/observed_at": "2026-12-20",
+			"/rows/0/name": "Example Epsilon 3",
+			"/rows/0/distance_ly": "300",
+			"/rows/0/value_cr": "1,229,057",
+			"/rows/0/scanned_at": "2026-12-20",
+			"/rows/1/name": "Example Delta 3",
+			"/rows/1/value_cr": "439,920",
+			"/rows/1/distance_ly": "60",
+			"/rows/1/scanned_at": "2026-12-20"
+		}
+	},
+	{
+		"name": "valuable_water_worlds_farther",
+		"question": "Now try 2,000 ly.",
+		"follows": "valuable_water_worlds",
+		"changed": ["/radius_ly"],
+		"tool": "galaxy_bodies",
+		"arguments": {"radius_ly": 2000, "limit": 3, "filter": {"classes": ["water_world"], "order": "value"}},
+		"reproducible": false,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {
+					"kind": "last_confirmed_commander",
+					"location": {
+						"observed_at": "2026-12-20T18:00:00Z",
+						"sequence": 1,
+						"source_time_status": "reported",
+						"star_pos_ly": [0.0, 0.0, 0.0],
+						"system_address": "10477373803",
+						"system_name": "Sol"
+					},
+					"transport_gap": false
+				},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [
+					{
+						"arrival_ls": 400,
+						"atmosphere": null,
+						"body_id": 3,
+						"claims": null,
+						"class": "water_world",
+						"distance_ly": 300.0,
+						"genera_at": null,
+						"gravity_g": null,
+						"landable": false,
+						"materials_percent": null,
+						"name": "Example Epsilon 3",
+						"radius_km": null,
+						"reserve": null,
+						"rings": null,
+						"scanned_at": "2026-12-20T18:00:00+00:00",
+						"signals": null,
+						"signals_at": null,
+						"system": {
+							"address": "52920479",
+							"name": "Example Epsilon",
+							"position_ly": [0, 0, 300]
+						},
+						"temperature_k": null,
+						"terraforming": "terraformable",
+						"value_cr": 1229057,
+						"volcanism": "none"
+					},
+					{
+						"arrival_ls": 400,
+						"atmosphere": null,
+						"body_id": 3,
+						"claims": null,
+						"class": "water_world",
+						"distance_ly": 60.0,
+						"genera_at": null,
+						"gravity_g": null,
+						"landable": false,
+						"materials_percent": null,
+						"name": "Example Delta 3",
+						"radius_km": null,
+						"reserve": null,
+						"rings": null,
+						"scanned_at": "2026-12-20T18:00:00+00:00",
+						"signals": null,
+						"signals_at": null,
+						"system": {"address": "44531863", "name": "Example Delta", "position_ly": [60, 0, 0]},
+						"temperature_k": null,
+						"terraforming": "none",
+						"value_cr": 439920,
+						"volcanism": "none"
+					}
+				],
+				"search_complete": false,
+				"searched_radius_ly": 640.0
+			}
+		},
+		"outcome": "partial",
+		"reply": "The search ran out of time after 640 ly, so this is not the answer for 2,000 ly. The most valuable within 640 ly is still Example Epsilon 3, 300 ly away, for about 1,229,057 credits, last scanned on 2026-12-20. There may be better ones farther out.",
+		"cites": {
+			"/searched_radius_ly": "640",
+			"/rows/0/name": "Example Epsilon 3",
+			"/rows/0/distance_ly": "300",
+			"/rows/0/value_cr": "1,229,057",
+			"/rows/0/scanned_at": "2026-12-20"
+		}
+	},
+	{
+		"name": "ammonia_worlds",
+		"question": "Is there an ammonia world within 1,000 ly of Sol?",
+		"tool": "galaxy_bodies",
+		"arguments": {
+			"near_system": "Sol",
+			"radius_ly": 1000,
+			"limit": 1,
+			"filter": {"classes": ["ammonia_world"]}
+		},
+		"reproducible": false,
+		"response": {
+			"status": 200,
+			"body": {
+				"center_context": {"address": "10477373803", "kind": "system", "system": "Sol"},
+				"center_ly": [0.0, 0.0, 0.0],
+				"rows": [],
+				"search_complete": false,
+				"searched_radius_ly": 310.0
+			}
+		},
+		"outcome": "partial_empty",
+		"reply": "I don't know yet. The search ran out of time after 310 ly and found none that near. The rest of the 1,000 ly is unknown. I can search around another start if you name one.",
+		"cites": {"/searched_radius_ly": "310"}
+	},
+	{
+		"name": "anaconda_for_sale",
+		"question": "Where is the nearest Anaconda for sale within 500 ly of Sol?",
+		"tool": "galaxy_stations",
+		"arguments": {"near_system": "Sol", "radius_ly": 500, "limit": 1, "filter": {"ships": ["anaconda"]}},
+		"reproducible": false,
+		"response": {"status": 503, "body": {"error": "galaxy_query_timeout"}},
+		"outcome": "timed_out",
+		"reply": "The search timed out without an answer, so I can't say whether there is one. Shall I try again within 100 ly?"
+	}
+]

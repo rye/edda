@@ -7,6 +7,8 @@ type Strip = { input: GainNode; hz: AudioParam; pan: AudioParam; send: AudioPara
 export const sampleNames = ["bed", "spark", "flight", "cello", "pad", "radio"] as const;
 export type Samples = Record<(typeof sampleNames)[number], AudioBuffer>;
 
+const fadeIn = Float32Array.from({ length: 65 }, (_, i) => ease(i / 64));
+
 // One graph per listening session. All continuous voices start together and
 // follow the camera through gain and filter automation, even across stops.
 export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cello, pad, radio }: Samples) {
@@ -348,6 +350,10 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 		silence,
 		depart,
 		volume: (value: number) => master.gain.setTargetAtTime(value, c.currentTime, 0.035),
-		fade: (on: boolean) => bus.gain.setTargetAtTime(on ? 1 : 0, c.currentTime, on ? 0.12 : 0.025),
+		fade(on: boolean) {
+			// A separate gain lets mute interrupt the opening curve at any point.
+			if (on) bus.gain.setValueCurveAtTime(fadeIn, c.currentTime, 2.4);
+			else master.gain.setTargetAtTime(0, c.currentTime, 0.025);
+		},
 	};
 }

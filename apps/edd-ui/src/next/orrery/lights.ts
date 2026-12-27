@@ -4,12 +4,13 @@
  */
 import { onSurface } from "./facts";
 import { classKey } from "./looks";
+import { isBuilding } from "../places/names";
 import type { SystemBody, SystemStation } from "./system";
 
 /** Where a port is, as a direction from the middle of the body, and how large its light is, in radii of the body. */
 export type Town = readonly [x: number, y: number, z: number, size: number];
 export type Lights = {
-	/** The recorded ports, the largest first. */
+	/** The recorded ports, the largest first. Those of the same size are in the order of their ids, whatever that of the record is. */
 	readonly towns: readonly Town[];
 	/** How much of the land that people can live on is lit, from 0 to 1. A guess, because only the system has a recorded population. */
 	readonly spread: number;
@@ -32,9 +33,9 @@ function chance(text: string) {
 /** `population` is that of the system. Undefined for a world without lights. */
 export function lightsOf(body: SystemBody, stations: readonly SystemStation[], population?: number | null): Lights | undefined {
 	if (body.kind === "star") return undefined;
-	// Some ships are recorded as outposts on the ground, even on worlds where nobody can land.
-	const ports = body.landable === true ? stations.filter(station => onSurface(station) && !/\bcarrier\b/i.test(station.name ?? "")) : [];
-	const towns = ports.map(({ id, type }): Town => {
+	// Some ships are recorded as outposts on the ground, even on worlds where nobody can land. Nobody lives at a building site yet.
+	const ports = body.landable === true ? stations.filter(station => onSurface(station) && !isBuilding(station) && !/\bcarrier\b/i.test(station.name ?? "")) : [];
+	const towns = ports.toSorted((one, other) => one.id < other.id ? -1 : 1).map(({ id, type }): Town => {
 		// Hardly anybody builds near a pole.
 		const height = 1.5 * chance(`${id} up`) - 0.75, turn = 2 * Math.PI * chance(id), flat = Math.sqrt(1 - height * height);
 		return [flat * Math.cos(turn), flat * Math.sin(turn), height, sizes.find(([pattern]) => pattern.test(type ?? ""))![1]];

@@ -527,16 +527,21 @@ void main() {
 			// More people live in more and larger towns, with villages and roads between them.
 			float busy = smoothstep(0.05, 0.7, home) * smoothstep(0.5 - 0.85 * spread, 0.8 - 0.7 * spread, noise(q * 3.7 + 60.) + 0.6 * noise(q * 9. + 20.) + 0.12);
 			float dense = busy * smoothstep(-0.25, 0.5, noise(q * 21.) + 0.5 * noise(q * 47.));
+			float bright = 0.05 + 1.9 * pow(spread, 4.);
 			lamps = 1.1 * cities(q * 23., 0.5 * busy, pixels / 23.) + cities(q * 53., 0.9 * dense, pixels / 53.) + 1.4 * cities(q * 110., 1.5 * dense, pixels / 110.);
-			lamps = (lamps + (0.05 + 0.1 * smoothstep(-0.2, 0.4, noise(q * 90.))) * dense * dense) * (0.05 + 1.9 * pow(spread, 4.));
+			lamps = (lamps + (0.05 + 0.1 * smoothstep(-0.2, 0.4, noise(q * 90.))) * dense * dense) * bright;
+			// A few towns are easy to see even where only a million people live. Fewer people than that leave them faint.
+			lamps += cities(q * 19. + 31., 0.21 * smoothstep(0.03, 0.3, home), pixels / 19.) * max(0., 0.62 * smoothstep(0.06, 0.18, spread) - bright);
 		}
-		vec3 eye = vec3(dot(ray, prime), dot(ray, side), dot(ray, pole));
+		vec3 eye = vec3(dot(ray, prime), dot(ray, side), dot(ray, pole)), middle = vec3(dot(toward, prime), dot(toward, side), dot(toward, pole));
 		for (int i = 0; bare && i < townCount; i++) {
+			// The body hides those behind its edge.
+			if (dot(towns[i].xyz, middle) * -away < 1.) continue;
 			// As far as the eye sees it, so that a port near the edge is no thinner than a pixel. One that is smaller fades.
 			vec3 aside = s - towns[i].xyz;
 			aside -= eye * dot(aside, eye);
 			float wide = max(towns[i].w, 0.9 * aa), d2 = dot(aside, aside) / (wide * wide);
-			if (d2 > 30. || dot(s, towns[i].xyz) < 0.) continue;
+			if (d2 > 30.) continue;
 			lamps += (2.2 * exp(-1.4 * d2) + 0.09 * exp(-0.2 * d2)) * towns[i].w * towns[i].w / (wide * wide) * (0.6 + 100. * towns[i].w);
 		}
 		c += lamps * night * (1. - 0.97 * veil) * (1. - haze.a) * mix(vec3(1., 0.42, 0.1), vec3(1., 0.72, 0.36), min(lamps, 1.)) * 0.9 * (0.4 + 0.6 * facing);

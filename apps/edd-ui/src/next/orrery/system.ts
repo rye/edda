@@ -44,6 +44,7 @@ export type SystemStation = {
 	type?: string | null;
 	arrival_ls?: number | null;
 	body_id?: number | null;
+	services?: string[] | null;
 };
 export type OrreryRecord = {
 	address: string;

@@ -4,13 +4,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
-	useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+	lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps,
 	type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import { sessionContext } from "./access";
 import { bookmarkMarks, drawBookmarks, nameBookmarks } from "./bookmarks/map";
 import { useBookmarks } from "./bookmarks/state";
-import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
@@ -66,6 +65,10 @@ export const fallbackViewport: Viewport = { width: 960, height: 640 };
 /** The known galaxy, for the home view. */
 export const galaxyRoot = { x0: -45_000, z0: -20_000, edgeLy: 90_000 };
 const maxPixelRatio = 2;
+/** With all the searches, which most visits to the map don't need. */
+const TargetsPanel = lazy(() => import("./explorer-targets").then(({ TargetsPanel }) => ({ default: TargetsPanel }),
+	() => ({ default: ({ close }: ComponentProps<typeof import("./explorer-targets")["TargetsPanel"]>) =>
+		<section className="panel explorer-targets"><p role="alert">The searches did not load. Reload the page to try again.</p><button type="button" onClick={close}>Close</button></section> })));
 const urlThrottleMs = 250;
 /** Two presses within this time belong together. */
 const doublePressMs = 400;
@@ -1284,8 +1287,8 @@ function Explorer({ coverage, explorer, credentials }: {
 					open={selectedPosition && (() => openOrrery())} />}
 				{cell && (directory ? <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
-				{targetsOpen && <TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
-					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
+				{targetsOpen && <Suspense fallback={<p className="panel" role="status">Loading…</p>}><TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
+					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} /></Suspense>}
 				{expedition && <ExpeditionPanel key={credentials.revision} area={expedition} reading={potential} credentials={credentials} commander={commander.location} selected={marker} show={setPlanned}
 					fly={flyToPlace} started={() => { setExpedition(undefined); setTripAsked(true); }} close={closeExpedition} />}
 				{tripShown && <ExpeditionProgress key={revision} credentials={credentials} asked={!!tripAsked} selected={address} show={follow} fly={flyToPlace} close={hideTrip} />}

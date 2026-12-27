@@ -49,6 +49,14 @@
 .explorer-stale h2, .explorer-targets h2 { font-size: 1.05rem; }
 .explorer-stale .caption, .explorer-targets .caption { white-space: normal; }
 .explorer-targets .controls select { min-width: 0; max-width: 100%; }
+.explorer-targets .controls { column-gap: .6rem; }
+.explorer-targets .controls a { display: inline-flex; align-items: center; gap: .35rem; min-height: 2rem; font-size: .875rem; }
+.explorer-target-list ul { list-style: none; margin: 0; padding: 0 .3rem .35rem .65rem; }
+.explorer-target-list ul li { display: flex; justify-content: space-between; align-items: start; gap: .4rem; }
+.explorer-target-list ul button { flex: none; width: 1.75rem; padding: 0; }
+.explorer-target-list > li > button { padding-bottom: .15rem; }
+.explorer-target-list li > small { padding: 0 .65rem .35rem; }
+.explorer-target-list li b { color: var(--text); font-weight: 600; }
 /* The marks of the exploration potential: filled, hollow, struck through and only a broken outline, as on the map. */
 .explorer-potential-key .readout { font-size: 12px; }
 .explorer-potential-key p { display: flex; flex-wrap: wrap; gap: 0 .75rem; }

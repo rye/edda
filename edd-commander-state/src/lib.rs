@@ -68,6 +68,7 @@ pub mod route_journal;
 mod situation;
 mod source;
 pub mod technology_brokers;
+pub mod trades;
 pub mod unsold_data;
 mod vehicle;
 pub mod vouchers;

@@ -15,6 +15,8 @@ mod pairing;
 mod parser_upgrade;
 #[path = "sql_process_support/several_commanders.rs"]
 mod several_commanders;
+#[path = "sql_process_support/trades.rs"]
+mod trades;
 #[path = "sql_process_support/vouchers.rs"]
 mod vouchers;
 use anyhow::{Context, Result, ensure};

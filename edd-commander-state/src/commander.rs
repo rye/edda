@@ -12,6 +12,7 @@ use crate::powerplay::Powerplay;
 use crate::ranks::Ranks;
 use crate::route_journal::RouteJournal;
 use crate::technology_brokers::TechnologyBrokers;
+use crate::trades::Trades;
 use crate::unsold_data::UnsoldData;
 use crate::vouchers::Vouchers;
 use crate::{Disposition, Progress, Situation, StoredRecord};
@@ -32,6 +33,7 @@ pub struct Commander {
 	missions: Missions,
 	vouchers: Vouchers,
 	crime_debts: CrimeDebts,
+	trades: Trades,
 	ranks: Ranks,
 	faction_reputation: FactionReputation,
 	engineers: Engineers,
@@ -61,6 +63,7 @@ impl Commander {
 			self.missions.apply(event, sequence);
 			self.vouchers.apply(event, sequence);
 			self.crime_debts.apply(event, sequence);
+			self.trades.apply(event, sequence);
 			self.ranks.apply(event, sequence);
 			self.faction_reputation.apply(event, sequence);
 			self.engineers.apply(event, sequence);
@@ -76,6 +79,7 @@ impl Commander {
 			self.missions.unreadable_line(sequence);
 			self.vouchers.unreadable_line();
 			self.crime_debts.unreadable_line();
+			self.trades.unreadable_line();
 			self.ranks.unreadable_line(sequence);
 			self.faction_reputation.unreadable_line();
 			self.engineers.unreadable_line(sequence);
@@ -139,6 +143,12 @@ impl Commander {
 	#[must_use]
 	pub fn crime_debts(&self) -> &CrimeDebts {
 		&self.crime_debts
+	}
+
+	/// What they traded, and what the cargo aboard cost.
+	#[must_use]
+	pub fn trades(&self) -> &Trades {
+		&self.trades
 	}
 
 	/// Their ranks and their reputation with each superpower.
@@ -210,6 +220,7 @@ mod tests {
 			missions: _,
 			vouchers: _,
 			crime_debts: _,
+			trades: _,
 			ranks: _,
 			faction_reputation: _,
 			engineers: _,

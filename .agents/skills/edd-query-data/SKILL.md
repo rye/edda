@@ -48,6 +48,9 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 - Fines and bounties the commander owes: `get_crime_debts`, never `get_vouchers`.
   `no_known_debt` is not a clean record. Report `reasons`, and debts that a death
   may have paid as uncertain.
+- What trades earned and what the cargo aboard cost: `get_trades`, with `from` and
+  `to` for a time range. Report `sales_without_price_paid` with a profit, and the
+  `reasons`; `cost: null` is unknown, not zero.
 - Name, credits and lifetime totals: `get_commander_profile`. Credits are those at
   the last game start; give their time and don't add later income.
 - Balance over time: `get_wealth_history`, one row per game start. Don't explain a

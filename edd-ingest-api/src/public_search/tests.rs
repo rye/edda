@@ -847,6 +847,21 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 			[401, 401, 401, 401, 200],
 		),
 		(
+			"/v1/commander/vouchers".into(),
+			None,
+			[401, 401, 401, 401, 200],
+		),
+		(
+			"/v1/commander/crime-debts".into(),
+			None,
+			[401, 401, 401, 401, 200],
+		),
+		(
+			"/v1/commander/trades".into(),
+			None,
+			[401, 401, 401, 401, 200],
+		),
+		(
 			"/v1/dashboard/commander/expeditions".into(),
 			None,
 			[401, 401, 200, 200, 401],

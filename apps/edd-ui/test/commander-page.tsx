@@ -20,7 +20,7 @@ export function commanderReply(reads: CommanderReads, path: string) {
 	const url = new URL(path, "http://fixture.test"), name = names.get(key(url));
 	if (!name) return undefined;
 	const read = reads[name] as Rows, offset = Number(url.searchParams.get("offset") ?? 0), end = offset + Number(url.searchParams.get("limit") ?? 100);
-	return { name, body: read.page ? { ...read, page: { ...read.page, rows: read.page.rows.slice(offset, end), next_offset: end < read.page.rows.length ? end : null } } : read };
+	return { name, body: read.page ? { ...read, page: { ...read.page, offset, rows: read.page.rows.slice(offset, end), next_offset: end < read.page.rows.length ? end : null } } : read };
 }
 
 export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>(), /** What another path answers. */ others: (path: string) => object | undefined = () => undefined) {

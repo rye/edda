@@ -459,6 +459,7 @@ async fn unapproved_requests_are_refused_before_the_database_is_used() {
 		"names",
 		"terms",
 		"boxel-gaps",
+		"route",
 		"read-systems",
 		"read-station",
 		"history",

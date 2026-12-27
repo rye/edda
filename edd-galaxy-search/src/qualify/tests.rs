@@ -230,6 +230,7 @@ fn requests_that_nothing_can_be_known_about_are_told_apart() {
 	for (kind, request, expected) in [
 		("boxel-gaps", json!({}), Reason::UnknownSearch),
 		("terms", json!({}), Reason::UnknownSearch),
+		("route", json!({}), Reason::UnknownSearch),
 		(
 			"bodies",
 			json!({"center": center, "filter": {"made_up": 1}}),

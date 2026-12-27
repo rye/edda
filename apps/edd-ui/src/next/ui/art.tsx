@@ -1,4 +1,6 @@
 import { useId, useMemo, type ReactNode } from "react";
+import { css, pictureOf, surface, type Color, type Picture } from "../orrery/looks";
+import { blend, giantStrip, ringStrip, shorten } from "../orrery/profiles";
 
 /** The same numbers for the same name, so that a place always looks the same. */
 function dice(name: string) {
@@ -25,51 +27,6 @@ export function StarField({ seed = "", className }: { seed?: string; className?:
 	</svg>;
 }
 
-interface Look { light: string; base: string; dark: string; bands?: string; ring?: boolean; cap?: string; land?: string }
-
-/** How each kind of planet looks, at any size. For the names that the API and the journal use, see `planetLook`. */
-export const planetLooks = {
-	earthlike_world: { light: "#9fd8ff", base: "#2f7fc4", dark: "#0a2742", land: "#4f9a57", cap: "#eef8ff" },
-	water_world: { light: "#a4e2f7", base: "#2b86b8", dark: "#07273a", cap: "#e4f5fb" },
-	ammonia_world: { light: "#f2d3a0", base: "#a9743f", dark: "#331d10", land: "#c99455" },
-	high_metal_content_world: { light: "#d9b99a", base: "#8c6549", dark: "#291b13", land: "#6f4d37" },
-	metal_rich_body: { light: "#e8d4c2", base: "#94796a", dark: "#2a201c", land: "#b59884" },
-	rocky_body: { light: "#d3c4b4", base: "#85776a", dark: "#25201b", land: "#6d6055" },
-	rocky_ice_world: { light: "#e1ebee", base: "#93a5aa", dark: "#263033", land: "#7a8c91" },
-	icy_body: { light: "#ffffff", base: "#a9c4d2", dark: "#2b3d47", land: "#cfe1ea" },
-	gas_giant: { light: "#ffe0b0", base: "#c98b4e", dark: "#3d2110", bands: "#8f5a2c", ring: true },
-	class_i_gas_giant: { light: "#f5dcb4", base: "#b98a5a", dark: "#33200f", bands: "#e3c08c" },
-	class_ii_gas_giant: { light: "#f7f3ea", base: "#bdb7a8", dark: "#35322b", bands: "#938c7d" },
-	class_iii_gas_giant: { light: "#b7d3ff", base: "#4a7ac9", dark: "#0f2145", bands: "#335a9c" },
-	class_iv_gas_giant: { light: "#d3b7a4", base: "#6d4a3e", dark: "#1c100d", bands: "#3f2822" },
-	class_v_gas_giant: { light: "#d9dde4", base: "#7c8593", dark: "#1b1f26", bands: "#a9b2bf" },
-	water_giant: { light: "#b9f0ec", base: "#3a9aa3", dark: "#08292e", bands: "#23727c" },
-	water_giant_with_life: { light: "#c4f5d6", base: "#38a287", dark: "#072b24", bands: "#1f7461" },
-	gas_giant_with_water_life: { light: "#d6f3d2", base: "#6aa876", dark: "#152c1b", bands: "#447a52" },
-	gas_giant_with_ammonia_life: { light: "#fbe3a6", base: "#b99a3f", dark: "#31260b", bands: "#87692a" },
-	helium_gas_giant: { light: "#fff4e6", base: "#d8b9a0", dark: "#40302a", bands: "#b08f78" },
-	helium_rich_gas_giant: { light: "#fdf0d2", base: "#c9ac74", dark: "#3d3019", bands: "#a2854d", ring: true },
-} satisfies Record<string, Look>;
-export type PlanetKind = keyof typeof planetLooks;
-/** For a kind that nobody has drawn yet, or that is unknown. */
-const plainLook: Look = { light: "#c9c4bd", base: "#7d7770", dark: "#23201d" };
-
-/** The names of a kind in the galaxy vocabulary and in the journal, in the order to try them. */
-const planetNames: [RegExp, PlanetKind][] = [
-	[/earth_?like/, "earthlike_world"], [/water_giant.*life/, "water_giant_with_life"], [/water_giant/, "water_giant"],
-	[/giant.*water.*life/, "gas_giant_with_water_life"], [/giant.*ammonia.*life/, "gas_giant_with_ammonia_life"],
-	[/water_world/, "water_world"], [/ammonia_world/, "ammonia_world"], [/high_metal/, "high_metal_content_world"], [/metal_rich/, "metal_rich_body"],
-	[/rocky_ice/, "rocky_ice_world"], [/^rocky/, "rocky_body"], [/^icy/, "icy_body"], [/helium_rich/, "helium_rich_gas_giant"], [/helium/, "helium_gas_giant"],
-	[/class_(?:iii|3)/, "class_iii_gas_giant"], [/class_(?:ii|2)/, "class_ii_gas_giant"], [/class_(?:iv|4)/, "class_iv_gas_giant"],
-	[/class_(?:i|1)(?:_|$)/, "class_i_gas_giant"], [/class_(?:v|5)/, "class_v_gas_giant"], [/giant/, "gas_giant"],
-];
-/** The look of a planet class by any of its names, such as `gas_giant_class_3` or "Class III gas giant". */
-export function planetLook(kind: string | null | undefined): Look {
-	const name = (kind ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
-	const known = name in planetLooks ? name as PlanetKind : planetNames.find(([pattern]) => pattern.test(name))?.[1];
-	return known ? planetLooks[known] : plainLook;
-}
-
 /** The color of a star by the letter of its class. W is a Wolf-Rayet star, C and S are cool giants, N is a neutron star and H a black hole. */
 export const starColors = { O: "#9db8ff", B: "#b6caff", A: "#dbe5ff", F: "#fff6e8", G: "#ffe4a8", K: "#ffb765", M: "#ff8552", L: "#e0573a", T: "#b0456b", Y: "#7a4a86", D: "#eef4ff", N: "#a9d4ff", W: "#8fb0ff", C: "#ff6a3d", S: "#ff7d4a", H: "#ffb870" } as const;
 export type StarClass = keyof typeof starColors;
@@ -85,37 +42,61 @@ export function starClass(type: string | null | undefined): StarClass {
 	return /^[A-Z](?![a-z])/.test(name) && name[0] in starColors ? name[0] as StarClass : "G";
 }
 
+/** How far the rings of a small picture reach, in radii of the planet. Wider ones are drawn closer, all by as much, and one that is far from the others is left out. */
+const widestRing = 2.4, lostRing = 12;
+/** What a planet of a kind looks like if nothing else is known. */
+const looks = new Map<string, Picture>();
+const usual = (kind: string) => {
+	let known = looks.get(kind);
+	if (!known) looks.set(kind, known = pictureOf({ body_id: 0, kind: "planet", class: kind }));
+	return known;
+};
+const white: Color = [1, 1, 1];
+
 /**
- * A planet at a place in a drawing. `sun` is the direction of the light, in degrees clockwise from the right.
- * Its colors are the same in every size, and small ones leave out what nobody could see.
+ * A planet at a place in a drawing, either by its kind or as the orrery shows it. `sun` is the direction of the
+ * light, in degrees clockwise from the right. Small ones leave out what nobody could see.
  */
-export function Planet({ kind, x = 0, y = 0, r, sun = 215, ring }: { kind: PlanetKind | (string & {}) | null | undefined; x?: number; y?: number; r: number; sun?: number; ring?: boolean }) {
+export function Planet({ kind, look, rings = [], radius, x = 0, y = 0, r, sun = 215 }: Partial<Picture> & { kind?: string | null; x?: number; y?: number; r: number; sun?: number }) {
 	const id = useId();
-	const look = planetLook(kind);
+	const { surface: ground, base, second, detail, air, clouds, seed } = look ?? usual(kind ?? "").look;
 	const angle = sun * Math.PI / 180;
 	const [fx, fy] = [.5 + .36 * Math.cos(angle), .5 + .36 * Math.sin(angle)];
-	const rings = ring ?? look.ring;
-	const half = (front: boolean) => <path d={`M${-r * 2.05} 0A${r * 2.05} ${r * .52} 0 0 ${front ? 0 : 1} ${r * 2.05} 0`} fill="none" stroke={look.light} strokeWidth={r * .34} opacity={front ? .62 : .32} />;
+	const wet = ground === surface.land || ground === surface.water, middle = wet ? blend(base, air, .3) : blend(base, second, .4);
+	const spans = rings.map(ring => ({ ring, from: ring.from / radius!, to: ring.to / radius! })).filter(({ to }) => to < lostRing);
+	const by = Math.min(1, (widestRing - 1) / (Math.max(1, ...spans.map(({ to }) => to)) - 1)) || 1, strands = r < 12 ? 6 : 12;
+	const drawn = spans.map(({ ring, from, to }) => ({ from: r * (1 + (from - 1) * by), to: r * (1 + (to - 1) * by), colors: shorten(ringStrip(ring), strands) }));
+	const flat = .25, half = (front: boolean) => drawn.length > 0 && <g transform="rotate(-18)" opacity={front ? 1 : .65}>{drawn.map(({ from, to }, ring) => {
+		const sweep = front ? 0 : 1;
+		return <path key={ring} fill={`url(#${id}ring${ring})`} d={`M${-to} 0A${to} ${to * flat} 0 0 ${sweep} ${to} 0H${from}A${from} ${from * flat} 0 0 ${1 - sweep} ${-from} 0Z`} />;
+	})}</g>;
+	const storm = r > 9 ? clouds?.storms.toSorted((one, other) => other.wide - one.wide)[0] : undefined;
 	return <g transform={`translate(${x} ${y})`}>
 		<defs>
-			<radialGradient id={`${id}light`} cx={fx} cy={fy} r=".72" fx={fx} fy={fy}>
-				<stop offset="0" stopColor={look.light} /><stop offset=".38" stopColor={look.base} /><stop offset="1" stopColor={look.dark} />
-			</radialGradient>
+			{clouds ? <linearGradient id={`${id}light`} gradientUnits="userSpaceOnUse" x1="0" y1={r} x2="0" y2={-r}>{shorten(giantStrip({ clouds, seed }), r < 12 ? 10 : 22).map(([red, green, blue], band, { length }) =>
+				<stop key={band} offset={(band + .5) / length} stopColor={css([red, green, blue])} />)}</linearGradient>
+				: <radialGradient id={`${id}light`} cx={fx} cy={fy} r=".72" fx={fx} fy={fy}>
+					<stop offset="0" stopColor={css(blend(middle, white, .45))} /><stop offset=".38" stopColor={css(middle)} /><stop offset="1" stopColor={css(middle, .22)} />
+				</radialGradient>}
+			{clouds && <radialGradient id={`${id}shine`} cx={fx} cy={fy} r=".5"><stop offset="0" stopColor="#fff" stopOpacity=".28" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></radialGradient>}
 			<radialGradient id={`${id}night`} cx={fx} cy={fy} r=".9"><stop offset=".45" stopColor="#000" stopOpacity="0" /><stop offset="1" stopColor="#000" stopOpacity=".82" /></radialGradient>
 			<clipPath id={`${id}disk`}><circle r={r} /></clipPath>
+			{drawn.map(({ from, to, colors }, ring) => <radialGradient key={ring} id={`${id}ring${ring}`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r={to} gradientTransform={`scale(1 ${flat})`}>{colors.map(([red, green, blue, dense], strand) =>
+				// A thin one would be lost in a small picture.
+				<stop key={strand} offset={(from + (to - from) * (strand + .5) / strands) / to} stopColor={css([red, green, blue])} stopOpacity={(dense ** .7).toFixed(3)} />)}</radialGradient>)}
 		</defs>
-		{rings && <g transform="rotate(-18)">{half(false)}</g>}
-		<circle r={r} fill={`url(#${id}light)`} />
-		{r > 6 && <g clipPath={`url(#${id}disk)`}>
-			{look.bands && <g transform="rotate(-18)" fill={look.bands} opacity=".55">
-				{[[-.72, .12], [-.34, .2], [.08, .1], [.38, .24], [.8, .1]].map(([top, height]) => <rect key={top} x={-r * 1.1} y={top * r} width={r * 2.2} height={height * r} rx={height * r / 2} />)}
-			</g>}
-			{look.land && <path transform={`scale(${r})`} fill={look.land} opacity=".7"
-				d="M-.95-.3C-.7-.62-.35-.5-.22-.3-.05-.08-.38.02-.42.2-.5.42-.72.3-.85.12ZM.1-.72C.35-.85.62-.6.7-.4.55-.2.3-.32.14-.42 0-.52-.02-.66.1-.72ZM.12.18C.4.02.72.16.68.4.6.7.3.86.14.7 0 .52-.06.3.12.18Z" />}
-			{look.cap && <><ellipse cy={-r * .97} rx={r * .5} ry={r * .16} fill={look.cap} opacity=".85" /><ellipse cy={r * .98} rx={r * .42} ry={r * .13} fill={look.cap} opacity=".8" /></>}
+		{half(false)}
+		{clouds ? <><circle r={r} fill={`url(#${id}light)`} transform="rotate(-18)" />
+			{storm && <ellipse transform="rotate(-18)" cx={r * .3} cy={-r * Math.sin(storm.latitude * Math.PI / 180)} rx={r * storm.wide} ry={r * storm.high} fill={css(storm.color)} stroke={css(storm.edge)} strokeWidth={r * .015} />}
+			<circle r={r} fill={`url(#${id}shine)`} /><circle r={r} fill={`url(#${id}night)`} /></>
+			: <circle r={r} fill={`url(#${id}light)`} />}
+		{r > 6 && !clouds && <g clipPath={`url(#${id}disk)`}>
+			<path transform={`scale(${r})`} fill={css(wet || ground === surface.cloud ? second : detail)} opacity={ground === surface.land ? .8 : ground === surface.water ? .3 : .4}
+				d="M-.95-.3C-.7-.62-.35-.5-.22-.3-.05-.08-.38.02-.42.2-.5.42-.72.3-.85.12ZM.1-.72C.35-.85.62-.6.7-.4.55-.2.3-.32.14-.42 0-.52-.02-.66.1-.72ZM.12.18C.4.02.72.16.68.4.6.7.3.86.14.7 0 .52-.06.3.12.18Z" />
+			{wet && <><ellipse cy={-r * .97} rx={r * .5} ry={r * .16} fill="#eef8ff" opacity=".85" /><ellipse cy={r * .98} rx={r * .42} ry={r * .13} fill="#eef8ff" opacity=".8" /></>}
 			<circle r={r} fill={`url(#${id}night)`} />
 		</g>}
-		{rings && <g transform="rotate(-18)">{half(true)}</g>}
+		{half(true)}
 	</g>;
 }
 
@@ -133,7 +114,7 @@ export function Star({ type = "G", x = 0, y = 0, r, glow = 3.4 }: { type?: StarC
 }
 
 /** What orbits: a planet by its `kind`, or another star by its class. */
-export type ArtPlanet = { label?: string; ring?: boolean } & ({ kind: PlanetKind | (string & {}) | null | undefined; star?: undefined } | { star: StarClass | (string & {}); kind?: undefined });
+export type ArtPlanet = { label?: string; picture?: Picture } & ({ kind: string | null | undefined; star?: undefined } | { star: StarClass | (string & {}); kind?: undefined });
 
 /**
  * A star and its planets on tilted orbits, as artwork for a hero. It shows the kinds and the order of
@@ -156,8 +137,8 @@ export function SystemArt({ name, star = "G", planets, children }: { name: strin
 		});
 	}, [name, planets]);
 	const orbits = (front: boolean) => placed.map(({ rx, ry }) => <path key={rx} d={`M${-rx} 0A${rx} ${ry} 0 0 ${front ? 0 : 1} ${rx} 0`} opacity={front ? .5 : .22} />);
-	const bodies = (front: boolean) => placed.filter(planet => planet.front === front).map(({ kind, star, ring, x, y, r, rx, label }) => <g key={rx}>
-		{star ? <Star type={star} x={x} y={y} r={r} /> : <Planet kind={kind} x={x} y={y} r={r} ring={ring} sun={Math.atan2(-y, -x) * 180 / Math.PI} />}
+	const bodies = (front: boolean) => placed.filter(planet => planet.front === front).map(({ kind, star, picture, x, y, r, rx, label }) => <g key={rx}>
+		{star ? <Star type={star} x={x} y={y} r={r} /> : <Planet kind={kind} {...picture} x={x} y={y} r={r} sun={Math.atan2(-y, -x) * 180 / Math.PI} />}
 		{label && <text x={x} y={y + r + 20} transform={`rotate(12 ${x} ${y})`} textAnchor="middle" fill="var(--soft)" fontSize="15" fontFamily="var(--font)">{label}</text>}
 	</g>);
 	return <svg viewBox="-590 -300 1040 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">

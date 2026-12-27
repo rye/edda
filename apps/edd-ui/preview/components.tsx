@@ -1,4 +1,5 @@
 import "../src/next/styles/index.css";
+import { planets } from "../src/next/orrery/looks";
 import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,8 +7,8 @@ import shell from "../src/next/shell.module.css";
 import {
 	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Chips, Choice, Choices, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu,
 	MenuItem, Meter, Notice, Panel, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Slots, Star, Stat, StatStrip, StationArt, StationIcon, SystemArt, SystemName, Table, Tabs, Tile, Verdict, careers, materialGrades,
-	materialKinds, planetLooks, starColors, useTab,
-	type Career, type Column, type Grade, type IconName, type Kind, type Option, type PlanetKind, type StarClass, type Tab,
+	materialKinds, starColors, useTab,
+	type Career, type Column, type Grade, type IconName, type Kind, type Option, type StarClass, type Tab,
 } from "../src/next/ui";
 import { LineChart, toggled, type Series } from "../src/next/ui/chart";
 import { lucide } from "../src/next/ui/icons/lucide";
@@ -176,7 +177,7 @@ function Components() {
 		<Panel title="Stars and planets" note="Drawn at any size, with the light from any side.">
 			<Row min="7.5rem" align="start">
 				{(Object.keys(starColors) as StarClass[]).map(type => <Sheet key={type} label={`Class ${type}`}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Star type={type} r={18} glow={2.7} /></svg></Sheet>)}
-				{(Object.keys(planetLooks) as PlanetKind[]).map(kind => <Sheet key={kind} label={kind.replaceAll("_", " ")}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Planet kind={kind} r={"ring" in planetLooks[kind] ? 23 : 38} /></svg></Sheet>)}
+				{Object.keys(planets).map(kind => <Sheet key={kind} label={kind.replaceAll("_", " ")}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Planet kind={kind} r={38} /></svg></Sheet>)}
 			</Row>
 		</Panel>
 		<Panel title="Stations" note="An icon and a drawing for each type. A site is drawn as far as it is built.">

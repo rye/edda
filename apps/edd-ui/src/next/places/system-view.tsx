@@ -10,13 +10,15 @@ import { milliseconds } from "../ui/time";
 import { words } from "../words";
 import { distance, explain, useCommanderPlace, useSites, validId, type SystemRecord } from "./api";
 import { BodiesPanel } from "./bodies";
-import { isBody, realRings } from "./body-tree";
+import { isBody } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
 import { classWords, count, people, powerName } from "./names";
 import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
 import styles from "./system-view.module.css";
 import { SystemMap } from "./system-map-slot";
 import { FeedHttpError } from "../feeds";
+import { pictureOf } from "../orrery/looks";
+import type { SystemBody } from "../orrery/system";
 
 type Part = "overview" | "map" | "bodies" | "stations";
 const light = (ly: number) => `${ly.toLocaleString("en", { maximumFractionDigits: ly < 100 ? 1 : 0 })} ly`;
@@ -36,7 +38,7 @@ function artwork(record?: SystemRecord): { star?: string | null; planets: ArtPla
 		planets: near.flatMap((body): ArtPlanet[] => {
 			if (body === stars[0] || !isBody(body) || moon(body.parent_id)) return [];
 			if (body.kind === "star") return [{ star: body.class ?? "M" }];
-			return body.class ? [{ kind: body.class, ring: realRings(body).length > 0 }] : [];
+			return body.class ? [{ kind: body.class, picture: pictureOf(body as SystemBody, record!.address) }] : [];
 		}),
 	};
 }

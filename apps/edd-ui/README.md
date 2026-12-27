@@ -188,6 +188,11 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   its barycenter. Its facts have a button that picks the speed at which one can see the two move. Two stars that would then
   turn more than once in a second are one point on their barycenter (`setPace` in `scene.ts`), and planets that are too fast
   leave only their orbit. As long as the time is another one than now, each panel has a way back, and phones keep the time bar.
+- `looks.ts` decides what a planet and its rings look like, in the orrery and in every small picture. The colors are made up,
+  but follow from what is reported: the class, the temperature, the helium and the rotation of a giant, and the class, the
+  size and the mass of a ring. `giants.ts` has the palettes and bands, and by hand the four giants of Sol, by their numbers
+  in that system. `profiles.ts` turns both into strips of colors once per body, which the shaders and the pictures share. A
+  ring that weighs little for its size is a faint veil. `ringSolidity` is how solid ordinary rings are drawn.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc

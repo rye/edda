@@ -9,10 +9,11 @@
 import type { Viewport } from "../explorer/camera";
 import { cross, length, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { radiusKm } from "./layout";
-import { lightOf, lookOf, ringLook, speckOf, starLook, surface, type Color } from "./looks";
+import { lightOf, ringColors, speckOf, starLook, surface, type Color, type Look } from "./looks";
+import { giantStrip, ringStrip, stripLength } from "./profiles";
 import type { Scene, Spots } from "./scene";
 import {
-	beltFragment, beltRocks, beltVertex, bodyFragment, bodyVertex, downFragment, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment,
+	beltFragment, beltRocks, beltVertex, bodyFragment, bodyVertex, downFragment, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment, mostStorms,
 	orbitFragment, orbitSegments, orbitVertex, pointFragment, ringFragment, ringSegments, ringVertex, screenVertex, skyFragment, skyVertex, stalkFragment, stalkVertex, upFragment,
 } from "./shaders";
 import { kmPerAu, lightSecondsPerAu, orbitOf } from "./system";
@@ -197,11 +198,32 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 		let orbitData = new Float32Array(), stalkData = new Float32Array();
 		/** What doesn't change as long as the system stays the same. */
-		let dressed: { scene: Scene; looks: ReturnType<typeof lookOf>[]; specks: Color[]; lights: (Color | undefined)[]; turned: { prime: Triple; side: Triple }[]; rings: Float32Array[] } | undefined;
+		let dressed: { scene: Scene; looks: Look[]; specks: Color[]; lights: (Color | undefined)[]; turned: { prime: Triple; side: Triple }[]; rings: Float32Array[]; storms: { sizes: Float32Array; eyes: Float32Array; edges: Float32Array }[]; layers: number[] } | undefined;
+		const strips = texture(gl.TEXTURE_2D_ARRAY, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+		const mostLayers = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number;
 		const dress = (scene: Scene) => {
 			const { entries } = scene.model;
-			const looks = entries.map(entry => lookOf(entry.body));
+			const looks = entries.map(entry => entry.look);
+			// One strip for each giant and then its rings. No known system has more than there can be.
+			const all: Float32Array[] = [], layers = entries.map(({ look, ringLooks }) => {
+				const own = all.length;
+				if (look.clouds || ringLooks.length) all.push(look.clouds ? giantStrip(look) : new Float32Array(stripLength * 4), ...ringLooks.map(ringStrip));
+				return own;
+			}).map(layer => Math.min(layer, mostLayers - 5));
+			const bytes = new Uint8Array(Math.min(mostLayers, all.length + 5) * stripLength * 4);
+			all.slice(0, mostLayers).forEach((strip, layer) => strip.forEach((part, place) => { bytes[layer * stripLength * 4 + place] = Math.round(255 * Math.min(1, Math.max(0, part))); }));
+			gl.bindTexture(gl.TEXTURE_2D_ARRAY, strips);
+			gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, stripLength, 1, bytes.length / stripLength / 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+			gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
 			return {
+				layers, storms: looks.map(({ clouds }) => {
+					const storms = clouds?.storms.slice(0, mostStorms) ?? [], turn = Math.PI / 180;
+					return {
+						sizes: new Float32Array(storms.flatMap(({ latitude, longitude, wide, high }) => [Math.sin(latitude * turn), longitude * turn, wide, high])),
+						eyes: new Float32Array(storms.flatMap(storm => storm.color)), edges: new Float32Array(storms.flatMap(storm => storm.edge)),
+					};
+				}),
 				scene, looks, specks: looks.map(speckOf), lights: entries.map(entry => entry.kind === "star" ? lightOf(entry.body) : undefined),
 				turned: scene.poles.map(aroundPole),
 				rings: entries.map(({ rings }, index) => new Float32Array(rings.length * 4).fill(looks[index]!.seed)),
@@ -220,7 +242,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				blooms.forEach((made, level) => size(made, Math.max(1, width >> level + 1), Math.max(1, height >> level + 1)));
 			}
 			if (dressed?.scene !== scene) dressed = dress(scene);
-			const { looks, specks, lights, turned, rings } = dressed;
+			const { looks, specks, lights, turned, rings, storms, layers } = dressed;
 			const { model, layout, shown: { place, screen, size: sizes, disc, pixels, visible } } = scene;
 			// Orbits and all that belongs to them are gone before the bodies have moved far.
 			const lines = detail * Math.max(0, 1 - 3.5 * flat.share);
@@ -315,7 +337,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform3f(body.at("pole"), ...poleOf(index));
 				gl.uniform1f(body.at("seed"), look.seed);
 				gl.uniform1f(body.at("rough"), look.rough);
-				gl.uniform1f(body.at("bands"), look.bands);
+				gl.uniform1f(body.at("layer"), layers[index]!);
+				const ovals = storms[index]!, stormy = ovals.sizes.length / 4;
+				gl.uniform1i(body.at("stormCount"), pixels[index]! > 12 ? stormy : 0);
+				if (stormy) {
+					gl.uniform4fv(body.at("storms[0]"), ovals.sizes);
+					gl.uniform3fv(body.at("eyes[0]"), ovals.eyes);
+					gl.uniform3fv(body.at("edges[0]"), ovals.edges);
+				}
 				gl.uniform1f(body.at("glow"), look.glow);
 				gl.uniform1f(body.at("share"), shareOf(index));
 				const entry = model.entries[index]!;
@@ -323,7 +352,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				entry.rings.forEach((one, number) => {
 					const [from, to] = ringSpan(scene, index, one.inner_radius_km!, one.outer_radius_km!);
 					const by = disc[index]! / sizes[index]!;
-					spans.set([from * by, to * by, ringDensity(one.class), ringSeed(look.seed, number)], number * 4);
+					spans.set([from * by, to * by, layers[index]! + 1 + number], number * 4);
 				});
 				const count = pixels[index]! > 9 ? Math.min(4, entry.rings.length) : 0;
 				gl.uniform1i(body.at("ringCount"), count);
@@ -417,7 +446,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 					gl.uniform3f(belt.at("pole"), ...scene.poles[index]!);
 					gl.uniform3f(belt.at("prime"), ...turned[index]!.prime);
 					gl.uniform3f(belt.at("side"), ...turned[index]!.side);
-					gl.uniform3f(belt.at("tint"), ...ringLook(one.class)[1]);
+					gl.uniform3f(belt.at("tint"), ...ringColors(one.class)[1]);
 					gl.uniform2f(belt.at("span"), inner, outer);
 					gl.uniform1f(belt.at("seed"), looks[index]!.seed * 0.5 + number * 0.1);
 					gl.uniform1f(belt.at("ratio"), ratio);
@@ -443,12 +472,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 					gl.uniform3f(ring.at("shine"), ...shine);
 					gl.uniform1f(ring.at("share"), shareOf(index));
 					model.entries[index]!.rings.forEach((one, number) => {
-						const [base, second] = ringLook(one.class);
-						gl.uniform3f(ring.at("base"), ...base);
-						gl.uniform3f(ring.at("second"), ...second);
 						gl.uniform2f(ring.at("span"), ...ringSpan(scene, index, one.inner_radius_km!, one.outer_radius_km!));
-						gl.uniform1f(ring.at("seed"), ringSeed(looks[index]!.seed, number));
-						gl.uniform1f(ring.at("dense"), ringDensity(one.class));
+						gl.uniform1f(ring.at("seed"), model.entries[index]!.ringLooks[number]!.seed);
+						gl.uniform1f(ring.at("layer"), layers[index]! + 1 + number);
 						gl.drawArrays(gl.TRIANGLE_STRIP, 0, 2 * (ringSegments + 1));
 					});
 				}
@@ -550,5 +576,3 @@ function ringSpan(scene: Scene, index: number, inner: number, outer: number): [n
 	const [from, to] = [reach(inner), reach(outer)];
 	return [from, Math.max(to, from + 0.02)];
 }
-const ringDensity = (name: string | null | undefined) => /icy/i.test(name ?? "") ? 0.95 : 0.8;
-const ringSeed = (seed: number, number: number) => (seed * 13.7 + number * 0.37) % 1;

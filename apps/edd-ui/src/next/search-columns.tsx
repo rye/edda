@@ -176,7 +176,7 @@ const station: Column = {
 };
 const body: Column = {
 	id: "body", label: "Body", value: row => row.body_name ?? null,
-	cell: row => named(<BodyArt body={{ body_id: Number(row.body_id), kind: "planet", class: row.sub_type }} size="2rem" tight />,
+	cell: row => named(<BodyArt body={{ body_id: Number(row.body_id), name: row.body_name, kind: "planet", class: row.sub_type }} address={row.system_address} size="2rem" tight />,
 		<Link to="/system/$address" params={{ address: row.system_address }} search={{ tab: "bodies" } as never}>{row.body_name ?? "Unnamed body"}</Link>, classWords({ class: row.sub_type })),
 };
 

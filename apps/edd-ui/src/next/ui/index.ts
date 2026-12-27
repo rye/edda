@@ -1,6 +1,6 @@
 /** The dashboard's components. Every page is built from these; see "Components" in the README. */
 export { Ago } from "./ago";
-export { Planet, Star, StarField, SystemArt, planetLook, planetLooks, starClass, starColors, type ArtPlanet, type PlanetKind, type StarClass } from "./art";
+export { Planet, Star, StarField, SystemArt, starClass, starColors, type ArtPlanet, type StarClass } from "./art";
 export { Badge, type Tone } from "./badge";
 export { Banner } from "./banner";
 export { Button, ButtonLink } from "./button";

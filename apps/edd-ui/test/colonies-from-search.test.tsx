@@ -1,19 +1,20 @@
 // The way from a found system to its plan, for those with and without a commander.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { emptyColony, emptyColonyRecord } from "../preview/colonies";
 import { answerSearch } from "../preview/search";
-import { memoryStore, storage } from "../src/next/commander/colonies/store";
+import { browserKey, type Kept } from "../src/next/commander/colonies/keep";
 import { openCommander } from "./commander-page";
 
 let page: Awaited<ReturnType<typeof openCommander>> | undefined;
-beforeEach(() => { storage.current = memoryStore(); });
 afterEach(async () => { await page?.close(); page = undefined; });
 
 /** Larger than a number of JavaScript can hold exactly. */
 const address = "9223372036854775801";
 const others = (name: string | null, commanders?: object[]) => (path: string): object | undefined => {
 	if (path === "/v1/dashboard/commanders") return commanders && { commanders };
+	// The server has no accounts, so the browser keeps the plans.
+	if (path === "/v1/dashboard/colony-plans") return { kept: "browser", most: 100 };
 	if (path.endsWith("/read-systems")) return { systems: [{ ...emptyColonyRecord, address, name }] };
 	if (path.endsWith("/galaxy/colonies")) {
 		const answer = answerSearch(path, { radius_ly: 100 })!.body as { rows: object[] };
@@ -21,6 +22,7 @@ const others = (name: string | null, commanders?: object[]) => (path: string): o
 	}
 	return undefined;
 };
+const plans = () => (JSON.parse(localStorage.getItem(browserKey) ?? "[]") as Kept[]).map(({ plan }) => plan);
 const text = () => page!.text().replace(/\s+/g, " ");
 const link = () => page!.all<HTMLAnchorElement>(".search-card a").find(({ textContent }) => textContent === "Plan this colony");
 async function follow() {
@@ -37,7 +39,8 @@ test("a found system opens in the planner, and its plan begins there", async () 
 	expect(text()).toContain(`What do you want from ${emptyColony.name}`);
 	expect(page.sent.some(body => JSON.parse(body).systems?.[0] === address)).toBeTrue();
 	await page.click(page.find("main button", "Start with these 3, Steel"));
-	const [plan] = await storage.current.list("0");
+	await page.until(() => plans().length === 1);
+	const [plan] = plans();
 	expect([plan!.system.address, plan!.steps.length]).toEqual([address, 3]);
 });
 
@@ -45,7 +48,8 @@ test("a system that nobody named can be planned too", async () => {
 	page = await openCommander("/search?mode=colonies", undefined, undefined, others(null));
 	await follow();
 	await page.click(page.find("main button", "Start with these 3, Steel"));
-	expect((await storage.current.list("0"))[0]!.system).toEqual({ address, name: `System ${address}` });
+	await page.until(() => plans().length === 1);
+	expect(plans()[0]!.system).toEqual({ address, name: `System ${address}` });
 });
 
 test("without a commander a plan begins as well, and nothing seems to be broken", async () => {
@@ -61,7 +65,8 @@ test("without a commander a plan begins as well, and nothing seems to be broken"
 	expect(asked.some(path => path.includes("/construction?"))).toBeTrue();
 	expect(text()).not.toContain("could not be loaded");
 	await page.click(page.find("main button", "Start with these 3, Steel"));
-	expect((await storage.current.list("0"))[0]!.system.address).toBe(address);
+	await page.until(() => plans().length === 1);
+	expect(plans()[0]!.system.address).toBe(address);
 });
 
 test("if the list of commanders could not be read, the plan says what may be missing", async () => {

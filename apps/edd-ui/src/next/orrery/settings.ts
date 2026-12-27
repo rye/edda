@@ -14,10 +14,27 @@ export const usualOptions: Options = { scale: "true", grid: true, stalks: false,
 export const speeds = [
 	{ rate: 1, name: "Real time" }, { rate: 3_600, name: "1 hour a second" }, { rate: 21_600, name: "6 hours a second" }, { rate: 86_400, name: "1 day a second" },
 	{ rate: 604_800, name: "1 week a second" }, { rate: 2_592_000, name: "30 days a second" }, { rate: 31_536_000, name: "1 year a second" },
+	{ rate: 315_360_000, name: "10 years a second" }, { rate: 3_153_600_000, name: "100 years a second" }, { rate: 31_536_000_000, name: "1,000 years a second" },
 ] as const;
+/** About how many seconds an orbit takes that somebody wants to watch. */
+const watchSeconds = 15;
+/** The speed at which an orbit of so many days is best to watch. */
+export const speedFor = (days: number) => speeds.map(({ rate }) => ({ rate, off: Math.abs(Math.log(Math.abs(days) * 86_400 / rate / watchSeconds)) })).reduce((best, next) => next.off < best.off ? next : best).rate;
+
+/**
+ * The fewest seconds in which one can follow an orbit, and more of them for somebody who asked
+ * for less motion. What is faster would only flicker, above all two bright stars.
+ */
+const leastSeconds = { star: [1, 3], other: [1 / 6, 1 / 2] } as const;
+/** Whether an orbit of so many days is too fast to follow at a speed. Nothing is while the time stands still, or if nobody knows how long it takes. */
+export const tooFast = (days: number, rate: number, still: boolean, kind: keyof typeof leastSeconds = "star") => Math.abs(days) * 86_400 < Math.abs(rate) * leastSeconds[kind][+still];
 
 /** Milliseconds, like `Date.now()`, and simulated seconds in a second. */
 export type Clock = { time: number; rate: number; playing: boolean };
+/** Closer than this to the real time, it is the real time. */
+const nowMs = 3_000;
+export const isLive = ({ time, rate, playing }: Clock) => playing && rate === 1 && Math.abs(time - Date.now()) < nowMs;
+export const realTime = (): Clock => ({ time: Date.now(), rate: 1, playing: true });
 
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });

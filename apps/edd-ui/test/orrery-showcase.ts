@@ -163,6 +163,57 @@ export const binary: OrreryRecord = {
 	stations: [{ id: "11", name: "Candlewick Station", type: "outpost", arrival_ls: 1_920, body_id: 8 }],
 };
 
+type Circled = [apart: number, eccentricity: number, inclination: number, node: number, periapsis: number, anomaly: number];
+/** The orbits of two around their barycenter. The one with more mass is closer to it. */
+const pairOf = (one: number, other: number, [apart, ...rest]: Circled) => {
+	const mass = one + other, [mine, yours] = [[apart * other / mass, ...rest], [apart * one / mass, ...rest]] as [Orbit, Orbit];
+	yours[4] = (yours[4] + 180) % 360;
+	return [mine, yours].map(orbit => ({ ...around(mass, orbit), orbital_period_days: 365.25 * Math.sqrt(apart ** 3 / mass), scanned_at: scanned }));
+};
+const star = (body_id: number, parent_id: number, name: string, kind: string, subclass: number, radius_km: number, arrival_ls: number, orbit: object, rest: Partial<SystemBody> = {}): SystemBody =>
+	({ body_id, parent_id, name, kind: "star", class: kind, subclass, luminosity: "V", radius_km, arrival_ls, axial_tilt_deg: 3, ...orbit, ...rest });
+const main = { main_star: true };
+
+const [vergeAB, vergeC] = pairOf(2.02, 0.44, [430, 0.21, 9, 120, 60, 75]), [vergeA, vergeB] = pairOf(1.21, 0.81, [1.18, 0.33, 49, 25, 140, 300]);
+/** Two stars that take most of a year around each other on a tilted orbit, with planets around one and around both, and a third star far away. */
+export const triple: OrreryRecord = {
+	address: "36028797018964007", name: "Amber Verge", body_count: 11,
+	bodies: [
+		{ body_id: 0, kind: "barycenter" }, { body_id: 1, parent_id: 0, kind: "barycenter", ...vergeAB },
+		star(2, 1, "Amber Verge A", "G", 0, 790_000, 0, vergeA!, main), star(3, 1, "Amber Verge B", "K", 2, 560_000, 590, vergeB!), star(4, 0, "Amber Verge C", "M", 2, 340_000, 214_000, vergeC!),
+		body(5, 2, "Amber Verge A 1", "metal_rich", 2_900, 1.21, [0.07, 0.01, 3, 10, 40, 80], { landable: true }),
+		body(6, 3, "Amber Verge B 1", "rocky", 1_900, 0.81, [0.04, 0.02, 1, 60, 10, 200], { landable: true }),
+		body(7, 3, "Amber Verge B 2", "high_metal_content", 4_400, 0.81, [0.09, 0.01, 2, 160, 90, 20]),
+		body(8, 1, "Amber Verge AB 1", "gas_giant_class_3", 71_000, 2.02, [3.1, 0.05, 2, 15, 120, 60]),
+		body(9, 1, "Amber Verge AB 2", "gas_giant_class_2", 66_000, 2.02, [4.6, 0.03, -1, 80, 30, 190], { axial_tilt_deg: 14, rings: [ring(1, "Amber Verge AB 2 A Ring", "icy", 90_000, 150_000)] }),
+		body(10, 1, "Amber Verge AB 3", "icy", 5_100, 2.02, [7.4, 0.06, 4, 200, 60, 310], { landable: true }),
+		body(11, 4, "Amber Verge C 1", "icy", 2_300, 0.44, [0.6, 0.04, 2, 20, 60, 100], { landable: true }),
+	],
+	stations: [{ id: "71", name: "Finch Depot", type: "coriolis", arrival_ls: 1_610, body_id: 8 }],
+};
+
+const [ovalA, ovalB] = pairOf(1.05, 0.7, [9.2, 0.78, 28, 70, 200, 150]);
+/** Two stars on long ellipses, which come nine times as close as they get far, and a planet around each. */
+export const eccentric: OrreryRecord = {
+	address: "36028797018964008", name: "Quarry Lamp", body_count: 4,
+	bodies: [
+		{ body_id: 0, kind: "barycenter" }, star(1, 0, "Quarry Lamp A", "G", 4, 720_000, 0, ovalA!, main), star(2, 0, "Quarry Lamp B", "K", 6, 500_000, 7_600, ovalB!),
+		body(3, 1, "Quarry Lamp A 1", "rocky", 5_400, 1.05, [0.31, 0.02, 1, 30, 10, 40], { landable: true }), body(4, 2, "Quarry Lamp B 1", "icy", 3_700, 0.7, [0.24, 0.03, 2, 90, 70, 250], { landable: true }),
+	],
+};
+
+const [weirAB, weirCD] = pairOf(1.9, 1.3, [38, 0.12, 14, 40, 20, 210]), [weirA, weirB] = pairOf(1, 0.9, [0.7, 0.05, 22, 10, 30, 80]), [weirC, weirD] = pairOf(0.7, 0.6, [1.6, 0.4, 35, 100, 250, 10]);
+/** Two pairs that circle each other, and a planet around all four. */
+export const quadruple: OrreryRecord = {
+	address: "36028797018964009", name: "Hollow Weir", body_count: 7,
+	bodies: [
+		{ body_id: 0, kind: "barycenter" }, { body_id: 1, parent_id: 0, kind: "barycenter", ...weirAB }, { body_id: 2, parent_id: 0, kind: "barycenter", ...weirCD },
+		star(3, 1, "Hollow Weir A", "F", 8, 810_000, 0, weirA!, main), star(4, 1, "Hollow Weir B", "G", 2, 690_000, 350, weirB!), star(5, 2, "Hollow Weir C", "K", 4, 520_000, 19_000, weirC!), star(6, 2, "Hollow Weir D", "K", 9, 470_000, 19_400, weirD!),
+		body(7, 1, "Hollow Weir AB 1", "water_world", 6_100, 1.9, [3.4, 0.02, 1, 10, 20, 30]), body(8, 2, "Hollow Weir CD 1", "rocky", 3_100, 1.3, [6.1, 0.04, 1, 70, 60, 130], { landable: true }),
+		body(9, 0, "Hollow Weir ABCD 1", "ice_giant", 25_000, 3.2, [120, 0.03, 2, 40, 90, 270]),
+	],
+};
+
 /** One of each class of star and planet in a row, to look at them side by side. */
 export const specimens = (classes: readonly string[]): OrreryRecord => ({
 	address: "36028797018964003", name: "Specimen", bodies: [

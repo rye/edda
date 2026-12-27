@@ -10,13 +10,12 @@ import type { Viewport } from "../explorer/camera";
 import { cross, length, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { radiusKm } from "./layout";
 import { lightOf, lookOf, ringLook, speckOf, starLook, surface, type Color } from "./looks";
-import { eccentricAnomaly } from "./orbits";
 import type { Scene, Spots } from "./scene";
 import {
 	beltFragment, beltRocks, beltVertex, bodyFragment, bodyVertex, downFragment, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment,
 	orbitFragment, orbitSegments, orbitVertex, pointFragment, ringFragment, ringSegments, ringVertex, screenVertex, skyFragment, skyVertex, stalkFragment, stalkVertex, upFragment,
 } from "./shaders";
-import { kmPerAu, lightSecondsPerAu } from "./system";
+import { kmPerAu, lightSecondsPerAu, orbitOf } from "./system";
 
 export type Picture = {
 	scene: Scene;
@@ -361,18 +360,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				const shows = lines && scene.orbitShows(index, view) * lines * (0.22 + 0.78 / (1 + (past / 12) ** 2));
 				if (shows <= 0.004) continue;
 				const entry = model.entries[index]!;
-				const { axes, eccentricity, parent } = node;
+				const { axes } = node;
 				const by = layout.orbit[index]! * unit;
-				const placed = node.place !== "unknown";
-				const turns = placed ? (time - node.epoch) / 86_400_000 / node.period : 0;
-				const anomaly = placed ? eccentricAnomaly((node.phase + turns - Math.trunc(turns)) * 2 * Math.PI, eccentricity) : 0;
-				const start = placed ? at(index) : at(parent).map((middle, axis) => middle + axes[axis]! * by * (1 - eccentricity));
-				const marked = index === selected || index === hovered;
+				const { start, anomaly, trail } = scene.orbitLine(index, time);
+				const marked = orbitOf(model, index, selected) || orbitOf(model, index, hovered);
+				// That of a pair is as clear as that of a star, unless the camera is beside the pair and it leads out of the view.
 				const tint = marked ? pale : entry.kind === "star" ? amber.map((part, one) => (part + lights[index]![one]!) / 2) : amber;
-				const strength = (marked ? 1.35 : entry.kind === "barycenter" ? 0.4 : entry.moon ? 0.72 : 0.95) * (node.orbit === "approximate" && !marked ? 0.75 : 1);
+				const strength = (marked ? 1.35 : entry.kind === "barycenter" ? 0.4 + (entry.pair ? 0.55 / (1 + (past / 0.4) ** 4) : 0) : entry.moon ? 0.72 : 0.95) * (node.orbit === "approximate" && !marked ? 0.75 : 1);
 				orbitData.set([
-					...start, axes[0]! * by, axes[1]! * by, axes[2]! * by, axes[3]! * by, axes[4]! * by, axes[5]! * by,
-					Math.cos(anomaly), Math.sin(anomaly), placed && node.period < 0 ? -1 : 1, +placed, ...tint, shows * strength,
+					...times(start, unit), axes[0]! * by, axes[1]! * by, axes[2]! * by, axes[3]! * by, axes[4]! * by, axes[5]! * by,
+					Math.cos(anomaly), Math.sin(anomaly), trail, +(node.place !== "unknown"), ...tint, shows * strength,
 				], count++ * orbitFloats);
 			}
 			if (count) {
@@ -406,7 +403,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 			// Belts and rings, the farthest first.
 			for (const { index, belts } of model.entries) {
-				if (!belts.length || Number.isNaN(place[index * 3]) || lines <= 0) continue;
+				if (!belts.length || Number.isNaN(place[index * 3]) || lines <= 0 || scene.away[index]) continue;
 				belts.forEach((one, number) => {
 					const by = layout.belt[index]![number]! * unit / kmPerAu;
 					const outer = one.outer_radius_km! * by;

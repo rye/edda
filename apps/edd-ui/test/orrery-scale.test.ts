@@ -95,7 +95,7 @@ test("bodies grow with the zoom until the whole system is in view, and never fas
 	for (const [record, port] of [[wide, viewport], [wide, phone], [showcase, viewport], [compact, viewport], [binary, viewport], [largeSystem, viewport]] as const) {
 		const { scene } = made(record);
 		const end = first(scene, port);
-		const { pixels, visible } = scene.shown;
+		const { pixels, visible } = scene.shown, entry = (index: number) => scene.model.entries[index]!;
 		scene.view(end, port, undefined, 1, Infinity, end.distance);
 		const largest = pixels.slice(), shown = visible.slice();
 		let before = largest;
@@ -105,7 +105,8 @@ test("bodies grow with the zoom until the whole system is in view, and never fas
 				// Other stars and what is around them can be beside the camera, which passes them.
 				if (!shown[index] || !before[index] || scene.shown.screen[index * 3 + 2]! < distance / 2) return;
 				// Farther away, everything is seen more from the front, which moves the near ones back a little.
-				expect(before[index]! / now).toBeGreaterThan(0.98);
+				// A star that gives way to another one gets a little smaller on the way in.
+				expect(before[index]! / now).toBeGreaterThan(entry(index).kind === "star" ? 0.97 : 0.98);
 				expect(before[index]! / now).toBeLessThan(step * 1.02);
 			});
 			before = pixels.slice();
@@ -113,7 +114,8 @@ test("bodies grow with the zoom until the whole system is in view, and never fas
 		// They start as points.
 		scene.model.entries.forEach(({ kind }, index) => {
 			if (kind === "planet" && shown[index]) expect(before[index]!).toBeLessThan(2.7);
-			if (kind === "star" && shown[index] && largest[index]) expect(before[index]!).toBeLessThan(largest[index]! + 0.01);
+			// Two stars give way to each other close up.
+			if (kind === "star" && shown[index] && largest[index]) expect(before[index]!).toBeLessThan(largest[index]! + (scene.model.orrery.nodes[index]!.partner < 0 ? 0.01 : 1));
 		});
 	}
 	expect(grownAt("planet", 10, 10)).toBe(1);
@@ -192,14 +194,14 @@ test("the first view fits its kind of system", () => {
 	// All of seven close planets.
 	const close = seen(compact);
 	expect([1, 2, 3, 4, 5, 6, 7].map(close.visible)).toEqual([1, 1, 1, 1, 1, 1, 1]);
-	// The main one of two stars that are 1,050 astronomical units apart.
+	// Both of two stars that are 1,050 astronomical units apart. Their planets are too close to them to show.
 	const far = seen(apart);
-	expect(far.from.focus).toBe(far.at(1));
-	expect(far.from.distance).toBeLessThan(40);
-	expect([3, 4, 5, 6].map(far.visible)).toEqual([1, 1, 1, 1]);
-	// The planets around two stars, of which the larger one stands for both.
+	expect(far.from.focus).toBe(far.at(0));
+	expect([1, 2, 3, 4, 5, 6].map(far.visible)).toEqual([1, 1, 0, 0, 0, 0]);
+	// Two close stars with what orbits both, and not the third one far away.
 	const pair = seen(binary);
-	expect([2, 3, 6, 8, 10].map(pair.visible)).toEqual([1, 0, 1, 1, 1]);
+	expect(pair.from.focus).toBe(pair.at(1));
+	expect([2, 3, 6, 8, 10].map(pair.visible)).toEqual([1, 1, 1, 1, 1]);
 	// A phone shows the inner planets rather than nothing but giants.
 	const small = seen(wide, phone);
 	expect([2, 3, 5, 6].map(small.visible)).toEqual([1, 1, 1, 1]);

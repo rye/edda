@@ -18,7 +18,7 @@ import type { Chart } from "./map-layout";
 import { hiddenAt, Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, sharesOf, stillMotion, usualOptions, type Clock, type Options } from "./settings";
 import type { Frame } from "./sizes";
-import { hostOf, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
+import { hostOf, inPair, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
 
 /** Part of the canvas that panels cover, in CSS pixels. */
 export type Insets = { left: number; top: number; right: number; bottom: number };
@@ -39,6 +39,8 @@ export type Report = {
 	/** Stars and planets that a view of most of the system leaves out. */
 	outside: number;
 	clock: Clock;
+	/** What moves too fast to show: anything that one could see otherwise, and the selected body. */
+	left: { any: boolean; selected: boolean };
 };
 export type Events = {
 	select: (index: number) => void;
@@ -68,6 +70,11 @@ const labelFade = 4;
 const earlyLabels = 4;
 const doubleClickMs = 350;
 
+/** The radius in pixels of the mark on the barycenter of two stars. */
+const markPixels = 5;
+/** No date is farther from 1970 than a little more than this, in milliseconds. */
+const lastTime = 8e15;
+
 /** The most pixels that a star is enlarged to as long as nobody knows what is around it. */
 const unknownStar = 10;
 /** How many pixels past the edge of a body a finger still reaches it. That makes the smallest one more than 44 pixels wide. */
@@ -87,7 +94,7 @@ export function barOf(scale: number): Report["bar"] {
 
 /** The camera on the way from the galaxy map. The main star stays on that of the map as long as one can see it, even if the middle is next to it. */
 export function cameraOnWay(scene: Scene, camera: OrreryCamera, share: number, distance: number, leaving: Triple = none): OrreryCamera {
-	const main = scene.placeOf(scene.model.order[0] ?? camera.focus) ?? none, home = scene.placeOf(camera.focus) ?? none;
+	const main = scene.placeOf(scene.model.main < 0 ? camera.focus : scene.model.main) ?? none, home = scene.placeOf(camera.focus) ?? none;
 	const { aside } = mixAt(share);
 	return { ...camera, distance, offset: add(times(leaving, aside), times(minus(main, home), 1 - aside)) };
 }
@@ -228,8 +235,8 @@ export class Engine {
 		this.known = known;
 		const before = more && this.approach.share > 0 && this.view ? this.scene : undefined;
 		this.scene = new Scene(model);
-		const main = model.order[0];
-		if (before && main !== undefined && !stillMotion()) {
+		const { main } = model;
+		if (before && main >= 0 && !stillMotion()) {
 			const { screen, pixels } = before.shown, { root } = before.model.orrery;
 			const at = new Float64Array(this.scene.count * 3).fill(NaN);
 			at.set([screen[root * 3]!, screen[root * 3 + 1]!, pixels[root]!], main * 3);
@@ -306,13 +313,23 @@ export class Engine {
 		this.refit(() => { this.viewport = viewport; });
 	}
 
-	/** Changes the room for the view, which goes on showing the whole system if it did. */
+	/** Changes the room for the view, which goes on showing the whole system or both orbits of a pair if it did. */
 	private refit(change: () => void) {
-		const { fitted } = this;
+		const { fitted, paired } = this;
 		change();
 		if (this.scene) this.start = this.scene.frame(this.home, this.free);
 		if (fitted) this.camera = { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole };
+		else if (paired) this.visit(this.selected);
 		this.draw();
+	}
+
+	/** Whether the view shows the selected pair, or is on its way there, and nobody has changed it. */
+	private get paired() {
+		const { scene, selected, flight, approach } = this;
+		const both = selected >= 0 && approach.share === 1 ? scene?.pairFrame(selected) : undefined;
+		if (!both) return false;
+		const { focus, offset, distance } = flight ? flight.path.at(flight.path.duration) : this.camera;
+		return focus === selected && offset.every(value => value === 0) && Math.abs(distance / this.framed(both) - 1) < 0.02;
 	}
 
 	/** Whether this is the first view of the system, and nobody has changed it. */
@@ -436,6 +453,8 @@ export class Engine {
 		if (!scene) return;
 		if (index < 0) return this.fly({ ...this.camera, focus: this.home, offset: none, distance: this.everything }, undefined, true);
 		const anchor = scene.anchorOf(index);
+		const both = anchor === index ? scene.pairFrame(index) : undefined;
+		if (both) return this.fly({ ...this.camera, focus: index, offset: none, distance: this.framed(both) }, undefined, true);
 		// Nobody knows where it is: show all of its orbit.
 		const node = scene.model.orrery.nodes[index]!;
 		const distance = anchor === index ? scene.fit(index, this.free, near)
@@ -540,7 +559,15 @@ export class Engine {
 		if (scene) this.camera = refocus(this.camera, index, scene.placeOf(this.camera.focus) ?? none, scene.placeOf(index) ?? none);
 	}
 
-	/** The body at a pixel, or -1. */
+	/** The barycenters that have a mark on the screen, and how much of it. */
+	private marks(scene: Scene, view: Lens) {
+		return scene.model.entries.flatMap(({ index, pair }) => {
+			const shows = pair ? scene.markShows(index, view) : 0;
+			return shows > 0.02 ? [{ index, shows, x: scene.shown.screen[index * 3]!, y: scene.shown.screen[index * 3 + 1]! }] : [];
+		});
+	}
+
+	/** The body or pair of stars at a pixel, or -1. */
 	private at(pixel: ScreenPoint, slack: number) {
 		const { scene } = this;
 		if (!scene) return -1;
@@ -549,7 +576,11 @@ export class Engine {
 		for (const index of scene.model.order) {
 			if (pixels[index]! > 0 && visible[index]! > 0.4) targets.push({ id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]!, depth: screen[index * 3 + 2]! });
 		}
-		return pick(targets, this.labels, pixel, slack);
+		if (this.view) for (const { index, shows, x, y } of this.marks(scene, this.view)) {
+			if (shows > 0.4) targets.push({ id: index, x, y, radius: markPixels, depth: screen[index * 3 + 2]! });
+		}
+		const found = pick(targets, this.labels, pixel, slack);
+		return found < 0 ? found : scene.meant(found);
 	}
 
 	pointerDown(id: number, pixel: ScreenPoint, shifted: boolean) {
@@ -670,6 +701,7 @@ export class Engine {
 		if (clock.playing) {
 			clock.time = clock.rate === 1 ? clock.time + elapsed : clock.time + Math.min(elapsed, 100) * clock.rate;
 			moving = clock.rate > 1;
+			if (Math.abs(clock.time) > lastTime) [clock.time, clock.playing] = [Math.sign(clock.time) * lastTime, false];
 		}
 		if (!scene) return;
 		if (this.approach.share <= 0) {
@@ -689,6 +721,7 @@ export class Engine {
 			scene.rescale(this.shares);
 			moving = true;
 		}
+		scene.setPace(clock.playing ? clock.rate : 0, stillMotion());
 		scene.move(clock.time);
 		if (this.flight) {
 			const since = performance.now() - this.flight.start;
@@ -785,6 +818,7 @@ export class Engine {
 			bar: this.shares.compressed < 0.001 && this.open.now === 1 ? barOf(view.focal / distance) : undefined,
 			estimated: scene.model.order.some(index => placeAt(scene.model.orrery.nodes[index]!, this.clock.time) === "approximate" && scene.shown.visible[index]! > 0.9),
 			real: scene.lifelike(this.viewport),
+			left: { any: scene.leavesOut, selected: scene.away[this.selected] === 1 },
 			outside: wide ? scene.outside({ left, top, right: this.viewport.width - right, bottom: this.viewport.height - bottom }) : 0,
 		};
 	}
@@ -802,11 +836,12 @@ export class Engine {
 	}
 
 	/** Where names must not be: on bodies, nor on the brightest light around a star. */
-	private drawnBodies(scene: Scene) {
+	private drawnBodies(scene: Scene, marks: readonly { index: number; x: number; y: number }[]) {
 		const { screen, pixels, visible } = scene.shown;
-		return scene.model.order.filter(index => pixels[index]! > 0 && visible[index]! > 0.05).map(index => ({
+		const bodies = scene.model.order.filter(index => pixels[index]! > 0 && visible[index]! > 0.05).map(index => ({
 			id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: scene.model.entries[index]!.kind === "star" ? pixels[index]! * 1.7 + 4 : pixels[index]!,
 		}));
+		return [...bodies, ...marks.map(({ index, x, y }) => ({ id: index, x, y, radius: markPixels }))];
 	}
 
 	/** Writes names next to their bodies. True while some of them fade. */
@@ -836,13 +871,15 @@ export class Engine {
 		const texts = new Map<number, { name: string; notes: string[] }>();
 		const requests: LabelRequest[] = [];
 		for (const index of order) {
-			const chosen = index === this.selected || index === this.hovered;
-			if (!entries[index]!.name || !(pixels[index]! > 0) || visible[index]! < 0.9 || !options.names && !chosen) continue;
-			const { body, kind, name, moon, stations } = entries[index]!;
+			// Two stars that are too close to tell apart have the name of both.
+			const as = index === this.selected ? index : scene.meant(index);
+			const chosen = [index, as].some(one => one === this.selected || one === this.hovered);
+			if (!entries[as]!.name || !(pixels[index]! > 0) || visible[index]! < 0.9 || !options.names && !chosen) continue;
+			const { body, kind, moon, stations } = entries[index]!, { name } = entries[as]!;
 			const notes: string[] = [];
 			if (body.arrival_ls != null && body.arrival_ls > 0 && (!moon || chosen || pixels[index]! > 9)) notes.push(lightSeconds(body.arrival_ls));
 			const hidden = hiddenAt(scene.model, visible, index);
-			for (const [one, count] of [["star", hidden.filter(at => entries[at]!.kind === "star").length], ["planet", hidden.filter(at => entries[at]!.kind !== "star" && !entries[at]!.moon).length], ["moon", hidden.filter(at => entries[at]!.moon).length]] as const) {
+			for (const [one, count] of [["star", hidden.filter(at => entries[at]!.kind === "star" && !(as !== index && inPair(scene.model, as, at))).length], ["planet", hidden.filter(at => entries[at]!.kind !== "star" && !entries[at]!.moon).length], ["moon", hidden.filter(at => entries[at]!.moon).length]] as const) {
 				if (count) notes.push(`+${count} ${one}${count === 1 ? "" : "s"}`);
 			}
 			if (stations.length && pixels[index]! <= 26 && !chosen) notes.push(`${stations.length} ${stations.length === 1 ? "station" : "stations"}`);
@@ -857,12 +894,23 @@ export class Engine {
 				weight: (kind === "star" ? 200 : moon ? 0 : 100) + Math.min(90, pixels[index]!) + (index === this.hovered ? 500 : 0), always: index === this.selected,
 			});
 		}
+		const marks = this.marks(scene, view);
+		for (const { index, shows, x, y } of marks) {
+			const chosen = index === this.selected || index === this.hovered, { name } = entries[index]!;
+			if (shows < 0.9 || !options.names && !chosen) continue;
+			texts.set(index, { name, notes: ["barycenter"] });
+			requests.push({
+				id: index, x, y, radius: markPixels, width: Math.max(measure(name, "name"), measure("barycenter", "note")) + 4, height: 17,
+				// Without the word, the name could be that of one more star.
+				below: 14, together: true, weight: 250 + (index === this.hovered ? 500 : 0), always: index === this.selected,
+			});
+		}
 		const { left, top, right, bottom } = this.insets;
 		const bounds = { left: left + 6, top: top + 6, right: viewport.width - right - 6, bottom: viewport.height - bottom - 6 };
 		if (this.traces?.width !== viewport.width || this.traces.height !== viewport.height) this.traces = new Traces(viewport.width, viewport.height);
 		this.traces.clear();
 		scene.trace(view, (x0, y0, x1, y1) => this.traces!.add(x0, y0, x1, y1));
-		this.labels = placeLabels(requests, bounds, { previous: this.slots, traces: this.traces, bodies: this.drawnBodies(scene), most: settled ? undefined : earlyLabels });
+		this.labels = placeLabels(requests, bounds, { previous: this.slots, traces: this.traces, bodies: this.drawnBodies(scene, marks), most: settled ? undefined : earlyLabels });
 		this.slots.clear();
 		let fading = false;
 		const now = new Set<number>();
@@ -881,7 +929,7 @@ export class Engine {
 			const fade = stillMotion() ? 1 : Math.min(1, before + Math.max(elapsed, 8) / 1000 * labelFade);
 			this.fades.set(id, fade);
 			if (fade < 1) fading = true;
-			const chosen = id === this.selected || id === this.hovered;
+			const chosen = [id, scene.meant(id)].some(one => one === this.selected || one === this.hovered);
 			ink.globalAlpha = fade * detail * Math.min(1, visible[id]! * 1.4 - 0.4) * (entries[id]!.moon && !chosen ? 0.85 : 1);
 			ink.beginPath();
 			ink.moveTo(x0, y0);
@@ -908,13 +956,27 @@ export class Engine {
 			ink.globalAlpha = alpha * this.notes;
 			text.notes.forEach((note, place) => write(note, y1 + 12 + place * 14, "note", colors.muted));
 		}
+		for (const { index, shows, x, y } of marks) {
+			const chosen = index === this.selected || index === this.hovered;
+			ink.globalAlpha = detail * shows;
+			ink.strokeStyle = chosen ? colors.accent : colors.text;
+			ink.lineWidth = 1.4;
+			ink.beginPath();
+			ink.moveTo(x - markPixels, y);
+			ink.lineTo(x + markPixels, y);
+			ink.moveTo(x, y - markPixels);
+			ink.lineTo(x, y + markPixels);
+			ink.stroke();
+		}
 		ink.globalAlpha = detail;
-		for (const index of [this.hovered, this.selected]) {
-			if (index < 0 || !(pixels[index]! > 0)) continue;
+		for (const held of [this.hovered, this.selected]) {
+			if (held < 0) continue;
+			const mark = marks.find(({ index }) => index === held), index = mark ? held : scene.standIn(scene.away[held] ? scene.meant(held) : held);
+			if (!mark && !(pixels[index]! > 0) || scene.away[index] && !scene.shown.visible[index]) continue;
 			const [x, y] = [screen[index * 3]!, screen[index * 3 + 1]!];
-			const radius = pixels[index]! + 7;
+			const radius = (mark ? markPixels : pixels[index]!) + 7;
 			ink.strokeStyle = colors.accent;
-			ink.lineWidth = index === this.selected ? 1.6 : 1;
+			ink.lineWidth = held === this.selected ? 1.6 : 1;
 			ink.beginPath();
 			for (let quarter = 0; quarter < 4; quarter++) {
 				const from = quarter * Math.PI / 2 + 0.35;

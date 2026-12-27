@@ -3,7 +3,7 @@ import type { Toggle } from "../explorer/toolbar";
 import { Menu, MenuItem } from "../ui";
 import type { Engine, Report } from "./engine";
 import { exactTime, fromNow, howLong } from "./facts";
-import { lightSeconds, speeds, type Clock, type Options, type Scale, type View } from "./settings";
+import { isLive, lightSeconds, realTime, speeds, type Clock, type Options, type Scale, type View } from "./settings";
 import { oldPlaces, type SystemModel } from "./system";
 
 /** Takes the reports of the engine without drawing anything else again. */
@@ -51,23 +51,23 @@ export function ViewOptions({ options, setOptions, mapButtons }: { mapButtons: T
 }
 
 const dated = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric" });
-/** Closer than this to the real time, it is the real time. */
-const nowMs = 3_000;
 
 export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) {
-	const [clock, setClock] = useState<Clock>(() => ({ time: Date.now(), rate: 1, playing: true }));
+	const [clock, setClock] = useState<Clock>(realTime);
 	const [estimated, setEstimated] = useState(false);
-	useEffect(() => listen(({ clock: next, estimated }) => {
+	const [leftOut, setLeftOut] = useState(false);
+	useEffect(() => listen(({ clock: next, estimated, left }) => {
 		setEstimated(estimated);
+		setLeftOut(left.any);
 		setClock(before => before.playing === next.playing && before.rate === next.rate && Math.abs(before.time - next.time) < 500 ? before : next);
 	}), [listen]);
-	const live = clock.playing && clock.rate === 1 && Math.abs(clock.time - Date.now()) < nowMs;
+	const live = isLive(clock);
 	const change = (next: Partial<Clock>) => {
 		engine.setClock(next);
 		setClock(before => ({ ...before, ...next }));
 	};
 	return <div className="orr-time" role="group" aria-label="Time">
-		<button type="button" aria-pressed={live} onClick={() => change({ time: Date.now(), rate: 1, playing: true })}>Now</button>
+		<button type="button" aria-pressed={live} onClick={() => change(realTime())}>Now</button>
 		<button type="button" className="orr-play" aria-label={clock.playing ? "Pause" : "Play"} onClick={() => change({ playing: !clock.playing })}>
 			<svg viewBox="0 0 12 12" aria-hidden="true">{clock.playing ? <path d="M2 1h3v10H2zM7 1h3v10H7z" /> : <path d="M2.5 1 11 6l-8.5 5z" />}</svg>
 		</button>
@@ -78,6 +78,7 @@ export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) 
 			{live ? "Where everything is now" : <>{dated.format(clock.time)} <small>{fromNow(clock.time)}</small></>}
 		</span>
 		{estimated && <span className="orr-estimated"><span aria-hidden="true">≈</span><span className="visually-hidden">The sign for approximately</span> marks places estimated from older scans</span>}
+		{leftOut && <span className="orr-estimated">Bodies that move too fast to show are left out</span>}
 	</div>;
 }
 

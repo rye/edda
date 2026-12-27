@@ -182,6 +182,12 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   real disc is larger. "Larger bodies" keeps the distances and draws bodies larger as long as there is room, until their real
   size takes over close up. On the way in they start as points and grow until the whole system is in view. "Compressed"
   (`layout.ts`) moves everything closer together. The browser remembers the choice.
+- Two stars that circle each other are a pair (`pair` in `system.ts`), and so are a pair and a third star, or two pairs. The
+  first view shows the pair of the main star with both orbits, as much of what orbits both as leaves the two apart, and a
+  mark with a name on their barycenter. A pair can be selected everywhere, like a body: in the address it is the number of
+  its barycenter. Its facts have a button that picks the speed at which one can see the two move. Two stars that would then
+  turn more than once in a second are one point on their barycenter (`setPace` in `scene.ts`), and planets that are too fast
+  leave only their orbit. As long as the time is another one than now, each panel has a way back, and phones keep the time bar.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a [part of their own](#scripts-and-caching), and
   so is what surrounds the drawing (`orrery-layer.tsx`). Both load when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc

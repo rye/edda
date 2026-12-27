@@ -434,7 +434,7 @@ export const orbitVertex = header + camera + `
 layout(location=0) in vec3 start; // the body, or periapsis if its place is unknown
 layout(location=1) in vec3 toPeriapsis;
 layout(location=2) in vec3 toSide;
-layout(location=3) in vec4 phase; // cosine and sine of its anomaly, its direction, and 1 if it is there
+layout(location=3) in vec4 phase; // cosine and sine of its anomaly, its direction or 0 if it has no trail, and 0 if its place is unknown
 layout(location=4) in vec4 tint;
 out float across;
 out float wide, bright;
@@ -461,7 +461,8 @@ void main() {
 	bright = clamp(pow(near, 1.25), 0.16, 1.55);
 	// Brightest right behind the body, and faint ahead of it.
 	float behind = fract(-phase.z * d / 6.2831853);
-	bright *= mix(1., mix(1.25, 0.36, pow(behind, 0.55)), phase.w);
+	// Without a trail, it is as bright all around as the others are on average.
+	bright *= mix(1., phase.z == 0. ? 0.68 : mix(1.25, 0.36, pow(behind, 0.55)), phase.w);
 	light = tint;
 	place = phase.w;
 	angle = d;

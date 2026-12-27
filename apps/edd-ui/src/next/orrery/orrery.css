@@ -75,7 +75,8 @@
 .orr-foot { position: absolute; inset: auto 0 0; z-index: 2; background: linear-gradient(transparent, rgb(8 6 5 / 78%) 45%); pointer-events: none; }
 .orr-foot > * { pointer-events: auto; }
 .orr-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .4rem 1.1rem; pointer-events: none; }
-.orr-time { display: flex; align-items: center; gap: .4rem; min-width: 0; pointer-events: auto; }
+/* What doesn't fit beside the controls gets a line of its own, and never a narrow column. */
+.orr-time { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .4rem; min-width: 0; pointer-events: auto; }
 .orr .orr-play { flex: none; width: 2.1rem; height: 2.1rem; padding: .55rem; display: grid; place-items: center; border-radius: 50%; }
 .orr-play svg { width: 100%; fill: var(--orr-accent); }
 .orr-date { margin-inline-start: .35rem; font-size: .86rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -108,7 +109,7 @@
 }
 /* Tab goes on through the list by itself, and nothing may cover where it is. */
 .orr-strip:has(ol :focus-visible) .orr-strip-on { visibility: hidden; }
-.orr-strip li { flex: none; }
+.orr-strip li { position: relative; flex: none; padding-block-start: calc(var(--levels) * .4rem); }
 /* In the middle if there is room for all. */
 .orr-strip li:first-child { margin-inline-start: auto; }
 .orr-strip li:last-child { margin-inline-end: auto; }
@@ -121,6 +122,10 @@
 .orr-strip [data-kind=moon] button { min-width: 2.7rem; padding-inline: .25rem; }
 .orr-strip [data-kind=moon] .orr-strip-name { color: var(--orr-muted); font-size: .75rem; }
 .orr-strip button > .orr-disc { align-self: center; }
+/* The line over a pair of stars and what orbits one of them. */
+.orr-strip-pair { position: absolute; inset: calc(var(--level) * .4rem) 0 auto; height: .34rem; border-top: 1px solid var(--orr-link); pointer-events: none; }
+.orr-strip-pair[data-first] { inset-inline-start: 1rem; border-inline-start: 1px solid var(--orr-link); }
+.orr-strip-pair[data-last] { inset-inline-end: 1rem; border-inline-end: 1px solid var(--orr-link); }
 .orr-strip-name { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
 .orr-strip small { font-size: .7rem; line-height: 1.1; }
 .orr-strip-station { position: absolute; top: .45rem; right: .5rem; width: .42rem; height: .42rem; border: 1px solid var(--orr-second); rotate: 45deg; }
@@ -151,6 +156,10 @@
 .orr-facts section > ul { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .orr-facts section > ul small { display: block; }
 .orr-facts .orr-hot { color: var(--orr-text); }
+.orr-facts:focus-visible { outline-offset: -2px; }
+.orr-passing { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; }
+.orr-term { margin-top: .6rem; color: var(--orr-muted); font-size: .8rem; }
+.orr-facts h4 + dl { margin-top: .2rem; }
 .orr-note { margin-top: .7rem; padding: .4rem .65rem; border-inline-start: 2px solid var(--orr-accent); background: rgb(255 154 46 / 8%); font-size: .85rem; }
 .orr-age { margin-top: .8rem; color: var(--orr-muted); font-size: .78rem; }
 .orr-station { flex: none; width: 1.1rem; height: 1.1rem; color: var(--soft, #d6c8b6); }
@@ -188,6 +197,11 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-spot[data-index]:hover::before { border-color: rgb(255 154 46 / 55%); }
 .orr-spot[aria-pressed=true]::before { border-color: var(--orr-accent); }
 .orr-spot:focus-visible::before { border-color: var(--orr-accent); outline: calc(1.5px / var(--zoom)) solid var(--orr-accent); outline-offset: calc(2px / var(--zoom)); }
+/* The name of a pair of stars, on the bracket between them. */
+.orr .orr-spot-pair {
+	position: absolute; min-height: 0; padding: 0 .4rem; transform: translate(-50%, -50%) scale(calc(1 / var(--zoom))); border-color: var(--orr-link); border-radius: 999px; background: var(--orr-ground); font-size: 12px; line-height: 17px; white-space: nowrap;
+}
+.orr .orr-spot-pair[aria-pressed=true] { background: color-mix(in srgb, var(--orr-accent) 16%, var(--orr-ground)); border-color: var(--orr-accent); }
 .orr-spot-station { cursor: pointer; }
 .orr-spot-belt { position: absolute; translate: -50% -50%; cursor: pointer; }
 /* Names keep their size at any zoom. */
@@ -319,13 +333,18 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr[data-buttons][data-view=orrery]:not([data-embedded]) .orr-facts {
 		max-height: min(38dvh, calc(var(--orr-height) - var(--orr-high) - 6.6rem - 72px));
 	}
-	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: 6.6rem; width: auto; }
+	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: max(6.6rem, var(--orr-low, 0px) + .3rem); width: auto; }
 	.orr-facts, .orr[data-view=map] .orr-facts { max-height: calc(100dvh * .38); padding: .7rem .8rem; }
 	.orr-facts dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.orr-facts dd { font-size: .88rem; }
-	/* The panel takes the place of the time bar. */
-	.orr:has(.orr-facts) .orr-bar { display: none; }
+	/* The panel takes the place of the time bar, unless the time is another one than now. */
+	.orr:has(.orr-facts):has(.orr-date[data-live]) .orr-bar { display: none; }
+	.orr:has(.orr-facts) :is(.orr-scale, .orr-estimated) { display: none; }
 	.orr-strip ol { padding-inline: .4rem; }
+}
+@media (max-width: 760px) and (min-height: 501px) {
+	/* Room for the time bar above it. */
+	.orr:not([data-embedded], [data-view=map]):has(.orr-facts):has(.orr-date:not([data-live])) .orr-facts { max-height: calc(100dvh * .3); }
 }
 @media (max-width: 760px) {
 	.orr[data-embedded] .orr-head { padding-block-start: .9rem; }
@@ -350,7 +369,8 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 		.orr-side { top: var(--orr-high, 3.2rem); right: .5rem; bottom: .5rem; left: auto; width: var(--orr-aside); }
 		.orr-facts { max-height: 100%; padding: .7rem .8rem; }
 		.orr-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-		&:has(.orr-facts) .orr-bar { display: none; }
+		&:has(.orr-facts):has(.orr-date[data-live]) .orr-bar { display: none; }
+		&:has(.orr-facts) :is(.orr-scale, .orr-estimated) { display: none; }
 		&:has(.orr-facts) .orr-foot { right: calc(var(--orr-aside) + .5rem); }
 		&:has(.orr-facts) :is(.orr-measure, .orr-missing:not([data-failed])) { display: none; }
 		.orr-measure { top: auto; bottom: calc(var(--orr-low, 7rem) + .4rem); }

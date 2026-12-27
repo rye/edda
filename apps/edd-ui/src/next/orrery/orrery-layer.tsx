@@ -12,7 +12,7 @@ import { Link } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
 import { ScaleBar, ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen } from "./controls";
 import type { Engine, Report } from "./engine";
-import { census, className, gaps } from "./facts";
+import { census, gaps, kindName } from "./facts";
 import { FactsPanel } from "./facts-panel";
 import { loadEngine } from "./load";
 import { keyZoom, rememberedOptions, rememberOptions, type View } from "./settings";
@@ -146,10 +146,14 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			const { width, height, top, left } = box.getBoundingClientRect();
 			if (!(width > 0 && height > 0)) return;
 			engine.current?.resize({ width, height }, Math.min(maxPixelRatio, window.devicePixelRatio || 1));
-			const facts = side.current?.firstElementChild?.getBoundingClientRect();
-			const wide = !facts || facts.width < width * 0.6;
 			const above = (head.current?.getBoundingClientRect().bottom ?? top) - top;
 			const low = embedded ? 0 : top + height - (foot.current?.getBoundingClientRect().top ?? top + height);
+			// The panel stands on what is below it, so it has its place only now.
+			box.style.setProperty("--orr-height", `${height}px`);
+			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
+			box.style.setProperty("--orr-high", `${Math.round(above)}px`);
+			const facts = side.current?.firstElementChild?.getBoundingClientRect();
+			const wide = !facts || facts.width < width * 0.6;
 			const below = Math.max(low, facts && !wide ? top + height - facts.top : 0);
 			const right = facts && wide ? left + width - facts.left : 0;
 			// Reserve the row above a bottom sheet, or a column beside a side panel.
@@ -157,9 +161,6 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			const row = height - above - below < 165 || height <= 480;
 			engine.current?.setInsets({ left: 0, top: above, right: right + (pad && !row ? 118 : 0), bottom: below + (pad && row ? 72 : 0) });
 			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right), low: Math.round(low) };
-			box.style.setProperty("--orr-height", `${height}px`);
-			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
-			box.style.setProperty("--orr-high", `${Math.round(above)}px`);
 			setFrame(before => before && (Object.keys(next) as (keyof Frame)[]).every(key => before[key] === next[key]) ? before : next);
 		};
 		measure();
@@ -217,9 +218,9 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 	}, [selected]);
 
 	const step = (by: 1 | -1) => {
-		if (!model?.order.length) return;
-		const at = model.order.indexOf(selected);
-		const next = model.order[at < 0 ? by > 0 ? 0 : model.order.length - 1 : (at + by + model.order.length) % model.order.length]!;
+		if (!model?.tour.length) return;
+		const { tour } = model, at = tour.indexOf(selected);
+		const next = tour[at < 0 ? by > 0 ? 0 : tour.length - 1 : (at + by + tour.length) % tour.length]!;
 		setBody(model.entries[next]!.body.body_id, true);
 	};
 	const touch = useSystemTouch(false, motion => {
@@ -371,10 +372,10 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			{waits ? <span className="orr-loading">Loading the system…</span> : !model ? trouble : !drawable && "Nobody has reported a star or planet here yet."}
 		</div>
 		<div ref={side} className="orr-side">
-			{model && entry && <FactsPanel model={model} index={selected} select={select} close={drop} orrery={shown === "orrery"} listen={listen} />}
+			{model && entry && <FactsPanel model={model} index={selected} select={select} close={drop} orrery={shown === "orrery"} listen={listen} setClock={state === "ready" ? change => engine.current?.setClock(change) : undefined} />}
 		</div>
 		{shown === "orrery" && state === "ready" && (drawable || !model) && <ScaleBar listen={listen} />}
 		{embedded ? embedded.controls && createPortal(<div className="orr orr-below" data-embedded>{controls}</div>, embedded.controls) : controls}
-		<p className="visually-hidden" aria-live="polite">{there && model && (entry ? `${entry.fullName}, ${className(entry.body)}` : `${model.name}: ${census(model)}`)}</p>
+		<p className="visually-hidden" aria-live="polite">{there && model && (entry ? `${entry.fullName}, ${kindName(model, selected)}` : `${model.name}: ${census(model)}`)}</p>
 	</div>;
 }

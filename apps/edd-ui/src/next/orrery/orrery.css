@@ -155,7 +155,10 @@
 .orr-facts section > ul { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .orr-facts section > ul small { display: block; }
 .orr-facts .orr-hot { color: var(--orr-text); }
-.orr .orr-watch { margin-top: .8rem; }
+.orr-facts:focus-visible { outline-offset: -2px; }
+.orr-passing { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; }
+.orr-term { margin-top: .6rem; color: var(--orr-muted); font-size: .8rem; }
+.orr-facts h4 + dl { margin-top: .2rem; }
 .orr-note { margin-top: .7rem; padding: .4rem .65rem; border-inline-start: 2px solid var(--orr-accent); background: rgb(255 154 46 / 8%); font-size: .85rem; }
 .orr-age { margin-top: .8rem; color: var(--orr-muted); font-size: .78rem; }
 .orr-station { flex: none; width: 1.1rem; height: 1.1rem; color: var(--soft, #d6c8b6); }
@@ -329,13 +332,18 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr[data-buttons][data-view=orrery]:not([data-embedded]) .orr-facts {
 		max-height: min(38dvh, calc(var(--orr-height) - var(--orr-high) - 6.6rem - 72px));
 	}
-	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: 6.6rem; width: auto; }
+	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: max(6.6rem, var(--orr-low, 0px) + .3rem); width: auto; }
 	.orr-facts, .orr[data-view=map] .orr-facts { max-height: calc(100dvh * .38); padding: .7rem .8rem; }
 	.orr-facts dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.orr-facts dd { font-size: .88rem; }
-	/* The panel takes the place of the time bar. */
-	.orr:has(.orr-facts) .orr-bar { display: none; }
+	/* The panel takes the place of the time bar, unless the time is another one than now. */
+	.orr:has(.orr-facts):has(.orr-date[data-live]) .orr-bar { display: none; }
+	.orr:has(.orr-facts) :is(.orr-scale, .orr-estimated) { display: none; }
 	.orr-strip ol { padding-inline: .4rem; }
+}
+@media (max-width: 760px) and (min-height: 501px) {
+	/* Room for the time bar above it. */
+	.orr:not([data-embedded], [data-view=map]):has(.orr-facts):has(.orr-date:not([data-live])) .orr-facts { max-height: calc(100dvh * .3); }
 }
 @media (max-width: 760px) {
 	.orr[data-embedded] .orr-head { padding-block-start: .9rem; }
@@ -360,7 +368,8 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 		.orr-side { top: var(--orr-high, 3.2rem); right: .5rem; bottom: .5rem; left: auto; width: var(--orr-aside); }
 		.orr-facts { max-height: 100%; padding: .7rem .8rem; }
 		.orr-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-		&:has(.orr-facts) .orr-bar { display: none; }
+		&:has(.orr-facts):has(.orr-date[data-live]) .orr-bar { display: none; }
+		&:has(.orr-facts) :is(.orr-scale, .orr-estimated) { display: none; }
 		&:has(.orr-facts) .orr-foot { right: calc(var(--orr-aside) + .5rem); }
 		&:has(.orr-facts) :is(.orr-measure, .orr-missing:not([data-failed])) { display: none; }
 		.orr-measure { top: auto; bottom: calc(var(--orr-low, 7rem) + .4rem); }

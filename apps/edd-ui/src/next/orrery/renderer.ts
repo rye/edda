@@ -16,7 +16,7 @@ import {
 	beltFragment, beltRocks, beltVertex, bodyFragment, bodyVertex, downFragment, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment,
 	orbitFragment, orbitSegments, orbitVertex, pointFragment, ringFragment, ringSegments, ringVertex, screenVertex, skyFragment, skyVertex, stalkFragment, stalkVertex, upFragment,
 } from "./shaders";
-import { kmPerAu, lightSecondsPerAu } from "./system";
+import { kmPerAu, lightSecondsPerAu, orbitOf } from "./system";
 
 export type Picture = {
 	scene: Scene;
@@ -367,9 +367,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				const turns = placed ? (time - node.epoch) / 86_400_000 / node.period : 0;
 				const anomaly = placed ? eccentricAnomaly((node.phase + turns - Math.trunc(turns)) * 2 * Math.PI, eccentricity) : 0;
 				const start = placed ? at(index) : at(parent).map((middle, axis) => middle + axes[axis]! * by * (1 - eccentricity));
-				// The orbits of both stars are what a pair is.
-				const holds = (at: number) => at >= 0 && (index === at || index !== model.orrery.root && parent === at && !!model.entries[at]!.pair?.includes(index));
-				const marked = holds(selected) || holds(hovered);
+				const marked = orbitOf(model, index, selected) || orbitOf(model, index, hovered);
 				// That of a pair is as clear as that of a star, unless the camera is beside the pair and it leads out of the view.
 				const tint = marked ? pale : entry.kind === "star" ? amber.map((part, one) => (part + lights[index]![one]!) / 2) : amber;
 				const strength = (marked ? 1.35 : entry.kind === "barycenter" ? 0.4 + (entry.pair ? 0.55 / (1 + (past / 0.4) ** 4) : 0) : entry.moon ? 0.72 : 0.95) * (node.orbit === "approximate" && !marked ? 0.75 : 1);
@@ -409,7 +407,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 			// Belts and rings, the farthest first.
 			for (const { index, belts } of model.entries) {
-				if (!belts.length || Number.isNaN(place[index * 3]) || lines <= 0) continue;
+				if (!belts.length || Number.isNaN(place[index * 3]) || lines <= 0 || scene.away[index]) continue;
 				belts.forEach((one, number) => {
 					const by = layout.belt[index]![number]! * unit / kmPerAu;
 					const outer = one.outer_radius_km! * by;

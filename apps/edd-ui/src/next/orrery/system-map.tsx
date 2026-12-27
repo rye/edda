@@ -114,7 +114,7 @@ function described(model: SystemModel, index: number) {
 	const partner = host?.pair?.find(one => one !== index);
 	return [
 		entry.fullName, kindName(model, index),
-		host?.pair?.includes(index) ? `circles a common center with ${model.entries[partner!]!.name}` : host?.kind === "barycenter" && !host.pair ? "circles others with its partner" : host ? `orbits ${host.name}` : entry.kind === "star" || entry.pair ? undefined : "nobody has reported what it orbits",
+		host?.pair?.includes(index) ? `circles a barycenter with ${model.entries[partner!]!.name}` : host?.kind === "barycenter" && !host.pair ? "circles others with its partner" : host ? `orbits ${host.name}` : entry.kind === "star" || entry.pair ? undefined : "nobody has reported what it orbits",
 		landingText(entry)?.toLowerCase(), lifeSigns(entry) && "signs of life",
 		entry.stations.length > 0 && `${entry.stations.length === 1 ? "station" : "stations"}: ${entry.stations.slice(0, 8).map(({ name }) => name ?? "unnamed").join(", ")}${entry.stations.length > 8 ? ` and ${entry.stations.length - 8} more` : ""}`,
 	].filter(Boolean).join(", ");
@@ -445,7 +445,7 @@ export function MapLegend() {
 			<li>{drawing(<g transform="translate(18 12)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /></g>)}Ships can land</li>
 			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g>)}Ships can land, with a port or settlement</li>
 			<li>{drawing(<path className="orr-lives" d={leaf} transform="translate(11 5)" />)}Signs of life</li>
-			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle a common center</li>
+			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle the same barycenter</li>
 			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li>
 		</ul>
 		<p>Planets are in order of distance, and larger ones are drawn larger. Nothing is to scale. Where a mark is missing, it can also be that nobody has reported it.</p>

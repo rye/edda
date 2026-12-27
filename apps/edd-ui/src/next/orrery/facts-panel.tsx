@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Listen } from "./controls";
 import { Disc, PairDisc } from "./disc";
-import { bodyFacts, kindName, onSurface, pairDistance, pairPeriod, placeNote, ringFacts, scanAge, stationType, surfaceSignals } from "./facts";
-import { speedFor, type Clock } from "./settings";
+import { blurredPair, bodyFacts, kindName, onSurface, pairDistance, pairMoves, pairNote, pairOrbit, pairPeriod, placeNote, ringFacts, scanAge, stationType, surfaceSignals, type Fact } from "./facts";
+import { isLive, realTime, speedFor, type Clock } from "./settings";
 import { StationIcon } from "./station-icon";
 import type { SystemModel, SystemStation } from "./system";
 
@@ -14,31 +14,54 @@ export function StationList({ stations }: { stations: readonly SystemStation[] }
 	</li>)}</ul>;
 }
 
+/** The time and speed that the orrery shows, again whenever that changes what `say` says about it. */
+function useClock(listen: Listen | undefined, say: (time: number, rate: number) => unknown) {
+	const [{ time, rate }, set] = useState(() => ({ time: Date.now(), rate: 0 }));
+	useEffect(() => listen ? listen(({ clock }) => {
+		const next = { time: clock.time, rate: clock.playing ? clock.rate : 0 };
+		set(before => say(before.time, before.rate) === say(next.time, next.rate) ? before : next);
+	}) : set({ time: Date.now(), rate: 0 }), [listen, say]);
+	return [time, rate] as const;
+}
+
 /** How sure the place of a body is depends on the time that the orrery shows. */
 function PlaceNote({ model, index, listen }: { model: SystemModel; index: number; listen: Listen }) {
-	const [time, setTime] = useState(Date.now);
-	const note = placeNote(model, index, time);
-	useEffect(() => listen(({ clock }) => setTime(before => placeNote(model, index, before) === placeNote(model, index, clock.time) ? before : clock.time)), [listen, model, index]);
+	const say = useCallback((time: number, rate: number) => placeNote(model, index, time, rate), [model, index]);
+	const note = say(...useClock(listen, say));
 	return note && <p className="orr-note">{note}</p>;
 }
 
+const Facts = ({ facts }: { facts: readonly Fact[] }) => facts.map(({ label, value, title }) => <div key={label}><dt>{label}</dt><dd title={title}>{value}</dd></div>);
+
 /** How far apart two stars are at the time that the orrery shows. */
 function PairDistance({ model, index, listen, orrery }: { model: SystemModel; index: number; listen: Listen; orrery: boolean }) {
-	const [time, setTime] = useState(Date.now);
-	useEffect(() => orrery ? listen(({ clock }) => setTime(before => pairDistance(model, index, before)?.value === pairDistance(model, index, clock.time)?.value ? before : clock.time)) : setTime(Date.now()), [listen, model, index, orrery]);
-	const fact = pairDistance(model, index, time);
-	return fact && <div><dt>{fact.label}</dt><dd title={fact.title}>{fact.value}</dd></div>;
+	// A number that changes too fast to read says nothing.
+	const fact = useCallback((time: number, rate: number) => rate && blurredPair(model, index, rate) >= 0 ? undefined : pairDistance(model, index, time), [model, index]);
+	const say = useCallback((time: number, rate: number) => fact(time, rate)?.value, [fact]);
+	const now = fact(...useClock(orrery ? listen : undefined, say));
+	return now && <Facts facts={[now]} />;
 }
 
-/** Lets the time pass so fast that one can see the two move. */
-function Watch({ days, setClock, listen }: { days: number; setClock: (change: Partial<Clock>) => void; listen: Listen }) {
-	const [fast, setFast] = useState(false);
-	const rate = speedFor(days);
-	useEffect(() => listen(({ clock }) => setFast(clock.playing && clock.rate === rate)), [listen, rate]);
-	return <button type="button" className="orr-watch" onClick={() => {
-		setClock(fast ? { time: Date.now(), rate: 1, playing: true } : { rate, playing: true });
-		setFast(!fast);
-	}}>{fast ? "Back to now" : "Watch them move"}</button>;
+/** Lets the time pass so fast that one can see the two of a pair move, and leads back from any other time to the real one. */
+function Passing({ days, setClock, listen }: { days?: number; setClock: (change: Partial<Clock>) => void; listen: Listen }) {
+	const [{ live, rate }, set] = useState({ live: true, rate: 1 });
+	useEffect(() => listen(({ clock }) => {
+		const next = { live: isLive(clock), rate: clock.playing ? clock.rate : 0 };
+		set(before => before.live === next.live && before.rate === next.rate ? before : next);
+	}), [listen]);
+	const wanted = days ? speedFor(days) : undefined, waits = wanted !== undefined && (live || rate !== wanted);
+	if (live && !waits) return null;
+	const change = (next: Partial<Clock>, goes: boolean, { currentTarget }: MouseEvent<HTMLElement>) => {
+		// The keyboard stays in the panel when the button that it is on goes.
+		if (goes) currentTarget.closest<HTMLElement>(".orr-facts")?.focus({ preventScroll: true });
+		setClock(next);
+		set({ live: !!next.time, rate: next.rate! });
+	};
+	return <div className="orr-passing">
+		{/* While there is one button, it is the same one, so that whoever pressed it can press it again. */}
+		{waits && <button key={live ? "one" : "watch"} type="button" onClick={event => change({ rate: wanted, playing: true }, !live, event)}>Watch them move</button>}
+		{!live && <button key={waits ? "back" : "one"} type="button" onClick={event => change(realTime(), !wanted || waits, event)}>Back to now</button>}
+	</div>;
 }
 
 export function FactsPanel({ model, index, select, close, orrery, listen, setClock }: {
@@ -54,8 +77,9 @@ export function FactsPanel({ model, index, select, close, orrery, listen, setClo
 	const { parent } = model.orrery.nodes[index]!;
 	const host = parent >= 0 && (model.entries[parent]!.kind !== "barycenter" || model.entries[parent]!.pair) ? model.entries[parent] : undefined;
 	const link = (at: number) => <button type="button" className="orr-link" onClick={() => select(at)}>{model.entries[at]!.name}</button>;
-	const days = entry.pair && pairPeriod(model, index);
-	return <section className="orr-facts" aria-label={`About ${entry.fullName}`}>
+	const days = pairMoves(model, index) ? pairPeriod(model, index) : undefined;
+	const mismatch = pairNote(model, index), trip = pairOrbit(model, index);
+	return <section className="orr-facts" tabIndex={-1} aria-label={`About ${entry.fullName}`}>
 		<header>
 			{entry.pair ? <PairDisc model={model} index={index} size={3.2} /> : <Disc entry={entry} size={entry.rings.length ? 2.3 : 3.2} />}
 			<div>
@@ -66,9 +90,12 @@ export function FactsPanel({ model, index, select, close, orrery, listen, setClo
 			</div>
 			<button type="button" className="orr-close" aria-label="Close" onClick={close}>×</button>
 		</header>
-		{orrery && setClock && days && <Watch key={index} days={days} setClock={setClock} listen={listen} />}
+		{orrery && setClock && <Passing days={days} setClock={setClock} listen={listen} />}
 		{orrery && <PlaceNote model={model} index={index} listen={listen} />}
-		<dl>{entry.pair && <PairDistance model={model} index={index} listen={listen} orrery={orrery} />}{bodyFacts(model, index).map(({ label, value, title }) => <div key={label}><dt>{label}</dt><dd title={title}>{value}</dd></div>)}</dl>
+		{mismatch && <p className="orr-note">{mismatch}</p>}
+		<dl>{entry.pair && <PairDistance model={model} index={index} listen={listen} orrery={orrery} />}<Facts facts={bodyFacts(model, index)} /></dl>
+		{entry.pair && <p className="orr-term">Their barycenter is the point that {entry.pair.every(at => model.entries[at]!.kind === "star") ? "both stars" : "both of them"} circle.</p>}
+		{trip && <section><h4>Around {trip.around}</h4><dl><Facts facts={trip.facts} /></dl></section>}
 		{(signals.length > 0 || genera.length > 0) && <section><h4>Signals</h4>
 			{signals.length > 0 && <p>{signals.join(", ")}</p>}
 			{genera.length > 0 && <p><small>Life found:</small> {genera.join(", ")}</p>}

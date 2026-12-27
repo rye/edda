@@ -7,8 +7,8 @@ import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, tim
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
 import { offsetAt } from "./orbits";
 import { clearOf, drawnPart, drawnSize, enlarged, firstFrame, grownAt, pixelScale, sizesOf, starRings, whole, type Frame, type Sizes } from "./sizes";
-import { sharesOf, type Shares } from "./settings";
-import { hostOf, kmPerAu, type SystemModel } from "./system";
+import { sharesOf, tooFast, type Shares } from "./settings";
+import { hasStar, hostOf, kmPerAu, type SystemModel } from "./system";
 
 /** Pixels that a body has at least, however far away it is. */
 const leastRadius = { star: 5, planet: 2.6, moon: 1.7 };
@@ -78,6 +78,16 @@ export class Scene {
 	private readonly places: Float64Array;
 	private readonly sizes: Sizes;
 	private shares: Shares = sharesOf("true");
+	/** How many simulated seconds pass in a second, and whether somebody asked for less motion. */
+	private pace = { rate: 0, still: false };
+	/** 1 for a pair whose two circle each other too fast to follow. One point on their barycenter stands for both. */
+	private readonly merged: Uint8Array;
+	/** 1 for the two of such a pair, and for all that orbits one of them. */
+	private readonly inside: Uint8Array;
+	/** 1 for whatever else moves too fast to follow. Its orbit still shows. */
+	private readonly quick: Uint8Array;
+	/** 1 for what doesn't show in this picture because it moves too fast, or because something that it orbits does. */
+	readonly away: Uint8Array;
 
 	constructor(readonly model: SystemModel) {
 		const { nodes } = model.orrery;
@@ -92,6 +102,7 @@ export class Scene {
 			place: new Float64Array(this.count * 3), screen: new Float64Array(this.count * 3),
 			size: new Float64Array(this.count), disc: new Float64Array(this.count), pixels: new Float64Array(this.count), visible: new Float64Array(this.count), clear: new Float64Array(this.count),
 		};
+		[this.merged, this.inside, this.quick, this.away] = [new Uint8Array(this.count), new Uint8Array(this.count), new Uint8Array(this.count), new Uint8Array(this.count)];
 		this.stars = model.entries.filter(({ kind }) => kind === "star").map(({ index }) => index);
 		this.poles = nodes.map(({ axes, body, orbit }) => {
 			if (orbit === "unknown") return [0, 0, 1];
@@ -123,6 +134,39 @@ export class Scene {
 		return Math.max(0, 1 - this.shares.larger - this.shares.compressed);
 	}
 
+	/** Says how fast the time passes: 0 while it stands still. It takes effect with the next `move`. */
+	setPace(rate: number, still = false) {
+		if (rate === this.pace.rate && still === this.pace.still) return;
+		this.pace = { rate, still };
+		const { entries, orrery: { nodes } } = this.model;
+		const { merged, inside, quick } = this;
+		for (let index = 0; index < this.count; index++) {
+			const { parent, period } = nodes[index]!, { pair } = entries[index]!;
+			const member = parent >= 0 && !!entries[parent]!.pair?.includes(index);
+			inside[index] = +(parent >= 0 && (inside[parent]! > 0 || merged[parent]! > 0 && member));
+			merged[index] = +(!!pair && (inside[index]! > 0 || pair.some(one => tooFast(nodes[one]!.period, rate, still))));
+			quick[index] = +(!member && tooFast(period, rate, still, hasStar(this.model, index) ? "star" : "other"));
+		}
+	}
+
+	/** The one of a pair that stands for both. */
+	private leader(pair: readonly [number, number]) {
+		return pair.find(one => this.sizes.leads[one]) ?? pair[0];
+	}
+
+	/** Works out what doesn't show because it moves too fast. What the camera goes along with stands still in the view, so that stays. */
+	private leaveOut(focus: number) {
+		const { entries, orrery: { nodes } } = this.model;
+		const { merged, inside, quick, away } = this;
+		const kept = new Set<number>();
+		for (let at = focus; at >= 0; at = nodes[at]!.parent) kept.add(at);
+		for (let index = 0; index < this.count; index++) {
+			const { parent } = nodes[index]!, pair = parent < 0 ? undefined : entries[parent]!.pair;
+			away[index] = +(parent >= 0 && (away[parent]! > 0 || quick[index]! > 0 && !kept.has(index)
+				|| inside[index]! > 0 && !(merged[parent]! > 0 && !!pair?.includes(index) && this.leader(pair) === index)));
+		}
+	}
+
 	/** Works out where all bodies are at a time. */
 	move(time: number) {
 		const { nodes } = this.model.orrery;
@@ -133,8 +177,12 @@ export class Scene {
 			if (node.place === "unknown") places[at] = places[at + 1] = places[at + 2] = NaN;
 			else if (node.parent < 0) places[at] = places[at + 1] = places[at + 2] = 0;
 			else {
-				offsetAt(node, time, places, at);
 				const parent = node.parent * 3;
+				if (this.merged[node.parent] && this.model.entries[node.parent]!.pair!.includes(index)) {
+					for (let axis = 0; axis < 3; axis++) places[at + axis] = places[parent + axis]!;
+					continue;
+				}
+				offsetAt(node, time, places, at);
 				const by = layout.orbit[index]!;
 				for (let axis = 0; axis < 3; axis++) places[at + axis] = places[at + axis]! * by + places[parent + axis]!;
 			}
@@ -173,6 +221,7 @@ export class Scene {
 		const { places, layout, sizes, shares: { larger }, shown: { place, screen, size, disc, pixels, visible, clear } } = this;
 		const { exact } = this;
 		const scale = view.focal / view.distance, by = pixelScale(viewport);
+		this.leaveOut(camera.focus);
 		for (let index = 0; index < this.count; index++) {
 			const at = index * 3;
 			const entry = this.model.entries[index]!;
@@ -201,7 +250,7 @@ export class Scene {
 			const { parent } = nodes[index]!;
 			clear[index] = this.clears(index);
 			// What orbits something hidden is hidden too. A barycenter has nothing to hide.
-			visible[index] = Math.min(whole(Math.min(this.appears(index, view), clear[index]!)), parent < 0 ? 1 : visible[parent]!);
+			visible[index] = this.away[index] ? 0 : Math.min(whole(Math.min(this.appears(index, view), clear[index]!)), parent < 0 ? 1 : visible[parent]!);
 		}
 		return view;
 	}
@@ -336,7 +385,7 @@ export class Scene {
 	orbitShows(index: number, view: Lens) {
 		const { screen } = this.shown;
 		const node = this.model.orrery.nodes[index]!;
-		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!)) return 0;
+		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!) || this.away[node.parent] || this.inside[node.parent]) return 0;
 		const depth = Math.max(screen[node.parent * 3 + 2]!, view.distance * 0.05);
 		// The orbits of two stars belong together, so the small one of the heavier star shows with the other one.
 		const { nodes } = this.model.orrery, both = this.model.entries[node.parent]!.pair?.includes(index) && node.partner >= 0;
@@ -387,7 +436,7 @@ export class Scene {
 	/** The star that stands for a pair as long as the two can't be told apart. */
 	standIn(index: number): number {
 		const { pair } = this.model.entries[index]!;
-		return pair ? this.standIn(pair.find(one => this.sizes.leads[one]) ?? pair[0]) : index;
+		return pair ? this.standIn(this.leader(pair)) : index;
 	}
 
 	/** How far each body gets from one that it orbits, directly or not. NaN if it doesn't. */
@@ -444,8 +493,8 @@ export class Scene {
 
 	/** The pixels of the enlarged main star in a view where one astronomical unit has `scale` pixels. */
 	starPixels(scale: number, viewport: Viewport) {
-		const main = this.model.order[0];
-		return main === undefined ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport) * drawnPart("star", viewport)) * scale;
+		const { main } = this.model;
+		return main < 0 ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport) * drawnPart("star", viewport)) * scale;
 	}
 
 	/** How much larger than it is a body is drawn. */

@@ -146,10 +146,14 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			const { width, height, top, left } = box.getBoundingClientRect();
 			if (!(width > 0 && height > 0)) return;
 			engine.current?.resize({ width, height }, Math.min(maxPixelRatio, window.devicePixelRatio || 1));
-			const facts = side.current?.firstElementChild?.getBoundingClientRect();
-			const wide = !facts || facts.width < width * 0.6;
 			const above = (head.current?.getBoundingClientRect().bottom ?? top) - top;
 			const low = embedded ? 0 : top + height - (foot.current?.getBoundingClientRect().top ?? top + height);
+			// The panel stands on what is below it, so it has its place only now.
+			box.style.setProperty("--orr-height", `${height}px`);
+			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
+			box.style.setProperty("--orr-high", `${Math.round(above)}px`);
+			const facts = side.current?.firstElementChild?.getBoundingClientRect();
+			const wide = !facts || facts.width < width * 0.6;
 			const below = Math.max(low, facts && !wide ? top + height - facts.top : 0);
 			const right = facts && wide ? left + width - facts.left : 0;
 			// Reserve the row above a bottom sheet, or a column beside a side panel.
@@ -157,9 +161,6 @@ export function OrreryLayer({ mapButtons, mute, root, engine, phase, name, recor
 			const row = height - above - below < 165 || height <= 480;
 			engine.current?.setInsets({ left: 0, top: above, right: right + (pad && !row ? 118 : 0), bottom: below + (pad && row ? 72 : 0) });
 			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right), low: Math.round(low) };
-			box.style.setProperty("--orr-height", `${height}px`);
-			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
-			box.style.setProperty("--orr-high", `${Math.round(above)}px`);
 			setFrame(before => before && (Object.keys(next) as (keyof Frame)[]).every(key => before[key] === next[key]) ? before : next);
 		};
 		measure();

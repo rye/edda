@@ -77,6 +77,8 @@ export type SystemModel = {
 	readonly order: readonly number[];
 	/** The same, with each pair of stars before the two. */
 	readonly tour: readonly number[];
+	/** The star where ships arrive, which is that on the galaxy map, or the first body if nobody reported which one it is. -1 without any. */
+	readonly main: number;
 	/** Stations of which nobody reported the body. */
 	readonly freeStations: readonly SystemStation[];
 	/** Whether any orbit is known well enough to draw. */
@@ -164,11 +166,12 @@ export function readSystem(record: OrreryRecord): SystemModel {
 		if (entries[index]!.kind !== "barycenter" || entries[index]!.pair) tour.push(index);
 		children[index]!.forEach(visit);
 	};
-	// The main star first, wherever it is among the others.
+	// What is in the middle first, and then whatever nobody can place.
 	nodes.forEach((node, index) => { if (node.parent < 0) visit(index); });
+	const main = entries.find(({ body, kind }) => kind === "star" && body.main_star)?.index ?? order[0] ?? -1;
 	const visible = order.filter(index => index !== orrery.root);
 	return {
-		name: record.name, address: record.address, orrery, entries, order, tour, freeStations,
+		name: record.name, address: record.address, orrery, entries, order, tour, freeStations, main,
 		drawable: nodes.some(node => node.orbit !== "unknown" && (node.parent < 0 || nodes[node.parent]!.place !== "unknown")),
 		withoutOrbit: visible.filter(index => nodes[index]!.orbit === "unknown").length,
 		withoutPlace: visible.filter(index => nodes[index]!.orbit !== "unknown" && nodes[index]!.place === "unknown").length,
@@ -200,6 +203,10 @@ export function inPair({ entries, orrery: { nodes } }: SystemModel, pair: number
 	for (let at = index; at >= 0; at = nodes[at]!.parent) if (entries[pair]!.pair?.includes(at)) return true;
 	return false;
 }
+
+/** Whether an orbit belongs to a body or pair that somebody chose. Those of both stars are what a pair is. */
+export const orbitOf = ({ entries, orrery: { nodes } }: SystemModel, orbit: number, chosen: number) =>
+	chosen >= 0 && (orbit === chosen || nodes[orbit]!.parent === chosen && !!entries[chosen]!.pair?.includes(orbit));
 
 /** Whether a star is among what orbits here, however far down. */
 export const hasStar = (model: SystemModel, index: number): boolean => {

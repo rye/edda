@@ -209,6 +209,7 @@ export const pages: Page[] = [
 	{ name: "orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1240 },
 	{ name: "orrery-stars", path: inside(binary.address, "orrery") },
 	{ name: "orrery-pair", path: inside(triple.address, "orrery&body=1"), low: true },
+	{ name: "orrery-pair-moving", path: inside(quadruple.address, "orrery&body=0"), act: 'document.querySelector(".orr-passing button").click()', low: true },
 	{ name: "orrery-long-orbits", path: inside(eccentric.address, "orrery") },
 	{ name: "orrery-large", path: inside(largeSystem.address, "orrery") },
 	{ name: "orrery-map", path: inside(showcase.address, "map") },

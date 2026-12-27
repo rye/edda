@@ -118,7 +118,7 @@ const coveredFocus = `async () => {
 		element.focus();
 		const { left, right, top, bottom } = element.getBoundingClientRect();
 		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
-		const seen = [.1, .5, .9].some(x => [.1, .5, .9].some(y => {
+		const seen = [.1, .3, .5, .7, .9].some(x => [.1, .3, .5, .7, .9].some(y => {
 			const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
 			// Marks of one drawing may lie over each other.
 			return hit && (element.contains(hit) || hit.contains(element) || element.ownerSVGElement?.contains(hit));

@@ -92,7 +92,7 @@ export function barOf(scale: number): Report["bar"] {
 
 /** The camera on the way from the galaxy map. The main star stays on that of the map as long as one can see it, even if the middle is next to it. */
 export function cameraOnWay(scene: Scene, camera: OrreryCamera, share: number, distance: number, leaving: Triple = none): OrreryCamera {
-	const main = scene.placeOf(scene.model.order[0] ?? camera.focus) ?? none, home = scene.placeOf(camera.focus) ?? none;
+	const main = scene.placeOf(scene.model.main < 0 ? camera.focus : scene.model.main) ?? none, home = scene.placeOf(camera.focus) ?? none;
 	const { aside } = mixAt(share);
 	return { ...camera, distance, offset: add(times(leaving, aside), times(minus(main, home), 1 - aside)) };
 }
@@ -233,8 +233,8 @@ export class Engine {
 		this.known = known;
 		const before = more && this.approach.share > 0 && this.view ? this.scene : undefined;
 		this.scene = new Scene(model);
-		const main = model.order[0];
-		if (before && main !== undefined && !stillMotion()) {
+		const { main } = model;
+		if (before && main >= 0 && !stillMotion()) {
 			const { screen, pixels } = before.shown, { root } = before.model.orrery;
 			const at = new Float64Array(this.scene.count * 3).fill(NaN);
 			at.set([screen[root * 3]!, screen[root * 3 + 1]!, pixels[root]!], main * 3);
@@ -311,13 +311,23 @@ export class Engine {
 		this.refit(() => { this.viewport = viewport; });
 	}
 
-	/** Changes the room for the view, which goes on showing the whole system if it did. */
+	/** Changes the room for the view, which goes on showing the whole system or both orbits of a pair if it did. */
 	private refit(change: () => void) {
-		const { fitted } = this;
+		const { fitted, paired } = this;
 		change();
 		if (this.scene) this.start = this.scene.frame(this.home, this.free);
 		if (fitted) this.camera = { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole };
+		else if (paired) this.visit(this.selected);
 		this.draw();
+	}
+
+	/** Whether the view shows the selected pair, or is on its way there, and nobody has changed it. */
+	private get paired() {
+		const { scene, selected, flight, approach } = this;
+		const both = selected >= 0 && approach.share === 1 ? scene?.pairFrame(selected) : undefined;
+		if (!both) return false;
+		const { focus, offset, distance } = flight ? flight.path.at(flight.path.duration) : this.camera;
+		return focus === selected && offset.every(value => value === 0) && Math.abs(distance / this.framed(both) - 1) < 0.02;
 	}
 
 	/** Whether this is the first view of the system, and nobody has changed it. */
@@ -709,6 +719,7 @@ export class Engine {
 			scene.rescale(this.shares);
 			moving = true;
 		}
+		scene.setPace(clock.playing ? clock.rate : 0, stillMotion());
 		scene.move(clock.time);
 		if (this.flight) {
 			const since = performance.now() - this.flight.start;

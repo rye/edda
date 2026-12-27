@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Engine } from "../src/next/orrery/engine";
-import { bodyFacts, exactTime, kindName, pairDistance, pairPeriod, placeNote } from "../src/next/orrery/facts";
+import { bodyFacts, exactTime, kindName, pairDistance, pairMoves, pairNote, pairOrbit, pairPeriod, placeNote } from "../src/next/orrery/facts";
 import { FactsPanel } from "../src/next/orrery/facts-panel";
-import { speedFor, speeds, usualOptions, type Scale } from "../src/next/orrery/settings";
+import { speedFor, speeds, tooFast, usualOptions, type Scale } from "../src/next/orrery/settings";
 import { BodyStrip } from "../src/next/orrery/strip";
-import { readSystem, type OrreryRecord, type SystemModel } from "../src/next/orrery/system";
+import { orbitOf, readSystem, type OrreryRecord, type SystemModel } from "../src/next/orrery/system";
 import { apart, binary, eccentric, quadruple, scanned, showcase, triple } from "./orrery-showcase";
 
 /** What a browser gives the engine. Nothing asks for a picture by itself: the tests do. */
@@ -21,8 +21,8 @@ const named = (model: SystemModel, name: string) => model.entries.findIndex(entr
 const ignore = () => {};
 /** An engine that has arrived in a system, with a graphics card that draws nothing. */
 function open(record: OrreryRecord, viewport = large, scale: Scale = "true") {
-	const selected: number[] = [], written: string[] = [];
-	const ink = new Proxy({}, { get: (_, key) => key === "measureText" ? (text: string) => ({ width: text.length * 6.5 }) : key === "fillText" ? (text: string) => { written.push(text); } : ignore, set: () => true });
+	const selected: number[] = [], written: string[] = [], arcs: { x: number; y: number; radius: number }[] = [];
+	const ink = new Proxy({}, { get: (_, key) => key === "measureText" ? (text: string) => ({ width: text.length * 6.5 }) : key === "fillText" ? (text: string) => { written.push(text); } : key === "arc" ? (x: number, y: number, radius: number) => { arcs.push({ x, y, radius }); } : ignore, set: () => true });
 	const canvas = { getContext: () => ink, addEventListener: ignore, removeEventListener: ignore } as unknown as HTMLCanvasElement;
 	const engine = new Engine(canvas, canvas, { select: index => { selected.push(index); }, hover: ignore, report: ignore, leave: ignore, drawn: ignore, lost: ignore, restored: ignore });
 	engine["renderer"] = { draw: () => true, dispose: ignore } as unknown as Engine["renderer"];
@@ -38,7 +38,7 @@ function open(record: OrreryRecord, viewport = large, scale: Scale = "true") {
 		if (engine["flight"]) engine["flight"].start = -1e9;
 		engine["morph"].start = -1e9;
 		for (let picture = 0; picture < 30; picture++) {
-			written.length = 0;
+			written.length = arcs.length = 0;
 			engine["paint"](performance.now() + picture * 50);
 		}
 		return written;
@@ -50,7 +50,7 @@ function open(record: OrreryRecord, viewport = large, scale: Scale = "true") {
 		const { x, y } = pixel(index);
 		return x > 0 && x < viewport.width && y > free.top && y < viewport.height - free.bottom;
 	};
-	return { engine, scene, model, selected, settle, written, pixel, inside, at: (name: string) => named(model, name), marks: () => engine["marks"](scene, engine["view"]!).map(({ index }) => model.entries[index]!.name) };
+	return { engine, scene, model, selected, settle, written, arcs, pixel, inside, at: (name: string) => named(model, name), marks: () => engine["marks"](scene, engine["view"]!).map(({ index }) => model.entries[index]!.name) };
 }
 
 test("two stars around a common center are a pair, and so are a pair and a star, or two pairs", () => {
@@ -151,10 +151,10 @@ test("the facts of a pair say how the two circle each other, and nothing that no
 	};
 	expect(facts(triple, "A + B")).toEqual({
 		"Average distance": "589 ls", Closest: "395 ls", Farthest: "783 ls", Period: "329.4 days", Eccentricity: "0.33", "Share of mass": "A 60%, B 40%",
-		"Orbit of the pair": "38,379 ls", "Year of the pair": "5,685 years",
 	});
+	const trip = (name: string) => pairOrbit(readSystem(triple), named(readSystem(triple), name));
+	expect([trip("A + B")?.around, trip("A + B")?.facts.map(({ label, value }) => `${label} ${value}`), trip("AB + C"), trip("A")]).toEqual(["AB + C", ["Distance 38,379 ls", "Time for one orbit 5,685 years"], undefined, undefined]);
 	expect(facts(triple, "AB + C")["Share of mass"]).toBe("AB 82%, C 18%");
-	expect(facts(triple, "AB + C")["Orbit of the pair"]).toBeUndefined();
 	// Their distance now is between the closest and the farthest one, which they reach.
 	const model = readSystem(eccentric), pair = named(model, "A + B"), days = pairPeriod(model, pair)!;
 	const distances = Array.from({ length: 400 }, (_, step) => Number(/([\d.]+) au/.exec(pairDistance(model, pair, start + step / 400 * days * 86_400_000)!.title!)![1]));
@@ -169,7 +169,11 @@ test("the facts of a pair say how the two circle each other, and nothing that no
 	// Nor where these are on theirs.
 	const lost = readSystem({ ...eccentric, bodies: eccentric.bodies!.map(body => ({ ...body, mean_anomaly_deg: undefined })) });
 	expect([pairDistance(lost, 0, start), placeNote(lost, 0)]).toEqual([undefined, "Nobody knows where on their orbits they are, so only the orbits are shown."]);
-	expect(bodyFacts(lost, 0).map(({ label }) => label)).toContain("Average distance");
+	// What was reported still counts: how long an orbit takes, also of a body.
+	expect(bodyFacts(lost, 0).map(({ label }) => label)).toEqual(["Average distance", "Closest", "Farthest", "Period", "Eccentricity", "Share of mass"]);
+	expect(bodyFacts(lost, 0)[3]).toEqual(bodyFacts(readSystem(eccentric), 0)[3]!);
+	expect(bodyFacts(lost, 1).find(({ label }) => label === "Year")).toEqual(bodyFacts(readSystem(eccentric), 1).find(({ label }) => label === "Year")!);
+	expect([pairMoves(lost, 0), pairMoves(readSystem(eccentric), 0)]).toEqual([false, true]);
 });
 
 test("a pair and its members lead to each other, and the time can go as fast as they need it to", () => {
@@ -212,4 +216,195 @@ test("the strip has each pair before its two, under a line that ends with what o
 	};
 	expect(lines(triple)).toEqual(["pair AB + C [", "pair A + B -[", "star A --", "planet A 1 --", "star B --", "planet B 1 --", "planet B 2 -]", "planet AB 1 -", "planet AB 2 -", "planet AB 3 -", "star C -", "planet C 1 ]"]);
 	expect(lines(showcase).every(line => !/[[\]-]$/.test(line))).toBe(true);
+});
+
+/** The eccentric pair with another report of its second star. */
+const reportedAs = (change: Record<string, unknown>) => readSystem({ ...eccentric, bodies: eccentric.bodies!.map(body => body.body_id === 2 ? { ...body, ...change } : body) });
+test("reports that don't match are said to be that, and give no distance", () => {
+	const { orbital_period_days: days, eccentricity } = eccentric.bodies![2]!;
+	const said = (change: Record<string, unknown>) => {
+		const model = reportedAs(change);
+		expect([pairDistance(model, 0, start), pairMoves(model, 0)]).toEqual([undefined, false]);
+		return [pairNote(model, 0), bodyFacts(model, 0).map(({ label }) => label)];
+	};
+	expect(said({ orbital_period_days: days! * 1.4 })).toEqual(["The reports of their two orbits don't match, so their distance and period aren't shown.", []]);
+	expect(said({ eccentricity: eccentricity! / 2 })).toEqual(["The reports of their two orbits don't match, so their distance isn't shown.", ["Period"]]);
+	expect(said({ periapsis_deg: undefined })).toEqual(["Nobody has reported all about their two orbits, so their distance isn't shown.", ["Period"]]);
+	expect(said({ semi_major_axis_au: undefined })[0]).toBeUndefined();
+	for (const record of [triple, binary, eccentric, quadruple, showcase]) readSystem(record).entries.forEach(({ index }, _, { length }) => expect([length, pairNote(readSystem(record), index)]).toEqual([length, undefined]));
+	const model = reportedAs({ orbital_period_days: days! * 1.4 });
+	const text = renderToStaticMarkup(<FactsPanel model={model} index={0} select={ignore} close={ignore} orrery={false} listen={() => ignore} />);
+	expect(text).toContain("The reports of their two orbits don&#x27;t match");
+	expect(text).not.toContain("Share of mass");
+});
+
+test("the panel explains the barycenter once, and has the way of the pair around another star apart", () => {
+	const model = readSystem(triple);
+	const panel = (name: string) => renderToStaticMarkup(<FactsPanel model={model} index={named(model, name)} select={ignore} close={ignore} orrery listen={() => ignore} setClock={ignore} />).replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
+	expect(panel("A + B")).toContain("|Their barycenter is the point that both stars circle.|Around AB + C|Distance|38,379 ls|Time for one orbit|5,685 years|");
+	expect(panel("AB + C")).toContain("|Their barycenter is the point that both of them circle.|");
+	expect(panel("AB + C")).not.toContain("Around");
+	for (const name of ["A + B", "AB + C", "A", "AB 2"]) expect([name, panel(name).match(/barycenter/gi)?.length ?? 0]).toEqual([name, +name.includes("+")]);
+});
+
+test("three stars around one barycenter without a matching pair are no pair, and each stands for itself", () => {
+	const { bodies } = triple;
+	const loose: OrreryRecord = { address: "6", name: "Loose", bodies: [
+		{ body_id: 0, kind: "barycenter" },
+		...[2, 3, 4].map((from, place) => ({ ...bodies![from]!, body_id: place + 1, parent_id: 0, name: `Loose ${"ABC"[place]}`, main_star: !place, orbital_period_days: 900 * (place + 1), semi_major_axis_au: 2 * (place + 1) })),
+	] };
+	const { engine, scene, model, at, marks, written, selected, pixel, settle } = open(loose);
+	expect([model.entries.some(({ pair }) => pair), model.entries.map(({ name }) => name), model.tour.length]).toEqual([false, ["Barycenter", "A", "B", "C"], 3]);
+	expect([marks(), written.includes("barycenter"), ["A", "B", "C"].map(name => scene.shown.visible[at(name)])]).toEqual([[], false, [1, 1, 1]]);
+	// How they lie to each other is only a guess.
+	expect(["A ≈", "B ≈", "C ≈"].every(name => written.includes(name))).toBe(true);
+	for (const name of ["A", "B", "C"]) engine.tap(pixel(at(name)), true);
+	engine.tap(pixel(0));
+	expect(selected.map(index => model.entries[index]!.name)).toEqual(["A", "B", "C"]);
+	// At a speed at which none of them can be followed, none jumps around.
+	engine.setClock({ rate: speeds.at(-1)!.rate, playing: true });
+	settle();
+	expect(["A", "B", "C"].map(name => scene.shown.visible[at(name)])).toEqual([0, 0, 0]);
+	expect(scene.orbitShows(at("C"), engine["view"]!)).toBeGreaterThan(0.7);
+});
+
+test("the one with the main star stands for a pair, or else the larger one, in every pair of pairs", () => {
+	const stands = (record: OrreryRecord, name: string) => {
+		const { scene, model, at } = open(record);
+		return model.entries[scene.standIn(at(name))]!.name;
+	};
+	expect(["AB + CD", "A + B", "C + D"].map(name => stands(quadruple, name))).toEqual(["A", "A", "C"]);
+	const change = (record: OrreryRecord, by: (name: string) => object): OrreryRecord => ({ ...record, bodies: record.bodies!.map(body => ({ ...body, ...by(body.name?.split(" ").at(-1) ?? "") })) });
+	// Even if the main star is the smaller one, or in the pair with less mass.
+	expect(["AB + CD", "A + B", "C + D"].map(name => stands(change(quadruple, name => ({ main_star: name === "D" })), name))).toEqual(["D", "A", "D"]);
+	expect(stands(change(quadruple, name => name === "D" ? { radius_km: 900_000 } : {}), "C + D")).toBe("D");
+	expect(["AB + C", "A + B"].map(name => stands(triple, name))).toEqual(["A", "A"]);
+});
+
+test("a selected pair has its ring on its mark, or on the one point that stands for both", () => {
+	for (const viewport of [large, phone]) {
+		const { engine, scene, at, arcs, settle, pixel } = open(triple, viewport);
+		const ringed = (index: number, radius: number) => {
+			const { x, y } = pixel(index);
+			expect(arcs.length).toBeGreaterThan(0);
+			for (const arc of arcs) expect([arc.x - x, arc.y - y, arc.radius - radius].every(off => Math.abs(off) < 1e-6)).toBe(true);
+		};
+		engine.select(at("A + B"));
+		settle();
+		ringed(at("A + B"), 12);
+		// From where the two are one point.
+		engine.select(at("AB + C"));
+		settle();
+		engine.select(at("A + B"), false);
+		settle();
+		expect(scene.shown.visible[at("B")]).toBe(0);
+		ringed(at("A"), scene.shown.pixels[at("A")]! + 7);
+	}
+});
+
+test("both orbits of a chosen pair light up, and one of a chosen star", () => {
+	const model = readSystem(triple);
+	const lit = (name: string) => model.entries.filter(({ index }) => orbitOf(model, index, named(model, name))).map(({ name }) => name);
+	// The orbit of the pair itself leads to where it is.
+	expect(lit("A + B").toSorted()).toEqual(["A", "A + B", "B"]);
+	expect(lit("AB + C").toSorted()).toEqual(["A + B", "AB + C", "C"]);
+	expect([lit("A"), lit("AB 2"), lit("nothing")]).toEqual([["A"], ["AB 2"], []]);
+});
+
+test("a mark that doesn't show catches no tap", () => {
+	const { engine, scene, at, settle, pixel, marks } = open(triple);
+	engine.select(at("AB + C"));
+	settle();
+	const mark = pixel(at("A + B"));
+	expect([marks(), scene.markShows(at("A + B"), engine["view"]!)]).toEqual([["AB + C"], 0]);
+	scene.shown.pixels.fill(0);
+	engine["labels"] = [];
+	expect(engine["at"](mark, 0)).toBe(-1);
+	// Nor one that only begins to show.
+	const { markShows } = scene;
+	for (const [shows, found] of [[0.3, -1], [0.5, at("A + B")]] as const) {
+		scene.markShows = index => index === at("A + B") ? shows : 0;
+		expect(engine["at"](mark, 0)).toBe(found);
+	}
+	scene.markShows = markShows;
+});
+
+test("two stars that circle each other too fast to follow are one point that holds still, and two again when the time stops", () => {
+	const { engine, scene, model, at, settle, pixel, written, marks } = open(quadruple, large, "compressed");
+	const all = at("AB + CD"), shown = (...names: string[]) => names.map(name => scene.shown.visible[at(name)]);
+	engine.select(all);
+	settle();
+	expect([shown("A", "B", "C", "D"), marks()]).toEqual([[1, 1, 1, 1], ["AB + CD", "A + B", "C + D"]]);
+	// The speed to watch all four: the inner pairs would go around 24 and 6 times in a second.
+	const rate = speedFor(pairPeriod(model, all)!);
+	expect(["A", "C"].map(name => Math.round(rate / 86_400 / Math.abs(model.orrery.nodes[at(name)]!.period)))).toEqual([24, 6]);
+	engine.setClock({ rate, playing: true });
+	settle();
+	expect([shown("A", "B", "C", "D"), marks()]).toEqual([[1, 0, 1, 0], ["AB + CD"]]);
+	expect(["A + B ≈", "C + D ≈"].every(name => written.includes(name))).toBe(true);
+	expect(["A", "B"].map(name => scene.orbitShows(at(name), engine["view"]!) > 0.7)).toEqual([true, true]);
+	expect(model.entries[engine["at"](pixel(at("A")), 10)]!.name).toBe("A + B");
+	// It goes along the wide orbit from picture to picture, and not around the barycenter of the two.
+	for (let picture = 0, last = pixel(at("A")); picture < 60; picture++, last = pixel(at("A"))) {
+		engine["paint"](1e7 + picture * 17);
+		if (picture > 1) expect(Math.hypot(pixel(at("A")).x - last.x, pixel(at("A")).y - last.y)).toBeLessThan(6);
+		expect(scene.placeOf(at("A"))).toEqual(scene.placeOf(at("A + B"))!);
+	}
+	expect(placeNote(model, at("A + B"), start, rate)).toBe("At this speed A and B circle each other too fast to follow, so one point stands for both.");
+	expect(placeNote(model, at("D"), start, rate)).toStartWith("At this speed C and D circle");
+	expect([placeNote(model, all, start, rate), placeNote(model, at("AB 1"), start, rate)]).toEqual([undefined, undefined]);
+	engine.setClock({ playing: false });
+	settle();
+	expect([shown("A", "B", "C", "D"), marks()]).toEqual([[1, 1, 1, 1], ["AB + CD", "A + B", "C + D"]]);
+});
+
+test("at no speed do two stars show that turn more than once in a second, or in three with less motion", () => {
+	for (const still of [false, true]) {
+		Object.assign(browser, { matchMedia: () => ({ matches: still }) });
+		try {
+			for (const record of [triple, quadruple, eccentric, binary]) for (const scale of ["true", "compressed"] as const) {
+				const { engine, scene, model, settle } = open(record, large, scale);
+				for (const { rate } of speeds) {
+					engine.setClock({ time: start, rate, playing: true });
+					settle();
+					for (const { index, name, pair } of model.entries) {
+						if (!pair) continue;
+						const seconds = pairPeriod(model, index)! * 86_400 / rate;
+						if (scene.resolved(index)) expect([record.name, name, rate, seconds >= (still ? 3 : 1)]).toEqual([record.name, name, rate, true]);
+						// Nobody who wants to watch a pair gets one that is too fast.
+						expect(tooFast(pairPeriod(model, index)!, speedFor(pairPeriod(model, index)!), still)).toBe(false);
+					}
+					// Planets don't flicker either, unless the camera goes along with them.
+					for (const index of model.order) if (scene.shown.visible[index]) expect(Math.abs(model.orrery.nodes[index]!.period || Infinity) * 86_400 / rate).toBeGreaterThanOrEqual(scene.standIn(model.orrery.nodes[index]!.parent) === index ? 0 : still ? 0.5 : 1 / 6);
+				}
+			}
+		} finally { Reflect.deleteProperty(browser, "matchMedia"); }
+	}
+});
+
+test("a planet that the camera goes along with stays, however fast the time passes", () => {
+	const { engine, scene, at, settle } = open(triple);
+	engine.select(at("AB 1"));
+	engine.setClock({ rate: 3_153_600_000, playing: true });
+	settle();
+	expect(["AB 1", "AB 2", "AB 3"].map(name => scene.shown.visible[at(name)])).toEqual([1, 0, 0]);
+});
+
+test("a selected pair still fills the view when the time bar takes some of its room, unless somebody has moved it", () => {
+	const { engine, at, inside, settle, model } = open(triple, phone);
+	engine.select(at("A + B"));
+	settle();
+	const { distance } = engine["camera"], insets = engine["insets"];
+	engine.setInsets({ ...insets, bottom: insets.bottom + 90 });
+	settle();
+	expect(engine["camera"].distance).toBeGreaterThan(distance * 1.05);
+	for (let step = 0; step < 24; step++) {
+		engine.setClock({ time: start + step / 24 * pairPeriod(model, at("A + B"))! * 86_400_000, playing: false });
+		engine["paint"](0);
+		expect([step, inside(at("A")), inside(at("B"))]).toEqual([step, true, true]);
+	}
+	engine.zoomBy(0.5);
+	const moved = engine["camera"].distance;
+	engine.setInsets(insets);
+	expect([engine["camera"].distance, engine["flight"]]).toEqual([moved, undefined]);
 });

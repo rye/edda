@@ -113,8 +113,8 @@ test("somebody can select a pair on the map, which says what it is", () => {
 	const model = readSystem(triple);
 	const text = renderToStaticMarkup(<SystemMap model={model} selected={at(model, "A + B")} select={() => {}} engine={{ current: undefined }} drawn frame={{ width: 1_440, height: 840, above: 60, below: 0, right: 0, low: 0 }} names={false} zoomOut={() => {}} />);
 	const labels = [...text.matchAll(/class="orr-spot-pair" data-index="\d+" aria-pressed="(\w+)" aria-label="([^"]*)"/g)].map(([, pressed, label]) => [pressed, label]);
-	expect(labels.toSorted()).toEqual([["false", "Amber Verge AB + C, Group of 3 stars"], ["true", "Amber Verge A + B, Pair of stars, circles a common center with C"]]);
-	expect(text).toContain("Amber Verge A, G0 V star, circles a common center with B");
+	expect(labels.toSorted()).toEqual([["false", "Amber Verge AB + C, Group of 3 stars"], ["true", "Amber Verge A + B, Pair of stars, circles a barycenter with C"]]);
+	expect(text).toContain("Amber Verge A, G0 V star, circles a barycenter with B");
 	expect(text).toContain("Amber Verge AB 3, Icy body, orbits A + B, ships can land");
 });
 

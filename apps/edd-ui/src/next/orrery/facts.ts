@@ -2,7 +2,7 @@
 import { words } from "../words";
 import { classKey } from "./looks";
 import { KNOWN_DAYS, offsetAt, placeAt } from "./orbits";
-import { lightSeconds } from "./settings";
+import { lightSeconds, stillMotion, tooFast } from "./settings";
 import { inPair, kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
 
 export type Fact = { label: string; value: string; title?: string };
@@ -106,10 +106,23 @@ function circling({ entries, orrery: { nodes } }: SystemModel, index: number) {
 	const [one, other] = entries[index]!.pair?.map(at => nodes[at]!) ?? [];
 	return one && other && nodes[one.partner] === other ? [one, other] as const : undefined;
 }
-/** How long the two of a pair take to circle each other, in days. */
-export function pairPeriod(model: SystemModel, index: number): number | undefined {
-	const days = Math.abs(circling(model, index)?.[0].period ?? NaN);
-	return days > 0 && Number.isFinite(days) ? days : undefined;
+/** How many days an orbit takes, whether or not anybody knows where on it the body is. */
+function reportedDays({ orbital_period_days: days }: SystemBody): number | undefined {
+	return days && Number.isFinite(days) ? Math.abs(days) : undefined;
+}
+/** How long the two of a pair take to circle each other, in days, if what was reported of both agrees. */
+export function pairPeriod({ entries }: SystemModel, index: number): number | undefined {
+	const [one, other] = entries[index]!.pair?.map(at => reportedDays(entries[at]!.body)) ?? [];
+	return one && other && Math.abs(one - other) <= 1e-5 * one ? one : undefined;
+}
+/** Whether one can see the two of a pair move, for which somebody has to know where they are. */
+export const pairMoves = (model: SystemModel, index: number) => !!circling(model, index)?.every(node => Number.isFinite(node.phase));
+/** What keeps a pair from having all of its facts, although somebody has reported both orbits. */
+export function pairNote(model: SystemModel, index: number): string | undefined {
+	const { entries, orrery: { nodes } } = model, { pair } = entries[index]!;
+	if (!pair || circling(model, index) || pair.some(at => nodes[at]!.orbit === "unknown")) return undefined;
+	const whole = pair.every(at => { const { body } = entries[at]!; return [body.orbital_period_days, body.eccentricity, body.inclination_deg, body.ascending_node_deg, body.periapsis_deg].every(value => value != null); });
+	return `${whole ? "The reports of their two orbits don't match" : "Nobody has reported all about their two orbits"}, so their ${pairPeriod(model, index) ? "distance isn't" : "distance and period aren't"} shown.`;
 }
 /** How far apart the two of a pair are at a time. */
 export function pairDistance(model: SystemModel, index: number, time: number): Fact | undefined {
@@ -121,30 +134,36 @@ export function pairDistance(model: SystemModel, index: number, time: number): F
 	return { label: "Distance at this time", value: distance(au), title: exactDistance(au) };
 }
 
+/** Such as `AB` for the pair `A + B`, where that is one of two. */
+const asOne = (name: string) => /^[A-Z]+ \+ [A-Z]+$/.test(name) ? name.replace(" + ", "") : name;
+
 function pairFacts(model: SystemModel, index: number): Fact[] {
-	const both = circling(model, index);
-	const { orrery: { nodes }, entries } = model;
-	const facts: Fact[] = [];
-	if (both) {
-		const [one, other] = both, axis = one.semiMajorAxis + other.semiMajorAxis, { eccentricity } = one;
-		const put = (label: string, au: number) => facts.push({ label, value: distance(au), title: exactDistance(au) });
-		put("Average distance", axis);
-		put("Closest", axis * (1 - eccentricity));
-		put("Farthest", axis * (1 + eccentricity));
-		const days = pairPeriod(model, index);
-		if (days) facts.push({ label: "Period", value: inYears(days), title: "How long they take to circle each other" });
-		facts.push({ label: "Eccentricity", value: hundredth(eccentricity) });
-		// The heavier one is as much closer to the barycenter as it is heavier.
-		const share = Math.round(other.semiMajorAxis / axis * 100);
-		const [first, second] = entries[index]!.pair!.map(at => entries[at]!.name).map(name => /^[A-Z]+ \+ [A-Z]+$/.test(name) ? name.replace(" + ", "") : name);
-		facts.push({ label: "Share of mass", value: `${first} ${share}%, ${second} ${100 - share}%`, title: "Worked out from the sizes of their orbits" });
-	}
-	const own = nodes[index]!;
-	if (own.orbit !== "unknown") {
-		facts.push({ label: "Orbit of the pair", value: distance(own.semiMajorAxis), title: `Semi-major axis: ${exactDistance(own.semiMajorAxis)}` });
-		if (Math.abs(own.period) > 0) facts.push({ label: "Year of the pair", value: inYears(Math.abs(own.period)) });
-	}
+	const both = circling(model, index), days = pairPeriod(model, index);
+	const facts: Fact[] = [], period = { label: "Period", value: inYears(days ?? 0), title: "How long they take to circle each other" };
+	if (!both) return days ? [period] : facts;
+	const [one, other] = both, axis = one.semiMajorAxis + other.semiMajorAxis, { eccentricity } = one;
+	const put = (label: string, au: number) => facts.push({ label, value: distance(au), title: exactDistance(au) });
+	put("Average distance", axis);
+	put("Closest", axis * (1 - eccentricity));
+	put("Farthest", axis * (1 + eccentricity));
+	if (days) facts.push(period);
+	facts.push({ label: "Eccentricity", value: hundredth(eccentricity) });
+	// The heavier one is as much closer to the barycenter as it is heavier.
+	const share = Math.round(other.semiMajorAxis / axis * 100);
+	const [first, second] = model.entries[index]!.pair!.map(at => asOne(model.entries[at]!.name));
+	facts.push({ label: "Share of mass", value: `${first} ${share}%, ${second} ${100 - share}%`, title: "Worked out from the sizes of their orbits" });
 	return facts;
+}
+/** What a pair of stars itself orbits, and how. */
+export function pairOrbit({ entries, orrery: { nodes } }: SystemModel, index: number): { around: string; facts: Fact[] } | undefined {
+	const { pair, body } = entries[index]!, { parent, orbit, semiMajorAxis } = nodes[index]!, days = reportedDays(body);
+	if (!pair || parent < 0) return undefined;
+	const facts = [
+		...orbit === "unknown" ? [] : [{ label: "Distance", value: distance(semiMajorAxis), title: `Semi-major axis: ${exactDistance(semiMajorAxis)}` }],
+		...days ? [{ label: "Time for one orbit", value: inYears(days) }] : [],
+	];
+	const host = entries[parent]!;
+	return facts.length ? { around: host.kind === "barycenter" && !host.pair ? "another barycenter" : host.name, facts } : undefined;
 }
 
 export function bodyFacts(model: SystemModel, index: number): Fact[] {
@@ -168,18 +187,28 @@ export function bodyFacts(model: SystemModel, index: number): Fact[] {
 		put("On the surface", ports > 0 && count(ports, "port or settlement", "ports and settlements"), "As far as anybody has reported");
 		if (body.terraforming && body.terraforming !== "none") put("Terraforming", body.terraforming === "terraforming" ? "Under way" : words(body.terraforming));
 	}
-	if (node.orbit !== "unknown") {
-		put("Orbit", distance(node.semiMajorAxis), `Semi-major axis: ${exactDistance(node.semiMajorAxis)}`);
-		const days = Math.abs(node.period);
-		if (Number.isFinite(days) && days > 0) put("Year", inYears(days), node.period < 0 ? "It moves backwards." : undefined);
-		put("Eccentricity", hundredth(node.eccentricity));
-	}
+	const days = node.parent >= 0 && reportedDays(body);
+	if (node.orbit !== "unknown") put("Orbit", distance(node.semiMajorAxis), `Semi-major axis: ${exactDistance(node.semiMajorAxis)}`);
+	if (days) put("Year", inYears(days), body.orbital_period_days! < 0 ? "It moves backwards." : undefined);
+	if (node.orbit !== "unknown" && known(body.eccentricity)) put("Eccentricity", hundredth(body.eccentricity));
 	return facts;
 }
 
-/** What to know about the place where a body is drawn, unless it is exact. */
-export function placeNote(model: SystemModel, index: number, time = Date.now()): string | undefined {
+/** The outermost pair that a body is or belongs to whose two circle each other too fast to follow, or -1. */
+export function blurredPair({ entries, orrery: { nodes } }: SystemModel, index: number, rate: number): number {
+	let found = -1;
+	for (let at = index, from = -1; at >= 0; from = at, at = nodes[at]!.parent) {
+		const { pair } = entries[at]!;
+		if (pair && (from < 0 || pair.includes(from)) && pair.some(one => tooFast(nodes[one]!.period, rate, stillMotion()))) found = at;
+	}
+	return found;
+}
+
+/** What to know about the place where a body is drawn, unless it is exact. `rate` is how many seconds pass in one. */
+export function placeNote(model: SystemModel, index: number, time = Date.now(), rate = 0): string | undefined {
 	const { pair } = model.entries[index]!;
+	const blurred = rate ? blurredPair(model, index, rate) : -1;
+	if (blurred >= 0) return `At this speed ${model.entries[blurred]!.pair!.map(at => asOne(model.entries[at]!.name)).join(" and ")} circle each other too fast to follow, so one point stands for both.`;
 	if (pair) {
 		const both = pair.map(at => model.orrery.nodes[at]!), places = both.map(one => placeAt(one, time));
 		if (both.some(one => one.orbit === "unknown")) return "Nobody has reported the orbits of both, so not all of the pair is in the orrery.";

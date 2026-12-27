@@ -10,7 +10,7 @@ import { buildPyramid } from "./explorer-fixtures";
 import { explorer, today, type Explorer, type Fetched } from "./explorer-page";
 import { readSystem } from "../src/next/orrery/system";
 import { missingElements } from "./orrery-fixtures";
-import { showcase } from "./orrery-showcase";
+import { showcase, triple } from "./orrery-showcase";
 
 const at = { x: 100, y: 10, z: 200 };
 const systems = [
@@ -887,3 +887,86 @@ test("Map buttons follow the galaxy preference inside a system and zoom out to t
 		await waitFor(() => where(fixture).orrery === "open");
 	}));
 }, 15_000);
+
+/** The triple as the system that the links here lead to: its pairs are the bodies 0 and 1. */
+const pairs = (url: URL) => /system\/\d/.test(url.pathname) ? Response.json({ ...triple, address: "1001", position_ly: [at.x, at.y, at.z] }) : answers(url);
+test("somebody can watch a pair move and get back to now, from its panel and from that of any other body", async () => {
+	await withGraphics(0, ({ current }) => explorer(`${inside}&view=orrery&body=1`, { explorer: tiles, boxes, directory: pairs }, async fixture => {
+		const { get, all, click, waitFor, search, text } = fixture;
+		await waitFor(() => get(".orr-facts") && current() && get(".orr-bar"));
+		// A card that takes every picture, so that the engine reports as usual.
+		const engine = current()!;
+		engine["renderer"] = { draw: () => true, dispose() {}, finish: async () => {} } as never;
+		engine.draw();
+		const buttons = () => all(".orr-passing button").map(button => button.textContent);
+		const press = (words: string) => click(all(".orr-passing button").find(button => button.textContent === words)!);
+		const live = () => get(".orr-date")!.hasAttribute("data-live");
+		await waitFor(() => buttons().length);
+		expect([buttons(), live()]).toEqual([["Watch them move"], true]);
+		const button = get(".orr-passing button")!;
+		await press("Watch them move");
+		expect(engine["clock"]).toMatchObject({ rate: 2_592_000, playing: true });
+		await waitFor(() => !live());
+		// The same button leads back, for whoever is on it with the keyboard.
+		expect([buttons(), get(".orr-passing button") === button]).toEqual([["Back to now"], true]);
+		await wait(fixture, 300);
+		expect(Math.abs(engine["clock"].time - Date.now())).toBeGreaterThan(86_400_000);
+		// A link in the panel leads to a star, and the way back is there, too.
+		await click(all(".orr-facts .orr-link").find(link => link.textContent === "A")!);
+		await waitFor(() => search().body === 2 && /Amber Verge A(?! \+)/.test(get(".orr-facts h3")!.textContent!));
+		await waitFor(() => buttons().length);
+		expect([buttons(), live()]).toEqual([["Back to now"], false]);
+		await press("Back to now");
+		expect(engine["clock"]).toMatchObject({ rate: 1, playing: true });
+		expect(Math.abs(engine["clock"].time - Date.now())).toBeLessThan(3_000);
+		await waitFor(live);
+		expect([buttons(), document.activeElement === get(".orr-facts")]).toEqual([[], true]);
+		// Paused, a pair has both.
+		await click(all(".orr-facts .orr-link").find(link => link.textContent === "A + B")!);
+		await waitFor(() => buttons().length);
+		await click(get(".orr-play")!);
+		await waitFor(() => buttons().length === 2);
+		expect([buttons(), text().includes("Their barycenter is the point that both stars circle.")]).toEqual([["Watch them move", "Back to now"], true]);
+	}));
+}, 30_000);
+
+test("the bracket keys go through pairs, stars and planets in order, and around", async () => {
+	await withGraphics(0, () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: pairs }, async ({ get, key, waitFor, search }) => {
+		await waitFor(() => get(".orr-strip button"));
+		const { tour, entries } = readSystem(triple), ids = tour.map(index => entries[index]!.body.body_id);
+		expect(ids.slice(0, 3)).toEqual([0, 1, 2]);
+		for (const id of [...ids, ids[0]!]) {
+			await key("]", get(".orr-ink")!);
+			await waitFor(() => search().body === id);
+		}
+		for (const id of [ids.at(-1)!, ids.at(-2)!]) {
+			await key("[", get(".orr-ink")!);
+			await waitFor(() => search().body === id);
+		}
+	}));
+}, 30_000);
+
+test("a finger beside the name of a pair on the flat map means the pair, and one on a star the star", async () => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: pairs }, async fixture => {
+		const { get, all, search, waitFor, dispatch, window } = fixture;
+		await waitFor(() => all(".orr-spot-pair").length === 2);
+		const map = get(".orr-map")!, over = get<HTMLElement>(".orr-map-over")!, { entries } = readSystem(triple);
+		const pixel = (element: HTMLElement) => {
+			const [x, y, zoom] = /translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(over.style.transform)!.slice(1).map(Number) as [number, number, number];
+			return { x: parseFloat(element.style.left) * zoom + x, y: parseFloat(element.style.top) * zoom + y };
+		};
+		const spots = all(".orr-spot[data-index], .orr-spot-pair") as HTMLElement[];
+		for (const spot of spots.filter(spot => /^(Pair|Group|star)/.test(spot.matches(".orr-spot-pair") ? "Pair" : spot.dataset.kind!))) {
+			const { x, y } = pixel(spot), pair = spot.matches(".orr-spot-pair");
+			// The name of a pair is 18 pixels high: 12 pixels above or below it, there is nothing. The browser says that the map was hit.
+			for (const off of pair ? [-21, 0, 21] : [0]) {
+				const others = spots.filter(other => other !== spot).map(other => Math.hypot(pixel(other).x - x, pixel(other).y - y - off));
+				if (off && Math.min(...others) < 45) continue;
+				for (const type of ["pointerdown", "pointerup"]) await contact(fixture, map, type, 3, x, y + off);
+				await dispatch(map, new window.MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y + off, detail: 1 }));
+				await waitFor(() => search().body === entries[Number(spot.dataset.index)]!.body.body_id);
+				await wait(fixture, 350);
+			}
+		}
+	});
+}, 30_000);

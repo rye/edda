@@ -65,7 +65,7 @@ export function sizesOf(model: SystemModel): Sizes {
 	const ringed = Float64Array.from(entries, ringReach);
 	const radius = Float64Array.from(entries, radiusKm), leads = new Uint8Array(count);
 	const mains = new Set<number>();
-	for (let at = model.order[0] ?? -1; at >= 0; at = nodes[at]!.parent) mains.add(at);
+	for (let at = model.main; at >= 0; at = nodes[at]!.parent) mains.add(at);
 	for (let index = count - 1; index >= 0; index--) for (const child of entries[index]!.kind === "barycenter" ? entries[index]!.children : []) radius[index] = Math.max(radius[index]!, radius[child]!);
 	nodes.forEach(({ partner }, index) => {
 		if (partner >= 0) leads[index] = +(mains.has(index) || !mains.has(partner) && (radius[index]! > radius[partner]! || radius[index] === radius[partner] && index < partner));
@@ -184,7 +184,7 @@ export function firstFrame(model: SystemModel, sizes: Sizes, within: number, pix
 	const deep = entries[within]!.kind === "planet";
 	// Two planets around each other are no first view of a system, however little room there is.
 	const pairs: number[] = [];
-	for (let at = deep ? -1 : model.order[0] ?? -1; at >= 0; at = nodes[at]!.parent) if (entries[at]!.pair?.every(one => sizes.nearest[one]! > 0)) pairs.push(at);
+	for (let at = deep ? -1 : model.main; at >= 0; at = nodes[at]!.parent) if (entries[at]!.pair?.every(one => sizes.nearest[one]! > 0)) pairs.push(at);
 	const middles = deep ? [within] : pairs.length ? pairs : entries.filter(({ index, kind, children }) => kind !== "planet" && children.length && hasStar(model, index)).map(({ index }) => index);
 	let best: Frame = { focus: within, limit: Infinity }, most = -Infinity;
 	for (const focus of middles.length ? middles : [within]) {

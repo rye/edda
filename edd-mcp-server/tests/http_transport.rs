@@ -3,6 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-http/tests/support/mod.rs"]
 mod certificates;
+#[path = "support/discovery.rs"]
+mod discovery;
 mod support;
 use anyhow::{Context, Result, ensure};
 use axum::{Router, http::HeaderMap, routing::get};
@@ -366,20 +368,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.error_for_status()?
 		.json()
 		.await?;
-	ensure!(modern["result"]["tools"].as_array().is_some_and(|rows| {
-		rows.len() == 45
-			&& rows.iter().any(|r| r["name"] == "get_system_survey")
-			&& rows.iter().any(|r| r["name"] == "get_commander_profile")
-			&& rows.iter().any(|r| r["name"] == "get_wealth_history")
-			&& rows.iter().any(|r| r["name"] == "get_faction_reputation")
-			&& rows.iter().any(|r| r["name"] == "get_engineers")
-			&& rows.iter().any(|r| r["name"] == "get_ranks")
-			&& rows.iter().any(|r| r["name"] == "get_community_goals")
-			&& rows.iter().any(|r| r["name"] == "get_powerplay")
-			&& rows.iter().any(|r| r["name"] == "galaxy_stations")
-			&& rows.iter().any(|r| r["name"] == "galaxy_bodies")
-			&& rows.iter().any(|r| r["name"] == "get_current_route")
-	}));
+	discovery::validate_discovery(&modern["result"])?;
 	let result: Value = request(&client, &url, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await?.error_for_status()?.json().await?;
 	let context: Value = serde_json::from_str(
 		result["result"]["content"][0]["text"]

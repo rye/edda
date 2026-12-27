@@ -3,6 +3,13 @@
 	--explorer-grid: rgb(160 132 100 / 20%);
 	position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--background);
 }
+/* A press on the map, or on what floats over it, never begins to select text, wherever the pointer then goes.
+   Only what people read in a panel can be selected, from there. hold-selection.ts does the rest
+   in Safari, which also needs its own spelling here, and the fields named. */
+:is(.explorer, .orr) { -webkit-user-select: none; user-select: none; }
+:is(.explorer, .orr) :is(input, select, textarea, .explorer-panels, .explorer-about, .orr-facts, .orr-wait) { -webkit-user-select: text; user-select: text; }
+/* As large as a finger needs, without making the line of the name any higher. */
+@media (pointer: coarse) { :is(.system-panel, .orr) :is(h1, h2, h3, dd) > button { margin-block: -.8rem; } }
 .explorer[data-fullscreen=filled] { position: fixed; inset: 0; z-index: 50; }
 .explorer:fullscreen { width: 100%; height: 100%; }
 .explorer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -19,8 +26,10 @@
 	pointer-events: none;
 }
 .explorer-map:focus-visible ~ .explorer-reticle { display: block; }
-.explorer-notices {
-	position: absolute; top: .75rem; left: .75rem; display: grid; gap: .5rem;
+.explorer-notices { display: grid; justify-items: start; gap: .5rem; }
+.explorer-notices:not(:empty) + .explorer-loading { margin-top: .5rem; }
+.explorer-corner {
+	position: absolute; top: .75rem; left: .75rem;
 	/* Clear of the panel column on the right. */
 	max-width: min(30rem, calc(100% - 25.5rem)); pointer-events: none;
 }
@@ -40,13 +49,35 @@
 .explorer-stale h2, .explorer-targets h2 { font-size: 1.05rem; }
 .explorer-stale .caption, .explorer-targets .caption { white-space: normal; }
 .explorer-targets .controls select { min-width: 0; max-width: 100%; }
+/* The whole box folds and opens it. What explains more lies above that. */
 .explorer-legend {
-	position: absolute; left: .75rem; bottom: 3.25rem; width: 15rem; padding: .45rem .6rem;
-	background: rgb(23 20 18 / 90%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;
+	position: absolute; left: .75rem; bottom: .75rem; width: 15.5rem; padding: .5rem .65rem; touch-action: pan-y;
+	background: rgb(13 11 9 / 86%); border: 1px solid var(--line); border-radius: .4rem;
+}
+.explorer-legend:hover { border-color: var(--line-strong); }
+.explorer-legend > button {
+	display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; min-height: 0; padding: 0; border: 0;
+	background: none; font: 600 .8125rem/1.35 var(--font); text-align: start;
+}
+.explorer-legend > button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.explorer-legend > button:focus-visible { outline: none; }
+.explorer-legend > button:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .4rem; }
+.explorer-legend > button > svg { flex: none; color: var(--muted); }
+.explorer-legend > .density-ramp { height: .5rem; margin-block: .3rem .25rem; }
+.explorer-legend[data-folded] { display: flex; align-items: center; gap: .6rem; width: auto; min-height: 2.5rem; padding-block: 0; }
+.explorer-legend[data-folded] > button { flex: none; order: 1; width: auto; }
+.explorer-legend[data-folded] > .density-ramp { width: 3.5rem; margin: 0; }
+/* The button at its end has a place of its own, up to the edges of the box. */
+.explorer-legend-foot { display: flex; align-items: center; margin: 0 -.65rem -.5rem 0; }
+.explorer-legend-keys { display: flex; flex-wrap: wrap; gap: 0 .75rem; }
+.explorer-legend-keys > span { display: inline-flex; align-items: center; gap: .3rem; }
+.explorer-legend-help {
+	position: relative; flex: none; display: flex; align-items: center; justify-content: end; gap: .4rem; min-width: 2.5rem; height: 2.5rem; min-height: 0; margin-inline-start: auto; padding: 0 .65rem;
+	border: 0; background: none; color: var(--accent); font-size: 12px;
 }
 .explorer .readout { height: auto; scrollbar-gutter: auto; margin-top: 0; }
 :is(.explorer-legend, .explorer-help-legend) .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
-:is(.explorer-legend, .explorer-help-legend) .explorer-legend-title { color: inherit; font-weight: 600; }
+.explorer-help-legend .explorer-legend-title { color: inherit; font-weight: 600; }
 .explorer-help { font-size: .85rem; }
 .explorer-help h2 { font-size: 1.05rem; }
 .explorer-help h3 { font-size: .85rem; margin-top: .7rem; }
@@ -59,23 +90,35 @@
 .explorer-legend-key { display: flex; align-items: baseline; gap: .4rem; }
 .explorer-swatch { flex: none; display: inline-block; width: .6rem; height: .6rem; border-radius: .15rem; }
 .explorer-swatch-point { width: .3rem; height: .3rem; border-radius: 50%; margin-inline: .15rem; transform: translateY(-.1rem); }
+/* Over the map, with just enough ground to read it in front of the brightest part. */
 .explorer-status {
-	position: absolute; left: 0; right: 0; bottom: 0; min-height: 2.5rem; padding: .35rem 1rem;
-	display: flex; align-items: center; gap: .3rem 1.25rem; background: rgb(13 11 9 / 92%); border-top: 1px solid var(--line);
-	font-variant-numeric: tabular-nums;
+	position: absolute; right: .75rem; bottom: .5rem; max-width: calc(100% - 18rem); display: grid; justify-items: end; gap: 1px;
+	font-variant-numeric: tabular-nums; pointer-events: none;
 }
-.explorer-status .readout { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.explorer-hover { flex: 1; min-width: 0; }
+.explorer-status > p { max-width: 100%; padding: .1rem .45rem; background: rgb(5 4 3 / 80%); border-radius: var(--radius); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.explorer-status > .explorer-position { display: flex; gap: .3rem 1rem; color: var(--text); }
+.explorer-hover { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .explorer-scale { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
-.explorer-scale span { display: inline-block; height: .45rem; border: 1px solid var(--muted); border-top: 0; }
+.explorer-scale span { display: inline-block; height: .45rem; border: 1px solid var(--soft); border-top: 0; }
+/* Most tiles are there at once. */
+.explorer-loading { width: fit-content; padding: .1rem .45rem; background: rgb(5 4 3 / 80%); border-radius: var(--radius); font-size: 12px; animation: late 0s .4s backwards; }
 @media (width < 52rem) {
 	.explorer-panels { top: auto; left: .5rem; right: .5rem; width: auto; bottom: 2.75rem; max-height: 48%; }
-	.explorer-notices { left: .5rem; max-width: calc(100% - 1rem); }
-	.explorer-legend { display: none; }
-	.explorer-status { flex-wrap: wrap; padding-inline: .6rem; }
-	.explorer-status .readout:first-child { display: none; }
+	.explorer-corner { left: .5rem; max-width: calc(100% - 1rem); }
+	/* The panels take the whole width, and the legend's place. */
+	.explorer-panels:not(:empty) ~ .explorer-legend, .explorer-panels:not(:empty) ~ .explorer-status > .explorer-caption { display: none; }
 	/* The scale beside it says how far away the camera is. */
 	.explorer-distance { display: none; }
+}
+@media (width < 40rem) {
+	.explorer-legend, .explorer-caption { display: none; }
+	.explorer-status { right: .5rem; max-width: calc(100% - 1rem); }
+}
+@media (pointer: coarse) {
+	.explorer-legend[data-folded] { min-height: 2.75rem; }
+	.explorer-legend-help { min-width: 2.75rem; height: 2.75rem; }
+	.system-panel-header > button { min-width: 2.75rem; min-height: 2.75rem; }
+	.system-open { min-height: 2.75rem; }
 }
 
 .explorer-performance { display: grid; gap: .75rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
@@ -94,7 +137,7 @@
 .explorer-height {
 	position: absolute; right: 20px; top: max(50px, min(30%, calc(100% - 252px))); translate: 0 -50%;
 	width: 44px; height: 88px; display: grid; place-items: center; touch-action: none;
-	cursor: ns-resize; user-select: none; -webkit-user-select: none; border-radius: 1rem;
+	cursor: ns-resize; border-radius: 1rem;
 }
 .explorer-height small { font-size: .72rem; color: var(--accent); background: var(--sunken); padding-inline: .2rem; border-radius: var(--radius); }
 .explorer-height rect { fill: var(--sunken); stroke: var(--line-strong); }
@@ -115,6 +158,8 @@
 @media (height <= 30rem) {
 	.explorer-height { top: 54px; }
 }
+/* Like the map buttons, it makes room for the panel in a low window. */
+@media (width < 52rem) and (height <= 30rem) { .explorer-panels:not(:empty) ~ .explorer-height { display: none; } }
 @media (prefers-reduced-motion: reduce) {
 	.explorer-height:not([data-active]) path { transition: none; }
 }

@@ -7,7 +7,7 @@ import { drawnRings, Planet } from "../ui/system-art";
 import { words } from "../words";
 import type { Body, Station, SystemRecord } from "./api";
 import styles from "./bodies.module.css";
-import { bodyTree, filters, genera, isBody, realRings, shortName, surfaceSignals, type BodyFilter, type Orbiting } from "./body-tree";
+import { belts, bodyTree, filters, genera, isBody, realRings, ringName, shortName, surfaceSignals, type BodyFilter, type Orbiting } from "./body-tree";
 import { arrival, classWords, count, stationName } from "./names";
 import { StationLink } from "./stations";
 
@@ -34,17 +34,16 @@ function Details({ body }: { body: Body }) {
 		["Terraforming", body.terraforming && (body.terraforming === "none" ? "Not possible" : words(body.terraforming))], ["First steps", body.claims?.footfall == null ? undefined : body.claims.footfall ? "Taken" : "Nobody yet"],
 	];
 	const materials = Object.entries(body.materials_percent ?? {}).sort((a, b) => b[1] - a[1]);
-	const rings = body.rings ?? [];
 	const hotspots = (ring: number) => (body.signals ?? []).filter(signal => signal.ring === ring);
 	const life = genera(body);
 	return <div className={styles.details}>
 		<Facts facts={facts} min="8rem" />
 		{materials.length > 0 && <div><h4>Materials</h4><ul className={styles.materials}>{materials.map(([name, percent]) => <li key={name}><span>{words(name)}</span><b>{digits(percent, 1)}%</b></li>)}</ul></div>}
 		{life.length > 0 && <div><h4>Life found</h4><p>{life.map(words).join(", ")}</p></div>}
-		{rings.length > 0 && <div><h4>Rings and belts</h4><ul className={styles.rings}>{rings.map(ring => <li key={ring.ordinal}>
-			<strong>{ring.name?.replace(`${body.name} `, "") ?? `Ring ${ring.ordinal}`}</strong>{ring.class && <span>{words(ring.class)}</span>}
+		{([["Ring", realRings(body)], ["Belt", belts(body)]] as const).map(([title, rings]) => rings.length > 0 && <div key={title}><h4>{title}{rings.length > 1 && "s"}</h4><ul className={styles.rings}>{rings.map(ring => <li key={ring.ordinal}>
+			<strong>{ringName(ring, body.name)}</strong>{ring.class && <span>{words(ring.class)}</span>}
 			{hotspots(ring.ordinal).map(({ name, count }) => <Badge key={name} tone="info">{words(name)}{count ? ` ×${count}` : ""}</Badge>)}
-		</li>)}</ul>{body.reserve && <p className={styles.quiet}>{words(body.reserve)} reserves</p>}</div>}
+		</li>)}</ul>{title === "Ring" && body.reserve && <p className={styles.quiet}>{words(body.reserve)} reserves</p>}</div>)}
 		<p className={styles.quiet}>{body.scanned_at ? <>Scanned <Ago time={body.scanned_at} />.</> : "Eddington has no scan of it."}
 			{body.claims?.mapped === false && " Not mapped yet at the last look."}</p>
 	</div>;
@@ -55,7 +54,7 @@ function Row({ node, system, address, matches, stations }: { node: Orbiting; sys
 	const [open, setOpen] = useState(false);
 	const inside = children.length > 0 && <ul>{children.map(child => <Row key={child.body.body_id} {...{ node: child, system, address, matches, stations }} />)}</ul>;
 	if (!isBody(body)) return <li className={styles.pair}><span><Icon name="git-fork" />{children.length > 1 ? `${children.map(child => shortName(child.body, system)).filter(name => name !== "Shared orbit").join(" and ") || "These"} orbit each other` : "Shared orbit"}</span>{inside}</li>;
-	const signals = surfaceSignals(body), rings = realRings(body), ports = stations.get(body.body_id) ?? [];
+	const signals = surfaceSignals(body), rings = realRings(body), around = belts(body), ports = stations.get(body.body_id) ?? [];
 	return <li>
 		<details className={classes(styles.body, !matches(body) && styles.faded)} open={open} onToggle={event => { event.stopPropagation(); setOpen(event.currentTarget.open); }}>
 			<summary>
@@ -65,6 +64,7 @@ function Row({ node, system, address, matches, stations }: { node: Orbiting; sys
 					{body.landable && <Has icon="plane-landing">Landable</Has>}
 					{body.terraforming === "terraformable" && <Has icon="sprout">Terraformable</Has>}
 					{rings.length > 0 && <Has icon="orbit">{count(rings.length, "ring")}</Has>}
+					{around.length > 0 && <Has icon="orbit">{count(around.length, "belt")}</Has>}
 					{signals.map(({ name, count: amount }) => <Has key={name} icon={name === "biological" ? "leaf" : name === "geological" ? "mountain" : "radio"}>{amount ?? ""} {name.replaceAll("_", " ")}</Has>)}
 				</span>
 				<span className={styles.far}>{arrival(body.arrival_ls) ?? <span className={styles.quiet}>Distance unknown</span>}</span>

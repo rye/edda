@@ -1,18 +1,18 @@
 .bar {
 	position: sticky; top: 0; z-index: 30;
 	display: flex; align-items: stretch; gap: clamp(.75rem, 2vw, 2rem);
-	min-height: 4rem; padding-inline: var(--gutter);
+	min-height: var(--bar-height); padding-inline: var(--gutter);
 	background: var(--sunken); border-bottom: 1px solid var(--line);
 }
 .brand {
-	display: flex; align-items: center; gap: .6rem; color: var(--accent); text-decoration: none;
-	font: 700 1.5rem/1 var(--display); letter-spacing: -.01em;
+	display: flex; align-items: center; gap: .5rem; color: var(--accent); text-decoration: none;
+	font: 700 1.3125rem/1 var(--display); letter-spacing: -.01em;
 }
-.brand svg { width: 1.9rem; height: 1.9rem; }
+.brand svg { width: 1.6rem; height: 1.6rem; }
 .nav { display: flex; flex: 1; align-items: stretch; }
 .nav a {
 	position: relative; display: flex; align-items: center; gap: .55rem; padding-inline: clamp(.7rem, 1.3vw, 1.15rem);
-	color: var(--soft); text-decoration: none; font: 700 1.1875rem/1 var(--display); white-space: nowrap;
+	color: var(--soft); text-decoration: none; font: 700 1.0625rem/1 var(--display); white-space: nowrap;
 	transition: background-color .12s, color .12s;
 }
 .nav a:hover { color: var(--text); background: var(--raised); }
@@ -20,16 +20,17 @@
 .nav a[aria-current=page] { color: var(--accent-strong); }
 .nav a[aria-current=page]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 3px; background: var(--accent); }
 .nav a > svg { display: none; }
-.nav .side { font-size: 1rem; }
+.nav .side { font-size: .9375rem; }
 .nav .side > svg { display: block; }
 .nav .push { margin-inline-start: auto; }
 .tools { display: flex; align-items: center; gap: .75rem; width: clamp(12rem, 22vw, 20rem); }
 .tools:empty { display: none; }
-.tools:has(select) { width: clamp(20rem, 36vw, 32rem); }
+.tools:has(> label) { width: clamp(20rem, 36vw, 32rem); }
 .tools > * { flex: 1; min-width: 0; }
 .tools > .sound { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; color: var(--accent); }
-.tools label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--soft); }
-.tools select { flex: 1; width: 100%; min-width: 0; max-width: none; }
+.tools > label select, .tools > [class~=find] > [class~=system-search-field] > input { min-height: 2.5rem; padding-block: .3rem; }
+.tools > label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--soft); }
+.tools > label select { flex: 1; width: 100%; min-width: 0; max-width: none; }
 
 /* Children sit in the page column. A hero spans the window. */
 .main {
@@ -46,17 +47,24 @@
 /* Forms and messages that stand in for the map. */
 .fill > :not([class~=explorer], header) { margin: .75rem var(--gutter) 0; }
 
+@media (pointer: coarse) {
+	.tools > label select, .tools > [class~=find] > [class~=system-search-field] > input { min-height: 2.75rem; }
+	.tools > .sound { width: 2.75rem; height: 2.75rem; }
+}
+
 /* Less room: the labels go below their icons. */
 @media (width < 72rem) {
-	.nav .side { flex-direction: column; justify-content: center; gap: .3rem; font-size: .8125rem; }
-	.nav .side > svg { width: 1.4rem; height: 1.4rem; }
-	.tools label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.nav .side { flex-direction: column; justify-content: center; gap: .2rem; font-size: .75rem; }
+	.nav .side > svg { width: 1.2rem; height: 1.2rem; }
+	.tools > label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (width < 48rem) {
-	.bar { min-height: 3.5rem; padding-block: .5rem; }
 	.brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	/* Over the map, a bar with only the logo is left out. Its links are at the bottom. */
+	:has(> .fill) > .bar:has(> .nav):has(> .tools:empty) { min-height: env(safe-area-inset-top, 0px); border: 0; }
+	:has(> .fill) > .bar:has(> .nav):has(> .tools:empty) > .brand { display: none; }
 	.brand:last-child span { position: static; width: auto; height: auto; clip-path: none; }
-	.tools, .tools:has(select) { flex: 1; width: auto; min-width: 0; }
+	.tools, .tools:has(> label) { flex: 1; width: auto; min-width: 0; }
 	.nav {
 		position: fixed; inset: auto 0 0; z-index: 30; height: var(--bottom-bar); padding-bottom: env(safe-area-inset-bottom, 0px);
 		background: var(--sunken); border-top: 1px solid var(--line);

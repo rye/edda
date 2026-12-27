@@ -32,7 +32,7 @@ const ease = (at: number) => at * at * (3 - 2 * at);
 /** Nothing for a world without air. */
 export function airOf(body: SystemBody, seed: number): Air | undefined {
 	const name = body.atmosphere?.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-	if (!name || /^(none|no_atmosphere)$/.test(name)) return undefined;
+	if (!name || /no_atmosphere|^none$/.test(name)) return undefined;
 	const kelvin = body.temperature_k ?? (/hot/.test(name) ? 700 : 200);
 	const found = gases.find(([pattern]) => pattern.test(name))?.[1] ?? other;
 	const [rim, haze, second, hot, hotSecond, murky] = found[0] === coldNitrogen[0] && /nitrogen/.test(name) && kelvin < 150 ? coldNitrogen : found;

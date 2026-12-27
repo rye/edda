@@ -21,9 +21,23 @@ pub enum Survey {
 	Footfall,
 }
 
+/// SQL for a planet `b` that nobody has mapped according to its claims `c`.
+pub(super) const UNMAPPED: &str = "b.kind = 3 AND c.mapped IS FALSE AND b.genera_at IS NULL";
+
+/// SQL for a body `b` with claims `c` on which nobody had walked at a recent scan.
+pub(super) fn footfall_lead() -> String {
+	format!(
+		"b.kind = 3 AND b.landable AND c.footfall IS FALSE
+					AND c.observed_at BETWEEN now() - interval '{FOOTFALL_DAYS} days' AND now()
+					AND NOT EXISTS (SELECT FROM galaxy.body_organism o
+						WHERE o.system_address = b.system_address AND o.body_id = b.body_id)"
+	)
+}
+
 pub(super) fn push(query: &mut QueryBuilder<Postgres>, survey: Survey) {
 	// Keep the tests correlated by address. An organism or claim can be
 	// present without its body, so check those independently for whole systems.
+	let lead = footfall_lead();
 	query.push(format!(
 		" JOIN LATERAL (
 			SELECT count(*) FILTER (WHERE b.kind IN (2,3) AND b.scanned_at IS NOT NULL AND b.class IS NOT NULL) AS classified,
@@ -33,11 +47,8 @@ pub(super) fn push(query: &mut QueryBuilder<Postgres>, survey: Survey) {
 				(array_agg(coalesce(b.name, b.designation, 'Body ' || b.body_id) ORDER BY b.arrival_ls, b.body_id)
 					FILTER (WHERE b.kind = 3 AND b.class = 103 AND b.landable))[1] AS nearest_rocky,
 				min(b.arrival_ls) FILTER (WHERE b.kind = 3 AND b.class = 103 AND b.landable) AS nearest_rocky_ls,
-				count(*) FILTER (WHERE b.kind = 3 AND c.mapped IS FALSE AND b.genera_at IS NULL) AS unmapped,
-				count(*) FILTER (WHERE b.kind = 3 AND b.landable AND c.footfall IS FALSE
-					AND c.observed_at BETWEEN now() - interval '{FOOTFALL_DAYS} days' AND now()
-					AND NOT EXISTS (SELECT FROM galaxy.body_organism o
-						WHERE o.system_address = b.system_address AND o.body_id = b.body_id)) AS footfalls,
+				count(*) FILTER (WHERE {UNMAPPED}) AS unmapped,
+				count(*) FILTER (WHERE {lead}) AS footfalls,
 				count(*) FILTER (WHERE b.kind = 3 AND (c.mapped IS NULL OR b.landable IS NULL
 					OR (b.landable AND c.footfall IS NULL))) AS unknown_claims,
 				min(c.observed_at) FILTER (WHERE b.kind = 3) AS oldest_claim,

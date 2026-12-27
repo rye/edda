@@ -197,6 +197,7 @@ fn example() -> Vec<Value> {
 				"bodies": [
 					planet("Beta", 1, &json!({
 						"materials": {"Iron": 18.0, "Polonium": 0.9}, "gravity": 1.5,
+						"atmosphereType": "Thin Argon", "surfacePressure": 0.0625,
 						"volcanismType": "Major Silicate Vapour Geysers",
 						"signals": {"signals": {"$SAA_SignalType_Biological;": 4},
 							"genuses": ["$Codex_Ent_Bacterial_Genus_Name;"], "updateTime": AT},
@@ -342,6 +343,14 @@ async fn bodies_match_every_filter() -> Result<()> {
 	}
 	let found = find_bodies(db, &any(), &near(15.0), DEFAULT_TIME).await?;
 	assert_eq!(found.rows.len(), 2, "Beta is farther away");
+	// A pressure that nobody reported is null, not 0.
+	let found = find_bodies(db, &any(), &near(100.0), DEFAULT_TIME).await?;
+	let air = |name: &str| {
+		let row = found.rows.iter().find(|row| row["name"] == name)?;
+		Some((row.get("atmosphere")?.clone(), row.get("pressure_atm")?.clone()))
+	};
+	assert_eq!(air("Beta 1"), Some((json!("thin_argon"), json!(0.0625))));
+	assert_eq!(air("Beta 2"), Some((Value::Null, Value::Null)));
 	Ok(())
 }
 

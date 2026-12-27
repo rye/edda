@@ -1,5 +1,6 @@
 // Search form fields: one declaration drives the form, the URL and validation.
 import { validAddress } from "./explorer/url-state";
+import type { Terms } from "./search-terms";
 import type { IconName, Segment } from "./ui";
 
 /** Raw form text by field key, plus the center system's decimal address under `system`. */
@@ -22,7 +23,7 @@ export type Field = {
 	| {
 		kind: "text"; maxBytes: number; pattern?: RegExp;
 		/** Offers the names that the API knows for this. */
-		suggest?: "commodity" | "module" | "ship";
+		suggest?: Terms;
 	}
 	| {
 		kind: "number"; min: number; max?: number; integer?: boolean;

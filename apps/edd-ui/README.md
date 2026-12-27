@@ -21,7 +21,7 @@ Without accounts, everyone may open it.
 
 The system inspector on the galaxy map opens the page of the system, and nearby station and
 market searches there. Commander links its last confirmed location to the same places, when
-its address is known. The search in the header flies to a system on the map, and opens its
+its address is known. The [search bar](#search-bar) in the header flies to a system on the map, and opens its
 page from anywhere else. Service choices on the station
 search replace only the selected services. Adjust pad size, carrier access and
 arrival distance, then submit the search.
@@ -148,7 +148,7 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, has text outside of its box, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, hides what has the keyboard focus, or has notes, a legend, a panel and buttons that overlap beside the galaxy map. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,
@@ -195,7 +195,8 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   in that system. `profiles.ts` turns both into strips of colors once per body, which the shaders and the pictures share. A
   ring that weighs little for its size is a faint veil. `ringSolidity` is how much an ordinary one hides of what is behind it.
   `pictureOf` is worked out once per record of a body and address, and every page asks it, so a planet looks the same
-  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly.
+  everywhere. Search doesn't know the rotation and the helium of a giant, so there its bands can differ slightly. It does know what
+  the air of the other worlds depends on. A scan that only the commander has comes without a pressure, so its air is a typical one.
 - `airs.ts` has the air of worlds of rock and ice, from its gas, its pressure and the temperature: a colored edge for a thin
   one, a haze for a thicker one and clouds without a gap for the thickest. The ground stays in sight wherever ships can land.
 - `fires.ts` has the volcanoes: lava, geysers and fresh ice. How much lava there is (`lavaOf`) follows from the reported level
@@ -995,15 +996,15 @@ tiles.
 - **Commodities** finds markets to buy from or sell to, nearest or best price
   first, through `POST /v1/dashboard/search/galaxy/markets`.
 - **Stations** finds stations that offer every chosen service and sell a module
-  or ship, through `POST /v1/dashboard/search/galaxy/stations`. A column shows
-  when the services, the outfitting or the shipyard were last seen.
+  or ship, by a part of their name or by their material trader, through
+  `POST /v1/dashboard/search/galaxy/stations`. A column shows when the services, the
+  outfitting or the shipyard were last seen.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
-  blank radius means 100 ly, or no limit with a name. When the search runs out
-  of time, the page says within which distance the results are complete.
+  blank radius means 100 ly, or no limit with a name.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
-  estimated scan value or biological signals, through
+  estimated scan value, biological signals or of one type of planet, through
   `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
   public scan of the last 180 days said at the time shown. Bodies with a public
   exobiology scan are left out. Someone may have landed since.
@@ -1018,6 +1019,14 @@ edits or submitting the new search clears the reminder. Back and forward show
 the earlier answer. Results start in the API's order, and each column header
 sorts the rows already loaded. Unknown values sort last.
 
+A search that runs out of time leads with the radius it covered out of the one that was
+asked for, rounded down. Its matches and their order count only for that area. If no part
+was finished, the page says that coverage was not established. Below that are changes to
+try: a smaller radius, and nearest first where the search can rank by something else. They
+fill in the form, like a quick pick, and run with "Search again". The page suggests a
+larger radius only when the whole area was searched. A full list of the nearest ends a
+search early too, but nothing nearer is missing then, so it counts as complete.
+
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is
 the center's address. A link with an unusable value shows the problem and waits
@@ -1030,8 +1039,54 @@ before fails, the earlier results stay with their age and the reason.
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
 builder, quick picks and results. `search-form.tsx` has the form, `search-columns.tsx` the
 rows and columns, `search-results.tsx` the list and messages, and `search-presets.ts` the
-quick picks. The services, genera and atmospheres there must be names
+quick picks. The services, genera, atmospheres and types of planets there must be names
 in `edd-galaxy-model/src/vocabulary/lists.rs`; a test compares them.
+
+### Search bar
+
+The bar in the header and above the galaxy map finds names, and opens the search that fits.
+`/` or Ctrl+K (⌘K) goes to it. It works without MCP or any other service, and does not
+interpret sentences. It is in `src/next/find`, and all but the box loads when it is first used.
+
+| Category | Names from | A match opens |
+| --- | --- | --- |
+| Systems | `GET /v1/galaxy/systems` | The system, on the map or as a page |
+| Stations, with settlements and carriers by call sign | `POST /v1/dashboard/search/galaxy/names` | The station |
+| Bodies | The same route | The bodies of its system |
+| Bodies, by type of planet or genus of life | Lists in the page | Search, Exploration |
+| Commodities | `terms` of the galaxy search | Search, to buy or to sell |
+| Materials | The list of materials in the page | Search, for farming or for a trader. The inventory too, if the commander's journal may be read |
+| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Stations |
+| Engineers | The commander's own journal | Commander, Engineers |
+| Station services | Lists in the page | Search, Stations |
+
+A shortcut to a form says nothing about stock or distance. The search it opens does.
+
+**Matching.** Systems, stations and bodies match from the start of their name, and as written.
+Everything else also matches from the start of a later word or anywhere in the name, without regard to case,
+accents or punctuation. If no name matches as written, one wrong, missing, extra or swapped letter is allowed in a
+word of 4 letters, and two from 8 letters. Digits have to be right. The best match comes
+first, then the order of the alphabet, so a text always gives the same list.
+
+**Limits.** A lookup of places waits until nobody has typed for 220 ms, and the next one
+cancels it. Each takes at most a second in the database and reads indexes only, never the
+map. Names of stations and bodies need 2 characters. "Everything" shows up to 5 matches per
+category, and one category up to 20. The lists of names are read one after the other, once
+per session. No spatial search runs before a search page opens.
+
+**Filters.** The button next to the box has the category and its most used filters, by the
+same names, limits and checks as on the Search page. What is set stays in view, and each
+can be removed. "Open full search", or Enter in an empty box, opens the Search page with
+the text, the filters and the center, and runs the search. Filters that a category or a
+shortcut has no place for are listed before anything opens. They do not narrow the
+direct matches by name.
+
+**Who sees what.** Each source checks the request itself. The inventory and the engineers are
+read only for a text that asks for them, and cached by session and commander. If the API
+refuses them, the bar leaves them out. A public source that fails is named with a button to ask
+again, and so are the engineers when they are the category. An API without the `names` route finds no stations and bodies by name, and all else works.
+
+To choose a center, the forms keep a picker of their own that finds systems only.
 
 ### Systems and stations
 
@@ -1084,7 +1139,7 @@ The browser remembers the choice. On small screens, close the facts panel to mak
 In 3D, drag the height grip to move vertically or use Page Up and Page Down. Double-tap the grip to return to the galactic plane.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
-screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
+screen, `H` hides or shows the legend and scale, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
 the selection. Use `/` to search for a system and fly to it.
 
@@ -1092,6 +1147,18 @@ The toolbar has the projection, the search and three menus: the color reading,
 **Fly to** and **Options**. Escape, a press outside and moving the focus away
 close a menu. Choose **Options**, **Help** or press `?` with the map focused to
 see the controls and legend.
+
+The legend at the bottom left shows the title, the colors and the marks of the current reading.
+Press it to fold it to its title and colors, or **Explain the legend** for the sentences in the help.
+The scale, the position, the number of systems and the date of the map are at the bottom right.
+**Hide legend** in the toolbar or `H` hides and shows all of this, and the browser remembers both choices.
+Notices and the loading message, both at the top left, stay. In windows narrower than 52rem an open panel has the legend's
+place, and the button then says **Hide scale**. In windows narrower than 40rem the legend is only in the help, and the
+switch and the way there are in **Options**. For the people who maintain the store, **Options** ends with the
+generation, tiles and points of the map.
+
+A drag that starts on the map selects no text, wherever it goes. What is in a panel can be selected there, and
+the names of systems and bodies and the coordinates of a system have a copy button. If the browser refuses, the button says so.
 
 **Fly to**, **Commander** and `C` check the commander's last confirmed location in
 `/v1/dashboard/commander/context` and fly there. The notice gives the age

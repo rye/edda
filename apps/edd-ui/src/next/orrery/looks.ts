@@ -151,7 +151,7 @@ export function lookOf(body: SystemBody, address?: string): Look {
 	}
 	// Worlds of water, land and clouds have an air of their own.
 	const bare = found.surface === surface.rock || found.surface === surface.ice;
-	const sky = !bare ? undefined : address === sol && body.atmosphere && body.atmosphere !== "none" && knownAirs[body.body_id] || airOf(body, seed);
+	const air = bare ? airOf(body, seed) : undefined, sky = air && address === sol && knownAirs[body.body_id] || air;
 	// The same class in a slightly different shade.
 	const shade = 0.88 + 0.24 * seed;
 	const warm = 1 + (seed * 7 % 1 - 0.5) * 0.14;

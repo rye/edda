@@ -73,7 +73,8 @@ test("zoom keeps the point under the cursor fixed and clamps distance", () => {
 
 test("panning drags the plane point with the pointer", () => {
 	for (const camera of cameras) {
-		const from = { x: 380, y: 320 }, to = { x: 450, y: 280 };
+		// At the flattest angle, a drag eases off from the middle of the view on.
+		const from = { x: 380, y: 345 }, to = { x: 450, y: 305 };
 		const grabbed = unproject(projection(camera, viewport), from)!;
 		const after = project(projection(panPixels(camera, viewport, from, to), viewport), grabbed)!;
 		close(after.x, to.x, 1e-6);
@@ -85,6 +86,28 @@ test("panning drags the plane point with the pointer", () => {
 	const p = projection(flat, viewport);
 	close(moved.target.x, sol.target.x - 64 / p.scale);
 	close(moved.target.z, sol.target.z);
+});
+
+test("a mouse drag over either horizon neither jumps nor stops, and is exact below it", () => {
+	for (const pitch of [5, 8, 12, 20, 30, -5, -20]) for (const step of [1, 25]) {
+		let camera: Camera = { ...sol, pitch }, before = 0;
+		const side = Math.sign(pitch), { scale } = projection(camera, viewport);
+		for (let y = 290; y >= -290; y -= step) {
+			const [from, to] = [{ x: 500, y: 300 + side * y }, { x: 500, y: 300 + side * (y - step) }];
+			const next = panPixels(camera, viewport, from, to);
+			const speed = Math.hypot(next.target.x - camera.target.x, next.target.z - camera.target.z) * scale / step;
+			expect(speed).toBeGreaterThan(0.2);
+			expect(speed).toBeLessThan(20);
+			// It changes little by little.
+			if (before && step === 1) expect(Math.max(speed / before, before / speed)).toBeLessThan(1.2);
+			if (y - step >= 0) {
+				const held = unproject(projection(camera, viewport), from)!, now = project(projection(next, viewport), held)!;
+				close(now.x, to.x);
+				close(now.y, to.y);
+			}
+			[camera, before] = [next, speed];
+		}
+	}
 });
 
 test("zooming just below either horizon cannot drag the pivot across the galaxy", () => {

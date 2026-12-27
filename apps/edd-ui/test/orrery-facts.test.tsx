@@ -76,8 +76,8 @@ test("rings have their span and hotspots, and signals of a ring are not of the s
 	const model = readSystem(singleStar);
 	const entry = (name: string) => model.entries.find(body => body.name === name)!;
 	expect(ringFacts(entry("3"))).toEqual([
-		{ name: "Ring 1", kind: "Icy", span: "95,000 to 130,000 km", hotspots: [] },
-		{ name: "Ring 2", kind: "Rocky", span: "132,000 to 190,000 km", hotspots: ["Platinum (2)"] },
+		{ name: "A Ring", kind: "Icy", span: "95,000 to 130,000 km", hotspots: [] },
+		{ name: "B Ring", kind: "Rocky", span: "132,000 to 190,000 km", hotspots: ["Platinum (2)"] },
 	]);
 	expect(surfaceSignals(entry("3").body)).toEqual({ signals: [], genera: [] });
 	expect(surfaceSignals(entry("2 a").body)).toEqual({ signals: ["Biological (3)"], genera: ["Bacterium"] });

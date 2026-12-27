@@ -15,12 +15,13 @@ const LEVELS: [f64; 3] = [350_000.0, 650_000.0, 1_000_000.0];
 pub(super) const ACQUIRED: f64 = 120_000.0;
 /// From this progress of two powers on, they are in conflict over a system.
 const CONFLICT: f64 = 0.3;
-/// A change of level counts as close if it takes no more than winning a system does.
-/// This is a judgment and no rule of the game.
-const CLOSE: f64 = ACQUIRED;
+/// A change of level counts as close within this share of the level. This is a judgment
+/// and no rule of the game.
+const CLOSE: f64 = 0.1;
+/// The states of a system that takes part in Powerplay and that no power controls:
+/// unoccupied and contested.
+const OPEN: [i16; 2] = [0, 4];
 
-/// Influence below which a faction starts to retreat.
-const RETREAT: f64 = 0.025;
 /// Influence from which a faction starts to expand.
 const EXPANSION: f64 = 0.75;
 /// Influence that a faction needs to get into a conflict, as players measured it.
@@ -28,7 +29,6 @@ const FIGHTS: f64 = 0.07;
 /// Days that win a conflict.
 const DAYS_TO_WIN: i16 = 4;
 // How close to a threshold is close. These are judgments.
-const NEAR_RETREAT: f64 = 0.035;
 const NEAR_EXPANSION: f64 = 0.65;
 const NEAR_CONFLICT: f64 = 0.05;
 
@@ -122,10 +122,14 @@ impl Sides {
 	}
 
 	/// Which of two rivals to work for, if they matter to the player in different ways.
+	/// A named one comes before one that only its superpower speaks for. Whoever loses then
+	/// is not told about, though it is on the same side.
 	fn choose<'a>(&self, one: &'a Presence, other: &'a Presence) -> Option<Choice<'a>> {
 		let rank = |stance| match stance {
+			Stance::For(Party::Faction(_)) => 2,
 			Stance::For(_) => 1,
 			Stance::Neither => 0,
+			Stance::Against(Party::Faction(_)) => -2,
 			Stance::Against(_) => -1,
 		};
 		let (first, second) = (self.stance(one), self.stance(other));
@@ -400,27 +404,38 @@ fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Op
 			REINFORCE
 		},
 	};
+	let close = CLOSE * level;
+	let gain = coming(powers, at);
+	// How much of a close change, up or down, is still to come at the pace of this week.
+	let falls = (-gain / close).clamp(0.0, 1.0);
+	let rises = (gain / close).clamp(0.0, 1.0);
 	if sides.oppose.powers.contains(&power) {
-		let urgency = if left < 0.0 {
-			70.0
+		// One that has fallen far below is lost to it without anybody's help.
+		if left.abs() > close {
+			return None;
+		}
+		let (urgency, certainty) = if left >= 0.0 {
+			let urgency = 75.0 - 25.0 * left / close - 30.0 * rises + 5.0 * falls;
+			(urgency, Certainty::Possible)
+		} else if left + gain > 0.0 {
+			// It would be back above in time.
+			(70.0, Certainty::Likely)
 		} else {
-			80.0 - 40.0 * left / CLOSE
+			(50.0 + 20.0 * left / close, Certainty::Likely)
 		};
-		return (left <= CLOSE).then(|| {
-			chance(
-				Kind::UndermineSystem,
-				state - 1,
-				left.abs(),
-				urgency,
-				Certainty::Likely,
-			)
-		});
+		return Some(chance(
+			Kind::UndermineSystem,
+			state - 1,
+			left.abs(),
+			urgency,
+			certainty,
+		));
 	}
 	if !sides.support.powers.contains(&power) {
 		return None;
 	}
 	if left < 0.0 {
-		let urgency = 90.0 - 20.0 * (-left / CLOSE).min(1.0);
+		let urgency = 90.0 - 50.0 * (-left / (3.0 * close)).min(1.0);
 		return Some(chance(
 			Kind::HoldSystem,
 			state - 1,
@@ -429,13 +444,8 @@ fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Op
 			Certainty::Likely,
 		));
 	}
-	let net = powers
-		.undermining
-		.zip(powers.reinforcement)
-		.map_or(0.0, |(under, over)| f64::from(under) - f64::from(over));
-	if net > 0.0 && left <= CLOSE {
-		// How much of the way down has gone in this cycle.
-		let urgency = 45.0 + 40.0 * net / (net + left);
+	if gain < 0.0 && left + gain < 0.0 {
+		let urgency = 60.0 + 20.0 * (1.0 - (left / close).min(1.0));
 		return Some(chance(
 			Kind::HoldSystem,
 			state - 1,
@@ -446,16 +456,28 @@ fn of_level(powers: &Powers, power: i16, at: DateTime<Utc>, sides: &Sides) -> Op
 	}
 	// A Stronghold is the highest level, and what has reached the next one is done.
 	let missing = level - left;
-	(state < 3 && missing > 0.0 && missing <= CLOSE).then(|| {
-		let urgency = 75.0 - 35.0 * missing / CLOSE;
+	(state < 3 && missing > 0.0 && missing <= close).then(|| {
+		let urgency = 70.0 - 30.0 * missing / close - 30.0 * falls;
 		chance(
 			Kind::RaiseSystem,
 			state + 1,
 			missing,
 			urgency,
-			Certainty::Likely,
+			Certainty::Possible,
 		)
 	})
+}
+
+/// The control points that a system would still gain until the week ends, or lose if
+/// below zero, if everybody goes on as they did until the report. Its progress has the
+/// points of this week until then already.
+fn coming(powers: &Powers, at: DateTime<Utc>) -> f64 {
+	let Some((over, under)) = powers.reinforcement.zip(powers.undermining) else {
+		return 0.0;
+	};
+	let gone = (at - cycle_start(at)).as_seconds_f64() / 86_400.0;
+	// The first hours of a week say little about the rest of it.
+	(f64::from(over) - f64::from(under)) * (7.0 - gone) / gone.max(1.0)
 }
 
 fn of_acquisition(
@@ -465,6 +487,11 @@ fn of_acquisition(
 	sides: &Sides,
 	now: DateTime<Utc>,
 ) -> Vec<Chance> {
+	// Some systems, such as Shinrarta Dezhra, take no part in Powerplay. Their reports have
+	// no state.
+	if !powers.state.is_some_and(|state| OPEN.contains(&state)) {
+		return Vec::new();
+	}
 	let mut contenders = powers.contenders.clone();
 	contenders.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 	let is_contested = contenders
@@ -548,8 +575,9 @@ pub(super) fn of_factions(society: &Society, sides: &Sides, now: DateTime<Utc>) 
 		found.extend(of_unnamed_conflicts(society, sides, at));
 	}
 	found.extend(of_control(society, sides, at));
+	let is_alone = society.present.len() < 2;
 	for presence in &society.present {
-		found.extend(of_influence(presence, sides, at, now));
+		found.extend(of_influence(presence, is_alone, sides, at, now));
 	}
 	found
 		.into_iter()
@@ -702,8 +730,10 @@ fn of_control(society: &Society, sides: &Sides, at: DateTime<Utc>) -> Option<Cha
 		return None;
 	}
 	let (own, other) = (owner.influence?, challenger.influence?);
-	let gap = (own - other).max(0.0);
-	if gap > NEAR_CONFLICT || own < FIGHTS || other < FIGHTS {
+	// Factions can overtake each other without a conflict. Behind a challenger that has
+	// done so, the same work would only lead away from one, so nobody is told to do it.
+	let gap = own - other;
+	if !(0.0..=NEAR_CONFLICT).contains(&gap) || own < FIGHTS || other < FIGHTS {
 		return None;
 	}
 	let choice = sides.choose(owner, challenger)?;
@@ -731,8 +761,12 @@ fn of_control(society: &Society, sides: &Sides, at: DateTime<Utc>) -> Option<Cha
 
 /// Whether a named faction is about to leave or to expand. For a superpower one of its
 /// thousands of factions hardly matters.
+///
+/// Only a retreat that the game reported counts. Almost all factions with too little
+/// influence for long stay all the same, for example because they are native.
 fn of_influence(
 	presence: &Presence,
+	is_alone: bool,
 	sides: &Sides,
 	at: DateTime<Utc>,
 	now: DateTime<Utc>,
@@ -778,10 +812,8 @@ fn of_influence(
 		return None;
 	}
 	match influence {
-		// One that has left stays with zero until somebody reports the others.
-		own if own <= 0.0 => None,
-		own if own < RETREAT => chance(Kind::Retreat, None, 65.0, Certainty::Likely),
-		own if own < NEAR_RETREAT => chance(Kind::Retreat, None, 45.0, Certainty::Possible),
+		// Without another one there nobody can take influence from it.
+		_ if is_alone => None,
 		// It expands without help from here on, but it can still be pulled down.
 		own if own >= EXPANSION => {
 			if supports {

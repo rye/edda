@@ -75,13 +75,19 @@ fn a_supported_power_holds_and_raises_its_systems() {
 		// Below its level, whatever happened this week.
 		((2, -0.1, 0, 0), vec![(HoldSystem, 1, 65_000)]),
 		((1, -0.02, 50, 9_000), vec![(HoldSystem, 0, 7_000)]),
-		((3, 0.1, 10, 20_000), vec![(HoldSystem, 2, 100_000)]),
+		// At this pace it drops within the last 19 hours of the week.
+		((3, 0.02, 10, 200_000), vec![(HoldSystem, 2, 20_000)]),
+		// It loses points, but too few to matter before the week ends.
+		((3, 0.02, 10, 20_000), vec![]),
+		((1, 0.01, 0, 1), vec![]),
 		// Reinforced more than undermined, or far from dropping.
 		((3, 0.1, 20_000, 10), vec![]),
 		((2, 0.5, 0, 90_000), vec![]),
-		((1, 0.8, 0, 0), vec![(RaiseSystem, 2, 70_000)]),
+		((1, 0.92, 0, 0), vec![(RaiseSystem, 2, 28_000)]),
 		((2, 0.9, 0, 0), vec![(RaiseSystem, 3, 65_000)]),
-		((2, 0.7, 0, 0), vec![]),
+		// "Close" is a tenth of the level, not of any other.
+		((1, 0.8, 0, 0), vec![]),
+		((2, 0.8, 0, 0), vec![]),
 		// It has reached the next level already, and a Stronghold has none.
 		((1, 1.02, 0, 0), vec![]),
 		((3, 0.95, 0, 0), vec![]),
@@ -104,19 +110,53 @@ fn an_opposed_power_is_undermined_where_it_is_weakest() {
 	assert_eq!(levels(&found), [(Kind::UndermineSystem, 1, 32_500)]);
 	assert_eq!(found[0].hinders, [Party::Power(5)]);
 	assert_eq!(found[0].helps, []);
+	// Most systems of a power are this far from the bottom of their level.
+	assert_eq!(level(5, 1, 0.19, 0, 0), []);
 	assert_eq!(level(5, 2, 0.5, 0, 0), []);
-	let urgency = |progress| level(5, 1, progress, 0, 0)[0].urgency;
-	assert!(urgency(0.05) > urgency(0.2));
+	let urgency = |progress, over, under| level(5, 1, progress, over, under)[0].urgency;
+	assert!(urgency(0.02, 0, 0) > urgency(0.09, 0, 0));
+	// The power holds it with far more than what is left.
+	assert!(urgency(0.05, 300_000, 0) < 40.0);
+	assert!(urgency(0.05, 0, 0) > urgency(0.05, 90_000, 0));
+	assert_eq!(level(5, 1, 0.05, 0, 0)[0].certainty, Possible);
+	// It falls anyway, unless the power gets it back in time.
+	assert!(urgency(-0.05, 0, 0) < urgency(-0.001, 90_000, 0));
+	assert_eq!(level(5, 1, -0.5, 0, 90_000), []);
 	// Nobody asked about this one.
 	assert_eq!(level(7, 1, 0.05, 0, 0), []);
 }
 
 #[test]
-fn the_faster_a_system_falls_the_more_urgent_it_is() {
+fn what_falls_at_this_pace_is_urgent_and_what_has_fallen_more_so() {
 	let urgency = |progress, under| level(1, 1, progress, 0, under)[0].urgency;
-	assert!(urgency(0.2, 30_000) > urgency(0.2, 1_000));
-	assert!(urgency(0.05, 30_000) > urgency(0.2, 30_000));
-	assert!(urgency(-0.01, 0) > urgency(0.05, 90_000));
+	assert!(urgency(0.01, 90_000) > urgency(0.03, 90_000));
+	assert!(urgency(-0.01, 0) > urgency(0.01, 90_000));
+	// Far below its level there is less hope.
+	assert!(urgency(-0.4, 0) < urgency(0.01, 90_000));
+}
+
+#[test]
+fn the_pace_of_a_week_counts_from_its_start() {
+	let of = |hours, over, under| {
+		let powers = Powers {
+			reinforcement: Some(over),
+			undermining: Some(under),
+			..Powers::default()
+		};
+		// So many hours after the change on Thursday.
+		coming(
+			&powers,
+			time("2026-02-26T07:00:00Z") + TimeDelta::hours(hours),
+		)
+	};
+	assert!(
+		(of(84, 0, 7_000) + 7_000.0).abs() < 1e-6,
+		"half of it is over"
+	);
+	assert!((of(144, 6_000, 0) - 1_000.0).abs() < 1e-6);
+	// One hour is not multiplied by 167.
+	assert!((of(1, 0, 100) + 100.0 * (7.0 - 1.0 / 24.0)).abs() < 1e-6);
+	assert!((coming(&Powers::default(), now())).abs() < 1e-9);
 }
 
 #[test]
@@ -176,6 +216,7 @@ fn anchor(power: i16, hours: i64) -> Anchor {
 fn acquisition(contenders: &[(i16, f64)], anchors: &[Anchor]) -> Vec<Chance> {
 	let powers = Powers {
 		at: Some(ago(1)),
+		state: Some(0),
 		contenders: contenders.to_vec(),
 		..Powers::default()
 	};
@@ -220,6 +261,21 @@ fn a_supported_power_can_win_what_it_reaches() {
 		missing(&acquisition(&[(1, 1.1), (7, 0.9)], &reach)[0]),
 		(0.0, true)
 	);
+}
+
+#[test]
+fn only_a_system_that_takes_part_in_powerplay_can_be_won() {
+	let of = |state| {
+		let powers = Powers {
+			at: Some(ago(1)),
+			state,
+			..Powers::default()
+		};
+		of_powers(&powers, &[anchor(1, 1)], &sides(), now()).len()
+	};
+	assert_eq!([of(Some(0)), of(Some(4))], [1, 1]);
+	// Nobody controls such a system, and no power ever can.
+	assert_eq!([of(None), of(Some(1))], [0, 0]);
 }
 
 #[test]
@@ -317,8 +373,22 @@ fn a_conflict_has_a_side_to_fight_for() {
 	let found = war(faction(20, 2, 0.2), faction(30, 1, 0.2));
 	assert_eq!(found[0].hinders, [Party::Faction(20)]);
 
-	// Two that are supported, or two that nobody named.
-	assert_eq!(war(faction(10, 1, 0.2), faction(31, 2, 0.2)), []);
+	// A named one comes before another one of the same superpower, and only it is helped.
+	for (one, other) in [(10, 31), (31, 10)] {
+		let found = war(faction(one, 2, 0.2), faction(other, 2, 0.2));
+		assert_eq!(fought(&found[0]), (Some(10), Some(31), false));
+		assert_eq!(found[0].helps, [Party::Faction(10)]);
+		assert_eq!(found[0].hinders, []);
+	}
+	let found = war(faction(32, 3, 0.2), faction(20, 3, 0.2));
+	assert_eq!(fought(&found[0]), (Some(32), Some(20), false));
+	assert_eq!(
+		(&found[0].helps, &found[0].hinders),
+		(&vec![], &vec![Party::Faction(20)])
+	);
+
+	// Two that count the same, or two that nobody named.
+	assert_eq!(war(faction(31, 2, 0.2), faction(32, 2, 0.2)), []);
 	assert_eq!(war(faction(30, 1, 0.2), faction(31, 1, 0.2)), []);
 }
 
@@ -398,6 +468,13 @@ fn control_is_at_stake_between_near_equals() {
 	assert_eq!(sides_of(&against[0]), (30, 20));
 	assert_eq!(against[0].hinders, [Party::Faction(20)]);
 	assert_eq!(found(faction(10, 1, 0.40), faction(30, 1, 0.30)), []);
+	// The challenger has overtaken without a conflict, a little or far.
+	for ahead in [0.31, 0.55] {
+		for (own, other) in [(30, 10), (10, 30)] {
+			let found = found(faction(own, 1, 0.27), faction(other, 1, ahead));
+			assert_eq!(found, [], "{own} {ahead}");
+		}
+	}
 	assert_eq!(found(faction(10, 1, 0.06), faction(30, 1, 0.06)), []);
 	// Influence stands still in a conflict.
 	let fights = with(faction(30, 1, 0.30), &[25], &[]);
@@ -406,15 +483,21 @@ fn control_is_at_stake_between_near_equals() {
 
 #[test]
 fn a_faction_retreats_and_expands_at_its_thresholds() {
-	let of = |id, influence, active: &[i16], pending: &[i16]| {
-		let one = with(faction(id, 1, influence), active, pending);
-		let found = of_factions(&society(99, &[one]), &sides(), now());
+	let among = |others: &[Presence], id, influence, active: &[i16], pending: &[i16]| {
+		let mut present = others.to_vec();
+		present.push(with(faction(id, 1, influence), active, pending));
+		let found = of_factions(&society(99, &present), &sides(), now());
 		(found.into_iter().next()).map(|one| (one.kind, one.certainty, one.hinders.is_empty()))
+	};
+	let of = |id, influence, active: &[i16], pending: &[i16]| {
+		among(&[faction(98, 1, 0.1)], id, influence, active, pending)
 	};
 	assert_eq!(of(10, 0.05, &[20], &[]), Some((Retreat, Reported, true)));
 	assert_eq!(of(10, 0.02, &[], &[20]), Some((Retreat, Reported, true)));
-	assert_eq!(of(20, 0.02, &[], &[]), Some((Retreat, Likely, false)));
-	assert_eq!(of(10, 0.03, &[], &[]), Some((Retreat, Possible, true)));
+	assert_eq!(of(20, 0.02, &[20], &[]), Some((Retreat, Reported, false)));
+	// Almost all factions with so little stay all the same.
+	assert_eq!(of(10, 0.02, &[], &[]), None);
+	assert_eq!(of(20, 0.02, &[], &[]), None);
 	assert_eq!(of(10, 0.0, &[], &[]), None);
 	assert_eq!(of(10, 0.3, &[], &[]), None);
 	assert_eq!(of(10, 0.7, &[], &[]), Some((Expansion, Possible, true)));
@@ -422,6 +505,7 @@ fn a_faction_retreats_and_expands_at_its_thresholds() {
 	assert_eq!(of(10, 0.76, &[], &[]), None);
 	assert_eq!(of(20, 0.76, &[], &[]), Some((Expansion, Likely, false)));
 	assert_eq!(of(20, 0.76, &[], &[10]), None, "it can't be stopped");
+	assert_eq!(among(&[], 20, 1.0, &[], &[]), None, "nobody else is there");
 	// A faction that is only one of a superpower's.
-	assert_eq!(of(31, 0.02, &[], &[]), None);
+	assert_eq!(of(31, 0.02, &[20], &[]), None);
 }

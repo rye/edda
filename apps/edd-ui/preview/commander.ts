@@ -79,13 +79,13 @@ function full(late: number): CommanderReads {
 	reads.ships.page.rows = [
 		ship(21, "mandalay", "Lantern Moth", 0, 0, { active: true, ident: "VL-21M", last_listing: null, loadout, place: { ...base[0].place, star_system: place.name, source: said(.09, "FSDJump") } }),
 		ship(4, "python", "Heavy Weather", 138_200_000, 0, { ident: "VL-04P", loadout: { ...loadout, cargo_capacity: 256, max_jump_range_ly: 27.9, hull_health: 1, hull_value: 55_600_000, modules_value: 82_600_000, rebuy: 6_910_000, source: said(2) } }),
-		ship(9, "krait_mkii", "Second Opinion", 121_700_000, 1, { loadout: { ...loadout, cargo_capacity: 82, max_jump_range_ly: 31.2, hull_health: 1, source: said(9) } }), ship(12, "type9", "Slow Tuesday", 164_900_000, 2),
+		ship(9, "krait_next", "Second Opinion", 121_700_000, 1, { loadout: { ...loadout, cargo_capacity: 82, max_jump_range_ly: 31.2, hull_health: 1, source: said(9) } }), ship(12, "panthermkii", "Slow Tuesday", 264_900_000, 2, { loadout: { ...loadout, cargo_capacity: 936, max_jump_range_ly: 24.6, fuel_capacity_main: 128, hull_health: 1, source: said(4) } }),
 		ship(15, "cobramkv", "Paper Kite", 33_400_000, 1), ship(17, "dolphin", null, 8_150_000, 3, { place: { ...base[1].place, kind: "in_transit", star_system: cities[0][0], station_name: cities[0][1], arrival_due_at: ago(-.02), source: said(.02, "ShipyardTransfer") } }),
-		ship(18, "vulture", "Kettle", 26_800_000, 3, { last_listing: { value: 26_800_000, hot: true, source: said(1.2, "StoredShips") } }), ship(2, "sidewinder", null, 41_200, 0),
+		ship(18, "vulture", "Kettle", 26_800_000, 3, { last_listing: { value: 26_800_000, hot: true, source: said(1.2, "StoredShips") }, loadout: { ...loadout, cargo_capacity: 4, max_jump_range_ly: 17.2, fuel_capacity_main: 8, hull_health: 1, source: said(6) } }), ship(2, "sidewinder", null, 41_200, 0),
 	];
 	Object.assign(reads.ships.ships, { total: 8, active_ship_id: "21", last_listed: { star_system: cities[0][0], station_name: cities[0][1], market_id: "5001", source: said(1.2, "StoredShips") } });
 	reads.ships.page.total = 8;
-	reads.fittedModules = { ...reads.fittedModules, ship: reads.ships.page.rows[0], page: { ...reads.fittedModules.page, rows: modules(), total: modules().length } };
+	reads.fittedModules = { ...reads.fittedModules, ship: reads.ships.page.rows[0], page: { ...reads.fittedModules.page, rows: loadouts[21], total: loadouts[21].length } };
 	reads.storedModules.page.rows = [["int_hyperdrive_overcharge_size5_class5", "Frame Shift Drive (SCO)", 5, "A", "FSD_LongRange", 5], ["int_shieldgenerator_size6_class3_fast", "Bi-Weave Shield Generator", 6, "C", "ShieldGenerator_Reinforced", 3], ["hpt_multicannon_gimbal_large", "Multi-Cannon", 3, "C", null, 0],
 		["int_fuelscoop_size6_class5", "Fuel Scoop", 6, "A", null, 0], ["int_cargorack_size5_class1", "Cargo Rack", 5, "E", null, 0]].map(([item, name, size, rating, blueprint, level], index) => ({
 		...reads.storedModules.page.rows[1], item: String(item), item_name: String(name), module: { name: String(name), category: "internal", class: Number(size), rating: String(rating), mount: null }, storage_slot: index + 3,
@@ -152,24 +152,46 @@ function full(late: number): CommanderReads {
 	return reads;
 }
 
-/** What a long-range explorer carries. */
-function modules(): FittedModule[] {
-	const fitted = (slot: string, slot_kind: FittedModule["slot_kind"], slot_size: number | null, item: string, name: string, size: number, rating: string, more: Partial<FittedModule> = {}, mount: "gimballed" | "fixed" | null = null): FittedModule => ({
-		slot, slot_kind, slot_size, item, module: { name, category: null, class: size, rating, mount }, on: true, priority: 1, health: 1, ammo_in_clip: null, ammo_in_hopper: null, value: 350_000 * (size + 1) ** 2, engineering: null, ...more });
-	const tuned = (blueprint_name: string, level: number, experimental_effect_name: string | null = null) => ({ engineering: { blueprint_name, level, quality: 1, experimental_effect: null, experimental_effect_name, engineer: "Ada Quillon" } });
-	return [
-		fitted("MediumHardpoint1", "hardpoint", 2, "hpt_beamlaser_gimbal_medium", "Beam Laser", 2, "D", tuned("Weapon_LongRange", 3, "Thermal Vent"), "gimballed"), fitted("MediumHardpoint2", "hardpoint", 2, "hpt_multicannon_gimbal_medium", "Multi-Cannon", 2, "F", { ammo_in_clip: 90, ammo_in_hopper: 2100 }, "gimballed"),
-		fitted("SmallHardpoint1", "hardpoint", 1, "hpt_mininglaser_fixed_small", "Mining Laser", 1, "D", { on: false }, "fixed"),
-		fitted("TinyHardpoint1", "utility", 0, "hpt_heatsinklauncher_turret_tiny", "Heat Sink Launcher", 0, "I", { ammo_in_clip: 1, ammo_in_hopper: 2 }), fitted("TinyHardpoint2", "utility", 0, "hpt_heatsinklauncher_turret_tiny", "Heat Sink Launcher", 0, "I", { ammo_in_clip: 1, ammo_in_hopper: 3 }), fitted("TinyHardpoint3", "utility", 0, "hpt_shieldbooster_size0_class5", "Shield Booster", 0, "A", tuned("ShieldBooster_Resistive", 4)),
-		fitted("Armour", "core", null, "mandalay_armour_grade1", "Lightweight Alloy", 1, "C"), fitted("PowerPlant", "core", null, "int_powerplant_size4_class5", "Power Plant", 4, "A", tuned("PowerPlant_Boosted", 2, "Thermal Spread")), fitted("MainEngines", "core", null, "int_engine_size5_class2", "Thrusters", 5, "D", tuned("Engine_Dirty", 5, "Stripped Down")),
-		fitted("FrameShiftDrive", "core", null, "int_hyperdrive_overcharge_size5_class5", "Frame Shift Drive (SCO)", 5, "A", tuned("FSD_LongRange", 5, "Mass Manager")), fitted("LifeSupport", "core", null, "int_lifesupport_size4_class2", "Life Support", 4, "D"), fitted("PowerDistributor", "core", null, "int_powerdistributor_size4_class2", "Power Distributor", 4, "D", { health: .81 }),
-		fitted("Radar", "core", null, "int_sensors_size4_class2", "Sensors", 4, "D"), fitted("FuelTank", "core", null, "int_fueltank_size5_class3", "Fuel Tank", 5, "C"),
-		fitted("Slot01_Size6", "optional", 6, "int_fuelscoop_size6_class5", "Fuel Scoop", 6, "A"), fitted("Slot02_Size5", "optional", 5, "int_guardianfsdbooster_size5", "Guardian Frame Shift Drive Booster", 5, "H"), fitted("Slot03_Size5", "optional", 5, "int_cargorack_size5_class1", "Cargo Rack", 5, "E"),
-		fitted("Slot04_Size4", "optional", 4, "int_shieldgenerator_size4_class2", "Shield Generator", 4, "D", tuned("ShieldGenerator_Optimised", 3)), fitted("Slot05_Size4", "optional", 4, "int_cargorack_size4_class1", "Cargo Rack", 4, "E"), fitted("Slot06_Size3", "optional", 3, "int_buggybay_size2_class2", "Planetary Vehicle Hangar", 2, "G"),
-		fitted("Slot07_Size2", "optional", 2, "int_repairer_size2_class5", "Auto Field-Maintenance Unit", 2, "A"), fitted("Slot08_Size1", "optional", 1, "int_detailedsurfacescanner_tiny", "Detailed Surface Scanner", 1, "I", tuned("Sensor_Expanded", 5)),
-		fitted("PaintJob", "other", null, "paintjob_mandalay_synthetic", "Synthetic Paint", 1, "I"), fitted("CargoHatch", "other", null, "modularcargobaydoor", "Cargo Hatch", 1, "H"),
-	];
-}
+type Tuned = [blueprint: string, level: number, effect?: string];
+type Fit = [slot: string, item: string, name: string, size: number, rating: string, more?: Partial<FittedModule> & { tuned?: Tuned }];
+/** A `Loadout` as the API tells it. The mount of a weapon is in its symbol. */
+const fit = (...modules: Fit[]): FittedModule[] => modules.map(([slot, item, name, size, rating, { tuned, ...more } = {}]) => {
+	const hardpoint = /^(Tiny|Small|Medium|Large|Huge)(?:Mining)?Hardpoint/.exec(slot)?.[1], written = /_Size(\d)$/.exec(slot)?.[1];
+	const slot_kind = hardpoint ? hardpoint === "Tiny" ? "utility" : "hardpoint" : slot.startsWith("Military") ? "military" : /^(?:Slot|Cargo|Passenger)\d/.test(slot) ? "optional" : ["PlanetaryApproachSuite", "PaintJob", "CargoHatch"].includes(slot) ? "other" : "core";
+	return {
+		slot, slot_kind, slot_size: hardpoint ? ["Tiny", "Small", "Medium", "Large", "Huge"].indexOf(hardpoint) : written ? Number(written) : null,
+		item, module: { name, category: null, class: size, rating, mount: item.includes("_gimbal_") ? "gimballed" : slot_kind === "hardpoint" ? "fixed" : null }, on: true, priority: 1, health: 1, ammo_in_clip: null, ammo_in_hopper: null, value: 350_000 * (size + 1) ** 2,
+		engineering: tuned ? { blueprint_name: tuned[0], level: tuned[1], quality: 1, experimental_effect: null, experimental_effect_name: tuned[2] ?? null, engineer: "Ada Quillon" } : null, ...more,
+	};
+});
+const core = (ship: string, [plant, thrusters, drive, support, power, sensors, tank]: number[], rating = "A"): Fit[] => [
+	["Armour", `${ship}_armour_grade1`, "Lightweight Alloy", 1, "C"], ["PowerPlant", "int_powerplant", "Power Plant", plant, rating], ["MainEngines", "int_engine", "Thrusters", thrusters, rating], ["FrameShiftDrive", "int_hyperdrive_overcharge", "Frame Shift Drive (SCO)", drive, "A"],
+	["LifeSupport", "int_lifesupport", "Life Support", support, "D"], ["PowerDistributor", "int_powerdistributor", "Power Distributor", power, rating], ["Radar", "int_sensors", "Sensors", sensors, "D"], ["FuelTank", "int_fueltank", "Fuel Tank", tank, "C"],
+	["PlanetaryApproachSuite", "int_planetapproachsuite_advanced", "Advanced Planetary Approach Suite", 1, "I"], ["CargoHatch", "modularcargobaydoor", "Cargo Hatch", 1, "H"],
+];
+
+/** What is fitted to the ships that have a `Loadout`, by their IDs. */
+const loadouts: Readonly<Record<string, FittedModule[]>> = {
+	// A long-range explorer.
+	21: fit(["MediumHardpoint1", "hpt_beamlaser_gimbal_medium", "Beam Laser", 2, "D", { tuned: ["Weapon_LongRange", 3, "Thermal Vent"] }], ["MediumHardpoint2", "hpt_multicannon_gimbal_medium", "Multi-Cannon", 2, "F", { ammo_in_clip: 90, ammo_in_hopper: 2100 }], ["SmallHardpoint1", "hpt_mininglaser_fixed_small", "Mining Laser", 1, "D", { on: false }],
+		["TinyHardpoint1", "hpt_heatsinklauncher_turret_tiny", "Heat Sink Launcher", 0, "I", { ammo_in_clip: 1, ammo_in_hopper: 2 }], ["TinyHardpoint2", "hpt_heatsinklauncher_turret_tiny", "Heat Sink Launcher", 0, "I", { ammo_in_clip: 1, ammo_in_hopper: 3 }], ["TinyHardpoint3", "hpt_shieldbooster_size0_class5", "Shield Booster", 0, "A", { tuned: ["ShieldBooster_Resistive", 4] }],
+		...core("mandalay", [4, 5, 5, 4, 4, 4, 5]).map(([slot, item, name, size, rating]): Fit => [slot, item, name, size, rating, slot === "FrameShiftDrive" ? { tuned: ["FSD_LongRange", 5, "Mass Manager"] } : slot === "MainEngines" ? { tuned: ["Engine_Dirty", 5, "Stripped Down"] } : slot === "PowerPlant" ? { tuned: ["PowerPlant_Boosted", 2, "Thermal Spread"] } : slot === "PowerDistributor" ? { health: .81 } : {}]),
+		["Slot01_Size6", "int_fuelscoop_size6_class5", "Fuel Scoop", 6, "A"], ["Slot02_Size5", "int_guardianfsdbooster_size5", "Guardian Frame Shift Drive Booster", 5, "H"], ["Slot03_Size4", "int_cargorack_size4_class1", "Cargo Rack", 4, "E"], ["Slot04_Size4", "int_shieldgenerator_size4_class2", "Shield Generator", 4, "D", { tuned: ["ShieldGenerator_Optimised", 3] }],
+		["Slot05_Size3", "int_buggybay_size2_class2", "Planetary Vehicle Hangar", 2, "G"], ["Slot07_Size2", "int_repairer_size2_class5", "Auto Field-Maintenance Unit", 2, "A"], ["Slot08_Size1", "int_detailedsurfacescanner_tiny", "Detailed Surface Scanner", 1, "I", { tuned: ["Sensor_Expanded", 5] }], ["PaintJob", "paintjob_mandalay_synthetic", "Synthetic Paint", 1, "I"]),
+	// A small fighter with a military slot.
+	18: fit(["LargeHardpoint1", "hpt_pulselaserburst_gimbal_large", "Burst Laser", 3, "E", { tuned: ["Weapon_Efficient", 5, "Scramble Spectrum"] }], ["LargeHardpoint2", "hpt_multicannon_gimbal_medium", "Multi-Cannon", 2, "F", { ammo_in_clip: 90, ammo_in_hopper: 1480 }],
+		["TinyHardpoint1", "hpt_shieldbooster_size0_class5", "Shield Booster", 0, "A"], ["TinyHardpoint3", "hpt_chafflauncher_tiny", "Chaff Launcher", 0, "I", { ammo_in_clip: 1, ammo_in_hopper: 10 }], ...core("vulture", [4, 5, 4, 3, 5, 4, 3]),
+		["Slot01_Size5", "int_shieldgenerator_size5_class3_fast", "Bi-Weave Shield Generator", 5, "C"], ["Military01", "int_hullreinforcement_size4_class2", "Hull Reinforcement Package", 4, "D"], ["Slot03_Size2", "int_cargorack_size2_class1", "Cargo Rack", 2, "E"], ["Slot05_Size1", "int_dronecontrol_collection_size1_class4", "Collector Limpet Controller", 1, "B"]),
+	// A large freighter with slots for cargo alone.
+	12: fit(["LargeHardpoint1", "hpt_beamlaser_gimbal_large", "Beam Laser", 3, "C"], ["MediumHardpoint2", "hpt_multicannon_gimbal_medium", "Multi-Cannon", 2, "F", { ammo_in_clip: 90, ammo_in_hopper: 2100 }], ["TinyHardpoint1", "hpt_shieldbooster_size0_class5", "Shield Booster", 0, "A"], ["TinyHardpoint2", "hpt_plasmapointdefence_turret_tiny", "Point Defence", 0, "I", { ammo_in_clip: 12, ammo_in_hopper: 10_000 }],
+		...core("panthermkii", [7, 8, 7, 5, 7, 5, 7]), ["Cargo01", "int_largecargorack_size8_class1", "Mk II Cargo Rack", 8, "D"], ["Slot01_Size8", "int_cargorack_size8_class1", "Cargo Rack", 8, "E"], ["Slot02_Size7", "int_cargorack_size7_class1", "Cargo Rack", 7, "E"], ["Slot03_Size6", "int_shieldgenerator_size6_class5", "Shield Generator", 6, "A"],
+		["Slot04_Size6", "int_cargorack_size6_class1", "Cargo Rack", 6, "E"], ["Slot05_Size6", "int_cargorack_size5_class1", "Cargo Rack", 5, "E"], ["Slot06_Size5", "int_cargorack_size5_class1", "Cargo Rack", 5, "E"], ["Slot09_Size2", "int_dockingcomputer_advanced", "Advanced Docking Computer", 1, "E"]),
+	// A medium trader, and a hardpoint that nobody knows.
+	4: fit(["LargeHardpoint1", "hpt_beamlaser_gimbal_large", "Beam Laser", 3, "C"], ["LargeHardpoint4", "hpt_beamlaser_gimbal_large", "Beam Laser", 3, "C"], ["TinyHardpoint1", "hpt_shieldbooster_size0_class5", "Shield Booster", 0, "A"], ...core("python", [7, 6, 5, 4, 7, 6, 5]),
+		["Slot01_Size6", "int_cargorack_size6_class1", "Cargo Rack", 6, "E"], ["Slot02_Size6", "int_cargorack_size6_class1", "Cargo Rack", 6, "E"], ["Slot03_Size6", "int_shieldgenerator_size6_class3_fast", "Bi-Weave Shield Generator", 6, "C"], ["Slot04_Size5", "int_cargorack_size5_class1", "Cargo Rack", 5, "E"]),
+	// One of a type that nobody knows.
+	9: fit(["LargeHardpoint1", "hpt_beamlaser_gimbal_large", "Beam Laser", 3, "C"], ...core("krait_next", [7, 6, 5, 4, 7, 6, 5]), ["Slot01_Size6", "int_cargorack_size6_class1", "Cargo Rack", 6, "E"]),
+};
 
 /** The fields that hold a name that the game or a player made up. */
 const named = new Set(["name", "title", "faction", "station_name", "settlement_name", "star_system", "system_name", "body_name", "power", "superpower", "market", "system", "commodity_name", "item_name", "ship_type_name", "ident", "experimental_effect_name"]);
@@ -201,7 +223,8 @@ export function commanderAnswer(url: URL, state: State): { body: unknown; status
 	const id = url.searchParams.get("ship_id");
 	if (name === "fittedModules" && id !== null) {
 		const ship = reads.ships.page.rows.find(({ ship_id }) => ship_id === id) ?? null;
-		return { body: ship?.loadout ? { ...reads.fittedModules, ship } : { ...reads.fittedModules, ship, page: { ...reads.fittedModules.page, rows: [], total: 0 } } };
+		const rows = state === "full" ? loadouts[id] : reads.fittedModules.page.rows;
+		return { body: ship?.loadout ? { ...reads.fittedModules, ship, page: { ...reads.fittedModules.page, rows, total: rows.length } } : { ...reads.fittedModules, ship, page: { ...reads.fittedModules.page, rows: [], total: 0 } } };
 	}
 	return { body: reads[name] };
 }

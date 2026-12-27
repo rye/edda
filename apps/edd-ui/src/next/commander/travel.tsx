@@ -3,6 +3,7 @@ import type { CommanderReads } from "../commander-api";
 import { Ago, Empty, Hero, Icon, Loading, Panel, Stat, StatStrip, SystemName, Tabs, useTab, type IconName } from "../ui";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
+import { ExpeditionCard } from "./expedition-card";
 import { LiveJournal } from "./journal";
 import { Dated, PlaceLink, SystemLink, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
@@ -50,6 +51,7 @@ function Recent({ profile, context }: { profile: ReturnType<typeof useRead<"prof
 	return <>
 		<Trust of={{ "your lifetime totals": profile, "your location": context, "your last arrival": survey, "your past missions": ended, "your power": powerplay, "your community goals": goals, "your ships": ships, "your game starts": wealth }} />
 		<Dated of={profile.data?.totals_source} says="The totals above are from your last game start," />
+		<ExpeditionCard />
 		<Panel title="Recent" actions={address && <span className={styles.tags}><SystemLinks address={address} /></span>}>
 			{list.length ? <><ol className={styles.timeline}>{list.slice(0, 15).map(({ at, icon, title, detail }, index) => <li key={`${at} ${index}`}><Icon name={icon} /><div><strong>{title}</strong>{detail && <span>{detail}</span>}</div><Ago time={new Date(at)} /></li>)}</ol>
 				{failed && <p className={styles.quiet}>This is not all of it, because a part could not be loaded.</p>}</>

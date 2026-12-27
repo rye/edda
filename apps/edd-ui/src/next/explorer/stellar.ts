@@ -23,6 +23,7 @@ const extra: Record<string, [string, number]> = {
 
 export interface StellarLight {
 	label: string;
+	starClass: string;
 	pixel: number;
 	radius: number;
 	observed?: string;
@@ -38,7 +39,7 @@ export function stellarLight(name: string): StellarLight | undefined {
 	if (!style) return;
 	const [hex, radius] = style;
 	const rgb = parseInt(hex.slice(1), 16);
-	return { label: words(name), radius, pixel: (0xff000000 | (rgb & 255) << 16 | (rgb & 65280) | rgb >> 16) >>> 0 };
+	return { label: words(name), starClass: name, radius, pixel: (0xff000000 | (rgb & 255) << 16 | (rgb & 65280) | rgb >> 16) >>> 0 };
 }
 
 export function stellarResults(payload: unknown) {

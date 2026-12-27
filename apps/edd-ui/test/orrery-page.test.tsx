@@ -3,7 +3,7 @@ import type { Window } from "happy-dom";
 import { act } from "react";
 import { Engine, type Approach } from "../src/next/orrery/engine";
 import { waitShare } from "../src/next/orrery/handoff";
-import { engineVersion } from "../src/next/orrery/settings";
+import { engineVersion, rememberedOptions, rememberOptions, type Scale } from "../src/next/orrery/settings";
 import { patience } from "../src/next/private-reads";
 import { buildPyramid } from "./explorer-fixtures";
 import { explorer, today, type Explorer, type Fetched } from "./explorer-page";
@@ -726,6 +726,65 @@ test("a new flat map destination stops the previous flick", async () => {
 		await waitFor(() => over.style.transform === initial);
 	});
 });
+
+test("the orrery tells a tap with a finger from a click", async () => {
+	const { tap } = Engine.prototype, seen: (boolean | undefined)[] = [];
+	Engine.prototype.tap = (_, finger) => { seen.push(finger); };
+	try {
+		await withGraphics(0, () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+			await fixture.waitFor(() => fixture.get(".orr-strip"));
+			const ink = fixture.get(".orr-ink")!;
+			ink.setPointerCapture = () => {};
+			for (const type of ["pointerdown", "pointerup"]) await contact(fixture, ink, type, 1, 480);
+			expect(seen).toEqual([true]);
+			for (const type of ["pointerdown", "pointerup"]) await fixture.dispatch(ink, new fixture.window.PointerEvent(type, { bubbles: true, pointerId: 2, pointerType: "mouse", clientX: 480, clientY: 320, button: 0 }));
+			expect(seen.map(Boolean)).toEqual([true, false]);
+		}));
+	} finally {
+		Engine.prototype.tap = tap;
+	}
+});
+
+test("somebody chooses between three scales, and the browser remembers it", async () => {
+	const { setOptions } = Engine.prototype, scales: Scale[] = [];
+	Engine.prototype.setOptions = function (options) {
+		scales.push(options.scale);
+		setOptions.call(this, options);
+	};
+	try {
+		await withGraphics(0, () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: answers }, async fixture => {
+			const { get, window, waitFor, click } = fixture;
+			await waitFor(() => get(".orr-scale"));
+			const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".orr-options [aria-label=Scale] button")];
+			const pressed = () => buttons().filter(button => button.getAttribute("aria-pressed") === "true").map(button => button.textContent);
+			const note = () => get(".orr-scale p")!.textContent!.split(" Bright grid")[0];
+			expect(buttons().map(button => button.textContent)).toEqual(["To scale", "Larger bodies", "Compressed"]);
+			expect(pressed()).toEqual(["To scale"]);
+			expect(note()).toBe("To scale. Dots mark bodies too small to see.");
+			for (const [index, name, scale, words] of [
+				[1, "Larger bodies", "larger", "Distances are to scale. Bodies are drawn larger."],
+				[2, "Compressed", "compressed", "Distances and sizes are compressed."],
+				[0, "To scale", null, "To scale. Dots mark bodies too small to see."],
+			] as const) {
+				await click(buttons()[index]!);
+				expect([pressed(), note()]).toEqual([[name], words]);
+				expect(window.localStorage.getItem("edda.orrery.scale")).toBe(scale);
+				expect(scales.at(-1)).toBe(scale ?? "true");
+			}
+			// A choice from when there were only two scales still counts, until there is a new one.
+			window.localStorage.setItem("edda.orrery.compressed", "1");
+			expect(rememberedOptions().scale).toBe("compressed");
+			rememberOptions({ ...rememberedOptions(), scale: "larger" });
+			expect(rememberedOptions().scale).toBe("larger");
+			rememberOptions({ ...rememberedOptions(), scale: "true" });
+			expect(rememberedOptions().scale).toBe("true");
+			window.localStorage.setItem("edda.orrery.scale", "something else");
+			expect(rememberedOptions().scale).toBe("true");
+		}));
+	} finally {
+		Engine.prototype.setOptions = setOptions;
+	}
+}, 30_000);
 
 test("resizing refits an untouched system but preserves a pan at the same zoom", async () => {
 	await explorer(inside, { explorer: tiles, boxes, directory: answers }, async ({ get }) => {

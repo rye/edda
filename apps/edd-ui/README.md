@@ -177,8 +177,11 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   of the orrery along it. Both use one real distance, so the bar with the scale is right from light-years to light-seconds.
 - The bodies are asked for as soon as a system is selected, before the map moves, and never while somebody pans, hovers or
   zooms past. Until they are there, the way goes on with the star alone, or waits while the drawing code loads.
-- `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
-  scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
+- `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. "To scale" draws
+  every orbit, body and ring at its real size. A body that is smaller than a few pixels is a point of a fixed size until its
+  real disc is larger. "Larger bodies" keeps the distances and draws bodies larger as long as there is room, until their real
+  size takes over close up. On the way in they start as points and grow until the whole system is in view. "Compressed"
+  (`layout.ts`) moves everything closer together. The browser remembers the choice.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
   which loads when a system is selected. After an update an open page gets the new one. Raise `engineVersion` in
   `settings.ts` when a change needs both, and an older page then shows the flat map and asks to be reloaded.

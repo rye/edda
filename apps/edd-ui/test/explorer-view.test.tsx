@@ -355,10 +355,11 @@ test("without a map there are no ages to color by", async () => {
 	await explorer("/explorer", { explorer: notBuilt, maintain: false }, async ({ get, all, click, waitFor, search }) => {
 		await waitFor(() => get(".explorer-notice"));
 		const modes = all('[aria-label="Color by"] button');
-		expect(modes.map(isOff)).toEqual([false, false, true, true]);
+		// The estimates come from the API and not from the map.
+		expect(modes.map(isOff)).toEqual([false, false, true, true, false]);
 		expect([get<HTMLInputElement>(".explorer-age input")!.disabled, get(".explorer-age output")!.textContent]).toEqual([true, "No ages"]);
-		for (const mode of modes.slice(2)) await click(mode);
-		expect(modes.map(mode => mode.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false"]);
+		for (const mode of modes.slice(2, 4)) await click(mode);
+		expect(modes.map(mode => mode.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false", "false"]);
 		expect([search().layer, search().age]).toEqual([undefined, undefined]);
 	});
 });

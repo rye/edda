@@ -1,8 +1,8 @@
 #![cfg(unix)]
 //! Asks the real API, the dashboard's route and the real MCP server the same
 //! search in a made-up galaxy. All three must give the same answer, and it must be
-//! the right one. The systems, stations and journals here are synthetic: they say
-//! nothing about places in the game.
+//! the right one. Even where names come from a regression report, all measurements
+//! and journals are synthetic.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "search_parity/brokers.rs"]
 mod brokers;

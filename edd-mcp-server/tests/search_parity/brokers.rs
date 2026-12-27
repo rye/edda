@@ -17,8 +17,8 @@ fn port(id: u32, name: &str, services: &[&str], fields: &Value) -> Value {
 	port
 }
 
-/// Nearest first. Example Rumor has all that could be mistaken for evidence: it
-/// sells the booster, its economy is high tech, and its name says Guardian.
+/// The two station and system names from #435 label the regression cases.
+/// All locations, market IDs and unlocks here are synthetic.
 fn galaxy() -> Vec<Value> {
 	let broker = &["Dock", "Outfitting", "Technology Broker"][..];
 	let booster = json!({"primaryEconomy": "High Tech", "allegiance": "Independent",
@@ -30,14 +30,18 @@ fn galaxy() -> Vec<Value> {
 			port(301, "Example Plain", &["Dock", "Outfitting"], &booster),
 		),
 		(5.0, port(302, "Example Guardian Rumor", broker, &booster)),
-		(8.0, port(303, "Example Changed", broker, &json!({}))),
+		(8.0, port(303, "Polygondwana Land", broker, &json!({}))),
 		(12.0, port(304, "Example Human", broker, &json!({}))),
-		(20.0, port(305, "Example Guardian", broker, &json!({}))),
+		(20.0, port(305, "Melvin Terminal", broker, &json!({}))),
 	]
 	.into_iter()
 	.zip(1..)
 	.map(|((x, port), number)| {
-		let name = format!("Example System {number}");
+		let name = match number {
+			3 => "HIP 76875".to_owned(),
+			5 => "Asturindjin".to_owned(),
+			_ => format!("Example System {number}"),
+		};
 		system(&name, number, [x, 0.0, 0.0], &json!({"stations": [port]}))
 	})
 	.collect()
@@ -53,29 +57,34 @@ fn request(filter: &Value, limit: u8) -> Value {
 	json!({"center": [0, 0, 0], "radius_ly": 50, "limit": limit, "filter": filter})
 }
 
-#[tokio::test]
-#[ignore = "starts an isolated PostgreSQL server, real APIs and real MCP servers"]
-async fn only_unlocks_say_what_kind_of_broker_a_station_has() -> Result<()> {
-	let galaxy = Galaxy::new(&galaxy()).await?;
-	let journal = [
+fn journal() -> [Value; 4] {
+	[
 		unlock("guardian", 303, "2025-01-01T00:00:00Z", "Synthetic_Old"),
 		unlock("human", 304, "2026-11-20T00:00:00Z", "Synthetic_Human"),
 		unlock("guardian", 305, "2026-12-05T00:00:00Z", BOOSTER),
 		unlock("human", 303, LATER, "Int_Engineered_FSD_V1"),
-	];
-	let mut access = galaxy.open("unlocks", &journal).await?;
+	]
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server, real APIs and real MCP servers"]
+async fn only_unlocks_say_what_kind_of_broker_a_station_has() -> Result<()> {
+	let galaxy = Galaxy::new(&galaxy()).await?;
+	let mut access = galaxy.open("unlocks", &journal()).await?;
 
 	// The nearest Guardian broker is the farthest of all, and there is one.
 	let guardian = json!({"technology_broker_type": "guardian"});
 	for limit in [1, 20] {
 		let answer = access.ask("stations", &request(&guardian, limit)).await?;
-		assert_eq!(each(&answer["rows"], "/name"), ["Example Guardian"]);
+		assert_eq!(each(&answer["rows"], "/name"), ["Melvin Terminal"]);
+		assert_eq!(answer["rows"][0]["system"]["name"], "Asturindjin");
 		assert_eq!(answer["search_complete"], true);
 		let row = &answer["rows"][0];
 		assert_eq!(row["distance_ly"], 20.0);
 		let time = "2026-12-05T00:00:00Z";
+		assert!(row["technology_broker"]["age_hours"].is_number());
 		assert_eq!(
-			row["technology_broker"],
+			super::without_ages(&row["technology_broker"]),
 			json!({"type": "guardian", "status": "verified", "observed_at": time,
 				"contradicted": false,
 				"evidence": [{"type": "guardian", "source": "journal_unlock", "observed_at": time}],
@@ -91,8 +100,9 @@ async fn only_unlocks_say_what_kind_of_broker_a_station_has() -> Result<()> {
 	let answer = access.ask("stations", &request(&human, 20)).await?;
 	assert_eq!(
 		each(&answer["rows"], "/name"),
-		["Example Changed", "Example Human"]
+		["Polygondwana Land", "Example Human"]
 	);
+	assert_eq!(answer["rows"][0]["system"]["name"], "HIP 76875");
 	let changed = &answer["rows"][0]["technology_broker"];
 	assert_eq!(changed["contradicted"], true);
 	assert_eq!(changed["observed_at"], LATER);
@@ -150,7 +160,17 @@ async fn only_unlocks_say_what_kind_of_broker_a_station_has() -> Result<()> {
 	let answer = access.ask("stations", &request(&recent, 20)).await?;
 	assert_eq!(answer["rows"], json!([]));
 
-	// Nobody can bring evidence along, and nobody else sees the commander's.
+	let sessions = check_privacy(&galaxy, access, &guardian, &any, &unknown).await?;
+	galaxy.close(sessions).await
+}
+
+async fn check_privacy(
+	galaxy: &Galaxy,
+	mut access: super::Access,
+	guardian: &Value,
+	any: &Value,
+	unknown: &Value,
+) -> Result<[super::Access; 2]> {
 	let mut claimed = guardian.clone();
 	claimed["broker_reports"] = json!({"302": {"evidence": [{"type": "guardian",
 		"source": "journal_unlock", "observed_at": LATER}]}});
@@ -158,17 +178,17 @@ async fn only_unlocks_say_what_kind_of_broker_a_station_has() -> Result<()> {
 		.refused("stations", &request(&claimed, 20), "unknown field")
 		.await?;
 	access
-		.unauthorized("stations", &request(&guardian, 20))
+		.unauthorized("stations", &request(guardian, 20))
 		.await?;
 	let mut other = galaxy.open("no-unlocks", &[]).await?;
-	let answer = other.ask("stations", &request(&guardian, 20)).await?;
+	let answer = other.ask("stations", &request(guardian, 20)).await?;
 	assert_eq!(answer["rows"], json!([]));
 	assert_eq!(answer["technology_broker_reports"]["stations"], 0);
-	let answer = other.ask("stations", &request(&any, 20)).await?;
+	let answer = other.ask("stations", &request(any, 20)).await?;
 	assert_eq!(each(&answer["rows"], "/id"), ["302", "303", "304", "305"]);
 	for row in answer["rows"].as_array().unwrap() {
-		assert_eq!(row["technology_broker"], unknown);
+		assert_eq!(&row["technology_broker"], unknown);
 	}
 
-	galaxy.close([access, other]).await
+	Ok([access, other])
 }

@@ -197,6 +197,8 @@ first. A strict search for the newest kind keeps such a station, so check
 `contradicted` before relying on it. If the bound of 16 reports drops an older
 report, `contradicted` can no longer see it, and `reports_may_be_missing` says so.
 
+When there is a report, `technology_broker.age_hours` gives the age of the newest
+observation at search time. It is absent for an unknown broker.
 Use `max_broker_evidence_age_hours` to limit the age of broker reports. It
 accepts nonnegative values. By default there is no age limit for those reports.
 `max_age_hours` applies to station timestamps (`updated_at`, and `docked_at`
@@ -216,7 +218,7 @@ The `markets`, `trades`, `hotspots` and `materials` searches accept it in
 `station` too:
 
 - Market rows in `markets` and `hotspots.markets`, and both stations in each
-  `trades` pair, get a short `technology_broker` with `type`, `status`, `observed_at` and
+  `trades` pair, get a short `technology_broker` with `type`, `status`, `observed_at`, `age_hours` when known and
   `contradicted`. They don't repeat `evidence` and `observed_unlocks`. Ask
   `stations` with the same `technology_broker_type`, and the station's `name`
   if needed, for those.

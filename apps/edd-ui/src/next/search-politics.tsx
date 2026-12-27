@@ -2,12 +2,12 @@
 import { systemPlace } from "./bookmarks/api";
 import { BookmarkButton } from "./bookmarks/button";
 import { people, powerName } from "./places/names";
-import { powers } from "./search-colonies";
+import { formerPowers, powers } from "./search-colonies";
 import { ly } from "./search-colony";
 import { explorerSearch, inSystem, type Column, type Row } from "./search-columns";
-import type { Field } from "./search-fields";
+import { namesOf, type Draft, type Field } from "./search-fields";
 import type { Mode } from "./search-modes";
-import { actionText, certainties, heading, isAboutPower, kinds, partyName, reasons, side, task, type Kind, type Opportunity } from "./search-opportunity";
+import { actionText, caution, certainties, heading, isAboutPower, kinds, partyName, reasons, side, task, type Kind, type Opportunity } from "./search-opportunity";
 import { limit, nearRequest, radius, rowsOf } from "./search-shared";
 import styles from "./search-politics.module.css";
 import { Ago, Badge, ButtonLink, SystemName, type IconName } from "./ui";
@@ -25,6 +25,27 @@ export function causes(names: readonly string[]) {
 		else found.factions.push(name);
 	}
 	return found;
+}
+
+/** What a name was taken for. A minor faction can have the name of a power, and the power goes first. */
+export function meaning(name: string) {
+	const { powers, superpowers } = causes([name]);
+	return powers.length ? "power" : superpowers.length ? "superpower" : "faction";
+}
+
+const merits = "Powerplay merits only count for the power that you are pledged to. A minor faction gains from what you do for it, whoever you are.";
+/** Says why there will be nothing for a power that the game no longer has. */
+export function advice({ support = "", oppose = "" }: Draft) {
+	const gone = [...new Set(causes([...namesOf(support), ...namesOf(oppose)]).powers)].filter(power => Object.hasOwn(formerPowers, power));
+	return [...gone.map(power => `${powerName(power)} is no longer a power in the game and controls nothing. ${powerName(formerPowers[power])} came after.`), merits].join(" ");
+}
+
+/** How far powers and factions were compared, if one of them got farther. */
+function parts(payload: unknown) {
+	const { powers_radius_ly: powers, factions_radius_ly: factions } = payload as Known;
+	if (powers == null || factions == null || powers === factions) return undefined;
+	const reach = (radius: number) => radius >= 1 ? `within ${ly(Math.floor(radius))}` : "nowhere yet";
+	return `Powers were compared ${reach(powers)}, minor factions ${reach(factions)}.`;
 }
 
 const icons: Readonly<Record<Kind, IconName>> = {
@@ -47,7 +68,7 @@ function OpportunityCard({ found, row }: { found: Opportunity; row: Row }) {
 		{found.details_missing && <p className="search-stopped">The search ran out of time, so names are missing here.</p>}
 		<div className={styles.parts}>
 			<section><h4>Why now</h4><ul>{reasons(found).map(reason => <li key={reason}>{reason}</li>)}</ul></section>
-			<section><h4>What counts {side(found)}</h4><ul>{found.actions.map(action => <li key={action}>{actionText(found, action)}</li>)}</ul></section>
+			<section><h4>What counts {side(found)}</h4><ul>{found.actions.map(action => <li key={action}>{actionText(found, action)}</li>)}</ul>{caution(found) && <p className={styles.caution}>{caution(found)}</p>}</section>
 		</div>
 		<p className={styles.seen}>{found.outdated ? <><Badge tone="warn" icon="clock">Old report</Badge> Reported <Ago time={found.reported_at} />. {isAboutPower(found) ? "A new Powerplay week has started since" : "Influence changes every day"}, so look in the game first.</> :
 			<><Badge tone={tone}>{label}</Badge> Reported <Ago time={found.reported_at} />.</>}</p>
@@ -67,7 +88,7 @@ const columns: readonly Column[] = [
 	{ id: "system", label: "Name", value: row => row.system_name ?? null },
 ];
 
-interface Known { rows?: readonly Opportunity[]; looked_at?: { systems: number; without_report: number }; powerplay_cycle?: { ends_at: string } }
+interface Known { rows?: readonly Opportunity[]; powers_radius_ly?: number | null; factions_radius_ly?: number | null; looked_at?: { systems: number; without_report: number }; powerplay_cycle?: { ends_at: string } }
 /** What the cards can't say: when the week ends, and that a missing report is no "no". */
 function Notes({ payload }: { payload: unknown }) {
 	const { rows, looked_at: looked, powerplay_cycle: cycle } = payload as Known;
@@ -79,14 +100,14 @@ function Notes({ payload }: { payload: unknown }) {
 
 const names = (key: string, label: string, rest: Partial<Field>): Field => ({
 	key, label, main: true, initial: "", ...rest, kind: "names", most: 20, maxBytes: 128,
-	options: [...powers.map(powerName), ...superpowers.map(powerName)],
+	tell: meaning, options: [...powers.filter(power => !Object.hasOwn(formerPowers, power)).map(powerName), ...superpowers.map(powerName)],
 });
 
 export const politics: Mode = {
 	id: "politics", label: "Politics", icon: "landmark", near: true, noun: ["opportunity", "opportunities"],
 	about: "Find where you can help those you support, or hinder those you oppose.",
 	question: "Whom do you support or oppose?",
-	advice: () => "Powerplay merits only count for the power that you are pledged to. A minor faction gains from what you do for it, whoever you are.",
+	advice, parts,
 	fields: [
 		names("support", "I support", { hint: "A power, a minor faction or a superpower.", requiredWithout: { key: "oppose", problem: "Name somebody that you support or oppose." } }),
 		names("oppose", "I oppose", { hint: "Leave it empty if there is nobody." }),

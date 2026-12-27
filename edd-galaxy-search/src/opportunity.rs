@@ -1,15 +1,15 @@
 //! Where a player can help the powers and factions that they support, or hinder others.
 //!
 //! The request names who to support and who to oppose, and nothing here knows who asks.
-//! [`rules`] says what a report means, and [`read`] gets the reports: those of named
-//! factions by the systems that they are in, and those of powers and superpowers from
-//! the inhabited systems around the start.
+//! [`rules`] says what a report means, and [`read`] gets the reports from the inhabited
+//! systems around the start. Named factions that are in few systems are looked up by
+//! those instead, which reaches far.
 use crate::{
 	Near,
 	measure::{self, Stop, Strategy},
 	near::{Best, MIN_SHELL_TIME, Part, Read, Reader, Shell, walk_shells},
 	refuse,
-	terms::{codes, faction},
+	terms::{codes, factions},
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -27,7 +27,7 @@ mod read;
 mod rules;
 
 use read::{Anchors, System};
-use rules::{Chance, Side, Sides, cycle_start};
+use rules::{Chance, Side, Sides, Society, cycle_start};
 
 /// Powers, minor factions and superpowers. Any of them can be left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -113,9 +113,12 @@ impl OpportunitySearch {
 			count <= MOST_CAUSES,
 			refuse(format!("name at most {MOST_CAUSES} to support or oppose"))
 		);
+		let names = [&*self.support.factions, &*self.oppose.factions].concat();
+		let mut supported = factions(db, &names).await?;
+		let opposed = supported.split_off(self.support.factions.len());
 		let sides = Sides {
-			support: side(db, &self.support).await?,
-			oppose: side(db, &self.oppose).await?,
+			support: side(db, &self.support, supported).await?,
+			oppose: side(db, &self.oppose, opposed).await?,
 		};
 		let (for_, against) = (&sides.support, &sides.oppose);
 		let is_both = for_.powers.iter().any(|one| against.powers.contains(one))
@@ -137,16 +140,12 @@ impl OpportunitySearch {
 	}
 }
 
-async fn side(db: &mut PgConnection, causes: &Causes) -> Result<Side> {
+async fn side(db: &mut PgConnection, causes: &Causes, factions: Vec<i32>) -> Result<Side> {
 	let superpowers = codes(db, &ALLEGIANCE, &causes.superpowers).await?;
 	ensure!(
 		superpowers.iter().all(|code| (1..=3).contains(code)),
 		refuse("the superpowers are alliance, empire and federation")
 	);
-	let mut factions = Vec::with_capacity(causes.factions.len());
-	for name in &causes.factions {
-		factions.push(faction(db, name).await?);
-	}
 	Ok(Side {
 		powers: codes(db, &POWER, &causes.powers).await?,
 		factions,
@@ -161,8 +160,13 @@ pub struct Opportunities {
 	pub rows: Vec<Value>,
 	/// Whether the rows are the best of those within the radius.
 	pub search_complete: bool,
-	/// Nothing is missing that is nearer than this, as far as somebody reported it.
+	/// Nothing is missing that is nearer than this, as far as somebody reported it. It is
+	/// the smaller one of the next two.
 	pub searched_radius_ly: f64,
+	/// How far the systems of powers were compared, if the request asks for any.
+	pub powers_radius_ly: Option<f64>,
+	/// How far minor factions were compared, if the request names any or a superpower.
+	pub factions_radius_ly: Option<f64>,
 	pub looked_at: LookedAt,
 	pub powerplay_cycle: PowerplayCycle,
 }
@@ -218,23 +222,41 @@ pub async fn find_opportunities_at(
 	let finding = time.mul_f64(0.85);
 	let left = || finding.saturating_sub(start.elapsed());
 	let mut finder = Finder::new(search, sides, near, now);
-	let mut named = near.radius_ly;
-	if finder.reads_named_factions() {
-		named = finder.read_named_factions(db, near, left()).await?;
+	let reads_factions = !finder.named.is_empty() || finder.reads_superpowers;
+	let mut listed = None;
+	if reads_factions && !finder.reads_superpowers && left() >= MIN_SHELL_TIME {
+		measure::strategy(Strategy::WholeFirst);
+		listed = read::with_factions(db, &finder.named, near, left() / 3).await?;
 	}
-	let mut searched = named;
-	if finder.reads_powers || finder.reads_superpowers {
-		let found = walk_shells(db, near, Best::Ranked, left(), &mut finder).await?;
-		searched = searched.min(found.searched_radius_ly);
+	let mut radii = Radii::default();
+	let mut reached = near.radius_ly;
+	if finder.reads_powers || (reads_factions && listed.is_none()) {
+		// The factions are read after the walk, and need time too.
+		let share = if reads_factions { 0.6 } else { 1.0 };
+		let time = left().mul_f64(share);
+		let found = walk_shells(db, near, Best::Ranked, time, &mut finder).await?;
+		radii.powers = finder.reads_powers.then_some(found.searched_radius_ly);
+		if listed.is_none() {
+			reached = found.searched_radius_ly;
+		}
 	}
+	if reads_factions {
+		let systems = listed.unwrap_or_else(|| std::mem::take(&mut finder.passed));
+		let compared = finder.compare(db, systems, left()).await?;
+		if compared.is_some() {
+			// Otherwise the walk has said why it ended.
+			measure::stopped(Stop::BudgetExhausted);
+		}
+		radii.factions = Some(compared.unwrap_or(reached));
+	}
+	let searched = radii.smaller().unwrap_or(near.radius_ly);
 	let is_complete = searched >= near.radius_ly;
-	// Otherwise the walk has said why it ended.
-	if named < near.radius_ly {
-		measure::stopped(Stop::BudgetExhausted);
+	if is_complete {
+		measure::stopped(Stop::WholeRadius);
 	}
 	measure::finished(is_complete);
 	let cycle = cycle_start(now);
-	let best = finder.best_within(searched);
+	let best = finder.best_within(radii);
 	Ok(Opportunities {
 		looked_at: LookedAt {
 			systems: finder.seen.len(),
@@ -244,11 +266,40 @@ pub async fn find_opportunities_at(
 		rows: answer::rows(db, best, now, time.saturating_sub(start.elapsed())).await?,
 		search_complete: is_complete,
 		searched_radius_ly: searched,
+		powers_radius_ly: radii.powers,
+		factions_radius_ly: radii.factions,
 		powerplay_cycle: PowerplayCycle {
 			started_at: cycle,
 			ends_at: cycle + TimeDelta::days(7),
 		},
 	})
+}
+
+/// How far from the start the powers and the factions were compared, if somebody asked
+/// for them. Either can run out of time without the other.
+#[derive(Clone, Copy, Default)]
+struct Radii {
+	powers: Option<f64>,
+	factions: Option<f64>,
+}
+
+impl Radii {
+	fn smaller(self) -> Option<f64> {
+		self.powers
+			.into_iter()
+			.chain(self.factions)
+			.reduce(f64::min)
+	}
+
+	fn of(self, kind: Kind) -> f64 {
+		let radius = match kind {
+			Kind::HoldSystem | Kind::RaiseSystem | Kind::AcquireSystem | Kind::UndermineSystem => {
+				self.powers
+			}
+			Kind::Conflict | Kind::Control | Kind::Retreat | Kind::Expansion => self.factions,
+		};
+		radius.unwrap_or_default()
+	}
 }
 
 /// A chance with its place in the order.
@@ -293,13 +344,14 @@ struct Finder<'a> {
 	limit: usize,
 	reads_powers: bool,
 	reads_superpowers: bool,
+	/// Named factions of both sides, if what was asked for can be about them.
+	named: Vec<i32>,
 	anchors: Anchors,
 	/// Systems that were read for their reach before the walk came to them.
 	ahead: Vec<System>,
+	/// Systems that the walk came to.
+	passed: Vec<System>,
 	found: Vec<Ranked>,
-	/// Those whose factions were compared. A named faction can be in a system that the
-	/// walk reaches too.
-	societies: HashSet<i64>,
 	seen: HashSet<i64>,
 	without_report: HashSet<i64>,
 	outdated: HashSet<i64>,
@@ -313,6 +365,17 @@ impl<'a> Finder<'a> {
 		let reads_superpowers = !(sides.support.superpowers.is_empty()
 			&& sides.oppose.superpowers.is_empty())
 			&& search.wants_any(&[Kind::Conflict, Kind::Control]);
+		let of_factions = [
+			Kind::Conflict,
+			Kind::Control,
+			Kind::Retreat,
+			Kind::Expansion,
+		];
+		let named = if search.wants_any(&of_factions) {
+			[&*sides.support.factions, &*sides.oppose.factions].concat()
+		} else {
+			Vec::new()
+		};
 		let reaching = if search.wants(Kind::AcquireSystem) {
 			sides.support.powers.clone()
 		} else {
@@ -325,24 +388,15 @@ impl<'a> Finder<'a> {
 			limit: near.limit,
 			reads_powers,
 			reads_superpowers,
+			named,
 			anchors: Anchors::new(reaching),
 			ahead: Vec::new(),
+			passed: Vec::new(),
 			found: Vec::new(),
-			societies: HashSet::new(),
 			seen: HashSet::new(),
 			without_report: HashSet::new(),
 			outdated: HashSet::new(),
 		}
-	}
-
-	fn reads_named_factions(&self) -> bool {
-		!(self.sides.support.factions.is_empty() && self.sides.oppose.factions.is_empty())
-			&& self.search.wants_any(&[
-				Kind::Conflict,
-				Kind::Control,
-				Kind::Retreat,
-				Kind::Expansion,
-			])
 	}
 
 	/// Notes how old the report about a system is.
@@ -365,84 +419,60 @@ impl<'a> Finder<'a> {
 		}
 	}
 
-	/// The best ones that are not farther than what was searched. The walk and the
-	/// named factions can get to different distances.
-	fn best_within(&mut self, radius: f64) -> Vec<Ranked> {
+	/// The best ones that are not farther than what was searched for their part.
+	fn best_within(&mut self, radii: Radii) -> Vec<Ranked> {
 		let mut best = std::mem::take(&mut self.found);
-		best.retain(|one| one.distance <= radius);
+		best.retain(|one| one.distance <= radii.of(one.chance.kind));
 		best.sort_by(Ranked::order);
 		best.truncate(self.limit);
 		best
 	}
 
-	/// Compares the systems that the named factions are in, the nearest first. Answers
-	/// the distance up to which none is missing.
-	async fn read_named_factions(
+	/// Compares the factions of some systems, the nearest first. If the time is up before
+	/// the last one, answers the distance up to which none is missing.
+	async fn compare(
 		&mut self,
 		db: &mut PgConnection,
-		near: &Near,
+		mut systems: Vec<System>,
 		time: Duration,
-	) -> Result<f64> {
+	) -> Result<Option<f64>> {
 		let start = Instant::now();
-		// Something is left for a walk after this.
-		let time = if self.reads_powers || self.reads_superpowers {
-			time / 2
-		} else {
-			time
-		};
-		let left = || time.saturating_sub(start.elapsed());
-		if left() < MIN_SHELL_TIME {
-			return Ok(0.0);
-		}
-		measure::strategy(Strategy::WholeFirst);
-		let factions = [&self.sides.support, &self.sides.oppose]
-			.map(|side| side.factions.clone())
-			.concat();
-		let Some(systems) = read::with_factions(db, factions, near, left()).await? else {
-			return Ok(0.0);
-		};
+		// Of a superpower's factions any can matter, so every system does.
+		let named = (!self.reads_superpowers).then(|| self.named.clone());
+		systems.sort_by(|a, b| a.distance.total_cmp(&b.distance));
 		let mut done = 0.0;
 		for batch in systems.chunks(BATCH) {
-			if left() < MIN_SHELL_TIME || !self.compare_factions(db, batch, left()).await? {
-				return Ok(done);
+			let left = time.saturating_sub(start.elapsed());
+			if left < MIN_SHELL_TIME {
+				return Ok(Some(done));
+			}
+			let addresses = batch.iter().map(|system| system.address).collect();
+			let Some(mut societies) =
+				read::societies(db, addresses, named.as_deref(), left).await?
+			else {
+				return Ok(Some(done));
+			};
+			for system in batch {
+				let society = societies.remove(&system.address);
+				if society.is_some() || named.is_none() {
+					self.add_factions(society.unwrap_or_default(), system);
+				}
 			}
 			done = batch.last().map_or(done, |system| system.distance);
 		}
-		measure::stopped(Stop::WholeRadius);
-		Ok(near.radius_ly)
+		Ok(None)
 	}
 
-	/// Compares the factions of some systems. False if the time was up.
-	async fn compare_factions(
-		&mut self,
-		db: &mut PgConnection,
-		systems: &[System],
-		time: Duration,
-	) -> Result<bool> {
-		let addresses = systems
-			.iter()
-			.map(|system| system.address)
-			.filter(|address| !self.societies.contains(address))
-			.collect();
-		let Some(mut societies) = read::societies(db, addresses, time).await? else {
-			return Ok(false);
-		};
-		for system in systems {
-			if !self.societies.insert(system.address) {
-				continue;
-			}
-			let mut society = societies.remove(&system.address).unwrap_or_default();
-			society.at = system.factions_at;
-			society.controller = system.controller;
-			self.note(
-				system.address,
-				society.at.filter(|_| !society.present.is_empty()),
-				rules::is_daily_outdated(society.at.unwrap_or(self.now), self.now),
-			);
-			let chances = rules::of_factions(&society, &self.sides, self.now);
-			self.add(chances, system);
-		}
-		Ok(true)
+	fn add_factions(&mut self, mut society: Society, system: &System) {
+		society.at = system.factions_at;
+		society.controller = system.controller;
+		self.note(
+			system.address,
+			society.at.filter(|_| !society.present.is_empty()),
+			rules::is_daily_outdated(society.at.unwrap_or(self.now), self.now),
+		);
+		let chances = rules::of_factions(&society, &self.sides, self.now);
+		self.add(chances, system);
 	}
 
 	async fn read_shell(
@@ -451,25 +481,14 @@ impl<'a> Finder<'a> {
 		shell: &Shell,
 		time: Duration,
 	) -> Result<Option<Part>> {
-		let start = Instant::now();
-		let left = || time.saturating_sub(start.elapsed());
-		let Some(found) = read::around(db, shell, &mut self.anchors, left()).await? else {
+		let Some(found) = read::around(db, shell, &mut self.anchors, time).await? else {
 			return Ok(None);
 		};
 		self.ahead.extend(found);
-		let (mut inside, outside): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ahead)
+		let (inside, outside): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ahead)
 			.into_iter()
 			.partition(|system| system.distance <= shell.outer);
 		self.ahead = outside;
-		// Neighbors on the disk.
-		inside.sort_by_key(|system| system.address);
-		if self.reads_superpowers {
-			for batch in inside.chunks(BATCH) {
-				if !self.compare_factions(db, batch, left()).await? {
-					return Ok(None);
-				}
-			}
-		}
 		if self.reads_powers {
 			let cycle = cycle_start(self.now);
 			for system in &inside {
@@ -480,6 +499,7 @@ impl<'a> Finder<'a> {
 				self.add(chances, system);
 			}
 		}
+		self.passed.extend(inside);
 		// The rows are kept here, with more than what the walk needs to order them.
 		Ok(Some(Part {
 			rows: Vec::new(),

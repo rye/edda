@@ -423,7 +423,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 
 test("names are typed one after the other, and one that was not added yet counts too", async () => {
 	const found = { address: "9", name: "Target", distance_ly: 2, position_ly: [1, 2, 3], score: 50, certainty: "possible", outdated: false, reported_at: "2026-03-04T00:00:00Z", helps: [{ type: "faction", name: "Red" }], hinders: [], actions: ["missions"] };
-	const rows = [{ ...found, kind: "retreat", why: { faction: "Red", influence_percent: 2, change_in_a_week: null, state: null } }, { ...found, kind: "conflict", score: 80, why: { conflict: "war", status: "pending", work_for: { faction: "Red", days_won: 0, stake: null }, against: null, is_about_control: false } }];
+	const rows = [{ ...found, kind: "retreat", why: { faction: "Red", influence_percent: 2, change_in_a_week: null, state: "active" } }, { ...found, kind: "conflict", score: 80, why: { conflict: "war", status: "pending", work_for: { faction: "Red", days_won: 0, stake: null }, against: null, is_about_control: false } }];
 	await page("/search?mode=politics", () => Response.json({ rows, search_complete: true, searched_radius_ly: 100 }), async ({ all, calls, click, get, key, router, set, submit, text, value, waitFor }) => {
 		expect(text(".search-found")).toContain("Whom do you support or oppose?");
 		await submit();
@@ -434,11 +434,11 @@ test("names are typed one after the other, and one that was not added yet counts
 		expect(all(".search-problem")).toHaveLength(0);
 		await set("support", "Red");
 		await key('[name="support"]', "Enter");
-		expect([value("support"), all(".search-names li").map(item => item.textContent)]).toEqual(["", ["Remove Red"]]);
+		expect([value("support"), all(".search-names li").map(item => item.textContent)]).toEqual(["", ["Remove Red faction"]]);
 		await set("support", "Aisling Duval");
 		await click(".search-add");
 		await set("support", "Empire");
-		await click(".search-names li button", "Red");
+		await click(".search-names li button", "Remove Red faction");
 		await submit();
 		await waitFor(() => calls.length === 1);
 		expect(calls[0]).toMatchObject({ path: "/v1/dashboard/search/galaxy/opportunities", body: { filter: {
@@ -448,6 +448,15 @@ test("names are typed one after the other, and one that was not added yet counts
 		// Both are in the same system, the more urgent one first.
 		await waitFor(() => all(".search-card").length === 2);
 		expect(all(".search-card header").map(header => header.textContent)).toEqual([expect.stringContaining("War"), expect.stringContaining("Retreat")]);
+	});
+});
+
+test("a search for politics says how far each part of it got", async () => {
+	const answer = { rows: [], search_complete: false, searched_radius_ly: 0, powers_radius_ly: 100, factions_radius_ly: 0 };
+	await page("/search?mode=politics&support=Aisling+Duval%3BRed%3B&radius_ly=100", () => Response.json(answer), async ({ text, waitFor }) => {
+		await waitFor(() => text(status).includes("ran out of time"));
+		expect(text(status)).toContain("Powers were compared within 100 ly, minor factions nowhere yet. Nothing is known farther out.");
+		expect(text(status)).not.toContain("Coverage was not established");
 	});
 });
 

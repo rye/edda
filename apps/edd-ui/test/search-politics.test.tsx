@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { powers } from "../src/next/search-colonies";
+import { formerPowers, powers } from "../src/next/search-colonies";
 import { decodeSearch, encodeSearch, readDraft } from "../src/next/search-fields";
 import { modes } from "../src/next/search-modes";
-import { actionText, actionWords, heading, kinds, reasons, side, task, type Opportunity } from "../src/next/search-opportunity";
-import { causes, politics, superpowers } from "../src/next/search-politics";
+import { actionText, actionWords, caution, heading, kinds, reasons, side, task, type Opportunity } from "../src/next/search-opportunity";
+import { advice, causes, meaning, politics, superpowers } from "../src/next/search-politics";
 
 const source = (path: string) => Bun.file(`${import.meta.dir}/../../../${path}`).text();
 const snake = (name: string) => name.replace(/(?<!^)[A-Z]/g, letter => `_${letter}`).toLowerCase();
@@ -22,6 +22,24 @@ test("a name is a power, a superpower or else a minor faction", () => {
 	expect(causes(["Aisling Duval", "li yong-rui", "EMPIRE", "Empire of Tests", "Smith, Jones & Co"]))
 		.toEqual({ powers: ["aisling_duval", "li_yong_rui"], superpowers: ["empire"], factions: ["Empire of Tests", "Smith, Jones & Co"] });
 	for (const power of powers) expect(causes([power.replaceAll("_", " ")]).powers).toEqual([power]);
+});
+
+test("a name says what it was taken for, and only powers of today are offered", () => {
+	expect(["Nakato Kaine", "federation", "Nakato Kaine Fan Club"].map(meaning)).toEqual(["power", "superpower", "faction"]);
+	const field = politics.fields[0];
+	const options = field.kind === "names" ? field.options! : [];
+	expect(options).toContain("Jerome Archer");
+	expect(options).not.toContain("Zachary Hudson");
+	for (const [gone, after] of Object.entries(formerPowers)) expect(powers).toEqual(expect.arrayContaining([gone, after] as never));
+	// Somebody can still type it, and learns why nothing is found.
+	expect(advice({ support: "Zachary Hudson;", oppose: "" })).toStartWith("Zachary Hudson is no longer a power in the game and controls nothing. Jerome Archer came after.");
+	expect(advice({ support: "Red;", oppose: "Jerome Archer" })).toStartWith("Powerplay merits");
+});
+
+test("a radius is told for each part only if they differ", () => {
+	const parts = (powers_radius_ly: number | null, factions_radius_ly: number | null) => politics.parts!({ powers_radius_ly, factions_radius_ly });
+	expect([parts(100, 100), parts(null, 40), parts(40, null), politics.parts!({})]).toEqual([undefined, undefined, undefined, undefined]);
+	expect(parts(482.96, 41.3)).toBe("Powers were compared within 482 ly, minor factions within 41 ly.");
 });
 
 const requestOf = (search: Record<string, unknown>) => {
@@ -65,6 +83,7 @@ test("a system of a power says what is missing", () => {
 	// What nobody reported is no zero.
 	expect(words({ ...common, kind: "undermine_system", why: { ...why, state: "exploited", next_state: "unoccupied", is_below: false, control_points: 1, reinforcement: null } }))
 		.toEqual(["Undermine a system", "Undermine Aisling Duval here.", "against Aisling Duval", "It has 1 control point left before it no longer belongs to the power."]);
+	expect(reasons({ ...common, kind: "hold_system", why: { ...why, is_below: false } })[0]).toBe("It has 6,500 control points left before it drops to Exploited. At the pace of this week that happens before the week ends.");
 	expect(words({ ...common, kind: "raise_system", why: { ...why, next_state: "stronghold", control_points: 24_500 } }).at(-1)).toBe("24,500 control points more and it is Stronghold.");
 });
 
@@ -86,10 +105,10 @@ test("a conflict names both sides, or the one that is known", () => {
 });
 
 test("influence says how it changed, if anybody knows", () => {
-	const why = { faction: "Red", influence_percent: 2.04, change_in_a_week: null, state: null };
-	expect(words({ ...common, kind: "retreat", why }).slice(1)).toEqual(["Raise the influence of Red so that it can stay.", "for Red", "It has 2%.", "Below 2.5% it starts to retreat."]);
+	const why = { faction: "Red", influence_percent: 2.04, change_in_a_week: null, state: "pending" as const };
+	expect(words({ ...common, kind: "retreat", why }).slice(1)).toEqual(["Raise the influence of Red so that it can stay.", "for Red", "It has 2%.", "Its retreat is about to start. It leaves if it has less than 2.5% on the last day."]);
 	const against = { ...common, helps: [], hinders: common.helps };
-	expect(words({ ...against, kind: "expansion", why: { ...why, influence_percent: 71, change_in_a_week: 3.5 } }).slice(1))
+	expect(words({ ...against, kind: "expansion", why: { ...why, influence_percent: 71, change_in_a_week: 3.5, state: null } }).slice(1))
 		.toEqual(["Work for the others so that Red can’t expand.", "for the other factions", "It has 71%, 3.5 points more than a week ago.", "From 75% on it expands to another system."]);
 	const standing = (faction: string, influence_percent: number, change_in_a_week: number | null) => ({ faction, influence_percent, change_in_a_week });
 	expect(words({ ...common, kind: "control", why: { controller: standing("Green", 32, 0), challenger: standing("Red", 30, -2), work_for: "Red", against: "Green" } }).slice(1, 5))
@@ -101,7 +120,12 @@ test("a faction gains from what is done with it, and a power from anywhere in th
 	expect(actionText({ ...common, kind: "retreat", why }, "exploration_data")).toBe("Sell exploration data at its stations");
 	expect(actionText({ ...common, helps: [], kind: "retreat", why }, "missions")).toBe("Do missions for them");
 	const level = { power: "aisling_duval", state: "exploited", next_state: "fortified", progress_percent: 93, control_points: 1, is_below: false, reinforcement: null, undermining: null };
-	expect(actionText({ ...common, kind: "raise_system", why: level }, "exploration_data")).toBe("Sell exploration data");
+	expect(actionText({ ...common, kind: "raise_system", why: level }, "exploration_data")).toBe("Sell exploration data from more than 20 ly away");
+	const acquisition = { power: "aisling_duval", progress_percent: 0, control_points: 120_000, is_contested: false, contenders: [], supported_from: null };
+	expect(actionText({ ...common, kind: "acquire_system", why: acquisition }, "power_commodities")).toBe("Deliver Powerplay commodities from a system from which the power reaches it");
+	expect(caution({ ...common, kind: "undermine_system", why: { ...level, state: "stronghold" } })).toContain("Stronghold Carrier");
+	expect(caution({ ...common, kind: "undermine_system", why: level })).toBeUndefined();
+	expect(caution({ ...common, kind: "hold_system", why: level })).toBeUndefined();
 	expect(actionText({ ...common, kind: "raise_system", why: level }, "some_new_action")).toBe("Some new action");
 });
 

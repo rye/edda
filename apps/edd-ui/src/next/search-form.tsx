@@ -66,7 +66,7 @@ function Names({ field, value, problem, change }: { field: Field & { kind: "name
 		{chosen.length > 0 && <ul aria-label={field.label}>{chosen.map(name => <li key={name}><button type="button" onClick={() => {
 			change(joinNames(chosen.filter(other => other !== name)) + typing);
 			box.current?.focus();
-		}}><span className="visually-hidden">Remove </span>{name}<Icon name="x" /></button></li>)}</ul>}
+		}}><span className="visually-hidden">Remove </span>{name}{field.tell && <small> {field.tell(name)}</small>}<Icon name="x" /></button></li>)}</ul>}
 	</div>;
 }
 

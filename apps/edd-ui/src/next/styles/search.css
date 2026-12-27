@@ -61,6 +61,7 @@
 .search-names { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: start; }
 .search-names .search-add { min-height: 3rem; margin-top: 1.7rem; }
 .search-names ul { grid-column: 1 / -1; }
+.search-names li small { white-space: nowrap; color: var(--soft); font-size: .8125rem; }
 .search-slider { position: relative; }
 .search-slider output { position: absolute; inset: 0 0 auto auto; color: var(--accent-strong); font: 600 .9375rem/1.4 var(--font); font-variant-numeric: tabular-nums; }
 .search-form .search-slider input[type=range] { min-height: 1.75rem; padding: 0; border: 0; background: none; accent-color: var(--accent); cursor: pointer; }

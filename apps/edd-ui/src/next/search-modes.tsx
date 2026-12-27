@@ -39,6 +39,8 @@ export interface Mode extends FieldSet {
 	card?: (row: Row, values: Values) => ReactNode;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort; /** What the numbers mean. */ note?: string };
+	/** How far each part of a search got that ran out of time, if that differs. */
+	parts?: (payload: unknown) => string | undefined;
 	/** What to try when nothing in the whole area matches. */
 	widen: string;
 	/** Which matches the data cannot show. */

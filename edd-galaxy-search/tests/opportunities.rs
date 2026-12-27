@@ -24,7 +24,7 @@ fn now() -> DateTime<Utc> {
 }
 
 struct Galaxy {
-	_database: IsolatedDatabase,
+	database: IsolatedDatabase,
 	_server: IsolatedPostgres,
 	db: PgConnection,
 }
@@ -54,7 +54,7 @@ impl Galaxy {
 			.await?;
 		Ok(Self {
 			db,
-			_database: database,
+			database,
 			_server: server,
 		})
 	}
@@ -174,6 +174,17 @@ fn fighting(name: &str, x: f64, kind: &str, status: &str) -> Message {
 	)
 }
 
+fn leaving() -> Message {
+	let mut red = presence("Red", 0.02);
+	red["ActiveStates"] = json!([{"State": "Retreat"}]);
+	jump(
+		"Leaving",
+		30.0,
+		3,
+		&json!({"SystemFaction": {"Name": "Green"}, "Factions": [presence("Green", 0.9), red]}),
+	)
+}
+
 fn systems() -> Vec<Message> {
 	const HERS: &str = "Aisling Duval";
 	const HIS: &str = "Archon Delaine";
@@ -188,7 +199,7 @@ fn systems() -> Vec<Message> {
 			"Fortified",
 			(4_294_967_296.0 - 6_500.0) / 650_000.0,
 		),
-		level("Rising", 50.0, 1, HERS, "Exploited", 0.9),
+		level("Rising", 50.0, 1, HERS, "Exploited", 0.95),
 		level("Weak", 60.0, 1, HIS, "Exploited", 0.05),
 		level("Firm", 65.0, 1, HIS, "Exploited", 0.9),
 		// Eight days ago, in the cycle before.
@@ -199,12 +210,18 @@ fn systems() -> Vec<Message> {
 		fighting("War", 10.0, "War", "active"),
 		fighting("Vote", 300.0, "Election", "pending"),
 		factions("Tight", 20.0, 3, "Green", &[("Green", 0.32), ("Red", 0.3)]),
-		factions(
-			"Leaving",
-			30.0,
-			3,
-			"Green",
-			&[("Green", 0.9), ("Red", 0.02)],
+		leaving(),
+		// So little influence alone says nothing.
+		factions("Small", 33.0, 3, "Green", &[("Green", 0.9), ("Red", 0.02)]),
+		// Blue has it to itself.
+		factions("Alone", 45.0, 3, "Blue", &[("Blue", 1.0)]),
+		// No power can win what takes no part in Powerplay.
+		jump(
+			"Apart",
+			15.0,
+			1,
+			&json!({"ControllingPower": null, "Powers": null, "PowerplayState": null,
+				"PowerplayStateControlProgress": null}),
 		),
 		factions(
 			"Growing",
@@ -260,8 +277,8 @@ async fn a_power_is_helped_and_another_hindered() -> Result<()> {
 		[
 			("Falling", "hold_system"),
 			("Weak", "undermine_system"),
-			("Rising", "raise_system"),
 			("Open", "acquire_system"),
+			("Rising", "raise_system"),
 			("Free", "acquire_system"),
 			// It is urgent, but nobody knows whether that is still so.
 			("Old", "hold_system"),
@@ -317,7 +334,11 @@ async fn a_power_is_helped_and_another_hindered() -> Result<()> {
 	);
 	assert_eq!(answer.looked_at.without_report, 1, "Unknown");
 	assert_eq!(answer.looked_at.outdated, 1);
-	assert_eq!(answer.looked_at.systems, 14);
+	assert_eq!(answer.looked_at.systems, 17);
+	assert_eq!(
+		(answer.powers_radius_ly, answer.factions_radius_ly),
+		(Some(100.0), None)
+	);
 	assert_eq!(
 		serde_json::to_value(answer.powerplay_cycle)?,
 		json!({"started_at": "2026-02-26T07:00:00Z", "ends_at": "2026-03-05T07:00:00Z"})
@@ -386,11 +407,15 @@ async fn a_faction_is_helped_and_another_hindered() -> Result<()> {
 	let leaving = &row(&answer, "Leaving")["why"];
 	assert_eq!(
 		(&leaving["state"], &leaving["change_in_a_week"]),
-		(&json!(null), &json!(null))
+		(&json!("active"), &json!(null))
 	);
 	// More than a day ago.
 	assert_eq!(row(&answer, "Growing")["outdated"], true);
-	assert_eq!(answer.looked_at.systems, 4);
+	assert_eq!(answer.looked_at.systems, 6, "Small and Alone too");
+	assert_eq!(
+		(answer.powers_radius_ly, answer.factions_radius_ly),
+		(None, Some(100.0))
+	);
 
 	// Their systems are known by name, so the radius doesn't matter much.
 	let far = Near {
@@ -402,6 +427,76 @@ async fn a_faction_is_helped_and_another_hindered() -> Result<()> {
 	assert_eq!(answer.searched_radius_ly, 100_000.0);
 	assert_eq!(row(&answer, "Vote")["why"]["status"], "pending");
 	assert_eq!(row(&answer, "Vote")["actions"][0], "election_missions");
+	Ok(())
+}
+
+/// Red gets into so many far systems that they can't be looked up one by one.
+async fn spread_red(galaxy: &mut Galaxy) -> Result<()> {
+	for sql in [
+		"INSERT INTO galaxy.system (address, updated_at, population, x, y, z, name)
+			SELECT n, now(), 1000, 5000, 5000, 5000, 'Far ' || n FROM generate_series(1, 2100) AS n",
+		"INSERT INTO galaxy.system_faction (system_address, faction_id, influence)
+			SELECT n, (SELECT id FROM galaxy.faction WHERE name = 'Red'), 0.2
+			FROM generate_series(1, 2100) AS n",
+	] {
+		sqlx::raw_sql(sql).execute(&mut galaxy.db).await?;
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_faction_in_many_systems_is_found_around_the_start() -> Result<()> {
+	let mut galaxy = Galaxy::new().await?;
+	let search = OpportunitySearch {
+		support: Causes {
+			factions: names(&["Red"]),
+			..powers(&["aisling_duval"])
+		},
+		..OpportunitySearch::default()
+	};
+	let before = galaxy.find(&search).await?;
+	assert!(found(&before).contains(&("War", "conflict")));
+	assert!(found(&before).contains(&("Falling", "hold_system")));
+	spread_red(&mut galaxy).await?;
+	let after = galaxy.find(&search).await?;
+	assert_eq!(after.rows, before.rows);
+	assert_eq!(after.looked_at, before.looked_at);
+	assert_eq!(
+		(after.powers_radius_ly, after.factions_radius_ly),
+		(Some(100.0), Some(100.0))
+	);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn powers_are_answered_when_there_is_no_time_for_factions() -> Result<()> {
+	let mut galaxy = Galaxy::new().await?;
+	let search = OpportunitySearch {
+		support: Causes {
+			factions: names(&["Red"]),
+			..powers(&["aisling_duval"])
+		},
+		..OpportunitySearch::default()
+	};
+	// Nobody can read the factions while somebody else changes their table.
+	let mut other = galaxy.database.connect().await?;
+	sqlx::raw_sql("BEGIN; LOCK TABLE galaxy.system_faction IN ACCESS EXCLUSIVE MODE")
+		.execute(&mut other)
+		.await?;
+	sqlx::raw_sql("SET lock_timeout = 0")
+		.execute(&mut galaxy.db)
+		.await?;
+	let time = Duration::from_secs(3);
+	let answer = find_opportunities_at(&mut galaxy.db, &search, &near(), now(), time).await?;
+	assert_eq!(found(&answer)[0], ("Falling", "hold_system"));
+	assert!(!answer.search_complete);
+	assert_eq!(
+		(answer.powers_radius_ly, answer.factions_radius_ly),
+		(Some(100.0), Some(0.0))
+	);
+	assert!(answer.searched_radius_ly.abs() < f64::EPSILON);
 	Ok(())
 }
 
@@ -437,6 +532,14 @@ async fn a_superpower_counts_where_control_or_a_conflict_is_at_stake() -> Result
 		]
 	);
 
+	// It comes before one that only its superpower speaks for.
+	search.support.superpowers = names(&["Empire", "Federation"]);
+	let answer = galaxy.find(&search).await?;
+	let war = row(&answer, "War");
+	assert_eq!(war["why"]["work_for"]["faction"], "Red");
+	assert_eq!(war["helps"], json!([{"type": "faction", "name": "Red"}]));
+	assert_eq!(war["hinders"], json!([]));
+
 	// One that is opposed stays so, whatever its superpower.
 	search.support = empire();
 	search.oppose = minor(&["Red"]);
@@ -469,7 +572,7 @@ async fn the_request_decides_what_counts() -> Result<()> {
 	);
 	let answer = galaxy.find(&only(&[OpportunityKind::Retreat])).await?;
 	assert_eq!(found(&answer), [("Leaving", "retreat")]);
-	assert_eq!(answer.looked_at.systems, 3, "no powers were read");
+	assert_eq!(answer.looked_at.systems, 4, "no powers were read");
 
 	let fresh = OpportunitySearch {
 		include_outdated: false,
@@ -481,6 +584,14 @@ async fn the_request_decides_what_counts() -> Result<()> {
 		answer.looked_at.outdated, 1,
 		"Old counts, though it is not shown"
 	);
+
+	let mixed = OpportunitySearch {
+		support: minor(&["GREEN", "Red"]),
+		oppose: minor(&["blue", "Nobody", "Nobody else"]),
+		..OpportunitySearch::default()
+	};
+	let error = galaxy.find(&mixed).await.unwrap_err();
+	assert_eq!(error.to_string(), "unknown minor faction \"Nobody\"");
 
 	for (search, hint) in [
 		(OpportunitySearch::default(), "at least one"),

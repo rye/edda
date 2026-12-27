@@ -4,6 +4,7 @@
  * with the stations and moons of each body.
  */
 import { hasSize, isRing, pictureOf, type Look, type RingLook } from "./looks";
+import { withHosts, type Guess } from "./hosts";
 import { lightsOf, type Lights } from "./lights";
 import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
 
@@ -44,7 +45,13 @@ export type SystemStation = {
 	type?: string | null;
 	arrival_ls?: number | null;
 	body_id?: number | null;
+	latitude_deg?: number | null;
+	longitude_deg?: number | null;
 	services?: string[] | null;
+	/** When somebody was that far from the arrival star. */
+	docked_at?: string | null;
+	/** Set if its body is worked out and not reported. */
+	guess?: Guess;
 };
 export type OrreryRecord = {
 	address: string;
@@ -94,7 +101,7 @@ export type SystemModel = {
 	readonly tour: readonly number[];
 	/** The star where ships arrive, which is that on the galaxy map, or the first body if nobody reported which one it is. -1 without any. */
 	readonly main: number;
-	/** Stations of which nobody reported the body. */
+	/** Those without a body, because nobody reported it and it can't be worked out. */
 	readonly freeStations: readonly SystemStation[];
 	/** Whether any orbit is known well enough to draw. */
 	readonly drawable: boolean;
@@ -136,7 +143,7 @@ export function readSystem(record: OrreryRecord): SystemModel {
 	for (const list of children) list.sort((a, b) => reach(a) - reach(b) || nodes[a]!.body.body_id - nodes[b]!.body.body_id);
 	const stations = new Map<number, SystemStation[]>();
 	const freeStations: SystemStation[] = [];
-	for (const station of record.stations ?? []) {
+	for (const station of withHosts(record.stations ?? [], orrery)) {
 		const at = station.body_id == null ? undefined : indexOf.get(station.body_id);
 		if (at === undefined) freeStations.push(station);
 		else stations.set(at, [...stations.get(at) ?? [], station]);

@@ -135,6 +135,7 @@
 .orr-strip-pair[data-last] { inset-inline-end: 1rem; border-inline-end: 1px solid var(--orr-link); }
 .orr-strip-name { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
 .orr-strip small { font-size: .7rem; line-height: 1.1; }
+.orr-strip-station[data-ground] { height: .26rem; border-radius: 1rem 1rem 0 0; rotate: none; }
 .orr-strip-station { position: absolute; top: .45rem; right: .5rem; width: .42rem; height: .42rem; border: 1px solid var(--orr-second); rotate: 45deg; }
 
 .orr-disc { flex: none; overflow: visible; }
@@ -228,7 +229,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-spot-name[data-side=left] { --tx: 0; --ty: -50%; top: 50%; right: calc(50% + var(--hx) + 9px / var(--zoom)); transform-origin: 100% 50%; }
 .orr-map-note { position: absolute; transform: translateY(-50%) scale(calc(1 / var(--zoom))); transform-origin: 0 50%; color: var(--orr-muted); font-size: 12px; white-space: nowrap; }
 /* On a phone it stands above what it is about, where there is little room to the side. */
-.orr-map-note[data-down] { width: 7.3rem; transform: translateY(calc(-100% - 10px)) scale(calc(1 / var(--zoom))); transform-origin: 0 100%; line-height: 1.25; white-space: normal; }
+.orr-map-note[data-down] { width: 5.5rem; transform: translateY(calc(-100% - 10px)) scale(calc(1 / var(--zoom))); transform-origin: 0 100%; line-height: 1.25; white-space: normal; }
 /* The keys go on by themselves, and nothing may cover the body that they are at. */
 .orr-map:has(.orr-spot:focus-visible) .orr-map-more { opacity: 0; pointer-events: none; }
 /* But the first focus after a link comes by itself, to a body that is clear of them. */
@@ -248,7 +249,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	position: absolute; z-index: 2; display: grid; gap: .1rem; width: max-content; max-width: 17rem; padding: .5rem .75rem; background: var(--orr-panel); border: 1px solid var(--orr-line); border-radius: var(--radius, .19rem); font-size: .82rem; line-height: 1.35; pointer-events: none;
 }
 .orr-card strong { font-size: .95rem; }
-.orr-card-station { color: var(--orr-text) !important; }
+.orr-card-station { display: flex; align-items: center; gap: .4rem; color: var(--orr-text) !important; }
 .orr-legend {
 	position: absolute; z-index: 2; left: 1.1rem; bottom: 1rem; max-width: min(38rem, calc(100% - 2.2rem)); padding: .7rem .9rem; background: var(--orr-panel); border: 1px solid var(--orr-line); border-radius: var(--radius, .19rem); font-size: .82rem;
 }

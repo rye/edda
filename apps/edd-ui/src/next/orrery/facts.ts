@@ -1,10 +1,11 @@
 /** What is known about a body, in words. Whatever nobody reported is left out, and never shown as 0. */
 import { ringName } from "../places/body-tree";
+import { isOnGround } from "../places/whereabouts";
 import { words } from "../words";
 import { classKey } from "./looks";
 import { KNOWN_DAYS, offsetAt, placeAt } from "./orbits";
 import { lightSeconds, stillMotion, tooFast } from "./settings";
-import { inPair, kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
+import { inPair, kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel } from "./system";
 
 export type Fact = { label: string; value: string; title?: string };
 
@@ -66,13 +67,6 @@ export function kindName(model: SystemModel, index: number): string {
 	const stars = model.order.filter(at => model.entries[at]!.kind === "star" && inPair(model, index, at)).length;
 	return stars === 2 ? "Pair of stars" : `Group of ${stars} stars`;
 }
-
-export function stationType(station: SystemStation) {
-	const kind = station.type ?? "";
-	return ({ mega_ship: "Megaship", dodec: "Dodec starport", coriolis: "Coriolis starport", orbis: "Orbis starport", ocellus: "Ocellus starport" } as Record<string, string>)[kind]
-		?? (kind ? words(kind) : "Station");
-}
-export const onSurface = (station: SystemStation) => /^(planetary_|settlement|surface_|dockable_planet)/.test(station.type ?? "");
 
 export const ringClass = (ring: Ring) => ring.class ? words(ring.class).replace("Metal rich", "Metal-rich") : "Unknown material";
 export type RingFacts = { name: string; kind: string; span: string; hotspots: string[] };
@@ -240,7 +234,7 @@ export function gaps(model: SystemModel, { body_count: bodyCount, stations, know
 	const { withoutOrbit, withoutPlace } = model;
 	return [
 		...bodyCount && known < bodyCount ? [`${whole(bodyCount - known)} of ${count(bodyCount, "body", "bodies")} not reported yet`] : [],
-		...knownStations && stations && stations.length < knownStations ? [`only ${whole(stations.length)} of ${whole(knownStations)} stations listed`] : [],
+		...knownStations && stations && stations.length < knownStations ? [`only ${whole(stations.length)} of ${whole(knownStations)} ports listed`] : [],
 		...orbits && model.drawable && withoutOrbit ? [`${count(withoutOrbit, "body", "bodies")} without a known orbit`] : [],
 		...orbits && model.drawable && withoutPlace ? [`${count(withoutPlace, "dashed orbit")}: nobody has reported where ${withoutPlace === 1 ? "the body is on it" : "the bodies are on them"}`] : [],
 	];
@@ -249,7 +243,7 @@ export function gaps(model: SystemModel, { body_count: bodyCount, stations, know
 /** Whether ships can land here, as far as anybody has reported. */
 export const landable = ({ body }: Entry) => body.landable === true;
 /** The ports and settlements on a body that were reported. There can be others. */
-export const surfacePorts = ({ stations }: Entry) => stations.filter(onSurface);
+export const surfacePorts = ({ stations }: Entry) => stations.filter(isOnGround);
 export const landingText = (entry: Entry) => !landable(entry) ? undefined : surfacePorts(entry).length ? "Ships can land, with a port or settlement" : "Ships can land";
 /** Whether anybody has reported biological signals, or life itself. */
 export const lifeSigns = ({ body }: Entry) => body.kind !== "star" && surfaceSignals(body).signals.concat(surfaceSignals(body).genera).length > 0

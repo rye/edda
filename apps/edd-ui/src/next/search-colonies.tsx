@@ -61,7 +61,7 @@ function facts(colony: Colony): Facts {
 		["Claim from", claim ? <>
 			<StationLink station={claim}>{stationName(claim)}</StationLink> in {system(claim.system)}
 			<small>{ly(claim.distance_ly)} away. {claim.faction ? `Owned by ${claim.faction}. ` : "Nobody reported its owner. "}{claim.docked_at ? <>Contact seen <Ago time={claim.docked_at} />.</> : "Nobody reported when."}</small>
-		</> : !isShort && <>No contact known<small>No station within 15 ly is known to have a colonization contact.</small></>],
+		</> : !isShort && <>No contact known<small>No port within 15 ly is known to have a colonization contact.</small></>],
 		["Bodies", bodies && bodies.stars + bodies.planets > 0 && <>{count(bodies.landable, "landable world")}
 			<small>{bodies.kinds.map(({ class: name, count }) => `${count} × ${classWords({ class: name }) ?? name}`).join(", ")}</small></>],
 		["Rings", rings.length > 0 && <>{count(rings.length, "ring")}{pristine > 0 && `, ${pristine} pristine`}
@@ -138,15 +138,15 @@ export const colonies: Mode = {
 		slider("supplies", "Rocky and metal-rich worlds to land on."), slider("room", "Many worlds to build on."),
 		slider("special", "Rare worlds, life, rings and dark stars."), slider("location", "Near home, supplies, people and powers."),
 		{ key: "must_have", label: "Must have", main: true, kind: "many", initial: "", options: Object.keys(mustHaves), look: name => mustHaves[name], hint: "Leaves out systems where nobody has reported it." },
-		{ key: "claim_faction", label: "Claim from a faction", main: true, kind: "text", initial: "", maxBytes: 128, hint: "It must own a station with a colonization contact within 15 ly." },
-		{ key: "departure_power", label: "Claim from a power’s space", main: true, kind: "choice", options: powerOptions, initial: "", hint: "It must control the system with that station." },
+		{ key: "claim_faction", label: "Claim from a faction", main: true, kind: "text", initial: "", maxBytes: 128, hint: "It must own a port with a colonization contact within 15 ly." },
+		{ key: "departure_power", label: "Claim from a power’s space", main: true, kind: "choice", options: powerOptions, initial: "", hint: "It must control the system with that port." },
 		radius,
 		{ key: "home_system", label: "Home or supply system", kind: "text", initial: "", maxBytes: 128, hint: "Location then counts the distance to it, not to the start." },
 		{ key: "min_landable", label: "Minimum landable worlds", kind: "number", min: 1, max: 512, integer: true, initial: "" },
 		{ key: "acquisition_power", label: "In reach of a power", kind: "choice", options: powerOptions, initial: "", hint: "Within 20 ly of its Fortified systems or 30 ly of its Strongholds." },
-		{ key: "claim_allegiance", label: "Allegiance of the claim station", kind: "choice", initial: "",
+		{ key: "claim_allegiance", label: "Allegiance of the claim port", kind: "choice", initial: "",
 			options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
-		{ key: "departure_faction", label: "Faction in control there", kind: "text", initial: "", maxBytes: 128, hint: "It must control the system with the claim station." },
+		{ key: "departure_faction", label: "Faction in control there", kind: "text", initial: "", maxBytes: 128, hint: "It must control the system with the claim port." },
 		limit,
 	],
 	request: ({ supplies, room, special, location, radius_ly, limit, ...filter }, center) =>

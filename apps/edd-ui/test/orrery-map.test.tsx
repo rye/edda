@@ -124,7 +124,7 @@ const planetWith = (stations: SystemStation[], landable: boolean | null = true) 
 	const model = readSystem({
 		address: "1", name: "Mark", stations, bodies: [
 			{ body_id: 0, name: "Mark", kind: "star", class: "G", main_star: true },
-			{ body_id: 1, parent_id: 0, name: "Mark 1", kind: "planet", class: "rocky", landable, semi_major_axis_au: 1, orbital_period_days: 365 },
+			{ body_id: 1, parent_id: 0, name: "Mark 1", kind: "planet", class: "rocky", landable, arrival_ls: 499, semi_major_axis_au: 1, orbital_period_days: 365 },
 		],
 	});
 	const text = renderToStaticMarkup(<SystemMap model={model} selected={-1} select={() => {}} engine={{ current: undefined }} drawn frame={{ width: 1_440, height: 840, above: 60, below: 0, right: 0, low: 0 }} names={false} zoomOut={() => {}} />);
@@ -151,6 +151,23 @@ test("a body on which ships can land has an arc, with towers only for what is on
 	}
 	// Not possible, or not reported.
 	for (const landable of [false, null]) expect(planetWith([station("1", "settlement", 1)], landable)).toMatchObject({ arcs: 0, towers: 0, says: undefined });
+});
+
+test("a place on the ground without a type is one, and worked out places look and read different", () => {
+	const bare = planetWith([{ id: "1", name: "Bare Rest", body_id: 1 }]);
+	expect(bare).toMatchObject({ arcs: 1, towers: 1, fact: "1 port or settlement" });
+	expect(bare.label).toContain("on the surface: Bare Rest");
+	const [known, guessed] = [{ body_id: 1 }, { arrival_ls: 499.3, docked_at: "2026-12-20T00:00:00Z" }].map(rest => planetWith([{ id: "1", name: "Test Halt", type: "orbis", ...rest }]));
+	expect(known!.label).toMatch(/in space: Test Halt$/);
+	expect(known!.text).not.toContain("stroke-dasharray");
+	expect(guessed!.label).toContain("in space: Test Halt (worked out)");
+	expect(guessed!.text).toContain("stroke-dasharray");
+});
+
+test("what has no body is listed for space, the ground and neither, and nobody is said to have reported nothing", () => {
+	const { text } = planetWith([{ id: "1", name: "A", type: "orbis" }, { id: "2", name: "B", type: "settlement" }, { id: "3", name: "C" }]);
+	for (const note of ["In space, reported without a planet", "On the surface, reported without a planet", ">Reported without a planet<"]) expect(text).toContain(note);
+	expect(text).not.toContain("Nobody has reported where");
 });
 
 test("many settlements on a body share one mark with their number", () => {

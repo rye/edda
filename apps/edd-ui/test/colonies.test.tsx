@@ -90,6 +90,31 @@ test("a standing outpost is the first port, and a goal suggests only the rest", 
 	expect(text()).not.toContain("First port");
 });
 
+test("a port in space starts at the body that fits its distance, unless the player says otherwise", async () => {
+	const at = (arrival_ls: number) => ({ systems: [{ ...colonyRecord, stations: [{ id: "3700000031", name: "Halden Port", type: "coriolis", arrival_ls, docked_at: "2026-06-29T10:00:00Z", services: ["dock"] }] }] });
+	const row = () => all("li").find(one => one.textContent!.includes("Halden Port"))!;
+	const body = () => row().querySelector<HTMLSelectElement>("[aria-label='Which body is Halden Port at?']")!;
+	await open(start, undefined, path => path.endsWith("/read-systems") ? at(463.2) : answers(path));
+	await until(() => text().includes("Halden Port"));
+	expect(row().textContent).toContain("Coriolis Starport, at body 3 (worked out)");
+	expect(body().value).toBe("7");
+	await choose("Which body is Halden Port at?", "5");
+	expect([body().value, row().textContent!.includes("worked out")]).toEqual(["5", false]);
+	// Nobody knows is an answer as well.
+	await choose("Which body is Halden Port at?", "");
+	expect([body().value, row().textContent!.includes("worked out")]).toEqual(["", false]);
+	await page!.close();
+	// It is at body 2 or its moon, so the player has to say which.
+	await open(start, undefined, path => path.endsWith("/read-systems") ? at(214.5) : answers(path));
+	await until(() => text().includes("Halden Port"));
+	expect([body().value, row().textContent!.includes("worked out")]).toEqual(["", false]);
+	await page!.close();
+	await open(start, undefined, path => path.endsWith("/read-systems") ? at(463.2) : answers(path));
+	await press("Start with nothing else");
+	await until(() => order().length === 1);
+	expect((await kept())!.steps).toMatchObject([{ building: "coriolis", body: 7, market: "3700000031" }]);
+});
+
 test("a construction site that is the only thing there has to be named first", async () => {
 	const site = { ...colonySite, identity: { ...colonySite.identity, station_name: "Orbital Construction Site: Dunmore Works" } };
 	await open(start, undefined, path => path.endsWith("/read-systems") ? { systems: [{ ...colonyRecord, stations: [] }] } : path.endsWith("/commander/construction") ? { ...colonyDepot, site, sites: [site] } : answers(path));

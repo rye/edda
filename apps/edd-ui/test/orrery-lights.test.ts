@@ -18,7 +18,11 @@ describe("the lights of ports", () => {
 		expect(lightsOf(body({ landable: undefined }), ports)).toBeUndefined();
 	});
 	test("leave out what is in orbit, and ships", () => {
-		expect(lightsOf(body(), [port(1, "orbis"), port(2, "planetary_outpost", "Test Carrier")])).toBeUndefined();
+		expect(lightsOf(body(), [port(1, "orbis"), port(2, "planetary_outpost", "Stronghold Carrier")])).toBeUndefined();
+	});
+	test("are there for a place whose type nobody reported", () => {
+		const { type: _type, ...place } = port(1, "settlement", "Test Rest", { body_id: 4 });
+		expect(lightsOf(body(), [place])).toEqual(lightsOf(body(), [port(1, "settlement")]));
 	});
 	test("leave out what is still being built, whatever its type", () => {
 		const sites = [port(1, "planetary_construction_depot"), port(2, "planetary_port", "Test Site", { services: ["dock", "construction"] })];

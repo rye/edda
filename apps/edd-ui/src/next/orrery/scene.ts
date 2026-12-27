@@ -513,6 +513,9 @@ export class Scene {
 				reach([0, 1, 2].map(axis => middle[axis]! - center[axis]! + by * (axes[axis]! * along + axes[axis + 3]! * across)) as unknown as Triple, more);
 			}
 		}
+		if (distance > 0) return distance;
+		// Around a barycenter without any known orbit there is nothing to fit. From no distance at all, not even the flat map would show a body.
+		reach(none, Math.max(...this.layout.radius, this.extent) * 2);
 		return distance;
 	}
 

@@ -79,6 +79,65 @@ fn an_answer_to_a_docking_request_names_the_station() {
 }
 
 #[test]
+fn a_port_on_the_ground_stands_on_the_body_that_the_sender_names() {
+	let station = |event: &str, kind: &str, docked: bool, body: Value| {
+		let mut fields = json!({"event": event, "Docked": docked, "MarketID": 5,
+			"StationName": "Example", "StationType": kind});
+		let body = body.as_object().unwrap().clone();
+		fields.as_object_mut().unwrap().extend(body);
+		system("journal/1", fields).stations.pop()
+	};
+	let body = |kind: &str| json!({"Body": "Example 1", "BodyID": 7, "BodyType": kind});
+	let body_of = |event, kind, body| station(event, kind, true, body).unwrap().body_id;
+	for kind in ["CraterPort", "CraterOutpost", "OnFootSettlement"] {
+		assert_eq!(body_of("Location", kind, body("Planet")), Some(7), "{kind}");
+	}
+	for (event, kind, body, reason) in [
+		(
+			"Location",
+			"Coriolis",
+			body("Station"),
+			"it is its own body",
+		),
+		("Location", "MegaShip", body("Planet"), "it is in space"),
+		("Location", "FleetCarrier", body("Planet"), "it moves"),
+		("CarrierJump", "FleetCarrier", body("Planet"), "it moves"),
+		(
+			"Location",
+			"SurfaceStation",
+			body("Planet"),
+			"ships have that type too",
+		),
+		("Location", "Unknown", body("Planet"), "it can be anything"),
+		(
+			"Location",
+			"CraterPort",
+			body("Star"),
+			"nothing lands there",
+		),
+		("Location", "CraterPort", json!({"BodyID": 7}), "no kind"),
+		(
+			"Location",
+			"CraterPort",
+			json!({"BodyID": 70_000, "BodyType": "Planet"}),
+			"no body has that ID",
+		),
+		(
+			"Docked",
+			"CraterPort",
+			json!({}),
+			"this event names no body",
+		),
+	] {
+		assert_eq!(body_of(event, kind, body), None, "{event} {kind}: {reason}");
+	}
+	assert_eq!(
+		station("Location", "CraterPort", false, body("Planet")),
+		None
+	);
+}
+
+#[test]
 fn a_codex_entry_names_its_region() {
 	let entry = json!({
 		"event": "CodexEntry", "System": "Col 359 Sector IL-V c3-9", "EntryID": 1_400_102, "BodyID": 2,

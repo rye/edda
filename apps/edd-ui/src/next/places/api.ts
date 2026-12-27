@@ -28,7 +28,7 @@ export interface Body {
 }
 export type Pad = "small" | "medium" | "large";
 export interface Station {
-	id: string; name?: Text; type?: Text; arrival_ls?: Amount; body_id?: Amount; faction?: Text; allegiance?: Text; government?: Text; economy?: Text; economies?: string[] | null;
+	id: string; name?: Text; type?: Text; arrival_ls?: Amount; body_id?: Amount; latitude_deg?: Amount; longitude_deg?: Amount; faction?: Text; allegiance?: Text; government?: Text; economy?: Text; economies?: string[] | null;
 	state?: Text; docking_access?: Text; pads?: Partial<Record<Pad, Amount>> | null; largest_pad?: Pad | null; services?: string[] | null;
 	updated_at?: Text; docked_at?: Text; market_at?: Text; modules_at?: Text; ships_at?: Text;
 }

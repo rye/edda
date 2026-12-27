@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
 	App, commanders,
-	database::{Connection, GalaxyReader},
+	database::{Connection, GalaxyReader, Session},
 	failure::{Failure, FailureKind, fail, log_cause},
 };
 use axum::{
@@ -17,14 +17,19 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use edd_galaxy_search::{
-	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch,
-	HotspotSearch, MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch,
-	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, DEFAULT_RADIUS,
+	DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch, Near,
+	Refused, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{borrow::Cow, sync::Arc, time::Duration};
+use std::{
+	borrow::Cow,
+	ops::{Deref, DerefMut},
+	sync::Arc,
+	time::Duration,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +47,7 @@ pub(super) struct Choice {
 
 /// Where a search looks, and whose journal it may ask. Most searches need none.
 struct Asked<'a> {
-	reader: Option<&'a GalaxyReader>,
+	source: Source<'a>,
 	commander: Result<&'a App, Failure>,
 	/// If the client wants to go on when the time is up.
 	step: Option<Step>,
@@ -51,9 +56,44 @@ struct Asked<'a> {
 	center: Option<[f64; 3]>,
 }
 
-impl Asked<'_> {
-	async fn connect(&self) -> Result<Connection, Error> {
-		connect_to(self.reader).await
+/// Where a search gets its connection from.
+enum Source<'a> {
+	Pool(Option<&'a GalaxyReader>),
+	/// Somebody else's, who goes on with it afterwards.
+	Lent(&'a mut Session),
+}
+
+enum Db<'a> {
+	Own(Connection),
+	Lent(&'a mut Session),
+}
+
+impl Deref for Db<'_> {
+	type Target = Session;
+
+	fn deref(&self) -> &Session {
+		match self {
+			Self::Own(db) => db,
+			Self::Lent(db) => db,
+		}
+	}
+}
+
+impl DerefMut for Db<'_> {
+	fn deref_mut(&mut self) -> &mut Session {
+		match self {
+			Self::Own(db) => db,
+			Self::Lent(db) => db,
+		}
+	}
+}
+
+impl<'a> Source<'a> {
+	async fn connect(self) -> Result<Db<'a>, Error> {
+		Ok(match self {
+			Self::Pool(reader) => Db::Own(connect_to(reader).await?),
+			Self::Lent(db) => Db::Lent(db),
+		})
 	}
 }
 
@@ -128,7 +168,7 @@ pub(crate) async fn repeat(
 	time: Duration,
 ) -> StatusCode {
 	let asked = Asked {
-		reader: Some(reader),
+		source: Source::Pool(Some(reader)),
 		commander: Err(fail(FailureKind::Forbidden, "no_commander_to_ask")),
 		time,
 		center: Some(center),
@@ -145,6 +185,73 @@ pub(crate) async fn repeat(
 	}
 }
 
+/// Why a search has to be answered by one request, or nothing if it can go on.
+pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacle>, Error> {
+	fn of<T: DeserializeOwned + Serialize + Default>(
+		kind: &str,
+		body: &[u8],
+	) -> Result<Option<search::Obstacle>, Error> {
+		let request: Around<T> = read(body)?;
+		check_place(&request)?;
+		search::obstacle(kind, &request.filter).map_err(|error| failure(&error))
+	}
+	match kind {
+		"systems" => of::<SystemSearch>(kind, body),
+		"bodies" => of::<BodySearch>(kind, body),
+		"stations" => of::<StationSearch>(kind, body),
+		"markets" => of::<MarketSearch>(kind, body),
+		"carrier-materials" => of::<CarrierMaterialSearch>(kind, body),
+		_ if measure::kind(kind).is_some() => Ok(Some(search::Obstacle::UnsupportedSearch)),
+		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
+	}
+}
+
+/// Checks a request as a search does, with its names and its place, but doesn't look for
+/// anything. Answers the center and how it was found.
+pub(crate) async fn check(
+	reader: Option<&GalaxyReader>,
+	commander: Result<&App, Failure>,
+	kind: &str,
+	body: &[u8],
+) -> Result<([f64; 3], Value), Error> {
+	let asked = Asked {
+		source: Source::Pool(reader),
+		commander,
+		step: None,
+		time: Duration::ZERO,
+		center: None,
+	};
+	let answer = tokio::time::timeout(DEADLINE, Box::pin(answer(asked, kind, body))).await;
+	let Json(mut answer) = answer
+		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))??;
+	let center = serde_json::from_value(answer["center_ly"].take()).map_err(|cause| {
+		log_cause("encoding_failed", cause);
+		error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
+	})?;
+	Ok((center, answer["center_context"].take()))
+}
+
+/// One part of a search that takes longer than a request, on a connection that is lent
+/// for it. Also answers where the next part begins, if the time was up.
+pub(crate) async fn part(
+	db: &mut Session,
+	commander: Result<&App, Failure>,
+	kind: &str,
+	body: &[u8],
+	from: Option<Checkpoint>,
+	time: Duration,
+) -> (Result<Value, Error>, Option<Checkpoint>) {
+	let asked = Asked {
+		source: Source::Lent(db),
+		commander,
+		step: None,
+		time,
+		center: None,
+	};
+	let (answer, left) = search::resumable(from, Box::pin(answer(asked, kind, body))).await;
+	(answer.map(|Json(answer)| answer), left)
+}
+
 async fn search_for(
 	state: &Galaxy,
 	kind: &str,
@@ -159,7 +266,7 @@ async fn search_for(
 		return Err((*refused).into());
 	}
 	let asked = Asked {
-		reader: state.reader.as_ref(),
+		source: Source::Pool(state.reader.as_ref()),
 		commander: match &entry {
 			Ok(entry) => entry.app(),
 			Err(refused) => Err(*refused),
@@ -210,7 +317,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 	}
 	match kind {
 		"systems" => {
-			let mut start = Start::<SystemSearch>::new(asked, body).await?;
+			let mut start = Start::<'_, SystemSearch>::new(asked, body).await?;
 			if start.filter.name_prefix.is_some() && !start.has_radius {
 				start.near.radius_ly = WHOLE_GALAXY;
 			}
@@ -254,46 +361,45 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		"boxel-estimates" => boxel_estimates(asked, body).await,
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
-			let systems = search::read_systems(&mut *asked.connect().await?, &request).await;
-			Ok(Json(
-				json!({"systems": systems.map_err(|error| failure(&error))?}),
-			))
+			let systems = search::read_systems(&mut *asked.source.connect().await?, &request).await;
+			named("systems", systems)
 		}
 		"read-station" => {
 			let request: StationRead = read(body)?;
-			let station = search::read_station(&mut *asked.connect().await?, &request).await;
-			Ok(Json(
-				json!({"station": station.map_err(|error| failure(&error))?}),
-			))
+			let station = search::read_station(&mut *asked.source.connect().await?, &request).await;
+			named("station", station)
 		}
 		"history" => {
 			let request: HistorySearch = read(body)?;
-			let history = search::read_history(&mut *asked.connect().await?, &request).await;
-			Ok(Json(
-				json!({"history": history.map_err(|error| failure(&error))?}),
-			))
+			let history = search::read_history(&mut *asked.source.connect().await?, &request).await;
+			named("history", history)
 		}
 		"terms" => {
 			let request: Terms = read(body)?;
-			let terms = search::list_terms(&mut *asked.connect().await?, &request.vocabulary).await;
-			Ok(Json(
-				json!({"terms": terms.map_err(|error| failure(&error))?}),
-			))
+			let terms =
+				search::list_terms(&mut *asked.source.connect().await?, &request.vocabulary).await;
+			named("terms", terms)
 		}
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
 }
 
+/// An answer with one field.
+fn named(field: &str, found: anyhow::Result<impl Serialize>) -> Result<Json<Value>, Error> {
+	let found = found.map_err(|error| failure(&error))?;
+	Ok(Json(json!({ field: found })))
+}
+
 async fn boxel_gaps(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	let request: GapSearch = read(body)?;
-	let mut db = asked.connect().await?;
+	let mut db = asked.source.connect().await?;
 	let gaps = search::find_gaps(&mut db, &request, asked.time).await;
 	Ok(Json(json!(gaps.map_err(|error| failure(&error))?)))
 }
 
 async fn boxel_estimates(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	let request: search::boxel_estimate::EstimateSearch = read(body)?;
-	let mut db = asked.connect().await?;
+	let mut db = asked.source.connect().await?;
 	let estimates = search::boxel_estimate::estimate_missing(&mut db, &request, asked.time).await;
 	Ok(Json(json!(estimates.map_err(|error| failure(&error))?)))
 }
@@ -395,8 +501,8 @@ fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
 }
 
 /// A search near a place, ready to run.
-struct Start<T> {
-	db: Connection,
+struct Start<'a, T> {
+	db: Db<'a>,
 	near: Near,
 	/// Whether the request says how far to look.
 	has_radius: bool,
@@ -406,18 +512,18 @@ struct Start<T> {
 	step: Option<Step>,
 }
 
-impl<T: DeserializeOwned + Serialize + Default> Start<T> {
+impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 	/// Finds the place that the request names.
-	async fn new(asked: Asked<'_>, body: &[u8]) -> Result<Self, Error> {
+	async fn new(asked: Asked<'a>, body: &[u8]) -> Result<Self, Error> {
 		let request: Around<T> = read(body)?;
 		check_place(&request)?;
 		Self::with(asked, request).await
 	}
 
 	/// Finds the place that a request read already names.
-	async fn with(asked: Asked<'_>, request: Around<T>) -> Result<Self, Error> {
+	async fn with(asked: Asked<'a>, request: Around<T>) -> Result<Self, Error> {
 		let mut step = asked.step;
-		let mut db = connect_to(asked.reader).await?;
+		let mut db = asked.source.connect().await?;
 		if let Some(step) = &mut step {
 			step.begin(&mut db).await?;
 		}

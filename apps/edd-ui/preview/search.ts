@@ -76,6 +76,28 @@ export function answerSearch(pathname: string, body: Record<string, unknown>): {
 	}
 }
 
+const deepSearch = (index: number, fields: object) => ({
+	id: String(index).repeat(32), kind: "markets", commander: "vesper", view: { mode: "commodities", commodity: "Steel", side: "sell", radius_ly: 1000, quantity: 720 * index }, state: "stopped", reason: null, problem: null, ahead_in_queue: null,
+	created_at: ago(index * .8), finished_at: ago(index * .8 - .01), expires_at: ago(index * .8 - 7), data_at: ago(index * .8), worked_seconds: 212.4, most_seconds: 600, radius_ly: 1000, searched_radius_ly: 482.96, rows: 5, can_resume: false, ...fields,
+});
+/** The background searches of an administrator, in every state. */
+const deepSearches = [
+	deepSearch(1, { state: "running", created_at: ago(.002), finished_at: null, expires_at: null }),
+	deepSearch(2, { state: "queued", created_at: ago(.001), finished_at: null, expires_at: null, data_at: null, searched_radius_ly: 0, rows: 0, ahead_in_queue: 0 }),
+	deepSearch(3, { state: "complete", searched_radius_ly: 1000, rows: 8 }),
+	deepSearch(4, { reason: "canceled", can_resume: true }),
+	deepSearch(5, { reason: "data_changed" }),
+	deepSearch(6, { reason: "time_limit", searched_radius_ly: 0, rows: 0 }),
+];
+
+/** The answer to a request about background searches. */
+export function answerDeepSearch(pathname: string, method: string): { status: number; body: unknown } | undefined {
+	const path = "/v1/dashboard/deep-searches";
+	if (pathname === path && method === "GET") return { status: 200, body: { status: "available", searches: deepSearches, limits: { at_once: 1, queue: 5, searches: 20, work_seconds: 600, resume_seconds: 600, keep_days: 7 } } };
+	const search = pathname === path ? deepSearches[1] : deepSearches.find(({ id }) => pathname.startsWith(`${path}/${id}`));
+	return search && { status: 200, body: { ...search, answer: { rows: Array.from({ length: search.rows }, (_, index) => market(index)), search_complete: search.state === "complete", searched_radius_ly: search.searched_radius_ly } } };
+}
+
 const outdated = `(() => { const box = document.querySelector('[name="radius_ly"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, "40"); box.dispatchEvent(new Event("input", { bubbles: true })); })()`;
 /** Opens the search bar with a text, and with some filters if `filters` says so. */
 const find = (text: string, filters = false) => `(async () => {
@@ -100,6 +122,7 @@ export const searchPages = [
 	{ name: "search-partial", path: "/search?mode=commodities&commodity=Steel" },
 	{ name: "search-partial-best", path: "/search?mode=commodities&commodity=Steel&side=sell&radius_ly=10000", act: `(async () => { for (const chip of document.querySelectorAll(".search-recovery [aria-pressed]")) { chip.click(); await new Promise(done => setTimeout(done, 40)); } })()` },
 	{ name: "search-partial-none", path: "/search?mode=commodities&commodity=Tritium&radius_ly=10000" },
+	{ name: "search-deep", path: "/search?mode=commodities&commodity=Steel&side=sell", act: `[...document.querySelectorAll(".search-deep button")].filter(button => button.textContent === "Show results")[1]?.click()` },
 	{ name: "search-uncovered", path: "/search?mode=commodities&commodity=Tritium&side=sell&radius_ly=20000" },
 	{ name: "search-none", path: "/search?mode=commodities&commodity=Tritium" },
 	{ name: "search-failed", path: "/search?mode=commodities&commodity=Tea" },

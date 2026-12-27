@@ -243,6 +243,7 @@ pub(crate) struct Services {
 	pub accounts: Option<edd_accounts::Config>,
 	pub public_search: Option<crate::public_search::Config>,
 	pub search_comparisons: Option<crate::search_metrics::Settings>,
+	pub deep_searches: Option<crate::deep_searches::Settings>,
 }
 
 pub(crate) fn parse_from(
@@ -257,8 +258,9 @@ pub(crate) fn parse_from(
 			accounts,
 			public_search,
 			comparisons,
+			deep_searches,
 		],
-	) = edd_config::try_parse_with_tables_from::<Args, 6>(
+	) = edd_config::try_parse_with_tables_from::<Args, 7>(
 		"edd-ingest-api",
 		[
 			"commanders",
@@ -267,6 +269,7 @@ pub(crate) fn parse_from(
 			"accounts",
 			"public_search",
 			"search_comparisons",
+			"deep_searches",
 		],
 		input,
 	)?;
@@ -276,6 +279,7 @@ pub(crate) fn parse_from(
 	let accounts = accounts.decode::<edd_accounts::Config>()?;
 	let public_search = public_search.decode::<crate::public_search::Config>()?;
 	let comparisons = comparisons.decode::<crate::search_metrics::Settings>()?;
+	let deep_searches = deep_searches.decode::<crate::deep_searches::Settings>()?;
 	Ok((
 		args,
 		Services {
@@ -290,6 +294,7 @@ pub(crate) fn parse_from(
 			accounts: accounts.map(|(config, directory)| config.rebased(&directory)),
 			public_search: public_search.map(|(config, directory)| config.rebased(&directory)),
 			search_comparisons: comparisons.map(|(settings, _directory)| settings),
+			deep_searches: deep_searches.map(|(settings, directory)| settings.rebased(&directory)),
 		},
 	))
 }
@@ -382,7 +387,8 @@ collector_id = "fixture"
 			])?;
 			let comparisons = services.search_comparisons.as_ref();
 			let metrics =
-				crate::startup::search_metrics(&args, comparisons, None, &shutdown)?.report(1, 1);
+				crate::startup::search_metrics(&args, comparisons, None, None, &shutdown)?
+					.report(1, 1);
 			anyhow::Ok(metrics)
 		};
 		assert_eq!(metrics("")?["comparisons"]["status"], "disabled");
@@ -406,6 +412,61 @@ collector_id = "fixture"
 			let refused = metrics(&settings).err().context("refused")?;
 			let refused = format!("{refused:#}");
 			assert!(refused.contains(reason), "{settings}: {refused}");
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn deep_searches_are_off_unless_they_have_a_table() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let path = directory.path().join("eddington.toml");
+		let load = |more: &str| {
+			let settings = r#"
+[edd-ingest-api]
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "fixture"
+data_dir = "server-data"
+galaxy_database = "fixture"
+galaxy_user = "reader"
+"#;
+			fs::write(&path, format!("{settings}{more}\n"))?;
+			let args = ["edd-ingest-api", "--config"].map(OsString::from);
+			parse_from(args.into_iter().chain([path.clone().into_os_string()]))
+		};
+		assert!(load("")?.1.deep_searches.is_none());
+
+		let table = "[edd-ingest-api.deep_searches]";
+		let data = directory.path().join("server-data");
+		let limits = |more: &str| -> anyhow::Result<_> {
+			let (_, services) = load(&format!("{table}\n{more}"))?;
+			let settings = services.deep_searches.context("no deep searches")?;
+			settings.validate([data.as_path()])
+		};
+		limits("directory = 'deep-searches'")?;
+		limits("directory = 'deep-searches'\nminutes = 60\nkeep_days = 90")?;
+		for (more, reason) in [
+			("", "invalid deep_searches"),
+			(
+				"directory = 'deep-searches'\nhours = 1",
+				"invalid deep_searches",
+			),
+			("directory = 'deep-searches'\nminutes = 0", "minutes 1–60"),
+			("directory = 'deep-searches'\nminutes = 61", "minutes 1–60"),
+			(
+				"directory = 'deep-searches'\nkeep_days = 91",
+				"keep_days 1–90",
+			),
+			// A backup of the commander's data would take or refuse the searches.
+			(
+				"directory = 'server-data/deep'",
+				"apart from every data_dir",
+			),
+			("directory = '.'", "apart from every data_dir"),
+		] {
+			let refused = limits(more).err().context("refused")?;
+			let refused = format!("{refused:#}");
+			assert!(refused.contains(reason), "{more}: {refused}");
 		}
 		Ok(())
 	}

@@ -337,7 +337,7 @@ impl Comparisons {
 	pub(crate) fn start(
 		limits: Limits,
 		// Whom the comparisons must not disturb.
-		foreground: GalaxyReader,
+		others: Vec<GalaxyReader>,
 		reader: GalaxyReader,
 		metrics: SearchMetrics,
 		stop: watch::Receiver<bool>,
@@ -346,7 +346,7 @@ impl Comparisons {
 		let book = Arc::<Mutex<Book>>::default();
 		let worker = Worker {
 			limits,
-			foreground,
+			others,
 			reader,
 			// Nothing that runs again is taken once more.
 			metrics: SearchMetrics {
@@ -546,7 +546,7 @@ impl Book {
 /// Runs searches again, one after the other.
 struct Worker {
 	limits: Limits,
-	foreground: GalaxyReader,
+	others: Vec<GalaxyReader>,
 	reader: GalaxyReader,
 	metrics: SearchMetrics,
 	book: Arc<Mutex<Book>>,
@@ -608,6 +608,10 @@ impl Worker {
 		lock(&self.book).add(candidate, &found, &work, whole)
 	}
 
+	fn in_use(&self) -> usize {
+		self.others.iter().map(GalaxyReader::in_use).sum()
+	}
+
 	/// Waits until nobody has searched for a while. False if that takes too long.
 	async fn is_quiet_before(&self, end: Instant) -> bool {
 		let mut use_ = Use::default();
@@ -617,7 +621,7 @@ impl Worker {
 			if now >= end {
 				return false;
 			}
-			let in_use = self.foreground.in_use();
+			let in_use = self.in_use();
 			if use_.disturbs(in_use, now) {
 				quiet = now;
 			} else if in_use == 0 && now.duration_since(quiet) >= self.limits.quiet {
@@ -630,7 +634,7 @@ impl Worker {
 	/// Ends when somebody else searches.
 	async fn disturbs(&self) {
 		let mut use_ = Use::default();
-		while !use_.disturbs(self.foreground.in_use(), Instant::now()) {
+		while !use_.disturbs(self.in_use(), Instant::now()) {
 			tokio::time::sleep(CHECK).await;
 		}
 	}

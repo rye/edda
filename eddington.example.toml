@@ -40,6 +40,13 @@ collector_id = "example-collector"
 # most_per_hour = 6
 # most_total = 100
 
+# Let administrators have searches go on in the background, for minutes. Needs accounts and
+# a galaxy database. Off without this table. See docs/GALAXY-SEARCH.md before turning it on.
+# [edd-ingest-api.deep_searches]
+# directory = "path/to/deep-searches"
+# minutes = 10
+# keep_days = 7
+
 # Further commanders, each with a collector of its own. See docs/COMMANDERS.md.
 # [edd-ingest-api.commanders.second]
 # name = "Second"

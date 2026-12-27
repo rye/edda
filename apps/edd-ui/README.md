@@ -1049,6 +1049,14 @@ search has expired or the data have changed, the page says so and offers to star
 If it could never go on, the page gives the reason instead of the button. While new
 reports are imported that is common. `search-continue.tsx` has all of this.
 
+For administrators there is also "Search in the background", if the server
+[has that](../../docs/GALAXY-SEARCH.md#search-in-the-background). The search starts again
+from the center and goes on without the page. "Background searches" below the results
+lists those of this account, with the radius that is done, what stopped them, and how old
+their data are. They can be stopped, resumed if the server still can, run again and
+deleted. The page asks for the list every two seconds while one of them waits or runs.
+`search-deep.tsx` has all of this.
+
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is
 the center's address. A link with an unusable value shows the problem and waits

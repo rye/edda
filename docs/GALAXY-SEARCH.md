@@ -151,6 +151,92 @@ access is the same caller and only the token, which is random, tells searches ap
 token works once. If a request fails, times out or is given up, the same token still
 works. If the answer was sent but lost on the way, start the search again.
 
+### Search in the background
+
+An administrator can have the server go on with a search that takes minutes, and come back
+for the results. This needs [accounts](ACCOUNTS.md) and is off by default. It is turned on
+with a table in the API's settings and a restart:
+
+```toml
+[edd-ingest-api.deep_searches]
+directory = "path/to/deep-searches"  # private files, apart from every data_dir
+minutes = 10                         # 1–60: how long one search may work
+keep_days = 7                        # 1–90: how long it is kept after its end
+```
+
+The API refuses to start with other values, and without accounts or a galaxy database.
+
+| Request under `/v1/dashboard/deep-searches` | Effect |
+| --- | --- |
+| `POST` with `{"kind": "markets", "request": {…}, "view": {…}}` | Checks the search like any other and puts it in the queue. `request` is what `/v1/dashboard/search/galaxy/{kind}` takes. `view` is optional, for the page to show the search again. The status is 202, or 200 with the earlier search if the same one already waits or runs. |
+| `GET` | All searches of this account, without results, and the limits. `status` is `disabled` without the table. |
+| `GET` with `/{id}` | One search with its `answer`, also while it runs |
+| `POST` with `/{id}/stop` | Stops it. What it found stays. |
+| `POST` with `/{id}/resume` | Goes on where it stopped |
+| `POST` with `/{id}/rerun` | Adds the same search again, as a new one |
+| `DELETE` with `/{id}` | Removes a search and its file, and stops it first if it has not ended |
+
+**What it can do.** The same searches as [above](#continue-a-partial-search). For
+`unsupported_search`, `relative_time` and `private_evidence` the answer is
+`deep_search_unsupported` with that `reason`. The center is looked up once, when the search
+is added, and stays the same if the commander moves.
+
+**Consistency.** A search works in parts of 10 seconds, or up to 60 if a shell needs more.
+All parts read one PostgreSQL snapshot, so other writes neither stop the search nor show up
+in it, and the results are those of one search that was never interrupted. `data_at` is the
+moment of the snapshot. Reports have their own times, as always. A search ends as soon as
+nothing farther out can change the answer, so it doesn't have to read the whole radius.
+
+| `state` | Meaning |
+| --- | --- |
+| `queued`, `running` | `ahead_in_queue` says how many are before it. `searched_radius_ly` is the radius that is done. |
+| `complete` | The answer is the best of the whole radius |
+| `stopped` | The answer is the best within `searched_radius_ly` only. `reason` says why it stopped. |
+
+| `reason` | Meaning | Can resume |
+| --- | --- | --- |
+| `canceled` | Somebody stopped it | Yes |
+| `gave_way` | Another connection waited for a table that the search was reading | Yes |
+| `failed` | `problem` has the error, for example `galaxy_query_timeout` | Yes |
+| `time_limit` | It worked for all of `minutes` | No |
+| `no_progress` | One shell takes longer than 60 seconds | No |
+| `too_large` | There is no room for the results | No |
+| `data_changed` | It was resumed, but the data were no longer the same | No |
+| `restarted` | The API ended while it ran | No |
+| `not_allowed` | The account is no longer an active administrator | No |
+
+**Resume or run again.** The snapshot is only open while a search works. A search that
+waits or has stopped holds no connection and no transaction. Resuming takes a new snapshot,
+and goes on only if it shows the same data as the first. That is possible within 10
+minutes, if a part was finished, and with the time that is left. That comparison counts writes in every database of the PostgreSQL
+server, accounts included, so **on a server that takes in reports, resuming usually ends
+with `data_changed`**. The earlier results stay. Running again always works: it starts from
+the center with the data of now, and the earlier search stays beside it to compare with.
+Results of two searches are never mixed.
+
+**Limits.** One search runs at a time and five wait. An account keeps 20 searches, and all
+accounts together 40. Results take up to 2 MiB for one search and 32 MiB for all. When
+there is no room, a new search is refused, and nothing is deleted early. Queued searches
+survive a restart. A running one stops as `restarted` with the results it has, because the
+place to go on from is only in memory.
+
+**Load.** The searches have one connection, `edd-api-galaxy-deep-search`, beside those of
+other searches, and use no parallel workers. A search waits up to 30 seconds for a moment
+when nobody else searches, and [comparisons](SEARCH-REQUESTS.md) wait for it. While it
+works, its snapshot keeps `VACUUM` from removing rows that were deleted since, on the whole
+server and for up to `minutes`. Between two parts it looks whether something waits for a
+table that it reads, such as a migration, and stops if so. That can take a minute.
+
+**Who can see them.** Only the account that added a search, and only while it is an
+administrator. This is checked for each request and before each part. Other
+administrators get 404, like for a search that doesn't exist. Trusted devices and the
+reader token don't say who asks, so they get 403. Signing out doesn't stop a search;
+disabling the account or removing its role does, at the next part. Each search is a file
+with mode 0600 in a directory with mode 0700, not encrypted. Leave the directory out of
+backups that others can read. The API's log has no search or result, but PostgreSQL logs
+the values of slow statements if `log_min_duration_statement` is set.
+`log_parameter_max_length = 0` turns that off.
+
 ### Rings with a sell nearby
 
 `hotspots` with `sell_radius_ly` (0 to 1000) answers with `rings` instead of the
@@ -718,6 +804,13 @@ fewer systems.
 | 409 | `search_continuation_running` | Another request goes on with this search right now |
 | 409 | `search_continuation_other_commander` | The search was for another commander |
 | 409 | `search_continuation_work_limit` | The search had all the requests that one may take |
+| 400 | `invalid_deep_search`, `deep_search_unsupported` | The request can't be read or is too long, or this search can't go on in the background |
+| 403 | `owner_unverified`, `admin_required` | Searches in the background need the session of an administrator |
+| 404 | `deep_search_not_found`, `deep_searches_disabled` | There is no such search of this account, or the server has none at all |
+| 409 | `deep_search_storage_full` | Delete an earlier search first |
+| 409 | `deep_search_cannot_resume` | It is too late, or the search ended for good. Run it again |
+| 429 | `deep_search_queue_full` | Five searches wait already |
+| 503 | `deep_searches_unavailable` | The files could not be written |
 | 400 | `invalid_system_query`, `invalid_system_limit` | The directory takes either `q` or all four edges of an area, and a limit above 0 |
 | 400 | `invalid_galaxy_batch` | The batch has no address, too many, or one that is not a number |
 | 404 | `system_not_found` | Nobody reported the system |

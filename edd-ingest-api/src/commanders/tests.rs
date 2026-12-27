@@ -50,6 +50,12 @@ const SHARED: &[&str] = &[
 	"/v1/commanders",
 	"/v1/dashboard/commanders",
 	"/v1/dashboard/database",
+	// These belong to an account. A request for a new one may name a commander.
+	"/v1/dashboard/deep-searches",
+	"/v1/dashboard/deep-searches/{id}",
+	"/v1/dashboard/deep-searches/{id}/rerun",
+	"/v1/dashboard/deep-searches/{id}/resume",
+	"/v1/dashboard/deep-searches/{id}/stop",
 	"/v1/dashboard/eddn",
 	"/v1/dashboard/eddn/capture",
 	"/v1/dashboard/galaxy/coverage",

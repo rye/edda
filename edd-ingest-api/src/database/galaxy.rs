@@ -1,16 +1,16 @@
 //! Reads of the typed `galaxy` tables through a login that cannot write.
-use super::{Connection, options};
+use super::{Connection, Session, options};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
-	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, is_ready, mark_catalog, measure,
-	qualify::Environment, read_catalog,
+	BatchRead, CatalogMark, CatalogRead, DEFAULT_TIME, DataVersion, data_version, is_ready,
+	mark_catalog, measure, qualify::Environment, read_catalog,
 };
 use serde_json::{Map, Value};
 use sqlx::{
-	Connection as _, PgPool,
+	Connection as _, PgPool, Postgres, Transaction,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
 use std::{
@@ -55,8 +55,12 @@ enum Sessions {
 
 /// What the sessions of comparisons are called.
 pub(crate) const COMPARISON: &str = "edd-api-galaxy-comparison";
-/// How often the server looks whether anybody still waits for a comparison.
+/// What the sessions of searches in the background are called.
+pub(crate) const DEEP_SEARCH: &str = "edd-api-galaxy-deep-search";
+/// How often the server looks whether anybody still waits for a statement.
 const CHECK_CLIENT: (&str, &str) = ("client_connection_check_interval", "500");
+/// Nobody waits for a search in the background, so it leaves the other processors alone.
+const ONE_PROCESS: (&str, &str) = ("max_parallel_workers_per_gather", "0");
 
 impl GalaxyReader {
 	/// None when no database is configured.
@@ -77,6 +81,21 @@ impl GalaxyReader {
 			.application_name(COMPARISON)
 			.options([CHECK_CLIENT]);
 		Ok(Self::single_use(audited_pool(options)))
+	}
+
+	/// The same database for searches in the background, with connections of their own,
+	/// so that they never take one that somebody waits for. The login is trusted as much
+	/// as that of other searches.
+	pub(crate) fn for_deep_searches(config: GalaxyConfig<'_>) -> Result<Self> {
+		let options = Self::options(config)?
+			.context("deep searches need galaxy_database and galaxy_user")?
+			.application_name(DEEP_SEARCH)
+			.options([CHECK_CLIENT, ONE_PROCESS]);
+		Ok(Self::single_use(if config.allow_privileged_login {
+			privileged_pool(options)
+		} else {
+			audited_pool(options)
+		}))
 	}
 
 	fn options(config: GalaxyConfig<'_>) -> Result<Option<PgConnectOptions>> {
@@ -104,21 +123,11 @@ impl GalaxyReader {
 
 	pub(crate) fn with_options(options: PgConnectOptions, allow_privileged_login: bool) -> Self {
 		let options = options.application_name("edd-api-galaxy-reader");
-		if allow_privileged_login {
-			let pool = PgPoolOptions::new()
-				.max_connections(2)
-				.acquire_timeout(Duration::from_secs(3))
-				.connect_lazy_with(options.options([
-					("default_transaction_read_only", "on"),
-					("edda.galaxy_layout", "legacy"),
-					("statement_timeout", "5000"),
-					IDLE_TRANSACTION_TIMEOUT,
-					("work_mem", "4MB"),
-					("search_path", "pg_catalog,public"),
-				]));
-			return Self::over(pool);
-		}
-		Self::over(audited_pool(options))
+		Self::over(if allow_privileged_login {
+			privileged_pool(options)
+		} else {
+			audited_pool(options)
+		})
 	}
 
 	/// How many connections are in use or being opened.
@@ -247,9 +256,21 @@ impl GalaxyReader {
 impl GalaxyReader {
 	/// As [`Self::for_comparisons`], without the audit.
 	pub(crate) fn unaudited_for_comparisons(options: PgConnectOptions) -> Self {
-		let options = options
-			.application_name(COMPARISON)
-			.options([("default_transaction_read_only", "on"), CHECK_CLIENT]);
+		Self::unaudited(options.application_name(COMPARISON))
+	}
+
+	/// As [`Self::for_deep_searches`], without the audit.
+	pub(crate) fn unaudited_for_deep_searches(options: PgConnectOptions) -> Self {
+		Self::unaudited(options.application_name(DEEP_SEARCH))
+	}
+
+	fn unaudited(options: PgConnectOptions) -> Self {
+		let options = options.options([
+			("default_transaction_read_only", "on"),
+			CHECK_CLIENT,
+			ONE_PROCESS,
+			IDLE_TRANSACTION_TIMEOUT,
+		]);
 		let pool = PgPoolOptions::new().max_connections(2);
 		Self::single_use(pool.connect_lazy_with(options))
 	}
@@ -260,6 +281,78 @@ impl From<PgPool> for GalaxyReader {
 	fn from(pool: PgPool) -> Self {
 		Self::over(pool)
 	}
+}
+
+/// The galaxy as it was at one moment, for a search that takes longer than one request.
+///
+/// It is one read-only transaction. While it is open, PostgreSQL keeps every row that it
+/// can see and every table that it has read, so nobody may hold one without working. The
+/// server ends one that is idle for [`IDLE_TRANSACTION_TIMEOUT`]. Dropping it ends the
+/// transaction, and also its connection if that is only for a single use.
+pub(crate) struct Snapshot<'a> {
+	db: Transaction<'a, Postgres>,
+	version: DataVersion,
+	at: DateTime<Utc>,
+}
+
+impl<'a> Snapshot<'a> {
+	pub(crate) async fn take(db: &'a mut Connection) -> Result<Self> {
+		let mut db = db
+			.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+			.await?;
+		let version = data_version(&mut db).await?;
+		let at = sqlx::query_scalar("SELECT now()")
+			.fetch_one(&mut *db)
+			.await?;
+		Ok(Self { db, version, at })
+	}
+
+	/// Two snapshots with the same version see the same data.
+	pub(crate) fn version(&self) -> &DataVersion {
+		&self.version
+	}
+
+	pub(crate) fn at(&self) -> DateTime<Utc> {
+		self.at
+	}
+
+	pub(crate) fn session(&mut self) -> &mut Session {
+		&mut self.db
+	}
+
+	/// Whether somebody waits for a table that this has read, such as an update of the
+	/// schema. Everybody who comes after them then waits too.
+	pub(crate) async fn is_in_the_way(&mut self) -> Result<bool> {
+		// The last statement of the search left a short timeout behind.
+		sqlx::query("SELECT set_config('statement_timeout', '2000', true)")
+			.execute(&mut *self.db)
+			.await?;
+		Ok(sqlx::query_scalar(
+			"SELECT EXISTS (SELECT FROM pg_catalog.pg_locks
+				WHERE NOT granted AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(pid)))",
+		)
+		.fetch_one(&mut *self.db)
+		.await?)
+	}
+
+	pub(crate) async fn end(self) -> Result<()> {
+		Ok(self.db.commit().await?)
+	}
+}
+
+/// A pool whose login may do more than read the galaxy, though its sessions don't.
+fn privileged_pool(options: PgConnectOptions) -> PgPool {
+	PgPoolOptions::new()
+		.max_connections(2)
+		.acquire_timeout(Duration::from_secs(3))
+		.connect_lazy_with(options.options([
+			("default_transaction_read_only", "on"),
+			("edda.galaxy_layout", "legacy"),
+			("statement_timeout", "5000"),
+			IDLE_TRANSACTION_TIMEOUT,
+			("work_mem", "4MB"),
+			("search_path", "pg_catalog,public"),
+		]))
 }
 
 /// A pool whose logins cannot do more than read the galaxy.

@@ -10,7 +10,7 @@ import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from ".
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
-import { answerSearch, searchPages } from "./search";
+import { answerDeepSearch, answerSearch, searchPages } from "./search";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or someone at a server without accounts, which may ask for its token. */
 export type Persona = "admin" | "user" | "signed-out" | "open" | "token";
@@ -129,7 +129,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname === "/v1/account") return reply(person(persona === "admin"));
 	if (pathname === "/v1/account/people") return reply(people);
 	if (pathname === "/v1/account/collectors") return reply(collectors);
-	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|galaxy\/(?!explorer|density))/.test(pathname)) return reply({ error: "admin_required" }, 403);
+	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|deep-searches|galaxy\/(?!explorer|density))/.test(pathname)) return reply({ error: "admin_required" }, 403);
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
@@ -140,7 +140,7 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname.endsWith("/boxel-estimates")) return state === "down" ? undefined
 		: reply(estimatesAnswer(body, state === "old" ? () => ({ state: "unavailable" }) : neighborhood));
 	if (pathname.endsWith("/boxel-gaps")) return reply(gapsAnswer(body, neighborhood));
-	const place = answerPlace(pathname, searchParams, body) ?? answerSearch(pathname, body);
+	const place = answerPlace(pathname, searchParams, body) ?? answerDeepSearch(pathname, request.method) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
 		const read = commanderAnswer(new URL(request.url), state);

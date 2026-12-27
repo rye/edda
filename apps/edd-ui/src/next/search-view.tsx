@@ -7,6 +7,7 @@ import { usePageLocation } from "./page-location";
 import { whenBusy } from "./private-reads";
 import { runSearch, SearchFailure } from "./search-api";
 import { ContinuationControls, ContinuationStatus, useContinuation } from "./search-continue";
+import { DeepOffer, DeepSearchList, useDeepSearches } from "./search-deep";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
 import { SearchForm, useCenter, type Problems } from "./search-form";
 import { modes, type Mode } from "./search-modes";
@@ -68,6 +69,7 @@ export function SearchView() {
 	const section = useRef<HTMLElement>(null);
 	const toResults = useCallback(() => section.current?.focus({ preventScroll: true }), []);
 	const continuation = useContinuation(queryKey, query.data as Answer | undefined, searching, session, toResults);
+	const deep = useDeepSearches(session);
 	const formId = useId();
 	const row = useScrollingRow(mode);
 	useEffect(() => {
@@ -159,12 +161,14 @@ export function SearchView() {
 					<Button type="submit" form={formId}>Search again</Button></div>}
 			</div>
 			{answered && !searching && <ContinuationControls answer={query.data as Answer} continuation={continuation} restart={retry} />}
+			{answered && !searching && <DeepOffer answer={query.data as Answer} deep={deep} start={() => deep?.submit(request, encodeSearch(mode, submitted))} />}
 			{answered && <Recovery mode={mode} values={values} answer={query.data as Answer} form={form} submitted={submitted} fill={fill} retry={query.error ? undefined : retry} />}
 			{request && searching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}
 			{answered && mode.extra?.(query.data)}
 			{!request && missing && <Empty icon={mode.icon} title={`Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}
 		</section>
+		<DeepSearchList deep={deep} credentials={session} />
 		<div className="search-coverage">
 			<p>Based on what players have reported. Prices, services and people may have changed since.</p>
 			{answered && <Limitations answer={query.data as Answer} />}

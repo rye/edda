@@ -106,7 +106,7 @@ impl Fixture {
 		let metrics = SearchMetrics::new();
 		let comparisons = Comparisons::start(
 			limits,
-			self.foreground.clone(),
+			vec![self.foreground.clone()],
 			reader,
 			metrics.clone(),
 			self.stop.subscribe(),

@@ -4,6 +4,7 @@ use crate::{
 	App, Credential,
 	commanders::{self, Commanders},
 	database::{DashboardDatabase, GalaxyReader},
+	deep_searches::{self, DeepSearches},
 	failure::{FailureKind, fail},
 	public_search::{self, PublicSearch},
 	search_metrics::SearchMetrics,
@@ -56,6 +57,8 @@ pub(crate) struct Options {
 	pub search_metrics: SearchMetrics,
 	/// What people without an account may search, if that is configured.
 	pub public_search: Option<PublicSearch>,
+	/// Searches in the background for administrators, if that is configured.
+	pub deep_searches: Option<DeepSearches>,
 }
 
 #[cfg(test)]
@@ -205,6 +208,7 @@ impl Dashboard {
 				reader,
 				options.public_search.clone(),
 			))
+			.merge(deep_searches::router(reader, options.deep_searches.clone()))
 			.merge(maintenance::router(reader, database.clone()))
 			.merge(galaxy::router(commanders, root, database))
 			.route(
@@ -303,13 +307,20 @@ fn is_operational(path: &str) -> bool {
 
 /// What a request does. Searches have a body, so they are sent with POST, but only read.
 fn needs(method: &Method, path: &str) -> (Operation, Resource) {
+	let is_read = matches!(*method, Method::GET | Method::HEAD);
+	let deep = path.strip_prefix(deep_searches::PATH);
 	if path == "/v1/dashboard/maintenance" {
 		(Operation::Change, Resource::Maintenance)
 	} else if is_operational(path) {
 		(Operation::Read, Resource::Maintenance)
-	} else if matches!(*method, Method::GET | Method::HEAD)
-		|| path.starts_with("/v1/dashboard/search/")
-	{
+	} else if deep.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
+		let operation = if is_read {
+			Operation::Read
+		} else {
+			Operation::Change
+		};
+		(operation, Resource::DeepSearches)
+	} else if is_read || path.starts_with("/v1/dashboard/search/") {
 		(Operation::Read, Resource::Dashboard)
 	} else {
 		(Operation::Change, Resource::Dashboard)
@@ -336,6 +347,8 @@ async fn account_access(
 			));
 		}
 		request.extensions_mut().insert(session.guard());
+		// For routes whose data belong to one account.
+		request.extensions_mut().insert(session);
 	}
 	let headers = request.headers_mut();
 	// The sign-in page's exact origin was checked above. The routes compare the

@@ -18,6 +18,7 @@
 }
 .legend > svg { flex: none; color: var(--accent); }
 .narrow { display: none; }
+.pages { display: grid; grid-template-columns: 1fr 1fr; }
 .about { padding: 0 .7rem .5rem; color: var(--soft); font-size: var(--text-small); overflow-wrap: anywhere; }
 .age {
 	display: grid; grid-template-columns: 1fr auto; gap: .5rem .75rem; margin-top: .4rem; padding: .8rem .7rem .6rem;
@@ -47,7 +48,7 @@
 }
 /* The legend itself is hidden here too, in explorer.css. */
 @media (width < 40rem) {
-	.legend { display: none; }
+	.legend, .wide { display: none; }
 	.narrow { display: block; }
 }
 /* Phones have room for the words, and narrow ones for nothing else. */
@@ -59,6 +60,20 @@
 	.menu:not(.options) > button > svg { display: none; }
 	.menu > button { padding-inline: .5rem; }
 }
+/* Hidden, only the options button is left, over the map. The rest is in its menu. */
+.toolbar[data-hidden] {
+	position: absolute; inset: 0 0 auto; justify-content: end; padding: calc(.75rem + env(safe-area-inset-top, 0px)) .75rem 0; background: none; border: 0; pointer-events: none;
+}
+.toolbar[data-hidden] > * { pointer-events: auto; }
+.toolbar[data-hidden] .options > button {
+	justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: rgb(13 11 9 / 78%);
+}
+.toolbar[data-hidden] .options > button:is(:hover, [aria-expanded=true]) { border-color: var(--accent); background: var(--sunken); }
+.toolbar[data-hidden] .options > button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.toolbar[data-hidden] .options > button > svg:last-child { display: none; }
+.toolbar[data-hidden] .projection { margin: .3rem .7rem .4rem; }
+.toolbar[data-hidden] .projection button { flex: 1; }
+@media (width >= 52rem) { .toolbar[data-hidden] .options > div { left: auto; right: 0; } }
 .camera {
 	position: absolute; bottom: 3.25rem; right: .75rem; display: grid; grid-template-columns: repeat(2, 44px);
 	gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius-large);

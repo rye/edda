@@ -147,6 +147,14 @@ function failure(error: Error) {
 	return "System directory unavailable.";
 }
 
+/** Whether a key asks for the search. */
+export function asksForSearch(event: KeyboardEvent) {
+	if (event.defaultPrevented || event.isComposing || event.altKey) return false;
+	const { target, ctrlKey, metaKey } = event;
+	const editing = target instanceof window.Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+	return event.key === "/" && !editing && !ctrlKey && !metaKey || event.key.toLowerCase() === "k" && (ctrlKey || metaKey);
+}
+
 /** Finds a system by name. It opens the selection unless `onSelect` takes it. */
 export function SystemSearch({ label = "Search systems", onSelect }: {
 	label?: string; onSelect?: (row: DirectorySystem) => void;
@@ -174,15 +182,10 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 		// The page's own search keeps the shortcut.
 		if (hidden || onSelect) return;
 		function shortcut(event: KeyboardEvent) {
-			if (event.defaultPrevented || event.isComposing) return;
-			const target = event.target;
-			const editing = target instanceof window.Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
-			if ((event.key === "/" && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-				(event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.altKey)) {
-				event.preventDefault();
-				input.current?.focus();
-				setOpen(true);
-			}
+			if (!asksForSearch(event)) return;
+			event.preventDefault();
+			input.current?.focus();
+			setOpen(true);
 		}
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);

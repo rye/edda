@@ -154,3 +154,20 @@
 @media (prefers-reduced-motion: reduce) {
 	.explorer-height:not([data-active]) path { transition: none; }
 }
+
+/* Without the toolbar, its button is in the top right corner. */
+@media (width >= 52rem) { .explorer[data-clear] .explorer-panels { top: 4.25rem; } }
+.explorer[data-clear] .explorer-height { top: max(112px, min(30%, calc(100% - 252px))); }
+@media (width < 52rem) {
+	.explorer[data-clear] .explorer-notices { max-width: calc(100% - 4.75rem); }
+	.explorer[data-clear] .explorer-panels:not(:empty) ~ .explorer-height { top: max(112px, 22%); }
+}
+@media (hover: none) { .explorer-key { display: none; } }
+/* The search over the map. Its results open below the field, outside the box. */
+.explorer-search {
+	width: min(34rem, 100vw - 2rem); max-width: none; margin: max(1rem, 12dvh) auto auto; padding: 0; overflow: visible; border: 0; background: none; color: inherit;
+}
+.explorer-search::backdrop { background: rgb(5 4 3 / 45%); }
+.explorer-search .system-search-field input { min-height: 3.25rem; padding-inline: 1rem; border-color: var(--accent); font-size: 1.125rem; box-shadow: 0 .75rem 2rem var(--shadow); }
+.explorer-search .system-search-popover { inset-inline: 0; width: auto; }
+.explorer-search .system-results { max-height: min(24rem, 45dvh); }

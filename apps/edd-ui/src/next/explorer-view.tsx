@@ -19,7 +19,7 @@ import { usePageLocation } from "./page-location";
 import { runSearch } from "./search-api";
 import { spectrum, starClasses, stellarResults } from "./explorer/stellar";
 import { useMapAudio, type MapCues } from "./explorer/audio/controls";
-import { TuningPanel, useTuning } from "./explorer/audio/tuning";
+import { SystemTuning, TuningPanel, useTuning } from "./explorer/audio/tuning";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
@@ -44,6 +44,7 @@ import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
 import { MapTouch, tapSlack } from "./explorer/touch";
 import { keyZoom } from "./orrery/settings";
+import type { Engine } from "./orrery/engine";
 import { useOrrery, type Change } from "./orrery/use-orrery";
 import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
@@ -545,13 +546,15 @@ function Explorer({ coverage, explorer, credentials }: {
 		cameraRef.current = next;
 		if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
 	}, [cancelReplay, cancelFlight, commit]);
+	const systemEngine = useRef<Engine>(undefined);
 	const systemShare = useRef(0);
 	const maintains = credentials.canMaintain !== false;
 	const [tuningOpen, setTuningOpen] = useState(() => (location.search as Record<string, unknown>).tune === "sound");
 	const settings = useTuning(maintains);
-	const audio = useMapAudio({ camera: cameraRef, selected: selectedPosition, cues, systemShare, tuning: settings.tuning });
+	const audio = useMapAudio({ engine: systemEngine, camera: cameraRef, selected: selectedPosition, cues, systemShare, tuning: settings.tuning });
 	const orrery = useOrrery({
-		mapButtons, systemShare, mute: audio.state === "on" ? audio.toggle : undefined,
+		mapButtons, systemShare, engine: systemEngine, audio,
+		tuner: maintains && tuningOpen ? <SystemTuning settings={settings} /> : undefined,
 		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
 		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
 		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),

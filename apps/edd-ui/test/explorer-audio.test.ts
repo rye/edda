@@ -122,3 +122,46 @@ test("the visible system clears the tuned drone even on a link with a distant ga
 	expect(mixAt(0, undefined, 1)).toEqual(inside);
 	expect(mixAt(3, undefined, 0)).toEqual(outside);
 });
+
+test("Tidal defaults survive legacy imports and the pulse and fade times are bounded", async () => {
+	const { readTuning } = await import("../src/next/explorer/audio/tuning");
+	const { parallax } = await import("../src/next/explorer/audio/mix");
+	const { tidal, ...legacy } = parallax;
+	const next = readTuning(JSON.stringify(legacy));
+	expect(next.tidal).toEqual(tidal);
+	next.tidal.period = 8;
+	expect(readTuning(JSON.stringify(next)).tidal.period).toBe(8);
+	expect(tidal.period).toBe(4);
+	next.tidal.fade = 0;
+	expect(() => readTuning(JSON.stringify(next))).toThrow();
+	next.tidal.fade = 7;
+	next.tidal.period = 0;
+	expect(() => readTuning(JSON.stringify(next))).toThrow();
+});
+
+test("warm stars have different voices, with glass only for compact jet classes", async () => {
+	const { voice } = await import("../src/next/explorer/audio/voices");
+	const { readSystem } = await import("../src/next/orrery/system");
+	const star = (type: string) => voice(readSystem({ address: "1", name: "Test", bodies: [
+		{ body_id: 0, kind: "star", class: type },
+	] }).entries[0]);
+	expect(new Set([..."KGBFOAM"].map(key => JSON.stringify(star(key).levels))).size).toBe(7);
+	for (const key of ["D", "DBZ", "DA", "neutron_star"]) expect(star(key).compact).toBe(true);
+	for (const key of [..."KGBFOAM", "M_giant", "black_hole"]) expect(star(key).compact).toBe(false);
+	expect(star("neutron_star").levels.rimN).toBe(1);
+	expect(star("DBZ").levels.rimDA).toBe(1);
+});
+
+test("body chords reflect rings, composition and reported biology", async () => {
+	const { voice } = await import("../src/next/explorer/audio/voices");
+	const { readSystem } = await import("../src/next/orrery/system");
+	const { showcase } = await import("./orrery-showcase");
+	const model = readSystem(showcase);
+	const levels = (id: number) => voice(model.entries[model.orrery.indexOf.get(id)!]).levels;
+	expect(levels(4).root).toBeGreaterThan(0);
+	expect(levels(5).frost).toBeGreaterThan(0);
+	expect(levels(5).root).toBeUndefined();
+	expect(levels(7).green).toBeGreaterThan(0);
+	expect(levels(7).root).toBeUndefined();
+	expect(levels(8).frost).toBe(1);
+});

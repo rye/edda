@@ -1,3 +1,4 @@
+import { createTidal, type Focus } from "./tidal";
 import type { Camera, Vec3 } from "../camera";
 import { channels, mixAt, respond, parallax } from "./mix";
 import { cameraMotion, smoothStep as ease, soundPosition, systemFocus } from "./motion";
@@ -14,8 +15,6 @@ const fadeIn = Float32Array.from({ length: 65 }, (_, i) => ease(i / 64));
 export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cello, pad, radio }: Samples) {
 	const bus = c.createGain(),
 		master = c.createGain();
-	bus.gain.value = 0;
-	master.gain.value = 0.68;
 	function loop(b: AudioBuffer, seconds: number) {
 		const n = Math.floor(seconds * b.sampleRate),
 			len = b.length - n,
@@ -94,7 +93,15 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 	limiter.ratio.value = 10;
 	limiter.attack.value = 0.003;
 	limiter.release.value = 0.27;
-	master.connect(limiter).connect(c.destination);
+	const output = c.createGain(), interior = c.createGain(), start = c.createGain();
+	start.gain.value = 0;
+	interior.gain.value = .41 / .68;
+	output.gain.value = .68;
+	master.connect(output);
+	interior.connect(output);
+	output.connect(start).connect(limiter).connect(c.destination);
+	let tidal: ReturnType<typeof createTidal> | undefined;
+	let heard = 0;
 	function layer(buf: AudioBuffer, rate: number, offset: number, lo: number, hi: number, pan = 0, dest: AudioNode = strip("chords")) {
 		const s = c.createBufferSource(),
 			f = c.createBiquadFilter(),
@@ -188,7 +195,26 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 	const wobble = (t: number, n: number) =>
 		0.53 * Math.sin(t * 1.71 + n) + 0.3 * Math.sin(t * 4.71 + n * 3) + 0.17 * Math.sin(t * 9.13 + n * 7);
 	let lastPosition = -1, lastShare = 0, lastTuning = parallax;
-	function mix(camera: Camera, v: ReturnType<typeof cameraMotion>, auto: boolean, selected?: Vec3, t = c.currentTime, tuning = parallax) {
+	function mix(camera: Camera, v: ReturnType<typeof cameraMotion>, auto: boolean, selected?: Vec3, t = c.currentTime, tuning = parallax, bodyFocus?: Focus) {
+		const open = ease((v.share - .09) / .85);
+		if (open) {
+			tidal ??= createTidal(c, interior);
+			heard = t;
+		}
+		if (tidal) {
+			const { mixed, star } = tidal.tick(t, tuning, open, bodyFocus);
+			// Match the in-system mix at normal map volume. Both paths still
+			// go through the same volume control, mute and limiter.
+			master.gain.setTargetAtTime(1 + open * (tuning.tidal.bed * .41 / 52 - 1), t, .32);
+			if (open) {
+				tuning = mixed;
+				const air = 1 - open * (.45 + .484 * star);
+				v = { ...v, spin: v.spin * air, yaw: v.yaw * air };
+			} else if (t - heard > 2) {
+				tidal.dispose();
+				tidal = undefined;
+			}
+		}
 		const position = soundPosition(camera.distance, tuning.distances);
 		const p = mixAt(position, tuning, v.share);
 		const { shape } = p;
@@ -349,11 +375,11 @@ export function createSoundscape(c: BaseAudioContext, { bed, spark, flight, cell
 		chime,
 		silence,
 		depart,
-		volume: (value: number) => master.gain.setTargetAtTime(value, c.currentTime, 0.035),
+		volume(value: number) { output.gain.setTargetAtTime(value, c.currentTime, 0.035); },
 		fade(on: boolean) {
 			// A separate gain lets mute interrupt the opening curve at any point.
-			if (on) bus.gain.setValueCurveAtTime(fadeIn, c.currentTime, 2.4);
-			else master.gain.setTargetAtTime(0, c.currentTime, 0.025);
+			if (on) start.gain.setValueCurveAtTime(fadeIn, c.currentTime, 2.4);
+			else output.gain.setTargetAtTime(0, c.currentTime, 0.025);
 		},
 	};
 }

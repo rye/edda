@@ -545,6 +545,11 @@ fn push_cells(query: &mut QueryBuilder<Postgres>, cells: Vec<(i32, i32)>) {
 	);
 }
 
+/// Adds the systems `s` in every cell of the map that some cubes touch.
+pub(crate) fn push_cubes(query: &mut QueryBuilder<Postgres>, cubes: &[Cube]) {
+	push_cells(query, cells_of(cubes));
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

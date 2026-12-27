@@ -12,6 +12,7 @@ use std::{fmt, time::Duration};
 mod analyzed;
 mod batch;
 mod body;
+pub mod boxel_estimate;
 mod broker;
 mod carrier;
 mod directory;

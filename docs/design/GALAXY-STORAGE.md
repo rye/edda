@@ -203,6 +203,7 @@ second row for it, which does no harm.
 | One system, or the stops of a route, with everything in them | `read_systems` |
 | One station with its market and outfitting | `read_station` |
 | The values that a filter knows | `list_terms` |
+| How many systems of a boxel [nobody reported](../BOXEL-ESTIMATES.md) | `boxel_estimate::estimate_missing` |
 
 A search near a point has no index for its filters. It reads the map cells around
 the point in shells, from the inside out, follows the keys to the other tables,

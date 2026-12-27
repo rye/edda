@@ -3,6 +3,13 @@
 	--explorer-grid: rgb(160 132 100 / 20%);
 	position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--background);
 }
+/* A press on the map, or on what floats over it, never begins to select text, wherever the pointer then goes.
+   Only what people read in a panel can be selected, from there. hold-selection.ts does the rest
+   in Safari, which also needs its own spelling here, and the fields named. */
+:is(.explorer, .orr) { -webkit-user-select: none; user-select: none; }
+:is(.explorer, .orr) :is(input, select, textarea, .explorer-panels, .explorer-about, .orr-facts, .orr-wait) { -webkit-user-select: text; user-select: text; }
+/* As large as a finger needs, without making the line of the name any higher. */
+@media (pointer: coarse) { :is(.system-panel, .orr) :is(h1, h2, h3, dd) > button { margin-block: -.8rem; } }
 .explorer[data-fullscreen=filled] { position: fixed; inset: 0; z-index: 50; }
 .explorer:fullscreen { width: 100%; height: 100%; }
 .explorer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -123,7 +130,7 @@
 .explorer-height {
 	position: absolute; right: 20px; top: max(50px, min(30%, calc(100% - 252px))); translate: 0 -50%;
 	width: 44px; height: 88px; display: grid; place-items: center; touch-action: none;
-	cursor: ns-resize; user-select: none; -webkit-user-select: none; border-radius: 1rem;
+	cursor: ns-resize; border-radius: 1rem;
 }
 .explorer-height small { font-size: .72rem; color: var(--accent); background: var(--sunken); padding-inline: .2rem; border-radius: var(--radius); }
 .explorer-height rect { fill: var(--sunken); stroke: var(--line-strong); }

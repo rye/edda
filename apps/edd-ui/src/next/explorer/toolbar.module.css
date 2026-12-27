@@ -65,7 +65,7 @@
 	background: var(--sunken); box-shadow: 0 .3rem 1rem var(--shadow);
 }
 .camera[data-compact] { grid-template-columns: none; grid-auto-flow: column; }
-.camera[role=group] button { width: 44px; height: 44px; padding: 0; border: 0; color: var(--accent); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.camera[role=group] button { width: 44px; height: 44px; padding: 0; border: 0; color: var(--accent); touch-action: manipulation; }
 .camera button[aria-disabled=true] { color: var(--muted); opacity: .55; cursor: default; }
 .camera button:focus-visible { outline-offset: -3px; }
 @media (width >= 52rem) {

@@ -60,6 +60,9 @@
 }
 @media (width < 48rem) {
 	.brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	/* Over the map, a bar with only the logo is left out. Its links are at the bottom. */
+	:has(> .fill) > .bar:has(> .nav):has(> .tools:empty) { min-height: env(safe-area-inset-top, 0px); border: 0; }
+	:has(> .fill) > .bar:has(> .nav):has(> .tools:empty) > .brand { display: none; }
 	.brand:last-child span { position: static; width: auto; height: auto; clip-path: none; }
 	.tools, .tools:has(select) { flex: 1; width: auto; min-width: 0; }
 	.nav {

@@ -25,6 +25,7 @@ import { HeightGrip, type GripContact } from "./explorer/height-grip";
 import { ControlsHelp } from "./explorer/controls-help";
 import { Legend, LegendBox, type Reading } from "./explorer/legend";
 import { ExplorerToolbar, MapButtons, useLegendParts, useMapButtons } from "./explorer/toolbar";
+import { holdSelection } from "./explorer/hold-selection";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -1080,6 +1081,7 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
 		onPointerDownCapture={event => {
+			holdSelection(event);
 			const target = event.target as Element;
 			if (orrery.covered) {
 				leavingButton.current = !!target.closest('.orr [data-map-controls] button[aria-label="Zoom out"]');

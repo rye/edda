@@ -63,6 +63,8 @@ export type Entry = {
 	/** Rings, without the belts of a star. */
 	readonly rings: readonly Ring[];
 	readonly belts: readonly Ring[];
+	/** For the barycenter of two stars: both of them, the heavier one first. Each can be the barycenter of another pair. */
+	readonly pair?: readonly [number, number];
 };
 
 export type SystemModel = {
@@ -73,6 +75,8 @@ export type SystemModel = {
 	readonly entries: readonly Entry[];
 	/** Places of the stars, planets and moons in the order of a tour: outward, with the moons after their planet. */
 	readonly order: readonly number[];
+	/** The same, with each pair of stars before the two. */
+	readonly tour: readonly number[];
 	/** Stations of which nobody reported the body. */
 	readonly freeStations: readonly SystemStation[];
 	/** Whether any orbit is known well enough to draw. */
@@ -96,6 +100,17 @@ export function shortName(name: string, system: string) {
 	return name;
 }
 
+/** Such as `A + B`, and `AB + C` for a pair with a third star. */
+function pairName(entries: readonly Entry[], pair: readonly [number, number]) {
+	const inner = (index: number): string => {
+		const { pair, name } = entries[index]!;
+		if (!pair) return name;
+		const names = pair.map(inner);
+		return names.every(part => /^[A-Z]+$/.test(part)) ? names.join("") : names.join(" + ");
+	};
+	return pair.map(inner).join(" + ");
+}
+
 export function readSystem(record: OrreryRecord): SystemModel {
 	const orrery = buildOrrery(record.bodies ?? []);
 	const { nodes, indexOf } = orrery;
@@ -113,7 +128,7 @@ export function readSystem(record: OrreryRecord): SystemModel {
 		if (at === undefined) freeStations.push(station);
 		else stations.set(at, [...stations.get(at) ?? [], station]);
 	}
-	const entries: Entry[] = [];
+	const entries: { -readonly [Key in keyof Entry]: Entry[Key] }[] = [];
 	for (const [index, node] of nodes.entries()) {
 		const { body } = node;
 		const kind = kindOf(body);
@@ -128,16 +143,32 @@ export function readSystem(record: OrreryRecord): SystemModel {
 			rings: rings.filter(ring => !isBelt(ring)), belts: rings.filter(isBelt),
 		});
 	}
-	const order: number[] = [];
+	// What orbits something comes after it, so the innermost pairs are first here.
+	const starry = nodes.map(() => false);
+	for (let index = nodes.length - 1; index >= 0; index--) {
+		const entry = entries[index]!;
+		starry[index] = entry.kind === "star" || entry.kind === "barycenter" && entry.children.some(child => starry[child]);
+		if (entry.kind !== "barycenter") continue;
+		const stars = entry.children.filter(child => starry[child]), paired = stars.filter(child => nodes[child]!.partner >= 0);
+		const [one, other, more] = paired.length === 2 ? paired : stars;
+		if (one === undefined || other === undefined || more !== undefined) continue;
+		entry.pair = [one, other];
+		if (!entry.body.name) {
+			entry.name = pairName(entries, entry.pair);
+			entry.fullName = /^[A-Z]+ \+ [A-Z]+$/.test(entry.name) ? `${record.name} ${entry.name}` : entry.name;
+		}
+	}
+	const order: number[] = [], tour: number[] = [];
 	const visit = (index: number) => {
 		if (entries[index]!.kind !== "barycenter") order.push(index);
+		if (entries[index]!.kind !== "barycenter" || entries[index]!.pair) tour.push(index);
 		children[index]!.forEach(visit);
 	};
 	// The main star first, wherever it is among the others.
 	nodes.forEach((node, index) => { if (node.parent < 0) visit(index); });
 	const visible = order.filter(index => index !== orrery.root);
 	return {
-		name: record.name, address: record.address, orrery, entries, order, freeStations,
+		name: record.name, address: record.address, orrery, entries, order, tour, freeStations,
 		drawable: nodes.some(node => node.orbit !== "unknown" && (node.parent < 0 || nodes[node.parent]!.place !== "unknown")),
 		withoutOrbit: visible.filter(index => nodes[index]!.orbit === "unknown").length,
 		withoutPlace: visible.filter(index => nodes[index]!.orbit !== "unknown" && nodes[index]!.place === "unknown").length,
@@ -163,6 +194,12 @@ export function oldPlaces({ orrery: { nodes } }: SystemModel, time: number): num
 
 export const kmPerAu = 149_597_870.7;
 export const lightSecondsPerAu = 499.004_784;
+
+/** Whether a body is what a pair consists of or orbits one of the two, however far down. */
+export function inPair({ entries, orrery: { nodes } }: SystemModel, pair: number, index: number): boolean {
+	for (let at = index; at >= 0; at = nodes[at]!.parent) if (entries[pair]!.pair?.includes(at)) return true;
+	return false;
+}
 
 /** Whether a star is among what orbits here, however far down. */
 export const hasStar = (model: SystemModel, index: number): boolean => {

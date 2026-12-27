@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Listen } from "./controls";
-import { Disc } from "./disc";
-import { bodyFacts, className, onSurface, placeNote, ringFacts, scanAge, stationType, surfaceSignals } from "./facts";
+import { Disc, PairDisc } from "./disc";
+import { bodyFacts, kindName, onSurface, pairDistance, pairPeriod, placeNote, ringFacts, scanAge, stationType, surfaceSignals } from "./facts";
+import { speedFor, type Clock } from "./settings";
 import { StationIcon } from "./station-icon";
 import type { SystemModel, SystemStation } from "./system";
 
@@ -21,8 +22,29 @@ function PlaceNote({ model, index, listen }: { model: SystemModel; index: number
 	return note && <p className="orr-note">{note}</p>;
 }
 
-export function FactsPanel({ model, index, select, close, orrery, listen }: {
+/** How far apart two stars are at the time that the orrery shows. */
+function PairDistance({ model, index, listen, orrery }: { model: SystemModel; index: number; listen: Listen; orrery: boolean }) {
+	const [time, setTime] = useState(Date.now);
+	useEffect(() => orrery ? listen(({ clock }) => setTime(before => pairDistance(model, index, before)?.value === pairDistance(model, index, clock.time)?.value ? before : clock.time)) : setTime(Date.now()), [listen, model, index, orrery]);
+	const fact = pairDistance(model, index, time);
+	return fact && <div><dt>{fact.label}</dt><dd title={fact.title}>{fact.value}</dd></div>;
+}
+
+/** Lets the time pass so fast that one can see the two move. */
+function Watch({ days, setClock, listen }: { days: number; setClock: (change: Partial<Clock>) => void; listen: Listen }) {
+	const [fast, setFast] = useState(false);
+	const rate = speedFor(days);
+	useEffect(() => listen(({ clock }) => setFast(clock.playing && clock.rate === rate)), [listen, rate]);
+	return <button type="button" className="orr-watch" onClick={() => {
+		setClock(fast ? { time: Date.now(), rate: 1, playing: true } : { rate, playing: true });
+		setFast(!fast);
+	}}>{fast ? "Back to now" : "Watch them move"}</button>;
+}
+
+export function FactsPanel({ model, index, select, close, orrery, listen, setClock }: {
 	model: SystemModel; index: number; select: (index: number) => void; close: () => void; orrery: boolean; listen: Listen;
+	/** Not there as long as nothing can move. */
+	setClock?: (change: Partial<Clock>) => void;
 }) {
 	const entry = model.entries[index]!;
 	const { body, stations } = entry;
@@ -30,19 +52,23 @@ export function FactsPanel({ model, index, select, close, orrery, listen }: {
 	const rings = ringFacts(entry);
 	const age = scanAge(body);
 	const { parent } = model.orrery.nodes[index]!;
-	const host = parent >= 0 && model.entries[parent]!.kind !== "barycenter" ? model.entries[parent] : undefined;
+	const host = parent >= 0 && (model.entries[parent]!.kind !== "barycenter" || model.entries[parent]!.pair) ? model.entries[parent] : undefined;
+	const link = (at: number) => <button type="button" className="orr-link" onClick={() => select(at)}>{model.entries[at]!.name}</button>;
+	const days = entry.pair && pairPeriod(model, index);
 	return <section className="orr-facts" aria-label={`About ${entry.fullName}`}>
 		<header>
-			<Disc entry={entry} size={entry.rings.length ? 2.3 : 3.2} />
+			{entry.pair ? <PairDisc model={model} index={index} size={3.2} /> : <Disc entry={entry} size={entry.rings.length ? 2.3 : 3.2} />}
 			<div>
 				<h3>{entry.fullName}</h3>
-				<p>{className(body)}</p>
-				{host && <p>Orbits <button type="button" className="orr-link" onClick={() => select(host.index)}>{host.name}</button></p>}
+				<p>{kindName(model, index)}</p>
+				{entry.pair && <p>Made of {link(entry.pair[0])} and {link(entry.pair[1])}</p>}
+				{host && <p>Orbits {host.pair?.includes(index) && "in "}{link(host.index)}</p>}
 			</div>
 			<button type="button" className="orr-close" aria-label="Close" onClick={close}>×</button>
 		</header>
+		{orrery && setClock && days && <Watch key={index} days={days} setClock={setClock} listen={listen} />}
 		{orrery && <PlaceNote model={model} index={index} listen={listen} />}
-		<dl>{bodyFacts(model, index).map(({ label, value, title }) => <div key={label}><dt>{label}</dt><dd title={title}>{value}</dd></div>)}</dl>
+		<dl>{entry.pair && <PairDistance model={model} index={index} listen={listen} orrery={orrery} />}{bodyFacts(model, index).map(({ label, value, title }) => <div key={label}><dt>{label}</dt><dd title={title}>{value}</dd></div>)}</dl>
 		{(signals.length > 0 || genera.length > 0) && <section><h4>Signals</h4>
 			{signals.length > 0 && <p>{signals.join(", ")}</p>}
 			{genera.length > 0 && <p><small>Life found:</small> {genera.join(", ")}</p>}

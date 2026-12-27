@@ -26,6 +26,19 @@ export type MapBody = {
 	/** Whether a line leaves it to the right, where its name would be. */
 	readonly branch: boolean;
 };
+/** The name of a pair of stars, on the bracket that joins them. */
+export type MapPair = {
+	readonly index: number;
+	readonly x: number;
+	readonly y: number;
+	readonly r: number;
+	readonly halfX: number;
+	readonly halfY: number;
+	/** What it joins, in the order of the map: stars or other pairs. */
+	readonly joins: readonly [number, number];
+	/** The pair that this one is a part of, or -1. */
+	readonly within: number;
+};
 export type MapStation = {
 	/** The first of the stations that share this mark. */
 	readonly station: SystemStation;
@@ -47,6 +60,7 @@ export type MapNote = { readonly text: string; x: number; y: number };
 export type MapLine = { readonly along: "x" | "y"; readonly bodies: readonly number[] };
 export type Chart = {
 	readonly bodies: ReadonlyMap<number, MapBody>;
+	readonly pairs: ReadonlyMap<number, MapPair>;
 	readonly stations: readonly MapStation[];
 	readonly belts: readonly MapBelt[];
 	readonly links: readonly MapLink[];
@@ -70,6 +84,7 @@ type Part =
 	| { kind: "body"; a: number; c: number; index: number; r: number; star: number; level: number; branch: boolean }
 	| { kind: "station"; a: number; c: number; r: number; stations: readonly SystemStation[]; host: number; ground: boolean; side: NameSide }
 	| { kind: "belt"; a: number; c: number; ring: Ring; star: number; wide: number; high: number }
+	| { kind: "joint"; a: number; c: number; index: number; halfX: number; halfY: number }
 	| { kind: "note"; a: number; c: number; text: string }
 	| { kind: "line" | "pair"; points: Point[] };
 /** Something with all that hangs on it. Its own middle is at 0, 0. */
@@ -318,7 +333,12 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 		return stars.length ? 1 + Math.max(...stars.map(depthOf)) : 0;
 	};
 	const widest = Math.max(unit * 0.03, ...entries.filter(({ kind }) => kind === "star").map(({ index }) => radius(index)));
-	const bracketAt = (depth: number) => -widest - unit * (0.012 + 0.026 * depth);
+	/** Half of what the name of a pair takes across and down the screen. */
+	const pairHalves = (index: number) => [(entries[index]!.name.length * letter + 14) / 2 * textSize, 10 * textSize] as const;
+	const halfAt = (depth: number) => Math.max(0, ...entries.filter(({ index, pair }) => pair && depthOf(index) === depth).map(({ index }) => pairHalves(index)[down ? 1 : 0]));
+	const brackets = [-widest - unit * 0.012];
+	/** Each bracket is clear of the names on the next ones. */
+	const bracketAt = (depth: number): number => brackets[depth] ??= bracketAt(depth - 1) - Math.max(unit * 0.026, halfAt(depth) + 4, depth > 1 ? halfAt(depth - 1) + 4 : 0);
 	/** All stars from here on down, a line for each. Returns where the bracket around them is met from outside. */
 	const group = (index: number, star: number): Point => {
 		const entry = entries[index]!;
@@ -327,7 +347,12 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 		const depth = depthOf(index);
 		const joints: Point[] = [];
 		if (!alone) joints.push({ a: -radius(index), c: put(row(index, index, 0)) });
-		for (const child of stars) joints.push(group(child, entries[child]!.kind === "star" ? child : star));
+		const met = new Map<number, number>();
+		for (const child of stars) {
+			const joint = group(child, entries[child]!.kind === "star" ? child : star);
+			joints.push(joint);
+			met.set(child, joint.c);
+		}
 		const a = bracketAt(depth);
 		if (alone && (entry.children.length > stars.length || entry.stations.length || entry.belts.length)) {
 			joints.push({ a: a + unit * 0.02, c: put(row(index, star, a)) });
@@ -337,7 +362,14 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 		all.parts.push({ kind: "pair", points: [{ a, c: first }, { a, c: last }] });
 		for (const joint of joints) all.parts.push({ kind: "pair", points: [{ a, c: joint.c }, joint] });
 		all.boxes.push({ a0: a, a1: a, c0: first, c1: last });
-		return { a, c: (first + (joints.length > 2 ? joints.at(-1)!.c : last)) / 2 };
+		if (entry.pair) {
+			const c = entry.pair.reduce((sum, one) => sum + met.get(one)!, 0) / 2, [halfX, halfY] = pairHalves(index);
+			const [halfA, halfC] = down ? [halfY, halfX] : [halfX, halfY];
+			all.parts.push({ kind: "joint", a, c, index, halfX, halfY });
+			all.boxes.push({ a0: a - halfA, a1: a + halfA, c0: c - halfC, c1: c + halfC });
+			return { a, c };
+		}
+		return { a, c: (first + last) / 2 };
 	};
 
 	const firstStar = (index: number): number => entries[index]!.kind === "star" ? index : entries[index]!.children.map(firstStar).find(found => found >= 0) ?? -1;
@@ -369,6 +401,9 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 const boundsOf = (boxes: readonly Box[]): Box => boxes.reduce((all, box) => ({
 	a0: Math.min(all.a0, box.a0), a1: Math.max(all.a1, box.a1), c0: Math.min(all.c0, box.c0), c1: Math.max(all.c1, box.c1),
 }), { a0: Infinity, a1: -Infinity, c0: Infinity, c1: -Infinity });
+
+/** The place of a body or of a pair of stars. */
+export const spotAt = ({ bodies, pairs }: Chart, index: number) => bodies.get(index) ?? pairs.get(index);
 
 /**
  * The map for a view of this size, which it fills if it can: a small system has more
@@ -414,14 +449,18 @@ export function chartOf(model: SystemModel, width: number, height: number, names
 	const { all, lines, rows, bounds, halves } = made;
 
 	const turn = ({ a, c }: Point) => down ? { x: c, y: a } : { x: a, y: c };
-	const chart = { bodies: new Map<number, MapBody>(), stations: [] as MapStation[], belts: [] as MapBelt[], links: [] as MapLink[], notes: [] as MapNote[] };
+	const chart = { bodies: new Map<number, MapBody>(), pairs: new Map<number, MapPair>(), stations: [] as MapStation[], belts: [] as MapBelt[], links: [] as MapLink[], notes: [] as MapNote[] };
 	for (const part of all.parts) {
 		if ("points" in part) chart.links.push({ kind: part.kind, points: part.points.map(turn) });
 		else if (part.kind === "body") {
 			const { index, r, star, level, branch } = part;
 			const [halfX, halfY] = halves(index);
 			chart.bodies.set(index, { index, ...turn(part), r, halfX, halfY, star, level, branch });
-		} else if (part.kind === "station") chart.stations.push({ station: part.stations[0]!, rest: part.stations.slice(1), host: part.host, ground: part.ground, side: part.side, ...turn(part), r: part.r });
+		} else if (part.kind === "joint") {
+			const { index, halfX, halfY } = part;
+			chart.pairs.set(index, { index, ...turn(part), r: Math.max(halfX, halfY), halfX, halfY, joins: model.entries[index]!.pair!, within: model.entries.findIndex(({ pair }) => pair?.includes(index)) });
+		}
+		else if (part.kind === "station") chart.stations.push({ station: part.stations[0]!, rest: part.stations.slice(1), host: part.host, ground: part.ground, side: part.side, ...turn(part), r: part.r });
 		else if (part.kind === "belt") chart.belts.push({ star: part.star, ring: part.ring, ...turn(part), wide: part.wide, high: part.high });
 		else chart.notes.push({ text: part.text, ...turn(part) });
 	}
@@ -436,9 +475,16 @@ export type MapKey = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
  * The body that an arrow key goes to: along the line that a body is on, or onto the
  * line of what orbits it. -1 if there is none.
  */
-export function stepOn({ lines, rows, down }: Chart, index: number, key: MapKey): number {
+export function stepOn({ lines, rows, pairs, down }: Chart, index: number, key: MapKey): number {
 	const along = key === "ArrowLeft" || key === "ArrowRight" ? "x" : "y";
 	const by = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+	if (pairs.has(index)) {
+		// The name is between the two, and in front of their lines.
+		const { joins, within } = pairs.get(index)!;
+		if (along !== (down ? "y" : "x")) return joins[by > 0 ? 1 : 0];
+		return by > 0 ? joins[0] : within;
+	}
+	if (by < 0 && along === (down ? "y" : "x")) for (const pair of pairs.values()) if (pair.joins.includes(index)) return pair.index;
 	let at = index;
 	for (let tries = 0; tries < 8; tries++) {
 		const line = lines.find(({ along: way, bodies }) => way === along && bodies.includes(at));

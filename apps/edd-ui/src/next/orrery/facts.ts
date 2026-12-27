@@ -1,9 +1,9 @@
 /** What is known about a body, in words. Whatever nobody reported is left out, and never shown as 0. */
 import { words } from "../words";
 import { classKey } from "./looks";
-import { KNOWN_DAYS, placeAt } from "./orbits";
+import { KNOWN_DAYS, offsetAt, placeAt } from "./orbits";
 import { lightSeconds } from "./settings";
-import { kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
+import { inPair, kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
 
 export type Fact = { label: string; value: string; title?: string };
 
@@ -27,7 +27,7 @@ export function fromNow(time: number, now = Date.now()): string {
 	const said = howLong(days);
 	return time < now ? `${said} ago` : `in ${said}`;
 }
-export const exactTime = (time: number) => `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+export const exactTime = (time: number) => new Date(time).toISOString().replace("T", " ").replace(/:\d+\.\d+Z$/, " UTC");
 const reported = (time: string | null | undefined) => {
 	const at = time ? Date.parse(time) : NaN;
 	return Number.isFinite(at) && at > 0 ? at : undefined;
@@ -56,6 +56,14 @@ export function className(body: SystemBody): string {
 	if (/^[LTY]$/.test(key)) return `Brown dwarf (${kind})`;
 	const size = /_(super)?giant$/.exec(key);
 	return size ? `${kind} ${size[1] ? "supergiant" : "giant"}` : `${kind}${body.luminosity ? ` ${body.luminosity}` : ""} star`;
+}
+
+/** What a body or a pair of stars is. */
+export function kindName(model: SystemModel, index: number): string {
+	const { pair, body } = model.entries[index]!;
+	if (!pair) return className(body);
+	const stars = model.order.filter(at => model.entries[at]!.kind === "star" && inPair(model, index, at)).length;
+	return stars === 2 ? "Pair of stars" : `Group of ${stars} stars`;
 }
 
 export function stationType(station: SystemStation) {
@@ -88,8 +96,60 @@ export function surfaceSignals(body: SystemBody) {
 	};
 }
 
+/** A distance in astronomical units, in words. */
+const distance = (au: number) => au * lightSecondsPerAu >= 1 ? lightSeconds(au * lightSecondsPerAu) : `${whole(au * kmPerAu)} km`;
+const exactDistance = (au: number) => `${rounded(au)} au, or ${whole(au * kmPerAu)} km`;
+const inYears = (days: number) => days < 2 ? `${tenth(days * 24)} hours` : days < 1_000 ? `${tenth(days)} days` : `${rounded(days / 365.25)} years`;
+
+/** The two of a pair if somebody has reported how they circle each other. */
+function circling({ entries, orrery: { nodes } }: SystemModel, index: number) {
+	const [one, other] = entries[index]!.pair?.map(at => nodes[at]!) ?? [];
+	return one && other && nodes[one.partner] === other ? [one, other] as const : undefined;
+}
+/** How long the two of a pair take to circle each other, in days. */
+export function pairPeriod(model: SystemModel, index: number): number | undefined {
+	const days = Math.abs(circling(model, index)?.[0].period ?? NaN);
+	return days > 0 && Number.isFinite(days) ? days : undefined;
+}
+/** How far apart the two of a pair are at a time. */
+export function pairDistance(model: SystemModel, index: number, time: number): Fact | undefined {
+	const both = circling(model, index);
+	if (!both || both.some(node => !Number.isFinite(node.phase))) return undefined;
+	const at = new Float64Array(6);
+	both.forEach((node, place) => offsetAt(node, time, at, place * 3));
+	const au = Math.hypot(at[0]! - at[3]!, at[1]! - at[4]!, at[2]! - at[5]!);
+	return { label: "Distance at this time", value: distance(au), title: exactDistance(au) };
+}
+
+function pairFacts(model: SystemModel, index: number): Fact[] {
+	const both = circling(model, index);
+	const { orrery: { nodes }, entries } = model;
+	const facts: Fact[] = [];
+	if (both) {
+		const [one, other] = both, axis = one.semiMajorAxis + other.semiMajorAxis, { eccentricity } = one;
+		const put = (label: string, au: number) => facts.push({ label, value: distance(au), title: exactDistance(au) });
+		put("Average distance", axis);
+		put("Closest", axis * (1 - eccentricity));
+		put("Farthest", axis * (1 + eccentricity));
+		const days = pairPeriod(model, index);
+		if (days) facts.push({ label: "Period", value: inYears(days), title: "How long they take to circle each other" });
+		facts.push({ label: "Eccentricity", value: hundredth(eccentricity) });
+		// The heavier one is as much closer to the barycenter as it is heavier.
+		const share = Math.round(other.semiMajorAxis / axis * 100);
+		const [first, second] = entries[index]!.pair!.map(at => entries[at]!.name).map(name => /^[A-Z]+ \+ [A-Z]+$/.test(name) ? name.replace(" + ", "") : name);
+		facts.push({ label: "Share of mass", value: `${first} ${share}%, ${second} ${100 - share}%`, title: "Worked out from the sizes of their orbits" });
+	}
+	const own = nodes[index]!;
+	if (own.orbit !== "unknown") {
+		facts.push({ label: "Orbit of the pair", value: distance(own.semiMajorAxis), title: `Semi-major axis: ${exactDistance(own.semiMajorAxis)}` });
+		if (Math.abs(own.period) > 0) facts.push({ label: "Year of the pair", value: inYears(Math.abs(own.period)) });
+	}
+	return facts;
+}
+
 export function bodyFacts(model: SystemModel, index: number): Fact[] {
-	const { body, kind } = model.entries[index]!;
+	const { body, kind, pair } = model.entries[index]!;
+	if (pair) return pairFacts(model, index);
 	const node = model.orrery.nodes[index]!;
 	const facts: Fact[] = [];
 	const put = (label: string, value: string | undefined | null | false, title?: string) => { if (value) facts.push({ label, value, title }); };
@@ -109,10 +169,9 @@ export function bodyFacts(model: SystemModel, index: number): Fact[] {
 		if (body.terraforming && body.terraforming !== "none") put("Terraforming", body.terraforming === "terraforming" ? "Under way" : words(body.terraforming));
 	}
 	if (node.orbit !== "unknown") {
-		const ls = node.semiMajorAxis * lightSecondsPerAu;
-		put("Orbit", ls >= 1 ? lightSeconds(ls) : `${whole(node.semiMajorAxis * kmPerAu)} km`, `Semi-major axis: ${rounded(node.semiMajorAxis)} au, or ${whole(node.semiMajorAxis * kmPerAu)} km`);
+		put("Orbit", distance(node.semiMajorAxis), `Semi-major axis: ${exactDistance(node.semiMajorAxis)}`);
 		const days = Math.abs(node.period);
-		if (Number.isFinite(days) && days > 0) put("Year", days < 2 ? `${tenth(days * 24)} hours` : days < 1_000 ? `${tenth(days)} days` : `${rounded(days / 365.25)} years`, node.period < 0 ? "It moves backwards." : undefined);
+		if (Number.isFinite(days) && days > 0) put("Year", inYears(days), node.period < 0 ? "It moves backwards." : undefined);
 		put("Eccentricity", hundredth(node.eccentricity));
 	}
 	return facts;
@@ -120,6 +179,13 @@ export function bodyFacts(model: SystemModel, index: number): Fact[] {
 
 /** What to know about the place where a body is drawn, unless it is exact. */
 export function placeNote(model: SystemModel, index: number, time = Date.now()): string | undefined {
+	const { pair } = model.entries[index]!;
+	if (pair) {
+		const both = pair.map(at => model.orrery.nodes[at]!), places = both.map(one => placeAt(one, time));
+		if (both.some(one => one.orbit === "unknown")) return "Nobody has reported the orbits of both, so not all of the pair is in the orrery.";
+		if (places.includes("unknown")) return "Nobody knows where on their orbits they are, so only the orbits are shown.";
+		return places.includes("approximate") ? "Their places at this time are estimates." : undefined;
+	}
 	const node = model.orrery.nodes[index]!;
 	if (node.parent < 0) return undefined;
 	if (node.orbit === "unknown") return "Nobody has reported its orbit, so it isn't in the orrery.";

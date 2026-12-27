@@ -182,6 +182,10 @@ Lift before switching between tilt and the other gestures. The flat map keeps it
   real disc is larger. "Larger bodies" keeps the distances and draws bodies larger as long as there is room, until their real
   size takes over close up. On the way in they start as points and grow until the whole system is in view. "Compressed"
   (`layout.ts`) moves everything closer together. The browser remembers the choice.
+- Two stars that circle each other are a pair (`pair` in `system.ts`), and so are a pair and a third star, or two pairs. The
+  first view shows the pair of the main star with both orbits, as much of what orbits both as leaves the two apart, and a
+  mark with a name on their barycenter. A pair can be selected everywhere, like a body: in the address it is the number of
+  its barycenter. Its facts have a button that picks the speed at which one can see the two move.
 - `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
   which loads when a system is selected. After an update an open page gets the new one. Raise `engineVersion` in
   `settings.ts` when a change needs both, and an older page then shows the flat map and asks to be reloaded.

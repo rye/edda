@@ -219,7 +219,8 @@ test("the star is in one place on the map and in the orrery in every picture of 
 				at = along(at, 1000 / 60, 1, at.share < waitShare || pictures >= wait);
 				if (at.waits) pictures++;
 				const { onMap, inOrrery } = starOnBoth(scene, base, view, rest, at.share);
-				expect(apartBy(onMap, inOrrery)).toBeLessThan(0.01);
+				// The last picture can be past the blend, where the middle moves on to that of the system.
+				if (at.share < blendEnd) expect(apartBy(onMap, inOrrery)).toBeLessThan(0.01);
 				if (at.waits && before && pictures > 1) expect(apartBy(onMap, before)).toBe(0);
 				if (before) expect(apartBy(onMap, before)).toBeLessThan(25);
 				before = onMap;

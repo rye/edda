@@ -2,15 +2,15 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bodyFacts, gaps, landingText, placeNote } from "../src/next/orrery/facts";
 import { compressedLayout, trueLayout } from "../src/next/orrery/layout";
-import { chartOf, groundText, namesOn, stepOn, type Chart } from "../src/next/orrery/map-layout";
+import { chartOf, groundText, namesOn, spotAt, stepOn, type Chart } from "../src/next/orrery/map-layout";
 import { bringIn, farthest, firstView, wholeZoom, zoomAt } from "../src/next/orrery/map-view";
 import { readSystem, type OrreryRecord, type SystemStation } from "../src/next/orrery/system";
 import { SystemMap } from "../src/next/orrery/system-map";
 import { hiddenAt } from "../src/next/orrery/scene";
 import { closeBinary, largeSystem, missingElements, singleStar } from "./orrery-fixtures";
-import { binary, showcase } from "./orrery-showcase";
+import { binary, eccentric, quadruple, showcase, triple } from "./orrery-showcase";
 
-const records: OrreryRecord[] = [showcase, binary, singleStar, closeBinary, largeSystem, missingElements];
+const records: OrreryRecord[] = [showcase, binary, singleStar, closeBinary, largeSystem, missingElements, triple, eccentric, quadruple];
 const models = records.map(readSystem);
 const [halcyon] = models as [ReturnType<typeof readSystem>];
 const at = (model: typeof halcyon, name: string) => model.entries.findIndex(entry => entry.name === name);
@@ -76,6 +76,46 @@ test("arrow keys go along the lines of the map, on a phone too", () => {
 	expect([go(tall, "1", "ArrowDown"), go(tall, "3", "ArrowRight"), go(tall, "3 a", "ArrowLeft"), go(tall, "4 c", "ArrowDown")]).toEqual(["2", "3 a", "3", "4 c a"]);
 	const twin = models[1]!;
 	expect(twin.entries[stepOn(chartOf(twin, 1_360, 700), at(twin, "A"), "ArrowDown")]?.name).toBe("B");
+});
+
+test("the keys go from a star to the name of its pair, on to the pair around that, and back to either star", () => {
+	const model = readSystem(quadruple);
+	for (const [width, height, [back, on, up, down]] of [[1_360, 700, ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]], [340, 560, ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]]] as const) {
+		const chart = chartOf(model, width, height);
+		const go = (name: string, key: Parameters<typeof stepOn>[2]) => model.entries[stepOn(chart, at(model, name), key)]?.name;
+		expect([go("A", back), go("A + B", back)]).toEqual(["A + B", "AB + CD"]);
+		expect(go("AB + CD", back)).toBeUndefined();
+		expect([go("AB + CD", on), go("AB + CD", down), go("C + D", up), go("C + D", down), go("D", back)]).toEqual(["A + B", "C + D", "C", "D", "C + D"]);
+	}
+});
+
+test("the name of each pair of stars is on its bracket, clear of all bodies, of other brackets and of other names", () => {
+	for (const model of models) for (const [width, height] of screens) for (const names of [false, true]) {
+		const chart = chartOf(model, width, height, names), { zoom } = firstView(chart, { left: 0, top: 0, right: width, bottom: height });
+		expect([...chart.pairs.keys()]).toHaveLength(model.entries.filter(({ pair }) => pair).length);
+		const pairs = [...chart.pairs.values()];
+		for (const pair of pairs) {
+			// Names keep their size on the screen, whatever the zoom.
+			const [halfX, halfY] = [(model.entries[pair.index]!.name.length * 7 + 14) / 2 / zoom, 9 / zoom];
+			for (const { x, y, r } of chart.bodies.values()) expect(Math.hypot(Math.max(0, Math.abs(x - pair.x) - halfX), Math.max(0, Math.abs(y - pair.y) - halfY))).toBeGreaterThan(r);
+			for (const other of pairs) if (other !== pair) expect(Math.abs(other.x - pair.x) > halfX || Math.abs(other.y - pair.y) > halfY).toBe(true);
+			// It is on the line that goes from one of the two to the other, and no other such line crosses it.
+			const across = chart.down ? "y" : "x", along = chart.down ? "x" : "y", [halfAcross, halfAlong] = chart.down ? [halfY, halfX] : [halfX, halfY];
+			const on = chart.links.filter(({ kind, points: [from, to] }) => kind === "pair" && from![across] === to![across] && Math.abs(from![across] - pair[across]) < halfAcross
+				&& Math.min(from![along], to![along]) < pair[along] + halfAlong && Math.max(from![along], to![along]) > pair[along] - halfAlong);
+			expect([model.name, width, on.length, on[0]?.points[0]![across]]).toEqual([model.name, width, 1, pair[across]]);
+			for (const one of pair.joins) expect(spotAt(chart, one)).toBeDefined();
+		}
+	}
+});
+
+test("somebody can select a pair on the map, which says what it is", () => {
+	const model = readSystem(triple);
+	const text = renderToStaticMarkup(<SystemMap model={model} selected={at(model, "A + B")} select={() => {}} engine={{ current: undefined }} drawn frame={{ width: 1_440, height: 840, above: 60, below: 0, right: 0, low: 0 }} names={false} zoomOut={() => {}} />);
+	const labels = [...text.matchAll(/class="orr-spot-pair" data-index="\d+" aria-pressed="(\w+)" aria-label="([^"]*)"/g)].map(([, pressed, label]) => [pressed, label]);
+	expect(labels.toSorted()).toEqual([["false", "Amber Verge AB + C, Group of 3 stars"], ["true", "Amber Verge A + B, Pair of stars, circles a common center with C"]]);
+	expect(text).toContain("Amber Verge A, G0 V star, circles a common center with B");
+	expect(text).toContain("Amber Verge AB 3, Icy body, orbits A + B, ships can land");
 });
 
 const station = (id: string, type: string, body_id: number): SystemStation => ({ id, name: `Place ${id}`, type, body_id });

@@ -11,9 +11,9 @@ import { ease } from "../explorer/camera";
 import { StarField } from "../ui/art";
 import { BodyArt } from "./disc";
 import type { Engine, MapView } from "./engine";
-import { className, landable, landingText, lifeSigns, ringClass, stationType, surfacePorts } from "./facts";
+import { bodyFacts, kindName, landable, landingText, lifeSigns, ringClass, stationType, surfacePorts } from "./facts";
 import { css, ringLook } from "./looks";
-import { chartOf, groundText, namesOn, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
+import { chartOf, groundText, namesOn, spotAt, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
 import { beyond, bringIn, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
 import { useSystemTouch } from "./use-system-touch";
@@ -40,6 +40,8 @@ type Pointed = { body: number } | { station: number } | { belt: number };
 
 const glideMs = 420;
 const panPixels = 60;
+/** Half of the name of a pair on the screen, about. */
+const pairHalf = { x: 20, y: 10 };
 /** How far beside a body a finger still means it. */
 const fingerReach = 22;
 const margin = { side: 26, end: 18 };
@@ -106,9 +108,10 @@ function described(model: SystemModel, index: number) {
 	const entry = model.entries[index]!;
 	const { parent } = model.orrery.nodes[index]!;
 	const host = parent >= 0 ? model.entries[parent]! : undefined;
+	const partner = host?.pair?.find(one => one !== index);
 	return [
-		entry.fullName, className(entry.body),
-		host?.kind === "barycenter" ? "circles others with its partner" : host ? `orbits ${host.name}` : entry.kind === "star" ? undefined : "nobody has reported what it orbits",
+		entry.fullName, kindName(model, index),
+		host?.pair?.includes(index) ? `circles a common center with ${model.entries[partner!]!.name}` : host?.kind === "barycenter" && !host.pair ? "circles others with its partner" : host ? `orbits ${host.name}` : entry.kind === "star" || entry.pair ? undefined : "nobody has reported what it orbits",
 		landingText(entry)?.toLowerCase(), lifeSigns(entry) && "signs of life",
 		entry.stations.length > 0 && `${entry.stations.length === 1 ? "station" : "stations"}: ${entry.stations.slice(0, 8).map(({ name }) => name ?? "unnamed").join(", ")}${entry.stations.length > 8 ? ` and ${entry.stations.length - 8} more` : ""}`,
 	].filter(Boolean).join(", ");
@@ -124,6 +127,8 @@ const Buttons = memo(function Buttons({ chart, model, selected, tab, all }: { ch
 			<span className="orr-spot-name" aria-hidden="true">{model.entries[index]!.name}</span>
 		</button>;
 	})}
+		{[...chart.pairs.values()].map(({ index, x, y }) => <button key={index} type="button" className="orr-spot-pair" data-index={index} aria-pressed={index === selected} aria-label={described(model, index)}
+			tabIndex={index === tab ? 0 : -1} style={{ left: x, top: y }}><span aria-hidden="true">{model.entries[index]!.name}</span></button>)}
 		{chart.stations.map(({ station, rest, ground, side, x, y, r }, place) => <span key={station.id} className="orr-spot orr-spot-station" data-station={place} style={{ left: x, top: y, "--r": `${r}px`, "--hx": `${r}px`, "--hy": `${r}px` } as CSSProperties}>
 			{(all || ground) && <span className="orr-spot-name" data-side={side}>{ground ? groundText(rest.length + 1) : rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
 		</span>)}
@@ -146,8 +151,8 @@ function Card({ model, chart, pointed }: { model: SystemModel; chart: Chart; poi
 	}
 	if ("belt" in pointed) return <strong>{ringClass(chart.belts[pointed.belt]!.ring)} belt</strong>;
 	const entry = model.entries[pointed.body]!;
-	const facts = quick(entry);
-	return <><strong>{entry.fullName}</strong><span>{className(entry.body)}</span>{facts && <small>{facts}</small>}
+	const facts = entry.pair ? bodyFacts(model, pointed.body).filter(({ label }) => label === "Average distance" || label === "Period").map(({ label, value }) => `${label}: ${value}`).join(" · ") : quick(entry);
+	return <><strong>{entry.fullName}</strong><span>{kindName(model, pointed.body)}</span>{facts && <small>{facts}</small>}
 		{listed(entry.stations.map(({ name }) => name ?? "Unnamed station")).map((name, place) => <small key={place} className="orr-card-station">{name}</small>)}</>;
 }
 
@@ -183,7 +188,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 			if (current.named !== zoom || current.chart !== chart) {
 				const found = namesOn(chart, zoom, index => model.entries[index]!.name === model.name ? "" : model.entries[index]!.name);
 				current.names = [];
-				for (const button of layer.querySelectorAll<HTMLElement>("[data-index]")) {
+				for (const button of layer.querySelectorAll<HTMLElement>(".orr-spot[data-index]")) {
 					const { index, level } = button.dataset;
 					const named = found.get(Number(index)), side = named?.side;
 					button.toggleAttribute("data-named", !!named);
@@ -225,7 +230,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	// The selected body stays clear of the panel that tells about it.
 	const { right } = frame;
 	useEffect(() => {
-		const body = chart.bodies.get(selected);
+		const body = spotAt(chart, selected);
 		if (body) glide(bringIn(chart, areaOf(latest.current.frame), at.current.view, body));
 		else show(inArea(chart, areaOf(latest.current.frame), at.current.view));
 	}, [chart, selected, right, below, drawn, glide, show]);
@@ -303,7 +308,11 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	const closeTo = (pixel: { x: number; y: number }): Pointed | undefined => {
 		const { x, y, zoom } = at.current.view;
 		const [nearest] = [...chart.bodies.values()].map(body => ({ body: body.index, away: Math.hypot(body.x * zoom + x - pixel.x, body.y * zoom + y - pixel.y) - body.r * zoom })).sort((a, b) => a.away - b.away);
-		return nearest && nearest.away <= fingerReach ? { body: nearest.body } : undefined;
+		const [pair] = [...chart.pairs.values()].map(one => ({
+			body: one.index, away: Math.hypot(Math.max(0, Math.abs(one.x * zoom + x - pixel.x) - pairHalf.x), Math.max(0, Math.abs(one.y * zoom + y - pixel.y) - pairHalf.y)),
+		})).sort((a, b) => a.away - b.away);
+		const meant = pair && (!nearest || pair.away < nearest.away) ? pair : nearest;
+		return meant && meant.away <= fingerReach ? { body: meant.body } : undefined;
 	};
 	const pointAt = (next: Pointed | undefined) => setPointed(before => JSON.stringify(before) === JSON.stringify(next) ? before : next);
 	const onKeyDown = (event: KeyboardEvent) => {
@@ -330,7 +339,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	useLayoutEffect(() => {
 		const element = card.current;
 		if (!element || !pointed) return;
-		const spot = "body" in pointed ? chart.bodies.get(pointed.body) : "station" in pointed ? chart.stations[pointed.station] : chart.belts[pointed.belt];
+		const spot = "body" in pointed ? spotAt(chart, pointed.body) : "station" in pointed ? chart.stations[pointed.station] : chart.belts[pointed.belt];
 		if (!spot) return;
 		const { view } = at.current;
 		const area = areaOf(frame);
@@ -343,7 +352,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		element.style.top = `${Math.min(area.bottom - offsetHeight, Math.max(area.top, right || x - reachX - offsetWidth >= area.left ? y - offsetHeight / 2 : y + reachY))}px`;
 	});
 
-	const tab = chart.bodies.has(focused) ? focused : chart.bodies.has(selected) ? selected : model.order[0]!;
+	const tab = spotAt(chart, focused) ? focused : spotAt(chart, selected) ? selected : model.order[0]!;
 	const page = (side: Side) => panBy(side === "left" ? width * 0.7 : side === "right" ? -width * 0.7 : 0, side === "top" ? height * 0.55 : side === "bottom" ? -height * 0.55 : 0, true);
 	return <>
 		<div className="orr-map-ground" aria-hidden="true">
@@ -384,7 +393,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				if (press.current) return;
 				// At once, so that what has the focus is never out of sight.
 				halt();
-				show(bringIn(chart, areaOf(frame), at.current.view, chart.bodies.get(spot.body)!));
+				show(bringIn(chart, areaOf(frame), at.current.view, spotAt(chart, spot.body)!));
 				// The map can be a part of a page, which scrolled to where the body was before.
 				event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 			}}
@@ -394,7 +403,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				const spot = press.current?.body ?? spotOf(event.target);
 				press.current = undefined;
 				const index = !spot ? -1 : "body" in spot ? spot.body : "station" in spot ? chart.stations[spot.station]!.host : chart.belts[spot.belt]!.star;
-				if (index >= 0 && model.entries[index]!.kind !== "barycenter") select(index);
+				if (index >= 0 && (model.entries[index]!.kind !== "barycenter" || model.entries[index]!.pair)) select(index);
 			}}
 			onDoubleClick={event => { if (!spotOf(event.target)) glide(firstView(chart, areaOf(frame, false))); }}>
 			<p id="orr-map-help" className="visually-hidden">Drag to pan, flick to glide and pinch to zoom. Arrow keys go along the lines from body to body. Enter tells more about one. Plus and minus zoom, 0 shows the whole system.</p>
@@ -420,7 +429,7 @@ export function MapLegend() {
 			<li>{drawing(<g transform="translate(18 12)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /></g>)}Ships can land</li>
 			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g>)}Ships can land, with a port or settlement</li>
 			<li>{drawing(<path className="orr-lives" d={leaf} transform="translate(11 5)" />)}Signs of life</li>
-			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle each other</li>
+			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle a common center</li>
 			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li>
 		</ul>
 		<p>Planets are in order of distance, and larger ones are drawn larger. Nothing is to scale. Where a mark is missing, it can also be that nobody has reported it.</p>

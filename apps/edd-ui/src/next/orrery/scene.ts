@@ -6,7 +6,7 @@ import type { Viewport } from "../explorer/camera";
 import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
 import { offsetAt } from "./orbits";
-import { clearOf, drawnPart, drawnSize, enlarged, firstFrame, grownAt, pixelScale, sizesOf, standsForPair, starRings, whole, type Frame, type Sizes } from "./sizes";
+import { clearOf, drawnPart, drawnSize, enlarged, firstFrame, grownAt, pixelScale, sizesOf, starRings, whole, type Frame, type Sizes } from "./sizes";
 import { sharesOf, type Shares } from "./settings";
 import { hostOf, kmPerAu, type SystemModel } from "./system";
 
@@ -244,6 +244,26 @@ export class Scene {
 		return flat;
 	}
 
+	/** Whether two stars show as two, with their barycenter in between. */
+	resolved(index: number): boolean {
+		const { pair } = this.model.entries[index]!;
+		if (!pair) return false;
+		const shows = (at: number): boolean => this.model.entries[at]!.kind === "barycenter" ? this.model.entries[at]!.children.some(shows) : this.shown.visible[at]! >= 0.9;
+		return pair.every(shows);
+	}
+
+	/** What a star on the screen is: itself, or the pair that it stands for as long as the other one can't be told apart from it. */
+	meant(index: number): number {
+		const { entries, orrery: { nodes } } = this.model;
+		let at = index;
+		for (;;) {
+			const { parent } = nodes[at]!;
+			const pair = parent < 0 ? undefined : entries[parent]!.pair;
+			if (!pair?.includes(at) || !pair.every(one => this.placeOf(one)) || this.resolved(parent)) return at;
+			at = parent;
+		}
+	}
+
 	/** Tells `add` about all orbits and belts that show, as short lines on the screen. */
 	trace(view: Lens, add: (x0: number, y0: number, x1: number, y1: number) => void) {
 		const { entries, orrery: { nodes } } = this.model;
@@ -280,7 +300,7 @@ export class Scene {
 		const { layout, sizes, shown: { size } } = this;
 		const { parent, partner, semiMajorAxis } = nodes[index]!;
 		if (parent < 0 || Number.isNaN(sizes.nearest[index]!)) return 1;
-		if (standsForPair(this.model, layout.radius, index)) return 1;
+		if (sizes.leads[index]) return 1;
 		const by = layout.orbit[index]!;
 		let away = sizes.nearest[index]! * by;
 		// Real rings cover nothing that is not inside of them. Enlarged ones would be drawn over it.
@@ -307,7 +327,7 @@ export class Scene {
 		const { kind } = this.model.entries[index]!;
 		if (parent < 0 || kind === "star" || kind === "barycenter") return 1;
 		// From afar, the larger one of a pair stands for both.
-		if (standsForPair(this.model, this.layout.radius, index)) return this.orbitShows(parent, view) || +(nodes[parent]!.parent < 0);
+		if (this.sizes.leads[index]) return this.orbitShows(parent, view) || +(nodes[parent]!.parent < 0);
 		const depth = this.shown.screen[index * 3 + 2]!;
 		return Math.max(this.orbitShows(index, view), smooth(2.5, 4.5, depth > 0 ? this.layout.radius[index]! * view.focal / depth : 0));
 	}
@@ -318,9 +338,12 @@ export class Scene {
 		const node = this.model.orrery.nodes[index]!;
 		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!)) return 0;
 		const depth = Math.max(screen[node.parent * 3 + 2]!, view.distance * 0.05);
-		const across = node.semiMajorAxis * this.layout.orbit[index]! * view.focal / depth;
+		// The orbits of two stars belong together, so the small one of the heavier star shows with the other one.
+		const { nodes } = this.model.orrery, both = this.model.entries[node.parent]!.pair?.includes(index) && node.partner >= 0;
+		const axis = node.semiMajorAxis * this.layout.orbit[index]! + (both ? nodes[node.partner]!.semiMajorAxis * this.layout.orbit[node.partner]! : 0);
+		const across = axis * view.focal / depth;
 		const [from, to] = orbitAppears.larger.map((pixels, end) => pixels + (orbitAppears.exact[end]! - pixels) * this.exact);
-		return smooth(from!, to!, across) * this.shown.clear[index]!;
+		return smooth(from!, to!, across) * this.shown.clear[index]! * (both ? this.shown.clear[node.partner]! : 1);
 	}
 
 	/** How far the rings of a body reach, in radii of it. */
@@ -345,6 +368,26 @@ export class Scene {
 		if (index === Math.max(0, this.model.orrery.root) && !near) return fitDistance(this.extent, viewport);
 		const body = this.layout.radius[index]! * this.ringed(index) * 1.7;
 		return fitDistance(near ? body : Math.max(body, Math.min(this.reach(index), this.frame(index, viewport).limit)), viewport, 0.16);
+	}
+
+	/** What the orbits of both of a pair take, or undefined if nobody knows them. */
+	pairFrame(index: number): Frame | undefined {
+		const limit = Math.max(...this.model.entries[index]!.pair?.map(one => this.sizes.farthest[one]!) ?? [NaN]);
+		return limit > 0 ? { focus: index, limit } : undefined;
+	}
+
+	/** How much of the mark on a barycenter shows: none unless there is room for it between the two stars. */
+	markShows(index: number, view: Lens) {
+		const depth = this.shown.screen[index * 3 + 2]!;
+		if (!(depth > 0) || !this.resolved(index)) return 0;
+		const { layout, model: { entries, orrery: { nodes } } } = this;
+		return smooth(12, 22, entries[index]!.pair!.reduce((sum, one) => sum + nodes[one]!.semiMajorAxis * layout.orbit[one]!, 0) * view.focal / depth);
+	}
+
+	/** The star that stands for a pair as long as the two can't be told apart. */
+	standIn(index: number): number {
+		const { pair } = this.model.entries[index]!;
+		return pair ? this.standIn(pair.find(one => this.sizes.leads[one]) ?? pair[0]) : index;
 	}
 
 	/** How far each body gets from one that it orbits, directly or not. NaN if it doesn't. */

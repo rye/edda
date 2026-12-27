@@ -11,7 +11,7 @@
  */
 import type { Viewport } from "../explorer/camera";
 import { radiusKm, ringReach } from "./layout";
-import { hasStar, kmPerAu, type SystemModel } from "./system";
+import { hasStar, inPair, kmPerAu, type SystemModel } from "./system";
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const smooth = (from: number, to: number, value: number) => {
@@ -31,6 +31,8 @@ const leastStar = 5.5;
 const ofGap = 0.42, ofGapRinged = 0.85;
 /** The parts of the gap between a star and its innermost planet that each of them may fill. */
 const ofInnermost = { star: 0.42, planet: 0.28 };
+/** The part of the least distance between two stars that each of them may fill, so that both of their orbits are in view. */
+const ofPair = 0.2;
 
 export type Sizes = {
 	/** In pixels. 0 for what is not a body. */
@@ -45,6 +47,8 @@ export type Sizes = {
 	readonly ringed: Float64Array;
 	/** How far the rings of a star may reach, in astronomical units: a part of the way to the first planet outside of them. */
 	readonly ringRoom: Float64Array;
+	/** 1 for the one of a pair that stands for both from afar: the one with the main star, or else the larger one. */
+	readonly leads: Uint8Array;
 };
 /** What goes around a star or, if it is one of a pair, around both of them. */
 function aroundStar({ orrery: { nodes }, entries }: SystemModel, index: number) {
@@ -59,6 +63,13 @@ export function sizesOf(model: SystemModel): Sizes {
 	const nearest = Float64Array.from(nodes, ({ parent, semiMajorAxis, eccentricity }) => parent >= 0 && semiMajorAxis > 0 ? semiMajorAxis * (1 - eccentricity) : NaN);
 	const farthest = Float64Array.from(nodes, ({ parent, semiMajorAxis, eccentricity }) => parent >= 0 && semiMajorAxis > 0 ? semiMajorAxis * (1 + eccentricity) : NaN);
 	const ringed = Float64Array.from(entries, ringReach);
+	const radius = Float64Array.from(entries, radiusKm), leads = new Uint8Array(count);
+	const mains = new Set<number>();
+	for (let at = model.order[0] ?? -1; at >= 0; at = nodes[at]!.parent) mains.add(at);
+	for (let index = count - 1; index >= 0; index--) for (const child of entries[index]!.kind === "barycenter" ? entries[index]!.children : []) radius[index] = Math.max(radius[index]!, radius[child]!);
+	nodes.forEach(({ partner }, index) => {
+		if (partner >= 0) leads[index] = +(mains.has(index) || !mains.has(partner) && (radius[index]! > radius[partner]! || radius[index] === radius[partner] && index < partner));
+	});
 	const room = new Float64Array(count).fill(Infinity);
 	for (let index = 0; index < count; index++) {
 		const { parent, partner, semiMajorAxis } = nodes[index]!;
@@ -84,13 +95,7 @@ export function sizesOf(model: SystemModel): Sizes {
 		const away = [...own.map(child => nearest[child]!), ...both.map(child => nearest[child]! - farthest[index]!)].filter(away => away > reach);
 		ringRoom[index] = Math.max(reach, Math.min(...away) * ofInnermost.star);
 	}
-	return { wished, room, nearest, farthest, ringed, ringRoom };
-}
-
-/** Whether a body of a pair is the one that stands for both. */
-export function standsForPair({ orrery: { nodes } }: SystemModel, radius: ArrayLike<number>, index: number) {
-	const { partner } = nodes[index]!;
-	return partner >= 0 && (radius[index]! > radius[partner]! || radius[index] === radius[partner] && index < partner);
+	return { wished, room, nearest, farthest, ringed, ringRoom, leads };
 }
 
 /** Drawings are smaller where there is less space for them. */
@@ -126,12 +131,15 @@ export function enlarged(model: SystemModel, { wished, room, nearest, farthest }
 	if (entry.kind === "star") {
 		pixels = wish;
 		const { own, both } = aroundStar(model, index);
-		for (const child of [...own, ...both]) {
-			const away = (nearest[child]! - (both.includes(child) ? farthest[index]! : 0)) * scale;
-			const least = Math.min(leastStar * by, wish);
-			// One that has no room anyway takes none from the star, which gives way over a good part of the zoom.
-			if (away > 0) pixels = Math.min(pixels, wish * (clamp(away * ofInnermost.star, least, wish) / wish) ** smooth(Math.log(0.5 * least), Math.log(2 * least), Math.log(away)));
-		}
+		const least = Math.min(leastStar * by, wish);
+		// One that has no room anyway takes none from the star, which gives way over a good part of the zoom.
+		const leave = (away: number, part: number) => {
+			if (away > 0) pixels = Math.min(pixels, wish * (clamp(away * part, least, wish) / wish) ** smooth(Math.log(0.5 * least), Math.log(2 * least), Math.log(away)));
+		};
+		for (const child of own) leave(nearest[child]! * scale, ofInnermost.star);
+		for (const child of both) leave((nearest[child]! - farthest[index]!) * scale, ofInnermost.star);
+		const { partner } = model.orrery.nodes[index]!;
+		if (partner >= 0) leave((nearest[index]! + nearest[partner]!) * scale, ofPair);
 	}
 	return pixels / scale;
 }
@@ -162,16 +170,22 @@ export type Frame = {
 	readonly limit: number;
 };
 
+/** How many pixels are between the two stars of a first view at least, where they come closest. */
+const leastApart = 17;
 /**
  * What to look at first: usually everything, but if one far orbit would make all others
- * tiny, only most of them. `pixels` is how much of the screen there is around the middle.
+ * tiny, only most of them. If the main star is one of a pair, that is always the pair, with
+ * as much of what orbits both as leaves the two apart. `pixels` is how much of the screen
+ * there is around the middle.
  */
 export function firstFrame(model: SystemModel, sizes: Sizes, within: number, pixels: number, by = 1): Frame {
 	const { orrery: { nodes }, entries } = model;
-	const radius = Float64Array.from(entries, radiusKm);
+	const { leads } = sizes;
 	const deep = entries[within]!.kind === "planet";
 	// Two planets around each other are no first view of a system, however little room there is.
-	const middles = deep ? [within] : entries.filter(({ index, kind, children }) => kind !== "planet" && children.length && hasStar(model, index)).map(({ index }) => index);
+	const pairs: number[] = [];
+	for (let at = deep ? -1 : model.order[0] ?? -1; at >= 0; at = nodes[at]!.parent) if (entries[at]!.pair?.every(one => sizes.nearest[one]! > 0)) pairs.push(at);
+	const middles = deep ? [within] : pairs.length ? pairs : entries.filter(({ index, kind, children }) => kind !== "planet" && children.length && hasStar(model, index)).map(({ index }) => index);
 	let best: Frame = { focus: within, limit: Infinity }, most = -Infinity;
 	for (const focus of middles.length ? middles : [within]) {
 		const reach = new Float64Array(nodes.length).fill(NaN);
@@ -183,21 +197,25 @@ export function firstFrame(model: SystemModel, sizes: Sizes, within: number, pix
 			reach[index] = reach[parent]! + sizes.farthest[index]!;
 			if (entries[index]!.kind !== "barycenter") members.push(index);
 		}
-		for (const limit of new Set(members.map(index => reach[index]!))) {
+		const { pair } = entries[focus]!;
+		const least = pair && pairs.length ? Math.max(...pair.map(one => sizes.farthest[one]!)) : 0;
+		for (const limit of new Set([...least ? [least] : [], ...members.map(index => reach[index]!)])) {
 			const scale = pixels / limit;
 			const inside = members.filter(index => reach[index]! <= limit);
-			if (inside.length < members.length * 0.6) continue;
+			if (least ? limit < least || limit > least && pair!.reduce((sum, one) => sum + sizes.nearest[one]!, 0) * scale < leastApart : inside.length < members.length * 0.6) continue;
 			let worth = entries[focus]!.kind === "star" ? 1 : 0;
 			for (const index of members) {
 				const { parent, partner, semiMajorAxis } = nodes[index]!;
+				// What orbits one of a pair is no reason to leave out what orbits both.
+				if (least && entries[index]!.kind !== "star" && inPair(model, focus, index)) continue;
 				if (reach[index]! > limit) worth -= 0.12;
-				else if (standsForPair(model, radius, index) && parent === focus) worth++;
+				else if (leads[index] && parent === focus) worth++;
 				else {
-					const center = standsForPair(model, radius, index) ? parent : index;
+					const center = leads[index] ? parent : index;
 					const away = (partner >= 0 && center === index ? semiMajorAxis + nodes[partner]!.semiMajorAxis : sizes.nearest[center]!) * scale;
-					const least = entries[nodes[center]!.parent]!.kind === "planet" ? sizes.wished[nodes[center]!.parent]! * 0.6 : leastStar;
+					const drawn = entries[nodes[center]!.parent]!.kind === "planet" ? sizes.wished[nodes[center]!.parent]! * 0.6 : leastStar;
 					// What matters is whether one can tell what it is.
-					worth += away < 2 * least * by ? -0.75 : smooth(2.5, 8, Math.min(sizes.wished[index]!, sizes.room[index]! * scale / by));
+					worth += away < 2 * drawn * by ? -0.75 : smooth(2.5, 8, Math.min(sizes.wished[index]!, sizes.room[index]! * scale / by));
 				}
 			}
 			// The same from farther away is better.

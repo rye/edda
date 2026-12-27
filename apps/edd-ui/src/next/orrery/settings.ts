@@ -20,7 +20,12 @@ export const usualOptions: Options = { scale: "true", grid: true, stalks: false,
 export const speeds = [
 	{ rate: 1, name: "Real time" }, { rate: 3_600, name: "1 hour a second" }, { rate: 21_600, name: "6 hours a second" }, { rate: 86_400, name: "1 day a second" },
 	{ rate: 604_800, name: "1 week a second" }, { rate: 2_592_000, name: "30 days a second" }, { rate: 31_536_000, name: "1 year a second" },
+	{ rate: 315_360_000, name: "10 years a second" }, { rate: 3_153_600_000, name: "100 years a second" }, { rate: 31_536_000_000, name: "1,000 years a second" },
 ] as const;
+/** About how many seconds an orbit takes that somebody wants to watch. */
+const watchSeconds = 15;
+/** The speed at which an orbit of so many days is best to watch. */
+export const speedFor = (days: number) => speeds.map(({ rate }) => ({ rate, off: Math.abs(Math.log(Math.abs(days) * 86_400 / rate / watchSeconds)) })).reduce((best, next) => next.off < best.off ? next : best).rate;
 
 /** Milliseconds, like `Date.now()`, and simulated seconds in a second. */
 export type Clock = { time: number; rate: number; playing: boolean };

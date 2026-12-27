@@ -104,7 +104,7 @@
 }
 /* Tab goes on through the list by itself, and nothing may cover where it is. */
 .orr-strip:has(ol :focus-visible) .orr-strip-on { visibility: hidden; }
-.orr-strip li { flex: none; }
+.orr-strip li { position: relative; flex: none; padding-block-start: calc(var(--levels) * .4rem); }
 /* In the middle if there is room for all. */
 .orr-strip li:first-child { margin-inline-start: auto; }
 .orr-strip li:last-child { margin-inline-end: auto; }
@@ -117,6 +117,10 @@
 .orr-strip [data-kind=moon] button { min-width: 2.7rem; padding-inline: .25rem; }
 .orr-strip [data-kind=moon] .orr-strip-name { color: var(--orr-muted); font-size: .75rem; }
 .orr-strip button > .orr-disc { align-self: center; }
+/* The line over a pair of stars and what orbits one of them. */
+.orr-strip-pair { position: absolute; inset: calc(var(--level) * .4rem) 0 auto; height: .34rem; border-top: 1px solid var(--orr-link); pointer-events: none; }
+.orr-strip-pair[data-first] { inset-inline-start: 1rem; border-inline-start: 1px solid var(--orr-link); }
+.orr-strip-pair[data-last] { inset-inline-end: 1rem; border-inline-end: 1px solid var(--orr-link); }
 .orr-strip-name { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
 .orr-strip small { font-size: .7rem; line-height: 1.1; }
 .orr-strip-station { position: absolute; top: .45rem; right: .5rem; width: .42rem; height: .42rem; border: 1px solid var(--orr-second); rotate: 45deg; }
@@ -147,6 +151,7 @@
 .orr-facts section > ul { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .orr-facts section > ul small { display: block; }
 .orr-facts .orr-hot { color: var(--orr-text); }
+.orr .orr-watch { margin-top: .8rem; }
 .orr-note { margin-top: .7rem; padding: .4rem .65rem; border-inline-start: 2px solid var(--orr-accent); background: rgb(255 154 46 / 8%); font-size: .85rem; }
 .orr-age { margin-top: .8rem; color: var(--orr-muted); font-size: .78rem; }
 .orr-station { flex: none; width: 1.1rem; height: 1.1rem; color: var(--soft, #d6c8b6); }
@@ -184,6 +189,11 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-spot[data-index]:hover::before { border-color: rgb(255 154 46 / 55%); }
 .orr-spot[aria-pressed=true]::before { border-color: var(--orr-accent); }
 .orr-spot:focus-visible::before { border-color: var(--orr-accent); outline: calc(1.5px / var(--zoom)) solid var(--orr-accent); outline-offset: calc(2px / var(--zoom)); }
+/* The name of a pair of stars, on the bracket between them. */
+.orr .orr-spot-pair {
+	position: absolute; min-height: 0; padding: 0 .4rem; transform: translate(-50%, -50%) scale(calc(1 / var(--zoom))); border-color: var(--orr-link); border-radius: 999px; background: var(--orr-ground); font-size: 12px; line-height: 17px; white-space: nowrap;
+}
+.orr .orr-spot-pair[aria-pressed=true] { background: color-mix(in srgb, var(--orr-accent) 16%, var(--orr-ground)); border-color: var(--orr-accent); }
 .orr-spot-station { cursor: pointer; }
 .orr-spot-belt { position: absolute; translate: -50% -50%; cursor: pointer; }
 /* Names keep their size at any zoom. */

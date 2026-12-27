@@ -10,6 +10,7 @@ import { cameraOn, starSweep } from "../src/next/explorer/track";
 import { layerFromAggregate } from "../src/next/explorer/layers";
 import { staleThreshold } from "../src/next/explorer/stale";
 import { decodeTile, unknownDay } from "../src/next/explorer/tile-format";
+import { ageCases, ageView } from "./explorer-age-colors";
 import { buildPyramid, dayOf, encodeAggregate, fixtureMidnight, syntheticGalaxy } from "./explorer-fixtures";
 
 const canvas = document.createElement("canvas");
@@ -163,6 +164,16 @@ for (const mode of ["2d", "3d"] as const) {
 	check(known, { layer: "density", threshold }, ageTable[255]);
 	check(undated, { layer: "age", threshold }, unknownPixel);
 }
+// The colors of both age readings, from the same fixtures and written-out
+// colors as the CPU test.
+const ageChecks = ageCases();
+for (const { name, source, style, camera, color } of ageChecks) {
+	if (!gpu.draw(buildFrame(frame, [source], style), camera, ageView, 1)) throw new Error("Age color draw failed");
+	gl.readPixels(200, 150, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+	if (gl.getError() !== gl.NO_ERROR) throw new Error("Age color read failed");
+	if (color.some((value, c) => Math.abs(pixel[c] - value) > 3)) throw new Error(`${name}: expected ${color}, got ${pixel}`);
+}
+document.body.append(JSON.stringify({ ageColors: ageChecks.length }));
 // A single tall, narrow cell should have structure on both sides of its
 // mean when seen edge-on. Measure a vertical strip through its center.
 const column = decodeTile(encodeAggregate({ level: 4, x: 8, z: 4 }, 1, [

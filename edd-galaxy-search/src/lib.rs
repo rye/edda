@@ -54,7 +54,7 @@ pub use place::{
 };
 pub use rings::SellCoverage;
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
-pub use system::{BodyCount, Survey, SystemSearch, find_systems};
+pub use system::{BodyCount, CatalogState, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;
 
 /// The answer to a search near a point.

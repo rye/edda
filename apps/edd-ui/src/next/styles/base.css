@@ -7,7 +7,7 @@
 	accent-color: var(--accent);
 	scrollbar-color: var(--line-strong) transparent;
 	/* What gets the focus stays clear of the header, the phone's bar, and what a page itself keeps in view. */
-	scroll-padding-block: calc(5rem + var(--sticky, 0px)) calc(var(--bottom-bar) + 1rem);
+	scroll-padding-block: calc(var(--bar-height) + 1rem + var(--sticky, 0px)) calc(var(--bottom-bar) + 1rem);
 }
 *, ::before, ::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100dvh; -webkit-text-size-adjust: 100%; }
@@ -51,12 +51,11 @@ thead { position: sticky; top: 0; background: var(--panel); }
 .late { margin-top: .5rem; animation: late 0s 15s backwards; }
 @keyframes late { from { visibility: hidden; } }
 header.starting {
-	display: flex; align-items: center; gap: .6rem; min-height: 4rem; margin-bottom: .75rem;
+	display: flex; align-items: center; gap: .5rem; min-height: var(--bar-height); margin-bottom: .75rem;
 	background: var(--sunken); border-bottom: 1px solid var(--line); color: var(--accent);
-	font: 700 1.5rem/1 var(--display); letter-spacing: -.01em;
+	font: 700 1.3125rem/1 var(--display); letter-spacing: -.01em;
 }
-.starting svg { width: 1.9rem; height: 1.9rem; }
-@media (width < 48rem) { header.starting { min-height: 3.5rem; } }
+.starting svg { width: 1.6rem; height: 1.6rem; }
 
 @media (prefers-reduced-motion: reduce) {
 	*, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

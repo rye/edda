@@ -61,6 +61,8 @@
 	--page: 84rem;
 	--page-top: clamp(1.25rem, 3vw, 2.25rem);
 	--gap: clamp(1rem, .7rem + 1vw, 1.5rem);
+	/* The page header, which sticks to the top of every page. */
+	--bar-height: 3rem;
 	/* The bar that phones get at the bottom. */
 	--bottom-bar: 0px;
 }

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 #[path = "explorer/v2_tests.rs"]
 mod height;
+#[path = "explorer/v3_tests.rs"]
+mod unscanned;
 
 fn date(text: &str) -> NaiveDate {
 	NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("date")

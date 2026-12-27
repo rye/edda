@@ -26,6 +26,8 @@ pub(crate) const EDDN_STATUS: &str = "/v1/dashboard/galaxy/eddn-status";
 pub(crate) const EXPLORER: &str = "/v1/dashboard/galaxy/explorer";
 pub(crate) const TILES: &str = "/v1/dashboard/galaxy/explorer/tiles/";
 const MAX_LEVEL: i16 = 13;
+/// Tile formats that a client may ask for, from 1.
+const TILE_FORMATS: usize = 3;
 const MAX_QUEUED_TILES: usize = 16;
 const DEADLINE: Duration = Duration::from_secs(2);
 const STATUS_REUSE: Duration = Duration::from_secs(2);
@@ -45,7 +47,7 @@ const GENERATION: &str = r#"SELECT jsonb_build_object('status', 'available',
 		'completed_at', to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))::text,
 	manifest::text
 	FROM edda_galaxy.explorer_generation g
-	WHERE status = 'ready' AND format IN ($1, $2)
+	WHERE status = 'ready' AND format = ANY($1)
 		AND NOT (manifest @> '{"withdrawn":true}'::jsonb)
 	ORDER BY g.generation DESC LIMIT 1"#;
 // Only a published generation is immutable: a build may still rewrite its tiles.
@@ -61,8 +63,9 @@ type Cache<T> = Mutex<Option<(Instant, T)>>;
 pub(crate) struct Native {
 	pool: Option<PgPool>,
 	status: Cache<Status>,
-	/// One for each set of tile formats that a client may ask for.
-	manifests: [Cache<String>; 3],
+	/// One for each set of tile formats that a client may ask for: bit `f - 1` of the
+	/// index is format `f`.
+	manifests: [Cache<String>; 1 << TILE_FORMATS],
 	tiles: Semaphore,
 }
 
@@ -142,25 +145,20 @@ impl Native {
 			.flat_map(|query| &query.0)
 			.filter(|(key, _)| key == "formats")
 			.map(|(_, value)| value.as_str());
-		let selected = match (formats.next().unwrap_or("1"), formats.next()) {
-			("1", None) => Some((0, 1, 1)),
-			("2", None) => Some((1, 2, 2)),
-			("1,2" | "2,1", None) => Some((2, 1, 2)),
-			_ => None,
-		};
-		let Some((slot, first, second)) = selected else {
+		let (selected, more) = (formats.next().unwrap_or("1"), formats.next());
+		let Some(set) = tile_formats(selected).filter(|_| more.is_none()) else {
 			return json(StatusCode::BAD_REQUEST, r#"{"error":"invalid_formats"}"#);
 		};
 		let Some(pool) = &self.pool else {
 			return json(StatusCode::OK, NOT_CONFIGURED);
 		};
-		let mut cache = self.manifests[slot].lock().await;
+		let mut cache = self.manifests[set].lock().await;
 		if let Some((at, body)) = &*cache
 			&& at.elapsed() < MANIFEST_REUSE
 		{
 			return json(StatusCode::OK, body.clone());
 		}
-		let body = match timeout(DEADLINE, generation(pool, first, second)).await {
+		let body = match timeout(DEADLINE, generation(pool, set)).await {
 			Ok(Ok(body)) => body,
 			_ => r#"{"status":"unavailable"}"#.into(),
 		};
@@ -322,14 +320,30 @@ impl Status {
 	}
 }
 
-async fn generation(pool: &PgPool, first: i16, second: i16) -> sqlx::Result<String> {
+/// The set of formats in a list such as "1,2", with none of them twice.
+fn tile_formats(list: &str) -> Option<usize> {
+	list.split(',').try_fold(0, |set, format| {
+		let bit = match format {
+			"1" => 1,
+			"2" => 2,
+			"3" => 4,
+			_ => return None,
+		};
+		(set & bit == 0).then_some(set | bit)
+	})
+}
+
+async fn generation(pool: &PgPool, set: usize) -> sqlx::Result<String> {
 	let mut db = pool.acquire().await?;
 	if !exists(&mut db, "edda_galaxy.explorer_generation").await? {
 		return Ok(r#"{"status":"migration_required"}"#.into());
 	}
+	let formats: Vec<i16> = (1..)
+		.take(TILE_FORMATS)
+		.filter(|format| set & (1 << (format - 1)) != 0)
+		.collect();
 	let row: Option<(String, String)> = sqlx::query_as(GENERATION)
-		.bind(first)
-		.bind(second)
+		.bind(formats)
 		.fetch_optional(&mut *db)
 		.await?;
 	Ok(row.map_or_else(

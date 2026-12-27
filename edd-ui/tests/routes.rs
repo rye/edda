@@ -309,7 +309,10 @@ async fn validates_explorer_requests() {
 	for (suffix, status) in [
 		("", 200),
 		("?formats=1%2C2", 200),
-		("?formats=3", 400),
+		("?formats=3,1,2", 200),
+		("?formats=4", 400),
+		("?formats=1,1", 400),
+		("?formats=", 400),
 		("?formats=1&formats=2", 400),
 		("/tiles/1/0/0/0", 404),
 		("/tiles/1/0/1/0", 400),

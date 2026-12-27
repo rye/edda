@@ -131,6 +131,7 @@ pub(super) fn summarize(
 		p.systems = Some(systems.len() as u64);
 		p.populated = systems.iter().filter(|s| s.populated()).count() as u64;
 		p.population_unknown = systems.iter().filter(|s| !s.population_known()).count() as u64;
+		p.unscanned = systems.iter().filter(|s| s.unscanned()).count() as u64;
 		p.min_y = systems.iter().map(|s| s.y).reduce(f32::min);
 		p.max_y = systems.iter().map(|s| s.y).reduce(f32::max);
 		if last_save.elapsed() >= Duration::from_secs(2) {

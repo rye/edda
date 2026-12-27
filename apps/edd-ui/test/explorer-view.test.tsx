@@ -284,7 +284,7 @@ test("a new generation replaces the whole map even when the root has the same ke
 test("a transient unavailable manifest keeps the drawn generation, and a definite state replaces it", async () => {
 	const options: { explorer: Explorer } = { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } };
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", options, async ({ get, waitFor, client, fetched }) => {
-		const manifests = () => fetched.filter(entry => entry.path === "/v1/dashboard/galaxy/explorer?formats=1,2").length;
+		const manifests = () => fetched.filter(entry => entry.path === "/v1/dashboard/galaxy/explorer?formats=1,2,3").length;
 		const refetch = () => act(async () => { await client.invalidateQueries({ queryKey: ["explorer-manifest"] }); });
 		await waitFor(() => get(".explorer-about")!.textContent!.includes("1 tile · 4 points"));
 		const requests = tileRequests(fetched).length;

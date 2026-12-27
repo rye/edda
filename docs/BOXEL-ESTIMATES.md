@@ -26,7 +26,7 @@ cargo run -p edd-galaxy-search --example boxel_estimates -- d 15 -25 15 175 55 1
 The API answers the same JSON at `POST /v1/galaxy/search/boxel-estimates`, with the
 [reader credential and limits of the other searches](GALAXY-SEARCH.md) and the default
 time. The dashboard shows the answers as
-[exploration potential](EXPLORATION-POTENTIAL.md) on the galaxy map. There is no MCP
+[Estimate unlisted systems](EXPLORATION-POTENTIAL.md#estimate-unlisted-systems) on the galaxy map. There is no MCP
 tool for it.
 
 | Limit | Value |

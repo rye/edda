@@ -50,6 +50,11 @@ describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (n
 			'"started_at":"2026-12-01T00:00:00.250000Z","completed_at":"2026-12-01T02:30:00.000000Z",' +
 			'"manifest":{"y": {"min": -5000.5}, "big": 9007199254740993, "systems": "47000000"}}');
 		expect(JSON.parse(body).generation).toBe("9007199254740993");
+		await pool`INSERT INTO edda_galaxy.explorer_generation (generation, started_at, completed_at, format, status, manifest) VALUES
+			(9007199254740996, '2026-12-03 00:00:00+00', '2026-12-03 01:00:00+00', 3, 'ready', '{}')`;
+		const newest = async (formats: string) => JSON.parse(await (await feeds().manifest(false, new URLSearchParams({ formats }))).text()).generation;
+		expect([await newest("1,2"), await newest("1,2,3")]).toEqual(["9007199254740993", "9007199254740996"]);
+		await pool`DELETE FROM edda_galaxy.explorer_generation WHERE generation = 9007199254740996`;
 
 		const large = Bun.gzipSync(randomBytes(64 * 1024));
 		const small = Bun.gzipSync(new Uint8Array([1, 2, 3]));

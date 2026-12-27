@@ -52,7 +52,7 @@ export interface DrawTile {
 	/** Visibility of individual systems as this leaf approaches the refinement limit. */
 	detail?: number;
 	tile: Tile;
-	/** Realistic 3D only. Maximum span of band centers that fits below one CSS pixel. */
+	/** Measured 3D only. Maximum span of band centers that fits below one CSS pixel. */
 	mergeLy?: number;
 	bandWindow?: BandWindow;
 	/** Quadrants (bit `dz·2 + dx`) not to draw: replaced by loaded children or off screen. Always 0 for a leaf. */
@@ -227,9 +227,11 @@ const before = (a: Candidate, b: Candidate) =>
  * Refine projected cells larger than the pixel threshold while both
  * budgets hold. A step that would cross a budget keeps its parent. A
  * later, smaller step may still fit. The loaded root is always available.
+ * With `volume`, 3D goes by the measured heights of the cells, and single
+ * systems fade in: the realistic view and the exploration potential.
  */
-export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewport, lookup: TileLookup, budgets: Partial<Budgets> = {}, realistic = true): Selection {
-	const measured = realistic && camera.mode === "3d";
+export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewport, lookup: TileLookup, budgets: Partial<Budgets> = {}, volume = true): Selection {
+	const measured = volume && camera.mode === "3d";
 	const limits = { ...defaultBudgets, ...budgets };
 	const root = { level: 0, x: 0, z: 0 };
 	const rootKey = tileKey(root);
@@ -316,7 +318,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 			continue;
 		}
 		for (const request of wanted) requests.set(request.key, request);
-		if (realistic || camera.mode === "3d") refinements.push({ size: candidate.size, cost: nextTiles - tiles, points: nextPoints - points });
+		if (volume || camera.mode === "3d") refinements.push({ size: candidate.size, cost: nextTiles - tiles, points: nextPoints - points });
 		tiles = nextTiles;
 		points = nextPoints;
 		if (parentGone) draws.delete(candidate.key);
@@ -327,7 +329,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		for (const child of added) {
 			draws.set(child.key, {
 				key: child.key, tile: child.tile, hidden: 0, points: cost(child.tile),
-				detail: child.tile.kind === "leaf" && (realistic || camera.mode === "3d") ? candidate.size : undefined,
+				detail: child.tile.kind === "leaf" && (volume || camera.mode === "3d") ? candidate.size : undefined,
 			});
 			consider(child.id, child.key, child.tile);
 		}

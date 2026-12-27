@@ -693,6 +693,9 @@ Every system is in exactly one state. `catalog` accepts any of those it lists:
 | `inconsistent` | More stars and planets are cataloged than the reported total. | A honk can correct it |
 | `count_matches` | The total equals the number of cataloged stars and planets. | See `lacking_detail` |
 
+The [exploration potential](EXPLORATION-POTENTIAL.md#what-counts-as-a-star-without-a-scan) on the galaxy map shows the
+systems with `reported_total` null and `cataloged` 0. Those are the `undated` and `no_total` ones without a known star or planet.
+
 Mapping is a separate opportunity, whatever the state. A gap doesn't mean that
 nobody has been there: people explore without sending reports. So neither an
 undated system nor a missing body promises a discovery.

@@ -666,7 +666,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const numbered = showsPotential && !expedition && unscanned.length > 0 && settled.distance < 40 * spanOf(unscanned);
 	const listed = numbered ? unscanned : noStars;
 	const targetMarks = useMemo(() => [
-		...[...targets, ...listed].map((system, index) => ({ position: system.position, address: system.address, label: String(index + 1) })), ...route?.marks ?? [],
+		...targets.map(({ position, address }, index) => ({ position, address, label: String(index + 1) })),
+		...listed.map(({ position, address }, index) => ({ position, address, label: String(index + 1), unscanned: true })), ...route?.marks ?? [],
 	], [targets, listed, route]);
 	const bookmarks = useBookmarks()?.bookmarks;
 	const bookmarksShown = useRemembered("bookmarks", true);

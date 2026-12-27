@@ -10,7 +10,8 @@ import { systemsAnswer } from "../test/expedition-fixtures";
 import { activeExpedition, changedExpedition, changedTrail, finishedExpedition, noExpeditions, pastExpeditions, uncheckedExpedition } from "../test/expedition-progress-fixtures";
 import { estimatesAnswer, gapsAnswer, neighborhood } from "../test/potential-fixtures";
 import { binary, eccentric, quadruple, scanned, showcase, triple, wide } from "../test/orrery-showcase";
-import { bookmarkServer, manyBookmarks, someBookmarks } from "./bookmarks";
+import type { Bookmark } from "../src/next/bookmarks/api";
+import { bookmarkServer, bookmarksNear, manyBookmarks, someBookmarks } from "./bookmarks";
 import { colony, colonyPages, colonyRecord, emptyColony, emptyColonyRecord } from "./colonies";
 import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
@@ -265,6 +266,28 @@ const following = (feed: ExpeditionsFeed, trail?: TrailFeed) => {
 	return `{ const { fetch } = window; window.fetch = (input, init) => { const path = String(input?.url ?? input); return path.startsWith(${JSON.stringify(`${expeditionsPath}/trail`)}) ? Promise.resolve(${trail ? `Response.json(${moved(trail)})` : 'new Response(null, { status: 503 })'})
 		: path.startsWith(${JSON.stringify(expeditionsPath)}) ? Promise.resolve(Response.json(${moved(feed)})) : fetch(input, init); }; }`;
 };
+/** The same trip somewhere else. */
+const movedBy = (by: readonly number[], feeds: [ExpeditionsFeed, TrailFeed]): typeof feeds => JSON.parse(JSON.stringify(feeds, (key, value) =>
+	key === "position_ly" && value ? value.map((axis: number, index: number) => axis + by[index]) : value));
+/** Lists the stars without a scan in the middle, and folds the list again on a phone and moves them out from under the panels. */
+const openUnscanned = `(async () => {
+	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
+	const fold = await wait(() => document.querySelector(".explorer-nearest h2 button"));
+	if (fold.ariaExpanded === "false") fold.click();
+	if (!await wait(() => document.querySelector(".explorer-unscanned li"))) return ["lists stars without a scan"];
+	const field = document.querySelector(".explorer-nearest select"), rows = () => document.querySelector(".explorer-unscanned li")?.textContent, before = rows();
+	if (field.value !== "view") {
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, "view");
+		field.dispatchEvent(new Event("change", { bubbles: true }));
+		await wait(() => rows() && rows() !== before);
+	}
+	if (innerWidth >= 832) return;
+	fold.click();
+	for (let i = 0; i < 3; i++) document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+})()`;
+/** These bookmarks, wherever the page is. */
+const keeping = (bookmarks: readonly Bookmark[]) => `{ const { fetch } = window; window.fetch = (input, init) => String(input?.url ?? input).startsWith("/v1/dashboard/bookmarks")
+	? Promise.resolve(Response.json(${JSON.stringify({ kept: "account", account: "p1", most: 1000, bookmarks })})) : fetch(input, init); }`;
 /** Opens the panel of the trip, and what this finds in it. */
 const openTrip = (then = "") => `(async () => {
 	const wait = async find => { for (let i = 0; i < 160; i++) { const found = find(); if (found) return found; await new Promise(done => setTimeout(done, 50)); } };
@@ -348,6 +371,9 @@ export const pages: Page[] = [
 	...[["whole", "m=2d"], ["whole-3d", "m=3d&d=70000&t=0,0,20000&yaw=20&pitch=45"], ["pockets", "m=2d&t=3000,0,9000&d=9000"], ["pockets-3d", "m=3d&t=3000,0,9000&d=9000&yaw=20&pitch=35"],
 		["local", "m=2d&t=3000,0,9000&d=700"], ["local-3d", "m=3d&t=3000,0,9000&d=400&yaw=20&pitch=30"], ["stars", "m=3d&t=3480,80,8720&d=90&yaw=20&pitch=25"], ["bubble", "m=2d&t=0,0,0&d=4000"]]
 		.map(([part, view]): Page => ({ name: `galaxy-unscanned-${part}`, path: `/explorer?${view}&layer=potential`, quiet: 1500 })),
+	// All marks at once, where the stars are not so close that their numbers would only cover the map.
+	...["2d", "3d"].map((mode): Page => ({ name: `galaxy-marks-${mode}`, path: `/explorer?m=${mode}&t=3480,80,8720&d=${mode === "2d" ? 60 : 80}&yaw=20&pitch=50&layer=potential`,
+		before: following(...movedBy([3450, 80, 8690], [changedExpedition, changedTrail])) + keeping(bookmarksNear([[3464, 80, 8734], [3498, 84, 8702], [3476, 80, 8722], [3508, 77, 8742]])), act: openUnscanned, quiet: 1500 })),
 	{ name: "galaxy-potential-wide", path: "/explorer?m=2d&t=100,0,250&d=9000&layer=potential", before: estimates },
 	{ name: "galaxy-potential-legend", path: "/explorer?m=2d&t=100,0,250&d=1100&layer=potential", act: 'document.querySelector(".explorer-map").dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))' },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },

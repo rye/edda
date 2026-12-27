@@ -57,7 +57,11 @@ could not be read, it says that instead.
 
 The panel looks again when the view has been still for 0.7 seconds, and not while it is folded.
 
-**Fly there** selects the star on the map. **Plan expedition to these** gives the list to the
+On the map, each star of the list has its number and four yellow corners around it, once the view is close enough to
+tell them apart. The marks stay while the panel is folded. The stops of a trip have orange diamonds, its trail is a
+teal line, and bookmarks are small ribbons. Each of them can be hidden without the others.
+
+The bookmark button beside a name [keeps the star](BOOKMARKS.md). **Fly there** selects the star on the map. **Plan expedition to these** gives the list to the
 [planner](EXPEDITION-PLANNER.md) as targets.
 
 ## The API behind it

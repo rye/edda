@@ -14,6 +14,9 @@ export const someBookmarks: Bookmark[] = [
 	bookmark(bodyPlace(near(1, "Oshann Drift", [380.2, -20.5, 1880.1]), 7, "Oshann Drift 2 a"), { title: "Selenium field", note: "Crashed ship at the edge of the crater.\nBring the small buggy.", color: "yellow", tags: ["Raw materials", "Farm"] }, 12),
 	bookmark(systemPlace(home), { title: "Home", note: "Large pads close to the star.", color: "green", tags: ["Home"] }, 40),
 ];
+/** One in each of these places. */
+export const bookmarksNear = (places: readonly number[][]) => places.map((position, index) =>
+	bookmark(systemPlace(near(500 + index, `Kept place ${index + 1}`, position)), { color: (["blue", "red", "green", "purple"] as const)[index % 4] }, index));
 /** So many in one view, for a look at how the map copes. */
 export const manyBookmarks = (most: number): Bookmark[] => Array.from({ length: most }, (_, index) => {
 	const angle = index * 2.399963, far = 30 * Math.sqrt(index);

@@ -5,8 +5,7 @@ import { Icon } from "../ui";
 import type { Camera } from "./camera";
 import type { AgeStep } from "./region";
 import {
-	ageStops, brightDensity, densityStops, diskStops, hazeLift, hazeLimit, hazeOpacity, populatedColor, shareStops, starColor, toneRange, unknownColor, type FrameMode,
-} from "./splat";
+	ageStops, brightDensity, densityStops, diskStops, hazeLift, hazeLimit, hazeOpacity, populatedColor, shareStops, starColor, toneRange, unknownColor, type FrameMode, unscannedColor } from "./splat";
 import { spectrum } from "./stellar";
 import type { Toggle } from "./toolbar";
 import { UnscannedLegend, unscannedRamp } from "./unscanned-panel";
@@ -64,7 +63,7 @@ export function LegendBox({ folded, help, ...reading }: Reading & { folded: Togg
 			<div className="explorer-legend-foot">
 				{marked && <p className="readout explorer-legend-keys">
 					{aged && <span><Swatch color={unknownColor} />Never dated</span>}
-					{reading.points && <span><Swatch point color={aged ? ageStops[0] : potential ? shareStops.at(-1)! : starColor} />{potential ? "No scan" : "One system"}</span>}
+					{reading.points && <span><Swatch point color={aged ? ageStops[0] : potential ? unscannedColor : starColor} />{potential ? "No scan" : "One system"}</span>}
 					{reading.points && !aged && <span><Swatch point color={potential ? shareStops[0] : populatedColor} />{potential ? "Scanned" : "Populated"}</span>}
 				</p>}
 				{/* Without marks to name, it has room for its words. */}

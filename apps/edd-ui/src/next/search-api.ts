@@ -40,7 +40,7 @@ export const failures: Record<FailureReason, { title: string; next: string; retr
 	gone: { title: "This search can no longer go on.", next: "Too much time has passed, or it went on somewhere else. Start it again." },
 	running: { title: "This search is still running.", next: "Try again in a few seconds.", retry: true },
 	commander: { title: "This search belongs to another commander.", next: "Switch back to go on, or start it again." },
-	stale: { title: "The galaxy data has changed.", next: "The parts of this search would no longer fit together. Start it again." },
+	stale: { title: "The database changed.", next: "Start the search again to avoid mixing results from different times." },
 	spent: { title: "This search has had all the time it may take.", next: "Try a smaller radius or stricter limits." },
 };
 

@@ -25,6 +25,7 @@ mod mining;
 mod names;
 mod near;
 mod place;
+pub mod qualify;
 mod resume;
 mod rings;
 mod station;

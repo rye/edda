@@ -26,6 +26,7 @@ test("round-trips rounded state through params and router objects", () => {
 	expect(search).toEqual({ m: "3d", t: "25.2,0,-1234.6", d: 2, yaw: 0, pitch: -12.3, age: 60, layer: "density", system: "10477373803" });
 	// The realistic view is the default and is left out.
 	expect(encodeViewSearch({ ...state, layer: "realistic" }).layer).toBeUndefined();
+	expect(decodeViewState(encodeViewSearch({ ...state, age: null, layer: "potential" }), defaults, months).state.layer).toBe("potential");
 	for (const input of [encodeViewParams(state), search, `?${encodeViewParams(state)}`.slice(1)]) {
 		const decoded = decodeViewState(input, defaults, months);
 		expect(decoded.rewrite).toBe(false);

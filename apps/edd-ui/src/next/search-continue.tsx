@@ -11,7 +11,7 @@ const reasons: Record<string, string> = {
 	relative_time: "It has a filter, such as an age or missing footfall, that depends on the time of the search.",
 	private_evidence: "It depends on your journal, which can change in between.",
 	unsupported_search: "This kind of search, or one of its filters, has no safe place to go on from.",
-	data_changed: "New galaxy data came in while it ran, so its parts might not fit together.",
+	data_changed: "The database changed during the search. The results may have changed too.",
 	no_progress: "The next part of the area takes longer than one request may.",
 	work_limit: "It has had all the time that one search may take.",
 	not_verified: "The server could not make sure that the data stayed the same.",
@@ -97,7 +97,7 @@ export function ContinuationControls({ answer, continuation: { at, start, stop }
 	const reason = answer.continuation?.unavailable;
 	// Without a covered part there is nothing to go on from, and the page says so already.
 	if (!stoppedAt(answer)?.radius || !token && !reason) return null;
-	if (!token) return <div className="search-recovery"><p>This search can't go on from here. {reasons[reason!]} To cover the rest, start again with a smaller radius or stricter limits.</p></div>;
+	if (!token) return <div className="search-recovery"><p>This search can't go on from here. {reasons[reason!] ?? ""} Try again, or narrow the search to help it finish.</p></div>;
 	const isOver = at instanceof SearchFailure && !failures[at.reason].retry;
 	return <div className="search-recovery search-continue">
 		{/* One button that changes, so that the focus stays on it. */}

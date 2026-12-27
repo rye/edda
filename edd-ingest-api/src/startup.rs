@@ -6,8 +6,9 @@ use crate::{
 	database::{GalaxyConfig, GalaxyReader},
 	eddn_capture, footfall, http_boundary,
 	pairing::Pairing,
+	public_search::{self, PublicSearch},
 	routes,
-	search_metrics::SearchMetrics,
+	search_metrics::{self, Comparisons, SearchMetrics},
 	sql_backend, store_reads,
 };
 use anyhow::{Context, Result, bail};
@@ -121,22 +122,25 @@ impl Settings {
 				"Speech moved to edd-events-client. Start eddington ingest-api without --speak-exploration, then run eddington events --help for subscriptions and delivery actions."
 			);
 		}
+		if let Some(public) = &services.public_search {
+			public.validate(services.accounts.is_some(), galaxy_config(&args))?;
+		}
 		let credentials = Credentials::load(&args)?;
 		let added_root = match &services.accounts {
 			Some(accounts) => accounts.commanders_dir.clone(),
 			None => None,
 		};
 		let accounts = open_accounts(services.accounts, args.dashboard_trusted_devices).await?;
-		let galaxy_db = GalaxyReader::new(GalaxyConfig {
-			database: args.galaxy_database.as_deref(),
-			user: args.galaxy_user.as_deref(),
-			host: args.galaxy_database_host.as_deref(),
-			port: args.galaxy_database_port,
-			allow_privileged_login: args.galaxy_allow_privileged_login,
-		})?;
+		let galaxy_db = GalaxyReader::new(galaxy_config(&args))?;
 		let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;
 		let settings = config::commanders(&args, services.commanders)?;
 		let (shutdown_sender, shutdown) = watch::channel(false);
+		let search_metrics = search_metrics(
+			&args,
+			services.search_comparisons.as_ref(),
+			galaxy_db.as_ref(),
+			&shutdown,
+		)?;
 
 		let network_shutdown = shutdown.clone();
 		let shutdown_services = shutdown_sender.clone();
@@ -147,6 +151,14 @@ impl Settings {
 		if let Some(galaxy) = &galaxy_db {
 			tokio::spawn(galaxy.clone().keep_marks(shutdown.clone()));
 		}
+		let public_search = services.public_search.map(|public| {
+			PublicSearch::start(
+				public,
+				galaxy_db.as_ref(),
+				&search_metrics,
+				shutdown.clone(),
+			)
+		});
 		let added_root = config::added_commanders(added_root, &settings);
 		let parser = args.journal_parser_version;
 		let opening = Opening {
@@ -184,11 +196,8 @@ impl Settings {
 				database_port: args.dashboard_database_port,
 				maintenance_user: args.dashboard_maintenance_user,
 				capture_status,
-				search_metrics: if args.disable_galaxy_search_metrics {
-					SearchMetrics::default()
-				} else {
-					SearchMetrics::new()
-				},
+				search_metrics,
+				public_search,
 			},
 		)?;
 		let routes = with_accounts(routes, accounts, &network_shutdown);
@@ -204,6 +213,45 @@ impl Settings {
 		signal_task.abort();
 		result
 	}
+}
+
+fn galaxy_config(args: &config::Args) -> GalaxyConfig<'_> {
+	GalaxyConfig {
+		database: args.galaxy_database.as_deref(),
+		user: args.galaxy_user.as_deref(),
+		host: args.galaxy_database_host.as_deref(),
+		port: args.galaxy_database_port,
+		allow_privileged_login: args.galaxy_allow_privileged_login,
+	}
+}
+
+/// Counts searches unless that is turned off, and compares some only if asked to.
+pub(crate) fn search_metrics(
+	args: &config::Args,
+	comparisons: Option<&search_metrics::Settings>,
+	galaxy: Option<&GalaxyReader>,
+	shutdown: &watch::Receiver<bool>,
+) -> Result<SearchMetrics> {
+	let Some(settings) = comparisons else {
+		return Ok(SearchMetrics::unless(args.disable_galaxy_search_metrics));
+	};
+	if args.disable_galaxy_search_metrics {
+		bail!(
+			"[edd-ingest-api.search_comparisons] needs the search metrics: remove disable_galaxy_search_metrics"
+		);
+	}
+	let limits = settings.limits()?;
+	let reader = GalaxyReader::for_comparisons(galaxy_config(args))?;
+	let foreground = galaxy.context("search comparisons need a galaxy database")?;
+	let metrics = SearchMetrics::new();
+	let comparisons = Comparisons::start(
+		limits,
+		foreground.clone(),
+		reader,
+		metrics.clone(),
+		shutdown.clone(),
+	);
+	Ok(metrics.with_comparisons(comparisons))
 }
 
 /// The whole API, except for accounts.
@@ -222,6 +270,7 @@ pub(crate) fn all_routes(
 			galaxy.clone(),
 			options.search_metrics.clone(),
 		))
+		.merge(public_search::router(options.public_search.clone()))
 		.merge(dashboard.shared_router(sync_dir, galaxy, options)?)
 		.merge(commanders::routes(commanders, &dashboard, pairing)))
 }

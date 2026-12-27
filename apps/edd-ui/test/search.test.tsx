@@ -813,7 +813,7 @@ test("two clicks send one request, and a stopped one leaves the results and can 
 test("a search that can't go on says why, keeps its results and offers what helps", async () => {
 	for (const [code, error, message, button] of [
 		[410, "search_continuation_gone", "This search can no longer go on. Too much time has passed", "Start this search again"],
-		[409, "search_continuation_stale", "The galaxy data has changed.", "Start this search again"],
+		[409, "search_continuation_stale", "The database changed.", "Start this search again"],
 		[409, "search_continuation_other_commander", "This search belongs to another commander.", "Start this search again"],
 		[409, "search_continuation_work_limit", "This search has had all the time it may take.", "Start this search again"],
 		[409, "search_continuation_running", "This search is still running.", "Continue searching"],
@@ -833,7 +833,7 @@ test("a search that can't go on says why, keeps its results and offers what help
 			expect(calls[2].path).toBe(button === "Continue searching" ? continuePath : commodityPath);
 		});
 	}
-	for (const [unavailable, reason] of [["relative_time", "depends on the time of the search"], ["data_changed", "New galaxy data came in"], ["later_reason", "can't go on from here. To cover"]]) {
+	for (const [unavailable, reason] of [["relative_time", "depends on the time of the search"], ["data_changed", "The database changed"], ["later_reason", "can't go on from here. Try again"]]) {
 		await page(sale, () => Response.json({ ...stopped(100, [near]), continuation: { unavailable } }), async ({ all, text, waitFor }) => {
 			await waitFor(() => all(recovery).length === 2);
 			expect(text(recovery)).toContain(reason);

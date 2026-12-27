@@ -3,7 +3,7 @@
 //! The statements need no tables. Where a search has to run out of time between two
 //! of them, building the next one takes as long as the search may.
 use super::*;
-use crate::near::{Best, Near, Otherwise, Shell, walk, walk_or};
+use crate::near::{Best, Otherwise, Shell, walk, walk_or};
 use anyhow::Result;
 use edd_test_support::IsolatedPostgres;
 use sqlx::{PgConnection, Postgres, QueryBuilder};

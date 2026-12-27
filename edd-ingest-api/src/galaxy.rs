@@ -23,11 +23,13 @@ mod continuation;
 mod directory;
 mod names;
 #[cfg(test)]
-mod test_routes;
+pub(crate) mod test_routes;
 mod typed;
 
+pub(crate) use typed::repeat;
+
 /// Bounds a whole search, including resolving the commander position.
-const DEADLINE: Duration = Duration::from_secs(7);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(7);
 
 #[derive(Clone)]
 struct Galaxy {
@@ -144,8 +146,8 @@ pub(crate) fn directory_router(commanders: &Commanders, reader: Option<GalaxyRea
 	)
 	.with_state(Galaxy::new(commanders, reader, SearchMetrics::default()))
 }
-type Error = (StatusCode, Json<Value>);
-fn error(status: StatusCode, code: &str) -> Error {
+pub(crate) type Error = (StatusCode, Json<Value>);
+pub(crate) fn error(status: StatusCode, code: &str) -> Error {
 	(status, Json(json!({"error": code})))
 }
 
@@ -158,7 +160,7 @@ fn directory_unavailable(cause: impl Into<anyhow::Error>) -> Error {
 /// `PostgreSQL` cancels a search at the pool's statement timeout, usually before
 /// the request deadline. Report both as a timeout: a smaller search can succeed.
 /// Waiting too long for a pool connection means other searches hold them all.
-fn query_failure(failure: &anyhow::Error) -> Error {
+pub(crate) fn query_failure(failure: &anyhow::Error) -> Error {
 	let code = match Cause::from(failure) {
 		Cause::Canceled => "galaxy_query_timeout",
 		Cause::Busy => "galaxy_query_busy",

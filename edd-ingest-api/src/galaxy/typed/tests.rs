@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
 	dashboard,
-	database::GalaxyReader,
 	galaxy::test_routes::{READER, call, json_body, request, routes},
 	tests::{Temp, query_test_app, record_journal, record_location},
 };
@@ -108,6 +107,32 @@ async fn a_search_for_gaps_is_checked_before_the_database_is() {
 		assert!(value["detail"].as_str().unwrap().contains("size_classes"));
 		// Without a database there is an error, not an answer without gaps.
 		let query = json!({"boxel": "Wregoe AA-A h"});
+		let response = call(&router, &path, &query).await;
+		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+		assert_eq!(
+			json_body(response).await["error"],
+			"typed_galaxy_unavailable"
+		);
+	}
+}
+
+#[tokio::test]
+async fn an_estimate_is_authorized_and_checked_before_the_database_is() {
+	let temp = Temp::new();
+	let router = routes(&query_test_app(&temp), None);
+	let query =
+		json!({"bounds": {"low_ly": [15, -25, 15], "high_ly": [95, 55, 95]}, "size_class": "d"});
+	for path in [API, DASHBOARD] {
+		let path = format!("{path}/boxel-estimates");
+		let refused = request(&path, "another-token-that-is-wrong", query.to_string());
+		let response = router.clone().oneshot(refused).await.unwrap();
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		let invalid = json!({"boxel": "Wregoe AA-A h"});
+		let response = call(&router, &path, &invalid).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+		let value = json_body(response).await;
+		assert!(value["detail"].as_str().unwrap().contains("size_class"));
+		// Without a database there is an error, not an estimate of nothing.
 		let response = call(&router, &path, &query).await;
 		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 		assert_eq!(
@@ -471,6 +496,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	places_to_start_from(&router, &query).await;
 	every_kind(&router, &query).await;
 	boxel_gaps(&router).await;
+	boxel_estimates(&router).await;
 	valuable_bodies(&router, &mut writer).await?;
 	names_by_their_start(&router).await;
 	readers_with_other_rights_are_refused(&database, &mut db, &app, &query).await?;
@@ -692,6 +718,32 @@ async fn boxel_gaps(router: &Router) {
 			(json!({}), "either boxel or bounds"),
 			(json!({"boxel": "Nowhere"}), "Wregoe AA-A h"),
 			(json!({"boxel": "Sol", "size_classes": ["z"]}), "unknown"),
+		] {
+			let response = call(router, &path, &query).await;
+			assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+			let value = json_body(response).await;
+			assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
+		}
+	}
+}
+
+async fn boxel_estimates(router: &Router) {
+	let around = |low: i32, high: i32, class: &str| json!({"bounds": {"low_ly": [low, low, low], "high_ly": [high, high, high]}, "size_class": class});
+	for path in [API, DASHBOARD] {
+		let path = format!("{path}/boxel-estimates");
+		// Sol alone does not say how many systems are missing around it.
+		let response = call(router, &path, &around(-1, 1, "d")).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		let value = json_body(response).await;
+		assert_eq!(value["totals"]["insufficient"], 1, "{value}");
+		assert_eq!(value["boxels"][0]["state"], "insufficient");
+		assert_eq!(value["boxels"][0]["known_systems"], 1);
+		assert!(value["boxels"][0]["first_address"].is_string());
+		assert!(value["read_at"].is_string());
+		for (query, hint) in [
+			(around(-1, 1, "z"), "a to h"),
+			(around(1, 1, "d"), "longer than 0"),
+			(around(-5_000, 5_000, "d"), "at most 512 boxels"),
 		] {
 			let response = call(router, &path, &query).await;
 			assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");

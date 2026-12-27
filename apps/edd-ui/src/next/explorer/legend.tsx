@@ -3,6 +3,8 @@ import { useId } from "react";
 import { number } from "../feeds";
 import { Icon } from "../ui";
 import type { Camera } from "./camera";
+import type { SizeClass } from "./potential";
+import { PotentialKey, PotentialLegend, potentialRamp } from "./potential-panel";
 import type { AgeStep } from "./region";
 import {
 	ageStops, brightDensity, densityStops, diskStops, hazeLift, hazeLimit, hazeOpacity, populatedColor, starColor, toneRange, unknownColor, type FrameMode,
@@ -10,8 +12,13 @@ import {
 import { spectrum } from "./stellar";
 import type { Toggle } from "./toolbar";
 
+/** What the colors can mean. Exploration potential lies over the realistic map, so the map itself does not know it. */
+export type MapReading = FrameMode | "potential";
+
 export interface Reading {
-	mode: FrameMode;
+	mode: MapReading;
+	/** The size class of the cubes that have estimates now. */
+	size?: SizeClass;
 	step?: AgeStep;
 	steps: readonly AgeStep[];
 	camera: Camera;
@@ -27,7 +34,8 @@ export interface Reading {
 const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
 
 /** The title of a reading, its colors and what the two ends of them stand for. */
-function ramp({ mode, step, steps, camera }: Reading) {
+function ramp({ mode, step, steps, camera }: Reading): { title: string; stops: readonly string[]; opacity?: number; ends: readonly string[] } {
+	if (mode === "potential") return potentialRamp;
 	if (mode === "realistic") {
 		const haze = hazeLimit(hazeLift(camera.distance), camera.mode === "3d" ? camera.pitch : 90);
 		return { title: "Known systems", stops: diskStops, opacity: 0.5 + hazeOpacity / 2, ends: [perArea(haze / toneRange), `${perArea(haze)} or more`] };
@@ -55,7 +63,7 @@ export function LegendBox({ folded, help, ...reading }: Reading & { folded: Togg
 			onClick={folded.toggle}><span>{title}</span><Icon name={folded.on ? "chevron-up" : "chevron-down"} /></button>
 		<Ramp stops={stops} opacity={opacity} />
 		<div id={keys} hidden={folded.on}>
-			<Ends ends={ends} />
+			{reading.mode === "potential" ? <PotentialKey size={reading.size} /> : <Ends ends={ends} />}
 			{reading.classified > 0 && <Classes />}
 			<div className="explorer-legend-foot">
 				{marked && <p className="readout explorer-legend-keys">
@@ -76,6 +84,10 @@ export function Legend(reading: Reading) {
 	const { mode, classified, camera, specks } = reading;
 	const { title, stops, opacity, ends } = ramp(reading);
 	const aged = mode === "age" || mode === "stale";
+	if (mode === "potential") return <>
+		<p className="readout explorer-legend-title">{title}</p>
+		<PotentialLegend size={reading.size} />
+	</>;
 	return <>
 		<p className="readout explorer-legend-title">{title}</p>
 		<Ramp stops={stops} opacity={opacity} />

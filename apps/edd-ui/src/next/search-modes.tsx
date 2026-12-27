@@ -7,7 +7,7 @@ import type { SearchRequest } from "./search-api";
 import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
 import type { Draft, Field, FieldSet, Values } from "./search-fields";
 import { colonyPresets, commodityPresets, stationPresets, type Preset } from "./search-presets";
-import { serviceLook } from "./places/names";
+import { planetClasses, serviceLook } from "./places/names";
 import { Panel, SystemName, type IconName } from "./ui";
 import { words } from "./words";
 
@@ -182,6 +182,8 @@ const stations: Mode = {
 	presets: { label: "Quick picks", items: stationPresets },
 	fields: [
 		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
+		{ key: "name", label: "Name contains", hint: "Finds carriers too, by call sign or name.", kind: "text", maxBytes: 128, initial: "" },
+		{ key: "material_trader", label: "Material trader", kind: "choice", initial: "", options: [["", "Any station"], ["raw", "Raw"], ["manufactured", "Manufactured"], ["encoded", "Encoded"]] },
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
 		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
 		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
@@ -191,7 +193,9 @@ const stations: Mode = {
 		carriers("false"), limit,
 	],
 	request: (values, center) => nearRequest("stations", values, center, {
+		...(values.name !== undefined && { name: values.name }),
 		...(values.services !== undefined && { services: values.services }),
+		...(values.material_trader !== undefined && { material_trader: values.material_trader }),
 		...(values.module !== undefined && { modules: [{
 			name: values.module,
 			...(values.module_class !== undefined && { class: Number(values.module_class) }),
@@ -330,12 +334,13 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 
 const exploration: Mode = {
 	id: "exploration", label: "Exploration", icon: "telescope", near: true, noun: ["body", "bodies"],
-	about: "Find bodies to be the first on, to scan, or to look for life on.",
+	about: "Find bodies to be the first on, to scan, or to look for life on, or a type of planet.",
 	fields: [
 		{
 			key: "kind", label: "Look for", main: true, kind: "choice", initial: "first_footfall",
-			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"]],
+			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"], ["class", "A type of planet", "globe"]],
 		},
+		{ key: "body_class", label: "Type of planet", main: true, kind: "choice", options: Object.entries(planetClasses), initial: "earth_like", active: kind("class") },
 		{ key: "genus", label: "Genus", main: true, kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
 		{
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
@@ -348,7 +353,7 @@ const exploration: Mode = {
 			key: "min_value", label: "Minimum mapped value (Cr)", hint: "An estimate that assumes others scanned and mapped the body first.",
 			kind: "number", min: 0, max: most, integer: true, initial: "", active: kind("value"),
 		},
-		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: kind("value") },
+		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: draft => draft.kind === "value" || draft.kind === "class" },
 		{
 			key: "landable_only", label: "Landable only", hint: "Leaves out bodies not known to be landable.", kind: "toggle", initial: "false",
 			active: draft => draft.kind !== "first_footfall",
@@ -357,7 +362,7 @@ const exploration: Mode = {
 		maxAge, radius, limit,
 	],
 	request: (values, center) => nearRequest("bodies", values, center, {
-		...kindFilters[values.kind as BodyKind],
+		...(values.kind === "class" ? { classes: [values.body_class] } : kindFilters[values.kind as BodyKind]),
 		...(values.kind === "biology" && { signals: biologyFilter(values) }),
 		...(values.min_value !== undefined && { min_value_cr: values.min_value }),
 		...(values.sort !== undefined && { order: values.sort }),
@@ -367,7 +372,7 @@ const exploration: Mode = {
 		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
 		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind as BodyKind), "rows"),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind === "class" ? "value" : values.kind as BodyKind), "rows"),
 	limit: values => Number(values.limit),
 	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :

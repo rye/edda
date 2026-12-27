@@ -231,6 +231,7 @@ test("handwritten links keep search text as written and small numbers survive", 
 	const read = (url: string) => decodeSearch(modes, parseSearch(url));
 	expect(read("?commodity=1e3").draft.commodity).toBe("1e3");
 	expect(read("?commodity=null").draft.commodity).toBe("null");
+	expect(read("?mode=stations&name=007").draft.name).toBe("007");
 	expect(read(`?mode=systems&q=${address}`).draft.q).toBe(address);
 	expect(Object.keys(read("?commodity=Gold&commodity=Silver").invalid)).toEqual(["commodity"]);
 	const small = read(stringifySearch(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", radius_ly: "0.0000001" })));
@@ -258,6 +259,7 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
 		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
 	});
+	expect(request(stations, { name: "Fixture", material_trader: "raw" }).body!.filter).toEqual({ name: "Fixture", material_trader: "raw", include_carriers: false });
 	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
 	const bodies = (filter: object) => ({ path: explorationPath, body: { radius_ly: 100, limit: 20, filter } });
@@ -271,6 +273,8 @@ test("each mode builds the request its route accepts", () => {
 	] as const) expect(request(exploration, { ...everything, kind })).toEqual(bodies({ ...filter, max_age_hours: 24 }));
 	expect(request(exploration, {})).toEqual(bodies({ no_footfall: true }));
 	expect(request(exploration, { kind: "value" })).toEqual(bodies({ min_value_cr: 0, order: "distance" }));
+	expect(request(exploration, { ...everything, kind: "class", body_class: "water_world" })).toEqual(bodies({ classes: ["water_world"], order: "value", landable: true, max_age_hours: 24 }));
+	expect(request(exploration, { kind: "class" })).toEqual(bodies({ classes: ["earth_like"], order: "distance" }));
 	for (const [fields, signals] of [
 		[{}, [{ name: "biological" }]],
 		[{ min_bio_count: "3" }, [{ name: "biological", min_count: 3 }]],

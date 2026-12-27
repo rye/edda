@@ -1,7 +1,7 @@
 // The bar above the galaxy map. What people use all the time is in view, and the
 // rest is in three menus, which a finger and the Tab key reach alike.
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { SystemSearch } from "../system-directory";
+import { FindBar } from "../find/find-bar";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
 import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
@@ -187,6 +187,6 @@ export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, st
 			<MenuItem icon="gauge" pressed={performance.on} disabled={performance.busy} onClick={performance.toggle} note="Choose the renderer and measure it.">Performance</MenuItem>
 			<MenuItem icon="info" hotkey="?" pressed={help.on} onClick={help.toggle} note="The map's controls and legend.">Help</MenuItem>
 		</Menu>
-		<SystemSearch />
+		<FindBar />
 	</div>;
 }

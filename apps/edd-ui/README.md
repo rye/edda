@@ -21,7 +21,7 @@ Without accounts, everyone may open it.
 
 The system inspector on the galaxy map opens the page of the system, and nearby station and
 market searches there. Commander links its last confirmed location to the same places, when
-its address is known. The search in the header flies to a system on the map, and opens its
+its address is known. The [search bar](#search-bar) in the header flies to a system on the map, and opens its
 page from anywhere else. Service choices on the station
 search replace only the selected services. Adjust pad size, carrier access and
 arrival distance, then submit the search.
@@ -988,15 +988,16 @@ tiles.
 - **Commodities** finds markets to buy from or sell to, nearest or best price
   first, through `POST /v1/dashboard/search/galaxy/markets`.
 - **Stations** finds stations that offer every chosen service and sell a module
-  or ship, through `POST /v1/dashboard/search/galaxy/stations`. A column shows
-  when the services, the outfitting or the shipyard were last seen.
+  or ship, by a part of their name or by their material trader, through
+  `POST /v1/dashboard/search/galaxy/stations`. A column shows when the services, the
+  outfitting or the shipyard were last seen.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
   blank radius means 100 ly, or no limit with a name. When the search runs out
   of time, the page says within which distance the results are complete.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
-  estimated scan value or biological signals, through
+  estimated scan value, biological signals or of one type of planet, through
   `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
   public scan of the last 180 days said at the time shown. Bodies with a public
   exobiology scan are left out. Someone may have landed since.
@@ -1023,8 +1024,54 @@ before fails, the earlier results stay with their age and the reason.
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
 builder, quick picks and results. `search-form.tsx` has the form, `search-columns.tsx` the
 rows and columns, `search-results.tsx` the list and messages, and `search-presets.ts` the
-quick picks. The services, genera and atmospheres there must be names
+quick picks. The services, genera, atmospheres and types of planets there must be names
 in `edd-galaxy-model/src/vocabulary/lists.rs`; a test compares them.
+
+### Search bar
+
+The bar in the header and above the galaxy map finds names, and opens the search that fits.
+`/` or Ctrl+K (⌘K) goes to it. It works without MCP or any other service, and does not
+interpret sentences. It is in `src/next/find`, and all but the box loads when it is first used.
+
+| Category | Names from | A match opens |
+| --- | --- | --- |
+| Systems | `GET /v1/galaxy/systems` | The system, on the map or as a page |
+| Stations, with settlements and carriers by call sign | `POST /v1/dashboard/search/galaxy/names` | The station |
+| Bodies | The same route | The bodies of its system |
+| Bodies, by type of planet or genus of life | Lists in the page | Search, Exploration |
+| Commodities | `terms` of the galaxy search | Search, to buy or to sell |
+| Materials | The list of materials in the page | Search, for farming or for a trader. The inventory too, if the commander's journal may be read |
+| Modules, with a size such as `6A`, and ships | `terms` of the galaxy search | Search, Stations |
+| Engineers | The commander's own journal | Commander, Engineers |
+| Station services | Lists in the page | Search, Stations |
+
+A shortcut to a form says nothing about stock or distance. The search it opens does.
+
+**Matching.** Systems, stations and bodies match from the start of their name, and as written.
+Everything else also matches from the start of a later word or anywhere in the name, without regard to case,
+accents or punctuation. If no name matches as written, one wrong, missing, extra or swapped letter is allowed in a
+word of 4 letters, and two from 8 letters. Digits have to be right. The best match comes
+first, then the order of the alphabet, so a text always gives the same list.
+
+**Limits.** A lookup of places waits until nobody has typed for 220 ms, and the next one
+cancels it. Each takes at most a second in the database and reads indexes only, never the
+map. Names of stations and bodies need 2 characters. "Everything" shows up to 5 matches per
+category, and one category up to 20. The lists of names are read one after the other, once
+per session. No spatial search runs before a search page opens.
+
+**Filters.** The button next to the box has the category and its most used filters, by the
+same names, limits and checks as on the Search page. What is set stays in view, and each
+can be removed. "Open full search", or Enter in an empty box, opens the Search page with
+the text, the filters and the center, and runs the search. Filters that a category or a
+shortcut has no place for are listed before anything opens. They do not narrow the
+direct matches by name.
+
+**Who sees what.** Each source checks the request itself. The inventory and the engineers are
+read only for a text that asks for them, and cached by session and commander. If the API
+refuses them, the bar leaves them out. A public source that fails is named with a button to ask
+again, and so are the engineers when they are the category. An API without the `names` route finds no stations and bodies by name, and all else works.
+
+To choose a center, the forms keep a picker of their own that finds systems only.
 
 ### Systems and stations
 

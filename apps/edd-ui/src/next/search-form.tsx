@@ -1,13 +1,11 @@
 // The search form: a few fields in view, and the rest behind "More filters".
-import { useQuery } from "@tanstack/react-query";
-import { useContext, useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
-import { sessionContext } from "./access";
+import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
 import { FeedHttpError } from "./feeds";
-import { listTerms } from "./search-api";
 import type { Position } from "./search-columns";
 import { isActive, listed, type Draft, type Field } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { filled } from "./search-presets";
+import { useTerms, type Terms } from "./search-terms";
 import { systemPosition, SystemSearch, useSystemRecord, type DirectorySystem } from "./system-directory";
 import { Button, Chip, Chips, Field as Labeled, Icon, Notice, Panel, Segments } from "./ui";
 import { words } from "./words";
@@ -15,13 +13,8 @@ import { words } from "./words";
 export type Problems = Readonly<Record<string, string>>;
 
 /** Names to choose from while typing. Without them the box still works. */
-function Suggestions({ id, vocabulary }: { id: string; vocabulary: string }) {
-	const { token, revision } = useContext(sessionContext);
-	const { data = [] } = useQuery({
-		queryKey: ["search-terms", revision, vocabulary],
-		queryFn: ({ signal }) => listTerms(vocabulary, signal, token),
-		staleTime: Infinity, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
-	});
+function Suggestions({ id, vocabulary }: { id: string; vocabulary: Terms }) {
+	const { data = [] } = useTerms(vocabulary);
 	return <datalist id={id}>{data.map(name => <option key={name} value={name} />)}</datalist>;
 }
 
@@ -46,7 +39,7 @@ function Many({ field, value, problem, change }: { field: Field & { kind: "many"
 	</fieldset>;
 }
 
-function FieldControl({ field, value, problem, change }: { field: Field; value: string; problem?: string; change: (value: string) => void }) {
+export function FieldControl({ field, value, problem, change }: { field: Field; value: string; problem?: string; change: (value: string) => void }) {
 	const id = useId();
 	const wrong = problem && <span className="search-problem">{problem}</span>;
 	switch (field.kind) {
@@ -97,7 +90,7 @@ export function useCenter(address: string, picked: ReadonlyMap<string, Directory
 	return { name, position, pending: false, problem: position ? undefined : `Eddington does not know where ${name} is. Choose another center.` };
 }
 
-function CenterControl({ address, center, problem, pick }: { address: string; center?: Center; problem?: string; pick: (row?: DirectorySystem) => void }) {
+export function CenterControl({ address, center, problem, pick }: { address: string; center?: Center; problem?: string; pick: (row?: DirectorySystem) => void }) {
 	const label = useId();
 	return <div className="search-center" role="group" aria-labelledby={label}>
 		<span id={label}>Near</span>
@@ -108,10 +101,11 @@ function CenterControl({ address, center, problem, pick }: { address: string; ce
 	</div>;
 }
 
-const plain = (field: Field, value: string) => (value.trim() || (field.kind === "number" ? field.initial : "")) === field.initial;
+/** Whether a field asks for nothing beyond its default. */
+export const plain = (field: Field, value: string) => (value.trim() || (field.kind === "number" ? field.initial : "")) === field.initial;
 
-/** What a folded filter is set to, in a few words. */
-function setting(field: Field, value: string) {
+/** What a filter is set to, in a few words. */
+export function setting(field: Field, value: string) {
 	if (field.kind === "toggle") return value === "true" ? field.label : `Not: ${field.label.toLowerCase()}`;
 	const text = field.kind === "choice" ? field.options.find(([option]) => option === value)?.[1] ?? value :
 		field.kind === "many" ? listed(value).map(option => field.look?.(option).label ?? words(option)).join(", ") : value;

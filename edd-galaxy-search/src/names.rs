@@ -1,0 +1,169 @@
+//! Stations and bodies by the start of their name, to suggest while somebody types.
+//!
+//! Only indexes and keys are read, never the map, so no center or radius is needed.
+use crate::{directory::pattern, near::run, place::locate, refuse, terms::name_of};
+use anyhow::{Result, ensure};
+use edd_galaxy_model::vocabulary::{BODY_CLASS, STATION_TYPE};
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
+use std::time::{Duration, Instant};
+
+/// The most that a request may ask of each kind.
+const MOST: usize = 20;
+/// How many words a designation such as `A 2 b` or `A Belt Cluster 4` has at most.
+const DESIGNATION_WORDS: usize = 4;
+
+/// Stations and bodies whose names start with a text, each in the order of their names.
+#[derive(Clone, Debug, Serialize)]
+pub struct Named {
+	pub stations: Vec<Value>,
+	pub bodies: Vec<Value>,
+	/// Whether no others match. If not, there are more than the limit, or the time
+	/// was up.
+	pub search_complete: bool,
+}
+
+/// Finds stations and bodies whose names start with a text in any letter case. The
+/// name of a carrier is its call sign. The bodies are those with a name of their own,
+/// and if the text begins with the name of a system, those of the system.
+///
+/// # Errors
+/// Returns [`crate::Refused`] if the text or the limit makes no sense, and other
+/// errors if the database fails.
+pub async fn find_names(
+	db: &mut PgConnection,
+	prefix: &str,
+	limit: usize,
+	time: Duration,
+) -> Result<Named> {
+	let prefix = prefix.trim();
+	ensure!(
+		prefix.chars().nth(1).is_some() && prefix.len() <= 256 && !prefix.contains('\0'),
+		refuse("the start of a name must have 2 characters to 256 bytes")
+	);
+	ensure!(
+		(1..=MOST).contains(&limit),
+		refuse(format!("the limit must be 1 to {MOST}"))
+	);
+	let end = Instant::now() + time;
+	let (stations, all_stations) = first(db, stations(prefix, limit)?, limit, end).await?;
+	let (mut bodies, mut all_bodies) = first(db, named_bodies(prefix, limit)?, limit, end).await?;
+	if bodies.len() < limit
+		&& let Some((system, designation)) = split(db, prefix, end).await?
+	{
+		let query = designated_bodies(system, designation, limit)?;
+		let (more, all) = first(db, query, limit, end).await?;
+		all_bodies &= all && bodies.len() + more.len() <= limit;
+		bodies.extend(more);
+		bodies.truncate(limit);
+	}
+	Ok(Named {
+		stations,
+		bodies,
+		search_complete: all_stations && all_bodies,
+	})
+}
+
+/// The first rows of a statement, and whether these are all.
+async fn first(
+	db: &mut PgConnection,
+	query: QueryBuilder<Postgres>,
+	limit: usize,
+	end: Instant,
+) -> Result<(Vec<Value>, bool)> {
+	let left = end.saturating_duration_since(Instant::now());
+	if left < Duration::from_millis(5) {
+		return Ok((Vec::new(), false));
+	}
+	let Some(rows) = run(db, query, left).await? else {
+		return Ok((Vec::new(), false));
+	};
+	let complete = rows.len() <= limit;
+	let rows = rows.iter().take(limit).map(|row| row.try_get("row"));
+	Ok((rows.collect::<Result<_, _>>()?, complete))
+}
+
+/// Reads a text as a system and the start of the designation of one of its bodies.
+async fn split<'a>(
+	db: &mut PgConnection,
+	text: &'a str,
+	end: Instant,
+) -> Result<Option<(i64, &'a str)>> {
+	let spaces = text.char_indices().rev().filter(|(_, c)| c.is_whitespace());
+	for (at, _) in spaces.take(DESIGNATION_WORDS) {
+		if Instant::now() >= end {
+			break;
+		}
+		let (system, designation) = text.split_at(at);
+		if let Some(place) = locate(db, system).await? {
+			return Ok(Some((place.address, designation.trim_start())));
+		}
+	}
+	Ok(None)
+}
+
+/// Adds the end of a statement for the first rows and one more.
+fn push_limit(query: &mut QueryBuilder<Postgres>, limit: usize) -> Result<()> {
+	query.push(" LIMIT ").push_bind(i64::try_from(limit)? + 1);
+	Ok(())
+}
+
+fn stations(prefix: &str, limit: usize) -> Result<QueryBuilder<Postgres>> {
+	let mut query = QueryBuilder::new(format!(
+		"SELECT jsonb_build_object('id', t.id::text, 'name', t.name, 'type', {},
+			'system', CASE WHEN s.address IS NOT NULL THEN jsonb_build_object('address', s.address::text,
+				'name', galaxy.system_name(s.address, s.region, s.name)) END,
+			'updated_at', t.updated_at) AS row
+		FROM (SELECT id, name, kind, system_address, updated_at FROM galaxy.station
+			WHERE lower(name) LIKE lower(",
+		name_of(&STATION_TYPE, "t.kind")
+	));
+	query.push_bind(pattern(prefix));
+	query.push(") ORDER BY lower(name) USING ~<~, id");
+	push_limit(&mut query, limit)?;
+	query.push(
+		") AS t LEFT JOIN galaxy.system AS s ON s.address = t.system_address
+		ORDER BY lower(t.name) USING ~<~, t.id",
+	);
+	Ok(query)
+}
+
+fn named_bodies(prefix: &str, limit: usize) -> Result<QueryBuilder<Postgres>> {
+	let mut query = QueryBuilder::new(bodies_from());
+	query.push("name IS NOT NULL AND lower(name) LIKE lower(");
+	query.push_bind(pattern(prefix));
+	query.push(") ORDER BY lower(name) USING ~<~, system_address, body_id");
+	push_limit(&mut query, limit)?;
+	query.push(BODIES_END);
+	Ok(query)
+}
+
+fn designated_bodies(
+	system: i64,
+	designation: &str,
+	limit: usize,
+) -> Result<QueryBuilder<Postgres>> {
+	let mut query = QueryBuilder::new(bodies_from());
+	query.push("system_address = ").push_bind(system);
+	query.push(" AND lower(designation) LIKE lower(");
+	query.push_bind(pattern(designation));
+	query.push(") ORDER BY body_id");
+	push_limit(&mut query, limit)?;
+	query.push(BODIES_END);
+	Ok(query)
+}
+
+fn bodies_from() -> String {
+	format!(
+		"SELECT jsonb_build_object('body_id', b.body_id, 'class', {},
+			'name', coalesce(b.name, btrim(concat(galaxy.system_name(s.address, s.region, s.name), ' ', b.designation))),
+			'system', jsonb_build_object('address', s.address::text,
+				'name', galaxy.system_name(s.address, s.region, s.name))) AS row
+		FROM (SELECT system_address, body_id, class, name, designation FROM galaxy.body WHERE ",
+		name_of(&BODY_CLASS, "b.class")
+	)
+}
+
+const BODIES_END: &str = ") AS b JOIN galaxy.system AS s ON s.address = b.system_address
+	ORDER BY lower(b.name) USING ~<~ NULLS LAST, b.system_address, b.body_id";

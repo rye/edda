@@ -35,6 +35,8 @@ pub enum Failure {
 	CollectorRefused,
 	/// A collector reports more commanders than one PC has.
 	TooManyCommanders,
+	/// The account would have more bookmarks than one may keep.
+	TooManyBookmarks,
 	NotFound,
 	Invalid,
 	WrongOrigin,
@@ -59,6 +61,7 @@ impl Failure {
 			Self::CodeInvalid => (StatusCode::NOT_FOUND, "code_invalid"),
 			Self::CollectorRefused => (StatusCode::UNAUTHORIZED, "collector_refused"),
 			Self::TooManyCommanders => (StatusCode::CONFLICT, "too_many_commanders"),
+			Self::TooManyBookmarks => (StatusCode::CONFLICT, "too_many_bookmarks"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
 			Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
 			Self::WrongOrigin => (StatusCode::FORBIDDEN, "wrong_origin"),

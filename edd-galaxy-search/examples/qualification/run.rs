@@ -80,16 +80,25 @@ pub(crate) async fn measure(
 		.collect::<Result<Vec<_>>>()?;
 	let options = as_reader(options);
 	let mut db = PgConnection::connect_with(&options).await?;
-	let others: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM pg_stat_activity
-		WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()",
-	)
-	.fetch_one(&mut db)
-	.await?;
-	ensure!(
-		others == 0,
-		"others use this server; measure on an isolated copy"
-	);
+	// PostgreSQL may still be cleaning up the fixture's previous sessions when
+	// their connections have closed locally. Real copies must be idle immediately.
+	let deadline = Instant::now() + Duration::from_secs(1);
+	loop {
+		let others: i64 = sqlx::query_scalar(
+			"SELECT count(*) FROM pg_stat_activity
+			WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		if others == 0 {
+			break;
+		}
+		ensure!(
+			data == Data::Synthetic && Instant::now() < deadline,
+			"others use this server; measure on an isolated copy"
+		);
+		tokio::time::sleep(Duration::from_millis(10)).await;
+	}
 	ensure!(is_ready(&mut db).await?, "this is no galaxy database");
 	let environment = Environment::read(&mut db, &plan.deployment).await?;
 	let pool = PgPoolOptions::new()

@@ -10,7 +10,7 @@ use edd_galaxy_model::{
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 
 const DENSE: [f64; 3] = [0.0; 3];
 const SPARSE: [f64; 3] = [3000.0, 0.0, 0.0];
@@ -36,6 +36,7 @@ impl Fixture {
 				.collect::<Result<Vec<_>, _>>()?;
 			writer.reports(reports).await?;
 		}
+		drop(writer);
 		analyze(&mut db).await?;
 		// Without the extension there are no cold samples.
 		let has_extension: bool = sqlx::query_scalar(
@@ -48,6 +49,7 @@ impl Fixture {
 				.execute(&mut db)
 				.await?;
 		}
+		db.close().await?;
 		Ok(Self {
 			database,
 			_server: server,

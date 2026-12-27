@@ -6,8 +6,9 @@ and materials, and what the ports will likely sell. It also shows the constructi
 sites from the commander's journal.
 
 `/commander?tab=colonies&system=<address>` opens the plan for a system, or offers to
-start one. `plan=<id>` opens one plan, and `view` is `order`, `bodies`, `economies`
-or `shopping`. `add=<body number>` is the list of buildings for a body.
+start one. **Plan this colony** on a result of the Colonization search leads there. It needs
+no commander, only an answer about the system. `plan=<id>` opens one plan, and `view` is
+`order`, `bodies`, `economies` or `shopping`. `add=<body number>` is the list of buildings for a body.
 
 A plan starts with what stands in the system: stations and construction sites that
 reports know, with a guess which building each is. The player corrects or removes

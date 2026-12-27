@@ -12,8 +12,11 @@ import { shipTitle } from "../words";
 export type ColonySystem = SystemRecord & { reserve?: string | null };
 
 /** A system with its bodies and stations. Null if nobody reported it. */
-export const useColonySystem = (address?: string) => usePlaceQuery(["colony-system", address], address === undefined ? undefined : async (signal, credentials) =>
-	(await runSearch({ path: "/v1/dashboard/search/galaxy/read-systems", body: { systems: [address], bodies: true, stations: true, limit: 1000 } }, signal, credentials) as { systems: (ColonySystem | null)[] }).systems[0] ?? null);
+export const useColonySystem = (address?: string) => usePlaceQuery(["colony-system", address], address === undefined ? undefined : async (signal, credentials) => {
+	const { systems: [system] } = await runSearch({ path: "/v1/dashboard/search/galaxy/read-systems", body: { systems: [address], bodies: true, stations: true, limit: 1000 } }, signal, credentials) as { systems: (ColonySystem | null)[] };
+	// A few systems have no known name, and a plan needs one.
+	return system ? { ...system, name: system.name || `System ${address}` } : null;
+});
 
 export interface Seller { id: string; name: string | null; system: { address: string; name: string | null } | null; distance_ly: number; supply?: number; buy_price?: number; market_at: string | null; largest_pad: string | null }
 /** How far around a system to look for sellers. */

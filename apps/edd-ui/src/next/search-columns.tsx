@@ -196,7 +196,8 @@ export function explorerSearch({ system_address: system, coords = [] }: Row) {
 	return target.length === 3 ? { system, t: target.join(","), d: 60 } : { system };
 }
 
-const inSystem = ({ system_address, system_name, coords }: Row) => ({ address: system_address, name: system_name, position: coords });
+/** The system of a result, for a bookmark. */
+export const inSystem = ({ system_address, system_name, coords }: Row) => ({ address: system_address, name: system_name, position: coords });
 
 const system: Column = {
 	id: "system", label: "System", value: row => row.system_name ?? null,

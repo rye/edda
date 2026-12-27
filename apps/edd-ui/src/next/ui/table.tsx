@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "./button";
 import { classes, isUnknown } from "./classes";
 import { Icon } from "./icon";
+import { useLanes } from "./lanes";
 import { Empty } from "./states";
 import styles from "./table.module.css";
 
@@ -50,6 +51,7 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 }) {
 	const kept = remember === undefined ? undefined : memory.get(remember);
 	const [shown, setShown] = useState(kept?.shown ?? limit);
+	const lanes = useLanes<HTMLUListElement>();
 	const first = kept?.sort ?? sort;
 	const definitions = useMemo(() => columns.map(({ id, value, descending }): ColumnDef<typeof features, Row> => ({
 		id, accessorFn: row => { const known = value?.(row); return isUnknown(known) ? undefined : known; }, enableSorting: value !== undefined, sortDescFirst: descending ?? false,
@@ -77,7 +79,7 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 			</select></label>
 			{sorting && <Button onClick={() => table.setSorting([{ ...sorting, desc: !sorting.desc }])}>{sorting.desc ? "Descending" : "Ascending"}</Button>}
 		</div>}
-		{card ? <ul className={styles.own} aria-label={label}>{sorted.slice(0, shown).map(row => <li key={row.id}>{card(row.original)}</li>)}</ul> : <div className={classes(styles.frame, narrow === "cards" && styles.cards)}>
+		{card ? <ul ref={lanes} className={styles.own} aria-label={label}>{sorted.slice(0, shown).map(row => <li key={row.id}>{card(row.original)}</li>)}</ul> : <div className={classes(styles.frame, narrow === "cards" && styles.cards)}>
 			<table className={styles.table} aria-label={label}>
 				<thead><tr>{headers.headers.map(({ column }, index) => {
 					const { label, end } = columns[index];

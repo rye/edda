@@ -13,6 +13,8 @@
   These repository skills can be read directly by agents without skill discovery.
 - To pick up and implement a GitHub issue, use
   [edd-implement-issue](.agents/skills/edd-implement-issue/SKILL.md).
+- To work through many issues with several agents or a stack of PRs, use
+  [edd-coordinate-issues](.agents/skills/edd-coordinate-issues/SKILL.md).
 - For colony development, market-link design, outfitting or local construction
   supply, use [edd-colonisation](.agents/skills/edd-colonisation/SKILL.md) and the
   [mechanics reference](docs/COLONISATION.md). Recover earlier selections from

@@ -4,7 +4,7 @@ A bookmark is a place that a player keeps: a system, a star, planet or moon, or 
 It has a title, a note, one of six colors, and tags that the player makes up.
 
 The bookmark button is beside the name of a place on its page, on the map's system card, in the
-rows of a system's bodies and in search results. One press adds the place, and another takes
+rows of a system's bodies, in search results and among the nearest targets on the map. One press adds the place, and another takes
 it out, with **Undo** for ten seconds. **Bookmarks** in the navigation lists them all.
 
 On the galaxy map, each system with a bookmark has a small mark in its color, and the title where there is room.

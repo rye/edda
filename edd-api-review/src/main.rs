@@ -56,6 +56,9 @@ struct Cli {
 	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
+	/// Include authored internal missing-documentation findings.
+	#[arg(long)]
+	internal: bool,
 }
 
 #[derive(Serialize)]
@@ -74,6 +77,7 @@ struct Scope {
 	packages: Vec<String>,
 	modules: Vec<String>,
 	files: Vec<PathBuf>,
+	internal: bool,
 }
 
 #[derive(Serialize)]
@@ -94,6 +98,8 @@ struct Diagnostic {
 	line: Option<usize>,
 	subject: String,
 	explanation: &'static str,
+	kind: Option<&'static str>,
+	scope: &'static str,
 }
 
 fn rule_policy(cli: &Cli) -> Result<BTreeMap<String, Severity>> {
@@ -164,6 +170,7 @@ fn matched_scope(
 	description: &Description,
 	modules_seen: &mut [bool],
 	files_seen: &mut [bool],
+	internal: &[(Vec<String>, &rustdoc_types::Item)],
 ) -> Vec<String> {
 	let modules = cli
 		.module
@@ -171,13 +178,21 @@ fn matched_scope(
 		.enumerate()
 		.filter_map(|(i, selector)| {
 			let module = module_path(description, selector)?;
-			api.modules().any(|p| p == module).then(|| {
+			(api.modules().any(|p| p == module)
+				|| internal.iter().any(|(paths, item)| {
+					matches!(item.inner, rustdoc_types::ItemEnum::Module(_))
+						&& paths.contains(&module)
+				}))
+			.then(|| {
 				modules_seen[i] = true;
 				module
 			})
 		})
 		.collect::<Vec<_>>();
-	for item in api.source_items() {
+	for item in api
+		.source_items()
+		.chain(internal.iter().map(|(_, item)| *item))
+	{
 		if let Some(span) = &item.span
 			&& let Some(file) = location(&workspace.root, description, &span.filename)
 		{
@@ -191,9 +206,65 @@ fn matched_scope(
 	modules
 }
 
-fn review(cli: &Cli) -> Result<Report> {
-	let policy = rule_policy(cli)?;
-	for file in &cli.file {
+fn diagnostics(
+	cli: &Cli,
+	api: &Api,
+	internal: Option<&Api>,
+	workspace: &Workspace,
+	description: &Description,
+	modules: &[String],
+	policy: &BTreeMap<String, Severity>,
+) -> Vec<Diagnostic> {
+	let mut findings = Vec::new();
+	for rule in Rule::ALL {
+		let severity = policy[rule.name()];
+		if severity == Severity::Off {
+			continue;
+		}
+		let matched = if rule == Rule::MissingDocs {
+			rule::docs::check(rule, api, internal)
+		} else {
+			rule.check(api)
+		};
+		for finding in matched {
+			let mut paths = if finding.paths.is_empty() {
+				api.paths(finding.item).to_vec()
+			} else {
+				finding.paths
+			};
+			paths.sort();
+			paths.dedup();
+			let file = location(&workspace.root, description, Path::new(&finding.file));
+			if !cli.module.is_empty()
+				&& !paths
+					.iter()
+					.any(|path| modules.iter().any(|module| in_module(path, module)))
+			{
+				continue;
+			}
+			if !cli.file.is_empty() && !file.as_ref().is_some_and(|f| cli.file.contains(f)) {
+				continue;
+			}
+			findings.push(Diagnostic {
+				package: description.package.clone(),
+				rule: rule.name(),
+				backend: "custom",
+				severity,
+				paths,
+				file,
+				line: (finding.line != 0).then_some(finding.line),
+				subject: finding.subject,
+				explanation: rule.summary(),
+				kind: finding.kind,
+				scope: finding.scope,
+			});
+		}
+	}
+	findings
+}
+
+fn check_files(files: &[PathBuf]) -> Result<()> {
+	for file in files {
 		ensure!(
 			file.components()
 				.all(|c| matches!(c, std::path::Component::Normal(_))),
@@ -201,8 +272,19 @@ fn review(cli: &Cli) -> Result<Report> {
 			file.display()
 		);
 	}
+	Ok(())
+}
+
+fn review(cli: &Cli) -> Result<Report> {
+	let policy = rule_policy(cli)?;
+	check_files(&cli.file)?;
 	let workspace = Workspace::load(&cli.workspace)?;
-	let descriptions = workspace.describe(&cli.packages)?;
+	let descriptions = workspace.describe(&cli.packages, false)?;
+	let private = if cli.internal {
+		workspace.describe(&cli.packages, true)?
+	} else {
+		Vec::new()
+	};
 	let mut modules_seen = vec![false; cli.module.len()];
 	let mut files_seen = vec![false; cli.file.len()];
 	let mut findings = Vec::new();
@@ -214,6 +296,14 @@ fn review(cli: &Cli) -> Result<Report> {
 			target: description.library.clone(),
 			features: "cargo default features; library; host",
 		});
+		let internal = private
+			.iter()
+			.find(|p| p.package == description.package)
+			.map(|p| Api::read(&p.file))
+			.transpose()?;
+		let inventory = internal.as_ref().map_or_else(Vec::new, |private| {
+			rule::docs::internal_scope_items(&api, private)
+		});
 		let modules = matched_scope(
 			cli,
 			&api,
@@ -221,40 +311,17 @@ fn review(cli: &Cli) -> Result<Report> {
 			description,
 			&mut modules_seen,
 			&mut files_seen,
+			&inventory,
 		);
-		for rule in Rule::ALL {
-			let severity = policy[rule.name()];
-			if severity == Severity::Off {
-				continue;
-			}
-			for finding in rule.check(&api) {
-				let mut paths = api.paths(finding.item).to_vec();
-				paths.sort();
-				paths.dedup();
-				let file = location(&workspace.root, description, Path::new(&finding.file));
-				if !cli.module.is_empty()
-					&& !paths
-						.iter()
-						.any(|path| modules.iter().any(|module| in_module(path, module)))
-				{
-					continue;
-				}
-				if !cli.file.is_empty() && !file.as_ref().is_some_and(|f| cli.file.contains(f)) {
-					continue;
-				}
-				findings.push(Diagnostic {
-					package: description.package.clone(),
-					rule: rule.name(),
-					backend: "custom",
-					severity,
-					paths,
-					file,
-					line: (finding.line != 0).then_some(finding.line),
-					subject: finding.subject,
-					explanation: rule.summary(),
-				});
-			}
-		}
+		findings.extend(diagnostics(
+			cli,
+			&api,
+			internal.as_ref(),
+			&workspace,
+			description,
+			&modules,
+			&policy,
+		));
 	}
 	for (i, seen) in modules_seen.into_iter().enumerate() {
 		ensure!(seen, "unknown module {}", cli.module[i]);
@@ -262,13 +329,27 @@ fn review(cli: &Cli) -> Result<Report> {
 	for (i, seen) in files_seen.into_iter().enumerate() {
 		ensure!(
 			seen,
-			"no public items in selected source file {}",
+			"no reviewed items in selected source file {}",
 			cli.file[i].display()
 		);
 	}
 	findings.sort_by(|a, b| {
-		(&a.package, a.rule, &a.file, a.line, &a.subject)
-			.cmp(&(&b.package, b.rule, &b.file, b.line, &b.subject))
+		(
+			a.scope != "public",
+			&a.package,
+			a.rule,
+			&a.file,
+			a.line,
+			&a.subject,
+		)
+			.cmp(&(
+				b.scope != "public",
+				&b.package,
+				b.rule,
+				&b.file,
+				b.line,
+				&b.subject,
+			))
 	});
 	let status = if findings.iter().any(|f| f.severity == Severity::Error) {
 		"violations"
@@ -284,10 +365,36 @@ fn review(cli: &Cli) -> Result<Report> {
 			packages: cli.packages.clone(),
 			modules: cli.module.clone(),
 			files: cli.file.clone(),
+			internal: cli.internal,
 		},
 		policy,
 		findings,
 	})
+}
+
+fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
+	for rule in rules {
+		let findings = report
+			.findings
+			.iter()
+			.filter(|f| f.rule == rule.name() && f.scope == scope)
+			.collect::<Vec<_>>();
+		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
+		for f in findings {
+			println!(
+				"  [{:?}, {}] {}:{}  {}",
+				f.severity,
+				f.scope,
+				f.file
+					.as_deref()
+					.unwrap_or(Path::new("(generated)"))
+					.display(),
+				f.line.unwrap_or(0),
+				f.subject
+			);
+		}
+		println!();
+	}
 }
 
 fn main() -> ExitCode {
@@ -300,26 +407,10 @@ fn main() -> ExitCode {
 					serde_json::to_string_pretty(&report).expect("serializable report")
 				),
 				Format::Text => {
-					for rule in Rule::ALL {
-						let findings = report
-							.findings
-							.iter()
-							.filter(|f| f.rule == rule.name())
-							.collect::<Vec<_>>();
-						println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
-						for f in findings {
-							println!(
-								"  [{:?}] {}:{}  {}",
-								f.severity,
-								f.file
-									.as_deref()
-									.unwrap_or(Path::new("(generated)"))
-									.display(),
-								f.line.unwrap_or(0),
-								f.subject
-							);
-						}
-						println!();
+					print_findings(&report, &Rule::ALL, "public");
+					if report.scope.internal {
+						println!("Internal documentation inventory:");
+						print_findings(&report, &[Rule::MissingDocs], "internal");
 					}
 					println!(
 						"Checked {} crates. Informational findings need review.",

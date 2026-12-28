@@ -89,6 +89,10 @@ impl Api {
 		})
 	}
 
+	pub(crate) fn description(&self) -> &Crate {
+		&self.description
+	}
+
 	/// Public paths by which an authored item can be reached.
 	pub(crate) fn paths(&self, id: Id) -> &[String] {
 		self.aliases.get(&id).map_or(&[], Vec::as_slice)

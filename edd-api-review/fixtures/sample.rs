@@ -72,3 +72,51 @@ pub fn strings(a: String, b: String, c: u8) {}
 pub fn apart(a: u64, b: &str, c: u64) {}
 pub fn different(a: u32, b: u64, c: &str, d: String, e: &mut u64, f: &u64) {}
 pub fn named(a: &Closed, b: &Closed) {}
+
+/// Describes a documented module.
+pub mod documentary {
+	/// A documented callable.
+	///
+	/// ```rust
+	/// let value = 1;
+	/// assert_eq!(value, 1);
+	/// ```
+	pub fn documented() {}
+	pub fn undocumented() {}
+	/// Shown as text, not a Rust example.
+	///
+	/// ```text
+	/// not Rust
+	/// ```
+	pub fn text_example() {}
+	/// This example is intentionally ignored.
+	///
+	/// ```ignore
+	/// not checked
+	/// ```
+	pub fn ignored_example() {}
+	fn helper() {}
+	#[derive(Debug)]
+	pub struct Record {
+		pub exposed: u32,
+		hidden: u32,
+	}
+	pub enum Variant {
+		One { field: u32 },
+		Two(u32),
+	}
+	pub trait Contract {
+		fn operation(&self);
+		type Output;
+		const VALUE: u32;
+	}
+	impl Contract for Record {
+		fn operation(&self) {}
+		type Output = u32;
+		const VALUE: u32 = 1;
+	}
+	pub use Record as Alias;
+}
+mod undocumented_module {
+	pub fn internal_only() {}
+}

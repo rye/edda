@@ -45,3 +45,27 @@ comparison fixture records that gap; the custom rule still reports the
 public function with neighboring identical primitive types, not the
 private one. Clippy remains appropriate for its existing rules, but
 this tool does not pretend to consume a lint the toolchain lacks.
+
+## Documentation inventory
+
+The `missing-docs` and `missing-examples` advisory rules inspect authored
+crate/module docs, functions and methods, types, fields, variants, traits and
+their associated items, constants, statics, aliases, and macros. Public paths
+come from the public compiler output, including reexports; no-span and derived
+items, foreign items, imports, trait implementation members (which inherit the
+trait contract), and compiler-synthesized impls are excluded. `--internal`
+adds a separate private-items compiler pass and reports implementation
+missing-docs findings (not examples) with `scope: "internal"`. Public findings
+are listed first. This second pass does not alter the design rules' public API
+inventory. Findings add `scope` and `kind`; existing design findings have
+scope public and kind null.
+
+The documentation check treats nonblank text outside fenced code blocks as
+prose; it cannot judge clarity, accuracy or completeness. The example check
+looks for nonempty Markdown Rust fences (including untagged Rust, no_run and
+edition flags), not ignored, non-Rust or compile-fail snippets. It flags
+crate docs and callable/constructible public entry points, not every field or
+variant. Indented code blocks and unusual Markdown formatting may require
+manual inspection. It does not prove an example compiles: run
+`cargo test --doc -p <library>` independently. Preserve the meaning of docs;
+use small synthetic examples instead of filler or live services.

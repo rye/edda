@@ -1,4 +1,5 @@
 //! The design rules, each in its own module.
+pub(crate) mod docs;
 mod private_fields;
 mod swappable_arguments;
 mod untyped_json;
@@ -12,13 +13,17 @@ pub(crate) enum Rule {
 	PrivateFields,
 	UntypedJson,
 	SwappableArguments,
+	MissingDocs,
+	MissingExamples,
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 3] = [
+	pub(crate) const ALL: [Self; 5] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
+		Self::MissingDocs,
+		Self::MissingExamples,
 	];
 
 	pub(crate) fn name(self) -> &'static str {
@@ -26,6 +31,8 @@ impl Rule {
 			Self::PrivateFields => "private-fields",
 			Self::UntypedJson => "untyped-json",
 			Self::SwappableArguments => "swappable-arguments",
+			Self::MissingDocs => "missing-docs",
+			Self::MissingExamples => "missing-examples",
 		}
 	}
 
@@ -41,6 +48,8 @@ impl Rule {
 			Self::SwappableArguments => {
 				"Neighboring arguments of the same primitive or string type (C-NEWTYPE)"
 			}
+			Self::MissingDocs => "Authored item has no documentation prose outside fences",
+			Self::MissingExamples => "Public item has no nonempty Rust doctest fence",
 		}
 	}
 
@@ -49,6 +58,7 @@ impl Rule {
 			Self::PrivateFields => private_fields::check(api),
 			Self::UntypedJson => untyped_json::check(api),
 			Self::SwappableArguments => swappable_arguments::check(api),
+			Self::MissingDocs | Self::MissingExamples => docs::check(self, api, None),
 		}
 	}
 }
@@ -61,6 +71,9 @@ pub(crate) struct Finding {
 	pub(crate) file: String,
 	pub(crate) line: usize,
 	pub(crate) item: rustdoc_types::Id,
+	pub(crate) paths: Vec<String>,
+	pub(crate) kind: Option<&'static str>,
+	pub(crate) scope: &'static str,
 }
 
 impl Finding {
@@ -74,6 +87,9 @@ impl Finding {
 			file,
 			line,
 			item: item.id,
+			paths: Vec::new(),
+			kind: None,
+			scope: "public",
 		}
 	}
 }

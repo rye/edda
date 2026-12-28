@@ -112,7 +112,7 @@ impl Workspace {
 
 	/// Describes the chosen packages, or every library when none is chosen, and
 	/// returns the description files.
-	pub(crate) fn describe(&self, chosen: &[String]) -> Result<Vec<Description>> {
+	pub(crate) fn describe(&self, chosen: &[String], internal: bool) -> Result<Vec<Description>> {
 		let selected: BTreeMap<&str, &(String, PathBuf)> = if chosen.is_empty() {
 			let all = self.libraries.iter();
 			all.map(|(package, library)| (package.as_str(), library))
@@ -138,10 +138,15 @@ impl Workspace {
 				"duplicate library target {name}; select packages separately"
 			);
 		}
-		let target = self.artifacts.path().join("public");
+		let mode = if internal { "internal" } else { "public" };
+		let target = self.artifacts.path().join(mode);
 		// Intermediate build products may be reused, but the output directory
 		// above is unique for each review and is removed on drop.
-		let build = self.root.join("target/api-review/build");
+		let build = self.root.join("target/api-review/build").join(mode);
+		let mut flags = RUSTDOC_FLAGS.to_vec();
+		if internal {
+			flags.push("--document-private-items");
+		}
 		let output = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
 			// A workspace may select a different build target. Always document
@@ -152,7 +157,7 @@ impl Workspace {
 			.arg("--target-dir")
 			.arg(&target)
 			.env("CARGO_BUILD_BUILD_DIR", &build)
-			.env("CARGO_ENCODED_RUSTDOCFLAGS", RUSTDOC_FLAGS.join("\x1f"))
+			.env("CARGO_ENCODED_RUSTDOCFLAGS", flags.join("\x1f"))
 			.env_remove("RUSTDOCFLAGS")
 			.env(ALLOW_UNSTABLE.0, ALLOW_UNSTABLE.1)
 			.output()?;

@@ -38,6 +38,7 @@ pub(crate) struct Workspace {
 	/// Library target names by package.
 	libraries: BTreeMap<String, (String, PathBuf)>,
 	pub(crate) toolchain: String,
+	host: String,
 }
 
 pub(crate) struct Description {
@@ -75,13 +76,24 @@ impl Workspace {
 			}
 		}
 		let output = Command::new("rustc")
-			.arg("--version")
-			.current_dir(directory)
+			.args(["--version", "--verbose"])
+			.current_dir(&metadata.workspace_root)
 			.output()?;
 		ensure!(output.status.success(), "could not read compiler version");
-		let toolchain = String::from_utf8(output.stdout)?.trim().to_owned();
+		let version = String::from_utf8(output.stdout)?;
+		let toolchain = version
+			.lines()
+			.next()
+			.context("missing compiler version")?
+			.to_owned();
+		let host = version
+			.lines()
+			.find_map(|line| line.strip_prefix("host: "))
+			.context("missing compiler host target")?
+			.to_owned();
 		Ok(Self {
 			toolchain,
+			host,
 			root: metadata.workspace_root,
 			libraries,
 		})
@@ -118,6 +130,9 @@ impl Workspace {
 		let target = self.root.join("target/api-review");
 		let output = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
+			// A workspace may select a different build target. Always document
+			// the host and read that same target’s artifacts.
+			.args(["--target", &self.host])
 			.args(selected.keys().flat_map(|package| ["-p", *package]))
 			.current_dir(&self.root)
 			.env("CARGO_TARGET_DIR", &target)
@@ -134,7 +149,11 @@ impl Workspace {
 				package: package.to_owned(),
 				library: library.clone(),
 				directory: directory.clone(),
-				file: target.join("doc").join(library).with_extension("json"),
+				file: target
+					.join(&self.host)
+					.join("doc")
+					.join(library)
+					.with_extension("json"),
 			})
 			.collect())
 	}

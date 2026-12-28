@@ -188,3 +188,59 @@ fn clippy_comparison_retains_custom_rule_for_pinned_toolchain() -> Result<()> {
 	);
 	Ok(())
 }
+
+#[test]
+fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let (output, before) = run(&root, &["-p", "alpha"])?;
+	assert!(output.status.success(), "{before}");
+	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
+
+	let version = Command::new("rustc").args(["-vV"]).output()?;
+	ensure!(version.status.success(), "could not read host target");
+	let version = String::from_utf8(version.stdout)?;
+	let host = version
+		.lines()
+		.find_map(|line| line.strip_prefix("host: "))
+		.expect("host");
+	write(
+		&root,
+		".cargo/config.toml",
+		&format!("[build]\ntarget={host:?}\n"),
+	)?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
+	)?;
+	let (output, after) = run(&root, &["-p", "alpha"])?;
+	assert!(output.status.success(), "{after}");
+	assert_eq!(after["findings"], serde_json::json!([]));
+
+	// Analysis remains host-only even with a configured foreign target.
+	write(
+		&root,
+		".cargo/config.toml",
+		"[build]\ntarget='wasm32-unknown-unknown'\n",
+	)?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let (output, foreign) = run(&root, &["-p", "alpha"])?;
+	assert!(output.status.success(), "{foreign}");
+	assert_eq!(foreign["findings"].as_array().expect("findings").len(), 1);
+
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"compile_error!(\"broken fixture\");\n",
+	)?;
+	let (output, failure) = run(&root, &["-p", "alpha"])?;
+	assert_eq!(output.status.code(), Some(2));
+	assert_eq!(failure["status"], "failed");
+	Ok(())
+}

@@ -8,7 +8,7 @@ not independently compile files, run servers, or execute documentation tests.
 The tool supports Rust 1.100.0 and its matching rustdoc JSON format (0.61.0
 rustdoc-types); incompatible formats fail rather than silently producing
 empty reports. Analysis uses the target workspace's default features and the
-host library targets. It does not cover inactive configurations or private
+host library targets, even if the workspace configures a different build target. It does not cover inactive configurations or private
 implementation details.
 
 Use repeated `-p package` flags to choose packages (all libraries by default),

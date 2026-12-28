@@ -203,7 +203,14 @@ async fn measured(
 	time: Duration,
 ) -> Result<(Found, Work)> {
 	let meter = Meter::default();
-	let found = meter.scope(find_bodies(db, search, near, time)).await?;
+	let found = meter
+		.scope(find_bodies(
+			db,
+			&edd_galaxy_search::ResolvedBodySearch::include_all(search)?,
+			near,
+			time,
+		))
+		.await?;
 	Ok((found, meter.work()))
 }
 

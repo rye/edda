@@ -312,7 +312,13 @@ impl Spots {
 		time: Duration,
 	) -> Result<()> {
 		let mut found = BTreeMap::new();
-		let rows = find_bodies(db, &look.bodies(), near, time).await?;
+		let rows = find_bodies(
+			db,
+			&crate::ResolvedBodySearch::include_all(&look.bodies())?,
+			near,
+			time,
+		)
+		.await?;
 		for row in self.rows(rows) {
 			look.body(&mut found, &row);
 		}

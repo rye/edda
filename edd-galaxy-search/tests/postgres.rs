@@ -329,7 +329,13 @@ async fn bodies_match_every_filter() -> Result<()> {
 			vec!["Alpha 1", "Beta 1"],
 		),
 	] {
-		let found = find_bodies(db, &search, &near(100.0), DEFAULT_TIME).await?;
+		let found = find_bodies(
+			db,
+			&edd_galaxy_search::ResolvedBodySearch::include_all(&search)?,
+			&near(100.0),
+			DEFAULT_TIME,
+		)
+		.await?;
 		assert!(found.search_complete);
 		let mut found = names(&found.rows);
 		if search.order == BodyOrder::Distance {
@@ -337,10 +343,22 @@ async fn bodies_match_every_filter() -> Result<()> {
 		}
 		assert_eq!(found, expected, "{search:?}");
 	}
-	let found = find_bodies(db, &any(), &near(15.0), DEFAULT_TIME).await?;
+	let found = find_bodies(
+		db,
+		&edd_galaxy_search::ResolvedBodySearch::include_all(&any())?,
+		&near(15.0),
+		DEFAULT_TIME,
+	)
+	.await?;
 	assert_eq!(found.rows.len(), 2, "Beta is farther away");
 	// A pressure that nobody reported is null, not 0.
-	let found = find_bodies(db, &any(), &near(100.0), DEFAULT_TIME).await?;
+	let found = find_bodies(
+		db,
+		&edd_galaxy_search::ResolvedBodySearch::include_all(&any())?,
+		&near(100.0),
+		DEFAULT_TIME,
+	)
+	.await?;
 	let air = |name: &str| {
 		let row = found.rows.iter().find(|row| row["name"] == name)?;
 		Some((
@@ -369,7 +387,13 @@ async fn untouched_bodies_and_unreported_pads() -> Result<()> {
 	)
 	.execute(&mut *db)
 	.await?;
-	let found = find_bodies(db, &untouched, &near(100.0), DEFAULT_TIME).await?;
+	let found = find_bodies(
+		db,
+		&edd_galaxy_search::ResolvedBodySearch::include_all(&untouched)?,
+		&near(100.0),
+		DEFAULT_TIME,
+	)
+	.await?;
 	assert_eq!(names(&found.rows), ["Beta 1"]);
 	// Whoever samples an organism has walked there.
 	sqlx::raw_sql(
@@ -379,7 +403,13 @@ async fn untouched_bodies_and_unreported_pads() -> Result<()> {
 	)
 	.execute(&mut *db)
 	.await?;
-	let found = find_bodies(db, &untouched, &near(100.0), DEFAULT_TIME).await?;
+	let found = find_bodies(
+		db,
+		&edd_galaxy_search::ResolvedBodySearch::include_all(&untouched)?,
+		&near(100.0),
+		DEFAULT_TIME,
+	)
+	.await?;
 	assert_eq!(found.rows.len(), 0);
 
 	let search = |pad| StationSearch {
@@ -1074,7 +1104,13 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 			order: BodyOrder::Material,
 			..BodySearch::default()
 		};
-		let found = find_bodies(db, &richest, &near, DEFAULT_TIME).await?;
+		let found = find_bodies(
+			db,
+			&edd_galaxy_search::ResolvedBodySearch::include_all(&richest)?,
+			&near,
+			DEFAULT_TIME,
+		)
+		.await?;
 		let expected: Vec<_> = expected
 			.iter()
 			.take(near.limit())

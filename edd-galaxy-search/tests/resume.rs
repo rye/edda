@@ -176,7 +176,14 @@ impl Search {
 					find_systems_with_execution(db, search, near, time, &mut execution).await
 				}
 				Self::Bodies(search) => {
-					find_bodies_with_execution(db, search, near, time, &mut execution).await
+					find_bodies_with_execution(
+						db,
+						&edd_galaxy_search::ResolvedBodySearch::include_all(search)?,
+						near,
+						time,
+						&mut execution,
+					)
+					.await
 				}
 				Self::Stations(search) => {
 					find_stations_with_execution(db, search, near, time, &mut execution).await

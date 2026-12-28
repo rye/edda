@@ -348,31 +348,77 @@ fn organics_app(temp: &Temp) -> App {
 }
 
 #[tokio::test]
+async fn request_context_keeps_the_commander_selected_at_extraction() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let commanders: commanders::Commanders = app.clone().into();
+	let galaxy = Galaxy::new(
+		&commanders,
+		None,
+		crate::search_metrics::SearchMetrics::new(),
+	);
+	let original = commanders.choose(None).unwrap();
+	let extract = |query: &str| {
+		Request::get(format!("/v1/galaxy/search/bodies{query}"))
+			.header(header::AUTHORIZATION, format!("Bearer {READER}"))
+			.body(Body::empty())
+			.unwrap()
+			.into_parts()
+			.0
+	};
+	// The transport already authorizes the bearer; extraction itself does not
+	// require an account or look at journal data.
+	let context = RequestContext::from_request_parts(&mut extract(""), &galaxy)
+		.await
+		.unwrap();
+	let mut added = commanders::Entry::from(app);
+	added.id = edd_domain::CommanderId::new("another").unwrap();
+	commanders.add(added);
+	// The default has become ambiguous, but this request retains its original
+	// selection, including the same Arc for lease identity and execution.
+	assert!(Arc::ptr_eq(context.entry.as_ref().unwrap(), &original));
+	context.require_explicit_choice().unwrap();
+	let ambiguous = RequestContext::from_request_parts(&mut extract(""), &galaxy)
+		.await
+		.unwrap();
+	assert!(ambiguous.entry.is_err());
+	ambiguous.require_explicit_choice().unwrap();
+	let invalid = RequestContext::from_request_parts(&mut extract("?commander=missing"), &galaxy)
+		.await
+		.unwrap();
+	assert_eq!(
+		invalid.require_explicit_choice().unwrap_err().0,
+		StatusCode::NOT_FOUND
+	);
+	let explicit = RequestContext::from_request_parts(&mut extract("?commander=another"), &galaxy)
+		.await
+		.unwrap();
+	assert_eq!(explicit.entry.unwrap().id.as_str(), "another");
+}
+
+#[tokio::test]
 async fn only_a_search_that_hides_finished_bodies_reads_the_analyses() {
 	let temp = Temp::new();
 	let app = organics_app(&temp);
-	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
-	// Whatever a caller could have set is replaced.
-	hide.analyzed_genera = Some(Arc::new(search::AnalyzedGenera {
-		bodies: [((2, 6), [120].into())].into(),
-		coverage: json!({}),
-	}));
-	let coverage = add_analyses(Ok(&app), &mut hide).await.unwrap().unwrap();
-	let analyzed = hide.analyzed_genera.as_ref().unwrap();
+	let hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
+	let resolved = resolve_analyses(Ok(&app), &hide).await.unwrap();
+	let analyzed = resolved.analyses().unwrap();
 	assert_eq!(
 		analyzed.bodies,
 		[((2, 5), [104, 120].into())].into(),
 		"analyses count after a sale; samples do not"
 	);
-	assert_eq!(coverage["bodies"], 1);
-	assert_eq!(coverage["analyses_may_be_missing"], false);
+	assert_eq!(analyzed.coverage["bodies"], 1);
+	assert_eq!(analyzed.coverage["analyses_may_be_missing"], false);
 
-	let mut plain = BodySearch {
-		analyzed_genera: hide.analyzed_genera.clone(),
-		..BodySearch::default()
-	};
-	assert_eq!(add_analyses(Ok(&app), &mut plain).await.unwrap(), None);
-	assert!(plain.analyzed_genera.is_none(), "nothing private to read");
+	let unavailable = fail(FailureKind::Unavailable, "commander_unavailable");
+	let plain = resolve_analyses(Err(unavailable), &BodySearch::default())
+		.await
+		.unwrap();
+	assert!(plain.analyses().is_none(), "nothing private to read");
+	let refused = resolve_analyses(Err(unavailable), &hide).await.unwrap_err();
+	assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(refused.1.0["error"], "commander_unavailable");
 }
 
 #[tokio::test]
@@ -387,9 +433,9 @@ async fn a_reset_journal_hides_nothing() {
 		],
 	)
 	.unwrap();
-	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
-	add_analyses(Ok(&app), &mut hide).await.unwrap();
-	assert!(hide.analyzed_genera.unwrap().bodies.is_empty());
+	let hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
+	let resolved = resolve_analyses(Ok(&app), &hide).await.unwrap();
+	assert!(resolved.analyses().unwrap().bodies.is_empty());
 }
 
 #[tokio::test]

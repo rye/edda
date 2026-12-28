@@ -264,7 +264,10 @@ impl<'a> Plan<'a> {
 		};
 		let mut bodies = Vec::with_capacity(search.bodies.len());
 		for one in &search.bodies {
-			bodies.push((BodyFilter::new(db, &one.like).await?, one.min_count.max(1)));
+			bodies.push((
+				BodyFilter::new(db, &crate::ResolvedBodySearch::include_all(&one.like)?).await?,
+				one.min_count.max(1),
+			));
 		}
 		Ok(Self {
 			search,

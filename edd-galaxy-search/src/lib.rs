@@ -42,7 +42,7 @@ pub use batch::{
 	read_catalog, read_catalog_bodies,
 };
 pub use body::{
-	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies,
+	BodySearch, MaterialFilter, Order as BodyOrder, ResolvedBodySearch, SignalFilter, find_bodies,
 	find_bodies_with_execution, footfall_reports,
 };
 pub use boxel::{

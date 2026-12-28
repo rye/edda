@@ -159,7 +159,13 @@ impl Candidate {
 		}
 		Ok(match &*self.question.kind {
 			"systems" => find!(find_systems),
-			"bodies" => find!(find_bodies),
+			"bodies" => {
+				let filter: BodySearch = serde_json::from_value(self.question.filter.clone())?;
+				let public = crate::ResolvedBodySearch::include_all(&filter)?;
+				let found = find_bodies(db, &public, near, time).await?;
+				measure::answered(&found, near.radius_ly);
+				serde_json::to_value(found)?
+			}
 			"stations" => {
 				let mut found = find!(find_stations);
 				let rows = found["rows"].as_array_mut().into_iter().flatten();

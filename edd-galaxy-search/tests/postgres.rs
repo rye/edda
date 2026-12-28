@@ -1103,7 +1103,7 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 		.await
 		.unwrap_err();
 	assert!(refused.to_string().contains("democracy"), "{refused}");
-	let outside = find_systems(db, &SystemSearch::default(), &near(f64::NAN), DEFAULT_TIME).await;
+	let outside = Near::new([0.0; 3], f64::NAN, 10);
 	assert!(outside.unwrap_err().is::<Refused>());
 	Ok(())
 }

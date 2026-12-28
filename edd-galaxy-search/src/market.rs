@@ -1,7 +1,7 @@
 //! Where to buy or sell, and what to trade between two stations.
 use crate::{
 	Found, Near, StationSearch, measure,
-	near::{Best, Otherwise, Shell, walk_or},
+	near::{Best, Otherwise, Shell, walk_or_with_execution},
 	refuse,
 	station::{self, push_age},
 	terms::{goods, name_of},
@@ -73,6 +73,22 @@ pub async fn find_markets(
 	search: &MarketSearch,
 	near: &Near,
 	time: Duration,
+) -> Result<Found> {
+	find_markets_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
+}
+
+/// Like [`find_markets`], with caller-owned [`crate::Execution`] continuation state.
+/// A resumed execution skips alternative search strategies already attempted.
+/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// # Errors
+/// Returns invalid-request, checkpoint mismatch, or database errors.
+pub async fn find_markets_with_execution(
+	db: &mut PgConnection,
+	search: &MarketSearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
 ) -> Result<Found> {
 	let commodities = match (&search.commodity, search.rare) {
 		(Some(name), false) => goods(db, &COMMODITY, std::slice::from_ref(name)).await?,
@@ -161,7 +177,7 @@ pub async fn find_markets(
 	});
 	// Looks at the markets of one station after the other, the nearest first. If
 	// that is also the order of the answer, it ends when there are enough.
-	let mut found = walk_or(db, near, best, time, whole, |shell| {
+	let mut found = walk_or_with_execution(db, near, best, time, execution, whole, |shell| {
 		let mut query = answer();
 		query.push(format!("SELECT t.*, {columns} FROM (SELECT t.*, "));
 		shell.distance(&mut query, "t");

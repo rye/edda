@@ -1,7 +1,7 @@
 //! Where fleet carriers sell or buy what commanders collect on foot.
 use crate::{
 	Found, MarketOrder, Near, Side,
-	near::{Best, Otherwise, Shell, walk_or},
+	near::{Best, Otherwise, Shell, walk_or_with_execution},
 	station,
 	terms::goods,
 };
@@ -41,6 +41,23 @@ pub async fn find_carrier_materials(
 	search: &CarrierMaterialSearch,
 	near: &Near,
 	time: Duration,
+) -> Result<Found> {
+	find_carrier_materials_with_execution(db, search, near, time, &mut crate::Execution::ordinary())
+		.await
+}
+
+/// Like [`find_carrier_materials`], with caller-owned [`crate::Execution`] continuation state.
+/// A resumed execution skips alternative search strategies already attempted.
+/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// # Errors
+/// Returns invalid-request, checkpoint mismatch, or database errors.
+pub async fn find_carrier_materials_with_execution(
+	db: &mut PgConnection,
+	search: &CarrierMaterialSearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
 ) -> Result<Found> {
 	let name = std::slice::from_ref(&search.material);
 	let material = goods(db, &ONFOOT_MATERIAL, name).await?[0];
@@ -109,5 +126,5 @@ pub async fn find_carrier_materials(
 		}
 		Best::Ranked => Otherwise::Whole(statement(&Shell::whole(near))),
 	};
-	walk_or(db, near, best, time, Some(otherwise), statement).await
+	walk_or_with_execution(db, near, best, time, execution, Some(otherwise), statement).await
 }

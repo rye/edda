@@ -95,6 +95,30 @@ async fn a_token_works_for_its_caller_alone() {
 }
 
 #[tokio::test]
+async fn an_authorized_lease_builds_its_own_execution() {
+	let store = Continuations::default();
+	let own = caller("Bearer one");
+	let token = store.save(search(own.clone()), 1).unwrap();
+	let lease = store.take(&token, &own, None).unwrap();
+	let mut step = Step::next(lease, own.clone());
+	let mut resumed = execution(Some(&step));
+	assert!(resumed.is_resumed());
+	let mut ordinary = execution(None);
+	assert!(!ordinary.is_resumed());
+	assert!(ordinary.take_checkpoint().is_none());
+	let first = Step::first(&store, own.clone(), None, "systems", Bytes::new());
+	assert!(!execution(Some(&first)).is_resumed());
+	// Constructing or dropping an execution cannot rotate or consume a token.
+	// Without a completed walk there is no new checkpoint to offer.
+	step.record(&mut resumed);
+	assert!(step.left.is_none());
+	assert_eq!(step.offer(&json!({})), unavailable("no_progress"));
+	assert_eq!(refusal(store.take(&token, &own, None)), Refusal::Running);
+	drop(step);
+	assert_eq!(store.take(&token, &own, None).unwrap().steps, 3);
+}
+
+#[tokio::test]
 async fn a_search_has_limits() {
 	let own = caller("Bearer one");
 	let store = Continuations::default();

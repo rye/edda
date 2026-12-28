@@ -3,7 +3,7 @@ use crate::{
 	Found, Near,
 	broker::{BrokerReports, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
 	measure,
-	near::{Best, FEW, Otherwise, Shell, walk_or},
+	near::{Best, FEW, Otherwise, Shell, walk_or_with_execution},
 	refuse,
 	terms::{codes, faction, goods, name_of, names_of},
 };
@@ -160,13 +160,30 @@ pub async fn find_stations(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
+	find_stations_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
+}
+
+/// Like [`find_stations`], with caller-owned [`crate::Execution`] continuation state.
+/// A resumed execution skips alternative search strategies already attempted.
+/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// # Errors
+/// Returns invalid-request, checkpoint mismatch, or database errors.
+pub async fn find_stations_with_execution(
+	db: &mut PgConnection,
+	search: &StationSearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
+) -> Result<Found> {
 	let filter = Filter::new(db, search).await?;
 	let limit = i64::try_from(near.limit)?;
 	let few = filter.few().map(Otherwise::Few);
-	let mut found = walk_or(db, near, Best::Nearest, time, few, |shell| {
-		filter.statement(limit, shell)
-	})
-	.await?;
+	let mut found =
+		walk_or_with_execution(db, near, Best::Nearest, time, execution, few, |shell| {
+			filter.statement(limit, shell)
+		})
+		.await?;
 	let reports = search
 		.broker_reports
 		.as_deref()

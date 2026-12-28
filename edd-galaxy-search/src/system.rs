@@ -4,8 +4,8 @@ use crate::{
 	body::Filter as BodyFilter,
 	directory::{match_names, pattern},
 	measure::{self, Stop, Strategy},
-	near::{Best, Shell, run, walk},
-	refuse, resume,
+	near::{Best, Shell, run, walk_with_execution},
+	refuse,
 	terms::{codes, faction, name_of, names_of},
 };
 use anyhow::{Result, ensure};
@@ -133,7 +133,23 @@ pub async fn find_systems(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
-	let mut found = search_systems(db, search, near, time).await?;
+	find_systems_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
+}
+
+/// Like [`find_systems`], with caller-owned [`crate::Execution`] continuation state.
+/// A resumed execution skips alternative search strategies already attempted.
+/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// # Errors
+/// Returns invalid-request, checkpoint mismatch, or database errors.
+pub async fn find_systems_with_execution(
+	db: &mut PgConnection,
+	search: &SystemSearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
+) -> Result<Found> {
+	let mut found = search_systems(db, search, near, time, execution).await?;
 	if search.survey.is_some() {
 		survey::count_neighbors(&mut found.rows);
 	}
@@ -145,6 +161,7 @@ async fn search_systems(
 	search: &SystemSearch,
 	near: &Near,
 	time: Duration,
+	execution: &mut crate::Execution,
 ) -> Result<Found> {
 	near.check()?;
 	search.check()?;
@@ -154,7 +171,7 @@ async fn search_systems(
 	if let Some(prefix) = search
 		.name_prefix
 		.as_ref()
-		.filter(|_| !resume::is_resumed())
+		.filter(|_| !execution.is_resumed())
 	{
 		measure::strategy(Strategy::Names);
 		// Half of the time is left to look around if too many have such a name.
@@ -177,7 +194,7 @@ async fn search_systems(
 		}
 	}
 	let left = time.saturating_sub(start.elapsed());
-	walk(db, near, Best::Nearest, left, |shell| {
+	walk_with_execution(db, near, Best::Nearest, left, execution, |shell| {
 		plan.statement(shell, None)
 	})
 	.await

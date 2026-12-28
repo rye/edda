@@ -8,11 +8,11 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	BodyOrder, BodySearch, Checkpoint, ColonySearch, Found, MarketOrder, MarketSearch, Near, Side,
-	StationSearch, SystemSearch, data_version, find_bodies, find_colonies, find_hotspots,
-	find_markets, find_stations, find_systems,
+	BodyOrder, BodySearch, Checkpoint, ColonySearch, Execution, Found, MarketOrder, MarketSearch,
+	Near, Side, StationSearch, SystemSearch, data_version, find_bodies_with_execution,
+	find_colonies_with_execution, find_hotspots, find_markets_with_execution,
+	find_stations_with_execution, find_systems, find_systems_with_execution,
 	measure::{Meter, Stop, Strategy, Work},
-	resumable,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -169,16 +169,28 @@ impl Search {
 		from: Option<Checkpoint>,
 	) -> Result<(Found, Option<Checkpoint>, Work)> {
 		let meter = Meter::default();
+		let mut execution = Execution::from_checkpoint(from);
 		let search = async {
 			match self {
-				Self::Systems(search) => find_systems(db, search, near, time).await,
-				Self::Bodies(search) => find_bodies(db, search, near, time).await,
-				Self::Stations(search) => find_stations(db, search, near, time).await,
-				Self::Markets(search) => find_markets(db, search, near, time).await,
-				Self::Colonies(search) => find_colonies(db, search, near, time).await,
+				Self::Systems(search) => {
+					find_systems_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Bodies(search) => {
+					find_bodies_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Stations(search) => {
+					find_stations_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Markets(search) => {
+					find_markets_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Colonies(search) => {
+					find_colonies_with_execution(db, search, near, time, &mut execution).await
+				}
 			}
 		};
-		let (found, left) = meter.scope(resumable(from, search)).await;
+		let found = meter.scope(search).await;
+		let left = execution.take_checkpoint();
 		Ok((found?, left, meter.work()))
 	}
 }
@@ -338,9 +350,11 @@ async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
 	// An answer from two walks has no one place to go on from.
 	let platinum = serde_json::from_value(json!({"mineral": "platinum"}))?;
 	let near = near(EDGE, 9);
-	let (found, left) = resumable(None, find_hotspots(db, &platinum, &near, SHORT)).await;
-	found?;
-	assert_eq!(left, None);
+	find_hotspots(db, &platinum, &near, SHORT).await?;
+	assert_eq!(
+		edd_galaxy_search::obstacle("hotspots", &platinum)?,
+		Some(edd_galaxy_search::Obstacle::UnsupportedSearch)
+	);
 	Ok(())
 }
 

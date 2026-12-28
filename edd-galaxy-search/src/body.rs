@@ -2,8 +2,8 @@
 use crate::{
 	Found, Near,
 	analyzed::AnalyzedGenera,
-	near::{Best, MIN_SHELL_TIME, Otherwise, Shell, run, walk, walk_or},
-	refuse, resume,
+	near::{Best, MIN_SHELL_TIME, Otherwise, Shell, run, walk, walk_or_with_execution},
+	refuse,
 	terms::{codes, name_of},
 };
 use anyhow::{Result, ensure};
@@ -142,7 +142,23 @@ pub async fn find_bodies(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
-	find_ordered(db, search, near, time, false).await
+	find_bodies_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
+}
+
+/// Like [`find_bodies`], with caller-owned [`crate::Execution`] continuation state.
+/// A resumed execution skips alternative search strategies already attempted.
+/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// # Errors
+/// Returns invalid-request, checkpoint mismatch, or database errors.
+pub async fn find_bodies_with_execution(
+	db: &mut PgConnection,
+	search: &BodySearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
+) -> Result<Found> {
+	find_ordered(db, search, near, time, false, execution).await
 }
 
 pub(crate) async fn find_ordered(
@@ -151,6 +167,7 @@ pub(crate) async fn find_ordered(
 	near: &Near,
 	time: Duration,
 	farming: bool,
+	execution: &mut crate::Execution,
 ) -> Result<Found> {
 	let filter = Filter::new(db, search).await?;
 	let rank = if farming
@@ -170,7 +187,7 @@ pub(crate) async fn find_ordered(
 		_ => Best::Ranked,
 	};
 	// One that goes on has tried the index already.
-	let may_use_index = search.order == Order::Value && !resume::is_resumed();
+	let may_use_index = search.order == Order::Value && !execution.is_resumed();
 	let (time, whole) = if may_use_index && near.radius_ly >= WIDE && time >= MIN_SHELL_TIME {
 		near.check()?;
 		let start = Instant::now();
@@ -182,7 +199,7 @@ pub(crate) async fn find_ordered(
 	} else {
 		(time, None)
 	};
-	walk_or(db, near, best, time, whole, |shell| {
+	walk_or_with_execution(db, near, best, time, execution, whole, |shell| {
 		filter.statement(&rank, limit, shell, false)
 	})
 	.await

@@ -361,6 +361,7 @@ async fn request_context_keeps_the_commander_selected_at_extraction() {
 	let extract = |query: &str| {
 		Request::get(format!("/v1/galaxy/search/bodies{query}"))
 			.header(header::AUTHORIZATION, format!("Bearer {READER}"))
+			.header("x-account-id", uuid::Uuid::new_v4().to_string())
 			.body(Body::empty())
 			.unwrap()
 			.into_parts()
@@ -371,6 +372,10 @@ async fn request_context_keeps_the_commander_selected_at_extraction() {
 	let context = RequestContext::from_request_parts(&mut extract(""), &galaxy)
 		.await
 		.unwrap();
+	assert!(
+		context.account.is_none(),
+		"a reader bearer and header do not establish an account"
+	);
 	let mut added = commanders::Entry::from(app);
 	added.id = edd_domain::CommanderId::new("another").unwrap();
 	commanders.add(added);
@@ -957,4 +962,44 @@ async fn failures_are_told_apart(db: &mut sqlx::PgConnection) -> anyhow::Result<
 	let (_, Json(body)) = query_failure(&sqlx::Error::PoolTimedOut.into());
 	assert_eq!(body, json!({"error": "galaxy_query_busy"}));
 	Ok(())
+}
+
+#[test]
+fn shadow_pilot_only_accepts_explicit_bounded_systems_walks() {
+	use crate::search_metrics::SearchMetrics;
+	use search::governor::{Limits, Shadow};
+	assert!(eligible_for_shadow(br#"{"center":[0,0,0],"radius_ly":50}"#));
+	for body in [
+		json!({"center":[0,0,0]}),
+		json!({"near_system":"Sol","radius_ly":50}),
+		json!({"radius_ly":50}),
+		json!({"center":[0,0,0],"radius_ly":-1}),
+		json!({"center":[0,0,0],"radius_ly":50,"filter":{"name_prefix":"S"}}),
+	] {
+		assert!(!eligible_for_shadow(body.to_string().as_bytes()));
+	}
+	let account = uuid::Uuid::new_v4();
+	assert!(
+		SearchMetrics::default()
+			.systems_observer(account, || panic!(
+				"disabled policy must not inspect the request"
+			))
+			.is_none()
+	);
+	let shadow = Shadow::new(Limits {
+		account_capacity_ms: 10,
+		global_capacity_ms: 100,
+		account_refill_ms_per_second: 10,
+		global_refill_ms_per_second: 100,
+		cost_per_cell_ms: 1,
+		account_concurrency: 1,
+		global_concurrency: 2,
+		accounts: 2,
+		receipts: 2,
+		pressure_after_pool_wait: Duration::from_millis(50),
+	})
+	.unwrap();
+	let metrics = SearchMetrics::new().with_shadow(shadow.clone());
+	drop(metrics.systems_observer(account, || true).unwrap());
+	assert_eq!(shadow.report().operations, 0);
 }

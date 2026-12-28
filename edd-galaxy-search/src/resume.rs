@@ -111,6 +111,8 @@ pub struct Execution {
 	mode: Mode,
 	left: Option<Checkpoint>,
 	walks: u32,
+	observer: Option<crate::governor::Workload>,
+	observing_systems: bool,
 }
 
 /// Resuming stays distinct after the incoming checkpoint is consumed, so a
@@ -159,6 +161,30 @@ impl Execution {
 	/// checkpoint; callers offering new tokens must check for actual progress.
 	pub fn take_checkpoint(&mut self) -> Option<Checkpoint> {
 		self.left.take().filter(|_| self.walks == 1)
+	}
+
+	/// Attach an observation-only workload for a systems shell walk. Only
+	/// systems without name-prefix or survey logic use it; other searches
+	/// ignore it. It does not affect checkpoint creation or search output.
+	#[must_use]
+	pub fn with_systems_observer(mut self, observer: crate::governor::Workload) -> Self {
+		self.observer = Some(observer);
+		self
+	}
+
+	pub(crate) fn observe_systems(&mut self, enabled: bool) {
+		self.observing_systems = enabled;
+	}
+
+	pub(crate) fn observe_shell(
+		&mut self,
+		cells: usize,
+		left: std::time::Duration,
+	) -> Option<crate::governor::Operation> {
+		self.observer
+			.as_mut()
+			.filter(|_| self.observing_systems)
+			.map(|observer| observer.begin(cells, left, measure::current_pool_wait()))
 	}
 
 	/// Whether the search goes on rather than retrying alternative strategies.

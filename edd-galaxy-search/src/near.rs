@@ -600,7 +600,17 @@ async fn walk_shells_limited(
 		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
 		let shell = Shell::new(near.center, searched, outer);
 		measure::shell();
-		let Some(part) = reader.read(db, &shell, left).await? else {
+		let operation = execution.observe_shell(shell.cells.len(), left);
+		let read = reader.read(db, &shell, left).await;
+		if let Some(operation) = operation {
+			use crate::governor::Outcome;
+			operation.finish(match &read {
+				Ok(Some(_)) => Outcome::Complete,
+				Ok(None) => Outcome::Partial,
+				Err(_) => Outcome::Error,
+			});
+		}
+		let Some(part) = read? else {
 			break;
 		};
 		rows.extend(part.rows);

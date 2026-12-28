@@ -1474,3 +1474,118 @@ async fn a_large_system_comes_in_pages() -> Result<()> {
 	assert_eq!(read_batch(db, &batch, 10_000).await?, None);
 	Ok(())
 }
+
+/// Explicit coordinates, no alternative name or survey path and the only
+/// eligible row beyond the first 16-light-year shell.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn observed_systems_walk_has_same_answer_and_coverage() -> Result<()> {
+	use edd_galaxy_search::{
+		Execution, find_systems_with_execution,
+		governor::{Account, Decision, Limits, Outcome, Shadow},
+	};
+	let mut galaxy = Galaxy::new(&[
+		system("Too Near", 1, [5.0, 0.0, 0.0], &json!({"population": 0})),
+		system("Eligible", 2, [23.0, 0.0, 0.0], &json!({"population": 100})),
+	])
+	.await?;
+	let db = &mut galaxy.db;
+	let near = Near::new([0.0; 3], 50.0, 1)?;
+	let filter = SystemSearch {
+		min_population: Some(1),
+		..SystemSearch::default()
+	};
+	let shadow = Shadow::new(Limits {
+		account_capacity_ms: 1,
+		global_capacity_ms: 2,
+		account_refill_ms_per_second: 1,
+		global_refill_ms_per_second: 2,
+		cost_per_cell_ms: 100,
+		account_concurrency: 1,
+		global_concurrency: 2,
+		accounts: 2,
+		receipts: 16,
+		pressure_after_pool_wait: Duration::from_millis(50),
+	})?;
+	let mut ordinary = Execution::fresh();
+	let mut observed =
+		Execution::fresh().with_systems_observer(shadow.systems(Account::verified([1; 16])));
+	let before =
+		find_systems_with_execution(db, &filter, &near, DEFAULT_TIME, &mut ordinary).await?;
+	let after =
+		find_systems_with_execution(db, &filter, &near, DEFAULT_TIME, &mut observed).await?;
+	assert_eq!(
+		serde_json::to_value(&before)?,
+		serde_json::to_value(&after)?
+	);
+	assert!(after.search_complete);
+	assert_eq!(after.rows.len(), 1);
+	assert!(after.searched_radius_ly > 16.0);
+	assert!(ordinary.take_checkpoint().is_none());
+	assert!(observed.take_checkpoint().is_none());
+	let report = shadow.report();
+	assert!(report.operations >= 2);
+	assert_eq!(report.statements, report.operations);
+	assert_eq!(report.active, 0);
+	assert!(
+		report
+			.recent
+			.iter()
+			.all(|receipt| receipt.outcome == Outcome::Complete)
+	);
+	assert!(
+		report
+			.recent
+			.iter()
+			.any(|receipt| receipt.decision != Decision::Eligible)
+	);
+	assert!(
+		report
+			.recent
+			.iter()
+			.all(|receipt| receipt.admission_wait.is_zero())
+	);
+	observed_systems_resume_and_refusal(db, &near, &filter, &shadow).await?;
+	Ok(())
+}
+
+async fn observed_systems_resume_and_refusal(
+	db: &mut PgConnection,
+	near: &Near,
+	filter: &SystemSearch,
+	shadow: &edd_galaxy_search::governor::Shadow,
+) -> Result<()> {
+	use edd_galaxy_search::{
+		Checkpoint, Execution, find_systems_with_execution, governor::Account,
+	};
+	let checkpoint = Checkpoint::new(*near, 16.0, vec![]);
+	let mut ordinary = Execution::resume(checkpoint.clone());
+	let mut observed = Execution::resume(checkpoint)
+		.with_systems_observer(shadow.systems(Account::verified([1; 16])));
+	let before =
+		find_systems_with_execution(db, filter, near, Duration::ZERO, &mut ordinary).await?;
+	let count = shadow.report().operations;
+	let after =
+		find_systems_with_execution(db, filter, near, Duration::ZERO, &mut observed).await?;
+	assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
+	assert_eq!(ordinary.take_checkpoint(), observed.take_checkpoint());
+	assert_eq!(shadow.report().operations, count);
+	let invalid = SystemSearch {
+		min_population: Some(2),
+		max_population: Some(1),
+		..filter.clone()
+	};
+	let mut ordinary = Execution::ordinary();
+	let mut observed =
+		Execution::ordinary().with_systems_observer(shadow.systems(Account::verified([1; 16])));
+	let before = find_systems_with_execution(db, &invalid, near, DEFAULT_TIME, &mut ordinary)
+		.await
+		.unwrap_err();
+	let after = find_systems_with_execution(db, &invalid, near, DEFAULT_TIME, &mut observed)
+		.await
+		.unwrap_err();
+	assert!(before.is::<Refused>() && after.is::<Refused>());
+	assert_eq!(before.to_string(), after.to_string());
+	assert_eq!(shadow.report().operations, count);
+	Ok(())
+}

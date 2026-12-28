@@ -706,6 +706,13 @@ async fn every_kind(router: &Router, query: &Value) {
 		assert_eq!(response.status(), StatusCode::OK, "{kind}");
 		let value = json_body(response).await;
 		assert_eq!(value.pointer(pointer), Some(&expected), "{kind}: {value}");
+		if kind == "carrier-materials" {
+			assert_eq!(value["search_complete"], true);
+			assert_eq!(value["center_ly"], json!([0.0, 0.0, 0.0]));
+			assert!(value["center_context"].is_object());
+			assert!(value["searched_radius_ly"].is_number());
+			assert!(value.get("continuation").is_none());
+		}
 	}
 	for (kind, query, hint) in [
 		("systems", json!({"near_system": "Nowhere"}), "Nowhere"),

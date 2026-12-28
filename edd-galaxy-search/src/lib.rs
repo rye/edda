@@ -52,7 +52,10 @@ pub use broker::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict,
 	MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
 };
-pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
+pub use carrier::{
+	CarrierMaterialFound, CarrierMaterialRow, CarrierMaterialSearch, CarrierPads, CarrierStation,
+	CarrierStationId, CarrierSystem, Measurement, ObservationTime, find_carrier_materials,
+};
 pub use colony::{ColonySearch, ColonyWeights, MustHave, find_colonies};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};

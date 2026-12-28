@@ -101,9 +101,9 @@ impl Difference {
 }
 
 impl Outline {
-	pub(super) fn new(answer: &impl Answer, near: &Near) -> Self {
-		let lists = answer.lists().into_iter();
-		Self {
+	pub(super) fn new(answer: &impl Answer, near: &Near) -> serde_json::Result<Self> {
+		let lists = answer.lists()?.into_iter();
+		Ok(Self {
 			near: *near,
 			lists: lists
 				.map(|(rows, searched_radius_ly)| List {
@@ -111,7 +111,7 @@ impl Outline {
 					searched_radius_ly,
 				})
 				.collect(),
-		}
+		})
 	}
 
 	/// The place that the request was answered for.
@@ -306,7 +306,7 @@ mod tests {
 			search_complete: false,
 			searched_radius_ly,
 		};
-		Outline::new(&found, &near)
+		Outline::new(&found, &near).unwrap()
 	}
 
 	#[test]

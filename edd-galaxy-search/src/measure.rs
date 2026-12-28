@@ -4,12 +4,13 @@
 //! ends, also when it was dropped halfway. Without a meter nothing is measured.
 //! Nothing here reads the database or changes what a search does, and the work holds no
 //! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
-use crate::{Found, HotspotAnswer, Materials, Near, Opportunities, Refused};
+use crate::{CarrierMaterialFound, Found, HotspotAnswer, Materials, Near, Opportunities, Refused};
 use anyhow::Error;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::error::DatabaseError;
 use std::{
+	borrow::Cow,
 	collections::BTreeSet,
 	sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 	time::{Duration, Instant},
@@ -318,22 +319,36 @@ fn share(searched: f64, radius_ly: f64) -> f64 {
 }
 
 /// Keeps an outline of an answer, if the meter is for that.
-pub fn outlined(answer: &impl Answer, near: &Near) {
-	let _none = METER.try_with(|meter| {
-		if let Some(kept) = &meter.outline {
-			kept.get_or_init(|| Outline::new(answer, near));
-		}
-	});
+///
+/// # Errors
+/// A typed row could not be serialized at the outline boundary.
+pub fn outlined(answer: &impl Answer, near: &Near) -> serde_json::Result<()> {
+	METER
+		.try_with(|meter| {
+			if let Some(kept) = &meter.outline
+				&& kept.get().is_none()
+			{
+				let _already_kept = kept.set(Outline::new(answer, near)?);
+			}
+			Ok(())
+		})
+		.unwrap_or(Ok(()))
 }
+
+/// Serialized rows used only for building a measurement outline.
+/// Legacy JSON rows are borrowed; typed answers encode them at this boundary.
+pub type OutlineLists<'a> = Vec<(Cow<'a, [Value]>, f64)>;
 
 /// An answer to a search near a point.
 pub trait Answer: Serialize {
 	/// How many rows it has, and up to which distance none is missing.
 	fn reach(&self) -> (usize, f64);
 
-	/// Its rows, the best first, each list with the distance up to which none is
-	/// missing.
-	fn lists(&self) -> Vec<(&[Value], f64)>;
+	/// Rows for outline comparison, the best first, each list with the distance
+	/// up to which none is missing.
+	/// # Errors
+	/// A typed row could not be serialized.
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>>;
 }
 
 impl Answer for Found {
@@ -341,8 +356,23 @@ impl Answer for Found {
 		(self.rows.len(), self.searched_radius_ly)
 	}
 
-	fn lists(&self) -> Vec<(&[Value], f64)> {
-		vec![(&self.rows, self.searched_radius_ly)]
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
+		Ok(vec![(Cow::Borrowed(&self.rows), self.searched_radius_ly)])
+	}
+}
+
+impl Answer for CarrierMaterialFound {
+	fn reach(&self) -> (usize, f64) {
+		(self.rows.len(), self.searched_radius_ly)
+	}
+
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
+		let rows = self
+			.rows
+			.iter()
+			.map(serde_json::to_value)
+			.collect::<serde_json::Result<Vec<_>>>()?;
+		Ok(vec![(Cow::Owned(rows), self.searched_radius_ly)])
 	}
 }
 
@@ -351,8 +381,8 @@ impl Answer for Opportunities {
 		(self.rows.len(), self.searched_radius_ly)
 	}
 
-	fn lists(&self) -> Vec<(&[Value], f64)> {
-		vec![(&self.rows, self.searched_radius_ly)]
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
+		Ok(vec![(Cow::Borrowed(&self.rows), self.searched_radius_ly)])
 	}
 }
 
@@ -370,10 +400,13 @@ impl Answer for HotspotAnswer {
 		}
 	}
 
-	fn lists(&self) -> Vec<(&[Value], f64)> {
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
 		match self {
-			Self::Lists(lists) => [lists.hotspots.lists(), lists.markets.lists()].concat(),
-			Self::Rings(rings) => vec![(&rings.rings, rings.searched_radius_ly)],
+			Self::Lists(lists) => Ok([lists.hotspots.lists()?, lists.markets.lists()?].concat()),
+			Self::Rings(rings) => Ok(vec![(
+				Cow::Borrowed(&rings.rings),
+				rings.searched_radius_ly,
+			)]),
 		}
 	}
 }
@@ -386,7 +419,7 @@ impl Answer for Materials {
 		}
 	}
 
-	fn lists(&self) -> Vec<(&[Value], f64)> {
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
 		match self {
 			Self::Bodies(found) => found.lists(),
 			Self::Farms(farms) => farms.candidates.lists(),

@@ -1,6 +1,6 @@
 //! Where fleet carriers sell or buy what commanders collect on foot.
 use crate::{
-	Found, MarketOrder, Near, Side,
+	MarketOrder, Near, Side,
 	near::{Best, Otherwise, Shell, walk_or},
 	station,
 	terms::goods,
@@ -10,6 +10,11 @@ use edd_galaxy_model::vocabulary::ONFOOT_MATERIAL;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, QueryBuilder};
 use std::time::Duration;
+mod row;
+pub use row::{
+	CarrierMaterialFound, CarrierMaterialRow, CarrierPads, CarrierStation, CarrierStationId,
+	CarrierSystem, Measurement, ObservationTime,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -35,13 +40,22 @@ pub struct CarrierMaterialSearch {
 ///
 /// # Errors
 /// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// the database fails or a returned row does not match the carrier contract.
+///
+/// Consumers can use the material facts without inspecting JSON:
+/// ```
+/// use edd_galaxy_search::CarrierMaterialFound;
+/// fn offers(found: &CarrierMaterialFound) -> Vec<(i64, &str, i32, i32)> {
+///     found.rows.iter().map(|row| (row.station.id.get(), row.material.as_str(),
+///         row.price, row.quantity)).collect()
+/// }
+/// ```
 pub async fn find_carrier_materials(
 	db: &mut PgConnection,
 	search: &CarrierMaterialSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<CarrierMaterialFound> {
 	let name = std::slice::from_ref(&search.material);
 	let material = goods(db, &ONFOOT_MATERIAL, name).await?[0];
 	let limit = i64::try_from(near.limit)?;
@@ -109,5 +123,7 @@ pub async fn find_carrier_materials(
 		}
 		Best::Ranked => Otherwise::Whole(statement(&Shell::whole(near))),
 	};
-	walk_or(db, near, best, time, Some(otherwise), statement).await
+	walk_or(db, near, best, time, Some(otherwise), statement)
+		.await?
+		.try_into()
 }

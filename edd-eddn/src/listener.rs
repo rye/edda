@@ -377,8 +377,16 @@ async fn command_shutdown(
 	tokio::select! {
 		biased;
 		_ = &mut *cancelled, if !cancelled.is_terminated() => Ok(()),
-		transition = control.next() => match transition {
-			Some(Transition::Abort(error)) => Err(error),
+		// A listener may run without an external controller. When its
+		// admission capability is consumed, the mailbox can close normally.
+		// Only an actual command or host cancellation requests shutdown.
+		transition = async {
+			match control.next().await {
+				Some(transition) => transition,
+				None => std::future::pending().await,
+			}
+		} => match transition {
+			Transition::Abort(error) => Err(error),
 			_ => Ok(()),
 		},
 	}

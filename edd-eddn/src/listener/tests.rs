@@ -394,6 +394,33 @@ async fn lock_contender_leaves_owner_events_unchanged() -> Result<()> {
 }
 
 #[tokio::test]
+async fn closed_control_mailbox_is_not_an_operator_interrupt() -> Result<()> {
+	let (controller, mut control) = control::channel();
+	let (cancel, mut cancelled) = oneshot::channel();
+	drop(controller);
+
+	{
+		let mut shutdown = std::pin::pin!(command_shutdown(&mut control, &mut cancelled));
+		// Poll without a timer or a receiver task: closure alone must wait.
+		std::future::poll_fn(|cx| {
+			assert!(shutdown.as_mut().poll(cx).is_pending());
+			std::task::Poll::Ready(())
+		})
+		.await;
+		drop(cancel);
+		// Host cancellation remains independent of the command mailbox.
+		shutdown.await?;
+	}
+	let mut draining = std::pin::pin!(command_shutdown(&mut control, &mut cancelled));
+	std::future::poll_fn(|cx| {
+		assert!(draining.as_mut().poll(cx).is_pending());
+		std::task::Poll::Ready(())
+	})
+	.await;
+	Ok(())
+}
+
+#[tokio::test]
 async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let root = dir.path().to_owned();

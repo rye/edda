@@ -88,6 +88,7 @@ async fn burst(
 enum Exit {
 	Interrupt,
 	SecondInterrupt,
+	NaturalInterrupt,
 	Budget,
 	BudgetDuringDrain,
 	Processor,
@@ -129,6 +130,9 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			}
 			let _ = queued.send(());
 			assert!(!matches!(exit, Exit::Panic), "fixture receive panic");
+			if matches!(exit, Exit::NaturalInterrupt) {
+				return Ok(());
+			}
 			std::future::pending().await
 		},
 		async move || {
@@ -156,7 +160,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 				interrupt.send(()).unwrap();
 			}
 			Exit::Budget => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
-			Exit::Processor | Exit::Panic => {}
+			Exit::Processor | Exit::Panic | Exit::NaturalInterrupt => {}
 		}
 		if !matches!(exit, Exit::Processor) {
 			tokio::time::timeout(TEST_TIMEOUT, async {
@@ -167,11 +171,14 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			.await?;
 		}
 		match exit {
-			Exit::SecondInterrupt => interrupt.send(()).unwrap(),
+			Exit::SecondInterrupt | Exit::NaturalInterrupt => interrupt.send(()).unwrap(),
 			Exit::BudgetDuringDrain => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
 			_ => {}
 		}
-		if matches!(exit, Exit::SecondInterrupt | Exit::BudgetDuringDrain) {
+		if matches!(
+			exit,
+			Exit::SecondInterrupt | Exit::NaturalInterrupt | Exit::BudgetDuringDrain
+		) {
 			tokio::time::timeout(TEST_TIMEOUT, async {
 				while !shared.stats.cancelled.load(Relaxed) {
 					tokio::task::yield_now().await;
@@ -198,7 +205,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 		assert!(
 			error.contains(match exit {
 				Exit::Budget | Exit::BudgetDuringDrain => "fixture budget refusal",
-				Exit::SecondInterrupt => "second operator interrupt",
+				Exit::SecondInterrupt | Exit::NaturalInterrupt => "second operator interrupt",
 				Exit::Panic => "fixture receive panic",
 				_ => "queue quota reached",
 			}),
@@ -254,6 +261,11 @@ async fn processor_error_counts_abandonment_and_fails_capture() -> Result<()> {
 #[tokio::test]
 async fn a_second_interrupt_abandons_the_backlog() -> Result<()> {
 	shutdown_fixture(Exit::SecondInterrupt).await
+}
+
+#[tokio::test]
+async fn first_interrupt_during_natural_drain_abandons_backlog() -> Result<()> {
+	shutdown_fixture(Exit::NaturalInterrupt).await
 }
 
 #[tokio::test]
@@ -833,5 +845,49 @@ async fn dropping_run_before_admission_ends_attempt_and_releases_lock() -> Resul
 	)
 	.await??;
 	CaptureLock::acquire(dir.path())?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn host_cancellation_during_active_processor_drains_and_releases_lock() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	spool::initialize(root)?;
+	let (controller, mut control) = control::channel();
+	let (cancel, mut cancelled) = oneshot::channel();
+	let (queued, received) = oneshot::channel();
+	let attempt = capture_controlled(
+		Processor::new(root, "synthetic", 0, 1024, 1024 * 1024),
+		|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
+		move |mut inbox| async move {
+			let at = chrono::Utc::now();
+			inbox.transition(at, None)?;
+			inbox.enqueue(wire(1)?.into(), at.into(), Instant::now())?;
+			let _ = queued.send(());
+			std::future::pending().await
+		},
+		&mut cancelled,
+		&mut control,
+		controller.clone(),
+		|admit| async {
+			admit.grant().await?;
+			std::future::pending().await
+		},
+		CaptureStatus::default(),
+	);
+	let drop_host = async {
+		received.await?;
+		assert_eq!(*controller.state().borrow(), CaptureState::Running);
+		// Listener::run owns precisely this sender; aborting that future
+		// closes it even when a controller clone still exists.
+		drop(cancel);
+		Ok::<_, anyhow::Error>(())
+	};
+	let (result, cancelled) =
+		tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(attempt, drop_host) }).await?;
+	cancelled?;
+	result?;
+	assert_eq!(spool::Reader::open(root)?.latest()?, 1);
+	CaptureLock::acquire(root)?;
 	Ok(())
 }

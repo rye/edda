@@ -48,6 +48,7 @@ type Reply = oneshot::Sender<Result<(), ControlError>>;
 enum Command {
 	Admit(Reply),
 	Drain(Reply),
+	Interrupt(Reply),
 	Force(Reply),
 	Abort(std::io::Error, Reply),
 }
@@ -84,6 +85,8 @@ pub struct CaptureController {
 
 impl CaptureController {
 	/// Subscribe to changes in the attempt's latest lifecycle state, not an event log.
+	/// Copy the state out of the watch borrow before awaiting a command or
+	/// other work: holding a borrow across an await can block the state update.
 	#[must_use]
 	pub fn state(&self) -> watch::Receiver<CaptureState> {
 		self.state.clone()
@@ -113,8 +116,9 @@ impl CaptureController {
 	pub async fn force(&self) -> Result<(), ControlError> {
 		self.command(Command::Force).await
 	}
-	/// Drive an attempt while translating two host shutdown notifications to
-	/// drain and force commands. The run future remains the completion result.
+	/// Drive an attempt while translating host shutdown notifications into
+	/// graceful shutdown while active, or forced shutdown during drain (even
+	/// if input ended naturally). The run future remains the completion result.
 	/// This does not spawn a second worker.
 	///
 	/// # Errors
@@ -128,7 +132,7 @@ impl CaptureController {
 		let commands = async {
 			match signal().await {
 				Ok(()) => {
-					let _ = self.drain().await;
+					let _ = self.command(Command::Interrupt).await;
 				}
 				Err(error) => {
 					let _ = self.command(|reply| Command::Abort(error, reply)).await;
@@ -137,7 +141,7 @@ impl CaptureController {
 			}
 			match signal().await {
 				Ok(()) => {
-					let _ = self.force().await;
+					let _ = self.command(Command::Interrupt).await;
 				}
 				Err(error) => {
 					let _ = self.command(|reply| Command::Abort(error, reply)).await;
@@ -237,6 +241,17 @@ impl Control {
 							| CaptureState::Running
 					)
 					.then_some(Transition::Drain),
+				),
+				Command::Interrupt(reply) => (
+					reply,
+					match state {
+						CaptureState::WaitingForLock
+						| CaptureState::WaitingForAdmission
+						| CaptureState::Starting
+						| CaptureState::Running => Some(Transition::Drain),
+						CaptureState::Draining => Some(Transition::Force),
+						_ => None,
+					},
 				),
 				Command::Abort(error, reply) => (reply, Some(Transition::Abort(error))),
 				Command::Force(reply) => (

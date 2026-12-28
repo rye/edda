@@ -1,0 +1,55 @@
+{
+	"fixtures": [
+		{
+			"commander": "synthetic",
+			"kept": "browser",
+			"most": 200
+		},
+		{
+			"account": "00000000-0000-0000-0000-000000000000",
+			"commander": "synthetic",
+			"kept": "account",
+			"most": 200,
+			"stances": []
+		},
+		{
+			"account": "00000000-0000-0000-0000-000000000000",
+			"commander": "synthetic",
+			"kept": "account",
+			"most": 200,
+			"stances": [
+				{
+					"kind": "power",
+					"name": "edmund_mahon",
+					"side": "support"
+				},
+				{
+					"kind": "superpower",
+					"name": "alliance",
+					"side": "neither"
+				},
+				{
+					"kind": "faction",
+					"name": "Example Union",
+					"side": "oppose"
+				}
+			]
+		}
+	],
+	"examples": [
+		{
+			"decimalId": "9007199254740993",
+			"kind": "with_details",
+			"nullable": null
+		},
+		{
+			"decimalId": "9007199254740993",
+			"kind": "with_details",
+			"nullable": "yes",
+			"optional": "yes"
+		},
+		{
+			"kind": "empty"
+		}
+	]
+}

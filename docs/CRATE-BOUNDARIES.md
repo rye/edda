@@ -14,6 +14,7 @@ Each component continues to own its SQL, authorization and operational policy.
 | [edd-prepared-source](../edd-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
 | [edd-commander-state](../edd-commander-state/Cargo.toml) | One `Commander` that journal events update, the `Journal` that owns the position it was read to, parser/reducer versions and the bounded checkpoint codec | Commander; existing API imports through commander |
 | [edd-journal-archive](../edd-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
+| [edd-controller](../edd-controller/Cargo.toml) | Generic bounded command mailbox, waiting or fail-fast admission, and individually typed replies | EDDN capture controller and SQL commander writer |
 | [edd-http](../edd-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
 | [edd-reader-client](../edd-reader-client/Cargo.toml) | Private-reader URL validation, bounded bearer-file loading and redirect-free HTTP client builder | Catalog CLI, MCP server and events client |
 
@@ -33,6 +34,8 @@ flowchart TD
   State --> Archive
   Mirror[Optional private mirror] --> Archive
   API[Ingest API] --> Archive
+  Capture[EDDN capture] --> Control[Bounded controller transport]
+  API --> Control
   API --> HTTP[HTTP serving]
   MCP[MCP server] --> HTTP
 ```
@@ -60,6 +63,13 @@ Application HTTP routers retain bearer audiences, Host/Origin checks, request
 body policy and worker permits that survive request cancellation. The shared
 server preserves the different ingest/MCP connection limits, lifetimes and
 shutdown policies. See [HTTP serving](HTTP-SERVING.md).
+
+The controller transport does not choose command or lifecycle states, spawn a
+worker, or own shutdown policy. Capture maintains a latest-state watch and
+waits for control admission; the commander writer refuses a full queue and
+keeps readiness, availability and persistence permits local. A queued command
+is not canceled by an abandoned reply. Components define whether a reply
+means acceptance or completed work.
 
 ## Compatibility evidence
 

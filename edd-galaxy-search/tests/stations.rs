@@ -344,25 +344,26 @@ async fn searches_agree_with_a_plain_filter() -> Result<()> {
 	let db = &mut galaxy.db;
 	let mut sizes = Vec::new();
 	for _ in 0..120 {
-		let near = Near {
-			center: [0; 3].map(|_| f64::from(dice.roll(200)) - 100.0),
-			radius_ly: dice.pick(&[30.0, 80.0, 250.0]),
-			limit: dice.pick(&[1, 5, 100]),
-		};
+		let near = Near::new(
+			[0; 3].map(|_| f64::from(dice.roll(200)) - 100.0),
+			dice.pick(&[30.0, 80.0, 250.0]),
+			dice.pick(&[1, 5, 100]),
+		)
+		.unwrap();
 		let search = roll_search(&mut dice);
 		let mut expected: Vec<_> = stations
 			.iter()
-			.filter(|station| station.distance(near.center) <= near.radius_ly)
+			.filter(|station| station.distance(near.center()) <= near.radius_ly())
 			.filter(|station| station.matches(&search))
 			.collect();
 		expected.sort_by(|a, b| {
-			a.distance(near.center)
-				.total_cmp(&b.distance(near.center))
+			a.distance(near.center())
+				.total_cmp(&b.distance(near.center()))
 				.then(a.system.cmp(&b.system))
 				.then(a.id.cmp(&b.id))
 		});
 		let first = |expected: &[&Station]| -> Vec<i64> {
-			let first = expected.iter().take(near.limit);
+			let first = expected.iter().take(near.limit());
 			first.map(|station| station.id).collect()
 		};
 		let found = find_stations(db, &search, &near, DEFAULT_TIME).await?;
@@ -433,11 +434,7 @@ fn gold(system: &str) -> Value {
 }
 
 fn near(radius_ly: f64) -> Near {
-	Near {
-		center: [0.0; 3],
-		radius_ly,
-		limit: 100,
-	}
+	Near::new([0.0; 3], radius_ly, 100).unwrap()
 }
 
 #[tokio::test]
@@ -862,7 +859,7 @@ fn filter_carriers(
 			// What is better is less.
 			let sign = if is_sale { 1 } else { -1 };
 			let distance = carrier.at[0].hypot(carrier.at[1]);
-			let fits = distance <= near.radius_ly
+			let fits = distance <= near.radius_ly()
 				&& quantity >= search.min_quantity.unwrap_or(1)
 				&& search
 					.price_limit
@@ -875,7 +872,7 @@ fn filter_carriers(
 		})
 		.collect();
 	found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-	found.truncate(near.limit);
+	found.truncate(near.limit());
 	found.into_iter().map(|(.., offer)| offer).collect()
 }
 
@@ -904,10 +901,9 @@ async fn carriers_are_found_by_what_their_bar_trades() -> Result<()> {
 	}
 	let db = &mut galaxy.db;
 	for _ in 0..80 {
-		let near = Near {
-			limit: dice.pick(&[1, 5, 100]),
-			..near(dice.pick(&[30.0, 100.0, 5_000.0]))
-		};
+		let near = near(dice.pick(&[30.0, 100.0, 5_000.0]))
+			.with_limit(dice.pick(&[1, 5, 100]))
+			.unwrap();
 		let search = CarrierMaterialSearch {
 			material: dice.pick(&["Aerogel", "aerogel"]).into(),
 			side: dice.pick(&[Side::Buy, Side::Sell]),
@@ -1044,10 +1040,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		.into(),
 		coverage: json!({}),
 	});
-	let one = Near {
-		limit: 1,
-		..near(50.0)
-	};
+	let one = near(50.0).with_limit(1).unwrap();
 	for (kind, expected) in [
 		(BrokerType::Guardian, vec![4]),
 		(BrokerType::Human, vec![1]),

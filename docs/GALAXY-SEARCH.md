@@ -50,6 +50,10 @@ Start from `near_system` (a name or address), from `center` (`[x, y, z]` in
 light-years), or without both from the last confirmed place of the commander.
 `radius_ly` is 100 and `limit` 20 if left out, and the most are 100000 and 100. A
 search for systems with a `name_prefix` and no `radius_ly` looks everywhere.
+Do not give both `center` and `near_system`. Coordinates must be finite and each
+must be within ±100000 light-years; the minimum radius is zero, and the minimum
+limit is one. Rust callers use checked `edd_galaxy_search::Near::new` after
+resolving one origin; HTTP and MCP keep the same request format.
 
 Everything in `filter` is optional. A list accepts any of its values, except
 where the table says *every*. A value that nobody reported satisfies no filter.

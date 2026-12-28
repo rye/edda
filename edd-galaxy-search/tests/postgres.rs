@@ -59,11 +59,7 @@ impl Galaxy {
 }
 
 fn near(radius_ly: f64) -> Near {
-	Near {
-		center: [0.0; 3],
-		radius_ly,
-		limit: 10,
-	}
+	Near::new([0.0; 3], radius_ly, 10).unwrap()
 }
 
 /// A system with the addresses of its bodies, which contain its own.
@@ -756,14 +752,11 @@ async fn rings_rank_before_the_limit_and_share_a_sell_search() -> Result<()> {
 		sell_radius_ly: Some(30.0),
 		..HotspotSearch::default()
 	};
-	let mut area = Near {
-		limit: 1,
-		..near(100.0)
-	};
+	let mut area = near(100.0).with_limit(1).unwrap();
 	let best = find_hotspot_rings(db, &search, &area, DEFAULT_TIME).await?;
 	assert_eq!(best.rings.len(), 1);
 	assert_eq!(best.rings[0]["body_name"], "Gamma 2");
-	area.limit = 3;
+	area = area.with_limit(3).unwrap();
 	let all = find_hotspot_rings(db, &search, &area, DEFAULT_TIME).await?;
 	assert_eq!(all.rings.len(), 3);
 	assert_eq!(all.rings[1]["ring"]["ordinal"], 1);
@@ -816,10 +809,7 @@ async fn selenium_rank_precedes_the_limit_and_keeps_reports_separate() -> Result
 		farming: true,
 		..MaterialSearch::default()
 	};
-	let area = Near {
-		limit: 1,
-		..near(20.0)
-	};
+	let area = near(20.0).with_limit(1).unwrap();
 	let answer = find_material_farms(&mut galaxy.db, &request, &area, DEFAULT_TIME).await?;
 	assert_eq!(names(&answer.candidates.rows), ["Lean 1"]);
 	let facts = &answer.candidates.rows[0]["farming"];
@@ -839,10 +829,7 @@ async fn selenium_rank_precedes_the_limit_and_keeps_reports_separate() -> Result
 		farming_order: FarmingOrder::Distance,
 		..request
 	};
-	let closer = Near {
-		radius_ly: 10.0,
-		..area
-	};
+	let closer = area.with_radius(10.0).unwrap();
 	let answer = find_material_farms(&mut galaxy.db, &nearest, &closer, DEFAULT_TIME).await?;
 	assert_eq!(names(&answer.candidates.rows), ["Rich 1"]);
 	assert_eq!(
@@ -1053,11 +1040,7 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 		.into_iter()
 		.enumerate()
 	{
-		let near = Near {
-			center,
-			radius_ly: 70.0 + 40.0 * f64::from(u8::try_from(turn)?),
-			limit: 40,
-		};
+		let near = Near::new(center, 70.0 + 40.0 * f64::from(u8::try_from(turn)?), 40).unwrap();
 		let distance = |at: &[f64; 3]| {
 			(0..3)
 				.map(|axis| (at[axis] - center[axis]).powi(2))
@@ -1067,7 +1050,7 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 		let mut expected: Vec<_> = (100_u32..)
 			.zip(&places)
 			.map(|(number, at)| (distance(at), number))
-			.filter(|(distance, _)| *distance <= near.radius_ly)
+			.filter(|(distance, _)| *distance <= near.radius_ly())
 			.collect();
 		expected.sort_by(|a, b| a.0.total_cmp(&b.0));
 		let found = find_systems(db, &SystemSearch::default(), &near, DEFAULT_TIME).await?;
@@ -1077,7 +1060,7 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 			.iter()
 			.map(|row| row["distance_ly"].as_f64().unwrap_or_default())
 			.collect();
-		assert_eq!(distances.len(), expected.len().min(near.limit));
+		assert_eq!(distances.len(), expected.len().min(near.limit()));
 		for (found, (expected, _)) in distances.iter().zip(&expected) {
 			assert!((found - expected).abs() < 0.01, "{found} is not {expected}");
 		}
@@ -1094,7 +1077,7 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 		let found = find_bodies(db, &richest, &near, DEFAULT_TIME).await?;
 		let expected: Vec<_> = expected
 			.iter()
-			.take(near.limit)
+			.take(near.limit())
 			.map(|(_, number)| f64::from(number % 31))
 			.collect();
 		let found: Vec<_> = found

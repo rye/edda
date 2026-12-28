@@ -182,14 +182,17 @@ fn ids(found: &Found) -> Vec<(i64, i16)> {
 fn expected(bodies: &[Body], search: &BodySearch, near: &Near) -> Vec<(i64, i16)> {
 	let mut found: Vec<_> = bodies
 		.iter()
-		.filter(|body| body.matches(search) && body.distance(near.center) <= near.radius_ly)
+		.filter(|body| body.matches(search) && body.distance(near.center()) <= near.radius_ly())
 		.collect();
 	found.sort_by(|a, b| {
 		(b.value.cmp(&a.value))
-			.then(a.distance(near.center).total_cmp(&b.distance(near.center)))
+			.then(
+				a.distance(near.center())
+					.total_cmp(&b.distance(near.center())),
+			)
 			.then((a.system, a.id).cmp(&(b.system, b.id)))
 	});
-	found.truncate(near.limit);
+	found.truncate(near.limit());
 	found.iter().map(|body| (body.system, body.id)).collect()
 }
 
@@ -228,11 +231,7 @@ fn by_value() -> BodySearch {
 }
 
 fn near(radius_ly: f64, limit: usize) -> Near {
-	Near {
-		center: [0.0; 3],
-		radius_ly,
-		limit,
-	}
+	Near::new([0.0; 3], radius_ly, limit).unwrap()
 }
 
 /// Compares both ways with the plain reading, for many searches.
@@ -247,20 +246,21 @@ async fn compare(seed: u64, bodies: &[Body], centers: u32) -> Result<()> {
 	let mut comparisons = Vec::new();
 	for round in 0..240 {
 		let search = random.search();
-		let near = Near {
-			center: [
+		let near = Near::new(
+			[
 				random.within(centers),
 				random.within(60),
 				random.within(centers),
 			],
-			radius_ly: random.pick(&[500.0, 750.5, 1_500.0, 5_000.0, 10_000.0, 100_000.0]),
-			limit: random.pick(&[1, 7, 20, 100]),
-		};
+			random.pick(&[500.0, 750.5, 1_500.0, 5_000.0, 10_000.0, 100_000.0]),
+			random.pick(&[1, 7, 20, 100]),
+		)
+		.unwrap();
 		let wanted = expected(bodies, &search, &near);
 		let (found, work) = measured(&mut db, &search, &near, LONG).await?;
 		assert_eq!(ids(&found), wanted, "{search:?} {near:?}");
 		assert!(found.search_complete);
-		assert!((found.searched_radius_ly - near.radius_ly).abs() < f64::EPSILON);
+		assert!((found.searched_radius_ly - near.radius_ly()).abs() < f64::EPSILON);
 		assert_eq!(strategies(&work), [Strategy::WholeFirst]);
 		assert_eq!((work.shells, work.stop()), (0, Some(Stop::WholeRadius)));
 		*(if wanted.is_empty() {
@@ -269,7 +269,7 @@ async fn compare(seed: u64, bodies: &[Body], centers: u32) -> Result<()> {
 			&mut some
 		}) += 1;
 		// The way without the index, which takes long for the widest.
-		if round % 4 == 0 && near.radius_ly < 2_000.0 {
+		if round % 4 == 0 && near.radius_ly() < 2_000.0 {
 			comparisons.push((search, near, found.rows));
 		}
 	}
@@ -615,11 +615,7 @@ async fn manual_cost_of_the_most_valuable_bodies() -> Result<()> {
 					continue;
 				}
 				use_index(&mut db, is_valid).await?;
-				let near = Near {
-					center,
-					radius_ly,
-					limit: 20,
-				};
+				let near = Near::new(center, radius_ly, 20).unwrap();
 				// The widest walk would take minutes, so it gets the usual time.
 				let time = if radius_ly > 5_000.0 {
 					DEFAULT_TIME

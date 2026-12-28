@@ -44,11 +44,7 @@ fn add(book: &mut Book, radius: usize) -> String {
 }
 
 fn paused() -> Paused {
-	let near = Near {
-		center: [1.5, 0.1, -3.0],
-		radius_ly: 100.0,
-		limit: 5,
-	};
+	let near = Near::new([1.5, 0.1, -3.0], 100.0, 5).unwrap();
 	Paused {
 		from: Checkpoint::new(near, 16.0, Vec::new()),
 		version: DataVersion::default(),

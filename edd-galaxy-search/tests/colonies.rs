@@ -66,11 +66,7 @@ fn names(found: &Found) -> Vec<String> {
 }
 
 fn near() -> Near {
-	Near {
-		center: [0.0; 3],
-		radius_ly: 100.0,
-		limit: 10,
-	}
+	Near::new([0.0; 3], 100.0, 10).unwrap()
 }
 
 fn with(mut value: Value, fields: &Value) -> Value {
@@ -550,7 +546,7 @@ async fn a_search_that_cannot_be_answered_says_so() -> Result<()> {
 	let found = find_colonies(&mut galaxy.db, &any(), &near(), Duration::ZERO).await?;
 	assert!(!found.search_complete);
 	assert_eq!(found.rows, [] as [Value; 0]);
-	assert!(found.searched_radius_ly < near().radius_ly);
+	assert!(found.searched_radius_ly < near().radius_ly());
 	Ok(())
 }
 
@@ -715,6 +711,6 @@ async fn an_unfinished_shell_keeps_what_was_read() -> Result<()> {
 		"{}",
 		found.searched_radius_ly
 	);
-	assert_eq!(found.rows.len(), near().limit);
+	assert_eq!(found.rows.len(), near().limit());
 	Ok(())
 }

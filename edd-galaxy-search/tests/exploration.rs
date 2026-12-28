@@ -274,7 +274,7 @@ fn ids(found: &Found) -> Vec<(i64, i16)> {
 fn expected(bodies: &[Body], search: &BodySearch, near: &Near) -> Vec<(i64, i16)> {
 	let mut found: Vec<_> = bodies
 		.iter()
-		.filter(|body| body.matches(search) && body.distance(near.center) <= near.radius_ly)
+		.filter(|body| body.matches(search) && body.distance(near.center()) <= near.radius_ly())
 		.collect();
 	found.sort_by(|a, b| {
 		let value = |body: &Body| {
@@ -286,10 +286,13 @@ fn expected(bodies: &[Body], search: &BodySearch, near: &Near) -> Vec<(i64, i16)
 		};
 		value(b)
 			.cmp(&value(a))
-			.then(a.distance(near.center).total_cmp(&b.distance(near.center)))
+			.then(
+				a.distance(near.center())
+					.total_cmp(&b.distance(near.center())),
+			)
 			.then((a.system, a.id).cmp(&(b.system, b.id)))
 	});
-	found.truncate(near.limit);
+	found.truncate(near.limit());
 	found.iter().map(|body| (body.system, body.id)).collect()
 }
 
@@ -305,11 +308,12 @@ async fn every_search_finds_what_a_plain_reading_finds() -> Result<()> {
 	let mut found_some = 0;
 	for _ in 0..400 {
 		let search = random_search(&mut random);
-		let near = Near {
-			center: [random.within(100), random.within(60), random.within(100)],
-			radius_ly: random.pick(&[0.0, 15.0, 100.0, 750.5]),
-			limit: random.pick(&[1, 7, 20, 100]),
-		};
+		let near = Near::new(
+			[random.within(100), random.within(60), random.within(100)],
+			random.pick(&[0.0, 15.0, 100.0, 750.5]),
+			random.pick(&[1, 7, 20, 100]),
+		)
+		.unwrap();
 		let found = find_bodies(&mut db, &search, &near, 10 * DEFAULT_TIME).await?;
 		assert!(found.search_complete, "{search:?}");
 		let expected = expected(&bodies, &search, &near);
@@ -317,7 +321,7 @@ async fn every_search_finds_what_a_plain_reading_finds() -> Result<()> {
 		found_some += usize::from(!expected.is_empty());
 
 		// The same filters for the bodies of a system.
-		if search.order == BodyOrder::Distance && near.radius_ly < 200.0 {
+		if search.order == BodyOrder::Distance && near.radius_ly() < 200.0 {
 			let systems = SystemSearch {
 				bodies: vec![BodyCount {
 					like: search.clone(),
@@ -325,12 +329,12 @@ async fn every_search_finds_what_a_plain_reading_finds() -> Result<()> {
 				}],
 				..SystemSearch::default()
 			};
-			let all = Near { limit: 100, ..near };
+			let all = near.with_limit(100).unwrap();
 			let found = find_systems(&mut db, &systems, &all, 10 * DEFAULT_TIME).await?;
 			let wanted: BTreeSet<_> = bodies
 				.iter()
 				.filter(|body| {
-					body.matches(&search) && body.distance(near.center) <= near.radius_ly
+					body.matches(&search) && body.distance(near.center()) <= near.radius_ly()
 				})
 				.map(|body| body.system)
 				.collect();
@@ -397,11 +401,7 @@ async fn finished_bodies_are_left_out_before_the_limit() -> Result<()> {
 		})
 		.collect();
 	insert(&mut db, &bodies).await?;
-	let near = |limit| Near {
-		center: [0.0; 3],
-		radius_ly: 10.0,
-		limit,
-	};
+	let near = |limit| Near::new([0.0; 3], 10.0, limit).unwrap();
 	let signal = |name: &str, include_unconfirmed| SignalFilter {
 		name: name.into(),
 		min_count: None,
@@ -502,11 +502,7 @@ async fn survey_matches_one_controlled_departure_and_a_separate_support_system()
 	let mut db = server.create_database().await?.connect().await?;
 	install(&mut db).await?;
 	sqlx::raw_sql(SURVEY_FIXTURE).execute(&mut db).await?;
-	let near = Near {
-		center: [0.; 3],
-		radius_ly: 1.,
-		limit: 10,
-	};
+	let near = Near::new([0.; 3], 1., 10).unwrap();
 	let mut search: SystemSearch = serde_json::from_value(json!({
 		"survey":"scanned_only","colonizable":true,"departure_faction":"Test Company",
 		"departure_power":"arissa_lavigny_duval","acquisition_power":"arissa_lavigny_duval",
@@ -608,11 +604,7 @@ async fn claim_contact_can_have_a_different_owner_from_its_system() -> Result<()
 	install(&mut db).await?;
 	sqlx::raw_sql(SURVEY_FIXTURE).execute(&mut db).await?;
 	sqlx::raw_sql(CLAIM_PORTS).execute(&mut db).await?;
-	let near = Near {
-		center: [0.; 3],
-		radius_ly: 1.,
-		limit: 10,
-	};
+	let near = Near::new([0.; 3], 1., 10).unwrap();
 	let mut search: SystemSearch = serde_json::from_value(json!({
 		"claim_faction":"Test Company", "claim_allegiance":"empire",
 		"survey":"overview", "colonizable":true, "acquisition_power":"arissa_lavigny_duval"
@@ -666,11 +658,9 @@ INSERT INTO galaxy.body_claim(system_address,body_id,mapped,footfall,observed_at
 	(8,1,false,false,now());
 ";
 
-const WHOLE_FIXTURE: Near = Near {
-	center: [0.; 3],
-	radius_ly: 20.,
-	limit: 100,
-};
+fn whole_fixture() -> Near {
+	Near::new([0.; 3], 20., 100).unwrap()
+}
 
 fn addresses(found: &Found) -> Vec<&str> {
 	let addresses = found.rows.iter().map(|row| &row["address"]);
@@ -701,7 +691,7 @@ async fn every_system_is_in_one_catalog_state() -> Result<()> {
 			catalog: vec![state],
 			..SystemSearch::default()
 		};
-		let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+		let found = find_systems(&mut db, &search, &whole_fixture(), DEFAULT_TIME).await?;
 		assert!(found.search_complete);
 		assert_eq!(addresses(&found), expected, "{name}");
 		for row in &found.rows {
@@ -714,7 +704,7 @@ async fn every_system_is_in_one_catalog_state() -> Result<()> {
 		catalog: all,
 		..SystemSearch::default()
 	};
-	let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+	let found = find_systems(&mut db, &search, &whole_fixture(), DEFAULT_TIME).await?;
 	assert_eq!(found.rows.len(), 12);
 	Ok(())
 }
@@ -728,7 +718,7 @@ async fn reported_totals_are_compared_with_stars_and_planets_only() -> Result<()
 	sqlx::raw_sql(CATALOG_FIXTURE).execute(&mut db).await?;
 	let search: SystemSearch = serde_json::from_value(json!({"catalog": ["undated", "no_total",
 		"zero_total", "missing_bodies", "count_matches", "inconsistent"]}))?;
-	let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+	let found = find_systems(&mut db, &search, &whole_fixture(), DEFAULT_TIME).await?;
 	for (address, expected) in [
 		// Two barycenters, two belts and two rings are in none of these numbers.
 		(
@@ -801,7 +791,7 @@ async fn catalog_states_leave_other_filters_and_the_survey_alone() -> Result<()>
 			survey: Some(survey),
 			..SystemSearch::default()
 		};
-		let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+		let found = find_systems(&mut db, &search, &whole_fixture(), DEFAULT_TIME).await?;
 		assert_eq!(addresses(&found), expected, "{survey:?}");
 		assert!(found.rows.iter().all(|row| row.get("catalog").is_none()));
 	}
@@ -817,7 +807,7 @@ async fn catalog_states_leave_other_filters_and_the_survey_alone() -> Result<()>
 		(json!({"catalog": gaps, "survey": "overview"}), vec!["5"]),
 	] {
 		let search: SystemSearch = serde_json::from_value(filter.clone())?;
-		let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, DEFAULT_TIME).await?;
+		let found = find_systems(&mut db, &search, &whole_fixture(), DEFAULT_TIME).await?;
 		assert_eq!(addresses(&found), expected, "{filter}");
 		for row in &found.rows {
 			assert!(row["catalog"].is_object());
@@ -831,15 +821,12 @@ async fn catalog_states_leave_other_filters_and_the_survey_alone() -> Result<()>
 	// The nearest come first, and a search without time does not claim that there
 	// is nothing.
 	let search: SystemSearch = serde_json::from_value(json!({"catalog": gaps}))?;
-	let two = Near {
-		limit: 2,
-		..WHOLE_FIXTURE
-	};
+	let two = whole_fixture().with_limit(2).unwrap();
 	let found = find_systems(&mut db, &search, &two, DEFAULT_TIME).await?;
 	assert_eq!(addresses(&found), ["1", "2"]);
-	let found = find_systems(&mut db, &search, &WHOLE_FIXTURE, Duration::ZERO).await?;
+	let found = find_systems(&mut db, &search, &whole_fixture(), Duration::ZERO).await?;
 	assert!(!found.search_complete && found.rows.is_empty());
-	assert!(found.searched_radius_ly < WHOLE_FIXTURE.radius_ly);
+	assert!(found.searched_radius_ly < whole_fixture().radius_ly());
 	Ok(())
 }
 
@@ -909,11 +896,7 @@ async fn messages_about_belts_barycenters_and_routes_leave_the_right_gap() -> Re
 	writer.messages(messages.into()).await?;
 	let search: SystemSearch =
 		serde_json::from_value(json!({"catalog": ["undated", "missing_bodies"]}))?;
-	let near = Near {
-		center: PLACE,
-		radius_ly: 1.,
-		limit: 10,
-	};
+	let near = Near::new(PLACE, 1., 10).unwrap();
 	let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
 	assert_eq!(found.rows.len(), 2);
 	let row = |name: &str| found.rows.iter().find(|row| row["name"] == name).unwrap();

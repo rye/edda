@@ -21,12 +21,23 @@ pub(crate) const CELL: f64 = 32.0;
 const MOST_CELLS: f64 = 20_000.0;
 
 /// Where to search, and how much to answer.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+///
+/// Construct bounds with [`Near::new`], or deserialize the same three fields.
+/// Invalid external bounds are refused before the search runs. The trade
+/// implementation can widen an internal candidate walk, not the caller's limit.
+///
+/// ```
+/// use edd_galaxy_search::Near;
+/// let nearby = Near::new([0.0; 3], 100.0, 20)?;
+/// assert_eq!(nearby.limit(), 20);
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Near {
 	/// Light-years from Sol.
-	pub center: [f64; 3],
-	pub radius_ly: f64,
-	pub limit: usize,
+	pub(crate) center: [f64; 3],
+	pub(crate) radius_ly: f64,
+	pub(crate) limit: usize,
 }
 
 /// What a statement about one shell needs to know.
@@ -43,6 +54,55 @@ pub(crate) struct Shell {
 }
 
 impl Near {
+	/// Construct checked, resolved bounds for a public search.
+	///
+	/// # Errors
+	/// Refuses nonfinite or out-of-galaxy coordinates, radii outside 0–100000
+	/// light-years, or result limits outside 1–100.
+	pub fn new(center: [f64; 3], radius_ly: f64, limit: usize) -> Result<Self> {
+		let near = Self {
+			center,
+			radius_ly,
+			limit,
+		};
+		near.check()?;
+		Ok(near)
+	}
+
+	/// The resolved position in light-years from Sol.
+	#[must_use]
+	pub const fn center(&self) -> [f64; 3] {
+		self.center
+	}
+
+	/// The maximum search radius in light-years.
+	#[must_use]
+	pub const fn radius_ly(&self) -> f64 {
+		self.radius_ly
+	}
+
+	/// The maximum number of results.
+	#[must_use]
+	pub const fn limit(&self) -> usize {
+		self.limit
+	}
+
+	/// Construct bounds with the same center and limit, and a checked radius.
+	///
+	/// # Errors
+	/// Returns an error if the new radius is outside the public bounds.
+	pub fn with_radius(self, radius_ly: f64) -> Result<Self> {
+		Self::new(self.center, radius_ly, self.limit)
+	}
+
+	/// Construct bounds with the same center and radius, and a checked limit.
+	///
+	/// # Errors
+	/// Returns an error if the new limit is outside the public bounds.
+	pub fn with_limit(self, limit: usize) -> Result<Self> {
+		Self::new(self.center, self.radius_ly, limit)
+	}
+
 	pub(crate) fn check(&self) -> Result<()> {
 		ensure!(
 			self.center
@@ -59,6 +119,21 @@ impl Near {
 			refuse("the limit must be 1 to 100")
 		);
 		Ok(())
+	}
+}
+
+impl<'de> Deserialize<'de> for Near {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> std::result::Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		struct Bounds {
+			center: [f64; 3],
+			radius_ly: f64,
+			limit: usize,
+		}
+		let bounds = Bounds::deserialize(deserializer)?;
+		Self::new(bounds.center, bounds.radius_ly, bounds.limit).map_err(serde::de::Error::custom)
 	}
 }
 
@@ -389,7 +464,7 @@ impl Reader for Statement<'_> {
 	}
 }
 
-/// [`walk`] for more rows than an answer may have.
+/// Walk already-checked search bounds.
 pub(crate) async fn walk_unchecked(
 	db: &mut PgConnection,
 	near: &Near,
@@ -400,6 +475,30 @@ pub(crate) async fn walk_unchecked(
 	walk_shells(db, near, best, time, &mut Statement { best, statement }).await
 }
 
+/// Trade candidates are internal work, not a public result limit. They cannot
+/// be resumed; never put a widened candidate set in a public checkpoint.
+pub(crate) async fn walk_candidates(
+	db: &mut PgConnection,
+	near: &Near,
+	candidate_limit: usize,
+	time: Duration,
+	statement: &(dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
+) -> Result<Found> {
+	walk_shells_limited(
+		db,
+		near,
+		Best::Nearest,
+		time,
+		&mut Statement {
+			best: Best::Nearest,
+			statement,
+		},
+		candidate_limit,
+		false,
+	)
+	.await
+}
+
 /// Goes from shell to shell until the best rows are known or the time is up.
 pub(crate) async fn walk_shells(
 	db: &mut PgConnection,
@@ -408,11 +507,30 @@ pub(crate) async fn walk_shells(
 	time: Duration,
 	reader: &mut dyn Reader,
 ) -> Result<Found> {
+	walk_shells_limited(db, near, best, time, reader, near.limit, true).await
+}
+
+async fn walk_shells_limited(
+	db: &mut PgConnection,
+	near: &Near,
+	best: Best,
+	time: Duration,
+	reader: &mut dyn Reader,
+	work_limit: usize,
+	resumable: bool,
+) -> Result<Found> {
 	let start = Instant::now();
 	// The distances of the shells follow from this alone, so a walk that goes on has
 	// the same ones as a walk that was never interrupted.
-	let (mut searched, mut rows): (f64, Vec<resume::Ranked>) =
-		resume::begin(near)?.map_or_else(Default::default, resume::Checkpoint::into_parts);
+	let (mut searched, mut rows): (f64, Vec<resume::Ranked>) = if resumable {
+		resume::begin(near)?.map_or_else(Default::default, resume::Checkpoint::into_parts)
+	} else {
+		ensure!(!resume::is_resumed(), "a candidate walk cannot go on");
+		// Count this walk too, so a multi-walk search cannot accidentally
+		// publish a checkpoint for only its other walk.
+		resume::begin(near)?;
+		Default::default()
+	};
 	let mut complete = false;
 	measure::strategy(Strategy::Walk);
 	while !complete {
@@ -433,10 +551,10 @@ pub(crate) async fn walk_shells(
 		};
 		rows.extend(part.rows);
 		rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
-		rows.truncate(near.limit);
+		rows.truncate(work_limit);
 		searched = part.reached;
 		complete =
-			searched >= near.radius_ly || (best == Best::Nearest && rows.len() == near.limit);
+			searched >= near.radius_ly || (best == Best::Nearest && rows.len() == work_limit);
 	}
 	if complete {
 		measure::stopped(if searched >= near.radius_ly {
@@ -444,7 +562,7 @@ pub(crate) async fn walk_shells(
 		} else {
 			Stop::EnoughRows
 		});
-	} else {
+	} else if resumable {
 		resume::stopped(near, searched, &rows);
 	}
 	Ok(Found {

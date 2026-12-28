@@ -140,6 +140,48 @@ pub struct Around<T> {
 	pub filter: T,
 }
 
+/// A single requested origin. Resolving a named system or a commander position
+/// still requires the caller's authorization and data source.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SearchOrigin<'a> {
+	/// Explicit galactic coordinates in light-years.
+	Coordinates([f64; 3]),
+	/// A system name or decimal address to resolve.
+	NamedSystem(&'a str),
+	/// The commander's last confirmed position.
+	Commander,
+}
+
+impl<T> Around<T> {
+	/// Select the requested origin before it is resolved.
+	///
+	/// # Errors
+	/// Refuses conflicting origins.
+	pub fn origin(&self) -> Result<SearchOrigin<'_>> {
+		let origin = match (&self.center, &self.near_system) {
+			(Some(_), Some(_)) => return Err(refuse("give either center or near_system")),
+			(Some(center), None) => SearchOrigin::Coordinates(*center),
+			(None, Some(name)) => SearchOrigin::NamedSystem(name),
+			(None, None) => SearchOrigin::Commander,
+		};
+		Ok(origin)
+	}
+
+	/// Check numeric bounds before resolving the origin or acquiring a database.
+	///
+	/// # Errors
+	/// Refuses conflicting origins or invalid coordinates, radius, or limit.
+	pub fn validated_origin(&self) -> Result<SearchOrigin<'_>> {
+		let origin = self.origin()?;
+		let center = match origin {
+			SearchOrigin::Coordinates(center) => center,
+			_ => [0.0; 3],
+		};
+		Near::new(center, self.radius_ly.unwrap_or(DEFAULT_RADIUS), self.limit)?;
+		Ok(origin)
+	}
+}
+
 fn default_limit() -> usize {
 	20
 }
@@ -178,3 +220,88 @@ pub const WHOLE_GALAXY: f64 = 100_000.0;
 
 /// How long a search may take. It then answers with what it has.
 pub const DEFAULT_TIME: Duration = Duration::from_secs(4);
+
+#[cfg(test)]
+mod search_bounds_tests {
+	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn origin_choices_and_defaults_preserve_wire_shape() {
+		let parse = |value| serde_json::from_value::<Around<SystemSearch>>(value).unwrap();
+		let omitted = parse(json!({}));
+		assert_eq!(omitted.validated_origin().unwrap(), SearchOrigin::Commander);
+		assert_eq!(omitted.radius_ly, None);
+		assert_eq!(omitted.limit, 20);
+		let null = parse(json!({"center": null, "near_system": null, "radius_ly": null}));
+		assert_eq!(null, omitted);
+		let coordinates = parse(json!({"center":[1,2,3], "radius_ly":100}));
+		assert_eq!(
+			coordinates.validated_origin().unwrap(),
+			SearchOrigin::Coordinates([1., 2., 3.])
+		);
+		assert_eq!(coordinates.radius_ly, Some(DEFAULT_RADIUS));
+		let named = parse(json!({"near_system":"Sol"}));
+		assert_eq!(
+			named.validated_origin().unwrap(),
+			SearchOrigin::NamedSystem("Sol")
+		);
+		let both = parse(json!({"center":[0,0,0], "near_system":"Sol"}));
+		assert_eq!(
+			both.validated_origin().unwrap_err().to_string(),
+			"give either center or near_system"
+		);
+		parse(json!({"near_system":"Sol","limit":0}))
+			.validated_origin()
+			.unwrap_err();
+	}
+
+	#[test]
+	fn resolved_bounds_validate_construction_updates_and_wire() {
+		for (center, radius, limit) in [
+			([-100_000., 100_000., 0.], 0., 1),
+			([0.; 3], WHOLE_GALAXY, 100),
+		] {
+			let near = Near::new(center, radius, limit).unwrap();
+			assert_eq!(near.center(), center);
+			assert_eq!(near.radius_ly(), radius);
+			assert_eq!(near.limit(), limit);
+			assert_eq!(
+				serde_json::from_value::<Near>(serde_json::to_value(near).unwrap()).unwrap(),
+				near
+			);
+			near.with_radius(-1.).unwrap_err();
+			near.with_limit(101).unwrap_err();
+		}
+		for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 100_001.] {
+			Near::new([invalid, 0., 0.], 1., 1).unwrap_err();
+			Near::new([0.; 3], invalid, 1).unwrap_err();
+		}
+		Near::new([0.; 3], -1., 1).unwrap_err();
+		Near::new([0.; 3], 1., 0).unwrap_err();
+		Near::new([0.; 3], 1., 101).unwrap_err();
+		for invalid in [
+			json!({"center": [100_001, 0, 0], "radius_ly": 5, "limit": 1}),
+			json!({"center": [0, 0, 0], "radius_ly": -1, "limit": 1}),
+			json!({"center": [0, 0, 0], "radius_ly": 5, "limit": 101}),
+		] {
+			serde_json::from_value::<Near>(invalid).unwrap_err();
+		}
+	}
+
+	#[test]
+	fn qualification_fills_radius_without_losing_explicit_value() {
+		let named = qualify::Candidate::read(
+			"systems",
+			br#"{"center":[0,0,0],"filter":{"name_prefix":"Sol"}}"#,
+		)
+		.unwrap();
+		assert_eq!(named.question.radius_ly, WHOLE_GALAXY);
+		let bounded = qualify::Candidate::read(
+			"systems",
+			br#"{"center":[0,0,0],"radius_ly":100,"filter":{"name_prefix":"Sol"}}"#,
+		)
+		.unwrap();
+		assert_eq!(bounded.question.radius_ly, DEFAULT_RADIUS);
+	}
+}

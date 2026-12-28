@@ -235,13 +235,11 @@ pub async fn find_trades(
 		refuse("the hop must be 0 to 500 light-years")
 	);
 	let filter = station::Filter::new(db, &search.station).await?;
-	let wide = Near {
-		limit: usize::try_from(MOST_STATIONS)?,
-		..*near
-	};
+	// The candidate walk has its own work limit; the request stays unchanged.
+	let candidate_limit = usize::try_from(MOST_STATIONS)?;
 	let cargo = search.cargo.max(1);
 	let mut found =
-		crate::near::walk_unchecked(db, &wide, Best::Nearest, time, &|shell: &Shell| {
+		crate::near::walk_candidates(db, near, candidate_limit, time, &|shell: &Shell| {
 			let mut query = QueryBuilder::new(format!(
 			"SELECT f.distance, jsonb_build_object('station', f.name, 'type', {kind}, 'id', f.id::text,
 				'system', (SELECT galaxy.system_name(s.address, s.region, s.name) FROM galaxy.system AS s

@@ -65,11 +65,7 @@ impl Galaxy {
 }
 
 fn near() -> Near {
-	Near {
-		center: [0.0; 3],
-		radius_ly: 100.0,
-		limit: 20,
-	}
+	Near::new([0.0; 3], 100.0, 20).unwrap()
 }
 
 #[expect(
@@ -354,11 +350,7 @@ async fn support_from_outside_the_radius_counts() -> Result<()> {
 		support: powers(&["aisling_duval"]),
 		..OpportunitySearch::default()
 	};
-	let near = Near {
-		center: [-40.0, 0.0, 0.0],
-		radius_ly: 20.0,
-		limit: 20,
-	};
+	let near = Near::new([-40.0, 0.0, 0.0], 20.0, 20).unwrap();
 	let answer = find_opportunities_at(&mut galaxy.db, &search, &near, now(), DEFAULT_TIME).await?;
 	// Beyond is 60 light-years from the Stronghold.
 	assert_eq!(found(&answer), [("Free", "acquire_system")]);
@@ -418,10 +410,7 @@ async fn a_faction_is_helped_and_another_hindered() -> Result<()> {
 	);
 
 	// Their systems are known by name, so the radius doesn't matter much.
-	let far = Near {
-		radius_ly: 100_000.0,
-		..near()
-	};
+	let far = near().with_radius(100_000.0).unwrap();
 	let answer = find_opportunities_at(&mut galaxy.db, &search, &far, now(), DEFAULT_TIME).await?;
 	assert!(answer.search_complete);
 	assert_eq!(answer.searched_radius_ly, 100_000.0);
@@ -680,6 +669,6 @@ async fn the_request_decides_what_counts() -> Result<()> {
 		find_opportunities_at(&mut galaxy.db, &any, &near(), now(), Duration::ZERO).await?;
 	assert!(!answer.search_complete);
 	assert_eq!(answer.rows, [] as [Value; 0]);
-	assert!(answer.searched_radius_ly < near().radius_ly);
+	assert!(answer.searched_radius_ly < near().radius_ly());
 	Ok(())
 }

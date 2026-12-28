@@ -101,11 +101,13 @@ impl Candidate {
 		if asks_commander(&request.filter) {
 			return Err(Reason::NeedsPrivateData);
 		}
-		let center = match (request.center, &request.near_system) {
-			(Some(center), None) => center,
-			(None, Some(_)) => return Err(Reason::PlaceNotResolved),
-			(None, None) => return Err(Reason::NeedsPrivateData),
-			(Some(_), Some(_)) => return Err(Reason::InvalidRequest),
+		let center = match request
+			.origin()
+			.map_err(|_invalid| Reason::InvalidRequest)?
+		{
+			crate::SearchOrigin::Coordinates(center) => center,
+			crate::SearchOrigin::NamedSystem(_) => return Err(Reason::PlaceNotResolved),
+			crate::SearchOrigin::Commander => return Err(Reason::NeedsPrivateData),
 		};
 		// As the API does, a search by name without a radius looks everywhere.
 		let radius_ly = request
@@ -115,14 +117,7 @@ impl Candidate {
 			} else {
 				DEFAULT_RADIUS
 			});
-		let near = Near {
-			center,
-			radius_ly,
-			limit: request.limit,
-		};
-		if near.check().is_err() {
-			return Err(Reason::InvalidRequest);
-		}
+		Near::new(center, radius_ly, request.limit).map_err(|_invalid| Reason::InvalidRequest)?;
 		Ok(Self {
 			question: Question {
 				kind: kind.to_owned(),
@@ -153,11 +148,7 @@ impl Candidate {
 	/// Returns [`crate::Refused`] if the request makes no sense, for example because it
 	/// names an unknown commodity, and other errors if the database fails.
 	pub async fn find(&self, db: &mut PgConnection, time: Duration) -> anyhow::Result<Value> {
-		let near = &Near {
-			center: self.center,
-			radius_ly: self.question.radius_ly,
-			limit: self.question.limit,
-		};
+		let near = &Near::new(self.center, self.question.radius_ly, self.question.limit)?;
 		macro_rules! find {
 			($find:path) => {{
 				let filter = serde_json::from_value(self.question.filter.clone())?;

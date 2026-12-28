@@ -148,11 +148,7 @@ impl Galaxy {
 }
 
 fn near(radius_ly: f64, limit: usize) -> Near {
-	Near {
-		center: [0.0; 3],
-		radius_ly,
-		limit,
-	}
+	Near::new([0.0; 3], radius_ly, limit).unwrap()
 }
 
 #[expect(clippy::large_enum_variant, reason = "a test has only a few")]
@@ -333,7 +329,7 @@ async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
 	assert!(retried.search_complete);
 	assert_eq!(done, None);
 	assert_eq!(work.shells, 1);
-	assert_eq!(retried.rows.len(), area.limit);
+	assert_eq!(retried.rows.len(), area.limit());
 	let (whole, ..) = search.step(db, &area, LONG, None).await?;
 	assert_eq!(retried.rows, whole.rows);
 	let error = search.step(db, &near(EDGE, 8), LONG, left).await;

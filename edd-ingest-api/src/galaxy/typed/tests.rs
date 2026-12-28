@@ -707,11 +707,7 @@ async fn every_kind(router: &Router, query: &Value) {
 		let value = json_body(response).await;
 		assert_eq!(value.pointer(pointer), Some(&expected), "{kind}: {value}");
 		if kind == "carrier-materials" {
-			assert_eq!(value["search_complete"], true);
-			assert_eq!(value["center_ly"], json!([0.0, 0.0, 0.0]));
-			assert!(value["center_context"].is_object());
-			assert!(value["searched_radius_ly"].is_number());
-			assert!(value.get("continuation").is_none());
+			assert_carrier_wire(&value);
 		}
 	}
 	for (kind, query, hint) in [
@@ -728,6 +724,14 @@ async fn every_kind(router: &Router, query: &Value) {
 		let value = json_body(response).await;
 		assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
 	}
+}
+
+fn assert_carrier_wire(value: &Value) {
+	assert_eq!(value["search_complete"], true);
+	assert_eq!(value["center_ly"], json!([0.0, 0.0, 0.0]));
+	assert!(value["center_context"].is_object());
+	assert!(value["searched_radius_ly"].is_number());
+	assert!(value.get("continuation").is_none());
 }
 
 async fn opportunities(router: &Router) {

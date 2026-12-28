@@ -5,7 +5,8 @@ use crate::{
 	measure,
 	near::{CELL, MIN_SHELL_TIME, number, run},
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
+use edd_galaxy_model::address::SystemAddress;
 use sqlx::{PgConnection, QueryBuilder, Row};
 use std::{
 	collections::{HashMap, HashSet, hash_map::Entry},
@@ -195,6 +196,7 @@ impl Atlas {
 			for row in rows {
 				let place: i64 = row.try_get("place")?;
 				let addresses: Vec<i64> = row.try_get("addresses")?;
+				Self::validate_addresses(&addresses)?;
 				let [x, y, z] = ["x", "y", "z"].map(|axis| row.try_get::<Vec<f32>, _>(axis));
 				let (x, y, z) = (x?, y?, z?);
 				let classes: Vec<i16> = row.try_get("classes")?;
@@ -237,6 +239,17 @@ impl Atlas {
 		} else {
 			Read::Done
 		})
+	}
+
+	/// Verify row identities before placing raw SQL addresses in the route graph.
+	fn validate_addresses(addresses: &[i64]) -> Result<()> {
+		ensure!(
+			addresses
+				.iter()
+				.all(|&address| SystemAddress::from_i64(address).is_some()),
+			"invalid stored system address in route atlas"
+		);
+		Ok(())
 	}
 
 	/// Chooses how many cells the next statement reads.

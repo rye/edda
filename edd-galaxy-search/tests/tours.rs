@@ -154,7 +154,7 @@ impl Region {
 
 fn place(number: u64, position_ly: [f64; 3]) -> Place {
 	Place {
-		address: address(number, position_ly),
+		address: SystemAddress::from_i64(address(number, position_ly)).unwrap(),
 		position_ly,
 	}
 }

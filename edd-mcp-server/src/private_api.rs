@@ -240,6 +240,30 @@ mod tests {
 	}
 
 	#[test]
+	fn changes_search_error_contract_relays_only_safe_details() {
+		assert_eq!(
+			search_error(
+				StatusCode::BAD_REQUEST,
+				Some(&json!({"error":"refused","detail":"ask for 1 to 87600 hours"}))
+			),
+			"refused: ask for 1 to 87600 hours"
+		);
+		for code in [
+			"galaxy_query_timeout",
+			"galaxy_query_busy",
+			"galaxy_query_unavailable",
+		] {
+			assert_eq!(
+				search_error(
+					StatusCode::SERVICE_UNAVAILABLE,
+					Some(&json!({"error":code,"detail":"private SQL detail"}))
+				),
+				code
+			);
+		}
+	}
+
+	#[test]
 	fn scan_http_errors_preserve_only_recognized_codes_and_status() {
 		let unavailable = StatusCode::SERVICE_UNAVAILABLE;
 		assert_eq!(

@@ -112,6 +112,22 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// A failed search, distinct from a successful but incomplete answer.
+///
+/// A caller may show a refusal's safe explanation to the requester. An
+/// execution failure instead retains diagnostic context and the underlying
+/// source (for example a `SQLx` error); the application should choose its own
+/// public error code rather than reveal those diagnostics.
+#[derive(Debug, thiserror::Error)]
+pub enum SearchError {
+	/// The request cannot be respected; changing its parameters may help.
+	#[error(transparent)]
+	Refused(#[from] Refused),
+	/// The search could not execute. Inspect the source for diagnosis or retry.
+	#[error("galaxy search failed: {0}")]
+	Execution(#[source] anyhow::Error),
+}
+
 /// A search with the place to start from, as clients send it.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]

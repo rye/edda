@@ -1,8 +1,8 @@
 //! Walking outward from a point.
 use crate::{
-	Found,
+	Found, Refused,
 	measure::{self, Stop, Strategy},
-	refuse, resume,
+	resume,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -103,21 +103,20 @@ impl Near {
 		Self::new(self.center, self.radius_ly, limit)
 	}
 
-	pub(crate) fn check(&self) -> Result<()> {
-		ensure!(
-			self.center
-				.iter()
-				.all(|at| at.is_finite() && at.abs() <= 100_000.0),
-			refuse("the center is not in the galaxy")
-		);
-		ensure!(
-			(0.0..=100_000.0).contains(&self.radius_ly),
-			refuse("the radius must be 0 to 100000 light-years")
-		);
-		ensure!(
-			(1..=100).contains(&self.limit),
-			refuse("the limit must be 1 to 100")
-		);
+	pub(crate) fn check(&self) -> std::result::Result<(), Refused> {
+		if !self
+			.center
+			.iter()
+			.all(|at| at.is_finite() && at.abs() <= 100_000.0)
+		{
+			return Err(Refused("the center is not in the galaxy".into()));
+		}
+		if !(0.0..=100_000.0).contains(&self.radius_ly) {
+			return Err(Refused("the radius must be 0 to 100000 light-years".into()));
+		}
+		if !(1..=100).contains(&self.limit) {
+			return Err(Refused("the limit must be 1 to 100".into()));
+		}
 		Ok(())
 	}
 }

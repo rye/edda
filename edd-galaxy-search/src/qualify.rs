@@ -10,9 +10,9 @@
 use crate::{
 	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_RADIUS,
 	DEFAULT_TIME, HotspotSearch, MarketSearch, MaterialSearch, Near, OpportunitySearch,
-	StationSearch, SystemSearch, TradeSearch, WHOLE_GALAXY, find_bodies, find_carrier_materials,
-	find_changes, find_colonies, find_markets, find_opportunities, find_stations, find_systems,
-	find_trades, measure, search_hotspots, search_materials,
+	SearchError, StationSearch, SystemSearch, TradeSearch, WHOLE_GALAXY, find_bodies,
+	find_carrier_materials, find_changes, find_colonies, find_markets, find_opportunities,
+	find_stations, find_systems, find_trades, measure, search_hotspots, search_materials,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -173,7 +173,20 @@ impl Candidate {
 			"hotspots" => find!(search_hotspots),
 			"materials" => find!(search_materials),
 			"carrier-materials" => find!(find_carrier_materials),
-			"changes" => find!(find_changes),
+			"changes" => {
+				let filter = serde_json::from_value(self.question.filter.clone())?;
+				// Qualification still serves several legacy search APIs; translate
+				// the typed categories explicitly at this boundary.
+				let found =
+					find_changes(db, &filter, near, time)
+						.await
+						.map_err(|error| match error {
+							SearchError::Refused(refusal) => anyhow::Error::from(refusal),
+							SearchError::Execution(cause) => cause,
+						})?;
+				measure::answered(&found, near.radius_ly());
+				serde_json::to_value(found)?
+			}
 			"colonies" => find!(find_colonies),
 			"opportunities" => find!(find_opportunities),
 			kind => anyhow::bail!("no search {kind}"),

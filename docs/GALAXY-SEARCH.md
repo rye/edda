@@ -961,3 +961,16 @@ that adds one. The schema's own migrations grant the same to the bound
 
 The dashboard's storage page needs no more than a login. Its maintenance needs the
 owner of the tables.
+
+### Library search errors
+
+The Rust library's `find_changes` returns `Result<Found, SearchError>`.
+Match `SearchError::Refused(Refused(detail))` to guide the caller toward
+a valid request, or `SearchError::Execution(cause)` to diagnose or retry
+a failed operation. The execution cause retains contextual errors and
+the database error chain. The HTTP adapter maps those to safe status
+codes, without returning the diagnostic text to the requester. A search
+that simply runs out of its budget still returns a successful `Found`
+with incomplete coverage, not a terminal error. Other search APIs can
+adopt the same pattern incrementally; CLI binaries may erase the error
+for application-level reporting.

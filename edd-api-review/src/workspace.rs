@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, BTreeSet},
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
@@ -23,6 +23,7 @@ struct Metadata {
 #[derive(Deserialize)]
 struct Package {
 	name: String,
+	manifest_path: PathBuf,
 	targets: Vec<Target>,
 }
 
@@ -33,15 +34,24 @@ struct Target {
 }
 
 pub(crate) struct Workspace {
-	root: PathBuf,
+	pub(crate) root: PathBuf,
 	/// Library target names by package.
-	libraries: BTreeMap<String, String>,
+	libraries: BTreeMap<String, (String, PathBuf)>,
+	pub(crate) toolchain: String,
+}
+
+pub(crate) struct Description {
+	pub(crate) package: String,
+	pub(crate) library: String,
+	pub(crate) directory: PathBuf,
+	pub(crate) file: PathBuf,
 }
 
 impl Workspace {
 	/// The workspace around the current directory.
-	pub(crate) fn load() -> Result<Self> {
+	pub(crate) fn load(directory: &Path) -> Result<Self> {
 		let output = Command::new("cargo")
+			.current_dir(directory)
 			.args(["metadata", "--offline", "--no-deps", "--format-version=1"])
 			.stderr(Stdio::inherit())
 			.output()?;
@@ -56,10 +66,22 @@ impl Workspace {
 					.any(|kind| kind == "lib" || kind == "rlib")
 			});
 			if let Some(library) = library {
-				libraries.insert(package.name, library.name.replace('-', "_"));
+				let directory = package
+					.manifest_path
+					.parent()
+					.context("package has no directory")?
+					.to_owned();
+				libraries.insert(package.name, (library.name.replace('-', "_"), directory));
 			}
 		}
+		let output = Command::new("rustc")
+			.arg("--version")
+			.current_dir(directory)
+			.output()?;
+		ensure!(output.status.success(), "could not read compiler version");
+		let toolchain = String::from_utf8(output.stdout)?.trim().to_owned();
 		Ok(Self {
+			toolchain,
 			root: metadata.workspace_root,
 			libraries,
 		})
@@ -67,10 +89,10 @@ impl Workspace {
 
 	/// Describes the chosen packages, or every library when none is chosen, and
 	/// returns the description files.
-	pub(crate) fn describe(&self, chosen: &[String]) -> Result<Vec<PathBuf>> {
-		let selected: BTreeMap<&str, &str> = if chosen.is_empty() {
+	pub(crate) fn describe(&self, chosen: &[String]) -> Result<Vec<Description>> {
+		let selected: BTreeMap<&str, &(String, PathBuf)> = if chosen.is_empty() {
 			let all = self.libraries.iter();
-			all.map(|(package, library)| (package.as_str(), library.as_str()))
+			all.map(|(package, library)| (package.as_str(), library))
 				.collect()
 		} else {
 			chosen
@@ -79,14 +101,22 @@ impl Workspace {
 					let library = self.libraries.get(package);
 					let library =
 						library.with_context(|| format!("no library package {package}"))?;
-					Ok((package.as_str(), library.as_str()))
+					Ok((package.as_str(), library))
 				})
 				.collect::<Result<_>>()?
 		};
 		// A configured target directory can be shared, and another checkout would
 		// then replace these files without Cargo noticing.
+		ensure!(!selected.is_empty(), "no library packages selected");
+		let mut targets = BTreeSet::new();
+		for (name, _) in selected.values() {
+			ensure!(
+				targets.insert(name),
+				"duplicate library target {name}; select packages separately"
+			);
+		}
 		let target = self.root.join("target/api-review");
-		let status = Command::new("cargo")
+		let output = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
 			.args(selected.keys().flat_map(|package| ["-p", *package]))
 			.current_dir(&self.root)
@@ -94,12 +124,18 @@ impl Workspace {
 			.env("CARGO_BUILD_BUILD_DIR", &target)
 			.env("RUSTDOCFLAGS", RUSTDOC_FLAGS.join(" "))
 			.env(ALLOW_UNSTABLE.0, ALLOW_UNSTABLE.1)
-			.status()?;
-		ensure!(status.success(), "could not describe the crates");
-		let file = |library: &&str| Path::new("doc").join(library).with_extension("json");
+			.output()?;
+		eprint!("{}", String::from_utf8_lossy(&output.stdout));
+		eprint!("{}", String::from_utf8_lossy(&output.stderr));
+		ensure!(output.status.success(), "could not describe the crates");
 		Ok(selected
-			.values()
-			.map(|library| target.join(file(library)))
+			.into_iter()
+			.map(|(package, (library, directory))| Description {
+				package: package.to_owned(),
+				library: library.clone(),
+				directory: directory.clone(),
+				file: target.join("doc").join(library).with_extension("json"),
+			})
 			.collect())
 	}
 }

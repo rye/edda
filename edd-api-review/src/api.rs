@@ -6,7 +6,7 @@ use rustdoc_types::{
 	Crate, FORMAT_VERSION, Function, Id, Item, ItemEnum, Path, Struct, StructKind, Type, Visibility,
 };
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize)]
 struct Format {
@@ -17,6 +17,7 @@ pub(crate) struct Api {
 	description: Crate,
 	/// Public items with the first path that reaches each one.
 	items: Vec<(String, Id)>,
+	aliases: HashMap<Id, Vec<String>>,
 }
 
 /// A public function, or a public method of a public type.
@@ -43,6 +44,7 @@ impl Api {
 		let description: Crate = serde_json::from_slice(text)?;
 		let mut items = Vec::new();
 		let mut seen = HashSet::new();
+		let mut aliases = HashMap::new();
 		visit(
 			&description,
 			description.root,
@@ -50,8 +52,58 @@ impl Api {
 			None,
 			&mut seen,
 			&mut items,
+			&mut aliases,
 		);
-		Ok(Self { description, items })
+		for (path, item) in &items {
+			let paths = aliases
+				.get(item)
+				.cloned()
+				.unwrap_or_else(|| vec![path.clone()]);
+			let blocks = match &description.index[item].inner {
+				ItemEnum::Struct(k) => &k.impls,
+				ItemEnum::Enum(k) => &k.impls,
+				ItemEnum::Union(k) => &k.impls,
+				_ => continue,
+			};
+			for block in blocks {
+				if let Some(ItemEnum::Impl(block)) = description.index.get(block).map(|i| &i.inner)
+					&& block.trait_.is_none()
+				{
+					for member in &block.items {
+						if let Some(member) = description.index.get(member)
+							&& member.visibility == Visibility::Public
+						{
+							aliases
+								.entry(member.id)
+								.or_default()
+								.extend(paths.iter().map(|p| format!("{p}::{}", name(member))));
+						}
+					}
+				}
+			}
+		}
+		Ok(Self {
+			description,
+			items,
+			aliases,
+		})
+	}
+
+	/// Public paths by which an authored item can be reached.
+	pub(crate) fn paths(&self, id: Id) -> &[String] {
+		self.aliases.get(&id).map_or(&[], Vec::as_slice)
+	}
+
+	pub(crate) fn modules(&self) -> impl Iterator<Item = &str> {
+		self.items()
+			.filter(|(_, item)| matches!(item.inner, ItemEnum::Module(_)))
+			.flat_map(|(_, item)| self.paths(item.id).iter().map(String::as_str))
+	}
+
+	pub(crate) fn source_items(&self) -> impl Iterator<Item = &Item> {
+		self.aliases
+			.keys()
+			.filter_map(|id| self.description.index.get(id))
 	}
 
 	pub(crate) fn items(&self) -> impl Iterator<Item = (&str, &Item)> {
@@ -147,6 +199,7 @@ fn visit(
 	alias: Option<&str>,
 	seen: &mut HashSet<Id>,
 	items: &mut Vec<(String, Id)>,
+	aliases: &mut HashMap<Id, Vec<String>>,
 ) {
 	// Items of other crates are in the description of their own crate.
 	let Some(item) = description.index.get(&id).filter(|item| item.crate_id == 0) else {
@@ -157,6 +210,7 @@ fn visit(
 	}
 	if let ItemEnum::Use(reexport) = &item.inner {
 		let Some(target) = reexport.id else {
+			seen.remove(&id);
 			return;
 		};
 		if !reexport.is_glob {
@@ -167,24 +221,34 @@ fn visit(
 				Some(&reexport.name),
 				seen,
 				items,
+				aliases,
 			);
 		} else if let Some(ItemEnum::Module(module)) =
 			description.index.get(&target).map(|target| &target.inner)
 		{
 			for child in &module.items {
-				visit(description, *child, prefix, None, seen, items);
+				visit(description, *child, prefix, None, seen, items, aliases);
 			}
 		}
+		seen.remove(&id);
 		return;
 	}
 	let own = alias.unwrap_or_else(|| name(item));
 	let path = prefix.map_or_else(|| own.to_owned(), |prefix| format!("{prefix}::{own}"));
+	let paths = aliases.entry(id).or_default();
+	let first = paths.is_empty();
+	if !paths.contains(&path) {
+		paths.push(path.clone());
+	}
 	if let ItemEnum::Module(module) = &item.inner {
 		for child in &module.items {
-			visit(description, *child, Some(&path), None, seen, items);
+			visit(description, *child, Some(&path), None, seen, items, aliases);
 		}
 	}
-	items.push((path, id));
+	if first {
+		items.push((path, id));
+	}
+	seen.remove(&id);
 }
 
 fn name(item: &Item) -> &str {

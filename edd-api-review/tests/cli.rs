@@ -58,11 +58,16 @@ fn fixture(root: &Path) -> Result<()> {
 }
 
 fn run(root: &Path, flags: &[&str]) -> Result<(Output, Value)> {
+	run_with_env(root, flags, &[])
+}
+
+fn run_with_env(root: &Path, flags: &[&str], env: &[(&str, &str)]) -> Result<(Output, Value)> {
 	let output = Command::new(env!("CARGO_BIN_EXE_edd-api-review"))
 		.arg("--workspace")
 		.arg(root)
 		.args(["--format", "json"])
 		.args(flags)
+		.envs(env.iter().copied())
 		.current_dir(root.parent().expect("temp parent"))
 		.output()?;
 	let parsed = serde_json::from_slice(&output.stdout)?;
@@ -242,5 +247,82 @@ fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
 	let (output, failure) = run(&root, &["-p", "alpha"])?;
 	assert_eq!(output.status.code(), Some(2));
 	assert_eq!(failure["status"], "failed");
+	Ok(())
+}
+
+#[test]
+fn inherited_rustdoc_flags_cannot_return_stale_json() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let flags = ["-p", "alpha"];
+	let (output, before) = run(&root, &flags)?;
+	assert!(output.status.success(), "{before}");
+	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
+	)?;
+	let (output, after) = run_with_env(&root, &flags, &[("CARGO_ENCODED_RUSTDOCFLAGS", "")])?;
+	assert!(output.status.success(), "{after}");
+	assert_eq!(after["findings"], serde_json::json!([]));
+
+	// The review must use JSON regardless of configuration and inherited flags.
+	write(
+		&root,
+		".cargo/config.toml",
+		"[build]\nrustdocflags=['--output-format','html']\n",
+	)?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let (output, after) = run_with_env(
+		&root,
+		&flags,
+		&[
+			("RUSTDOCFLAGS", "--output-format html"),
+			("CARGO_ENCODED_RUSTDOCFLAGS", "--output-format\x1fhtml"),
+		],
+	)?;
+	assert!(output.status.success(), "{after}");
+	assert_eq!(after["findings"].as_array().expect("findings").len(), 1);
+	Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn successful_cargo_without_json_cannot_reuse_a_description() -> Result<()> {
+	use std::os::unix::fs::PermissionsExt;
+
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let flags = ["-p", "alpha"];
+	let (output, before) = run(&root, &flags)?;
+	assert!(output.status.success(), "{before}");
+	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
+
+	// Simulate an alternate rustdoc executable that exits successfully but
+	// produces no JSON; the prior result must never be treated as its output.
+	write(&root, "noop-rustdoc", "#!/bin/sh\nexit 0\n")?;
+	let executable = root.join("noop-rustdoc");
+	fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
+	)?;
+	let (output, failure) = run_with_env(
+		&root,
+		&flags,
+		&[("RUSTDOC", executable.to_str().expect("path"))],
+	)?;
+	assert_eq!(output.status.code(), Some(2));
+	assert_eq!(failure["status"], "failed");
+	// Cargo itself successfully completed, so failure is due to missing JSON.
+	assert!(String::from_utf8_lossy(&output.stderr).contains("Finished"));
 	Ok(())
 }

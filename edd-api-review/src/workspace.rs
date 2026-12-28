@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
 	collections::{BTreeMap, BTreeSet},
+	fs,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
@@ -39,6 +40,7 @@ pub(crate) struct Workspace {
 	libraries: BTreeMap<String, (String, PathBuf)>,
 	pub(crate) toolchain: String,
 	host: String,
+	artifacts: tempfile::TempDir,
 }
 
 pub(crate) struct Description {
@@ -91,7 +93,16 @@ impl Workspace {
 			.find_map(|line| line.strip_prefix("host: "))
 			.context("missing compiler host target")?
 			.to_owned();
+		// Use a workspace-local unique output directory: Cargo may succeed
+		// without generating JSON (for example, with an overridden rustdoc).
+		// Never let that invocation read artifacts from an earlier review.
+		let runs = metadata.workspace_root.join("target/api-review/runs");
+		fs::create_dir_all(&runs)?;
+		let artifacts = tempfile::Builder::new()
+			.prefix("review-")
+			.tempdir_in(runs)?;
 		Ok(Self {
+			artifacts,
 			toolchain,
 			host,
 			root: metadata.workspace_root,
@@ -127,7 +138,10 @@ impl Workspace {
 				"duplicate library target {name}; select packages separately"
 			);
 		}
-		let target = self.root.join("target/api-review");
+		let target = self.artifacts.path().join("public");
+		// Intermediate build products may be reused, but the output directory
+		// above is unique for each review and is removed on drop.
+		let build = self.root.join("target/api-review/build");
 		let output = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
 			// A workspace may select a different build target. Always document
@@ -135,9 +149,11 @@ impl Workspace {
 			.args(["--target", &self.host])
 			.args(selected.keys().flat_map(|package| ["-p", *package]))
 			.current_dir(&self.root)
-			.env("CARGO_TARGET_DIR", &target)
-			.env("CARGO_BUILD_BUILD_DIR", &target)
-			.env("RUSTDOCFLAGS", RUSTDOC_FLAGS.join(" "))
+			.arg("--target-dir")
+			.arg(&target)
+			.env("CARGO_BUILD_BUILD_DIR", &build)
+			.env("CARGO_ENCODED_RUSTDOCFLAGS", RUSTDOC_FLAGS.join("\x1f"))
+			.env_remove("RUSTDOCFLAGS")
 			.env(ALLOW_UNSTABLE.0, ALLOW_UNSTABLE.1)
 			.output()?;
 		eprint!("{}", String::from_utf8_lossy(&output.stdout));

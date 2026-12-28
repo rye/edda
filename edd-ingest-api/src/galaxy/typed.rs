@@ -432,6 +432,8 @@ async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	};
 	let to = named_place(&mut db, &request.to_system).await?;
 	let route = search::plot_route(&mut db, from, to, &request.rules, asked.time).await;
+	// Route serializes its outcome to the existing flat wire response; the HTTP
+	// layer alone adds evidence about how the commander's start was chosen.
 	let mut answer = json!(route.map_err(|error| failure(&error))?);
 	answer["start_context"] = context;
 	Ok(Json(answer))

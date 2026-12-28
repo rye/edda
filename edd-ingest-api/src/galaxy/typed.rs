@@ -361,14 +361,7 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			false
 		),
 		"carrier-materials" => around!(search::find_carrier_materials),
-		"changes" => {
-			let mut start = Start::new(asked, body).await?;
-			let found = search::find_changes(&mut start.db, &start.filter, &start.near, start.time);
-			let found = continuation::run(&mut start.step, Box::pin(found))
-				.await
-				.map_err(search_failure)?;
-			start.answer_found(found, None).await
-		}
+		"changes" => answer_changes(asked, body).await,
 		"colonies" => around!(search::find_colonies),
 		"opportunities" => around!(search::find_opportunities),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
@@ -397,6 +390,16 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		}
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
+}
+
+/// Answer changes using the search library's typed error contract.
+async fn answer_changes(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
+	let mut start = Start::new(asked, body).await?;
+	let found = search::find_changes(&mut start.db, &start.filter, &start.near, start.time);
+	let found = continuation::run(&mut start.step, Box::pin(found))
+		.await
+		.map_err(search_failure)?;
+	start.answer_found(found, None).await
 }
 
 /// An answer with one field.

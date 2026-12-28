@@ -43,6 +43,13 @@ test("the actual GET reader rejects bad successes and keeps its HTTP fallbacks",
 		expect(await readStances(new AbortController().signal)).toEqual(full);
 		fetch(200, { kept: "account", account: "synthetic", commander: "one", most: 200 });
 		await expect(readStances(new AbortController().signal)).rejects.toThrow("Invalid stances response");
+		// Raw JSON is important: the legacy parser may turn an unsafe number
+		// into a decimal string, making a malformed wire shape appear valid.
+		globalThis.fetch = (() => Promise.resolve(new Response(
+			'{"kept":"account","account":9007199254740993,"commander":"one","most":200,"stances":[]}',
+			{ status: 200 },
+		))) as unknown as typeof globalThis.fetch;
+		await expect(readStances(new AbortController().signal)).rejects.toThrow("Invalid stances response");
 		fetch(404, { error: "not_found" });
 		expect(await readStances(new AbortController().signal)).toBeNull();
 		fetch(400, { error: "commander_required" });

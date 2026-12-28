@@ -89,7 +89,8 @@ runtime predicates (no dynamic compilation). CI checks the generated source and
 fixtures for drift. New additive response properties are tolerated for mixed
 versions, but invalid discriminators and missing or incorrectly typed required
 properties are rejected. The dashboard validates successful GET payloads in all
-builds, before enriching the browser variant with local storage. HTTP errors and
+builds using strict JSON parsing (not legacy numeric-token conversion), before
+enriching the browser variant with local storage. HTTP errors and
 the existing older-server fallback are separate. Validation failures report only
 an endpoint-level error, never the private contents of an account's list.
 

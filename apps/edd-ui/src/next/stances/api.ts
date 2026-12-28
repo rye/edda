@@ -54,7 +54,7 @@ function inBrowser(commander: string): Stance[] {
 /** Null if there is nobody to have a list, or if the server is older than this page. */
 export async function readStances(signal: AbortSignal, token?: string, commander?: string): Promise<List | null> {
 	try {
-		const answer = await readJson<unknown>(forCommander(path, commander), signal, token);
+		const answer = await readJson<unknown>(forCommander(path, commander), signal, token, "strict");
 		if (!isStancesResponse(answer)) throw new Error("Invalid stances response");
 		if (answer.kept === "browser") return { kept: answer.kept, commander: answer.commander, most: answer.most, stances: inBrowser(answer.commander) };
 		return answer;

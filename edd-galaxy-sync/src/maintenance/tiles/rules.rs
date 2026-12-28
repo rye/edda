@@ -306,6 +306,12 @@ impl Kept {
 			.is_none_or(|answered| answered < command.at)
 	}
 
+	/// Whether `command` waits for the end of `job`, which runs. The one that asked for an
+	/// estimate is only answered with its result, so it must not stop it.
+	pub(super) fn has_other_plans(&self, job: Job, command: &Command) -> bool {
+		self.is_pending(command) && !job.is_for(command)
+	}
+
 	fn answer(&mut self, command: &Command, refusal: Option<Reason>) {
 		self.answered_at = Some(command.at);
 		self.refusal = refusal;

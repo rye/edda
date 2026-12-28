@@ -317,7 +317,8 @@ impl Worker {
 		let kept = self.kept.as_mut().context("kept state")?;
 		let every_days = stored.every_days;
 		if let Some(running) = &mut self.running {
-			let is_asked = command.is_some_and(|command| kept.is_pending(command));
+			let is_asked =
+				command.is_some_and(|command| kept.has_other_plans(running.job, command));
 			if running.job.gives_way() && (is_asked || blocked(&self.root).is_some()) {
 				running.stop.store(true, Ordering::Relaxed);
 			}

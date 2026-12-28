@@ -329,6 +329,52 @@ async fn a_build_gives_way_and_survives_restarts() -> Result<()> {
 	pg.stop().await
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL map tile estimate"]
+async fn a_slow_estimate_ends_with_a_result_or_a_stop() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let (mut db, service) = fixture(&pg).await?;
+	let mut blocking = database::connect(Some(&service.url)).await?;
+	let block = "BEGIN; LOCK TABLE galaxy.body IN ACCESS EXCLUSIVE MODE";
+	let tiles = service.start(0);
+	let measuring = "is_running AND status->>'activity' = 'measuring'";
+
+	// The service looks for new requests several times while the sample waits for the lock.
+	sqlx::raw_sql(block).execute(&mut blocking).await?;
+	ask(&mut db, "measure", None).await?;
+	reached(&mut db, measuring).await?;
+	for _ in 0..8 {
+		tokio::time::sleep(POLL / 2).await;
+		let goes_on: bool = sqlx::query_scalar(
+			"SELECT is_running AND status->>'is_stopping' = 'false' FROM edda_galaxy.tile_job",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		ensure!(goes_on, "its own request stopped the estimate");
+	}
+	sqlx::raw_sql("ROLLBACK").execute(&mut blocking).await?;
+	reached(&mut db, ANSWERED).await?;
+	reached(
+		&mut db,
+		"(estimate->>'systems')::bigint > 5000 AND NOT is_running AND NOT is_wanted",
+	)
+	.await?;
+
+	// Another request does stop it.
+	sqlx::raw_sql(block).execute(&mut blocking).await?;
+	ask(&mut db, "measure", None).await?;
+	reached(&mut db, measuring).await?;
+	ask(&mut db, "stop", None).await?;
+	reached(&mut db, "status->>'is_stopping' = 'true'").await?;
+	sqlx::raw_sql("ROLLBACK").execute(&mut blocking).await?;
+	reached(&mut db, ANSWERED).await?;
+	reached(&mut db, "NOT is_running AND status->>'activity' = 'idle'").await?;
+
+	tiles.stop().await;
+	drop((db, blocking));
+	pg.stop().await
+}
+
 #[test]
 fn the_time_left_follows_the_pace_of_the_phase() {
 	let start = Instant::now();

@@ -137,6 +137,24 @@ fn a_requested_build_measures_first_and_waits_for_a_look_at_the_result() {
 }
 
 #[test]
+fn an_estimate_is_not_stopped_by_its_own_request() {
+	let mut kept = Kept::default();
+	let measure = ask(Asked::Measure, None, at(1));
+	assert_eq!(
+		kept.next(Some(&measure), None, &seen(None), at(1)),
+		Next::Run(Job::Measure(Bodies))
+	);
+	let job = Job::Measure(Bodies);
+	assert!(kept.is_pending(&measure));
+	assert!(!kept.has_other_plans(job, &measure));
+	assert!(kept.has_other_plans(Job::Measure(Totals), &measure));
+	assert!(kept.has_other_plans(job, &ask(Stop, None, at(2))));
+	assert!(kept.has_other_plans(job, &ask(Build, None, at(2))));
+	kept.finish(job, true, Some(&measure), &seen(None), at(2));
+	assert!(!kept.is_pending(&measure));
+}
+
+#[test]
 fn a_build_that_does_not_fit_never_begins() {
 	let mut kept = Kept {
 		estimate: Some(measured(Bodies, at(1))),

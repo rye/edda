@@ -134,7 +134,7 @@ impl Fixture {
 				receive,
 				shutdown,
 				|admit| async {
-					let _ = admit.send(());
+					admit.grant().await?;
 					std::future::pending().await
 				},
 				CaptureStatus::default(),

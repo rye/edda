@@ -26,26 +26,27 @@ pub(crate) async fn guarded_listen(url: Option<String>, config: edd_eddn::Config
 		let limits = config.limits();
 		move |lock: &spool::CaptureLock| spool::Queue::open_locked(lock, limits)
 	};
-	edd_eddn::Listener::new(config)?
-		.with_admission(move |admit| async move {
-			let reader = async {
-				let _ = admit.send(());
-				std::future::pending().await
-			};
-			if needs_budget {
-				budgeted_capture(
-					&root,
-					url.as_deref(),
-					Duration::from_secs(30),
-					patience,
-					reader,
-				)
-				.await
-			} else {
-				reader.await
-			}
-		})
-		.run(open, async move || signals.recv().await)
+	let listener = edd_eddn::Listener::new(config)?.with_admission(move |admit| async move {
+		let reader = async {
+			admit.grant().await?;
+			std::future::pending().await
+		};
+		if needs_budget {
+			budgeted_capture(
+				&root,
+				url.as_deref(),
+				Duration::from_secs(30),
+				patience,
+				reader,
+			)
+			.await
+		} else {
+			reader.await
+		}
+	});
+	listener
+		.controller()
+		.until_shutdown(listener.run(open), async move || signals.recv().await)
 		.await
 }
 

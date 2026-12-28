@@ -136,7 +136,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			Ok(())
 		},
 		move |admit| async move {
-			let _ = admit.send(());
+			admit.grant().await?;
 			refused.await?;
 			anyhow::bail!("fixture budget refusal")
 		},
@@ -397,17 +397,13 @@ async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Resu
 		..Config::default()
 	})?;
 	let status = listener.status();
-	let run = listener
-		.with_admission(|admit| async move {
-			let _ = admit.send(());
-			tokio::time::sleep(Duration::from_millis(200)).await;
-			let monitor = || -> Result<()> { panic!("fixture monitor panic") };
-			monitor()
-		})
-		.run(
-			|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
-			async || std::future::pending().await,
-		);
+	let listener = listener.with_admission(|admit| async move {
+		admit.grant().await?;
+		tokio::time::sleep(Duration::from_millis(200)).await;
+		let monitor = || -> Result<()> { panic!("fixture monitor panic") };
+		monitor()
+	});
+	let run = listener.run(|lock| Queue::open_locked(lock, Limits::quota(1_000_000)));
 	let error = tokio::time::timeout(Duration::from_secs(15), run)
 		.await
 		.context("a panicking host monitor must not leave the processor running")?
@@ -435,8 +431,8 @@ async fn capture_records_frame_arriving_after_input_closes() -> Result<()> {
 	let root = dir.path();
 	spool::initialize(root)?;
 	let status = CaptureStatus::default();
-	let admit_capture = |admit: oneshot::Sender<()>| async {
-		let _ = admit.send(());
+	let admit_capture = |admit: Admission| async {
+		admit.grant().await?;
 		std::future::pending().await
 	};
 	let _ = capture(
@@ -601,7 +597,7 @@ async fn oversized_input_preserves_the_rejected_prefix() -> Result<()> {
 		},
 		std::future::pending,
 		|admit| async {
-			let _ = admit.send(());
+			admit.grant().await?;
 			std::future::pending().await
 		},
 		CaptureStatus::default(),
@@ -748,5 +744,94 @@ async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 			.any(|line| line.contains("\"kind\":\"capture_loss\"")
 				&& line.contains(&format!("total_dropped_messages={losses}\"")))
 	);
+	Ok(())
+}
+
+#[tokio::test]
+async fn controller_drains_before_admission_without_opening_sink() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	spool::initialize(dir.path())?;
+	let listener = Listener::new(Config {
+		spool_root: dir.path().into(),
+		..Config::default()
+	})?
+	.with_admission(|admission| async move {
+		// Keep the permission while waiting, but never grant it.
+		let _admission = admission;
+		std::future::pending().await
+	});
+	let controller = listener.controller();
+	let mut state = controller.state();
+	let run = listener.run(|_| -> Result<Queue> { unreachable!("capture was never admitted") });
+	let controls = async {
+		state
+			.wait_for(|state| *state == CaptureState::WaitingForAdmission)
+			.await?;
+		controller.drain().await?;
+		Ok::<_, anyhow::Error>(())
+	};
+	let (result, accepted) =
+		tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(run, controls) }).await?;
+	accepted?;
+	result?;
+	assert_eq!(*state.borrow(), CaptureState::Stopped);
+	CaptureLock::acquire(dir.path())?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_dropped_admission_capability_cannot_start_capture() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	spool::initialize(dir.path())?;
+	let listener = Listener::new(Config {
+		spool_root: dir.path().into(),
+		..Config::default()
+	})?
+	.with_admission(|admission| async move {
+		drop(admission);
+		std::future::pending().await
+	});
+	let controller = listener.controller();
+	let error = tokio::time::timeout(
+		TEST_TIMEOUT,
+		listener.run(|_| -> Result<Queue> { unreachable!("capture was never admitted") }),
+	)
+	.await?
+	.unwrap_err();
+	assert!(error.to_string().contains("capture admission ended"));
+	assert_eq!(*controller.state().borrow(), CaptureState::Failed);
+	CaptureLock::acquire(dir.path())?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn dropping_run_before_admission_ends_attempt_and_releases_lock() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	spool::initialize(dir.path())?;
+	let listener = Listener::new(Config {
+		spool_root: dir.path().into(),
+		..Config::default()
+	})?
+	.with_admission(|admission| async move {
+		let _admission = admission;
+		std::future::pending().await
+	});
+	let mut state = listener.controller().state();
+	let run = tokio::spawn(
+		listener.run(|_| -> Result<Queue> { unreachable!("capture was never admitted") }),
+	);
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::WaitingForAdmission),
+	)
+	.await??;
+	run.abort();
+	assert!(run.await.unwrap_err().is_cancelled());
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::Stopped),
+	)
+	.await??;
+	CaptureLock::acquire(dir.path())?;
 	Ok(())
 }

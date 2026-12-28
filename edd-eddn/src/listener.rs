@@ -17,6 +17,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+mod control;
 mod handoff;
 #[cfg(test)]
 mod outage_tests;
@@ -27,12 +28,14 @@ mod status;
 #[cfg(test)]
 mod tests;
 
+pub use control::{Admission, CaptureController, CaptureState, ControlError};
+use control::{Control, Transition};
 pub use sink::Sink;
 pub use status::{CaptureStatus, Snapshot};
 
 type Timestamp = chrono::DateTime<chrono::Utc>;
 type Monitor = Pin<Box<dyn Future<Output = Result<()>>>>;
-type Admission = Box<dyn FnOnce(oneshot::Sender<()>) -> Monitor + Send>;
+type Budget = Box<dyn FnOnce(Admission) -> Monitor + Send>;
 
 /// How long the final event records are retried.
 const FINAL_EVENTS: Duration = Duration::from_secs(1);
@@ -40,7 +43,9 @@ const FINAL_EVENTS: Duration = Duration::from_secs(1);
 pub struct Listener {
 	config: Config,
 	status: CaptureStatus,
-	admission: Admission,
+	admission: Budget,
+	controller: CaptureController,
+	control: Control,
 }
 
 impl std::fmt::Debug for Listener {
@@ -65,12 +70,15 @@ impl Listener {
 			config.storage_retry_seconds <= retry::MAX_PATIENCE_SECONDS,
 			"invalid storage retry limit"
 		);
+		let (controller, control) = control::channel();
 		Ok(Self {
+			controller,
+			control,
 			config,
 			status: CaptureStatus::default(),
 			admission: Box::new(|admit| {
 				Box::pin(async {
-					let _ = admit.send(());
+					admit.grant().await?;
 					std::future::pending().await
 				})
 			}),
@@ -94,10 +102,16 @@ impl Listener {
 	#[must_use]
 	pub fn with_admission<F: Future<Output = Result<()>> + 'static>(
 		mut self,
-		admission: impl FnOnce(oneshot::Sender<()>) -> F + Send + 'static,
+		admission: impl FnOnce(Admission) -> F + Send + 'static,
 	) -> Self {
 		self.admission = Box::new(|admit| Box::pin(admission(admit)));
 		self
+	}
+
+	/// Access the controller for this attempt before starting it.
+	#[must_use]
+	pub fn controller(&self) -> CaptureController {
+		self.controller.clone()
 	}
 
 	/// Drive capture until shutdown or failure. The sink is opened on the
@@ -110,7 +124,6 @@ impl Listener {
 	pub async fn run<S: Sink>(
 		self,
 		open_sink: impl FnMut(&CaptureLock) -> Result<S> + Send + 'static,
-		mut shutdown: impl AsyncFnMut() -> std::io::Result<()> + Send + 'static,
 	) -> Result<()> {
 		let (done, finished) = oneshot::channel();
 		// Dropping the host future also requests shutdown on the worker thread.
@@ -119,6 +132,8 @@ impl Listener {
 			.name("eddn-receiver".into())
 			.spawn(move || {
 				let config = self.config;
+				let mut control = self.control;
+				let controller = self.controller;
 				let status = self.status;
 				let bound = config.max_record_bytes;
 				// Declared before the runtime so it is dropped after the
@@ -129,7 +144,7 @@ impl Listener {
 					.build()
 					.map_err(anyhow::Error::from)
 					.and_then(|runtime| {
-						runtime.block_on(capture(
+						runtime.block_on(capture_controlled(
 							Processor::new(
 								&config.spool_root,
 								&config.endpoint,
@@ -143,18 +158,19 @@ impl Listener {
 								let endpoint = config.endpoint;
 								move |mut inbox| async move { receive(&endpoint, &mut inbox).await }
 							},
-							async || {
-								tokio::select! {
-									biased;
-									result = shutdown() => result,
-									_ = &mut cancelled, if !cancelled.is_terminated() => Ok(()),
-								}
-							},
+							&mut cancelled,
+							&mut control,
+							controller,
 							self.admission,
 							status,
 						))
 					});
 				drop(running);
+				control.state(if result.is_ok() {
+					CaptureState::Stopped
+				} else {
+					CaptureState::Failed
+				});
 				let _ = done.send(result);
 			})
 			.context("start EDDN receiver thread")?;
@@ -164,12 +180,18 @@ impl Listener {
 	}
 }
 
-async fn capture<R, S, B>(
+#[expect(
+	clippy::too_many_arguments,
+	reason = "capture attempt owns the independent control, host budget and data paths"
+)]
+async fn capture_controlled<R, S, B>(
 	mut processor: Processor,
 	open_sink: impl FnMut(&CaptureLock) -> Result<S> + Send + 'static,
 	receive: impl FnOnce(Inbox) -> R,
-	mut shutdown: impl AsyncFnMut() -> std::io::Result<()>,
-	budget: impl FnOnce(oneshot::Sender<()>) -> B,
+	cancelled: &mut oneshot::Receiver<()>,
+	control: &mut Control,
+	controller: CaptureController,
+	budget: impl FnOnce(Admission) -> B,
 	status: CaptureStatus,
 ) -> Result<()>
 where
@@ -179,7 +201,10 @@ where
 {
 	// Hold ownership through final event publication, including after the
 	// processor drops the sink. Refused contenders never publish events.
-	let Some(capture_lock) = processor.acquire(&mut shutdown).await? else {
+	let Some(capture_lock) = processor
+		.acquire(&mut async || command_shutdown(control, cancelled).await)
+		.await?
+	else {
 		return Ok(());
 	};
 	let events = Arc::clone(&processor.events);
@@ -190,21 +215,20 @@ where
 	let drain_limit = processor.drain_limit;
 	let (shared, incoming) = Shared::with_status(status);
 	let _close_input = CloseInputOnPanic(Arc::clone(&shared));
-	let (admit, admitted) = oneshot::channel();
+	control.state(CaptureState::WaitingForAdmission);
 	let (ready, started) = oneshot::channel();
-	let mut budget = std::pin::pin!(budget(admit));
-	let mut admitted = std::pin::pin!(admitted);
-	tokio::select! {
-		biased;
-		result = &mut budget => {
-			if let Err(error) = &result {
-				events.record("capture_failed", &format!("{error:#}"));
-				events.finish(FINAL_EVENTS);
-			}
-			return result;
-		}
-		result = &mut admitted => result.context("capture admission ended")?,
-		result = shutdown() => return Ok(result?),
+	let (admission, mut admission_closed) = Control::admission(controller);
+	let mut budget = std::pin::pin!(budget(admission));
+	if !wait_admission(
+		control,
+		cancelled,
+		&mut admission_closed,
+		budget.as_mut(),
+		&events,
+	)
+	.await?
+	{
+		return Ok(());
 	}
 
 	let worker_shared = Arc::clone(&shared);
@@ -217,9 +241,11 @@ where
 	});
 
 	let mut receiver = tokio::task::JoinSet::new();
+	let state = control.state_sender();
 	let outcome = async {
 		let read = async {
 			started.await.context("capture processor failed to start")?;
+			state.send_replace(CaptureState::Running);
 			receiver.spawn(receive(Inbox {
 				shared: Arc::clone(&shared),
 				byte_limit,
@@ -236,8 +262,9 @@ where
 			result = &mut worker => return result?,
 			result = &mut budget => result.and_then(|()| Err(anyhow::anyhow!("capture budget monitor exited"))),
 			result = read => result,
-			result = shutdown() => result.map_err(Into::into),
+			result = command_shutdown(control, cancelled) => result.map_err(Into::into),
 		};
+		control.begin_draining();
 		shared.stats.connected.store(false, Relaxed);
 		let failure = stopped.as_ref().err().filter(|error| {
 			// What was received can still be stored.
@@ -254,9 +281,7 @@ where
 			biased;
 			result = &mut worker => return result?,
 			result = &mut budget => result.and_then(|()| Err(anyhow::anyhow!("capture budget monitor exited"))),
-			result = shutdown() => {
-				result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt")))
-			}
+			result = command_shutdown(control, cancelled) => result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt"))),
 			() = tokio::time::sleep(drain_limit) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
 		};
 		if let Err(error) = forced {
@@ -277,6 +302,86 @@ where
 	events.finish(FINAL_EVENTS);
 	drop(capture_lock);
 	outcome
+}
+
+/// Wait for the budget monitor to grant permission while also honoring shutdown.
+async fn wait_admission<B: Future<Output = Result<()>>>(
+	control: &mut Control,
+	cancelled: &mut oneshot::Receiver<()>,
+	admission_closed: &mut oneshot::Receiver<()>,
+	budget: Pin<&mut B>,
+	events: &EventLog,
+) -> Result<bool> {
+	tokio::select! {
+		biased;
+		result = budget => {
+			if let Err(error) = &result {
+				events.record("capture_failed", &format!("{error:#}"));
+				events.finish(FINAL_EVENTS);
+			}
+			result.map(|()| false)
+		}
+		_ = admission_closed => Err(anyhow::anyhow!("capture admission ended")),
+		transition = control.next() => match transition {
+			Some(Transition::Admit) => Ok(true),
+			Some(Transition::Abort(error)) => Err(error.into()),
+			_ => Ok(false),
+		},
+		_ = cancelled => Ok(false),
+	}
+}
+
+#[cfg(test)]
+async fn capture<R, S, B>(
+	processor: Processor,
+	open_sink: impl FnMut(&CaptureLock) -> Result<S> + Send + 'static,
+	receive: impl FnOnce(Inbox) -> R,
+	shutdown: impl AsyncFnMut() -> std::io::Result<()>,
+	budget: impl FnOnce(Admission) -> B,
+	status: CaptureStatus,
+) -> Result<()>
+where
+	R: Future<Output = Result<()>> + Send + 'static,
+	S: Sink,
+	B: Future<Output = Result<()>>,
+{
+	let (controller, mut control) = control::channel();
+	let (_cancel, mut cancelled) = oneshot::channel();
+	let result = controller
+		.until_shutdown(
+			capture_controlled(
+				processor,
+				open_sink,
+				receive,
+				&mut cancelled,
+				&mut control,
+				controller.clone(),
+				budget,
+				status,
+			),
+			shutdown,
+		)
+		.await;
+	control.state(if result.is_ok() {
+		CaptureState::Stopped
+	} else {
+		CaptureState::Failed
+	});
+	result
+}
+
+async fn command_shutdown(
+	control: &mut Control,
+	cancelled: &mut oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+	tokio::select! {
+		biased;
+		_ = &mut *cancelled, if !cancelled.is_terminated() => Ok(()),
+		transition = control.next() => match transition {
+			Some(Transition::Abort(error)) => Err(error),
+			_ => Ok(()),
+		},
+	}
 }
 
 fn report_receive_losses(events: &EventLog, stats: &Stats) {

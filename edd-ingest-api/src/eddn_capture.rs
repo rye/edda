@@ -73,32 +73,33 @@ async fn run_attempt(
 	let spool_root = config.spool_root;
 	let budget_root = spool_root.clone();
 	let mut seen = 0;
-	listener
-		.with_admission(move |admit| async move {
-			let has_disk_floor = outage
+	let listener = listener.with_admission(move |admit| async move {
+		let has_disk_floor = outage
+			.retry(READING, std::future::pending::<()>(), async || {
+				check_capture_budget(&budget_root)
+			})
+			.await?;
+		admit.grant().await?;
+		loop {
+			tokio::time::sleep(Duration::from_secs(30)).await;
+			let checked = outage
 				.retry(READING, std::future::pending::<()>(), async || {
 					check_capture_budget(&budget_root)
 				})
 				.await?;
-			let _ = admit.send(());
-			loop {
-				tokio::time::sleep(Duration::from_secs(30)).await;
-				let checked = outage
-					.retry(READING, std::future::pending::<()>(), async || {
-						check_capture_budget(&budget_root)
-					})
-					.await?;
-				ensure!(checked == has_disk_floor, "capture budget mode changed");
-			}
-		})
-		.run(
-			move |lock| {
+			ensure!(checked == has_disk_floor, "capture budget mode changed");
+		}
+	});
+	listener
+		.controller()
+		.until_shutdown(
+			listener.run(move |lock| {
 				ensure!(
 					spool_root.join("queue.sqlite").try_exists()?,
 					"initialize the EDDN spool with eddington galaxy init"
 				);
 				Queue::open_locked(lock, limits)
-			},
+			}),
 			async move || {
 				shutdown
 					.wait_for(|count| *count > seen)

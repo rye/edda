@@ -63,6 +63,9 @@ def database_module(crate):
 
 def clippy():
     run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
+    # The exporter of the stances wire contract, which no default feature builds.
+    run('cargo', 'clippy', '-p', 'edd-accounts', '--all-targets', '--features', 'schemars',
+        '--offline', '--', '-D', 'warnings')
     # Finds links in documentation that lead nowhere.
     run('cargo', 'doc', '--workspace', '--no-deps', '--offline',
         env={**os.environ, 'RUSTDOCFLAGS': '-D warnings'})

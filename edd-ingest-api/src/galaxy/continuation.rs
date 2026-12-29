@@ -12,7 +12,7 @@ use axum::{
 };
 use edd_accounts::Guard;
 use edd_domain::CommanderId;
-use edd_galaxy_search::{Checkpoint, DataVersion, Near, data_version, obstacle, resumable};
+use edd_galaxy_search::{Checkpoint, DataVersion, Execution, Near, data_version, obstacle};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -331,6 +331,11 @@ impl Step {
 		Some((search.checkpoint.near(), search.context.clone()))
 	}
 
+	/// Record the completed execution before checking version and offering a token.
+	pub(super) fn record(&mut self, execution: &mut Execution) {
+		self.left = execution.take_checkpoint();
+	}
+
 	/// What the answer says about going on, or nothing if it is complete. An answer
 	/// whose parts can be from different data is refused.
 	pub(super) async fn end<T: Serialize + Default>(
@@ -429,16 +434,16 @@ fn unavailable(reason: &str) -> Option<Value> {
 	Some(json!({"unavailable": reason}))
 }
 
-/// Runs a search as this step, if it is one.
-pub(super) async fn run<F: Future>(step: &mut Option<Step>, search: F) -> F::Output {
-	let Some(step) = step else {
-		return search.await;
-	};
-	let from = step.lease.as_ref();
-	let from = from.map(|lease| lease.search.checkpoint.clone());
-	let (found, left) = resumable(from, search).await;
-	step.left = left;
-	found
+/// Create the explicit execution for a foreground request. A normal request
+/// cannot save continuation state; a leased step starts from its saved walk.
+pub(super) fn execution(step: Option<&Step>) -> Execution {
+	step.map_or_else(Execution::ordinary, |step| {
+		Execution::from_checkpoint(
+			step.lease
+				.as_ref()
+				.map(|lease| lease.search.checkpoint.clone()),
+		)
+	})
 }
 
 #[cfg(test)]

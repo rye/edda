@@ -1,6 +1,6 @@
 //! Going on with a search that ran out of time, from the last shell it finished.
 //!
-//! A caller runs a search inside [`resumable`] and gets a [`Checkpoint`] if a walk
+//! A caller passes an [`Execution`] and gets a [`Checkpoint`] if a walk
 //! ran out of time after at least one whole shell. The same search with the same
 //! [`Near`] and this checkpoint begins at the next shell. The shell that was not
 //! finished is read again from its start, and those before it are not read again.
@@ -17,11 +17,6 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgConnection;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-tokio::task_local! {
-	static WALK: Slot;
-}
 
 /// A row of an answer with what decides its place: its rank and its distance.
 pub(crate) type Ranked = (f64, f64, Value);
@@ -82,83 +77,125 @@ impl Checkpoint {
 	}
 }
 
-#[derive(Default)]
-struct Progress {
-	from: Option<Checkpoint>,
+/// Continuation state for one invocation of a search, owned by its caller.
+///
+/// Ordinary calls do not allocate checkpoints. To offer continuation, pass a
+/// fresh execution to a resumable search entry point. To resume, construct a
+/// new execution from the preceding checkpoint and call the same search with
+/// the same filters and area. Take the checkpoint after a successful partial
+/// result; an errored or canceled execution must be discarded, not reused. The caller is responsible
+/// for checking data version and request identity across invocations.
+///
+/// ```no_run
+/// use edd_galaxy_search::{Execution, Near, SystemSearch, find_systems_with_execution};
+/// use std::time::Duration;
+///
+/// # async fn search(db: &mut sqlx::PgConnection) -> anyhow::Result<()> {
+/// let area = Near::new([0.0; 3], 100.0, 10)?;
+/// let filter = SystemSearch::default();
+/// let time = Duration::from_secs(1);
+/// let mut execution = Execution::fresh();
+/// let answer = find_systems_with_execution(db, &filter, &area, time, &mut execution).await?;
+/// if !answer.search_complete {
+///     if let Some(checkpoint) = execution.take_checkpoint() {
+///         // After checking request identity and data version, use the same
+///         // filter and area in another execution.
+///         let _next = Execution::resume(checkpoint);
+///     }
+/// }
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Default)]
+pub struct Execution {
+	mode: Mode,
 	left: Option<Checkpoint>,
 	walks: u32,
 }
 
-#[derive(Clone)]
-struct Slot {
-	/// The search goes on, so ways that look everywhere at once are not tried again.
-	is_resumed: bool,
-	progress: Arc<Mutex<Progress>>,
+/// Resuming stays distinct after the incoming checkpoint is consumed, so a
+/// second walk can never behave like a fresh one.
+#[derive(Debug, Default)]
+enum Mode {
+	#[default]
+	Ordinary,
+	Fresh,
+	Resumed(Option<Checkpoint>),
 }
 
-impl Slot {
-	fn lock(&self) -> MutexGuard<'_, Progress> {
-		self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+impl Execution {
+	/// An ordinary search that does not save continuation state.
+	#[must_use]
+	pub fn ordinary() -> Self {
+		Self::default()
 	}
-}
 
-/// Runs a search, from a checkpoint if there is one. Also answers the checkpoint of
-/// the search, if it ran out of time and can go on.
-///
-/// A search that walks more than once, or not at all, has no checkpoint. None of
-/// those has a [`kind`](obstacle) that can go on.
-pub async fn resumable<F: Future>(
-	from: Option<Checkpoint>,
-	search: F,
-) -> (F::Output, Option<Checkpoint>) {
-	let slot = Slot {
-		is_resumed: from.is_some(),
-		progress: Arc::new(Mutex::new(Progress {
-			from,
-			..Progress::default()
-		})),
-	};
-	let found = WALK.scope(slot.clone(), search).await;
-	let mut progress = slot.lock();
-	let left = progress.left.take().filter(|_| progress.walks == 1);
-	drop(progress);
-	(found, left)
-}
+	/// Begin at the center, saving a checkpoint if a single walk stops early.
+	#[must_use]
+	pub fn fresh() -> Self {
+		Self {
+			mode: Mode::Fresh,
+			..Self::default()
+		}
+	}
 
-/// Whether the search in progress goes on from a checkpoint.
-pub(crate) fn is_resumed() -> bool {
-	WALK.try_with(|slot| slot.is_resumed).unwrap_or(false)
-}
+	/// Continue a previous invocation from the last finished shell.
+	#[must_use]
+	pub fn resume(checkpoint: Checkpoint) -> Self {
+		Self {
+			mode: Mode::Resumed(Some(checkpoint)),
+			..Self::default()
+		}
+	}
 
-/// Begins a walk. Answers the checkpoint to begin from, if there is one.
-pub(crate) fn begin(near: &Near) -> Result<Option<Checkpoint>> {
-	let from = WALK.try_with(|slot| {
-		let mut progress = slot.lock();
-		progress.walks += 1;
-		progress.left = None;
-		let from = progress.from.take();
-		// A second walk would begin again at the center and mix its rows in.
+	/// Construct a continuable invocation from an optional preceding checkpoint.
+	#[must_use]
+	pub fn from_checkpoint(checkpoint: Option<Checkpoint>) -> Self {
+		checkpoint.map_or_else(Self::fresh, Self::resume)
+	}
+
+	/// Retrieve the checkpoint of this invocation, if exactly one walk stopped
+	/// early after positive coverage. A resumed timeout can retain the incoming
+	/// checkpoint; callers offering new tokens must check for actual progress.
+	pub fn take_checkpoint(&mut self) -> Option<Checkpoint> {
+		self.left.take().filter(|_| self.walks == 1)
+	}
+
+	/// Whether the search goes on rather than retrying alternative strategies.
+	#[must_use]
+	pub fn is_resumed(&self) -> bool {
+		matches!(self.mode, Mode::Resumed(_))
+	}
+
+	/// Begin a walk. The saved state must belong to this area, and a resumed
+	/// execution may never fall back to a second fresh walk.
+	pub(crate) fn begin(&mut self, near: &Near) -> Result<Option<Checkpoint>> {
+		self.walks = self.walks.saturating_add(1);
+		self.left = None;
+		let from = match &mut self.mode {
+			Mode::Ordinary | Mode::Fresh => None,
+			Mode::Resumed(from) => Some(
+				from.take()
+					.ok_or_else(|| anyhow::anyhow!("a search with several walks cannot go on"))?,
+			),
+		};
 		ensure!(
-			!slot.is_resumed || from.is_some(),
-			"a search with several walks cannot go on"
+			from.as_ref().is_none_or(|from| from.near == *near),
+			"a checkpoint of another search"
 		);
 		Ok(from)
-	});
-	let from = from.unwrap_or(Ok(None))?;
-	ensure!(
-		from.as_ref().is_none_or(|from| from.near == *near),
-		"a checkpoint of another search"
-	);
-	Ok(from)
-}
+	}
 
-/// Keeps where a walk ran out of time.
-pub(crate) fn stopped(near: &Near, searched_radius_ly: f64, rows: &[Ranked]) {
-	// Before the first whole shell there is nothing to go on from.
-	if searched_radius_ly > 0.0 {
-		let _none = WALK.try_with(|slot| {
-			slot.lock().left = Some(Checkpoint::new(*near, searched_radius_ly, rows.to_vec()));
-		});
+	/// Keep only the last completed shell and its bounded best rows.
+	pub(crate) fn stopped(&mut self, near: &Near, searched_radius_ly: f64, rows: &[Ranked]) {
+		if !matches!(self.mode, Mode::Ordinary) && self.walks == 1 && searched_radius_ly > 0.0 {
+			self.left = Some(Checkpoint::new(*near, searched_radius_ly, rows.to_vec()));
+		}
+	}
+
+	/// Another strategy completed the answer; no checkpoint is needed.
+	pub(crate) fn completed(&mut self) {
+		self.left = None;
 	}
 }
 
@@ -362,45 +399,106 @@ mod tests {
 		assert_eq!(field_obstacle("a_later_filter"), Some(UnsupportedSearch));
 	}
 
-	#[tokio::test]
-	async fn only_one_walk_leaves_a_checkpoint() {
-		let near = Near {
-			center: [1.0; 3],
-			radius_ly: 50.0,
-			limit: 2,
-		};
+	#[test]
+	fn only_one_walk_leaves_a_checkpoint() {
+		let near = Near::new([1.0; 3], 50.0, 2).unwrap();
 		let row = (1.0, 3.0, json!({"name": "A"}));
-		let walk = |searched: f64| {
-			begin(&near).unwrap();
-			stopped(&near, searched, std::slice::from_ref(&row));
+		let walk = |execution: &mut Execution, searched: f64| {
+			execution.begin(&near).unwrap();
+			execution.stopped(&near, searched, std::slice::from_ref(&row));
 		};
-		let ((), left) = resumable(None, async { walk(16.0) }).await;
-		let left = left.unwrap();
+		let mut fresh = Execution::fresh();
+		walk(&mut fresh, 16.0);
+		let left = fresh.take_checkpoint().unwrap();
 		assert_eq!((left.near(), left.searched_radius_ly()), (near, 16.0));
 		assert_eq!(left.bytes(), r#"{"name":"A"}"#.len());
 		assert!(!format!("{left:?}").contains("1.0"), "{left:?}");
-		let ((), none) = resumable(None, async { walk(0.0) }).await;
-		assert_eq!(none, None, "no shell was finished");
-		let ((), none) = resumable(None, async {
-			walk(16.0);
-			walk(16.0);
-		})
-		.await;
-		assert_eq!(none, None);
-		// Outside of all this a walk begins at the center, as ever.
-		assert_eq!(begin(&near).unwrap(), None);
-		assert!(!is_resumed());
+		let mut fresh = Execution::fresh();
+		walk(&mut fresh, 0.0);
+		assert_eq!(fresh.take_checkpoint(), None, "no shell was finished");
+		let mut fresh = Execution::fresh();
+		walk(&mut fresh, 16.0);
+		walk(&mut fresh, 32.0);
+		assert_eq!(fresh.take_checkpoint(), None, "two walks");
+		let mut fresh = Execution::fresh();
+		walk(&mut fresh, 16.0);
+		fresh.completed();
+		assert_eq!(
+			fresh.take_checkpoint(),
+			None,
+			"another strategy completed the answer"
+		);
+		let mut ordinary = Execution::ordinary();
+		walk(&mut ordinary, 16.0);
+		assert_eq!(ordinary.take_checkpoint(), None);
+		assert!(!ordinary.is_resumed());
 
-		let elsewhere = Near { limit: 3, ..near };
-		resumable(Some(left.clone()), async {
-			assert!(is_resumed());
-			begin(&elsewhere).unwrap_err();
-		})
-		.await;
-		resumable(Some(left.clone()), async {
-			assert_eq!(begin(&near).unwrap(), Some(left));
-			begin(&near).unwrap_err();
-		})
-		.await;
+		let elsewhere = Near::new([1.0; 3], 50.0, 3).unwrap();
+		let mut resumed = Execution::resume(left.clone());
+		assert!(resumed.is_resumed());
+		resumed.begin(&elsewhere).unwrap_err();
+		resumed.begin(&near).unwrap_err(); // never fall back
+		let mut resumed = Execution::resume(left.clone());
+		let begun = resumed.begin(&near).unwrap().unwrap();
+		assert_eq!(begun, left);
+		let (searched, rows) = begun.into_parts();
+		resumed.stopped(&near, searched, &rows);
+		assert_eq!(
+			resumed.take_checkpoint(),
+			Some(left),
+			"timeout before progress retains saved state"
+		);
+		resumed.begin(&near).unwrap_err();
+	}
+
+	#[tokio::test]
+	#[ignore = "starts an isolated PostgreSQL server"]
+	async fn a_whole_answer_by_name_leaves_no_checkpoint() -> Result<()> {
+		let mut server = edd_test_support::IsolatedPostgres::start().await?;
+		let mut db = server.create_database().await?.connect().await?;
+		edd_galaxy_store::install(&mut db).await?;
+		let near = Near::new([0.0; 3], 100.0, 2)?;
+		let mut execution = Execution::fresh();
+		execution.begin(&near)?;
+		execution.stopped(&near, 16.0, &[]);
+		let search = SystemSearch {
+			name_prefix: Some("Nowhere".into()),
+			..SystemSearch::default()
+		};
+		// This looks up the name and does not walk.
+		let time = std::time::Duration::from_secs(60);
+		let found =
+			crate::find_systems_with_execution(&mut db, &search, &near, time, &mut execution)
+				.await?;
+		assert!(found.search_complete);
+		assert_eq!(execution.take_checkpoint(), None);
+		drop(db);
+		server.stop().await
+	}
+
+	#[tokio::test]
+	async fn interleaved_executions_do_not_share_checkpoints() {
+		let near = Near::new([0.0; 3], 100.0, 2).unwrap();
+		let row = (1.0, 3.0, json!({"name": "A"}));
+		let incoming = Checkpoint::new(near, 16.0, vec![row.clone()]);
+		let mut resumed = Execution::resume(incoming.clone());
+		let mut fresh = Execution::fresh();
+		tokio::join!(
+			async {
+				assert_eq!(resumed.begin(&near).unwrap(), Some(incoming));
+				tokio::task::yield_now().await;
+				resumed.stopped(&near, 32.0, std::slice::from_ref(&row));
+			},
+			async {
+				assert_eq!(fresh.begin(&near).unwrap(), None);
+				tokio::task::yield_now().await;
+				fresh.stopped(&near, 16.0, &[]);
+			},
+		);
+		assert_eq!(
+			resumed.take_checkpoint().unwrap().searched_radius_ly(),
+			32.0
+		);
+		assert_eq!(fresh.take_checkpoint().unwrap().searched_radius_ly(), 16.0);
 	}
 }

@@ -3,7 +3,7 @@ use crate::{
 	commanders::Commanders,
 	database::GalaxyReader,
 	galaxy::{
-		Galaxy, api_routes, search_routes,
+		Galaxy, api_routes, part, search_routes,
 		test_routes::{READER, call, json_body, measured_routes, request},
 	},
 	search_metrics::SearchMetrics,
@@ -92,6 +92,30 @@ async fn a_token_works_for_its_caller_alone() {
 	drop(lease);
 	let used = store.take(&token, &own, Some(&first));
 	assert_eq!(refusal(used), Refusal::Gone);
+}
+
+#[tokio::test]
+async fn an_authorized_lease_builds_its_own_execution() {
+	let store = Continuations::default();
+	let own = caller("Bearer one");
+	let token = store.save(search(own.clone()), 1).unwrap();
+	let lease = store.take(&token, &own, None).unwrap();
+	let mut step = Step::next(lease, own.clone());
+	let mut resumed = execution(Some(&step));
+	assert!(resumed.is_resumed());
+	let mut ordinary = execution(None);
+	assert!(!ordinary.is_resumed());
+	assert!(ordinary.take_checkpoint().is_none());
+	let first = Step::first(&store, own.clone(), None, "systems", Bytes::new());
+	assert!(!execution(Some(&first)).is_resumed());
+	// Constructing or dropping an execution cannot rotate or consume a token.
+	// Without a completed walk there is no new checkpoint to offer.
+	step.record(&mut resumed);
+	assert!(step.left.is_none());
+	assert_eq!(step.offer(&json!({})), unavailable("no_progress"));
+	assert_eq!(refusal(store.take(&token, &own, None)), Refusal::Running);
+	drop(step);
+	assert_eq!(store.take(&token, &own, None).unwrap().steps, 3);
 }
 
 #[tokio::test]
@@ -207,6 +231,39 @@ async fn a_refused_request_reads_nothing_and_uses_nothing_up() {
 		let (status, _) = go_on(&router, &path, &json!(token)).await;
 		assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 		assert_eq!(store.lock().values().next().unwrap().steps, steps);
+	}
+}
+
+#[tokio::test]
+async fn a_kind_that_cannot_go_on_does_not_begin_again() {
+	let app = query_test_app(&Temp::new());
+	let galaxy = Galaxy::new(&app.into(), None, SearchMetrics::new());
+	let router = api_routes(&galaxy);
+	let path = format!("{API}/{CONTINUE}");
+	for (kind, status, code) in [
+		// Only a database is missing.
+		(
+			"systems",
+			StatusCode::SERVICE_UNAVAILABLE,
+			"typed_galaxy_unavailable",
+		),
+		(
+			"trades",
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"search_cannot_go_on",
+		),
+		(
+			"changes",
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"search_cannot_go_on",
+		),
+	] {
+		let mut kept = search(caller(&format!("Bearer {READER}")));
+		kept.commander = Some(commander("synthetic"));
+		kept.kind = kind;
+		let token = galaxy.continuations.save(kept, 1).unwrap();
+		let answer = go_on(&router, &path, &json!(token)).await;
+		assert_eq!(answer, (status, json!({"error": code})), "{kind}");
 	}
 }
 
@@ -552,6 +609,85 @@ async fn some_searches_can_only_start_over() -> anyhow::Result<()> {
 	let (status, _) = go_on(&router, &path, &answer["continuation"]["token"]).await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(count().await, before + 1);
+	fixture.pool.close().await;
+	server.stop().await
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn every_kind_that_can_go_on_uses_its_checkpoint() -> anyhow::Result<()> {
+	let mut server = IsolatedPostgres::start().await?;
+	let fixture = Fixture::new(&server).await?;
+	let mut owner = fixture.database.connect().await?;
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.carrier_material
+			(station_id, observed_at, is_sale, materials, prices, quantities)
+		SELECT s.id, now(), true, ARRAY[m.id], ARRAY[100], ARRAY[5]
+		FROM galaxy.station AS s, galaxy.onfoot_material AS m WHERE m.symbol = 'aerogel'",
+	)
+	.execute(&mut owner)
+	.await?;
+	let app = query_test_app(&Temp::new());
+	let reader = GalaxyReader::from(fixture.pool.clone());
+	let mut db = reader.connect().await?.expect("the typed tables");
+	let time = Duration::from_secs(6);
+	// Four systems are between the checkpoint and the end of the radius.
+	let area = Near::new([0.0; 3], 260.0, 5)?;
+	let body = |filter: &Value| {
+		json!({"center": [0, 0, 0], "radius_ly": 260, "limit": 5, "filter": filter}).to_string()
+	};
+	let carriers = json!({"material": "aerogel"});
+	for kind in edd_galaxy_search::RESUMABLE_KINDS {
+		let filter = match kind {
+			"markets" => json!({"rare": true}),
+			"carrier-materials" => carriers.clone(),
+			_ => json!({}),
+		};
+		let body = body(&filter);
+		let from = Checkpoint::new(area, 240.0, Vec::new());
+		let (answer, _) = part(&mut db, Ok(&app), kind, body.as_bytes(), Some(from), time).await;
+		let answer = answer.unwrap_or_else(|error| panic!("{kind}: {error:?}"));
+		let rows = answer["rows"].as_array().unwrap();
+		for row in rows {
+			let distance = row["distance_ly"].as_f64().unwrap();
+			assert!(
+				distance > 240.0,
+				"{kind} read a finished shell again: {row}"
+			);
+		}
+		if ["systems", "stations", "carrier-materials"].contains(&kind) {
+			assert_eq!(rows.len(), 4, "{kind}");
+		}
+		// It does not begin again with the checkpoint of another search.
+		let from = Checkpoint::new(area.with_limit(6)?, 240.0, Vec::new());
+		let (answer, left) = part(&mut db, Ok(&app), kind, body.as_bytes(), Some(from), time).await;
+		assert!(answer.is_err(), "{kind} began again");
+		assert_eq!(left, None, "{kind}");
+	}
+
+	// The same with a token. The rows found before stay.
+	let first = json!({"name": "found before"});
+	let mut kept = search(caller(&format!("Bearer {READER}")));
+	kept.commander = Some(commander("synthetic"));
+	kept.kind = "carrier-materials";
+	kept.body = body(&carriers).into();
+	kept.checkpoint = Checkpoint::new(area, 240.0, vec![(0.0, 1.0, first.clone())]);
+	kept.version = data_version(&mut db).await?;
+	drop(db);
+	let token = json!(fixture.galaxy.continuations.save(kept, 1).unwrap());
+	let path = format!("{API}/{CONTINUE}");
+	let router = fixture.router(time);
+	let (status, answer) = go_on(&router, &path, &token).await;
+	assert_eq!(status, StatusCode::OK, "{answer}");
+	assert_eq!(answer["search_complete"], true, "{answer}");
+	assert_eq!(answer.get("continuation"), None);
+	let rows = answer["rows"].as_array().unwrap();
+	assert_eq!(rows.len(), 5, "{answer}");
+	assert_eq!(rows[0], first);
+	for row in &rows[1..] {
+		assert_eq!(row["distance_ly"], 250.0);
+	}
+	assert_eq!(go_on(&router, &path, &token).await.0, StatusCode::GONE);
 	fixture.pool.close().await;
 	server.stop().await
 }

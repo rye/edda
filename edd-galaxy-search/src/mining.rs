@@ -333,8 +333,15 @@ async fn collect(
 	{
 		first.min_percent = first.min_percent.max(f32::MIN_POSITIVE);
 	}
-	let mut found =
-		crate::body::find_ordered(db, &bodies, near, time * 3 / 4, search.farming).await?;
+	let mut found = crate::body::find_ordered(
+		db,
+		&bodies,
+		near,
+		time * 3 / 4,
+		search.farming,
+		&mut crate::Execution::ordinary(),
+	)
+	.await?;
 	let stations = StationSearch {
 		material_trader: Some(Trader::Raw),
 		..search.station.clone()

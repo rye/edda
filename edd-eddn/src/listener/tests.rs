@@ -88,6 +88,9 @@ async fn burst(
 enum Exit {
 	Interrupt,
 	SecondInterrupt,
+	NaturalInterrupt,
+	SignalError,
+	SignalErrorDuringDrain,
 	Budget,
 	BudgetDuringDrain,
 	Processor,
@@ -129,14 +132,14 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			}
 			let _ = queued.send(());
 			assert!(!matches!(exit, Exit::Panic), "fixture receive panic");
+			if matches!(exit, Exit::NaturalInterrupt) {
+				return Ok(());
+			}
 			std::future::pending().await
 		},
-		async move || {
-			interrupted.lock().await.recv().await;
-			Ok(())
-		},
+		async move || interrupted.lock().await.recv().await.unwrap_or(Ok(())),
 		move |admit| async move {
-			let _ = admit.send(());
+			admit.grant().await?;
 			refused.await?;
 			anyhow::bail!("fixture budget refusal")
 		},
@@ -151,12 +154,15 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 		start.send(()).unwrap();
 		queued_rx.await?;
 		assert!(shared.stats.queued_bytes.load(Relaxed) > 0);
+		let signal_error = || Err(std::io::Error::other("fixture signal failure"));
 		match exit {
-			Exit::Interrupt | Exit::SecondInterrupt | Exit::BudgetDuringDrain => {
-				interrupt.send(()).unwrap();
-			}
+			Exit::Interrupt
+			| Exit::SecondInterrupt
+			| Exit::SignalErrorDuringDrain
+			| Exit::BudgetDuringDrain => interrupt.send(Ok(())).unwrap(),
+			Exit::SignalError => interrupt.send(signal_error()).unwrap(),
 			Exit::Budget => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
-			Exit::Processor | Exit::Panic => {}
+			Exit::Processor | Exit::Panic | Exit::NaturalInterrupt => {}
 		}
 		if !matches!(exit, Exit::Processor) {
 			tokio::time::timeout(TEST_TIMEOUT, async {
@@ -167,11 +173,18 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			.await?;
 		}
 		match exit {
-			Exit::SecondInterrupt => interrupt.send(()).unwrap(),
+			Exit::SecondInterrupt | Exit::NaturalInterrupt => interrupt.send(Ok(())).unwrap(),
+			Exit::SignalErrorDuringDrain => interrupt.send(signal_error()).unwrap(),
 			Exit::BudgetDuringDrain => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
 			_ => {}
 		}
-		if matches!(exit, Exit::SecondInterrupt | Exit::BudgetDuringDrain) {
+		if matches!(
+			exit,
+			Exit::SecondInterrupt
+				| Exit::NaturalInterrupt
+				| Exit::SignalErrorDuringDrain
+				| Exit::BudgetDuringDrain
+		) {
 			tokio::time::timeout(TEST_TIMEOUT, async {
 				while !shared.stats.cancelled.load(Relaxed) {
 					tokio::task::yield_now().await;
@@ -198,7 +211,8 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 		assert!(
 			error.contains(match exit {
 				Exit::Budget | Exit::BudgetDuringDrain => "fixture budget refusal",
-				Exit::SecondInterrupt => "second operator interrupt",
+				Exit::SecondInterrupt | Exit::NaturalInterrupt => "second operator interrupt",
+				Exit::SignalError | Exit::SignalErrorDuringDrain => "fixture signal failure",
 				Exit::Panic => "fixture receive panic",
 				_ => "queue quota reached",
 			}),
@@ -254,6 +268,21 @@ async fn processor_error_counts_abandonment_and_fails_capture() -> Result<()> {
 #[tokio::test]
 async fn a_second_interrupt_abandons_the_backlog() -> Result<()> {
 	shutdown_fixture(Exit::SecondInterrupt).await
+}
+
+#[tokio::test]
+async fn first_interrupt_during_natural_drain_abandons_backlog() -> Result<()> {
+	shutdown_fixture(Exit::NaturalInterrupt).await
+}
+
+#[tokio::test]
+async fn failing_host_signal_fails_capture_and_counts_abandonment() -> Result<()> {
+	shutdown_fixture(Exit::SignalError).await
+}
+
+#[tokio::test]
+async fn failing_host_signal_during_drain_abandons_the_backlog() -> Result<()> {
+	shutdown_fixture(Exit::SignalErrorDuringDrain).await
 }
 
 #[tokio::test]
@@ -382,6 +411,33 @@ async fn lock_contender_leaves_owner_events_unchanged() -> Result<()> {
 }
 
 #[tokio::test]
+async fn closed_control_mailbox_is_not_an_operator_interrupt() -> Result<()> {
+	let (controller, mut control) = control::channel();
+	let (cancel, mut cancelled) = oneshot::channel();
+	drop(controller);
+
+	{
+		let mut shutdown = std::pin::pin!(command_shutdown(&mut control, &mut cancelled));
+		// Poll without a timer or a receiver task: closure alone must wait.
+		std::future::poll_fn(|cx| {
+			assert!(shutdown.as_mut().poll(cx).is_pending());
+			std::task::Poll::Ready(())
+		})
+		.await;
+		drop(cancel);
+		// Host cancellation remains independent of the command mailbox.
+		shutdown.await?;
+	}
+	let mut draining = std::pin::pin!(command_shutdown(&mut control, &mut cancelled));
+	std::future::poll_fn(|cx| {
+		assert!(draining.as_mut().poll(cx).is_pending());
+		std::task::Poll::Ready(())
+	})
+	.await;
+	Ok(())
+}
+
+#[tokio::test]
 async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let root = dir.path().to_owned();
@@ -397,17 +453,13 @@ async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Resu
 		..Config::default()
 	})?;
 	let status = listener.status();
-	let run = listener
-		.with_admission(|admit| async move {
-			let _ = admit.send(());
-			tokio::time::sleep(Duration::from_millis(200)).await;
-			let monitor = || -> Result<()> { panic!("fixture monitor panic") };
-			monitor()
-		})
-		.run(
-			|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
-			async || std::future::pending().await,
-		);
+	let listener = listener.with_admission(|admit| async move {
+		admit.grant().await?;
+		tokio::time::sleep(Duration::from_millis(200)).await;
+		let monitor = || -> Result<()> { panic!("fixture monitor panic") };
+		monitor()
+	});
+	let run = listener.run(|lock| Queue::open_locked(lock, Limits::quota(1_000_000)));
 	let error = tokio::time::timeout(Duration::from_secs(15), run)
 		.await
 		.context("a panicking host monitor must not leave the processor running")?
@@ -435,8 +487,8 @@ async fn capture_records_frame_arriving_after_input_closes() -> Result<()> {
 	let root = dir.path();
 	spool::initialize(root)?;
 	let status = CaptureStatus::default();
-	let admit_capture = |admit: oneshot::Sender<()>| async {
-		let _ = admit.send(());
+	let admit_capture = |admit: Admission| async {
+		admit.grant().await?;
 		std::future::pending().await
 	};
 	let _ = capture(
@@ -601,7 +653,7 @@ async fn oversized_input_preserves_the_rejected_prefix() -> Result<()> {
 		},
 		std::future::pending,
 		|admit| async {
-			let _ = admit.send(());
+			admit.grant().await?;
 			std::future::pending().await
 		},
 		CaptureStatus::default(),
@@ -747,6 +799,201 @@ async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 			.lines()
 			.any(|line| line.contains("\"kind\":\"capture_loss\"")
 				&& line.contains(&format!("total_dropped_messages={losses}\"")))
+	);
+	Ok(())
+}
+
+#[tokio::test]
+async fn controller_drains_before_admission_without_opening_sink() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	spool::initialize(dir.path())?;
+	let listener = Listener::new(Config {
+		spool_root: dir.path().into(),
+		..Config::default()
+	})?
+	.with_admission(|admission| async move {
+		// Keep the permission while waiting, but never grant it.
+		let _admission = admission;
+		std::future::pending().await
+	});
+	let controller = listener.controller();
+	let mut state = controller.state();
+	let run = listener.run(|_| -> Result<Queue> { unreachable!("capture was never admitted") });
+	let controls = async {
+		state
+			.wait_for(|state| *state == CaptureState::WaitingForAdmission)
+			.await?;
+		controller.drain().await?;
+		Ok::<_, anyhow::Error>(())
+	};
+	let (result, accepted) =
+		tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(run, controls) }).await?;
+	accepted?;
+	result?;
+	assert_eq!(*state.borrow(), CaptureState::Stopped);
+	CaptureLock::acquire(dir.path())?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_dropped_admission_capability_cannot_start_capture() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	spool::initialize(dir.path())?;
+	let listener = Listener::new(Config {
+		spool_root: dir.path().into(),
+		..Config::default()
+	})?
+	.with_admission(|admission| async move {
+		drop(admission);
+		std::future::pending().await
+	});
+	let controller = listener.controller();
+	let error = tokio::time::timeout(
+		TEST_TIMEOUT,
+		listener.run(|_| -> Result<Queue> { unreachable!("capture was never admitted") }),
+	)
+	.await?
+	.unwrap_err();
+	assert!(error.to_string().contains("capture admission ended"));
+	assert_eq!(*controller.state().borrow(), CaptureState::Failed);
+	CaptureLock::acquire(dir.path())?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn dropping_run_before_admission_ends_attempt_and_releases_lock() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	spool::initialize(dir.path())?;
+	let listener = Listener::new(Config {
+		spool_root: dir.path().into(),
+		..Config::default()
+	})?
+	.with_admission(|admission| async move {
+		let _admission = admission;
+		std::future::pending().await
+	});
+	let mut state = listener.controller().state();
+	let run = tokio::spawn(
+		listener.run(|_| -> Result<Queue> { unreachable!("capture was never admitted") }),
+	);
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::WaitingForAdmission),
+	)
+	.await??;
+	run.abort();
+	assert!(run.await.unwrap_err().is_cancelled());
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::Stopped),
+	)
+	.await??;
+	CaptureLock::acquire(dir.path())?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn host_cancellation_during_active_processor_drains_and_releases_lock() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	spool::initialize(root)?;
+	let (controller, mut control) = control::channel();
+	let (cancel, mut cancelled) = oneshot::channel();
+	let (queued, received) = oneshot::channel();
+	let attempt = capture_controlled(
+		Processor::new(root, "synthetic", 0, 1024, 1024 * 1024),
+		|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
+		move |mut inbox| async move {
+			let at = chrono::Utc::now();
+			inbox.transition(at, None)?;
+			inbox.enqueue(wire(1)?.into(), at.into(), Instant::now())?;
+			let _ = queued.send(());
+			std::future::pending().await
+		},
+		&mut cancelled,
+		&mut control,
+		controller.clone(),
+		|admit| async {
+			admit.grant().await?;
+			std::future::pending().await
+		},
+		CaptureStatus::default(),
+	);
+	let drop_host = async {
+		received.await?;
+		assert_eq!(*controller.state().borrow(), CaptureState::Running);
+		// Listener::run owns precisely this sender; aborting that future
+		// closes it even when a controller clone still exists.
+		drop(cancel);
+		Ok::<_, anyhow::Error>(())
+	};
+	let (result, cancelled) =
+		tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(attempt, drop_host) }).await?;
+	cancelled?;
+	result?;
+	assert_eq!(spool::Reader::open(root)?.latest()?, 1);
+	CaptureLock::acquire(root)?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn dropping_run_during_active_capture_stops_only_after_the_processor_exits() -> Result<()> {
+	/// Keeps the processor from exiting until the test releases it.
+	struct Held(mpsc::Receiver<()>);
+	impl Drop for Held {
+		fn drop(&mut self) {
+			let _ = self.0.recv_timeout(TEST_TIMEOUT);
+		}
+	}
+	impl Sink for Held {
+		fn write_batch(&mut self, _: &[Record]) -> Result<()> {
+			Ok(())
+		}
+	}
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	spool::initialize(root)?;
+	let listener = Listener::new(Config {
+		spool_root: root.into(),
+		// Nothing answers here: the receiver keeps reconnecting.
+		endpoint: "tcp://127.0.0.1:1".into(),
+		reserve_bytes: 0,
+		..Config::default()
+	})?;
+	let mut state = listener.controller().state();
+	let (release, held) = mpsc::channel();
+	let mut sink = Some(Held(held));
+	let run = tokio::spawn(listener.run(move |_| sink.take().context("sink opened twice")));
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::Running),
+	)
+	.await??;
+	run.abort();
+	assert!(run.await.unwrap_err().is_cancelled());
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::Draining),
+	)
+	.await??;
+	CaptureLock::acquire(root).unwrap_err();
+	assert_eq!(*state.borrow(), CaptureState::Draining);
+	release.send(())?;
+	let last = *tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| matches!(state, CaptureState::Stopped | CaptureState::Failed)),
+	)
+	.await??;
+	assert_eq!(last, CaptureState::Stopped);
+	CaptureLock::acquire(root)?;
+	let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+	assert!(events.contains("\"kind\":\"capture_start\""));
+	assert!(
+		events
+			.lines()
+			.last()
+			.unwrap()
+			.contains("\"kind\":\"capture_stop\"")
 	);
 	Ok(())
 }

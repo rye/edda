@@ -15,7 +15,10 @@ pub mod spool;
 pub mod storage;
 
 pub use connections::Connections;
-pub use listener::{CaptureStatus, Listener, Sink, Snapshot};
+pub use listener::{
+	Admission, CaptureController, CaptureState, CaptureStatus, ControlError, Listener, Sink,
+	Snapshot,
+};
 pub use wire::decompress;
 pub use writer::Quarantine;
 

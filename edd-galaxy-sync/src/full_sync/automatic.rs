@@ -299,14 +299,15 @@ pub(super) async fn supervise(
 	let (opened, ready) = tokio::sync::oneshot::channel();
 	let mut opened = Some(opened);
 	let mut shutdown = std::pin::pin!(shutdown);
-	let mut capture = std::pin::pin!(listener.run(
-		move |l| {
+	let controller = listener.controller();
+	let mut capture = std::pin::pin!(controller.until_shutdown(
+		listener.run(move |l| {
 			let queue = spool::Queue::open_locked(l, limits)?;
 			if let Some(signal) = opened.take() {
 				let _ = signal.send(());
 			}
 			Ok(queue)
-		},
+		}),
 		async move || stopped(&mut rx).await,
 	));
 	let start = async {

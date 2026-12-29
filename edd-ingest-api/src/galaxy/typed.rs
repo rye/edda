@@ -308,6 +308,13 @@ async fn answer(
 	body: &[u8],
 	execution: &mut Execution,
 ) -> Result<Json<Value>, Error> {
+	// These would begin again at the center without a word.
+	if execution.is_resumed() && !search::RESUMABLE_KINDS.contains(&kind) {
+		return Err(error(
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"search_cannot_go_on",
+		));
+	}
 	macro_rules! around {
 		($find:path $(, $ctx:ident)?) => {{
 			let mut start = Start::new(asked, body).await?;

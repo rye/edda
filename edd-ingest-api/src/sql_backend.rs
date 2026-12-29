@@ -12,6 +12,7 @@ use edd_commander::{
 	ApiAuthority, CheckpointBounds, OnlineArchive, RuntimeContext, lookup_receipts,
 	read_runtime_context, receipt_status, record_metadata,
 };
+use edd_controller::{AdmissionError, Controller, Mailbox, Reply};
 use edd_domain::{CoarseInterest, CommanderId};
 use edd_events::{Hub, StateSnapshot};
 use edd_journal_protocol::{BatchReceipt, JournalBatch, RecordRejection, SCHEMA_VERSION};
@@ -27,18 +28,18 @@ use std::{
 	},
 	time::Duration,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 struct Job {
 	batch: JournalBatch,
 	permit: Arc<crate::work::UploadPermit>,
-	reply: oneshot::Sender<Result<BatchReceipt>>,
+	reply: Reply<Result<BatchReceipt>>,
 }
 type SharedJournal = Arc<std::sync::Mutex<Journal>>;
 pub(super) struct Backend {
 	pub(super) generation_id: uuid::Uuid,
 	/// Every committed record, read by this process.
 	pub(super) journal: SharedJournal,
-	jobs: mpsc::Sender<Job>,
+	jobs: Controller<Job>,
 	reader: ScopedPool,
 	interest: ScopedPool,
 	bounds: CheckpointBounds,
@@ -157,7 +158,7 @@ impl Backend {
 		);
 		let stream = profile.stream_id;
 		drop(db);
-		let (jobs, receiver) = mpsc::channel(2);
+		let (jobs, receiver) = edd_controller::channel(2);
 		let (started, ready) = oneshot::channel();
 		let available = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&available);
@@ -196,17 +197,18 @@ impl Backend {
 		if batch.stream_id != self.stream {
 			return Err(fail(FailureKind::Conflict, "stream_conflict"));
 		}
-		let (reply, result) = oneshot::channel();
-		self.jobs
-			.try_send(Job {
+		let result = self
+			.jobs
+			.try_request(|reply| Job {
 				batch,
 				permit,
 				reply,
 			})
-			.map_err(|error| not_queued(&error))?;
+			.map_err(not_queued)?;
 		// Dropping this receiver never cancels the queued persistence job or
 		// releases its upload permit. It finishes/reconciles before new work.
 		result
+			.receive()
 			.await
 			.map_err(|error| unavailable("commander_writer_unavailable", error))?
 			.map_err(|error| unavailable("commander_receipt_unavailable", error))
@@ -288,20 +290,18 @@ fn log_writer(log: &CauseLog, result: &Result<bool>) {
 		}
 	}
 }
-fn not_queued<T>(error: &mpsc::error::TrySendError<T>) -> Failure {
+fn not_queued(error: AdmissionError) -> Failure {
 	match error {
-		mpsc::error::TrySendError::Full(_) => fail(FailureKind::Busy, "commander_writer_busy"),
+		AdmissionError::Full => fail(FailureKind::Busy, "commander_writer_busy"),
 		// The writer has stopped, so a retry can't succeed.
-		mpsc::error::TrySendError::Closed(_) => {
-			fail(FailureKind::Unavailable, "commander_writer_unavailable")
-		}
+		AdmissionError::Closed => fail(FailureKind::Unavailable, "commander_writer_unavailable"),
 	}
 }
 async fn worker(
 	pool: ScopedPool,
 	path: PathBuf,
 	authority: ApiAuthority,
-	mut jobs: mpsc::Receiver<Job>,
+	mut jobs: Mailbox<Job>,
 	mut shutdown: watch::Receiver<bool>,
 	available: Arc<AtomicBool>,
 	started: oneshot::Sender<Result<(Hub, SharedJournal)>>,
@@ -586,15 +586,51 @@ mod tests {
 
 	#[test]
 	fn a_stopped_writer_is_unavailable_and_not_busy() {
-		let (jobs, queue) = mpsc::channel(1);
+		let (jobs, queue) = edd_controller::channel(1);
 		jobs.try_send(()).unwrap();
-		let full = not_queued(&jobs.try_send(()).unwrap_err());
+		let full = not_queued(jobs.try_send(()).unwrap_err());
 		assert!(matches!(full.kind, FailureKind::Busy));
 		assert_eq!(full.code, "commander_writer_busy");
 		drop(queue);
-		let stopped = not_queued(&jobs.try_send(()).unwrap_err());
+		let stopped = not_queued(jobs.try_send(()).unwrap_err());
 		assert!(matches!(stopped.kind, FailureKind::Unavailable));
 		assert_eq!(stopped.code, "commander_writer_unavailable");
+	}
+
+	#[tokio::test]
+	async fn queued_job_owns_upload_permit_after_caller_leaves() {
+		let slots = Arc::new(tokio::sync::Semaphore::new(1));
+		let permit = Arc::new(crate::work::UploadPermit {
+			_permit: Arc::clone(&slots).try_acquire_owned().unwrap(),
+		});
+		let (jobs, mut queue) = edd_controller::channel(2);
+		let response = jobs
+			.try_request(|reply| Job {
+				batch: JournalBatch {
+					schema_version: SCHEMA_VERSION,
+					collector_id: "fixture".into(),
+					stream_id: "fixture".into(),
+					batch_id: "fixture".into(),
+					records: vec![],
+				},
+				permit,
+				reply,
+			})
+			.unwrap();
+		drop(response);
+		assert_eq!(slots.available_permits(), 0);
+		let job = queue.recv().await.unwrap();
+		assert_eq!(job.batch.stream_id, "fixture");
+		// A real worker persists/reconciles the batch before sending a reply;
+		// even an undeliverable reply leaves its owned permit with the job.
+		assert!(
+			job.reply
+				.send(Err(anyhow::anyhow!("synthetic reply")))
+				.is_err()
+		);
+		assert_eq!(slots.available_permits(), 0);
+		drop(job.permit);
+		assert_eq!(slots.available_permits(), 1);
 	}
 
 	fn stored(sequence: u64, event: &Value) -> StoredRecord {

@@ -1150,6 +1150,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "edd-controller"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "edd-domain"
 version = "0.1.0"
 dependencies = [
@@ -1166,6 +1173,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "edd-controller",
  "edd-sources",
  "flate2",
  "fs2",
@@ -1392,6 +1400,7 @@ dependencies = [
  "edd-collector",
  "edd-commander",
  "edd-config",
+ "edd-controller",
  "edd-domain",
  "edd-eddn",
  "edd-events",

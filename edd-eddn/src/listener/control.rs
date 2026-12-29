@@ -1,6 +1,7 @@
 //! Per-attempt control, independent of the captured-message data path.
+use edd_controller::{Controller, Mailbox};
 use std::fmt;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 
 /// Lifecycle of one capture attempt, not the host's retry policy or socket telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +43,7 @@ impl fmt::Display for ControlError {
 }
 impl std::error::Error for ControlError {}
 
-type Reply = oneshot::Sender<Result<(), ControlError>>;
+type Reply = edd_controller::Reply<Result<(), ControlError>>;
 
 #[derive(Debug)]
 enum Command {
@@ -79,7 +80,7 @@ enum Command {
 /// ```
 #[derive(Clone, Debug)]
 pub struct CaptureController {
-	sender: mpsc::Sender<Command>,
+	sender: Controller<Command>,
 	state: watch::Receiver<CaptureState>,
 }
 
@@ -93,12 +94,13 @@ impl CaptureController {
 	}
 
 	async fn command(&self, make: impl FnOnce(Reply) -> Command) -> Result<(), ControlError> {
-		let (reply, result) = oneshot::channel();
 		self.sender
-			.send(make(reply))
+			.request(make)
 			.await
-			.map_err(|_closed| ControlError::Closed)?;
-		result.await.map_err(|_closed| ControlError::Closed)?
+			.map_err(|_closed| ControlError::Closed)?
+			.receive()
+			.await
+			.map_err(|_closed| ControlError::Closed)?
 	}
 
 	/// Request graceful shutdown, including before capture is admitted.
@@ -184,12 +186,12 @@ impl Admission {
 }
 
 pub(super) struct Control {
-	receiver: mpsc::Receiver<Command>,
+	receiver: Mailbox<Command>,
 	state: watch::Sender<CaptureState>,
 }
 
 pub(super) fn channel() -> (CaptureController, Control) {
-	let (sender, receiver) = mpsc::channel(8);
+	let (sender, receiver) = edd_controller::channel(8);
 	let (state, view) = watch::channel(CaptureState::WaitingForLock);
 	(
 		CaptureController {
@@ -311,14 +313,11 @@ mod tests {
 		// Invalid commands fill the bounded queue. Their callers may drop the
 		// response handles, but shutdown still proceeds when the worker polls.
 		for _ in 0..8 {
-			let (reply, abandoned) = oneshot::channel();
-			drop(abandoned);
-			controller.sender.try_send(Command::Force(reply)).unwrap();
+			drop(controller.sender.try_request(Command::Force).unwrap());
 		}
-		let (reply, _wait) = oneshot::channel();
 		assert!(matches!(
-			controller.sender.try_send(Command::Force(reply)),
-			Err(mpsc::error::TrySendError::Full(_))
+			controller.sender.try_request(Command::Force),
+			Err(edd_controller::AdmissionError::Full)
 		));
 		let (drain, transition) = tokio::join!(controller.drain(), control.next());
 		assert_eq!(drain, Ok(()));
@@ -329,17 +328,15 @@ mod tests {
 	#[tokio::test]
 	async fn queued_drain_wins_over_later_admission() {
 		let (controller, mut control) = channel();
-		let (reply, _abandoned) = oneshot::channel();
-		controller.sender.try_send(Command::Drain(reply)).unwrap();
+		let _abandoned = controller.sender.try_request(Command::Drain).unwrap();
 		control.state(CaptureState::WaitingForAdmission);
 		assert!(matches!(control.next().await, Some(Transition::Drain)));
 		let (admission, _closed) = Control::admission(controller.clone());
 		let (granted, _) = tokio::join!(admission.grant(), async {
-			let (reply, _abandoned) = oneshot::channel();
 			// Arrange an accepted force after the rejected admission so next
 			// can finish instead of waiting for another command forever.
 			tokio::task::yield_now().await;
-			controller.sender.send(Command::Force(reply)).await.unwrap();
+			let _abandoned = controller.sender.request(Command::Force).await.unwrap();
 			control.next().await
 		});
 		assert_eq!(

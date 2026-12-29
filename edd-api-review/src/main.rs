@@ -8,7 +8,11 @@ mod workspace;
 use anyhow::{Context, Result, ensure};
 use api::Api;
 use clap::{Parser, ValueEnum};
-use rule::Rule;
+use rule::{
+	Rule,
+	docs::{self, Inventory},
+};
+use rustdoc_types::Crate;
 use serde::Serialize;
 use std::{
 	collections::BTreeMap,
@@ -41,7 +45,8 @@ struct Cli {
 	/// Check only this package. May be repeated.
 	#[arg(short, long = "package")]
 	packages: Vec<String>,
-	/// Public module path as `package::module[::nested]`. May be repeated.
+	/// Public module path as `package::module[::nested]`. May be repeated. With
+	/// `--internal`, also the path where a private module is written.
 	#[arg(long)]
 	module: Vec<String>,
 	/// Workspace-relative defining source file. May be repeated.
@@ -56,6 +61,9 @@ struct Cli {
 	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
+	/// Include authored internal missing-documentation findings.
+	#[arg(long)]
+	internal: bool,
 }
 
 #[derive(Serialize)]
@@ -74,6 +82,7 @@ struct Scope {
 	packages: Vec<String>,
 	modules: Vec<String>,
 	files: Vec<PathBuf>,
+	internal: bool,
 }
 
 #[derive(Serialize)]
@@ -94,6 +103,8 @@ struct Diagnostic {
 	line: Option<usize>,
 	subject: String,
 	explanation: &'static str,
+	kind: Option<&'static str>,
+	scope: &'static str,
 }
 
 fn rule_policy(cli: &Cli) -> Result<BTreeMap<String, Severity>> {
@@ -156,28 +167,40 @@ fn in_module(path: &str, module: &str) -> bool {
 			.is_some_and(|suffix| suffix.starts_with("::"))
 }
 
-/// Apply the selectors that match this package, independently of findings.
-fn matched_scope(
+/// The selected modules of this package. An internal review also accepts the
+/// path where a private module is written.
+fn selected_modules(
 	cli: &Cli,
 	api: &mut Api,
-	workspace: &Workspace,
+	private: Option<&Crate>,
 	description: &Description,
 	modules_seen: &mut [bool],
-	files_seen: &mut [bool],
 ) -> Vec<String> {
-	let modules = cli
-		.module
+	cli.module
 		.iter()
 		.enumerate()
 		.filter_map(|(i, selector)| {
 			let module = module_path(description, selector)?;
-			api.select(&module).then(|| {
+			// Always select, to record the public paths below the module.
+			let public = api.select(&module);
+			(public || private.is_some_and(|krate| docs::has_module(krate, &module))).then(|| {
 				modules_seen[i] = true;
 				module
 			})
 		})
-		.collect::<Vec<_>>();
-	for item in api.source_items() {
+		.collect()
+}
+
+/// Record the selected files that define an item of this package.
+fn mark_files(
+	cli: &Cli,
+	api: &Api,
+	inventory: &Inventory<'_>,
+	workspace: &Workspace,
+	description: &Description,
+	files_seen: &mut [bool],
+) {
+	for item in api.source_items().chain(inventory.internal_items()) {
 		if let Some(span) = &item.span
 			&& let Some(file) = location(&workspace.root, description, &span.filename)
 		{
@@ -188,12 +211,64 @@ fn matched_scope(
 			}
 		}
 	}
-	modules
 }
 
-fn review(cli: &Cli) -> Result<Report> {
-	let policy = rule_policy(cli)?;
-	for file in &cli.file {
+fn diagnostics(
+	cli: &Cli,
+	api: &Api,
+	inventory: &Inventory<'_>,
+	workspace: &Workspace,
+	description: &Description,
+	modules: &[String],
+	policy: &BTreeMap<String, Severity>,
+) -> Vec<Diagnostic> {
+	let selected = |path: &str| modules.iter().any(|module| in_module(path, module));
+	let mut findings = Vec::new();
+	for rule in Rule::ALL {
+		let severity = policy[rule.name()];
+		if severity == Severity::Off {
+			continue;
+		}
+		for finding in rule.check(api, inventory) {
+			let mut paths = if finding.paths.is_empty() {
+				api.paths(finding.item).to_vec()
+			} else {
+				finding.paths
+			};
+			paths.sort();
+			paths.dedup();
+			let file = location(&workspace.root, description, Path::new(&finding.file));
+			// An internal review of a module includes what is written in it and
+			// only public elsewhere.
+			let written_there = cli.internal
+				&& finding.scope == "public"
+				&& inventory.definition(finding.item).is_some_and(selected);
+			if !cli.module.is_empty() && !written_there && !paths.iter().any(|p| selected(p)) {
+				continue;
+			}
+			if !cli.file.is_empty() && !file.as_ref().is_some_and(|f| cli.file.contains(f)) {
+				continue;
+			}
+			findings.push(Diagnostic {
+				package: description.package.clone(),
+				rule: rule.name(),
+				backend: "custom",
+				severity,
+				paths,
+				file,
+				line: (finding.line != 0).then_some(finding.line),
+				subject: finding.subject,
+				explanation: rule.summary(),
+				kind: finding.kind,
+				scope: finding.scope,
+			});
+		}
+	}
+	findings
+}
+
+fn check_files(files: &[PathBuf]) -> Result<()> {
+	for file in files {
 		ensure!(
 			file.components()
 				.all(|c| matches!(c, std::path::Component::Normal(_))),
@@ -201,60 +276,60 @@ fn review(cli: &Cli) -> Result<Report> {
 			file.display()
 		);
 	}
+	Ok(())
+}
+
+fn review(cli: &Cli) -> Result<Report> {
+	let policy = rule_policy(cli)?;
+	check_files(&cli.file)?;
 	let workspace = Workspace::load(&cli.workspace)?;
-	let descriptions = workspace.describe(&cli.packages)?;
+	let descriptions = workspace.describe(&cli.packages, false)?;
+	let private = if cli.internal {
+		workspace.describe(&cli.packages, true)?
+	} else {
+		Vec::new()
+	};
 	let mut modules_seen = vec![false; cli.module.len()];
 	let mut files_seen = vec![false; cli.file.len()];
 	let mut findings = Vec::new();
 	let mut packages = Vec::new();
 	for description in &descriptions {
-		let mut api = Api::read(&description.file)?;
+		let mut api = Api::new(api::read(&description.file)?)?;
 		packages.push(AnalyzedPackage {
 			package: description.package.clone(),
 			target: description.library.clone(),
 			features: "cargo default features; library; host",
 		});
-		let modules = matched_scope(
+		let private = private
+			.iter()
+			.find(|p| p.package == description.package)
+			.map(|p| api::read(&p.file))
+			.transpose()?;
+		let modules = selected_modules(
 			cli,
 			&mut api,
-			&workspace,
+			private.as_ref(),
 			description,
 			&mut modules_seen,
+		);
+		let inventory = Inventory::new(&api, private.as_ref());
+		mark_files(
+			cli,
+			&api,
+			&inventory,
+			&workspace,
+			description,
 			&mut files_seen,
 		);
-		for rule in Rule::ALL {
-			let severity = policy[rule.name()];
-			if severity == Severity::Off {
-				continue;
-			}
-			for finding in rule.check(&api) {
-				let mut paths = api.paths(finding.item).to_vec();
-				paths.sort();
-				paths.dedup();
-				let file = location(&workspace.root, description, Path::new(&finding.file));
-				if !cli.module.is_empty()
-					&& !paths
-						.iter()
-						.any(|path| modules.iter().any(|module| in_module(path, module)))
-				{
-					continue;
-				}
-				if !cli.file.is_empty() && !file.as_ref().is_some_and(|f| cli.file.contains(f)) {
-					continue;
-				}
-				findings.push(Diagnostic {
-					package: description.package.clone(),
-					rule: rule.name(),
-					backend: "custom",
-					severity,
-					paths,
-					file,
-					line: (finding.line != 0).then_some(finding.line),
-					subject: finding.subject,
-					explanation: rule.summary(),
-				});
-			}
-		}
+		findings.extend(diagnostics(
+			cli,
+			&api,
+			&inventory,
+			&workspace,
+			description,
+			&modules,
+			&policy,
+		));
 	}
 	for (i, seen) in modules_seen.into_iter().enumerate() {
 		ensure!(seen, "unknown module {}", cli.module[i]);
@@ -262,13 +337,27 @@ fn review(cli: &Cli) -> Result<Report> {
 	for (i, seen) in files_seen.into_iter().enumerate() {
 		ensure!(
 			seen,
-			"no public items in selected source file {}",
+			"no reviewed items in selected source file {}",
 			cli.file[i].display()
 		);
 	}
 	findings.sort_by(|a, b| {
-		(&a.package, a.rule, &a.file, a.line, &a.subject)
-			.cmp(&(&b.package, b.rule, &b.file, b.line, &b.subject))
+		(
+			a.scope != "public",
+			&a.package,
+			a.rule,
+			&a.file,
+			a.line,
+			&a.subject,
+		)
+			.cmp(&(
+				b.scope != "public",
+				&b.package,
+				b.rule,
+				&b.file,
+				b.line,
+				&b.subject,
+			))
 	});
 	let status = if findings.iter().any(|f| f.severity == Severity::Error) {
 		"violations"
@@ -284,6 +373,7 @@ fn review(cli: &Cli) -> Result<Report> {
 			packages: cli.packages.clone(),
 			modules: cli.module.clone(),
 			files: cli.file.clone(),
+			internal: cli.internal,
 		},
 		policy,
 		findings,
@@ -292,7 +382,26 @@ fn review(cli: &Cli) -> Result<Report> {
 
 /// Print the report for people, grouped by rule.
 fn print_text(report: &Report) {
-	for rule in Rule::ALL {
+	print_findings(report, &Rule::ALL, "public");
+	if report.scope.internal {
+		println!("Internal documentation inventory:");
+		print_findings(report, &[Rule::MissingDocs], "internal");
+	}
+	let errors = report
+		.findings
+		.iter()
+		.filter(|f| f.severity == Severity::Error)
+		.count();
+	println!(
+		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}.",
+		report.packages.len(),
+		report.status,
+		report.findings.len() - errors
+	);
+}
+
+fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
+	for rule in rules {
 		if report.policy[rule.name()] == Severity::Off {
 			println!("{}: off\n", rule.name());
 			continue;
@@ -300,7 +409,7 @@ fn print_text(report: &Report) {
 		let findings = report
 			.findings
 			.iter()
-			.filter(|f| f.rule == rule.name())
+			.filter(|f| f.rule == rule.name() && f.scope == scope)
 			.collect::<Vec<_>>();
 		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
 		for f in findings {
@@ -317,17 +426,6 @@ fn print_text(report: &Report) {
 		}
 		println!();
 	}
-	let errors = report
-		.findings
-		.iter()
-		.filter(|f| f.severity == Severity::Error)
-		.count();
-	println!(
-		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}.",
-		report.packages.len(),
-		report.status,
-		report.findings.len() - errors
-	);
 }
 
 fn main() -> ExitCode {

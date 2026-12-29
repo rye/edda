@@ -80,12 +80,12 @@ fn portable_scoped_report_and_exit_policy() -> Result<()> {
 	let temp = tempfile::tempdir()?;
 	let root = temp.path().join("workspace");
 	fixture(&root)?;
-	let (all, report) = run(&root, &[])?;
+	let (all, report) = run(&root, &["--rule", "swappable-arguments"])?;
 	assert!(all.status.success(), "{report}");
 	assert_eq!(report["version"], 1);
 	assert_eq!(report["status"], "complete");
 	assert_eq!(report["findings"].as_array().expect("findings").len(), 2);
-	let (again, _) = run(&root, &[])?;
+	let (again, _) = run(&root, &["--rule", "swappable-arguments"])?;
 	assert_eq!(all.stdout, again.stdout);
 
 	for scope in [
@@ -93,7 +93,9 @@ fn portable_scoped_report_and_exit_policy() -> Result<()> {
 		&["--module", "alpha::outer"],
 		&["--file", "alpha/src/hidden.rs"],
 	] {
-		let (out, report) = run(&root, scope)?;
+		let mut selected = scope.to_vec();
+		selected.extend(["--rule", "swappable-arguments"]);
+		let (out, report) = run(&root, &selected)?;
 		assert!(out.status.success(), "{report}");
 		let rows = report["findings"].as_array().expect("findings");
 		assert_eq!(rows.len(), 1, "{report}");
@@ -102,7 +104,15 @@ fn portable_scoped_report_and_exit_policy() -> Result<()> {
 			serde_json::json!(["alpha::outer::swap", "alpha::renamed"])
 		);
 	}
-	let (out, report) = run(&root, &["--module", "alpha::outer::empty"])?;
+	let (out, report) = run(
+		&root,
+		&[
+			"--module",
+			"alpha::outer::empty",
+			"--rule",
+			"swappable-arguments",
+		],
+	)?;
 	assert!(out.status.success());
 	assert_eq!(report["findings"], serde_json::json!([]));
 	for flags in [
@@ -126,12 +136,28 @@ fn portable_scoped_report_and_exit_policy() -> Result<()> {
 	)?;
 	assert!(out.status.success());
 	assert_eq!(report["findings"], serde_json::json!([]));
-	let (out, report) = run(&root, &["--severity", "swappable-arguments=error"])?;
+	let (out, report) = run(
+		&root,
+		&[
+			"--rule",
+			"swappable-arguments",
+			"--severity",
+			"swappable-arguments=error",
+		],
+	)?;
 	assert_eq!(out.status.code(), Some(1));
 	assert_eq!(report["status"], "violations");
 	assert_eq!(report["findings"][0]["severity"], "error");
 
-	let (out, report) = run(&root, &["--severity", "swappable-arguments=warning"])?;
+	let (out, report) = run(
+		&root,
+		&[
+			"--rule",
+			"swappable-arguments",
+			"--severity",
+			"swappable-arguments=warning",
+		],
+	)?;
 	assert!(out.status.success());
 	assert_eq!(report["findings"][0]["severity"], "warning");
 	Ok(())
@@ -171,11 +197,12 @@ fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
 	for i in 0..10 {
 		writeln!(
 			source,
-			"pub mod m{i} {{ pub use super::*; pub fn f{i}(a: u64, b: u64) {{ let _ = (a, b); }} }}"
+			"pub mod m{i} {{ pub use super::*; pub fn f{i}(a: u64, b: u64) {{ let _ = (a, b); }}
+			mod p{i} {{ use super::*; fn g{i}() {{}} }} }}"
 		)?;
 	}
 	package(temp.path(), "circle", &source)?;
-	let (output, report) = run(temp.path(), &[])?;
+	let (output, report) = run(temp.path(), &["--rule", "swappable-arguments"])?;
 	assert!(output.status.success(), "{report}");
 	let findings = report["findings"].as_array().expect("findings");
 	assert_eq!(findings.len(), 10);
@@ -186,7 +213,15 @@ fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
 		);
 	}
 	// A longer route is still a valid selector.
-	let (output, report) = run(temp.path(), &["--module", "circle::m3::m7"])?;
+	let (output, report) = run(
+		temp.path(),
+		&[
+			"--rule",
+			"swappable-arguments",
+			"--module",
+			"circle::m3::m7",
+		],
+	)?;
 	assert!(output.status.success(), "{report}");
 	let findings = report["findings"].as_array().expect("findings");
 	assert_eq!(findings.len(), 10);
@@ -194,6 +229,18 @@ fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
 		findings[7]["paths"],
 		serde_json::json!(["circle::m3::m7::f7", "circle::m7::f7"])
 	);
+	// The description with private items has the private globs too.
+	let (output, report) = run(temp.path(), &["--internal", "--rule", "missing-docs"])?;
+	assert!(output.status.success(), "{report}");
+	let mut expected = vec!["circle".to_owned()];
+	expected.extend((0..10).flat_map(|i| [format!("circle::m{i}"), format!("circle::m{i}::f{i}")]));
+	expected.extend((0..10).flat_map(|i| {
+		[
+			format!("circle::m{i}::p{i}"),
+			format!("circle::m{i}::p{i}::g{i}"),
+		]
+	}));
+	assert_eq!(subjects(&report), expected);
 	Ok(())
 }
 
@@ -214,7 +261,10 @@ fn every_path_of_a_module_selects_what_it_exports() -> Result<()> {
 	)?;
 	for module in ["a", "a::b", "a::b::c", "short", "short::c", "shorter"] {
 		let module = format!("aliases::{module}");
-		let (output, report) = run(temp.path(), &["--module", &module])?;
+		let (output, report) = run(
+			temp.path(),
+			&["--rule", "swappable-arguments", "--module", &module],
+		)?;
 		assert!(output.status.success(), "{report}");
 		assert_eq!(
 			subjects(&report),
@@ -229,13 +279,39 @@ fn every_path_of_a_module_selects_what_it_exports() -> Result<()> {
 		);
 	}
 	// A type is not a module.
-	let (output, report) = run(temp.path(), &["--module", "aliases::shorter::Kind"])?;
+	let (output, report) = run(
+		temp.path(),
+		&[
+			"--rule",
+			"swappable-arguments",
+			"--module",
+			"aliases::shorter::Kind",
+		],
+	)?;
 	assert_eq!(output.status.code(), Some(2), "{report}");
 	Ok(())
 }
 
-const TWO_RULES: &str = "pub struct Open { pub x: u64 }
-impl Open { pub fn set(&mut self, a: u64, b: u64) { self.x = a + b; } }
+/// Documented, so that only two of the rules find something.
+const TWO_RULES: &str = "//! Two rules.
+//! ```
+//! assert!(true);
+//! ```
+/// Open.
+/// ```
+/// assert!(true);
+/// ```
+pub struct Open {
+	/// A number.
+	pub x: u64,
+}
+impl Open {
+	/// Sets it.
+	/// ```
+	/// assert!(true);
+	/// ```
+	pub fn set(&mut self, a: u64, b: u64) { self.x = a + b; }
+}
 ";
 
 #[test]
@@ -290,7 +366,7 @@ fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
 	let (code, report) = text(&["--severity", "untyped-json=off"])?;
 	assert_eq!(code, Some(0));
 	assert!(report.contains("private-fields: 1\n"), "{report}");
-	assert!(report.contains("  [Info] src/lib.rs:1  text::Open (x)\n"));
+	assert!(report.contains("  [Info] src/lib.rs:9  text::Open (x)\n"));
 	assert!(report.contains("untyped-json: off\n"));
 	assert!(report.ends_with(
 		"Checked 1 crates. Status: complete. Errors: 0. Other findings need review: 2.\n"
@@ -298,7 +374,7 @@ fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
 
 	let (code, report) = text(&["--severity", "private-fields=error"])?;
 	assert_eq!(code, Some(1));
-	assert!(report.contains("  [Error] src/lib.rs:1  text::Open (x)\n"));
+	assert!(report.contains("  [Error] src/lib.rs:9  text::Open (x)\n"));
 	assert!(report.contains("untyped-json: 0\n"));
 	assert!(report.ends_with(
 		"Checked 1 crates. Status: violations. Errors: 1. Other findings need review: 1.\n"
@@ -363,7 +439,7 @@ fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
 	let temp = tempfile::tempdir()?;
 	let root = temp.path().join("workspace");
 	fixture(&root)?;
-	let (output, before) = run(&root, &["-p", "alpha"])?;
+	let (output, before) = run(&root, &["-p", "alpha", "--rule", "swappable-arguments"])?;
 	assert!(output.status.success(), "{before}");
 	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
 
@@ -384,7 +460,7 @@ fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
 		"alpha/src/hidden.rs",
 		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
 	)?;
-	let (output, after) = run(&root, &["-p", "alpha"])?;
+	let (output, after) = run(&root, &["-p", "alpha", "--rule", "swappable-arguments"])?;
 	assert!(output.status.success(), "{after}");
 	assert_eq!(after["findings"], serde_json::json!([]));
 
@@ -399,7 +475,7 @@ fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
 		"alpha/src/hidden.rs",
 		"pub fn swap(first: u64, second: u64) { let _ = (first, second); }\n",
 	)?;
-	let (output, foreign) = run(&root, &["-p", "alpha"])?;
+	let (output, foreign) = run(&root, &["-p", "alpha", "--rule", "swappable-arguments"])?;
 	assert!(output.status.success(), "{foreign}");
 	assert_eq!(foreign["findings"].as_array().expect("findings").len(), 1);
 
@@ -408,7 +484,174 @@ fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
 		"alpha/src/hidden.rs",
 		"compile_error!(\"broken fixture\");\n",
 	)?;
-	let (output, failure) = run(&root, &["-p", "alpha"])?;
+	let (output, failure) = run(&root, &["-p", "alpha", "--rule", "swappable-arguments"])?;
+	assert_eq!(output.status.code(), Some(2));
+	assert_eq!(failure["status"], "failed");
+	Ok(())
+}
+
+#[test]
+fn document_rules_are_advisory_and_internal_scope_is_opt_in() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let (out, report) = run(
+		&root,
+		&["--rule", "missing-docs", "--rule", "missing-examples"],
+	)?;
+	assert!(out.status.success(), "{report}");
+	let rows = report["findings"].as_array().expect("findings");
+	assert!(rows.iter().any(|r| r["rule"] == "missing-docs"));
+	assert!(rows.iter().any(|r| r["rule"] == "missing-examples"));
+	assert!(rows.iter().all(|r| r["scope"] == "public"));
+	let (out, report) = run(
+		&root,
+		&["-p", "alpha", "--internal", "--rule", "missing-docs"],
+	)?;
+	assert!(out.status.success(), "{report}");
+	let rows = report["findings"].as_array().expect("findings");
+	assert!(
+		rows.iter()
+			.any(|r| r["scope"] == "internal" && r["kind"] == "module")
+	);
+	assert!(rows.iter().all(|r| r["package"] == "alpha"));
+	let (_, public_rules) = run(&root, &["--rule", "swappable-arguments"])?;
+	let (_, with_internal) = run(&root, &["--rule", "swappable-arguments", "--internal"])?;
+	assert_eq!(public_rules["findings"], with_internal["findings"]);
+	let (out, report) = run(
+		&root,
+		&[
+			"--internal",
+			"--module",
+			"alpha::hidden",
+			"--rule",
+			"missing-docs",
+		],
+	)?;
+	assert!(out.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["alpha::renamed", "alpha::hidden"]);
+	Ok(())
+}
+
+/// All items of one macro call have the same source span.
+#[test]
+fn internal_items_are_told_apart_from_public_ones_of_the_same_macro() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"calls",
+		"//! Calls.
+macro_rules! ids { ($($v:vis $n:ident),*) => { $($v struct $n(pub u64); impl $n { pub fn get(&self) -> u64 { self.0 } })* } }
+ids!(pub Open, pub(crate) Closed);
+mod hidden { pub enum Choice { Picked, Other } }
+pub use hidden::Choice::Picked;
+",
+	)?;
+	let (output, report) = run(temp.path(), &["--internal", "--rule", "missing-docs"])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	let found = |scope| {
+		let found = findings.iter().filter(|f| f["scope"] == scope);
+		let mut found: Vec<_> = found.filter_map(|f| f["subject"].as_str()).collect();
+		found.sort_unstable();
+		found
+	};
+	assert_eq!(
+		found("public"),
+		[
+			"calls::Open",
+			"calls::Open::0",
+			"calls::Open::get",
+			"calls::Picked"
+		]
+	);
+	assert_eq!(
+		found("internal"),
+		[
+			"calls::Closed",
+			"calls::Closed::0",
+			"calls::Closed::get",
+			"calls::hidden",
+			"calls::hidden::Choice",
+			"calls::hidden::Choice::Other",
+			"calls::ids",
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn a_private_module_selects_the_public_items_written_in_it() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"parts",
+		"mod state {
+			pub struct Shape;
+			impl Shape { pub fn swap(&self, a: u64, b: u64) { let _ = (a, b); } fn helper(&self) {} }
+		}
+		pub use state::Shape as Form;
+		pub fn elsewhere(a: u64, b: u64) { let _ = (a, b); }
+		",
+	)?;
+	let rules = ["--rule", "missing-docs", "--rule", "swappable-arguments"];
+	let scoped = [&["--module", "parts::state"][..], &rules].concat();
+	let (output, report) = run(temp.path(), &scoped)?;
+	assert_eq!(output.status.code(), Some(2), "{report}");
+
+	let (output, report) = run(temp.path(), &[&["--internal"][..], &scoped].concat())?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(
+		subjects(&report),
+		[
+			"parts::Form",
+			"parts::Form::swap",
+			"parts::Form::swap (a, b: u64)",
+			"parts::state",
+			"parts::state::Shape::helper",
+		]
+	);
+	// The private path selects, but callers cannot use it.
+	assert_eq!(report["findings"][0]["scope"], "public");
+	assert_eq!(
+		report["findings"][0]["paths"],
+		serde_json::json!(["parts::Form"])
+	);
+	Ok(())
+}
+
+#[test]
+fn internal_description_refreshes_with_foreign_build_target() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let flags = ["-p", "alpha", "--internal", "--rule", "missing-docs"];
+	let (output, before) = run(&root, &flags)?;
+	assert!(output.status.success(), "{before}");
+	assert!(before["findings"].as_array().expect("findings").iter().any(|r| r["scope"] == "internal" && r["paths"] == serde_json::json!(["alpha::hidden"])));
+	write(
+		&root,
+		".cargo/config.toml",
+		"[build]\ntarget='wasm32-unknown-unknown'\n",
+	)?;
+	write(
+		&root,
+		"alpha/src/lib.rs",
+		"/// Internal helpers.\nmod hidden;\npub use hidden::swap as renamed;\npub mod outer { pub use super::hidden::*; pub mod empty {} }\npub use beta::external;\n",
+	)?;
+	let (output, after) = run_with_env(
+		&root,
+		&flags,
+		&[("CARGO_ENCODED_RUSTDOCFLAGS", "--output-format\x1fhtml")],
+	)?;
+	assert!(output.status.success(), "{after}");
+	assert!(!after["findings"].as_array().expect("findings").iter().any(|r| r["scope"] == "internal" && r["paths"] == serde_json::json!(["alpha::hidden"])));
+	write(
+		&root,
+		"alpha/src/lib.rs",
+		"compile_error!(\"broken fixture\");\n",
+	)?;
+	let (output, failure) = run(&root, &flags)?;
 	assert_eq!(output.status.code(), Some(2));
 	assert_eq!(failure["status"], "failed");
 	Ok(())
@@ -419,7 +662,7 @@ fn inherited_rustdoc_flags_cannot_return_stale_json() -> Result<()> {
 	let temp = tempfile::tempdir()?;
 	let root = temp.path().join("workspace");
 	fixture(&root)?;
-	let flags = ["-p", "alpha"];
+	let flags = ["-p", "alpha", "--rule", "swappable-arguments"];
 	let (output, before) = run(&root, &flags)?;
 	assert!(output.status.success(), "{before}");
 	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
@@ -464,7 +707,7 @@ fn successful_cargo_without_json_cannot_reuse_a_description() -> Result<()> {
 	let temp = tempfile::tempdir()?;
 	let root = temp.path().join("workspace");
 	fixture(&root)?;
-	let flags = ["-p", "alpha"];
+	let flags = ["-p", "alpha", "--rule", "swappable-arguments"];
 	let (output, before) = run(&root, &flags)?;
 	assert!(output.status.success(), "{before}");
 	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);

@@ -28,21 +28,25 @@ pub(crate) struct PublicFunction<'a> {
 	pub(crate) function: &'a Function,
 }
 
-impl Api {
-	pub(crate) fn read(path: &std::path::Path) -> Result<Self> {
-		let text = std::fs::read(path).with_context(|| format!("no {}", path.display()))?;
-		Self::parse(&text)
-	}
+/// Reads the compiler's description of a crate.
+pub(crate) fn read(path: &std::path::Path) -> Result<Crate> {
+	let text = std::fs::read(path).with_context(|| format!("no {}", path.display()))?;
+	parse(&text)
+}
 
-	pub(crate) fn parse(text: &[u8]) -> Result<Self> {
-		// Read alone first: another format may not match the types at all.
-		let Format { format_version } = serde_json::from_slice(text)?;
-		ensure!(
-			format_version == FORMAT_VERSION,
-			"expected rustdoc JSON format {FORMAT_VERSION}, got {format_version}; \
-			 rustdoc-types has to match the Rust toolchain"
-		);
-		let description: Crate = serde_json::from_slice(text)?;
+pub(crate) fn parse(text: &[u8]) -> Result<Crate> {
+	// Read alone first: another format may not match the types at all.
+	let Format { format_version } = serde_json::from_slice(text)?;
+	ensure!(
+		format_version == FORMAT_VERSION,
+		"expected rustdoc JSON format {FORMAT_VERSION}, got {format_version}; \
+		 rustdoc-types has to match the Rust toolchain"
+	);
+	Ok(serde_json::from_slice(text)?)
+}
+
+impl Api {
+	pub(crate) fn new(description: Crate) -> Result<Self> {
 		let root = local(&description, description.root).context("no root module")?;
 		let found = reachable(&description, description.root, name(root).to_owned());
 		let mut seen = HashSet::new();
@@ -72,6 +76,10 @@ impl Api {
 				}
 			}
 		}
+	}
+
+	pub(crate) fn description(&self) -> &Crate {
+		&self.description
 	}
 
 	/// Selects a public module by any of its paths, and records the paths that

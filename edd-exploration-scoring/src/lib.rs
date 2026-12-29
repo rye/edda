@@ -1,6 +1,20 @@
 //! Deterministic investigation priorities from journal evidence, without I/O.
 //! Scores are product heuristics, not credit estimates or probabilities.
 //! The separate [`body_value`] module provides community-formula credit estimates.
+//!
+//! Supply observed facts; an unspecified fact remains unknown rather than
+//! becoming negative evidence. This synthetic body is known to be landable.
+//!
+//! ```
+//! use edd_exploration_scoring::{BodyEvidence, assess};
+//!
+//! let evidence = BodyEvidence {
+//!     landable: Some(true),
+//!     ..BodyEvidence::default()
+//! };
+//! let assessment = assess(&evidence);
+//! println!("{assessment:?}");
+//! ```
 pub mod body_value;
 mod state;
 use serde::{Deserialize, Serialize};

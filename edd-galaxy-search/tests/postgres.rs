@@ -670,6 +670,32 @@ async fn markets_pair_and_rank() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
+async fn trades_compare_more_stations_than_they_answer() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let trades = TradeSearch {
+		max_hop_ly: 100.0,
+		max_market_age_hours: 87_600,
+		..TradeSearch::default()
+	};
+	// Camp is here, and Port and Outpost are 80 light-years away.
+	let all = Near::new([-70.0, 0.0, 0.0], 100.0, 100).unwrap();
+	let found = find_trades(db, &trades, &all, DEFAULT_TIME).await?;
+	let profits = found.rows.iter().map(|row| &row["profit_per_ton"]);
+	assert_eq!(Vec::from_iter(profits), [150, 130, 10]);
+
+	// One answer still needs both stations that are not the nearest.
+	let one = all.with_limit(1).unwrap();
+	let best = find_trades(db, &trades, &one, DEFAULT_TIME).await?;
+	assert!(best.search_complete);
+	assert_eq!(best.rows, found.rows[..1]);
+	assert_eq!(best.rows[0]["first"]["station"], "Port");
+	assert_eq!(best.rows[0]["second"]["station"], "Outpost");
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
 async fn hotspot_rings_carry_the_best_sell_nearby() -> Result<()> {
 	let mut galaxy = Galaxy::new(&example()).await?;
 	let db = &mut galaxy.db;

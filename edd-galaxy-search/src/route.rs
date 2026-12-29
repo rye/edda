@@ -567,7 +567,7 @@ impl<'a> Plotter<'a> {
 			refuse(format!("give 2 to {MOST_ROUTE_STOPS} stops"))
 		);
 		let measured = measure::statement();
-		let addresses: Vec<i64> = stops.iter().map(|stop| stop.address).collect();
+		let addresses: Vec<i64> = stops.iter().map(|stop| stop.address.to_i64()).collect();
 		let classes: HashMap<i64, i16> = sqlx::query_as(
 			"SELECT address, star_class FROM galaxy.system
 			WHERE address = ANY($1) AND star_class IS NOT NULL",
@@ -585,9 +585,12 @@ impl<'a> Plotter<'a> {
 		let stops: Vec<Star> = stops
 			.iter()
 			.map(|stop| Star {
-				address: stop.address,
+				address: stop.address.to_i64(),
 				at: stop.position_ly.map(|at| at as f32),
-				class: classes.get(&stop.address).copied().unwrap_or_default(),
+				class: classes
+					.get(&stop.address.to_i64())
+					.copied()
+					.unwrap_or_default(),
 			})
 			.collect();
 		Ok((

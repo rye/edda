@@ -21,7 +21,7 @@ const NEUTRON: i16 = 60;
 fn place(number: u64, at: [f64; 3]) -> Place {
 	let cube = Cube::at(7, at).unwrap();
 	Place {
-		address: SystemAddress::from_parts(cube, number).unwrap().to_i64(),
+		address: SystemAddress::from_parts(cube, number).unwrap(),
 		position_ly: at,
 	}
 }
@@ -33,7 +33,7 @@ async fn add(db: &mut PgConnection, place: Place, class: Option<i16>) -> Result<
 		"INSERT INTO galaxy.system (address, x, y, z, star_class, updated_at)
 		VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 IS NOT NULL THEN '2026-01-02T00:00:00Z'::timestamptz END)",
 	)
-	.bind(place.address)
+	.bind(place.address.to_i64())
 	.bind(x)
 	.bind(y)
 	.bind(z)
@@ -224,7 +224,7 @@ async fn a_crowded_cell_and_a_locked_table_are_admitted() -> Result<()> {
 	let (_server, database, mut db) = start().await?;
 	let from = add(&mut db, place(1, [0.0; 3]), Some(G)).await?;
 	let to = add(&mut db, place(2, [200.0, 0.0, 0.0]), Some(G)).await?;
-	let base = place(1000, [40.0, 5.0, 5.0]).address;
+	let base = place(1000, [40.0, 5.0, 5.0]).address.to_i64();
 	let fill = "INSERT INTO galaxy.system (address, x, y, z)
 		SELECT $1 + (number << 23), 33 + number % 30, 2, 2 FROM generate_series($2, $3) AS number";
 	// Two thousand systems in one cell, and nothing beyond it.
@@ -250,7 +250,7 @@ async fn a_crowded_cell_and_a_locked_table_are_admitted() -> Result<()> {
 		}
 	}
 	// The end has its name from its address, if the sector is known.
-	assert!(locate(&mut db, &to.address.to_string()).await?.is_some());
+	assert_eq!(locate(&mut db, &to.address.to_string()).await?, Some(to));
 
 	let mut other = database.connect().await?;
 	let mut lock = sqlx::Connection::begin(&mut other).await?;

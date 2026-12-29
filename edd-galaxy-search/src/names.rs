@@ -97,7 +97,7 @@ async fn split<'a>(db: &mut PgConnection, text: &'a str) -> Result<Option<(i64, 
 	for (at, _) in spaces.take(DESIGNATION_WORDS) {
 		let (system, designation) = text.split_at(at);
 		if let Some(place) = locate(db, system).await? {
-			return Ok(Some((place.address, designation.trim_start())));
+			return Ok(Some((place.address.to_i64(), designation.trim_start())));
 		}
 	}
 	Ok(None)

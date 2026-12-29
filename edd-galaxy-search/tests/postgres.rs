@@ -1216,9 +1216,7 @@ async fn a_system_has_the_orbits_of_its_bodies() -> Result<()> {
 	let at = [10.0, 0.0, 0.0];
 	let mut galaxy = Galaxy::new(&[binary(at)]).await?;
 	let id = address(at, 1);
-	let found = read_system(&mut galaxy.db, id.to_i64())
-		.await?
-		.context("a system")?;
+	let found = read_system(&mut galaxy.db, id).await?.context("a system")?;
 	assert_eq!(found["address"], id.to_string());
 	assert_eq!(found["known_bodies"], 5);
 	let [center, first, second, around, moon] = &found["bodies"].as_array().unwrap()[..] else {
@@ -1295,9 +1293,7 @@ async fn a_system_has_the_orbits_of_its_bodies() -> Result<()> {
 	});
 	let message = eddn::read(scan.to_string().as_bytes())?;
 	galaxy.writer.messages(vec![message]).await?;
-	let found = read_system(&mut galaxy.db, id.to_i64())
-		.await?
-		.context("a system")?;
+	let found = read_system(&mut galaxy.db, id).await?.context("a system")?;
 	let moon = &found["bodies"][4];
 	assert_eq!(moon["mean_anomaly_at"], "2026-01-03T00:00:00+00:00");
 	assert_eq!(moon.get("mean_anomaly_by"), None);
@@ -1336,7 +1332,9 @@ async fn a_system_is_read_by_key_and_bounded() -> Result<()> {
 		WHERE schemaname = 'galaxy' AND relname IN ('body', 'ring', 'body_signal')";
 	sqlx::raw_sql("BEGIN").execute(&mut *db).await?;
 	let before: i64 = sqlx::query_scalar(scans).fetch_one(&mut *db).await?;
-	let found = read_system(db, id).await?.context("a system")?;
+	let found = read_system(db, SystemAddress::from_i64(id).unwrap())
+		.await?
+		.context("a system")?;
 	let after: i64 = sqlx::query_scalar(scans).fetch_one(&mut *db).await?;
 	sqlx::raw_sql("ROLLBACK").execute(&mut *db).await?;
 	assert_eq!(after, before);
@@ -1401,9 +1399,7 @@ async fn a_large_system_comes_in_pages() -> Result<()> {
 	.await?;
 	let db = &mut galaxy.db;
 
-	let whole = read_system(db, address(at, 1).to_i64())
-		.await?
-		.context("a system")?;
+	let whole = read_system(db, address(at, 1)).await?.context("a system")?;
 	// Other bodies orbit the star, so it is known too.
 	assert_eq!(whole["known_bodies"], 131);
 	let (mut bodies, mut stations) = (Vec::new(), Vec::new());
@@ -1434,7 +1430,10 @@ async fn a_large_system_comes_in_pages() -> Result<()> {
 	}
 	assert_eq!(Value::Array(bodies), whole["bodies"]);
 	assert_eq!(Value::Array(stations), whole["stations"]);
-	assert_eq!(read_system(db, 12_345).await?, None);
+	assert_eq!(
+		read_system(db, SystemAddress::new(12_345).unwrap()).await?,
+		None
+	);
 	let refused = SystemRead {
 		systems: texts(&["Large"]),
 		limit: Some(0),

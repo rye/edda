@@ -7,6 +7,7 @@
 //! a good tour, not proof of the best one. docs/GRAND-TOUR.md
 use crate::{Near, Pad, Place, RouteRules, RouteStop, StationSearch, find_stations, refuse};
 use anyhow::{Result, ensure};
+use edd_galaxy_model::address::SystemAddress;
 use plan::{MOST_VISITS, Problem, Solver, Tour, Visit};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -421,7 +422,11 @@ impl TourSearch {
 }
 
 fn address(text: &str) -> Result<i64> {
-	let address = text.parse().ok().filter(|address| *address >= 0);
+	let address = text
+		.parse()
+		.ok()
+		.and_then(SystemAddress::from_i64)
+		.map(SystemAddress::to_i64);
 	address.ok_or_else(|| refuse(format!("{text:?} is not the address of a system")))
 }
 
@@ -578,7 +583,7 @@ impl Planner<'_> {
 				self.look_for_sights(&mut spots, &look).await?;
 				// The player sees these two anyway.
 				for place in [Some(self.from), self.to].into_iter().flatten() {
-					spots.found.remove(&place.address);
+					spots.found.remove(&place.address.to_i64());
 				}
 			}
 		}
@@ -752,7 +757,7 @@ impl Planner<'_> {
 	}
 
 	fn is_pinned(&self, spot: &Spot) -> bool {
-		let asked = self.asked.get(&spot.place.address);
+		let asked = self.asked.get(&spot.place.address.to_i64());
 		asked.is_some_and(|(_, pinned)| *pinned)
 	}
 
@@ -813,7 +818,10 @@ impl Planner<'_> {
 				self.look_here(spots, look, place.position_ly, time).await?;
 			}
 			let bare = || Spot::bare(place, name);
-			spots.found.entry(place.address).or_insert_with(bare);
+			spots
+				.found
+				.entry(place.address.to_i64())
+				.or_insert_with(bare);
 		}
 		Ok(())
 	}
@@ -917,7 +925,7 @@ impl Planner<'_> {
 		self.is_search_cut_short |= !found.search_complete && found.rows.is_empty();
 		let before = self.ends.len();
 		for row in &found.rows {
-			let Some(place) = spots::place(&row["system"]) else {
+			let Some(place) = spots::place(&row["system"])? else {
 				continue;
 			};
 			let own = End::new(place, row, &self.pace);
@@ -967,7 +975,7 @@ impl Planner<'_> {
 
 	fn problem(&self, jumps: Vec<Vec<f64>>, has_ends: bool) -> Problem {
 		let spots = self.spots.iter().map(|spot| {
-			let asked = self.asked.get(&spot.place.address);
+			let asked = self.asked.get(&spot.place.address.to_i64());
 			plan::Spot {
 				steps: spot.steps(),
 				pinned: asked.is_some_and(|(_, pinned)| *pinned),
@@ -1401,14 +1409,9 @@ async fn places(
 	.bind(addresses)
 	.fetch_all(db)
 	.await?;
-	Ok(rows
-		.into_iter()
+	rows.into_iter()
 		.map(|(address, x, y, z, name)| {
-			let place = Place {
-				address,
-				position_ly: [x, y, z].map(f64::from),
-			};
-			(place, name)
+			crate::place::at(address, x, y, z).map(|place| (place, name))
 		})
-		.collect())
+		.collect()
 }

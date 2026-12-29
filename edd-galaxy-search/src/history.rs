@@ -92,7 +92,7 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 				),
 			);
 			Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
-				.bind(place.address)
+				.bind(place.address.to_i64())
 				.bind(search.days)
 				.fetch_optional(db)
 				.await?)

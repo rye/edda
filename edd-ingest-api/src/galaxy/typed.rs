@@ -16,6 +16,7 @@ use axum::{
 	http::{HeaderMap, StatusCode},
 	response::{IntoResponse, Response},
 };
+use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
@@ -451,6 +452,7 @@ pub(super) async fn confirmed_system(
 	let address = context["location"]["system_address"]
 		.as_str()
 		.and_then(|address| address.parse().ok())
+		.and_then(SystemAddress::new)
 		.ok_or_else(no_start)?;
 	Ok((
 		Place {

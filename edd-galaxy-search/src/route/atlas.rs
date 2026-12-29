@@ -489,4 +489,18 @@ mod tests {
 			}
 		}
 	}
+
+	#[test]
+	fn a_cell_with_an_invalid_address_is_an_error() {
+		let largest = (1_i64 << 55) - 1;
+		Atlas::validate_addresses(&[]).unwrap();
+		Atlas::validate_addresses(&[0, largest]).unwrap();
+		for invalid in [-1, 1_i64 << 55, i64::MAX] {
+			let error = Atlas::validate_addresses(&[0, invalid, largest]).unwrap_err();
+			assert_eq!(
+				error.to_string(),
+				"invalid stored system address in route atlas"
+			);
+		}
+	}
 }

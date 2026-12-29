@@ -435,7 +435,8 @@ export function forCommander(path: string, commander?: string) {
 		: `${path}${path.includes("?") ? "&" : "?"}commander=${encodeURIComponent(commander)}`;
 }
 
-export async function readJson<T>(path: string, signal: AbortSignal, token?: string, stringKeys?: ReadonlySet<string>): Promise<T> {
+/** Use "strict" for a generated wire contract that distinguishes JSON numbers from strings. */
+export async function readJson<T>(path: string, signal: AbortSignal, token?: string, stringKeys?: ReadonlySet<string> | "strict"): Promise<T> {
 	const response = await fetch(path, {
 		signal,
 		credentials: "same-origin",
@@ -447,7 +448,8 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 	// The session is good, and only this feed is for administrators.
 	if ((response.status === 401 || response.status === 403) && code !== "admin_required") throw new ReaderRefused();
 	if (!response.ok) throw new FeedHttpError(response.status, code);
-	return parseExact<T>(await response.text(), stringKeys);
+	const text = await response.text();
+	return stringKeys === "strict" ? JSON.parse(text) as T : parseExact<T>(text, stringKeys);
 }
 
 export function parseExact<T>(text: string, stringKeys?: ReadonlySet<string>): T {

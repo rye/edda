@@ -7,6 +7,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+schemars = ["dep:schemars"]
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
@@ -17,6 +20,7 @@ edd-pg-session = { path = "../edd-pg-session" }
 getrandom = "0.4"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 percent-encoding = "2"
+schemars = { version = "1.2", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -35,3 +39,7 @@ p256 = { version = "0.14", features = ["ecdsa"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
+
+[[example]]
+name = "stances_wire"
+required-features = ["schemars"]

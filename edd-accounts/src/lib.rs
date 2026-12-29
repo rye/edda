@@ -37,4 +37,4 @@ pub use failure::Failure;
 pub use live::Guard;
 pub use permission::{Operation, Resource};
 pub use service::{Accounts, AddedCommander, Collector, Decision, Report, Session};
-pub use stances::{MOST_STANCES, Stance, StanceChanges};
+pub use stances::{MOST_STANCES, Stance, StanceChanges, StancesResponse};

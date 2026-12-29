@@ -70,3 +70,37 @@ it names the account that it is meant for.
 | `409 other_account` | The session belongs to another account |
 | `409 changed_elsewhere` | The side is neither `was` nor already the new one |
 | `409 too_many_stances` | There is no room |
+
+### GET wire contract
+
+The Rust `edd_accounts::StancesResponse` type is the source of truth for successful
+GET responses. With the optional `schemars` feature, the `stances_wire` example
+exports its serialization schema and synthetic fixtures without starting a server.
+From the repository root, use the pinned Rust and Bun tools:
+
+```sh
+bun scripts/generate-stance-contract.ts
+bun scripts/generate-stance-contract.ts --check
+```
+
+The generator supports a deliberately small schema subset and fails rather than
+silently accepting an unsupported construct. It emits TypeScript types and narrow
+runtime predicates (no dynamic compilation). CI checks the generated source and
+fixtures for drift. New additive response properties are tolerated for mixed
+versions, but invalid discriminators and missing or incorrectly typed required
+properties are rejected. The dashboard validates successful GET payloads in all
+builds using strict JSON parsing (not legacy numeric-token conversion), before
+enriching the browser variant with local storage. HTTP errors and
+the existing older-server fallback are separate. Validation failures report only
+an endpoint-level error, never the private contents of an account's list.
+
+A new `kept`, `kind` or `side` value is not additive: a page that does not know
+it rejects the whole response, not only the entry that has it. Deploy a
+dashboard that accepts the value before any server sends it. Pages that were
+open before then need a reload.
+
+Account and commander identifiers are opaque wire strings. A synthetic fixture
+also checks a decimal string beyond JavaScript's safe-integer range; legacy
+numeric-token normalization by `parseExact` is tested separately, not treated as
+the serialized Rust contract. Bounded numeric fields such as the list limit
+remain numbers. PATCH and other endpoints are not part of this pilot.

@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// How many one account may have for each commander, and change at once.
-pub const MOST_STANCES: usize = 200;
+pub const MOST_STANCES: usize = MOST_WIRE_STANCES as usize;
+const MOST_WIRE_STANCES: u16 = 200;
 const MAX_NAME: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum Kind {
 	Power,
@@ -21,6 +23,7 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum Side {
 	Support,
@@ -31,10 +34,59 @@ enum Side {
 
 /// What a commander thinks of one power, minor faction or superpower.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct Stance {
 	kind: Kind,
 	name: String,
 	side: Side,
+}
+
+/// The successful GET response for a commander's stances.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(tag = "kept", rename_all = "snake_case")]
+pub enum StancesResponse {
+	/// Without accounts, the browser keeps the list; the server has no list to return.
+	Browser {
+		/// The API identifier used by the browser to select its own local list.
+		commander: String,
+		/// Maximum number of names allowed in the list.
+		most: u16,
+	},
+	/// An account-backed list, including an explicitly empty list.
+	Account {
+		/// The account's opaque identifier, serialized by UUID as a string.
+		#[cfg_attr(feature = "schemars", schemars(with = "String"))]
+		account: Uuid,
+		/// The API identifier of the commander whose list is returned.
+		commander: String,
+		/// Maximum number of names allowed in the list.
+		most: u16,
+		/// All current choices; empty if the account has none.
+		stances: Vec<Stance>,
+	},
+}
+
+impl StancesResponse {
+	/// Build the response when the browser keeps the list.
+	#[must_use]
+	pub fn browser(commander: String) -> Self {
+		Self::Browser {
+			commander,
+			most: MOST_WIRE_STANCES,
+		}
+	}
+
+	/// Build the response for a signed-in account and a list already authorized by the caller.
+	#[must_use]
+	pub fn account(account: Uuid, commander: String, stances: Vec<Stance>) -> Self {
+		Self::Account {
+			account,
+			commander,
+			most: MOST_WIRE_STANCES,
+			stances,
+		}
+	}
 }
 
 /// One change. Without a `side`, the name leaves the list.
@@ -159,6 +211,34 @@ mod tests {
 			.map_err(|_invalid| Failure::Invalid)?
 			.checked()?;
 		changed(serde_json::from_value(list).unwrap(), changes)
+	}
+
+	#[test]
+	fn get_response_serialization_distinguishes_browser_and_account() {
+		assert_eq!(
+			serde_json::to_value(StancesResponse::browser("sample".into())).unwrap(),
+			json!({"kept": "browser", "commander": "sample", "most": MOST_STANCES})
+		);
+		let account = Uuid::nil();
+		let full = json!([
+			{"kind": "power", "name": "edmund_mahon", "side": "support"},
+			{"kind": "superpower", "name": "alliance", "side": "neither"},
+			{"kind": "faction", "name": "Example Union", "side": "oppose"}
+		]);
+		for list in [json!([]), full] {
+			let response = StancesResponse::account(
+				account,
+				"sample".into(),
+				serde_json::from_value(list.clone()).unwrap(),
+			);
+			assert_eq!(
+				serde_json::to_value(response).unwrap(),
+				json!({
+					"kept": "account", "account": account, "commander": "sample",
+					"most": MOST_STANCES, "stances": list
+				})
+			);
+		}
 	}
 
 	#[test]

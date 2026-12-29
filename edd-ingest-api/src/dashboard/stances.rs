@@ -13,7 +13,7 @@ use axum::{
 	response::Response,
 	routing::{get, patch},
 };
-use edd_accounts::{Accounts, Failure, MOST_STANCES, Session, StanceChanges};
+use edd_accounts::{Accounts, Failure, Session, StanceChanges, StancesResponse};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -55,17 +55,19 @@ async fn list(
 		Err(refused) => return secured(HttpError::from(refused)),
 	};
 	let Some(accounts) = accounts else {
-		return secured(Json(
-			json!({"kept": "browser", "commander": commander, "most": MOST_STANCES}),
-		));
+		return secured(Json(StancesResponse::browser(
+			commander.as_str().to_owned(),
+		)));
 	};
 	respond(
 		async {
 			let Extension(session) = session.ok_or(Failure::SignedOut)?;
 			let stances = accounts.stances(&session, commander.as_str()).await?;
-			Ok(Json(
-				json!({"kept": "account", "account": session.account(), "commander": commander, "most": MOST_STANCES, "stances": stances}),
-			))
+			Ok(Json(StancesResponse::account(
+				session.account(),
+				commander.as_str().to_owned(),
+				stances,
+			)))
 		}
 		.await,
 	)

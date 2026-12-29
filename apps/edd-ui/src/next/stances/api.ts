@@ -3,29 +3,17 @@ import { FeedHttpError, forCommander, readJson } from "../feeds";
 import { sendChange } from "../own-changes";
 import { powerName } from "../places/names";
 import { powers, superpowers } from "../powers";
+import { isStancesResponse, type StancesResponse, type Stance, type Kind, type Side } from "./wire.generated";
 
-export type Kind = "power" | "superpower" | "faction";
-/** `neither` is an answer too: nobody is to suggest that name again. */
-export type Side = "support" | "oppose" | "neither";
-export interface Named {
-	kind: Kind;
-	/** The game's name of a minor faction, or else the name that the searches take, such as `edmund_mahon`. */
-	name: string;
-}
-export interface Stance extends Named { side: Side }
+export type { Kind, Side, Stance };
+/** The game's name of a minor faction, or else the name that the searches take, such as `edmund_mahon`. */
+export type Named = Pick<Stance, "kind" | "name">;
 /** Without a `side`, the name leaves the list. `was` is what the page showed. */
 export interface Change extends Named { was?: Side; side?: Side }
 
-export interface List {
-	kept: "account" | "browser";
-	/** Whose it is, if an account keeps it. */
-	account?: string;
-	/** Which of the account's lists it is. */
-	commander: string;
-	/** As many names as a list can have. */
-	most: number;
-	stances: Stance[];
-}
+/** Local, browser-enriched state. The account-backed variant is the wire contract. */
+export type List = Extract<StancesResponse, { kept: "account" }> |
+	(Extract<StancesResponse, { kept: "browser" }> & { account?: undefined; stances: Stance[] });
 
 const code = (name: string) => name.toLowerCase().replace(/[^a-z]+/g, "_");
 /** The name of a power as the searches take it, or undefined if it is none. */
@@ -66,8 +54,10 @@ function inBrowser(commander: string): Stance[] {
 /** Null if there is nobody to have a list, or if the server is older than this page. */
 export async function readStances(signal: AbortSignal, token?: string, commander?: string): Promise<List | null> {
 	try {
-		const answer = await readJson<Omit<List, "stances"> & { stances?: Stance[] }>(forCommander(path, commander), signal, token);
-		return { ...answer, stances: answer.kept === "browser" ? inBrowser(answer.commander) : answer.stances ?? [] };
+		const answer = await readJson<unknown>(forCommander(path, commander), signal, token, "strict");
+		if (!isStancesResponse(answer)) throw new Error("Invalid stances response");
+		if (answer.kept === "browser") return { kept: answer.kept, commander: answer.commander, most: answer.most, stances: inBrowser(answer.commander) };
+		return answer;
 	} catch (error) {
 		if (error instanceof FeedHttpError && (error.status === 404 || error.code === "commander_required")) return null;
 		throw error;

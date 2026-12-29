@@ -254,7 +254,7 @@ async fn find_cube(db: &mut PgConnection, text: &str) -> Result<Cube> {
 	}
 	locate(db, text)
 		.await?
-		.and_then(|place| SystemAddress::from_i64(place.address))
+		.map(|place| place.address)
 		.map(SystemAddress::cube)
 		.ok_or_else(|| {
 			refuse(format!(

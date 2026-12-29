@@ -478,6 +478,31 @@ mod tests {
 	}
 
 	#[tokio::test]
+	#[ignore = "starts an isolated PostgreSQL server"]
+	async fn a_whole_answer_by_name_leaves_no_checkpoint() -> Result<()> {
+		let mut server = edd_test_support::IsolatedPostgres::start().await?;
+		let mut db = server.create_database().await?.connect().await?;
+		edd_galaxy_store::install(&mut db).await?;
+		let near = Near::new([0.0; 3], 100.0, 2)?;
+		let mut execution = Execution::fresh();
+		execution.begin(&near)?;
+		execution.stopped(&near, 16.0, &[]);
+		let search = SystemSearch {
+			name_prefix: Some("Nowhere".into()),
+			..SystemSearch::default()
+		};
+		// This looks up the name and does not walk.
+		let time = std::time::Duration::from_secs(60);
+		let found =
+			crate::find_systems_with_execution(&mut db, &search, &near, time, &mut execution)
+				.await?;
+		assert!(found.search_complete);
+		assert_eq!(execution.take_checkpoint(), None);
+		drop(db);
+		server.stop().await
+	}
+
+	#[tokio::test]
 	async fn interleaved_executions_do_not_share_checkpoints() {
 		let near = Near::new([0.0; 3], 100.0, 2).unwrap();
 		let row = (1.0, 3.0, json!({"name": "A"}));

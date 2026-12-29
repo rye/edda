@@ -5,6 +5,7 @@ use axum::{
 	extract::{Path, Query, State},
 	http::StatusCode,
 };
+use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{DIRECTORY_TIME, Listed, find_by_name, find_in_area, read_system};
 use serde::Deserialize;
 use serde_json::Value;
@@ -69,8 +70,8 @@ pub(super) async fn system(
 	Path(address): Path<u64>,
 ) -> Result<Json<Value>, Error> {
 	let not_found = || error(StatusCode::NOT_FOUND, "system_not_found");
-	// No system has an address that the column can't hold.
-	let address = i64::try_from(address).map_err(|_out_of_range| not_found())?;
+	// Numeric paths outside the system domain are absent, not malformed.
+	let address = SystemAddress::new(address).ok_or_else(not_found)?;
 	let mut db = connect(&state).await?;
 	read_system(&mut db, address)
 		.await

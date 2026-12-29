@@ -8,10 +8,10 @@
 //!
 //! The crate does not issue tokens, select a reader endpoint, contact the server,
 //! validate authorization, or interpret responses. The caller controls request
-//! paths, timeouts, query parameters, and response handling. Use a reader token,
-//! not a collector or administrative credential. HTTPS is required by default;
-//! the explicit development HTTP opt-in is only for a trusted environment,
-//! where credentials and private data would otherwise travel unencrypted.
+//! paths, timeouts, proxies, query parameters, and response handling. Use a
+//! reader token, not a collector or administrative credential. HTTPS is required
+//! by default; the explicit development HTTP opt-in is only for a trusted
+//! environment, because credentials and private data then travel unencrypted.
 //!
 //! # Example: construct a private reader request
 //!
@@ -78,9 +78,13 @@ pub enum ServerUrlError {
 ///
 /// `server` is an absolute URL which may have a path but must not include
 /// credentials, a query, or a fragment. Build endpoint paths and query
-/// parameters separately. If `allow_insecure_http` is false, only HTTPS passes;
-/// if true, HTTP is also accepted. This opt-in does not restrict the host,
-/// verify that the network is trusted, or weaken TLS verification.
+/// parameters separately. [`Url::join`] with a path that starts with a slash
+/// replaces any path of the server URL, so reject a server URL with a path if
+/// the endpoints are joined that way.
+///
+/// If `allow_insecure_http` is false, only HTTPS passes; if true, HTTP is also
+/// accepted. This opt-in does not restrict the host, verify that the network is
+/// trusted, or weaken TLS verification.
 ///
 /// Success means that syntax and policy checks passed, not that a server is
 /// reachable or the bearer is authorized.
@@ -93,6 +97,12 @@ pub enum ServerUrlError {
 ///     server_url("http://example.test", false),
 ///     Err(ServerUrlError::Scheme)
 /// ));
+///
+/// // Joining an absolute path drops the path of the server URL.
+/// let server = server_url("https://example.test/prefix", false)?;
+/// let endpoint = server.join("/v1/commander/events")?;
+/// assert_eq!(endpoint.path(), "/v1/commander/events");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// # Errors
@@ -143,10 +153,12 @@ pub enum TokenFileError {
 
 /// An owned reader bearer token loaded from a bounded file.
 ///
-/// The secret is intentionally absent from `Debug` output and the type does not
-/// implement `Display`. Pass the borrowed value from [`Self::expose_secret`]
-/// directly to a request builder. This is protection from incidental formatting,
-/// not encryption, memory zeroization, or a guarantee that callers cannot log it.
+/// The secret is intentionally absent from `Debug` output. The type does not
+/// implement `Display`, because reqwest's `bearer_auth` accepts any `Display`
+/// value and would then send the redacted placeholder as the credential. Pass
+/// the borrowed value from [`Self::expose_secret`] directly to a request builder.
+/// This is protection from incidental formatting, not encryption, memory
+/// zeroization, or a guarantee that callers cannot log it.
 pub struct ReaderToken(
 	/// Trimmed credential text, kept private so access requires an explicit call.
 	String,
@@ -210,7 +222,15 @@ pub fn read_token_file(path: &Path) -> Result<ReaderToken, TokenFileError> {
 ///
 /// A redirect may point somewhere other than the intended reader endpoint. The
 /// client built with this policy surfaces the redirect response to the caller
-/// rather than following it. Keep this policy when adding timeouts or other client options.
+/// rather than following it. That response is not an error: reqwest's
+/// `error_for_status` rejects only 4xx and 5xx, so check that the status is a
+/// success before using the body. Keep this policy when adding timeouts or other
+/// client options.
+///
+/// Proxies configured in the environment still apply, as in any reqwest client.
+/// A proxy can read the bearer token and the response of a plain HTTP request.
+/// Call [`ClientBuilder::no_proxy`] if requests must not go through one.
+///
 /// The builder does not validate request URLs or add authentication; use
 /// [`server_url`] and [`ReaderToken::expose_secret`] for those steps. Building or
 /// using the client can still fail with ordinary reqwest errors.

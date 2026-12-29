@@ -94,7 +94,9 @@ No result is evidence of a complete galaxy, guaranteed stock or a confirmed farm
 ## Verification
 
 Documentation/skill changes: validate local links, skill frontmatter and
-`git diff --check`; no application restart is needed.
+`git diff --check`; no application restart is needed. For Rustdoc, follow the
+[human Rustdoc review checklist](HUMAN-RUSTDOC-REVIEW.md), one crate or module at
+a time.
 
 Rust changes: run `cargo fmt --all`, focused tests and scoped Clippy. The checked-in
 `scripts/verify.py` defines `boundaries`, `fast`, `database`, `roles` and `platform`

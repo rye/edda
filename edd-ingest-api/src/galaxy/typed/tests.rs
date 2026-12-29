@@ -580,6 +580,13 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	record_location(&app, "Synthetic", [30.0, 4.0, 0.0])?;
 	places_to_start_from(&router, &query).await;
 	every_kind(&router, &query).await;
+	let invalid = json!({"center":[0,0,0],"filter":{"hours":0}});
+	let response = call(&router, &format!("{API}/changes"), &invalid).await;
+	assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+	assert_eq!(
+		json_body(response).await,
+		json!({"error":"refused","detail":"ask for 1 to 87600 hours"})
+	);
 	opportunities(&router).await;
 	boxel_gaps(&router).await;
 	boxel_estimates(&router).await;
@@ -998,6 +1005,47 @@ async fn readers_with_other_rights_are_refused(
 	Ok(())
 }
 
+#[tokio::test]
+async fn typed_search_failures_preserve_public_status_and_meter() {
+	let meter = measure::Meter::default();
+	let (status, Json(body)) = meter
+		.scope(async {
+			search_failure(SearchError::Refused(Refused(
+				"ask for 1 to 87600 hours".into(),
+			)))
+		})
+		.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert_eq!(
+		body,
+		json!({"error":"refused","detail":"ask for 1 to 87600 hours"})
+	);
+	assert_eq!(meter.work().failure(), None);
+
+	for (cause, code, stop) in [
+		(
+			anyhow::Error::new(sqlx::Error::PoolTimedOut).context("private detail"),
+			"galaxy_query_busy",
+			measure::Stop::PoolTimeout,
+		),
+		(
+			anyhow::anyhow!("private detail"),
+			"galaxy_query_unavailable",
+			measure::Stop::UnexpectedError,
+		),
+	] {
+		let meter = measure::Meter::default();
+		let (status, Json(body)) = meter
+			.scope(async { search_failure(SearchError::Execution(cause)) })
+			.await;
+		assert_eq!(
+			(status, body),
+			(StatusCode::SERVICE_UNAVAILABLE, json!({"error":code}))
+		);
+		assert_eq!(meter.work().failure(), Some(stop));
+	}
+}
+
 async fn failures_are_told_apart(db: &mut sqlx::PgConnection) -> anyhow::Result<()> {
 	sqlx::query("SET statement_timeout='20ms'")
 		.execute(&mut *db)
@@ -1007,7 +1055,13 @@ async fn failures_are_told_apart(db: &mut sqlx::PgConnection) -> anyhow::Result<
 		("SELECT missing_column", "galaxy_query_unavailable"),
 	] {
 		let failure = sqlx::query(sql).execute(&mut *db).await.unwrap_err();
-		let (status, Json(body)) = query_failure(&failure.into());
+		let failure = anyhow::Error::new(failure).context("private query details");
+		let (status, Json(body)) = query_failure(&failure);
+		assert_eq!(
+			(status, body),
+			(StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}))
+		);
+		let (status, Json(body)) = search_failure(SearchError::Execution(failure));
 		assert_eq!(
 			(status, body),
 			(StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}))

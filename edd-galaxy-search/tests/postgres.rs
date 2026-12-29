@@ -11,10 +11,11 @@ use edd_galaxy_model::{
 use edd_galaxy_search::{
 	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, Checkpoint, DEFAULT_TIME, Execution,
 	FarmingOrder, Found, HistorySearch, HotspotAnswer, HotspotSearch, MarketOrder, MarketSearch,
-	MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, Side, SignalFilter,
-	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader, find_bodies,
-	find_changes, find_hotspot_rings, find_hotspots, find_markets, find_material_farms,
-	find_materials, find_stations, find_systems, find_systems_with_execution, find_trades,
+	MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, SearchError, Side,
+	SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
+	find_bodies, find_changes, find_hotspot_rings, find_hotspots, find_markets,
+	find_material_farms, find_materials, find_stations, find_systems, find_systems_with_execution,
+	find_trades,
 	governor::{Account, Decision, Limits, Outcome, Shadow},
 	list_terms, positions, read_batch, read_history, read_station, read_system, read_systems,
 	search_hotspots,
@@ -1018,6 +1019,9 @@ async fn changes_compare_before_with_now() -> Result<()> {
 	};
 	let found = find_changes(db, &search, &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(found.rows, [] as [Value; 0]);
+	assert!(found.search_complete);
+	assert_eq!(found.searched_radius_ly, 100.0);
+	changes_error_and_coverage(db, &search).await?;
 
 	let history = HistorySearch {
 		system: Some("Alpha".into()),
@@ -1062,6 +1066,53 @@ async fn changes_compare_before_with_now() -> Result<()> {
 	assert_eq!(found["prices"][0]["changes"][1]["sell_price"], 1800);
 	let both = HistorySearch::default();
 	assert!(read_history(db, &both).await.unwrap_err().is::<Refused>());
+
+	changes_execution_failure(db, &search).await?;
+	Ok(())
+}
+
+/// Check the typed categories and budget semantics independently of the history rows.
+async fn changes_error_and_coverage(db: &mut PgConnection, search: &ChangeSearch) -> Result<()> {
+	let invalid = ChangeSearch {
+		hours: 0,
+		..search.clone()
+	};
+	assert!(matches!(
+		find_changes(db, &invalid, &near(100.0), DEFAULT_TIME).await,
+		Err(SearchError::Refused(Refused(detail))) if detail == "ask for 1 to 87600 hours"
+	));
+	let incomplete = find_changes(db, search, &near(100.0), Duration::ZERO).await?;
+	assert!(!incomplete.search_complete);
+	assert_eq!(incomplete.searched_radius_ly, 0.0);
+	assert_eq!(incomplete.rows, [] as [Value; 0]);
+	let outside = Near::new([0.0; 3], -1.0, 20).unwrap_err();
+	assert_eq!(
+		outside.downcast_ref(),
+		Some(&Refused(
+			"the radius must be 0 to 100000 light-years".into()
+		))
+	);
+
+	Ok(())
+}
+
+async fn changes_execution_failure(db: &mut PgConnection, search: &ChangeSearch) -> Result<()> {
+	// An actual failed statement in this disposable fixture, not a refused
+	// request or a budget-limited successful answer.
+	sqlx::query("ALTER TABLE galaxy.population_history RENAME TO broken_history")
+		.execute(&mut *db)
+		.await?;
+	let error = find_changes(db, search, &near(100.0), DEFAULT_TIME)
+		.await
+		.unwrap_err();
+	let SearchError::Execution(cause) = error else {
+		panic!("expected execution failure: {error:?}");
+	};
+	assert!(
+		cause
+			.chain()
+			.any(|part| part.downcast_ref::<sqlx::Error>().is_some())
+	);
 	Ok(())
 }
 

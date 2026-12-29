@@ -1,6 +1,6 @@
 //! What was different before.
 use crate::{
-	Found, Near, locate,
+	Found, Near, Refused, SearchError, locate,
 	near::{Best, walk},
 	refuse,
 	station::CARRIERS,
@@ -156,6 +156,15 @@ impl Default for ChangeSearch {
 	}
 }
 
+impl ChangeSearch {
+	fn check(&self) -> std::result::Result<(), Refused> {
+		if !(1..=87_600).contains(&self.hours) {
+			return Err(Refused("ask for 1 to 87600 hours".into()));
+		}
+		Ok(())
+	}
+}
+
 /// Price changes that the answer has for one system.
 const MOST_PRICES: i32 = 10;
 
@@ -163,19 +172,22 @@ const MOST_PRICES: i32 = 10;
 /// changed. It compares the value before the time with the newest.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] for an invalid request and
+/// [`SearchError::Execution`] when a query fails. Running out of search
+/// time still returns [`Found`] with its coverage and completeness fields.
+///
+/// A caller should pattern-match the error to decide whether to request
+/// new parameters or report an execution failure.
 pub async fn find_changes(
 	db: &mut PgConnection,
 	search: &ChangeSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
-	ensure!(
-		(1..=87_600).contains(&search.hours),
-		refuse("ask for 1 to 87600 hours")
-	);
-	let limit = i64::try_from(near.limit)?;
+) -> std::result::Result<Found, SearchError> {
+	search.check()?;
+	near.check()?;
+	let limit =
+		i64::try_from(near.limit()).map_err(|cause| SearchError::Execution(cause.into()))?;
 	// The value at that time is the last one before it, or the first one known.
 	let before = |table: &str, value: &str, key: &str| {
 		format!(
@@ -267,4 +279,47 @@ pub async fn find_changes(
 		query
 	})
 	.await
+	.map_err(SearchError::Execution)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn refusal_has_safe_detail_and_execution_retains_the_source() {
+		for hours in [0, -1, 87_601] {
+			let search = ChangeSearch {
+				hours,
+				..ChangeSearch::default()
+			};
+			let Err(refusal) = search.check() else {
+				panic!("invalid hours accepted");
+			};
+			let error = SearchError::from(refusal);
+			assert!(
+				matches!(&error, SearchError::Refused(Refused(detail)) if detail == "ask for 1 to 87600 hours")
+			);
+			assert!(error.into_anyhow().is::<Refused>());
+		}
+		for hours in [1, 87_600] {
+			let search = ChangeSearch {
+				hours,
+				..ChangeSearch::default()
+			};
+			if let Err(error) = search.check() {
+				panic!("valid hours refused: {error}");
+			}
+		}
+		let cause = anyhow::Error::new(sqlx::Error::PoolTimedOut).context("open search connection");
+		let error = SearchError::Execution(cause);
+		assert!(matches!(error, SearchError::Execution(_)));
+		assert_eq!(error.to_string(), "galaxy search failed");
+		let cause = error.into_anyhow();
+		assert_eq!(cause.to_string(), "open search connection");
+		assert!(cause.chain().any(|part| matches!(
+			part.downcast_ref::<sqlx::Error>(),
+			Some(sqlx::Error::PoolTimedOut)
+		)));
+	}
 }

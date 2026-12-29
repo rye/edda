@@ -20,8 +20,8 @@ use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_RADIUS, DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
-	MaterialSearch, Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchOrigin,
-	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	MaterialSearch, Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchError,
+	SearchOrigin, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -451,7 +451,7 @@ async fn answer(
 			false
 		),
 		"carrier-materials" => around!(search::find_carrier_materials_with_execution, execution),
-		"changes" => around!(search::find_changes),
+		"changes" => answer_changes(asked, body, execution).await,
 		"colonies" => around!(search::find_colonies_with_execution, execution),
 		"opportunities" => around!(search::find_opportunities),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
@@ -480,6 +480,18 @@ async fn answer(
 		}
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
+}
+
+/// Answer changes using the search library's typed error contract.
+async fn answer_changes(
+	asked: Asked<'_>,
+	body: &[u8],
+	execution: &mut Execution,
+) -> Result<Json<Value>, Error> {
+	let mut start = Start::new(asked, body).await?;
+	let found = search::find_changes(&mut start.db, &start.filter, &start.near, start.time);
+	let found = Box::pin(found).await.map_err(search_failure)?;
+	start.answer_found(found, None, execution).await
 }
 
 /// Find systems, including the default all-galaxy radius for a name search.
@@ -684,6 +696,17 @@ pub(super) fn failure(failure: &anyhow::Error) -> Error {
 	}
 }
 
+/// Translate the typed changes-search error directly; never expose its source.
+fn search_failure(failure: SearchError) -> Error {
+	match failure {
+		SearchError::Refused(Refused(detail)) => refused(&detail),
+		SearchError::Execution(cause) => {
+			measure::failed(&cause);
+			query_failure(&cause)
+		}
+	}
+}
+
 /// A connection to a database that has the typed tables.
 pub(super) async fn connect(state: &Galaxy) -> Result<Connection, Error> {
 	connect_to(state.reader.as_ref()).await
@@ -779,12 +802,21 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 	}
 
 	async fn answer(
-		mut self,
+		self,
 		found: anyhow::Result<impl measure::Answer>,
 		evidence: Option<(&str, Value)>,
 		execution: &mut Execution,
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
+		self.answer_found(found, evidence, execution).await
+	}
+
+	async fn answer_found(
+		mut self,
+		found: impl measure::Answer,
+		evidence: Option<(&str, Value)>,
+		execution: &mut Execution,
+	) -> Result<Json<Value>, Error> {
 		measure::answered(&found, self.near.radius_ly());
 		measure::outlined(&found, &self.near);
 		let mut answer = serde_json::to_value(found).map_err(|cause| {

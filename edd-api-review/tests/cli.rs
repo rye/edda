@@ -197,7 +197,8 @@ fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
 	for i in 0..10 {
 		writeln!(
 			source,
-			"pub mod m{i} {{ pub use super::*; pub fn f{i}(a: u64, b: u64) {{ let _ = (a, b); }} }}"
+			"pub mod m{i} {{ pub use super::*; pub fn f{i}(a: u64, b: u64) {{ let _ = (a, b); }}
+			mod p{i} {{ use super::*; fn g{i}() {{}} }} }}"
 		)?;
 	}
 	package(temp.path(), "circle", &source)?;
@@ -228,6 +229,18 @@ fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
 		findings[7]["paths"],
 		serde_json::json!(["circle::m3::m7::f7", "circle::m7::f7"])
 	);
+	// The description with private items has the private globs too.
+	let (output, report) = run(temp.path(), &["--internal", "--rule", "missing-docs"])?;
+	assert!(output.status.success(), "{report}");
+	let mut expected = vec!["circle".to_owned()];
+	expected.extend((0..10).flat_map(|i| [format!("circle::m{i}"), format!("circle::m{i}::f{i}")]));
+	expected.extend((0..10).flat_map(|i| {
+		[
+			format!("circle::m{i}::p{i}"),
+			format!("circle::m{i}::p{i}::g{i}"),
+		]
+	}));
+	assert_eq!(subjects(&report), expected);
 	Ok(())
 }
 
@@ -516,12 +529,93 @@ fn document_rules_are_advisory_and_internal_scope_is_opt_in() -> Result<()> {
 		],
 	)?;
 	assert!(out.status.success(), "{report}");
-	assert!(
-		report["findings"]
-			.as_array()
-			.expect("findings")
-			.iter()
-			.all(|r| r["scope"] == "internal")
+	assert_eq!(subjects(&report), ["alpha::renamed", "alpha::hidden"]);
+	Ok(())
+}
+
+/// All items of one macro call have the same source span.
+#[test]
+fn internal_items_are_told_apart_from_public_ones_of_the_same_macro() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"calls",
+		"//! Calls.
+macro_rules! ids { ($($v:vis $n:ident),*) => { $($v struct $n(pub u64); impl $n { pub fn get(&self) -> u64 { self.0 } })* } }
+ids!(pub Open, pub(crate) Closed);
+mod hidden { pub enum Choice { Picked, Other } }
+pub use hidden::Choice::Picked;
+",
+	)?;
+	let (output, report) = run(temp.path(), &["--internal", "--rule", "missing-docs"])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	let found = |scope| {
+		let found = findings.iter().filter(|f| f["scope"] == scope);
+		let mut found: Vec<_> = found.filter_map(|f| f["subject"].as_str()).collect();
+		found.sort_unstable();
+		found
+	};
+	assert_eq!(
+		found("public"),
+		[
+			"calls::Open",
+			"calls::Open::0",
+			"calls::Open::get",
+			"calls::Picked"
+		]
+	);
+	assert_eq!(
+		found("internal"),
+		[
+			"calls::Closed",
+			"calls::Closed::0",
+			"calls::Closed::get",
+			"calls::hidden",
+			"calls::hidden::Choice",
+			"calls::hidden::Choice::Other",
+			"calls::ids",
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn a_private_module_selects_the_public_items_written_in_it() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"parts",
+		"mod state {
+			pub struct Shape;
+			impl Shape { pub fn swap(&self, a: u64, b: u64) { let _ = (a, b); } fn helper(&self) {} }
+		}
+		pub use state::Shape as Form;
+		pub fn elsewhere(a: u64, b: u64) { let _ = (a, b); }
+		",
+	)?;
+	let rules = ["--rule", "missing-docs", "--rule", "swappable-arguments"];
+	let scoped = [&["--module", "parts::state"][..], &rules].concat();
+	let (output, report) = run(temp.path(), &scoped)?;
+	assert_eq!(output.status.code(), Some(2), "{report}");
+
+	let (output, report) = run(temp.path(), &[&["--internal"][..], &scoped].concat())?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(
+		subjects(&report),
+		[
+			"parts::Form",
+			"parts::Form::swap",
+			"parts::Form::swap (a, b: u64)",
+			"parts::state",
+			"parts::state::Shape::helper",
+		]
+	);
+	// The private path selects, but callers cannot use it.
+	assert_eq!(report["findings"][0]["scope"], "public");
+	assert_eq!(
+		report["findings"][0]["paths"],
+		serde_json::json!(["parts::Form"])
 	);
 	Ok(())
 }

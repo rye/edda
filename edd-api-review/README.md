@@ -2,8 +2,9 @@
 
 Run `cargo run -p edd-api-review -- --workspace /path/to/workspace` to review a
 Rust workspace. The executable does not depend on Eddington-specific names.
-It reads library targets' compiler-generated public API descriptions; it does
-not independently compile files, run servers, or execute documentation tests.
+It reads the compiler's descriptions of library targets: their public API, and
+with `--internal` also their private items. It does not run servers or execute
+documentation tests.
 
 The tool supports Rust 1.100.0 and its matching rustdoc JSON format (0.61.0
 rustdoc-types); the target workspace needs an up-to-date `Cargo.lock`, because
@@ -12,7 +13,7 @@ producing empty reports. Analysis uses the target workspace's default features a
 host library targets, even if the workspace configures a different build
 target. It uses its own required Rustdoc JSON flags and per-review output
 directory; a missing description is a failure, not a cached result. It does
-not cover inactive configurations or private implementation details.
+not cover inactive configurations.
 
 Use repeated `-p package` flags to choose packages (all libraries by default),
 `--module package::public::nested` to choose an exposed module, and
@@ -22,8 +23,8 @@ categories intersect within selected packages. Public aliases count towards
 module selection; authored items are reported once even when several aliases
 reach them. A selected module includes everything it exports, also through
 globs such as `pub use super::*`. A known public module may have zero findings.
-An unmatched scope fails, including a file with no identifiable public authored
-items.
+An unmatched scope fails, including a file with no identifiable authored items
+of the reviewed scope.
 Generated items without a source span have no file or line.
 
 Use `--rule NAME` to select individual rules (all by default), and
@@ -36,8 +37,8 @@ rules as `off`, and ends with the status and the number of errors.
 stderr. A complete report contains status (`complete` or `violations`),
 toolchain, analyzed library package/target/feature coverage, scope, effective
 policy, and deterministically ordered findings. Each finding has package,
-rule, backend, severity, sorted public paths, workspace-relative file and line
-(or null), subject and explanation. The paths are not every route to an item:
+rule, backend, severity, scope, item kind (null for design rules), sorted paths,
+workspace-relative file and line (or null), subject and explanation. The paths are not every route to an item:
 there is one for each module and name that export it, through that module's
 shortest path, and those below a selected module. The subject has the shortest
 one. Compiler-internal item IDs are not
@@ -48,27 +49,34 @@ invocation or failed analysis. No LLM is required.
 
 ## Documentation inventory
 
-The `missing-docs` and `missing-examples` advisory rules inspect authored
-crate/module docs, functions and methods, types, fields, variants, traits and
-their associated items, constants, statics, aliases, and macros. Public paths
-come from the public compiler output, including reexports; no-span and derived
-items, foreign items, imports, trait implementation members (which inherit the
-trait contract), and compiler-synthesized impls are excluded. `--internal`
-adds a separate private-items compiler pass and reports implementation
-missing-docs findings (not examples) with `scope: "internal"`. Public findings
-are listed first. This second pass does not alter the design rules' public API
-inventory. Findings add `scope` and `kind`; existing design findings have
-scope public and kind null.
+`missing-docs` reports items without documentation text. `missing-examples`
+reports crates, functions, methods, types, traits and macros without a Rust
+example; fields, variants and other items do not need one. Both run by default,
+next to the design rules. Use `--rule` to run only some.
 
-The documentation check treats nonblank text outside fenced code blocks as
-prose; it cannot judge clarity, accuracy or completeness. The example check
-looks for nonempty Markdown Rust fences (including untagged Rust, no_run and
-edition flags), not ignored, non-Rust or compile-fail snippets. It flags
-crate docs and callable/constructible public entry points, not every field or
-variant. Indented code blocks and unusual Markdown formatting may require
-manual inspection. It does not prove an example compiles: run
-`cargo test --doc -p <library>` independently. Preserve the meaning of docs;
-use small synthetic examples instead of filler or live services.
+The inventory has crates, modules, types, fields, variants, functions, methods,
+traits and their associated items, constants, statics, aliases and macros. It
+leaves out reexports themselves, items of other crates, derived items, items
+without a source span, and `#[doc(hidden)]` items. It also leaves out the members
+of trait implementations, which inherit the documentation of the trait.
+
+`--internal` adds a second compiler pass with private items. It reports missing
+documentation, not examples, of items that callers cannot reach. These findings
+have the scope `internal`, come after the public ones, and have as their path
+the place where the item is written. All other findings have the scope `public`.
+The design rules never report internal items.
+
+With `--internal`, `--module` also accepts a private module. That selects the
+internal items in it, and the public items that are written in it and
+reexported elsewhere, for every rule. The paths of those items stay the public
+ones.
+
+Text outside fenced code blocks counts as documentation, whatever it says. An
+example is a fence with content that rustdoc compiles as Rust: one without a tag,
+or with tags such as `rust`, `no_run` or `should_panic`. Fences tagged `ignore`,
+`compile_fail` or with another language do not count. Indented code blocks count
+as text. The report does not run examples; `cargo test --doc -p <library>` does.
+A finding is a place to look, not a reason to add filler.
 
 ## Overlap with Clippy
 

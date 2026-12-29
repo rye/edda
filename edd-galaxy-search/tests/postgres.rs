@@ -9,13 +9,15 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, FarmingOrder,
-	HistorySearch, HotspotAnswer, HotspotSearch, MarketOrder, MarketSearch, MaterialFilter,
-	MaterialSearch, ModuleFilter, Near, Pad, Refused, Side, SignalFilter, StationRead,
-	StationSearch, SystemRead, SystemSearch, TradeSearch, Trader, find_bodies, find_changes,
-	find_hotspot_rings, find_hotspots, find_markets, find_material_farms, find_materials,
-	find_stations, find_systems, find_trades, list_terms, positions, read_batch, read_history,
-	read_station, read_system, read_systems, search_hotspots,
+	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, Checkpoint, DEFAULT_TIME, Execution,
+	FarmingOrder, Found, HistorySearch, HotspotAnswer, HotspotSearch, MarketOrder, MarketSearch,
+	MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, Side, SignalFilter,
+	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader, find_bodies,
+	find_changes, find_hotspot_rings, find_hotspots, find_markets, find_material_farms,
+	find_materials, find_stations, find_systems, find_systems_with_execution, find_trades,
+	governor::{Account, Decision, Limits, Outcome, Shadow},
+	list_terms, positions, read_batch, read_history, read_station, read_system, read_systems,
+	search_hotspots,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -1480,10 +1482,6 @@ async fn a_large_system_comes_in_pages() -> Result<()> {
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn observed_systems_walk_has_same_answer_and_coverage() -> Result<()> {
-	use edd_galaxy_search::{
-		Execution, find_systems_with_execution,
-		governor::{Account, Decision, Limits, Outcome, Shadow},
-	};
 	let mut galaxy = Galaxy::new(&[
 		system("Too Near", 1, [5.0, 0.0, 0.0], &json!({"population": 0})),
 		system("Eligible", 2, [23.0, 0.0, 0.0], &json!({"population": 100})),
@@ -1545,47 +1543,97 @@ async fn observed_systems_walk_has_same_answer_and_coverage() -> Result<()> {
 			.iter()
 			.all(|receipt| receipt.admission_wait.is_zero())
 	);
-	observed_systems_resume_and_refusal(db, &near, &filter, &shadow).await?;
+	observed_systems_resume_and_refusal(db, &filter, &shadow).await?;
 	Ok(())
 }
 
-async fn observed_systems_resume_and_refusal(
+/// Searches from 16 light-years on, first without and then with an observer, and
+/// checks that nothing differs. Answers what the observer saw of the shells.
+async fn resumed_alike(
 	db: &mut PgConnection,
 	near: &Near,
 	filter: &SystemSearch,
-	shadow: &edd_galaxy_search::governor::Shadow,
-) -> Result<()> {
-	use edd_galaxy_search::{
-		Checkpoint, Execution, find_systems_with_execution, governor::Account,
-	};
+	shadow: &Shadow,
+	time: Duration,
+) -> Result<(Result<Found>, Option<Checkpoint>, Vec<Outcome>)> {
 	let checkpoint = Checkpoint::new(*near, 16.0, vec![]);
 	let mut ordinary = Execution::resume(checkpoint.clone());
 	let mut observed = Execution::resume(checkpoint)
 		.with_systems_observer(shadow.systems(Account::verified([1; 16])));
-	let before =
-		find_systems_with_execution(db, filter, near, Duration::ZERO, &mut ordinary).await?;
-	let count = shadow.report().operations;
-	let after =
-		find_systems_with_execution(db, filter, near, Duration::ZERO, &mut observed).await?;
-	assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
-	assert_eq!(ordinary.take_checkpoint(), observed.take_checkpoint());
-	assert_eq!(shadow.report().operations, count);
+	let before = find_systems_with_execution(db, filter, near, time, &mut ordinary).await;
+	let earlier = shadow.report().operations;
+	let after = find_systems_with_execution(db, filter, near, time, &mut observed).await;
+	match (&before, &after) {
+		(Ok(before), Ok(after)) => {
+			assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
+		}
+		(Err(before), Err(after)) => assert_eq!(before.to_string(), after.to_string()),
+		_ => panic!("{before:?} became {after:?}"),
+	}
+	let left = observed.take_checkpoint();
+	assert_eq!(ordinary.take_checkpoint(), left);
+	let report = shadow.report();
+	assert_eq!(report.active, 0);
+	let seen = usize::try_from(report.operations - earlier)?;
+	let outcomes = report.recent.iter().rev().take(seen);
+	Ok((
+		after,
+		left,
+		outcomes.map(|receipt| receipt.outcome).collect(),
+	))
+}
+
+async fn observed_systems_resume_and_refusal(
+	db: &mut PgConnection,
+	filter: &SystemSearch,
+	shadow: &Shadow,
+) -> Result<()> {
+	// More rows than there are, so the walk goes on to the edge.
+	let near = &Near::new([0.0; 3], 50.0, 5)?;
+	let (found, left, outcomes) = resumed_alike(db, near, filter, shadow, DEFAULT_TIME).await?;
+	let found = found?;
+	assert!(found.search_complete);
+	assert_eq!(found.rows.len(), 1);
+	assert_eq!(left, None);
+	assert!(outcomes.len() >= 2, "{outcomes:?}");
+	assert!(outcomes.iter().all(|one| *one == Outcome::Complete));
+
+	// Without time for a shell there is nothing to observe.
+	let (found, left, outcomes) = resumed_alike(db, near, filter, shadow, Duration::ZERO).await?;
+	assert!(!found?.search_complete);
+	assert_eq!(left, Some(Checkpoint::new(*near, 16.0, vec![])));
+	assert_eq!(outcomes, []);
+
 	let invalid = SystemSearch {
 		min_population: Some(2),
 		max_population: Some(1),
 		..filter.clone()
 	};
-	let mut ordinary = Execution::ordinary();
-	let mut observed =
-		Execution::ordinary().with_systems_observer(shadow.systems(Account::verified([1; 16])));
-	let before = find_systems_with_execution(db, &invalid, near, DEFAULT_TIME, &mut ordinary)
-		.await
-		.unwrap_err();
-	let after = find_systems_with_execution(db, &invalid, near, DEFAULT_TIME, &mut observed)
-		.await
-		.unwrap_err();
-	assert!(before.is::<Refused>() && after.is::<Refused>());
-	assert_eq!(before.to_string(), after.to_string());
-	assert_eq!(shadow.report().operations, count);
+	let (refused, _, outcomes) = resumed_alike(db, near, &invalid, shadow, DEFAULT_TIME).await?;
+	assert!(refused.unwrap_err().is::<Refused>());
+	assert_eq!(outcomes, []);
+
+	// The name of the only match takes longer to read than the search may.
+	sqlx::raw_sql(
+		"CREATE OR REPLACE FUNCTION galaxy.system_name(address bigint, region smallint, name text)
+		RETURNS text LANGUAGE plpgsql VOLATILE AS $$ BEGIN
+			PERFORM pg_sleep(5);
+			RETURN name;
+		END $$",
+	)
+	.execute(&mut *db)
+	.await?;
+	let time = Duration::from_millis(500);
+	let (found, left, outcomes) = resumed_alike(db, near, filter, shadow, time).await?;
+	assert!(!found?.search_complete);
+	assert_eq!(left, Some(Checkpoint::new(*near, 16.0, vec![])));
+	assert_eq!(outcomes, [Outcome::Partial]);
+
+	sqlx::raw_sql("ALTER TABLE galaxy.system RENAME COLUMN population TO other")
+		.execute(&mut *db)
+		.await?;
+	let (failed, _, outcomes) = resumed_alike(db, near, filter, shadow, DEFAULT_TIME).await?;
+	failed.unwrap_err();
+	assert_eq!(outcomes, [Outcome::Error]);
 	Ok(())
 }

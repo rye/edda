@@ -8,10 +8,10 @@
 //! A search reads the map cells near the straight line and looks for a route in them.
 //! It reads more cells around those only while that can help.
 use crate::{Place, measure, near, refuse};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use atlas::{Atlas, Cell, Cells, Corridor, MOST_CELLS, Read};
 use graph::{Deadline, ENDLESS, Graph, Path, Star, Task};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use sqlx::PgConnection;
 use std::{
 	collections::HashMap,
@@ -193,30 +193,205 @@ pub enum RouteEnd {
 	End,
 }
 
-/// A route, or why there is none.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Route {
-	pub status: RouteStatus,
-	/// From the start to the end, both included. Empty if there is no route.
-	pub stops: Vec<RouteStop>,
-	pub jumps: Option<usize>,
-	/// The length of all jumps together.
-	pub distance_ly: Option<f64>,
+/// A completed search for a route, not a proof that a path exists or does not
+/// exist in the galaxy. Database and invalid-request errors are returned separately.
+///
+/// Match the result instead of interpreting independent nullable success fields:
+///
+/// ```
+/// use edd_galaxy_search::Route;
+/// fn search_was_interrupted(result: &Route) -> bool {
+///     match result {
+///         Route::Found(_) | Route::NotFoundInCorridor(_) => false,
+///         Route::OutOfTime(_) | Route::ReadLimit(_) => true,
+///     }
+/// }
+/// ```
+///
+/// Successful evidence cannot serve as the payload of a failed result:
+///
+/// ```compile_fail
+/// use edd_galaxy_search::{FoundRoute, Route};
+/// fn wrong(found: FoundRoute) -> Route {
+///     Route::OutOfTime(found)
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub enum Route {
+	/// A route through reported systems, with a nonempty itinerary.
+	Found(FoundRoute),
+	/// No path through the systems read in the corridor.
+	NotFoundInCorridor(FailedRoute),
+	/// The search exhausted its time before finding a path.
+	OutOfTime(FailedRoute),
+	/// The search reached its read limit before finding a path.
+	ReadLimit(FailedRoute),
+}
+
+/// An ordered, nonempty sequence of stops, beginning at the origin and ending
+/// at the destination. A same-system route contains one stop and no jumps.
+/// Distinct systems at the same position still count as separate stops.
+///
+/// Itineraries are produced by the route plotter. Callers can inspect the stops
+/// but cannot construct an empty itinerary or alter the stored metrics.
+///
+/// ```compile_fail
+/// use edd_galaxy_search::Itinerary;
+/// let empty = Itinerary { stops: vec![], distance_ly: 0.0 };
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Itinerary {
+	stops: Vec<RouteStop>,
+	// The graph accumulated this value in its search order. Preserve it rather
+	// than introducing a second floating-point sum at the wire boundary.
+	distance_ly: f64,
+}
+
+impl Itinerary {
+	/// Stops from origin to destination, including both endpoints.
+	#[must_use]
+	pub fn stops(&self) -> &[RouteStop] {
+		&self.stops
+	}
+
+	/// Consume the itinerary and return its ordered stops.
+	#[must_use]
+	pub fn into_stops(self) -> Vec<RouteStop> {
+		self.stops
+	}
+
+	/// The number of jumps, including any return to a previously visited system.
+	#[must_use]
+	pub fn jumps(&self) -> usize {
+		self.stops.len() - 1
+	}
+
+	/// Total length of all jumps in light-years, as accumulated by the plotter.
+	#[must_use]
+	pub fn distance_ly(&self) -> f64 {
+		self.distance_ly
+	}
+}
+
+/// A path found through the reported systems. The search may have stopped
+/// before ruling out a shorter path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundRoute {
+	/// The ordered route, including both ends.
+	pub itinerary: Itinerary,
+	/// Whether no route through reported systems can have fewer jumps.
+	pub is_fewest: bool,
+	/// Modeled jumps elapsed since the last scoopable star, measured at the destination.
+	/// None without a scoopable-star constraint; this is not a fuel-consumption model.
+	pub jumps_since_fuel: Option<u8>,
+	/// Evidence about the search, independent of which path it found.
+	pub evidence: RouteEvidence,
+}
+
+/// Evidence from a search that did not find a route. This does not establish
+/// that a path through the galaxy is impossible.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedRoute {
+	/// An end from which all reachable reported systems were considered, if known.
+	pub cut_off: Option<RouteEnd>,
+	/// The reachable reported system nearest the destination, if known.
+	pub nearest_reached: Option<NearestReached>,
+	/// Evidence available even when a path was not found.
+	pub evidence: RouteEvidence,
+}
+
+/// Facts common to successful and unsuccessful route searches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RouteEvidence {
+	/// Straight-line distance from origin to destination, in light-years.
 	pub straight_line_ly: f64,
 	/// No route can have fewer jumps than this, because of the straight line alone.
 	pub fewest_possible_jumps: usize,
-	/// Whether it is certain that no route through reported systems has fewer jumps.
-	/// If not, there may be one.
-	pub is_fewest: bool,
-	/// Jumps since the last star that gives fuel at the end of the route. Nothing
-	/// without `scoopable_every`.
-	pub jumps_since_fuel: Option<u8>,
-	/// If there is no route: the reported systems that this end can be reached from, or
-	/// that can be reached from it, end before the other one, however wide the corridor.
-	pub cut_off: Option<RouteEnd>,
-	/// If there is no route, the system nearest to the end that the ship can get to.
-	pub nearest_reached: Option<NearestReached>,
+	/// Coverage of the reported systems examined by the search.
 	pub searched: Searched,
+}
+
+impl Route {
+	/// The result category, also used by the flat JSON response and jump tables.
+	#[must_use]
+	pub fn status(&self) -> RouteStatus {
+		match self {
+			Self::Found(_) => RouteStatus::Found,
+			Self::NotFoundInCorridor(_) => RouteStatus::NotFoundInCorridor,
+			Self::OutOfTime(_) => RouteStatus::OutOfTime,
+			Self::ReadLimit(_) => RouteStatus::ReadLimit,
+		}
+	}
+
+	/// The successful search result, if the search found a path.
+	#[must_use]
+	pub fn found(&self) -> Option<&FoundRoute> {
+		match self {
+			Self::Found(found) => Some(found),
+			Self::NotFoundInCorridor(_) | Self::OutOfTime(_) | Self::ReadLimit(_) => None,
+		}
+	}
+
+	/// Evidence specific to an unsuccessful search, if no path was found.
+	#[must_use]
+	pub fn failure(&self) -> Option<&FailedRoute> {
+		match self {
+			Self::Found(_) => None,
+			Self::NotFoundInCorridor(failed)
+			| Self::OutOfTime(failed)
+			| Self::ReadLimit(failed) => Some(failed),
+		}
+	}
+
+	/// Facts available regardless of the result category.
+	#[must_use]
+	pub fn evidence(&self) -> &RouteEvidence {
+		match self {
+			Self::Found(found) => &found.evidence,
+			Self::NotFoundInCorridor(failed)
+			| Self::OutOfTime(failed)
+			| Self::ReadLimit(failed) => &failed.evidence,
+		}
+	}
+}
+
+/// The established flat HTTP/MCP response, for serialization only. Domain
+/// callers use the outcome variants instead of independent nullable fields.
+#[derive(Serialize)]
+struct RouteWire<'a> {
+	status: RouteStatus,
+	stops: &'a [RouteStop],
+	jumps: Option<usize>,
+	distance_ly: Option<f64>,
+	straight_line_ly: f64,
+	fewest_possible_jumps: usize,
+	is_fewest: bool,
+	jumps_since_fuel: Option<u8>,
+	cut_off: Option<RouteEnd>,
+	nearest_reached: Option<&'a NearestReached>,
+	searched: Searched,
+}
+
+impl Serialize for Route {
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		let evidence = self.evidence();
+		let found = self.found();
+		let failed = self.failure();
+		RouteWire {
+			status: self.status(),
+			stops: found.map_or(&[], |found| found.itinerary.stops()),
+			jumps: found.map(|found| found.itinerary.jumps()),
+			distance_ly: found.map(|found| found.itinerary.distance_ly()),
+			straight_line_ly: evidence.straight_line_ly,
+			fewest_possible_jumps: evidence.fewest_possible_jumps,
+			is_fewest: found.is_some_and(|found| found.is_fewest),
+			jumps_since_fuel: found.and_then(|found| found.jumps_since_fuel),
+			cut_off: failed.and_then(|failed| failed.cut_off),
+			nearest_reached: failed.and_then(|failed| failed.nearest_reached.as_ref()),
+			searched: evidence.searched,
+		}
+		.serialize(serializer)
+	}
 }
 
 /// A stop of a route. What nobody reported is null.
@@ -355,10 +530,10 @@ pub async fn plot_legs(
 	let legs: Vec<Route> = plots
 		.into_iter()
 		.map(|(leg, plot)| plot.answer(&leg, rules, &facts))
-		.collect();
+		.collect::<Result<_>>()?;
 	Ok(RouteLegs {
 		is_complete: legs.len() == stops.len() - 1
-			&& legs.iter().all(|leg| leg.status == RouteStatus::Found),
+			&& legs.iter().all(|leg| matches!(leg, Route::Found(_))),
 		legs,
 	})
 }
@@ -1128,9 +1303,54 @@ impl Plot {
 		}
 	}
 
-	fn answer(self, leg: &Leg, rules: &RouteRules, facts: &HashMap<i64, Facts>) -> Route {
-		let mut stops = Vec::new();
-		let stars = self.path.as_ref().map_or(&[][..], |path| &path.stars);
+	fn answer(self, leg: &Leg, rules: &RouteRules, facts: &HashMap<i64, Facts>) -> Result<Route> {
+		let evidence = RouteEvidence {
+			straight_line_ly: leg.straight(),
+			fewest_possible_jumps: leg.fewest(rules),
+			searched: self.searched,
+		};
+		if let Some(path) = self.path {
+			let jumps_since_fuel = rules.scoopable_every.map(|_| path.used);
+			return Ok(Route::Found(FoundRoute {
+				itinerary: Itinerary::from_path(path, leg, rules, facts)?,
+				is_fewest: self.is_fewest,
+				jumps_since_fuel,
+				evidence,
+			}));
+		}
+		let failed = FailedRoute {
+			cut_off: self.cut_off,
+			nearest_reached: self.nearest.map(|(star, jumps)| NearestReached {
+				system: stop(&star, facts),
+				jumps,
+				left_ly: star.distance(&leg.to),
+			}),
+			evidence,
+		};
+		Ok(match self.status {
+			RouteStatus::Found => bail!("route search reported success without a path"),
+			RouteStatus::NotFoundInCorridor => Route::NotFoundInCorridor(failed),
+			RouteStatus::OutOfTime => Route::OutOfTime(failed),
+			RouteStatus::ReadLimit => Route::ReadLimit(failed),
+		})
+	}
+}
+
+impl Itinerary {
+	/// Enrich the graph path with stop observations and preserve its accumulated
+	/// distance. A missing origin is an internal search error, not a no-path outcome.
+	fn from_path(
+		path: Path,
+		leg: &Leg,
+		rules: &RouteRules,
+		facts: &HashMap<i64, Facts>,
+	) -> Result<Self> {
+		ensure!(
+			!path.stars.is_empty(),
+			"route path must contain at least one stop"
+		);
+		let stars = path.stars;
+		let mut stops = Vec::with_capacity(stars.len());
 		for (number, star) in stars.iter().enumerate() {
 			let mut stop = stop(star, facts);
 			if let Some(before) = number.checked_sub(1).map(|before| &stars[before]) {
@@ -1145,27 +1365,10 @@ impl Plot {
 			}
 			stops.push(stop);
 		}
-		Route {
-			status: self.status,
+		Ok(Self {
 			stops,
-			jumps: self.path.as_ref().map(Path::jumps),
-			distance_ly: self.path.as_ref().map(|path| path.distance),
-			straight_line_ly: leg.straight(),
-			fewest_possible_jumps: leg.fewest(rules),
-			is_fewest: self.is_fewest,
-			jumps_since_fuel: self
-				.path
-				.as_ref()
-				.filter(|_| rules.scoopable_every.is_some())
-				.map(|path| path.used),
-			cut_off: self.cut_off,
-			nearest_reached: self.nearest.map(|(star, jumps)| NearestReached {
-				system: stop(&star, facts),
-				jumps,
-				left_ly: star.distance(&leg.to),
-			}),
-			searched: self.searched,
-		}
+			distance_ly: path.distance,
+		})
 	}
 }
 

@@ -4,8 +4,8 @@
 use anyhow::Result;
 use edd_galaxy_model::address::{Cube, SystemAddress};
 use edd_galaxy_search::{
-	Place, Refused, Route, RouteEnd, RouteRules, RouteStatus, count_jumps, locate, plot_legs,
-	plot_route,
+	FailedRoute, Itinerary, Place, Refused, Route, RouteEnd, RouteRules, RouteStatus, count_jumps,
+	locate, plot_legs, plot_route,
 };
 use edd_galaxy_store::install;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -51,8 +51,24 @@ async fn start() -> Result<(IsolatedPostgres, IsolatedDatabase, PgConnection)> {
 	Ok((server, database, db))
 }
 
+fn itinerary(route: &Route) -> &Itinerary {
+	&route.found().unwrap().itinerary
+}
+
+fn failed(route: &Route) -> &FailedRoute {
+	route.failure().unwrap()
+}
+
+fn jump_count(route: &Route) -> Option<usize> {
+	route.found().map(|found| found.itinerary.jumps())
+}
+
 fn along(route: &Route) -> Vec<f64> {
-	route.stops.iter().map(|stop| stop.position_ly[0]).collect()
+	itinerary(route)
+		.stops()
+		.iter()
+		.map(|stop| stop.position_ly[0])
+		.collect()
 }
 
 #[tokio::test]
@@ -73,20 +89,30 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 	}
 	let plain = RouteRules::new(37.0);
 	let route = plot_route(&mut db, from, to, &plain, TIME).await?;
-	assert_eq!(route.status, RouteStatus::Found);
+	assert_eq!(route.status(), RouteStatus::Found);
 	assert_eq!(along(&route), [0.0, 30.0, 65.0, 100.0]);
-	assert_eq!((route.jumps, route.fewest_possible_jumps), (Some(3), 3));
-	assert!(route.is_fewest);
-	assert_eq!(route.distance_ly, Some(100.0));
-	let jumps: Vec<_> = route.stops.iter().map(|stop| stop.jump_ly).collect();
+	assert_eq!(
+		(jump_count(&route), route.evidence().fewest_possible_jumps),
+		(Some(3), 3)
+	);
+	assert!(route.found().is_some_and(|found| found.is_fewest));
+	assert_eq!(itinerary(&route).distance_ly(), 100.0);
+	let jumps: Vec<_> = itinerary(&route)
+		.stops()
+		.iter()
+		.map(|stop| stop.jump_ly)
+		.collect();
 	assert_eq!(jumps, [None, Some(30.0), Some(35.0), Some(35.0)]);
 	// Only a plotted route knows the third stop: no class, no fuel, no date.
-	let unknown = &route.stops[2];
+	let unknown = &itinerary(&route).stops()[2];
 	assert_eq!((unknown.scoopable, unknown.updated_at), (None, None));
 	assert_eq!(unknown.star_class, None);
-	assert_eq!(route.stops[1].scoopable, Some(false));
-	assert_eq!(route.stops[1].star_class.as_deref(), Some("L"));
-	assert_eq!(route.jumps_since_fuel, None);
+	assert_eq!(itinerary(&route).stops()[1].scoopable, Some(false));
+	assert_eq!(
+		itinerary(&route).stops()[1].star_class.as_deref(),
+		Some("L")
+	);
+	assert_eq!(route.found().unwrap().jumps_since_fuel, None);
 
 	let fuel = RouteRules {
 		scoopable_every: Some(2),
@@ -94,8 +120,11 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 	};
 	let route = plot_route(&mut db, from, to, &fuel, TIME).await?;
 	assert_eq!(along(&route), [0.0, 25.0, 50.0, 75.0, 100.0]);
-	assert_eq!(route.jumps_since_fuel, Some(2));
-	assert!(route.is_fewest, "the whole space of a shorter one was read");
+	assert_eq!(route.found().unwrap().jumps_since_fuel, Some(2));
+	assert!(
+		route.found().is_some_and(|found| found.is_fewest),
+		"the whole space of a shorter one was read"
+	);
 	// Nothing after the second star has fuel, and the neutron star is no stop.
 	let careful = RouteRules {
 		scoopable_every: Some(1),
@@ -103,10 +132,10 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 		..plain.clone()
 	};
 	let route = plot_route(&mut db, from, to, &careful, TIME).await?;
-	assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
-	assert_eq!(route.stops.len(), 0);
-	assert_eq!(route.cut_off, Some(RouteEnd::Start));
-	let nearest = route.nearest_reached.unwrap();
+	assert_eq!(route.status(), RouteStatus::NotFoundInCorridor);
+	assert!(route.found().is_none());
+	assert_eq!(failed(&route).cut_off, Some(RouteEnd::Start));
+	let nearest = failed(&route).nearest_reached.as_ref().unwrap();
 	assert_eq!((nearest.system.position_ly[0], nearest.jumps), (50.0, 2));
 
 	// A boost from the neutron star, which is behind the start, saves a jump.
@@ -118,8 +147,8 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 	};
 	let route = plot_route(&mut db, from, to, &boosted, TIME).await?;
 	assert_eq!(along(&route), [0.0, 5.0, 100.0]);
-	assert_eq!(route.stops[2].boost, Some(4.0));
-	assert_eq!(route.stops[1].boost, None);
+	assert_eq!(itinerary(&route).stops()[2].boost, Some(4.0));
+	assert_eq!(itinerary(&route).stops()[1].boost, None);
 
 	// The first jump can be shorter, and an end can be cut off.
 	let heavy = RouteRules {
@@ -127,17 +156,40 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 		..plain.clone()
 	};
 	let route = plot_route(&mut db, from, to, &heavy, TIME).await?;
-	assert_eq!(route.cut_off, Some(RouteEnd::Start));
-	assert_eq!(route.nearest_reached.unwrap().jumps, 0);
+	assert_eq!(failed(&route).cut_off, Some(RouteEnd::Start));
+	assert_eq!(failed(&route).nearest_reached.as_ref().unwrap().jumps, 0);
 	let island = add(&mut db, place(9, [100.0, 200.0, 0.0]), Some(G)).await?;
 	let route = plot_route(&mut db, from, island, &plain, TIME).await?;
-	assert!(route.cut_off.is_some());
+	assert!(failed(&route).cut_off.is_some());
 
+	Box::pin(bounds_and_direct_routes(&mut db, from, to, &plain)).await?;
+	Box::pin(legs_and_tables(&mut db)).await?;
+	drop(database);
+	Ok(())
+}
+
+/// Direct and same-system paths, invalid requests, and a timeout.
+async fn bounds_and_direct_routes(
+	db: &mut PgConnection,
+	from: Place,
+	to: Place,
+	plain: &RouteRules,
+) -> Result<()> {
 	// One jump, none, and one that is too far to ask for.
-	let route = plot_route(&mut db, from, place(3, [30.0, 0.0, 0.0]), &plain, TIME).await?;
-	assert_eq!((route.jumps, route.is_fewest), (Some(1), true));
-	let route = plot_route(&mut db, from, from, &plain, TIME).await?;
-	assert_eq!((route.jumps, route.stops.len()), (Some(0), 1));
+	let route = plot_route(db, from, place(3, [30.0, 0.0, 0.0]), plain, TIME).await?;
+	assert_eq!(
+		(
+			jump_count(&route),
+			route.found().is_some_and(|found| found.is_fewest)
+		),
+		(Some(1), true)
+	);
+	let route = plot_route(db, from, from, plain, TIME).await?;
+	assert_eq!(
+		(jump_count(&route), itinerary(&route).stops().len()),
+		(Some(0), 1)
+	);
+
 	for (to, rules) in [
 		(place(10, [6000.0, 0.0, 0.0]), plain.clone()),
 		(place(10, [4000.0, 0.0, 0.0]), RouteRules::new(5.0)),
@@ -151,18 +203,14 @@ async fn a_route_goes_through_reported_systems() -> Result<()> {
 			},
 		),
 	] {
-		let refused = plot_route(&mut db, from, to, &rules, TIME)
-			.await
-			.unwrap_err();
+		let refused = plot_route(db, from, to, &rules, TIME).await.unwrap_err();
 		assert!(refused.is::<Refused>(), "{refused}");
 	}
 
 	// Without time, or with a table that is locked, the answer says so.
-	let late = plot_route(&mut db, from, to, &plain, Duration::ZERO).await?;
-	assert_eq!(late.status, RouteStatus::OutOfTime);
-	assert_eq!(late.searched.corridor_ly, 0.0);
-	Box::pin(legs_and_tables(&mut db)).await?;
-	drop(database);
+	let late = plot_route(db, from, to, plain, Duration::ZERO).await?;
+	assert_eq!(late.status(), RouteStatus::OutOfTime);
+	assert_eq!(late.evidence().searched.corridor_ly, 0.0);
 	Ok(())
 }
 
@@ -177,7 +225,7 @@ async fn legs_and_tables(db: &mut PgConnection) -> Result<()> {
 	let rules = RouteRules::new(10.0);
 	let some = [stops[0], stops[3], stops[8], stops[8], stops[7]];
 	let route = plot_legs(db, &some, &rules, TIME).await?;
-	let jumps: Vec<_> = route.legs.iter().map(|leg| leg.jumps).collect();
+	let jumps: Vec<_> = route.legs.iter().map(jump_count).collect();
 	assert_eq!(jumps, [Some(3), Some(5), Some(0), Some(1)]);
 	assert!(route.is_complete);
 	// The tank goes on from leg to leg: three jumps, then one more to the next fuel.
@@ -186,7 +234,11 @@ async fn legs_and_tables(db: &mut PgConnection) -> Result<()> {
 		..rules.clone()
 	};
 	let route = plot_legs(db, &some, &fuel(4), TIME).await?;
-	let used: Vec<_> = route.legs.iter().map(|leg| leg.jumps_since_fuel).collect();
+	let used: Vec<_> = route
+		.legs
+		.iter()
+		.map(|leg| leg.found().unwrap().jumps_since_fuel)
+		.collect();
 	assert_eq!(used, [Some(3), Some(0), Some(0), Some(1)]);
 	let route = plot_legs(db, &some, &fuel(3), TIME).await?;
 	assert!(!route.is_complete);
@@ -239,14 +291,23 @@ async fn a_crowded_cell_and_a_locked_table_are_admitted() -> Result<()> {
 		let route = plot_route(&mut db, from, to, &rules, TIME).await?;
 		if last == 2_000 {
 			// It reads them all before it calls that certain.
-			assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
-			assert_eq!(route.searched.crowded_cells, 0);
-			assert_eq!(route.cut_off, Some(RouteEnd::Start));
+			assert_eq!(route.status(), RouteStatus::NotFoundInCorridor);
+			assert_eq!(route.evidence().searched.crowded_cells, 0);
+			assert_eq!(failed(&route).cut_off, Some(RouteEnd::Start));
 		} else {
-			assert_eq!(route.searched.crowded_cells, 1, "{:?}", route.searched);
-			assert!(route.searched.systems < 500_000, "{:?}", route.searched);
-			assert_eq!(route.cut_off, None, "not every system was read");
-			assert_ne!(route.status, RouteStatus::Found);
+			assert_eq!(
+				route.evidence().searched.crowded_cells,
+				1,
+				"{:?}",
+				route.evidence().searched
+			);
+			assert!(
+				route.evidence().searched.systems < 500_000,
+				"{:?}",
+				route.evidence().searched
+			);
+			assert_eq!(failed(&route).cut_off, None, "not every system was read");
+			assert_ne!(route.status(), RouteStatus::Found);
 		}
 	}
 	// The end has its name from its address, if the sector is known.
@@ -259,7 +320,7 @@ async fn a_crowded_cell_and_a_locked_table_are_admitted() -> Result<()> {
 		.await?;
 	let route = plot_route(&mut db, from, to, &RouteRules::new(80.0), TIME).await?;
 	assert_eq!(
-		route.status,
+		route.status(),
 		RouteStatus::ReadLimit,
 		"it reads only systems, but not all of them"
 	);
@@ -335,17 +396,17 @@ async fn short_jumps_go_through_all_of_a_crowded_cell() -> Result<()> {
 		let rules = RouteRules::new(range);
 		let route = plot_route(&mut db, from, to, &rules, TIME).await?;
 		assert_eq!(
-			route.status,
+			route.status(),
 			RouteStatus::Found,
 			"{range} {:?}",
-			route.searched
+			route.evidence().searched
 		);
-		let jumps = route.jumps.unwrap();
+		let jumps = jump_count(&route).unwrap();
 		assert!(
 			jumps >= best && jumps * 20 <= best * 21,
 			"{range}: {jumps}, {best}"
 		);
-		assert!(!route.is_fewest || jumps == best);
+		assert!(!route.found().is_some_and(|found| found.is_fewest) || jumps == best);
 		let table = count_jumps(&mut db, &[from, to], &rules, TIME).await?;
 		let jumps = usize::from(table.jumps[0][1].unwrap());
 		assert!(
@@ -356,9 +417,9 @@ async fn short_jumps_go_through_all_of_a_crowded_cell() -> Result<()> {
 	// Jumps that are too short even with all of them.
 	let rules = RouteRules::new(3.0);
 	let route = plot_route(&mut db, from, to, &rules, TIME).await?;
-	assert_eq!(route.status, RouteStatus::NotFoundInCorridor);
-	assert_eq!(route.searched.crowded_cells, 0);
-	assert!(route.cut_off.is_some());
+	assert_eq!(route.status(), RouteStatus::NotFoundInCorridor);
+	assert_eq!(route.evidence().searched.crowded_cells, 0);
+	assert!(failed(&route).cut_off.is_some());
 	Ok(())
 }
 
@@ -420,7 +481,7 @@ async fn a_table_of_far_stops_has_what_is_near() -> Result<()> {
 	assert_eq!(table.jumps[0][3], Some(1));
 	assert_eq!(table.jumps[0][32], None);
 	let route = plot_route(&mut db, groups[0], groups[32], &rules, limit).await?;
-	assert_eq!(route.cut_off, Some(RouteEnd::Start));
+	assert_eq!(failed(&route).cut_off, Some(RouteEnd::Start));
 	Ok(())
 }
 
@@ -449,11 +510,11 @@ async fn each_leg_of_a_trip_can_read_as_much_as_a_route() -> Result<()> {
 		stops.push(place(u64::from(leg) + 1_000, [start + 400.0, 0.0, 0.0]));
 	}
 	let trip = plot_legs(&mut db, &stops, &rules, TIME).await?;
-	let jumps: Vec<_> = trip.legs.iter().map(|leg| leg.jumps).collect();
+	let jumps: Vec<_> = trip.legs.iter().map(jump_count).collect();
 	assert_eq!(jumps, [Some(8); 20]);
 	assert!(trip.is_complete);
 	let last = plot_route(&mut db, stops[19], stops[20], &rules, TIME).await?;
-	assert_eq!(last.stops, trip.legs[19].stops);
+	assert_eq!(itinerary(&last).stops(), itinerary(&trip.legs[19]).stops());
 
 	// Two ways that end far off the line, farther than can be looked at.
 	let (from, to) = (
@@ -467,9 +528,14 @@ async fn each_leg_of_a_trip_can_read_as_much_as_a_route() -> Result<()> {
 		add(&mut db, place(number + 1, [2_500.0, -off, 9_000.0]), None).await?;
 	}
 	let route = plot_route(&mut db, from, to, &rules, TIME).await?;
-	assert_eq!(route.status, RouteStatus::ReadLimit, "{:?}", route.searched);
-	assert!(route.searched.corridor_ly > 200.0);
-	assert!(route.nearest_reached.is_some());
+	assert_eq!(
+		route.status(),
+		RouteStatus::ReadLimit,
+		"{:?}",
+		route.evidence().searched
+	);
+	assert!(route.evidence().searched.corridor_ly > 200.0);
+	assert!(failed(&route).nearest_reached.is_some());
 	Ok(())
 }
 
@@ -492,10 +558,18 @@ async fn a_slow_disk_leaves_what_was_read() -> Result<()> {
 	let (from, to) = (place(1, [0.0; 3]), place(200, [2_985.0, 0.0, 0.0]));
 	let rules = RouteRules::new(16.0);
 	let route = plot_route(&mut db, from, to, &rules, Duration::from_secs(4)).await?;
-	assert_eq!(route.status, RouteStatus::OutOfTime);
-	assert!(route.searched.systems > 20, "{:?}", route.searched);
-	assert!(route.nearest_reached.unwrap().jumps > 10);
-	assert_eq!(route.searched.corridor_ly, 0.0, "it is not all of any");
+	assert_eq!(route.status(), RouteStatus::OutOfTime);
+	assert!(
+		route.evidence().searched.systems > 20,
+		"{:?}",
+		route.evidence().searched
+	);
+	assert!(failed(&route).nearest_reached.as_ref().unwrap().jumps > 10);
+	assert_eq!(
+		route.evidence().searched.corridor_ly,
+		0.0,
+		"it is not all of any"
+	);
 	Ok(())
 }
 
@@ -598,13 +672,13 @@ async fn measure(name: &str, per_cell: f64, wide: f64) -> Result<()> {
 		println!(
 			"{name:8} {length:5} ly {what:14} {:5} ms {:?} jumps {:?}/{} sure {} corridor {:.0} systems {} crowded {}",
 			start.elapsed().as_millis(),
-			route.status,
-			route.jumps,
-			route.fewest_possible_jumps,
-			route.is_fewest,
-			route.searched.corridor_ly,
-			route.searched.systems,
-			route.searched.crowded_cells,
+			route.status(),
+			jump_count(&route),
+			route.evidence().fewest_possible_jumps,
+			route.found().is_some_and(|found| found.is_fewest),
+			route.evidence().searched.corridor_ly,
+			route.evidence().searched.systems,
+			route.evidence().searched.crowded_cells,
 		);
 	}
 	measure_tables(name, wide, &mut db).await
@@ -636,8 +710,10 @@ async fn measure_tables(name: &str, wide: f64, db: &mut PgConnection) -> Result<
 			trip.legs.len(),
 			start.elapsed().as_millis(),
 			trip.is_complete,
-			trip.legs.iter().filter_map(|leg| leg.jumps).sum::<usize>(),
-			trip.legs.last().map_or(0, |leg| leg.searched.systems),
+			trip.legs.iter().filter_map(jump_count).sum::<usize>(),
+			trip.legs
+				.last()
+				.map_or(0, |leg| leg.evidence().searched.systems),
 		);
 		for (what, rules) in [
 			("50 ly", plain.clone()),

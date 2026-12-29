@@ -378,6 +378,13 @@ async fn request_context_keeps_the_commander_selected_at_extraction() {
 	// selection, including the same Arc for lease identity and execution.
 	assert!(Arc::ptr_eq(context.entry.as_ref().unwrap(), &original));
 	context.require_explicit_choice().unwrap();
+	let hide = json!({"center": [0, 0, 0], "filter": {"hide_completed": true}}).to_string();
+	let refused = search_for(&galaxy, "bodies", &context, hide.as_bytes(), None).await;
+	assert_eq!(
+		refused.unwrap_err().1.0["error"],
+		"typed_galaxy_unavailable",
+		"the search reads the journal of that commander, and does not choose again"
+	);
 	let ambiguous = RequestContext::from_request_parts(&mut extract(""), &galaxy)
 		.await
 		.unwrap();
@@ -574,6 +581,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	routes_to_a_system(&router).await;
 	valuable_bodies(&router, &mut writer).await?;
 	names_by_their_start(&router).await;
+	finished_bodies(&database, &mut writer).await?;
 	readers_with_other_rights_are_refused(&database, &mut db, &app, &query).await?;
 	failures_are_told_apart(&mut db).await?;
 	pg.stop().await?;
@@ -628,6 +636,52 @@ async fn valuable_bodies(router: &Router, writer: &mut Writer) -> anyhow::Result
 				assert_eq!(row["system"]["name"], "Sol");
 				assert_eq!(row["value_cr"], 1_229_057);
 				assert_eq!(row["distance_ly"], 5.0);
+			}
+		}
+	}
+	Ok(())
+}
+
+/// A search leaves out a body that the commander's journal says is finished, and
+/// tells how far that journal goes. A plain search does neither.
+async fn finished_bodies(database: &IsolatedDatabase, writer: &mut Writer) -> anyhow::Result<()> {
+	let at = "2026-01-02T00:00:00Z";
+	let body = |id: u64| {
+		json!({"id64": (id << 55) + 2, "bodyId": id, "name": format!("Synthetic {id}"),
+			"type": "Planet", "subType": "Rocky body", "isLandable": true, "updateTime": at,
+			"signals": {"signals": {"$SAA_SignalType_Biological;": 1}, "genuses": [STRATUM],
+				"updateTime": at}})
+	};
+	let record = json!({
+		"id64": 2, "name": "Synthetic", "date": at, "coords": {"x": 0, "y": 0, "z": 50},
+		"bodies": [body(5), body(6)],
+	});
+	writer
+		.reports(vec![spansh::read(record.to_string().as_bytes())?])
+		.await?;
+	let temp = Temp::new();
+	let options = database.options().username("typed_reader");
+	let reader = GalaxyReader::with_options(options, false);
+	let router = routes(&organics_app(&temp), Some(reader));
+	for path in [API, DASHBOARD] {
+		for (hide, expected) in [
+			(false, vec!["Synthetic 5", "Synthetic 6"]),
+			(true, vec!["Synthetic 6"]),
+		] {
+			let query = json!({"center": [0, 0, 50], "radius_ly": 1,
+				"filter": {"signals": [{"name": "stratum"}], "hide_completed": hide}});
+			let response = call(&router, &format!("{path}/bodies"), &query).await;
+			assert_eq!(response.status(), StatusCode::OK, "{path} {hide}");
+			let value = json_body(response).await;
+			assert_eq!(value["search_complete"], true, "{value}");
+			let rows = value["rows"].as_array().unwrap();
+			let names: Vec<_> = rows.iter().map(|row| &row["name"]).collect();
+			assert_eq!(names, expected, "{path} {hide}: {value}");
+			let coverage = value.get("analyzed_genera_reports");
+			assert_eq!(coverage.is_some(), hide, "{value}");
+			if let Some(coverage) = coverage {
+				assert_eq!(coverage["bodies"], 1, "{coverage}");
+				assert_eq!(coverage["analyses_may_be_missing"], false, "{coverage}");
 			}
 		}
 	}

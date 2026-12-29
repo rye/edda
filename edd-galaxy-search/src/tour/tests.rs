@@ -19,6 +19,10 @@ fn a_request_has_to_make_sense() {
 	search(json!({"aim": "scenic_route", "minutes": null, "to_system": "Sol"}))
 		.check()
 		.unwrap();
+	let largest = "36028797018963967";
+	search(json!({"stops": [{"address": largest}], "dropped": [largest]}))
+		.check()
+		.unwrap();
 	for (fields, hint) in [
 		(json!({"aim": "scenic_route"}), "to_system"),
 		(json!({"minutes": null}), "minutes"),
@@ -33,6 +37,12 @@ fn a_request_has_to_make_sense() {
 			"one stop",
 		),
 		(json!({"dropped": ["-1"]}), "address"),
+		// One more than the largest address of a system.
+		(
+			json!({"stops": [{"address": "36028797018963968"}]}),
+			"address",
+		),
+		(json!({"dropped": ["36028797018963968"]}), "address"),
 		(json!({"rules": {"jump_range_ly": 0}}), "1 to 500"),
 	] {
 		let refused = search(fields).check().unwrap_err().to_string();

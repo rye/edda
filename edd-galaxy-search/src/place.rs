@@ -195,6 +195,16 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 ///
 /// The argument must represent a system, not a raw market or body ID.
 ///
+/// ```no_run
+/// use edd_galaxy_model::address::SystemAddress;
+/// use edd_galaxy_search::read_system;
+/// async fn right(db: &mut sqlx::PgConnection, system: SystemAddress) {
+///     let _ = read_system(db, system).await;
+/// }
+/// ```
+///
+/// The same call with a plain integer does not compile:
+///
 /// ```compile_fail
 /// use edd_galaxy_search::read_system;
 /// async fn wrong(db: &mut sqlx::PgConnection, station_id: i64) {

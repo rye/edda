@@ -509,6 +509,16 @@ async fn no_caller_gets_more_by_claiming_to_be_somebody() {
 			let (_, answer) = post_json(&fixture.router, &path, &[(name, value)], &query).await;
 			assert_eq!(answer["reason"], reason, "{name}");
 		}
+		let hidden = json!({"center": [0,0,0], "limit": 3, "filter": {"hide_completed": true}});
+		let (status, answer) = post_json(
+			&fixture.router,
+			&format!("{PUBLIC}/bodies"),
+			&[(name, value)],
+			&hidden,
+		)
+		.await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+		assert_eq!(answer["reason"], "needs_private_data", "{name}");
 	}
 	let query = json!({"center": [0, 0, 0]});
 	for parameters in ["commander=local", "owner=1", ""] {
@@ -1008,6 +1018,17 @@ async fn everyone_keeps_their_rights_and_the_public_gets_only_its_searches() -> 
 			(status, &answer["reason"]),
 			(StatusCode::BAD_REQUEST, &json!("needs_private_data"))
 		);
+	}
+	// A valid account session or reader credential cannot make public body
+	// searches acquire private analysis evidence.
+	let hidden = json!({"center": [0,0,0], "limit": 3, "filter": {"hide_completed": true}});
+	for headers in &callers {
+		let (status, answer) = post_json(&on, &format!("{PUBLIC}/bodies"), headers, &hidden).await;
+		assert_eq!(
+			(status, &answer["reason"]),
+			(StatusCode::BAD_REQUEST, &json!("needs_private_data"))
+		);
+		assert!(answer.get("analyzed_genera_reports").is_none());
 	}
 	let (_, counted) = {
 		let request = Request::get("/v1/dashboard/galaxy/search-requests")

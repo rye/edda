@@ -348,31 +348,89 @@ fn organics_app(temp: &Temp) -> App {
 }
 
 #[tokio::test]
+async fn request_context_keeps_the_commander_selected_at_extraction() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let commanders: commanders::Commanders = app.clone().into();
+	let galaxy = Galaxy::new(
+		&commanders,
+		None,
+		crate::search_metrics::SearchMetrics::new(),
+	);
+	let original = commanders.choose(None).unwrap();
+	let extract = |query: &str| {
+		Request::get(format!("/v1/galaxy/search/bodies{query}"))
+			.header(header::AUTHORIZATION, format!("Bearer {READER}"))
+			.header("x-account-id", uuid::Uuid::new_v4().to_string())
+			.body(Body::empty())
+			.unwrap()
+			.into_parts()
+			.0
+	};
+	// The transport already authorizes the bearer; extraction itself does not
+	// require an account or look at journal data.
+	let context = RequestContext::from_request_parts(&mut extract(""), &galaxy)
+		.await
+		.unwrap();
+	assert!(
+		context.account.is_none(),
+		"a reader bearer and header do not establish an account"
+	);
+	let mut added = commanders::Entry::from(app);
+	added.id = edd_domain::CommanderId::new("another").unwrap();
+	commanders.add(added);
+	// The default has become ambiguous, but this request retains its original
+	// selection, including the same Arc for lease identity and execution.
+	assert!(Arc::ptr_eq(context.entry.as_ref().unwrap(), &original));
+	context.require_explicit_choice().unwrap();
+	let hide = json!({"center": [0, 0, 0], "filter": {"hide_completed": true}}).to_string();
+	let refused = search_for(&galaxy, "bodies", &context, hide.as_bytes(), None, None).await;
+	assert_eq!(
+		refused.unwrap_err().1.0["error"],
+		"typed_galaxy_unavailable",
+		"the search reads the journal of that commander, and does not choose again"
+	);
+	let ambiguous = RequestContext::from_request_parts(&mut extract(""), &galaxy)
+		.await
+		.unwrap();
+	assert!(ambiguous.entry.is_err());
+	ambiguous.require_explicit_choice().unwrap();
+	let invalid = RequestContext::from_request_parts(&mut extract("?commander=missing"), &galaxy)
+		.await
+		.unwrap();
+	assert_eq!(
+		invalid.require_explicit_choice().unwrap_err().0,
+		StatusCode::NOT_FOUND
+	);
+	let explicit = RequestContext::from_request_parts(&mut extract("?commander=another"), &galaxy)
+		.await
+		.unwrap();
+	assert_eq!(explicit.entry.unwrap().id.as_str(), "another");
+}
+
+#[tokio::test]
 async fn only_a_search_that_hides_finished_bodies_reads_the_analyses() {
 	let temp = Temp::new();
 	let app = organics_app(&temp);
-	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
-	// Whatever a caller could have set is replaced.
-	hide.analyzed_genera = Some(Arc::new(search::AnalyzedGenera {
-		bodies: [((2, 6), [120].into())].into(),
-		coverage: json!({}),
-	}));
-	let coverage = add_analyses(Ok(&app), &mut hide).await.unwrap().unwrap();
-	let analyzed = hide.analyzed_genera.as_ref().unwrap();
+	let hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
+	let resolved = resolve_analyses(Ok(&app), &hide).await.unwrap();
+	let analyzed = resolved.analyses().unwrap();
 	assert_eq!(
 		analyzed.bodies,
 		[((2, 5), [104, 120].into())].into(),
 		"analyses count after a sale; samples do not"
 	);
-	assert_eq!(coverage["bodies"], 1);
-	assert_eq!(coverage["analyses_may_be_missing"], false);
+	assert_eq!(analyzed.coverage["bodies"], 1);
+	assert_eq!(analyzed.coverage["analyses_may_be_missing"], false);
 
-	let mut plain = BodySearch {
-		analyzed_genera: hide.analyzed_genera.clone(),
-		..BodySearch::default()
-	};
-	assert_eq!(add_analyses(Ok(&app), &mut plain).await.unwrap(), None);
-	assert!(plain.analyzed_genera.is_none(), "nothing private to read");
+	let unavailable = fail(FailureKind::Unavailable, "commander_unavailable");
+	let plain = resolve_analyses(Err(unavailable), &BodySearch::default())
+		.await
+		.unwrap();
+	assert!(plain.analyses().is_none(), "nothing private to read");
+	let refused = resolve_analyses(Err(unavailable), &hide).await.unwrap_err();
+	assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(refused.1.0["error"], "commander_unavailable");
 }
 
 #[tokio::test]
@@ -387,9 +445,9 @@ async fn a_reset_journal_hides_nothing() {
 		],
 	)
 	.unwrap();
-	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
-	add_analyses(Ok(&app), &mut hide).await.unwrap();
-	assert!(hide.analyzed_genera.unwrap().bodies.is_empty());
+	let hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
+	let resolved = resolve_analyses(Ok(&app), &hide).await.unwrap();
+	assert!(resolved.analyses().unwrap().bodies.is_empty());
 }
 
 #[tokio::test]
@@ -535,6 +593,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	routes_to_a_system(&router).await;
 	valuable_bodies(&router, &mut writer).await?;
 	names_by_their_start(&router).await;
+	finished_bodies(&database, &mut writer).await?;
 	readers_with_other_rights_are_refused(&database, &mut db, &app, &query).await?;
 	failures_are_told_apart(&mut db).await?;
 	pg.stop().await?;
@@ -589,6 +648,52 @@ async fn valuable_bodies(router: &Router, writer: &mut Writer) -> anyhow::Result
 				assert_eq!(row["system"]["name"], "Sol");
 				assert_eq!(row["value_cr"], 1_229_057);
 				assert_eq!(row["distance_ly"], 5.0);
+			}
+		}
+	}
+	Ok(())
+}
+
+/// A search leaves out a body that the commander's journal says is finished, and
+/// tells how far that journal goes. A plain search does neither.
+async fn finished_bodies(database: &IsolatedDatabase, writer: &mut Writer) -> anyhow::Result<()> {
+	let at = "2026-01-02T00:00:00Z";
+	let body = |id: u64| {
+		json!({"id64": (id << 55) + 2, "bodyId": id, "name": format!("Synthetic {id}"),
+			"type": "Planet", "subType": "Rocky body", "isLandable": true, "updateTime": at,
+			"signals": {"signals": {"$SAA_SignalType_Biological;": 1}, "genuses": [STRATUM],
+				"updateTime": at}})
+	};
+	let record = json!({
+		"id64": 2, "name": "Synthetic", "date": at, "coords": {"x": 0, "y": 0, "z": 50},
+		"bodies": [body(5), body(6)],
+	});
+	writer
+		.reports(vec![spansh::read(record.to_string().as_bytes())?])
+		.await?;
+	let temp = Temp::new();
+	let options = database.options().username("typed_reader");
+	let reader = GalaxyReader::with_options(options, false);
+	let router = routes(&organics_app(&temp), Some(reader));
+	for path in [API, DASHBOARD] {
+		for (hide, expected) in [
+			(false, vec!["Synthetic 5", "Synthetic 6"]),
+			(true, vec!["Synthetic 6"]),
+		] {
+			let query = json!({"center": [0, 0, 50], "radius_ly": 1,
+				"filter": {"signals": [{"name": "stratum"}], "hide_completed": hide}});
+			let response = call(&router, &format!("{path}/bodies"), &query).await;
+			assert_eq!(response.status(), StatusCode::OK, "{path} {hide}");
+			let value = json_body(response).await;
+			assert_eq!(value["search_complete"], true, "{value}");
+			let rows = value["rows"].as_array().unwrap();
+			let names: Vec<_> = rows.iter().map(|row| &row["name"]).collect();
+			assert_eq!(names, expected, "{path} {hide}: {value}");
+			let coverage = value.get("analyzed_genera_reports");
+			assert_eq!(coverage.is_some(), hide, "{value}");
+			if let Some(coverage) = coverage {
+				assert_eq!(coverage["bodies"], 1, "{coverage}");
+				assert_eq!(coverage["analyses_may_be_missing"], false, "{coverage}");
 			}
 		}
 	}
@@ -976,4 +1081,44 @@ async fn failures_are_told_apart(db: &mut sqlx::PgConnection) -> anyhow::Result<
 	let (_, Json(body)) = query_failure(&sqlx::Error::PoolTimedOut.into());
 	assert_eq!(body, json!({"error": "galaxy_query_busy"}));
 	Ok(())
+}
+
+#[test]
+fn shadow_pilot_only_accepts_explicit_bounded_systems_walks() {
+	use crate::search_metrics::SearchMetrics;
+	use search::governor::{Limits, Shadow};
+	assert!(eligible_for_shadow(br#"{"center":[0,0,0],"radius_ly":50}"#));
+	for body in [
+		json!({"center":[0,0,0]}),
+		json!({"near_system":"Sol","radius_ly":50}),
+		json!({"radius_ly":50}),
+		json!({"center":[0,0,0],"radius_ly":-1}),
+		json!({"center":[0,0,0],"radius_ly":50,"filter":{"name_prefix":"S"}}),
+	] {
+		assert!(!eligible_for_shadow(body.to_string().as_bytes()));
+	}
+	let account = uuid::Uuid::new_v4();
+	assert!(
+		SearchMetrics::default()
+			.systems_observer(account, || panic!(
+				"disabled policy must not inspect the request"
+			))
+			.is_none()
+	);
+	let shadow = Shadow::new(Limits {
+		account_capacity_ms: 10,
+		global_capacity_ms: 100,
+		account_refill_ms_per_second: 10,
+		global_refill_ms_per_second: 100,
+		cost_per_cell_ms: 1,
+		account_concurrency: 1,
+		global_concurrency: 2,
+		accounts: 2,
+		receipts: 2,
+		pressure_after_pool_wait: Duration::from_millis(50),
+	})
+	.unwrap();
+	let metrics = SearchMetrics::new().with_shadow(shadow.clone());
+	drop(metrics.systems_observer(account, || true).unwrap());
+	assert_eq!(shadow.report().operations, 0);
 }

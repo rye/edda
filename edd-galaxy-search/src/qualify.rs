@@ -159,7 +159,13 @@ impl Candidate {
 		}
 		Ok(match &*self.question.kind {
 			"systems" => find!(find_systems),
-			"bodies" => find!(find_bodies),
+			"bodies" => {
+				let filter: BodySearch = serde_json::from_value(self.question.filter.clone())?;
+				let public = crate::ResolvedBodySearch::include_all(&filter)?;
+				let found = find_bodies(db, &public, near, time).await?;
+				measure::answered(&found, near.radius_ly);
+				serde_json::to_value(found)?
+			}
 			"stations" => {
 				let mut found = find!(find_stations);
 				let rows = found["rows"].as_array_mut().into_iter().flatten();
@@ -175,15 +181,10 @@ impl Candidate {
 			"carrier-materials" => find!(find_carrier_materials),
 			"changes" => {
 				let filter = serde_json::from_value(self.question.filter.clone())?;
-				// Qualification still serves several legacy search APIs; translate
-				// the typed categories explicitly at this boundary.
-				let found =
-					find_changes(db, &filter, near, time)
-						.await
-						.map_err(|error| match error {
-							SearchError::Refused(refusal) => anyhow::Error::from(refusal),
-							SearchError::Execution(cause) => cause,
-						})?;
+				// Callers find a refusal by its type, which a plain `?` would hide.
+				let found = find_changes(db, &filter, near, time)
+					.await
+					.map_err(SearchError::into_anyhow)?;
 				measure::answered(&found, near.radius_ly());
 				serde_json::to_value(found)?
 			}

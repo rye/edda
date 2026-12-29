@@ -92,7 +92,7 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 				),
 			);
 			Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
-				.bind(place.address)
+				.bind(place.address.to_i64())
 				.bind(search.days)
 				.fetch_optional(db)
 				.await?)
@@ -298,8 +298,9 @@ mod tests {
 			};
 			let error = SearchError::from(refusal);
 			assert!(
-				matches!(error, SearchError::Refused(Refused(detail)) if detail == "ask for 1 to 87600 hours")
+				matches!(&error, SearchError::Refused(Refused(detail)) if detail == "ask for 1 to 87600 hours")
 			);
+			assert!(error.into_anyhow().is::<Refused>());
 		}
 		for hours in [1, 87_600] {
 			let search = ChangeSearch {
@@ -312,9 +313,9 @@ mod tests {
 		}
 		let cause = anyhow::Error::new(sqlx::Error::PoolTimedOut).context("open search connection");
 		let error = SearchError::Execution(cause);
-		let SearchError::Execution(cause) = error else {
-			panic!("expected execution failure");
-		};
+		assert!(matches!(error, SearchError::Execution(_)));
+		assert_eq!(error.to_string(), "galaxy search failed");
+		let cause = error.into_anyhow();
 		assert_eq!(cause.to_string(), "open search connection");
 		assert!(cause.chain().any(|part| matches!(
 			part.downcast_ref::<sqlx::Error>(),

@@ -8,7 +8,8 @@ use crate::{
 	BodyOrder, BodySearch, CatalogState, Found, Near, Place, SystemSearch, find_bodies,
 	find_systems,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
+use edd_galaxy_model::address::SystemAddress;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -312,9 +313,15 @@ impl Spots {
 		time: Duration,
 	) -> Result<()> {
 		let mut found = BTreeMap::new();
-		let rows = find_bodies(db, &look.bodies(), near, time).await?;
+		let rows = find_bodies(
+			db,
+			&crate::ResolvedBodySearch::include_all(&look.bodies())?,
+			near,
+			time,
+		)
+		.await?;
 		for row in self.rows(rows) {
-			look.body(&mut found, &row);
+			look.body(&mut found, &row)?;
 		}
 		self.add(found, look);
 		Ok(())
@@ -332,7 +339,7 @@ impl Spots {
 		let rows = firsts::find(db, near, time).await?;
 		self.is_cut_short |= rows.is_none();
 		for row in rows.unwrap_or_default() {
-			look.system(&mut found, &row);
+			look.system(&mut found, &row)?;
 		}
 		let count = found.values().filter(|spot| !spot.tasks.is_empty()).count();
 		self.add(found, look);
@@ -356,7 +363,7 @@ impl Spots {
 		let rows = find_systems(db, &search, near, time).await?;
 		for row in self.rows(rows) {
 			if row["catalog"]["cataloged"] != 0 {
-				look.system(&mut found, &row);
+				look.system(&mut found, &row)?;
 			}
 		}
 		self.add(found, look);
@@ -377,10 +384,10 @@ impl Spots {
 			let Some(task) = sights::task(&row) else {
 				continue;
 			};
-			let Some(spot) = spot(&mut self.found, &row["system"]) else {
+			let Some(spot) = spot(&mut self.found, &row["system"])? else {
 				continue;
 			};
-			let address = spot.place.address;
+			let address = spot.place.address.to_i64();
 			let is_done = match task.body().and_then(|body| body.body_id) {
 				Some(id) => look.done.bodies.contains(&(address, id)),
 				None => look.done.systems.contains(&address),
@@ -432,11 +439,12 @@ impl Look<'_> {
 		}
 	}
 
-	fn body(&self, found: &mut BTreeMap<i64, Spot>, row: &Value) {
-		let Some((spot, body_id)) = spot(found, &row["system"]).zip(row["body_id"].as_i64()) else {
-			return;
+	fn body(&self, found: &mut BTreeMap<i64, Spot>, row: &Value) -> Result<()> {
+		let Some((spot, body_id)) = spot(found, &row["system"])?.zip(row["body_id"].as_i64())
+		else {
+			return Ok(());
 		};
-		let key = (spot.place.address, body_id);
+		let key = (spot.place.address.to_i64(), body_id);
 		let claims = &row["claims"];
 		let mut body = TaskBody {
 			body_id: Some(body_id),
@@ -464,18 +472,19 @@ impl Look<'_> {
 		} else if !self.done.walked.contains(&key) {
 			spot.tasks.push(Task::Land { body });
 		}
+		Ok(())
 	}
 
-	fn system(&self, found: &mut BTreeMap<i64, Spot>, row: &Value) {
+	fn system(&self, found: &mut BTreeMap<i64, Spot>, row: &Value) -> Result<()> {
 		// The inhabited ones are known well enough, whatever their reports lack.
 		if row["population"].as_i64().is_some_and(|people| people > 0) {
-			return;
+			return Ok(());
 		}
-		let Some(spot) = spot(found, row) else {
-			return;
+		let Some(spot) = spot(found, row)? else {
+			return Ok(());
 		};
-		if self.done.systems.contains(&spot.place.address) {
-			return;
+		if self.done.systems.contains(&spot.place.address.to_i64()) {
+			return Ok(());
 		}
 		let catalog = &row["catalog"];
 		let missing = number(&catalog["gap"]);
@@ -492,6 +501,7 @@ impl Look<'_> {
 			reported_at: string(&row["updated_at"]),
 			seconds: Seconds::default(),
 		});
+		Ok(())
 	}
 }
 
@@ -509,16 +519,57 @@ fn biological(row: &Value) -> Option<u32> {
 	number(&own["count"])
 }
 
-pub(super) fn place(system: &Value) -> Option<Place> {
+pub(super) fn place(system: &Value) -> Result<Option<Place>> {
+	if system.is_null() {
+		return Ok(None);
+	}
+	let address = system["address"]
+		.as_str()
+		.and_then(|address| address.parse().ok())
+		.and_then(SystemAddress::new)
+		.context("invalid stored system address in tour search row")?;
 	let at = |axis: usize| system["position_ly"][axis].as_f64();
-	Some(Place {
-		address: system["address"].as_str()?.parse().ok()?,
-		position_ly: [at(0)?, at(1)?, at(2)?],
-	})
+	Ok(at(0).zip(at(1)).zip(at(2)).map(|((x, y), z)| Place {
+		address,
+		position_ly: [x, y, z],
+	}))
 }
 
-fn spot<'a>(found: &'a mut BTreeMap<i64, Spot>, system: &Value) -> Option<&'a mut Spot> {
-	let place = place(system)?;
-	let spot = found.entry(place.address);
-	Some(spot.or_insert_with(|| Spot::bare(place, string(&system["name"]))))
+fn spot<'a>(found: &'a mut BTreeMap<i64, Spot>, system: &Value) -> Result<Option<&'a mut Spot>> {
+	let Some(place) = place(system)? else {
+		return Ok(None);
+	};
+	let spot = found.entry(place.address.to_i64());
+	Ok(Some(spot.or_insert_with(|| {
+		Spot::bare(place, string(&system["name"]))
+	})))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn tour_place_keeps_the_full_decimal_address() -> Result<()> {
+		let row = json!({"address": "36028797018963967", "position_ly": [1, 2, 3]});
+		let place = place(&row)?.context("a place")?;
+		assert_eq!(place.address.get(), (1 << 55) - 1);
+		assert_eq!(place.address.to_string(), row["address"]);
+		assert_eq!(place.position_ly, [1.0, 2.0, 3.0]);
+		Ok(())
+	}
+
+	#[test]
+	fn tour_place_rejects_invalid_system_addresses() -> Result<()> {
+		assert_eq!(place(&Value::Null)?, None);
+		for invalid in [json!("-1"), json!("36028797018963968"), json!(1)] {
+			let row = json!({"address": invalid, "position_ly": [1, 2, 3]});
+			assert_eq!(
+				place(&row).err().map(|error| error.to_string()).as_deref(),
+				Some("invalid stored system address in tour search row")
+			);
+		}
+		Ok(())
+	}
 }

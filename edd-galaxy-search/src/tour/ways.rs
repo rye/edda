@@ -3,7 +3,7 @@
 //! No route within the range is something else than a search that stopped early. The first
 //! one rules a way out. After the second one the way may well be there, so the tour goes on
 //! with an estimate and says so.
-use crate::{Place, RouteRules, RouteStatus, RouteStop, count_jumps, plot_legs};
+use crate::{Place, Route, RouteRules, RouteStatus, RouteStop, count_jumps, plot_legs};
 use anyhow::Result;
 use sqlx::PgConnection;
 use std::time::Duration;
@@ -57,13 +57,23 @@ pub(super) async fn plot(
 	time: Duration,
 ) -> Result<Vec<Leg>> {
 	let plotted = plot_legs(db, places, rules, time).await?;
-	let legs = plotted.legs.into_iter().map(|route| {
-		#[expect(clippy::cast_precision_loss, reason = "a few hundred jumps")]
-		let jumps = route.jumps.map(|jumps| jumps as f64);
-		Leg {
-			way: Way::new(route.status, jumps),
-			stops: route.stops.into_iter().skip(1).collect(),
+	let legs = plotted.legs.into_iter().map(|route| match route {
+		Route::Found(found) => {
+			#[expect(clippy::cast_precision_loss, reason = "a few hundred jumps")]
+			let jumps = found.itinerary.jumps() as f64;
+			Leg {
+				way: Way::Jumps(jumps),
+				stops: found.itinerary.into_stops().into_iter().skip(1).collect(),
+			}
 		}
+		Route::NotFoundInCorridor(_) => Leg {
+			way: Way::None,
+			stops: vec![],
+		},
+		Route::OutOfTime(_) | Route::ReadLimit(_) => Leg {
+			way: Way::Unknown,
+			stops: vec![],
+		},
 	});
 	Ok(legs.collect())
 }

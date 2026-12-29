@@ -8,11 +8,12 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	BodyOrder, BodySearch, Checkpoint, ColonySearch, Found, MarketOrder, MarketSearch, Near, Side,
-	StationSearch, SystemSearch, data_version, find_bodies, find_colonies, find_hotspots,
-	find_markets, find_stations, find_systems,
+	BodyOrder, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch, Execution, Found,
+	MarketOrder, MarketSearch, Near, Side, StationSearch, SystemSearch, data_version,
+	find_bodies_with_execution, find_carrier_materials_with_execution,
+	find_colonies_with_execution, find_markets_with_execution, find_stations_with_execution,
+	find_systems, find_systems_with_execution,
 	measure::{Meter, Stop, Strategy, Work},
-	resumable,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -158,6 +159,7 @@ enum Search {
 	Stations(StationSearch),
 	Markets(MarketSearch),
 	Colonies(ColonySearch),
+	CarrierMaterials(CarrierMaterialSearch),
 }
 
 impl Search {
@@ -169,16 +171,55 @@ impl Search {
 		from: Option<Checkpoint>,
 	) -> Result<(Found, Option<Checkpoint>, Work)> {
 		let meter = Meter::default();
+		let mut execution = Execution::from_checkpoint(from);
 		let search = async {
 			match self {
-				Self::Systems(search) => find_systems(db, search, near, time).await,
-				Self::Bodies(search) => find_bodies(db, search, near, time).await,
-				Self::Stations(search) => find_stations(db, search, near, time).await,
-				Self::Markets(search) => find_markets(db, search, near, time).await,
-				Self::Colonies(search) => find_colonies(db, search, near, time).await,
+				Self::Systems(search) => {
+					find_systems_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Bodies(search) => {
+					find_bodies_with_execution(
+						db,
+						&edd_galaxy_search::ResolvedBodySearch::include_all(search)?,
+						near,
+						time,
+						&mut execution,
+					)
+					.await
+				}
+				Self::Stations(search) => {
+					find_stations_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Markets(search) => {
+					find_markets_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::Colonies(search) => {
+					find_colonies_with_execution(db, search, near, time, &mut execution).await
+				}
+				Self::CarrierMaterials(search) => {
+					let found = find_carrier_materials_with_execution(
+						db,
+						search,
+						near,
+						time,
+						&mut execution,
+					)
+					.await?;
+					// The rows are compared as callers get them.
+					Ok(Found {
+						rows: found
+							.rows
+							.iter()
+							.map(serde_json::to_value)
+							.collect::<Result<_, _>>()?,
+						search_complete: found.search_complete,
+						searched_radius_ly: found.searched_radius_ly,
+					})
+				}
 			}
 		};
-		let (found, left) = meter.scope(resumable(from, search)).await;
+		let found = meter.scope(search).await;
+		let left = execution.take_checkpoint();
 		Ok((found?, left, meter.work()))
 	}
 }
@@ -295,6 +336,83 @@ async fn a_search_for_colonies_goes_on_as_well() -> Result<()> {
 	Ok(())
 }
 
+/// A search for carriers has another way that is nearly always done in time. So this
+/// makes the checkpoints itself, from what is nearer than some radius.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_search_for_carrier_materials_goes_on_as_well() -> Result<()> {
+	let mut galaxy = Galaxy::new(&systems()).await?;
+	let db = &mut galaxy.db;
+	// The IDs begin with the number of the system. The last twelve of the 72 systems
+	// within this radius are the farthest, and sell cheapest.
+	let radius = 260.0;
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.carrier_material
+			(station_id, observed_at, is_sale, materials, prices, quantities)
+		SELECT s.id, now(), true, ARRAY[m.id],
+			ARRAY[(CASE WHEN s.id / 10 > 60 THEN 100 ELSE 200 + 100 * (s.id / 10 % 3) END)::integer],
+			ARRAY[5]
+		FROM galaxy.station AS s, galaxy.onfoot_material AS m WHERE m.symbol = 'aerogel';
+		ANALYZE galaxy.carrier_material",
+	)
+	.execute(&mut *db)
+	.await?;
+	for (order, limit) in [
+		(MarketOrder::Price, 7),
+		(MarketOrder::Price, 100),
+		(MarketOrder::Distance, 100),
+	] {
+		let search = Search::CarrierMaterials(CarrierMaterialSearch {
+			material: "aerogel".into(),
+			order,
+			..CarrierMaterialSearch::default()
+		});
+		let area = near(radius, limit);
+		let (whole, none, _) = search.step(db, &area, LONG, None).await?;
+		assert!(whole.search_complete);
+		assert_eq!(whole.rows.len(), limit);
+		assert_eq!(none, None);
+		// No system is this far away, so each is on one side for certain.
+		for begun in [20.0, 50.0] {
+			let (nearer, ..) = search.step(db, &near(begun, limit), LONG, None).await?;
+			assert!(nearer.search_complete);
+			let ranked = nearer.rows.into_iter().map(|row| {
+				let rank = match order {
+					MarketOrder::Price => -row["price"].as_f64().unwrap(),
+					MarketOrder::Distance => 0.0,
+				};
+				(rank, row["distance_ly"].as_f64().unwrap(), row)
+			});
+			let from = Checkpoint::new(area, begun, ranked.collect());
+			let (found, left, work) = search.step(db, &area, LONG, Some(from.clone())).await?;
+			assert!(found.search_complete);
+			assert_eq!(left, None);
+			// The other way is not tried again.
+			assert_eq!(Vec::from_iter(&work.strategies), [&Strategy::Walk]);
+			assert_eq!(found.rows, whole.rows, "{order:?} from {begun}");
+
+			// What is nearer than the checkpoint is not read again.
+			let empty = Checkpoint::new(area, begun, Vec::new());
+			let (farther, ..) = search.step(db, &area, LONG, Some(empty)).await?;
+			assert!(farther.search_complete);
+			assert_ne!(farther.rows, [] as [Value; 0]);
+			for row in &farther.rows {
+				assert!(row["distance_ly"].as_f64().unwrap() > begun, "{row}");
+			}
+
+			// Without the time for a shell it can go on from the same place.
+			let (_, kept, _) = search
+				.step(db, &area, Duration::ZERO, Some(from.clone()))
+				.await?;
+			assert_eq!(kept.as_ref(), Some(&from));
+			let elsewhere = near(radius, limit - 1);
+			let error = search.step(db, &elsewhere, LONG, kept).await;
+			assert!(error.unwrap_err().to_string().contains("another search"));
+		}
+	}
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
@@ -334,13 +452,6 @@ async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
 	assert_eq!(retried.rows, whole.rows);
 	let error = search.step(db, &near(EDGE, 8), LONG, left).await;
 	assert!(error.unwrap_err().to_string().contains("another search"));
-
-	// An answer from two walks has no one place to go on from.
-	let platinum = serde_json::from_value(json!({"mineral": "platinum"}))?;
-	let near = near(EDGE, 9);
-	let (found, left) = resumable(None, find_hotspots(db, &platinum, &near, SHORT)).await;
-	found?;
-	assert_eq!(left, None);
 	Ok(())
 }
 

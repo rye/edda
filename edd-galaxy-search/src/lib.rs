@@ -84,8 +84,9 @@ pub use resume::{
 };
 pub use rings::SellCoverage;
 pub use route::{
-	JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached, Route, RouteEnd, RouteLegs,
-	RouteRules, RouteSearch, RouteStatus, RouteStop, Searched, count_jumps, plot_legs, plot_route,
+	FailedRoute, FoundRoute, Itinerary, JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached,
+	Route, RouteEnd, RouteEvidence, RouteLegs, RouteRules, RouteSearch, RouteStatus, RouteStop,
+	Searched, count_jumps, plot_legs, plot_route,
 };
 pub use station::{
 	ModuleFilter, Pad, StationSearch, Trader, find_stations, find_stations_with_execution,

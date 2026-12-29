@@ -34,6 +34,8 @@ const MOST_CELLS: f64 = 20_000.0;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Near {
+	// Searches in this crate also fill these in directly, for example with a radius
+	// from a filter, so what takes a `Near` still has to call `check`.
 	/// Light-years from Sol.
 	pub(crate) center: [f64; 3],
 	pub(crate) radius_ly: f64,

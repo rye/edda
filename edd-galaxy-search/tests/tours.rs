@@ -154,7 +154,7 @@ impl Region {
 
 fn place(number: u64, position_ly: [f64; 3]) -> Place {
 	Place {
-		address: address(number, position_ly),
+		address: SystemAddress::from_i64(address(number, position_ly)).unwrap(),
 		position_ly,
 	}
 }
@@ -342,7 +342,13 @@ async fn a_detour_has_to_be_worth_it_and_counts_from_the_plotted_way() -> Result
 	let rules: RouteRules = serde_json::from_value(json!({"jump_range_ly": 20}))?;
 	let (from, to) = (place(1, along(0.0)), place(1, along(150.0)));
 	let direct = plot_route(&mut region.db, from, to, &rules, TIME).await?;
-	assert_eq!((tour.direct_jumps, direct.jumps), (Some(10), Some(10)));
+	assert_eq!(
+		(
+			tour.direct_jumps,
+			direct.found().map(|found| found.itinerary.jumps())
+		),
+		(Some(10), Some(10))
+	);
 	assert!(tour.jumps <= 12);
 	let far = region.plan(scenic(10), Traveler::default()).await?;
 	check(&far);

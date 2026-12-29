@@ -180,6 +180,7 @@ async fn search_systems(
 			let statement = plan.statement(&Shell::whole(near), Some(named.addresses));
 			let left = time.saturating_sub(start.elapsed());
 			if let Some(rows) = run(db, statement, left).await? {
+				execution.completed();
 				measure::stopped(Stop::WholeRadius);
 				measure::finished(true);
 				return Ok(Found {

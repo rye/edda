@@ -2667,6 +2667,33 @@ async fn directory_galaxy(database: &edd_test_support::IsolatedDatabase) -> anyh
 	.await
 }
 
+/// The system path rejects out-of-domain numbers before it needs a database.
+#[tokio::test]
+async fn invalid_system_addresses_are_not_found_without_a_database() -> anyhow::Result<()> {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+
+	let temp = Temp::new();
+	let router = galaxy::directory_router(&query_test_app(&temp).into(), None);
+	for address in ["36028797018963968", "18446744073709551615"] {
+		let response = router
+			.clone()
+			.oneshot(
+				Request::get(format!("/v1/galaxy/system/{address}"))
+					.header("authorization", "Bearer synthetic-reader-audience-token")
+					.body(Body::empty())?,
+			)
+			.await?;
+		assert_eq!(response.status().as_u16(), 404);
+		let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
+		assert_eq!(value["error"], "system_not_found");
+	}
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL directory HTTP fixture"]
 async fn galaxy_directory_routes() -> anyhow::Result<()> {
@@ -2708,6 +2735,7 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 		("/v1/galaxy/systems?q=Fixture&limit=-1", 400, None),
 		("/v1/galaxy/system/-1", 400, None),
 		("/v1/galaxy/system/36028797018963967", 200, None),
+		("/v1/galaxy/system/36028797018963968", 404, None),
 		("/v1/galaxy/system/18446744073709551615", 404, None),
 		("/v1/galaxy/system/1", 404, None),
 		("/v1/galaxy/system/18446744073709551616", 400, None),
@@ -2741,6 +2769,10 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 				assert_eq!(value["stations"][0]["name"], "Port");
 				assert_eq!(value["bodies"], Value::Null);
 			}
+		} else if status == 404 {
+			let value: Value =
+				serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
+			assert_eq!(value["error"], "system_not_found");
 		}
 	}
 	let response = router

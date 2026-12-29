@@ -4,7 +4,8 @@
 //! asks the policy what would happen, executes regardless, and settles its
 //! reservation once. This is not an admission queue: the caller can hold a
 //! database connection throughout a search, so delaying here would be unsafe.
-//! The policy is not instantiated by default and has no production limits.
+//! The policy has no production limits, and only tests give the server one:
+//! a deployed server cannot turn this measurement on.
 
 use std::{
 	collections::{HashMap, VecDeque},
@@ -72,7 +73,9 @@ pub enum Decision {
 	AccountBusy,
 	/// Globally too much work overlaps.
 	GlobalBusy,
-	/// Observed connection wait indicates pressure.
+	/// The invocation waited long for its connection. It waits only once, so
+	/// this then applies to every later shell, unless a deadline or the
+	/// tracking limit decides first.
 	Pressure,
 	/// The estimate exceeds the remaining search budget.
 	Deadline,
@@ -118,8 +121,9 @@ pub struct Receipt {
 	pub estimated_ms: u64,
 	/// SQL-facing wall time, rounded up to at least one millisecond.
 	pub measured_ms: u64,
-	/// Policy settlement cost. For abandoned work this includes a conservative
-	/// reservation for possible remaining SQL execution, not measured time.
+	/// Policy settlement cost. SQL of an abandoned shell may go on until its
+	/// statement timeout, so that is charged as the time which the shell had
+	/// at its start, or as the measured time if that is longer.
 	pub charged_ms: u64,
 	/// Number of cells supplied to the bounded shell query.
 	pub cells: usize,
@@ -128,7 +132,8 @@ pub struct Receipt {
 	pub statements: u32,
 	/// How the operation ended.
 	pub outcome: Outcome,
-	/// Existing request-level pool wait, contextual only and not charged.
+	/// Pool wait of the whole request so far, not charged. An HTTP search takes
+	/// one connection, so all its receipts have the same wait.
 	pub pool_wait: Option<Duration>,
 	/// Always zero for this observation-only pilot.
 	pub admission_wait: Duration,
@@ -487,6 +492,16 @@ pub(crate) struct Operation {
 	receipt: Option<Receipt>,
 }
 
+/// What a shell costs the policy. `remaining` is what was left of the search when
+/// the shell started, so it already contains the measured time.
+fn charge(outcome: Outcome, measured_ms: u64, remaining: Duration) -> u64 {
+	if outcome == Outcome::Abandoned {
+		measured_ms.max(milliseconds(remaining))
+	} else {
+		measured_ms
+	}
+}
+
 impl Operation {
 	pub(crate) fn finish(mut self, outcome: Outcome) {
 		if let Some(receipt) = &mut self.receipt {
@@ -499,13 +514,7 @@ impl Drop for Operation {
 	fn drop(&mut self) {
 		if let Some(mut receipt) = self.receipt.take() {
 			receipt.measured_ms = milliseconds(self.start.elapsed()).max(1);
-			receipt.charged_ms = if receipt.outcome == Outcome::Abandoned {
-				receipt
-					.measured_ms
-					.saturating_add(milliseconds(self.remaining))
-			} else {
-				receipt.measured_ms
-			};
+			receipt.charged_ms = charge(receipt.outcome, receipt.measured_ms, self.remaining);
 			self.shadow.settle(self.key, receipt, self.shadow.now());
 		}
 	}
@@ -642,6 +651,35 @@ mod tests {
 	}
 
 	#[test]
+	fn an_abandoned_shell_costs_no_more_than_it_could_take() {
+		let left = Duration::from_secs(4);
+		assert_eq!(charge(Outcome::Abandoned, 3_500, left), 4_000);
+		assert_eq!(charge(Outcome::Abandoned, 4_010, left), 4_010);
+		for finished in [Outcome::Complete, Outcome::Partial, Outcome::Error] {
+			assert_eq!(charge(finished, 3_500, left), 3_500);
+		}
+	}
+
+	#[test]
+	fn one_slow_connection_is_pressure_for_every_later_shell() {
+		let shadow = Shadow::new(limits()).unwrap();
+		let mut work = shadow.systems(Account::verified([1; 16]));
+		for _ in 0..3 {
+			let wait = Some(Duration::from_millis(20));
+			work.begin(1, Duration::from_secs(1), wait)
+				.finish(Outcome::Complete);
+		}
+		let report = shadow.report();
+		assert!(
+			report
+				.recent
+				.iter()
+				.all(|receipt| receipt.decision == Decision::Pressure)
+		);
+		assert_eq!(report.refused_by_shadow, 3);
+	}
+
+	#[test]
 	fn dropping_before_or_after_start_counts_only_actual_attempts_once() {
 		let shadow = Shadow::new(limits()).unwrap();
 		let account = Account::verified([1; 16]);
@@ -657,7 +695,8 @@ mod tests {
 		assert_eq!(report.operations, 3);
 		assert_eq!(report.statements, 3);
 		assert_eq!(report.abandoned, 1);
-		assert!(report.charged_ms >= report.measured_ms + 10);
+		let abandoned = &report.recent[0];
+		assert_eq!(abandoned.charged_ms, abandoned.measured_ms.max(10));
 		assert_eq!(
 			report.recent.iter().map(|r| r.outcome).collect::<Vec<_>>(),
 			[Outcome::Abandoned, Outcome::Error, Outcome::Partial]

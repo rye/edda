@@ -14,10 +14,19 @@ counts. Estimation is configured millisecond-cost-per-cell, not a CPU measuremen
 Each completed shell produces a receipt: process-local invocation and operation
 numbers, cell count, decision, one attempted SQL read, SQL-facing wall elapsed
 (includes network, transaction setup/teardown and row decoding), outcome, and the
-request's pool-wait observation if a meter collected it. The pool wait is repeated
-as context, not charged again. A dropped future reports observed time and
-conservatively charges an additional remaining search budget; that is not proof
-the database stopped or a measurement of any subsequent server work.
+request's pool-wait observation if a meter collected it. A dropped future reports
+the observed time. Its SQL may go on until the statement timeout, which is the
+time that was left when the shell started. The charge is that time, or the
+observed time if it is longer. This is not proof the database stopped or a
+measurement of any subsequent server work.
+
+A search waits for its connection once. The pool wait is not charged, but every
+shell of the search repeats it and is judged by it. So one slow connection marks
+each later shell as `Pressure`, even if the pool has long recovered, unless
+`Deadline` or `TrackingFull` applies first. `refused_by_shadow` counts all of
+these shells. It counts shells, not searches or slow connections, and must not be
+read as how often the pool was under pressure.
+
 A failed/timeout attempt also settles. One RAII receipt settles each started
 shell; an invocation dropped before the first shell has no charge.
 Account keys are private in memory, redacted from debugging, and never included
@@ -33,10 +42,14 @@ The policy decides eligibility before recording the observed attempt. A
 would-wait/refuse decision does not delay or reject anything, and the real shell
 is charged even when a shadow decision was ineligible. Accounts cannot borrow
 one another's budget; the global budget/concurrency and pressure observation can
-limit hypothetical eligibility. The test-only HTTP wiring accepts an explicitly
-configured shadow experiment; no server configuration or production limit is
-added. There is no new endpoint, request/response property, persistence or
-exported account label. Synthetic fixture values are not recommendations.
+limit hypothetical eligibility.
+
+Nothing outside tests can turn the measurement on. Only a test build has the
+function that gives the HTTP server a `Shadow`, so a deployed server observes no
+shells and writes no receipts, and nothing there reads a report. No server
+configuration or production limit is added. There is no new endpoint,
+request/response property, persistence or exported account label. Synthetic
+fixture values are not recommendations.
 
 ## Resource boundary and remaining work
 
@@ -57,8 +70,10 @@ actual permits until the statement finished or cancellation is safely confirmed.
 Do not apply independent guest quotas.
 
 The fixture demonstrates policy arithmetic and bounded telemetry independent of
-a database, with a separate ignored disposable-PostgreSQL test for actual
-multi-shell parity. Other search types, name resolution, survey plans,
+a database. Two ignored tests need a disposable PostgreSQL server: one compares
+fresh and resumed walks with and without an observer, also when they run out of
+time, fail or are refused, and one sends searches of real sessions through the
+dashboard route. Other search types, name resolution, survey plans,
 non-shell statements, search setup/continuation metadata queries, background
 parts and ingestion are not instrumented by this pilot. No rollout, production
 thresholds or query pacing is authorized here.

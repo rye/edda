@@ -914,18 +914,38 @@ async fn carriers_are_found_by_what_their_bar_trades() -> Result<()> {
 		};
 		let found = find_carrier_materials(db, &search, &near, DEFAULT_TIME).await?;
 		assert!(found.search_complete);
-		let number = |value: &Value| i32::try_from(value.as_i64().unwrap()).unwrap();
-		let offers: Vec<_> = ids(&found)
-			.into_iter()
-			.zip(&found.rows)
-			.map(|(id, row)| (id, number(&row["price"]), number(&row["quantity"])))
+		let offers: Vec<_> = found
+			.rows
+			.iter()
+			.map(|row| (row.station.id.get(), row.price, row.quantity))
 			.collect();
 		let expected = filter_carriers(&carriers, &search, &near);
 		assert_eq!(offers, expected, "{near:?} {search:?}");
 		for row in &found.rows {
-			assert_eq!(row["material"], "Aerogel");
-			assert_eq!(row["materials_at"], "2026-01-03T00:00:00+00:00");
-			assert_eq!(row["placed_at"], "2026-01-02T00:00:00+00:00");
+			assert_eq!(row.material, "Aerogel");
+			assert_eq!(row.materials_at.as_str(), "2026-01-03T00:00:00+00:00");
+			assert_eq!(row.placed_at.as_str(), "2026-01-02T00:00:00+00:00");
+		}
+	}
+	// Keep all four ordering/side combinations explicit, independently of the
+	// randomized smaller-radius, quantity and price-filter cases above.
+	for side in [Side::Buy, Side::Sell] {
+		for order in [MarketOrder::Price, MarketOrder::Distance] {
+			let search = CarrierMaterialSearch {
+				material: "Aerogel".into(),
+				side,
+				order,
+				..CarrierMaterialSearch::default()
+			};
+			let near = near(5_000.0);
+			let found = find_carrier_materials(db, &search, &near, DEFAULT_TIME).await?;
+			assert!(found.search_complete);
+			let offers: Vec<_> = found
+				.rows
+				.iter()
+				.map(|row| (row.station.id.get(), row.price, row.quantity))
+				.collect();
+			assert_eq!(offers, filter_carriers(&carriers, &search, &near));
 		}
 	}
 	let stale = CarrierMaterialSearch {
@@ -934,7 +954,7 @@ async fn carriers_are_found_by_what_their_bar_trades() -> Result<()> {
 		..CarrierMaterialSearch::default()
 	};
 	let found = find_carrier_materials(db, &stale, &near(5_000.0), DEFAULT_TIME).await?;
-	assert_eq!(ids(&found), [] as [i64; 0]);
+	assert_eq!(found.rows, [] as [edd_galaxy_search::CarrierMaterialRow; 0]);
 	let unknown = CarrierMaterialSearch::default();
 	let unknown = find_carrier_materials(db, &unknown, &near(50.0), DEFAULT_TIME).await;
 	assert_eq!(
@@ -969,7 +989,17 @@ async fn the_best_of_many_carriers_are_looked_up_first() -> Result<()> {
 	let read = reads(db, "station").await? - before;
 	assert!(found.search_complete);
 	assert_eq!(found.rows.len(), 100);
-	assert_eq!(found.rows[99]["price"], 1099);
+	assert_eq!(found.rows[99].price, 1099);
+	// These station records have no separate placed_at or matching system row.
+	// The original query's timestamp fallback and null system must survive.
+	for row in &found.rows {
+		assert_eq!(row.placed_at, row.station.updated_at);
+		assert!(row.station.system.is_none());
+		let wire = serde_json::to_value(row)?;
+		assert!(wire["system"].is_null());
+		assert!(wire["id"].is_string());
+		assert!(wire.get("station").is_none());
+	}
 	assert!(read < 1_000, "read {read} carriers");
 	Ok(())
 }

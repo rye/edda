@@ -818,7 +818,10 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 		execution: &mut Execution,
 	) -> Result<Json<Value>, Error> {
 		measure::answered(&found, self.near.radius_ly());
-		measure::outlined(&found, &self.near);
+		measure::outlined(&found, &self.near).map_err(|cause| {
+			log_cause("encoding_failed", cause);
+			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
+		})?;
 		let mut answer = serde_json::to_value(found).map_err(|cause| {
 			log_cause("encoding_failed", cause);
 			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")

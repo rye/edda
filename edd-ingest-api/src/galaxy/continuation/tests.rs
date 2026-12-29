@@ -666,11 +666,16 @@ async fn every_kind_that_can_go_on_uses_its_checkpoint() -> anyhow::Result<()> {
 	}
 
 	// The same with a token. The rows found before stay.
-	let first = json!({"name": "found before"});
+	let body = body(&carriers);
+	let kind = "carrier-materials";
+	let from = Checkpoint::new(area, 240.0, Vec::new());
+	let (answer, _) = part(&mut db, Ok(&app), kind, body.as_bytes(), Some(from), time).await;
+	let mut first = answer.unwrap()["rows"][0].clone();
+	first["name"] = json!("found before");
 	let mut kept = search(caller(&format!("Bearer {READER}")));
 	kept.commander = Some(commander("synthetic"));
-	kept.kind = "carrier-materials";
-	kept.body = body(&carriers).into();
+	kept.kind = kind;
+	kept.body = body.into();
 	kept.checkpoint = Checkpoint::new(area, 240.0, vec![(0.0, 1.0, first.clone())]);
 	kept.version = data_version(&mut db).await?;
 	drop(db);

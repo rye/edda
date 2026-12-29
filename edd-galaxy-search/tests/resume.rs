@@ -197,8 +197,24 @@ impl Search {
 					find_colonies_with_execution(db, search, near, time, &mut execution).await
 				}
 				Self::CarrierMaterials(search) => {
-					find_carrier_materials_with_execution(db, search, near, time, &mut execution)
-						.await
+					let found = find_carrier_materials_with_execution(
+						db,
+						search,
+						near,
+						time,
+						&mut execution,
+					)
+					.await?;
+					// The rows are compared as callers get them.
+					Ok(Found {
+						rows: found
+							.rows
+							.iter()
+							.map(serde_json::to_value)
+							.collect::<Result<_, _>>()?,
+						search_complete: found.search_complete,
+						searched_radius_ly: found.searched_radius_ly,
+					})
 				}
 			}
 		};

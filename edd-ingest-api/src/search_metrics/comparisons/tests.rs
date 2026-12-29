@@ -191,6 +191,7 @@ fn outline() -> Outline {
 	};
 	let meter = measure::Meter::with_outline();
 	futures_util::FutureExt::now_or_never(meter.scope(async { measure::outlined(&found, &near) }))
+		.unwrap()
 		.unwrap();
 	meter.outline().unwrap().clone()
 }

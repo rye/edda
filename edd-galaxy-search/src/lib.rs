@@ -55,7 +55,9 @@ pub use broker::{
 	MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
 };
 pub use carrier::{
-	CarrierMaterialSearch, find_carrier_materials, find_carrier_materials_with_execution,
+	CarrierMaterialFound, CarrierMaterialRow, CarrierMaterialSearch, CarrierPads, CarrierStation,
+	CarrierStationId, CarrierSystem, Measurement, ObservationTime, find_carrier_materials,
+	find_carrier_materials_with_execution,
 };
 pub use colony::{
 	ColonySearch, ColonyWeights, MustHave, find_colonies, find_colonies_with_execution,

@@ -162,10 +162,10 @@ fn in_module(path: &str, module: &str) -> bool {
 			.is_some_and(|suffix| suffix.starts_with("::"))
 }
 
-/// Record the selectors that match this package, independently of findings.
+/// Apply the selectors that match this package, independently of findings.
 fn matched_scope(
 	cli: &Cli,
-	api: &Api,
+	api: &mut Api,
 	workspace: &Workspace,
 	description: &Description,
 	modules_seen: &mut [bool],
@@ -178,7 +178,9 @@ fn matched_scope(
 		.enumerate()
 		.filter_map(|(i, selector)| {
 			let module = module_path(description, selector)?;
-			(api.modules().any(|p| p == module)
+			// Always select, so that the paths below the module are recorded.
+			let public = api.select(&module);
+			(public
 				|| internal.iter().any(|(paths, item)| {
 					matches!(item.inner, rustdoc_types::ItemEnum::Module(_))
 						&& paths.contains(&module)
@@ -290,7 +292,7 @@ fn review(cli: &Cli) -> Result<Report> {
 	let mut findings = Vec::new();
 	let mut packages = Vec::new();
 	for description in &descriptions {
-		let api = Api::read(&description.file)?;
+		let mut api = Api::read(&description.file)?;
 		packages.push(AnalyzedPackage {
 			package: description.package.clone(),
 			target: description.library.clone(),
@@ -306,7 +308,7 @@ fn review(cli: &Cli) -> Result<Report> {
 		});
 		let modules = matched_scope(
 			cli,
-			&api,
+			&mut api,
 			&workspace,
 			description,
 			&mut modules_seen,
@@ -372,8 +374,32 @@ fn review(cli: &Cli) -> Result<Report> {
 	})
 }
 
+/// Print the report for people, grouped by rule.
+fn print_text(report: &Report) {
+	print_findings(report, &Rule::ALL, "public");
+	if report.scope.internal {
+		println!("Internal documentation inventory:");
+		print_findings(report, &[Rule::MissingDocs], "internal");
+	}
+	let errors = report
+		.findings
+		.iter()
+		.filter(|f| f.severity == Severity::Error)
+		.count();
+	println!(
+		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}.",
+		report.packages.len(),
+		report.status,
+		report.findings.len() - errors
+	);
+}
+
 fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
 	for rule in rules {
+		if report.policy[rule.name()] == Severity::Off {
+			println!("{}: off\n", rule.name());
+			continue;
+		}
 		let findings = report
 			.findings
 			.iter()
@@ -382,9 +408,8 @@ fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
 		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
 		for f in findings {
 			println!(
-				"  [{:?}, {}] {}:{}  {}",
+				"  [{:?}] {}:{}  {}",
 				f.severity,
-				f.scope,
 				f.file
 					.as_deref()
 					.unwrap_or(Path::new("(generated)"))
@@ -406,17 +431,7 @@ fn main() -> ExitCode {
 					"{}",
 					serde_json::to_string_pretty(&report).expect("serializable report")
 				),
-				Format::Text => {
-					print_findings(&report, &Rule::ALL, "public");
-					if report.scope.internal {
-						println!("Internal documentation inventory:");
-						print_findings(&report, &[Rule::MissingDocs], "internal");
-					}
-					println!(
-						"Checked {} crates. Informational findings need review.",
-						report.packages.len()
-					);
-				}
+				Format::Text => print_text(&report),
 			}
 			if report.status == "violations" {
 				ExitCode::from(1)

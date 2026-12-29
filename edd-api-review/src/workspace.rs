@@ -147,7 +147,7 @@ impl Workspace {
 		if internal {
 			flags.push("--document-private-items");
 		}
-		let output = Command::new("cargo")
+		let status = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
 			// A workspace may select a different build target. Always document
 			// the host and read that same target’s artifacts.
@@ -160,10 +160,10 @@ impl Workspace {
 			.env("CARGO_ENCODED_RUSTDOCFLAGS", flags.join("\x1f"))
 			.env_remove("RUSTDOCFLAGS")
 			.env(ALLOW_UNSTABLE.0, ALLOW_UNSTABLE.1)
-			.output()?;
-		eprint!("{}", String::from_utf8_lossy(&output.stdout));
-		eprint!("{}", String::from_utf8_lossy(&output.stderr));
-		ensure!(output.status.success(), "could not describe the crates");
+			// Standard output is for the report alone.
+			.stdout(std::io::stderr())
+			.status()?;
+		ensure!(status.success(), "could not describe the crates");
 		Ok(selected
 			.into_iter()
 			.map(|(package, (library, directory))| Description {

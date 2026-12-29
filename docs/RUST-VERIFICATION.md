@@ -123,7 +123,9 @@ cargo run -p edd-api-review -- -p edd-commander-state
 ```
 
 The report reads the compiler's description of every library crate's public
-API. It lists each match with its source line, under three rules from the
+API. The [README](../edd-api-review/README.md) describes the selectors, the JSON
+report, severities and exit codes. The report lists each match with its source
+line, under three rules from the
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html):
 
 | Rule | Reports | Often fine when |
@@ -133,8 +135,8 @@ API. It lists each match with its source line, under three rules from the
 | `swappable-arguments` | Neighboring arguments of the same primitive or string type | Their order is conventional, as in `min, max` |
 
 A match is a question for a reviewer, not a defect. Matches do not fail the
-command, and CI does not run it. The rules see only what a
-crate exports, on this platform with default features. They do not see
+command unless `--severity RULE=error` asks for it, and CI does not run it. The rules see
+only what a crate exports, on this platform with default features. They do not see
 `pub(crate)` items, `#[doc(hidden)]` items, trait methods, or JSON inside a
 returned struct.
 
@@ -146,8 +148,8 @@ one command, so the Rust version in `mise.toml` can write it without a nightly
 toolchain. The version of `rustdoc-types` has to match: if a Rust upgrade
 changes the format, these tests fail until `rustdoc-types` is updated too.
 
-The report builds in `target/api-review` of this checkout, even when Cargo is
-configured to use another target directory. The workspace needs the same
+The report builds in `target/api-review` of the workspace it reviews, even when
+Cargo is configured to use another target directory. The workspace needs the same
 `bun install` as the other lanes.
 
 ## Test locations and replaced scripts

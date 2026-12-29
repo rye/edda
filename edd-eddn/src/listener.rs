@@ -116,8 +116,15 @@ impl Listener {
 
 	/// Drive capture until shutdown or failure. The sink is opened on the
 	/// processing thread before the socket connects, again if storage refuses
-	/// at first. A second shutdown notification during drain abandons the
-	/// remaining backlog.
+	/// at first.
+	///
+	/// Use the [`controller`](Self::controller) to stop capture:
+	/// [`drain`](CaptureController::drain) stores what was received,
+	/// [`force`](CaptureController::force) then abandons the remaining backlog,
+	/// and [`until_shutdown`](CaptureController::until_shutdown) maps host
+	/// shutdown notifications to both. Dropping the returned future after it was
+	/// first polled also starts a graceful drain, which finishes on the worker
+	/// thread.
 	///
 	/// # Errors
 	/// Returns an error if capture fails, including an unsuccessful shutdown drain.

@@ -1,10 +1,11 @@
 //! Runs one search from the command line: `search body '{"landable": true}' 0 0 0 100`.
 use anyhow::{Context, Result, bail};
 use edd_galaxy_search::{
-	DEFAULT_TIME, Near, RouteSearch, TOUR_TIME, TourSearch, Traveler, find_bodies,
-	find_carrier_materials, find_changes, find_colonies, find_gaps, find_markets, find_materials,
-	find_opportunities, find_stations, find_systems, find_trades, list_terms, locate, plan_tour,
-	plot_route, read_history, read_station, read_systems, search_hotspots,
+	BodySearch, DEFAULT_TIME, Near, ResolvedBodySearch, RouteSearch, TOUR_TIME, TourSearch,
+	Traveler, find_bodies, find_carrier_materials, find_changes, find_colonies, find_gaps,
+	find_markets, find_materials, find_opportunities, find_stations, find_systems, find_trades,
+	list_terms, locate, plan_tour, plot_route, read_history, read_station, read_systems,
+	search_hotspots,
 };
 use sqlx::{Connection, PgConnection};
 use std::time::Instant;
@@ -29,7 +30,11 @@ async fn main() -> Result<()> {
 		};
 	}
 	let found = match &**kind {
-		"body" => run!(find_bodies),
+		"body" => {
+			let request: BodySearch = serde_json::from_str(search)?;
+			let resolved = ResolvedBodySearch::include_all(&request)?;
+			serde_json::to_value(find_bodies(&mut db, &resolved, &near, DEFAULT_TIME).await?)?
+		}
 		"system" => run!(find_systems),
 		"station" => run!(find_stations),
 		"market" => run!(find_markets),

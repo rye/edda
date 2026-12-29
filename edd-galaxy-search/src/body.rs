@@ -120,16 +120,117 @@ pub struct BodySearch {
 	/// that lists no genus is never left out. Only the bodies search reads them.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub hide_completed: bool,
-	/// The genera that the server read from this commander's journal for
-	/// `hide_completed`. A request cannot give them.
-	#[serde(skip)]
-	#[cfg_attr(feature = "schemars", schemars(skip))]
-	pub analyzed_genera: Option<Arc<AnalyzedGenera>>,
 }
 
 /// Why `hide_completed` cannot be answered without the analyses.
 const NO_ANALYSES: &str =
 	"hide_completed needs this commander's analyses of organisms, which only a bodies search reads";
+
+/// A body filter ready for execution, after resolving the optional personal
+/// completion filter. Construct it from [`BodySearch`] before acquiring a
+/// database connection. The wire request contains no evidence; this execution
+/// type has no serialization or deserialization implementation.
+///
+/// ```
+/// use edd_galaxy_search::{AnalyzedGenera, BodySearch, ResolvedBodySearch};
+/// use std::sync::Arc;
+///
+/// let plain = ResolvedBodySearch::include_all(&BodySearch::default())?;
+/// assert!(plain.analyses().is_none());
+///
+/// let private = BodySearch { hide_completed: true, ..BodySearch::default() };
+/// // A missing journal cannot become a search that silently includes all bodies.
+/// assert!(ResolvedBodySearch::include_all(&private).is_err());
+/// // A successfully read but empty analysis set is still valid evidence.
+/// let resolved = ResolvedBodySearch::exclude_analyzed(&private, Arc::new(AnalyzedGenera::default()))?;
+/// assert!(resolved.analyses().is_some());
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+///
+/// The resolved value is what [`find_bodies`] accepts. It cannot be created
+/// for exclusion without analysis evidence:
+///
+/// ```compile_fail
+/// use edd_galaxy_search::{BodySearch, ResolvedBodySearch};
+/// // Excluding analyzed bodies requires the commander's actual analysis set.
+/// let _ = ResolvedBodySearch::exclude_analyzed(&BodySearch::default());
+/// ```
+///
+/// A wire request cannot be passed directly into the search:
+///
+/// ```compile_fail
+/// use edd_galaxy_search::{BodySearch, Near, find_bodies};
+/// # async fn wrong(db: &mut sqlx::PgConnection, area: &Near) {
+/// let request = BodySearch { hide_completed: true, ..BodySearch::default() };
+/// let _ = find_bodies(db, &request, area, std::time::Duration::from_secs(1)).await;
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct ResolvedBodySearch {
+	filter: BodySearch,
+	completion: Completion,
+}
+
+/// Which bodies to consider; exclusion always carries the required evidence.
+#[derive(Clone)]
+enum Completion {
+	IncludeAll,
+	ExcludeAnalyzed(Arc<AnalyzedGenera>),
+}
+
+impl std::fmt::Debug for ResolvedBodySearch {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		// The private journal evidence must not appear in debug output.
+		f.debug_struct("ResolvedBodySearch")
+			.field("filter", &self.filter)
+			.field(
+				"excludes_analyzed",
+				&matches!(self.completion, Completion::ExcludeAnalyzed(_)),
+			)
+			.finish_non_exhaustive()
+	}
+}
+
+impl ResolvedBodySearch {
+	/// Resolve a request that does not hide completed bodies.
+	///
+	/// # Errors
+	/// Refuses a request for exclusion when no trusted analysis evidence is
+	/// available. Use this constructor for searches that cannot read a journal.
+	pub fn include_all(filter: &BodySearch) -> Result<Self> {
+		ensure!(!filter.hide_completed, refuse(NO_ANALYSES));
+		Ok(Self {
+			filter: filter.clone(),
+			completion: Completion::IncludeAll,
+		})
+	}
+
+	/// Resolve a request to exclude completed bodies using trusted analysis
+	/// evidence from the selected commander. An empty analysis set is valid.
+	///
+	/// # Errors
+	/// Refuses evidence when the request did not ask for exclusion.
+	pub fn exclude_analyzed(filter: &BodySearch, analyses: Arc<AnalyzedGenera>) -> Result<Self> {
+		ensure!(
+			filter.hide_completed,
+			refuse("analysis evidence requires hide_completed")
+		);
+		Ok(Self {
+			filter: filter.clone(),
+			completion: Completion::ExcludeAnalyzed(analyses),
+		})
+	}
+
+	/// The evidence used for exclusion, if requested. Callers may report its
+	/// coverage, but must not serialize or log the private body/genus set.
+	#[must_use]
+	pub fn analyses(&self) -> Option<&AnalyzedGenera> {
+		match &self.completion {
+			Completion::IncludeAll => None,
+			Completion::ExcludeAnalyzed(analyses) => Some(analyses.as_ref()),
+		}
+	}
+}
 
 /// Finds bodies near a point.
 ///
@@ -138,7 +239,7 @@ const NO_ANALYSES: &str =
 /// the database fails.
 pub async fn find_bodies(
 	db: &mut PgConnection,
-	search: &BodySearch,
+	search: &ResolvedBodySearch,
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
@@ -153,7 +254,7 @@ pub async fn find_bodies(
 /// Returns invalid-request, checkpoint mismatch, or database errors.
 pub async fn find_bodies_with_execution(
 	db: &mut PgConnection,
-	search: &BodySearch,
+	search: &ResolvedBodySearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
@@ -163,13 +264,14 @@ pub async fn find_bodies_with_execution(
 
 pub(crate) async fn find_ordered(
 	db: &mut PgConnection,
-	search: &BodySearch,
+	search: &ResolvedBodySearch,
 	near: &Near,
 	time: Duration,
 	farming: bool,
 	execution: &mut crate::Execution,
 ) -> Result<Found> {
 	let filter = Filter::new(db, search).await?;
+	let search = &search.filter;
 	let rank = if farming
 		&& search.order == Order::Material
 		&& filter
@@ -242,7 +344,7 @@ pub(crate) async fn find_by_best_ring(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
-	let filter = Filter::new(db, search).await?;
+	let filter = Filter::new(db, &ResolvedBodySearch::include_all(search)?).await?;
 	let rank = filter.ring_rank()?;
 	let limit = i64::try_from(near.limit)?;
 	walk(db, near, Best::Ranked, time, |shell| {
@@ -257,18 +359,10 @@ pub(crate) async fn find_by_best_ring(
 // Their sum fits below 2^31, and the combined key fits exactly in float8.
 pub(crate) const RING_KEY: i64 = 1 << 31;
 
-/// Refuses what cannot be answered, before anything is read.
-fn check(search: &BodySearch) -> Result<()> {
-	ensure!(
-		!search.hide_completed || search.analyzed_genera.is_some(),
-		refuse(NO_ANALYSES)
-	);
-	Ok(())
-}
-
 /// Filters with the names in them looked up.
 pub(crate) struct Filter {
 	search: BodySearch,
+	completion: Completion,
 	codes: [(&'static str, Vec<i16>); 5],
 	rings: Vec<i16>,
 	materials: Vec<(&'static str, f32)>,
@@ -276,8 +370,8 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-	pub(crate) async fn new(db: &mut PgConnection, search: &BodySearch) -> Result<Self> {
-		check(search)?;
+	pub(crate) async fn new(db: &mut PgConnection, resolved: &ResolvedBodySearch) -> Result<Self> {
+		let search = &resolved.filter;
 		let mut materials = Vec::new();
 		for filter in &search.materials {
 			materials.push((material(&filter.name)?, filter.min_percent));
@@ -290,6 +384,7 @@ impl Filter {
 			.collect();
 		Ok(Self {
 			search: search.clone(),
+			completion: resolved.completion.clone(),
 			codes: [
 				("class", codes(db, &BODY_CLASS, &search.classes).await?),
 				(
@@ -522,9 +617,7 @@ impl Filter {
 		}
 		self.push_signals(query);
 		self.push_reports(query);
-		if self.search.hide_completed
-			&& let Some(analyzed) = &self.search.analyzed_genera
-		{
+		if let Completion::ExcludeAnalyzed(analyzed) = &self.completion {
 			analyzed.push_unfinished(query, GENUS);
 		}
 	}
@@ -762,18 +855,37 @@ mod tests {
 		);
 		let request = parse(&json!({"hide_completed": true})).unwrap();
 		assert!(request.filter.hide_completed);
-		assert_eq!(request.filter.analyzed_genera, None);
-		let refused = check(&request.filter)
+		let refused = ResolvedBodySearch::include_all(&request.filter)
 			.unwrap_err()
 			.downcast::<Refused>()
 			.unwrap();
 		assert!(refused.0.contains("hide_completed"), "{refused}");
-		check(&BodySearch {
-			analyzed_genera: Some(Arc::default()),
-			..request.filter
-		})
+		let resolved =
+			ResolvedBodySearch::exclude_analyzed(&request.filter, Arc::default()).unwrap();
+		assert!(resolved.analyses().unwrap().bodies.is_empty());
+		let public = ResolvedBodySearch::include_all(&BodySearch::default()).unwrap();
+		assert!(public.analyses().is_none());
+		ResolvedBodySearch::exclude_analyzed(&BodySearch::default(), Arc::default()).unwrap_err();
+	}
+
+	#[test]
+	fn resolved_evidence_is_redacted_from_debug() {
+		let filter = BodySearch {
+			hide_completed: true,
+			..BodySearch::default()
+		};
+		let resolved = ResolvedBodySearch::exclude_analyzed(
+			&filter,
+			Arc::new(AnalyzedGenera {
+				bodies: [((812_345_678, 42), [120].into())].into(),
+				coverage: json!({"marker": "secret_coverage"}),
+			}),
+		)
 		.unwrap();
-		check(&BodySearch::default()).unwrap();
+		let shown = format!("{resolved:?}");
+		assert!(!shown.contains("812345678"));
+		assert!(!shown.contains("secret_coverage"));
+		assert!(resolved.analyses().is_some());
 	}
 
 	fn ring_filter(min_count: Option<i16>, rings: Vec<i16>) -> Filter {
@@ -784,6 +896,7 @@ mod tests {
 		};
 		Filter {
 			search: BodySearch::default(),
+			completion: Completion::IncludeAll,
 			codes: [
 				("class", vec![]),
 				("atmosphere", vec![]),
@@ -826,10 +939,6 @@ mod tests {
 		assert!(error.unwrap_err().to_string().contains("unknown field"));
 		let sent = serde_json::to_value(BodySearch {
 			hide_completed: true,
-			analyzed_genera: Some(Arc::new(AnalyzedGenera {
-				bodies: [((1, 2), [120].into())].into(),
-				coverage: json!({"bodies": 1}),
-			})),
 			..BodySearch::default()
 		})
 		.unwrap();

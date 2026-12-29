@@ -138,7 +138,13 @@ pub async fn find_hotspots(
 	let start = Instant::now();
 	let bodies = hotspot_bodies(search);
 	let markets = hotspot_markets(search);
-	let hotspots = find_bodies(db, &bodies, near, time / 2).await?;
+	let hotspots = find_bodies(
+		db,
+		&crate::ResolvedBodySearch::include_all(&bodies)?,
+		near,
+		time / 2,
+	)
+	.await?;
 	let left = time.saturating_sub(start.elapsed());
 	let markets = find_markets(db, &markets, near, left).await?;
 	Ok(Hotspots { hotspots, markets })
@@ -335,7 +341,7 @@ async fn collect(
 	}
 	let mut found = crate::body::find_ordered(
 		db,
-		&bodies,
+		&crate::ResolvedBodySearch::include_all(&bodies)?,
 		near,
 		time * 3 / 4,
 		search.farming,

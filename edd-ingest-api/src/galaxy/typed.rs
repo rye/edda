@@ -10,18 +10,18 @@ use crate::{
 	failure::{Failure, FailureKind, fail, log_cause},
 };
 use axum::{
-	Extension, Json,
+	Json,
 	body::Bytes,
-	extract::{Path, Query, State},
-	http::{HeaderMap, StatusCode},
+	extract::{FromRequestParts, Path, Query, State, rejection::QueryRejection},
+	http::{StatusCode, request::Parts},
 	response::{IntoResponse, Response},
 };
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_RADIUS, DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
-	MaterialSearch, Near, Place, Refused, RouteSearch, SearchOrigin, StationRead, StationSearch,
-	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	MaterialSearch, Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchOrigin,
+	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -45,6 +45,52 @@ pub(super) struct Choice {
 	/// Whether an answer that ran out of time says how to go on.
 	#[serde(default)]
 	resumable: bool,
+}
+
+/// A private search's already-authorized caller identity and selected
+/// commander, resolved once for both the continuation lease and execution.
+///
+/// This extractor does not authorize the request or read a journal. The
+/// existing router credential/account middleware must run before it. An absent
+/// guard is valid for reader-token/trusted-device and account-disabled routes.
+pub(super) struct RequestContext {
+	choice: Choice,
+	caller: Caller,
+	entry: Result<Arc<commanders::Entry>, Failure>,
+}
+
+impl FromRequestParts<Galaxy> for RequestContext {
+	type Rejection = QueryRejection;
+
+	async fn from_request_parts(
+		parts: &mut Parts,
+		state: &Galaxy,
+	) -> Result<Self, Self::Rejection> {
+		let Query(choice) = Query::<Choice>::from_request_parts(parts, state).await?;
+		let caller = Caller::new(
+			&parts.headers,
+			parts.extensions.get::<edd_accounts::Guard>().cloned(),
+		);
+		let entry = state.commanders.choose(choice.commander.as_deref());
+		Ok(Self {
+			choice,
+			caller,
+			entry,
+		})
+	}
+}
+
+impl RequestContext {
+	/// Explicit unknown choices are refused; an ambiguous default remains
+	/// available to searches that do not require a commander.
+	fn require_explicit_choice(&self) -> Result<(), Error> {
+		if self.choice.commander.is_some()
+			&& let Err(refused) = &self.entry
+		{
+			return Err((*refused).into());
+		}
+		Ok(())
+	}
 }
 
 /// Where a search looks, and whose journal it may ask. Most searches need none.
@@ -102,19 +148,16 @@ impl<'a> Source<'a> {
 pub(super) async fn find(
 	State(state): State<Galaxy>,
 	Path(kind): Path<String>,
-	Query(choice): Query<Choice>,
-	headers: HeaderMap,
-	session: Option<Extension<edd_accounts::Guard>>,
+	context: RequestContext,
 	body: Bytes,
 ) -> Response {
-	let caller = Caller::new(&headers, session.map(|Extension(guard)| guard));
 	let continuing = kind == CONTINUE;
-	let (kind, body, step) = match begin(&state, &kind, &choice, caller, body) {
+	let (kind, body, step) = match begin(&state, &kind, &context, body) {
 		Ok(begun) => begun,
 		Err(refused) => return refused.into_response(),
 	};
 	let request = state.metrics.start(Origin::Foreground, &kind, &body);
-	let search = Box::pin(search_for(&state, &kind, &choice, &body, step));
+	let search = Box::pin(search_for(&state, &kind, &context, &body, step));
 	let Some(request) = request else {
 		return search.await.into_response();
 	};
@@ -133,28 +176,33 @@ pub(super) async fn find(
 fn begin<'a>(
 	state: &Galaxy,
 	kind: &'a str,
-	choice: &Choice,
-	caller: Caller,
+	context: &RequestContext,
 	body: Bytes,
 ) -> Result<(Cow<'a, str>, Bytes, Option<Step>), Error> {
-	let commander = state.commanders.choose(choice.commander.as_deref());
-	let commander = commander.map(|entry| entry.id.clone());
+	let commander = context.entry.as_ref().ok().map(|entry| entry.id.clone());
 	if kind == CONTINUE {
-		if choice.commander.is_some() {
-			commander.as_ref().map_err(|refused| *refused)?;
-		}
+		context.require_explicit_choice()?;
 		let Continue { token } = read(&body)?;
 		let lease = state
 			.continuations
-			.take(&token, &caller, commander.as_ref().ok())?;
+			.take(&token, &context.caller, commander.as_ref())?;
 		let (kind, body) = (lease.kind(), lease.body());
-		return Ok((kind.into(), body, Some(Step::next(lease, caller))));
+		return Ok((
+			kind.into(),
+			body,
+			Some(Step::next(lease, context.caller.clone())),
+		));
 	}
 	let step = measure::kind(kind)
-		.filter(|_| choice.resumable)
+		.filter(|_| context.choice.resumable)
 		.map(|kind| {
-			let commander = commander.ok();
-			Step::first(&state.continuations, caller, commander, kind, body.clone())
+			Step::first(
+				&state.continuations,
+				context.caller.clone(),
+				commander,
+				kind,
+				body.clone(),
+			)
 		});
 	Ok((kind.into(), body, step))
 }
@@ -266,20 +314,16 @@ pub(crate) async fn part(
 async fn search_for(
 	state: &Galaxy,
 	kind: &str,
-	choice: &Choice,
+	context: &RequestContext,
 	body: &[u8],
 	step: Option<Step>,
 ) -> Result<Response, Error> {
-	let entry = state.commanders.choose(choice.commander.as_deref());
-	if choice.commander.is_some()
-		&& let Err(refused) = &entry
-	{
-		return Err((*refused).into());
-	}
+	context.require_explicit_choice()?;
+	let entry = &context.entry;
 	let mut execution = continuation::execution(step.as_ref());
 	let asked = Asked {
 		source: Source::Pool(state.reader.as_ref()),
-		commander: match &entry {
+		commander: match entry {
 			Ok(entry) => entry.app(),
 			Err(refused) => Err(*refused),
 		},
@@ -297,7 +341,7 @@ async fn search_for(
 		error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout")
 	})?;
 	let mut response = found?.into_response();
-	if let Ok(entry) = &entry {
+	if let Ok(entry) = entry {
 		commanders::name(&mut response, &entry.id);
 	}
 	Ok(response)
@@ -434,19 +478,21 @@ async fn answer_bodies(
 	body: &[u8],
 	execution: &mut Execution,
 ) -> Result<Json<Value>, Error> {
-	let mut request: Around<BodySearch> = read(body)?;
+	let request: Around<BodySearch> = read(body)?;
 	check_place(&request)?;
-	let evidence = add_analyses(asked.commander, &mut request.filter).await?;
+	let resolved = resolve_analyses(asked.commander, &request.filter).await?;
+	let evidence = resolved
+		.analyses()
+		.map(|analyses| ("analyzed_genera_reports", analyses.coverage.clone()));
 	let mut start = Start::with(asked, request).await?;
 	let found = search::find_bodies_with_execution(
 		&mut start.db,
-		&start.filter,
+		&resolved,
 		&start.near,
 		start.time,
 		execution,
 	);
 	let found = Box::pin(found).await;
-	let evidence = evidence.map(|coverage| ("analyzed_genera_reports", coverage));
 	start.answer(found, evidence, execution).await
 }
 
@@ -568,22 +614,19 @@ async fn add_brokers(
 	}
 }
 
-/// Gives a body search that hides finished bodies this commander's analyses,
-/// from the private journal index, never from the request. Other body searches
-/// read nothing private. Without the index the search fails rather than show
-/// finished bodies as if none were. Answers the coverage of the analyses.
-async fn add_analyses(
+/// Resolve the wire filter before connecting to the galaxy database. Only
+/// exclusion requests read the selected commander's journal. This function is
+/// shared by foreground, replay, checking and background search dispatch.
+async fn resolve_analyses(
 	commander: Result<&App, Failure>,
-	search: &mut BodySearch,
-) -> Result<Option<Value>, Error> {
-	search.analyzed_genera = None;
+	search: &BodySearch,
+) -> Result<ResolvedBodySearch, Error> {
 	if !search.hide_completed {
-		return Ok(None);
+		return ResolvedBodySearch::include_all(search).map_err(|error| failure(&error));
 	}
 	let analyzed = commander?.analyzed_genera().await?;
-	let coverage = analyzed.coverage.clone();
-	search.analyzed_genera = Some(Arc::new(analyzed));
-	Ok(Some(coverage))
+	ResolvedBodySearch::exclude_analyzed(search, Arc::new(analyzed))
+		.map_err(|error| failure(&error))
 }
 
 pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {

@@ -183,11 +183,7 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 
 /// Of an answer with nothing in it.
 fn outline() -> Outline {
-	let near = edd_galaxy_search::Near {
-		center: [0.0; 3],
-		radius_ly: 1.0,
-		limit: 1,
-	};
+	let near = edd_galaxy_search::Near::new([0.0; 3], 1.0, 1).unwrap();
 	let found = edd_galaxy_search::Found {
 		rows: Vec::new(),
 		search_complete: false,

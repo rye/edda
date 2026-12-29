@@ -31,11 +31,7 @@ fn commander(id: &str) -> CommanderId {
 }
 
 fn search(caller: Caller) -> Search {
-	let near = Near {
-		center: [0.0; 3],
-		radius_ly: 100.0,
-		limit: 5,
-	};
+	let near = Near::new([0.0; 3], 100.0, 5).unwrap();
 	Search {
 		caller,
 		commander: None,

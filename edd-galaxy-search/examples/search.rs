@@ -15,11 +15,7 @@ async fn main() -> Result<()> {
 	let [kind, search, x, y, z, radius] = &arguments[..] else {
 		bail!("usage: search KIND JSON X Y Z RADIUS");
 	};
-	let near = Near {
-		center: [x.parse()?, y.parse()?, z.parse()?],
-		radius_ly: radius.parse()?,
-		limit: 5,
-	};
+	let near = Near::new([x.parse()?, y.parse()?, z.parse()?], radius.parse()?, 5)?;
 	let mut db = PgConnection::connect(&std::env::var("DATABASE_URL")?).await?;
 	let start = Instant::now();
 	macro_rules! run {

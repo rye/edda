@@ -468,11 +468,7 @@ async fn a_search_near_a_point_takes_names_and_ages() -> Result<()> {
 	)
 	.execute(&mut *db)
 	.await?;
-	let everywhere = Near {
-		center: [0.0; 3],
-		radius_ly: WHOLE_GALAXY,
-		limit: 3,
-	};
+	let everywhere = Near::new([0.0; 3], WHOLE_GALAXY, 3).unwrap();
 	let starts_with = |prefix: &str| SystemSearch {
 		name_prefix: Some(prefix.into()),
 		..SystemSearch::default()
@@ -526,10 +522,7 @@ async fn a_search_near_a_point_takes_names_and_ages() -> Result<()> {
 			&["Crowd 700", "Crowd 701", "Crowd 702"],
 		),
 	] {
-		let near = Near {
-			radius_ly,
-			..everywhere
-		};
+		let near = everywhere.with_radius(radius_ly).unwrap();
 		let found = find_systems(db, &search, &near, TIME).await?;
 		let found_names: Vec<_> = found
 			.rows

@@ -193,11 +193,7 @@ async fn partial_searches_of_fast_statements(
 	fixture: &Fixture,
 	pool: &sqlx::PgPool,
 ) -> anyhow::Result<()> {
-	let near = Near {
-		center: [0.0; 3],
-		radius_ly: 100.0,
-		limit: 20,
-	};
+	let near = Near::new([0.0; 3], 100.0, 20).unwrap();
 	for filter in [
 		json!({}),
 		json!({"allegiances": ["synthetic"], "economies": []}),
@@ -215,7 +211,7 @@ async fn partial_searches_of_fast_statements(
 			match search::find_systems(&mut db, &filter, &near, time).await {
 				Ok(found) => {
 					assert!(!found.search_complete);
-					measure::answered(&found, near.radius_ly);
+					measure::answered(&found, near.radius_ly());
 					StatusCode::OK
 				}
 				Err(error) => failure(&error).0,

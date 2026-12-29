@@ -35,6 +35,15 @@ async fn requests_are_authorized_and_checked_first() {
 			(json!({"colour": 1}), "center"),
 			(json!({"filter": {"colour": 1}}), "min_population"),
 			(json!({"center": [0, 0, 0], "near_system": "Sol"}), "either"),
+			(
+				json!({"center": [100_001, 0, 0]}),
+				"center is not in the galaxy",
+			),
+			(
+				json!({"near_system": "Sol", "radius_ly": -1}),
+				"radius must be",
+			),
+			(json!({"limit": 101}), "limit must be"),
 		] {
 			let response = call(&router, &systems, &invalid).await;
 			assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{invalid}");

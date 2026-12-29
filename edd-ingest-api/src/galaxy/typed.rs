@@ -19,8 +19,8 @@ use axum::{
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
-	MaterialSearch, Near, Place, Refused, RouteSearch, StationRead, StationSearch, SystemRead,
-	SystemSearch, TradeSearch, WHOLE_GALAXY,
+	MaterialSearch, Near, Place, Refused, RouteSearch, SearchOrigin, StationRead, StationSearch,
+	SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -321,7 +321,10 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 		"systems" => {
 			let mut start = Start::<'_, SystemSearch>::new(asked, body).await?;
 			if start.filter.name_prefix.is_some() && !start.has_radius {
-				start.near.radius_ly = WHOLE_GALAXY;
+				start.near = start
+					.near
+					.with_radius(WHOLE_GALAXY)
+					.map_err(|error| failure(&error))?;
 			}
 			let found = search::find_systems(&mut start.db, &start.filter, &start.near, start.time);
 			let found = continuation::run(&mut start.step, Box::pin(found)).await;
@@ -559,10 +562,10 @@ pub(super) async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connecti
 }
 
 fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
-	if request.center.is_some() && request.near_system.is_some() {
-		return Err(refused("give either center or near_system"));
-	}
-	Ok(())
+	request
+		.validated_origin()
+		.map(|_| ())
+		.map_err(|error| failure(&error))
 }
 
 /// A search near a place, ready to run.
@@ -587,6 +590,9 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 
 	/// Finds the place that a request read already names.
 	async fn with(asked: Asked<'a>, request: Around<T>) -> Result<Self, Error> {
+		let origin = request
+			.validated_origin()
+			.map_err(|error| failure(&error))?;
 		let mut step = asked.step;
 		let mut db = asked.source.connect().await?;
 		if let Some(step) = &mut step {
@@ -606,19 +612,26 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 		}
 		let (center, context) = if let Some(center) = asked.center {
 			(center, Value::Null)
-		} else if let Some(name) = &request.near_system {
-			let place = named_place(&mut db, name).await?;
-			(place.position_ly, system_context(place, name))
 		} else {
-			resolve_center(asked.commander, request.center).await?
+			match origin {
+				SearchOrigin::NamedSystem(name) => {
+					let place = named_place(&mut db, name).await?;
+					(place.position_ly, system_context(place, name))
+				}
+				SearchOrigin::Coordinates(center) => {
+					resolve_center(asked.commander, Some(center)).await?
+				}
+				SearchOrigin::Commander => resolve_center(asked.commander, None).await?,
+			}
 		};
 		Ok(Self {
 			db,
-			near: Near {
+			near: Near::new(
 				center,
-				radius_ly: request.radius_ly.unwrap_or(DEFAULT_RADIUS),
-				limit: request.limit,
-			},
+				request.radius_ly.unwrap_or(DEFAULT_RADIUS),
+				request.limit,
+			)
+			.map_err(|error| failure(&error))?,
 			has_radius: request.radius_ly.is_some(),
 			context,
 			filter: request.filter,
@@ -633,7 +646,7 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 		evidence: Option<(&str, Value)>,
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
-		measure::answered(&found, self.near.radius_ly);
+		measure::answered(&found, self.near.radius_ly());
 		measure::outlined(&found, &self.near);
 		let mut answer = serde_json::to_value(found).map_err(|cause| {
 			log_cause("encoding_failed", cause);
@@ -645,7 +658,7 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 				answer["continuation"] = continuation;
 			}
 		}
-		answer["center_ly"] = json!(self.near.center);
+		answer["center_ly"] = json!(self.near.center());
 		answer["center_context"] = self.context;
 		if let Some((key, evidence)) = evidence {
 			answer[key] = evidence;

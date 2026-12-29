@@ -440,10 +440,8 @@ async fn search_near(
 			return (context.unavailable("galaxy_query_failed"), Vec::new());
 		}
 	};
-	let near = Near {
-		center,
-		radius_ly: options.radius_ly,
-		limit: options.rows,
+	let Ok(near) = Near::new(center, options.radius_ly, options.rows) else {
+		return (context.unavailable("galaxy_query_failed"), Vec::new());
 	};
 	let mut rows = Vec::new();
 	for requirement in depot.requirements.iter().take(MAX_COMMODITIES) {
@@ -459,7 +457,7 @@ async fn search_near(
 		.await;
 		let state = match found {
 			Ok(Ok(found)) => {
-				let state = coverage(found.search_complete, found.rows.len(), near.limit);
+				let state = coverage(found.search_complete, found.rows.len(), near.limit());
 				rows.extend(
 					found
 						.rows

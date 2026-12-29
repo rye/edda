@@ -1,10 +1,11 @@
-//! The design rules, each in its own module.
+//! The design rules, each in its own module, and the documentation rules.
 pub(crate) mod docs;
 mod private_fields;
 mod swappable_arguments;
 mod untyped_json;
 
 use crate::api::Api;
+use docs::Inventory;
 use rustdoc_types::Item;
 use std::fmt;
 
@@ -53,12 +54,12 @@ impl Rule {
 		}
 	}
 
-	pub(crate) fn check(self, api: &Api) -> Vec<Finding> {
+	pub(crate) fn check(self, api: &Api, inventory: &Inventory<'_>) -> Vec<Finding> {
 		match self {
 			Self::PrivateFields => private_fields::check(api),
 			Self::UntypedJson => untyped_json::check(api),
 			Self::SwappableArguments => swappable_arguments::check(api),
-			Self::MissingDocs | Self::MissingExamples => docs::check(self, api, None),
+			Self::MissingDocs | Self::MissingExamples => inventory.check(self),
 		}
 	}
 }

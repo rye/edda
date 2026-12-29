@@ -1,14 +1,28 @@
 //! Authored documentation inventory, independent of design-rule traversal.
 use super::{Finding, Rule};
 use crate::api::Api;
-use rustdoc_types::{Attribute, Crate, Id, Item, ItemEnum, StructKind, VariantKind, Visibility};
+use rustdoc_types::{
+	Attribute, Crate, Id, Item, ItemEnum, Span, StructKind, VariantKind, Visibility,
+};
 use std::collections::{BTreeMap, HashSet};
 
-/// A public item or internal implementation item with its reachable paths.
-pub(crate) struct Entry<'a> {
+/// An authored item, with the paths that a report gives for it.
+struct Entry<'a> {
 	item: &'a Item,
-	paths: Vec<String>,
 	kind: &'static str,
+	/// The path where it is written, such as `crate::private::Type::method`.
+	definition: String,
+	/// Its shortest path.
+	subject: String,
+	/// Public paths, or the definition of an internal item.
+	paths: Vec<String>,
+}
+
+impl Entry<'_> {
+	/// Equal for one item in two descriptions of the same crate.
+	fn key(&self) -> (&str, &'static str, Option<&Span>) {
+		(&self.definition, self.kind, self.item.span.as_ref())
+	}
 }
 
 fn kind(item: &Item, root: bool) -> Option<&'static str> {
@@ -93,9 +107,12 @@ fn children(krate: &Crate, item: &Item, internal: bool) -> Vec<Id> {
 	children
 }
 
+/// Records an item and its authored children. `definition` is where the item is
+/// written if the compiler does not say, and the first of `paths` is shortest.
 fn walk<'a>(
 	krate: &'a Crate,
 	id: Id,
+	definition: String,
 	paths: &[String],
 	internal: bool,
 	entries: &mut BTreeMap<Id, Entry<'a>>,
@@ -106,11 +123,22 @@ fn walk<'a>(
 	let Some(kind) = kind(item, id == krate.root) else {
 		return;
 	};
+	let definition = krate
+		.paths
+		.get(&id)
+		.map_or(definition, |summary| summary.path.join("::"));
 	let entry = entries.entry(id).or_insert_with(|| Entry {
 		item,
-		paths: Vec::new(),
 		kind,
+		definition: definition.clone(),
+		subject: paths.first().cloned().unwrap_or_default(),
+		paths: Vec::new(),
 	});
+	if let Some(path) = paths.first()
+		&& path.split("::").count() < entry.subject.split("::").count()
+	{
+		entry.subject.clone_from(path);
+	}
 	entry.paths.extend_from_slice(paths);
 	for id in children(krate, item, internal) {
 		let Some(name) = krate.index.get(&id).and_then(|i| i.name.as_deref()) else {
@@ -120,44 +148,98 @@ fn walk<'a>(
 			.iter()
 			.map(|path| format!("{path}::{name}"))
 			.collect::<Vec<_>>();
-		walk(krate, id, &paths, internal, entries);
+		let definition = format!("{definition}::{name}");
+		walk(krate, id, definition, &paths, internal, entries);
 	}
 }
 
-fn public_entries(api: &Api) -> BTreeMap<Id, Entry<'_>> {
-	let mut entries = BTreeMap::new();
-	for (_, item) in api.items() {
-		walk(
-			api.description(),
-			item.id,
-			api.paths(item.id),
-			false,
-			&mut entries,
-		);
-	}
-	entries
+/// The authored items of a crate, separated by whether its users can reach them.
+pub(crate) struct Inventory<'a> {
+	public: BTreeMap<Id, Entry<'a>>,
+	/// Empty without a description that has private items.
+	internal: BTreeMap<Id, Entry<'a>>,
 }
 
-fn internal_entries<'a>(api: &'a Api, public: &BTreeMap<Id, Entry<'_>>) -> BTreeMap<Id, Entry<'a>> {
-	let krate = api.description();
-	// IDs are local to one compiler output. Compare authored spans and names
-	// across the two passes rather than assuming they share IDs.
-	let public = public
-		.values()
-		.map(|e| (&e.item.span, &e.item.name, e.kind))
-		.collect::<HashSet<_>>();
-	let mut entries = BTreeMap::new();
-	if let Some(root) = krate.index.get(&krate.root).and_then(|i| i.name.clone()) {
-		walk(krate, krate.root, &[root], true, &mut entries);
+impl<'a> Inventory<'a> {
+	pub(crate) fn new(api: &'a Api, private: Option<&'a Crate>) -> Self {
+		let mut public = BTreeMap::new();
+		for (path, item) in api.items() {
+			walk(
+				api.description(),
+				item.id,
+				path.to_owned(),
+				api.paths(item.id),
+				false,
+				&mut public,
+			);
+		}
+		let mut internal = BTreeMap::new();
+		if let Some(krate) = private
+			&& let Some(root) = krate.index.get(&krate.root).and_then(|i| i.name.clone())
+		{
+			let paths = [root.clone()];
+			walk(krate, krate.root, root, &paths, true, &mut internal);
+			// Item IDs belong to one description, so compare definitions. A span
+			// is not enough: all items of one macro call have the same.
+			let known = public.values().map(Entry::key).collect::<HashSet<_>>();
+			internal.retain(|_, entry| !known.contains(&entry.key()));
+		}
+		Self { public, internal }
 	}
-	entries.retain(|_, entry| !public.contains(&(&entry.item.span, &entry.item.name, entry.kind)));
-	entries
+
+	/// Where a public item is written, which can be in a private module.
+	pub(crate) fn definition(&self, id: Id) -> Option<&str> {
+		self.public.get(&id).map(|entry| entry.definition.as_str())
+	}
+
+	pub(crate) fn internal_items(&self) -> impl Iterator<Item = &Item> {
+		self.internal.values().map(|entry| entry.item)
+	}
+
+	/// Missing documentation in both scopes, or missing public examples.
+	pub(crate) fn check(&self, rule: Rule) -> Vec<Finding> {
+		let mut findings = Vec::new();
+		for entry in self.public.values() {
+			push(rule, entry, "public", &mut findings);
+		}
+		if rule == Rule::MissingDocs {
+			for entry in self.internal.values() {
+				push(rule, entry, "internal", &mut findings);
+			}
+		}
+		findings
+	}
+}
+
+/// Whether a crate has a module, public or private, that is written at `path`.
+pub(crate) fn has_module(krate: &Crate, path: &str) -> bool {
+	krate.index.values().any(|item| {
+		item.crate_id == 0
+			&& matches!(item.inner, ItemEnum::Module(_))
+			&& krate
+				.paths
+				.get(&item.id)
+				.is_some_and(|summary| summary.path.join("::") == path)
+	})
+}
+
+/// Whether rustdoc compiles a fence with these tags as an example that works.
+fn is_doctest(tags: &[&str]) -> bool {
+	let rust = |tag: &str| {
+		matches!(
+			tag,
+			"rust" | "no_run" | "should_panic" | "standalone_crate" | "test_harness"
+		) || tag.starts_with("edition")
+	};
+	let skipped = |tag: &str| tag.starts_with("ignore") || tag == "compile_fail";
+	!tags.iter().any(|tag| skipped(tag))
+		&& (tags.first().is_none_or(|tag| rust(tag)) || tags.contains(&"rust"))
 }
 
 /// Does a doc string contain text outside a fenced code block, and a nonempty
 /// Rust fence eligible for doctest compilation? This is intentionally a
 /// presence heuristic, not a Markdown renderer or prose-quality check.
-fn coverage(docs: &str) -> (bool, bool) {
+pub(crate) fn coverage(docs: &str) -> (bool, bool) {
 	let mut text = false;
 	let mut example = false;
 	let mut fence: Option<(char, usize, bool, bool)> = None;
@@ -171,23 +253,13 @@ fn coverage(docs: &str) -> (bool, bool) {
 			} else {
 				*nonempty |= !line.is_empty();
 			}
-		} else if count >= 3 {
+		// A line such as "```code``` is text" has inline code, not a fence.
+		} else if count >= 3 && !(marker == Some('`') && line[count..].contains('`')) {
 			let tags = line[count..]
 				.split([',', ' ', '\t'])
 				.filter(|s| !s.is_empty())
 				.collect::<Vec<_>>();
-			let rust = tags.iter().all(|tag| {
-				matches!(
-					*tag,
-					"rust"
-						| "no_run"
-						| "should_panic"
-						| "edition2015"
-						| "edition2018"
-						| "edition2021"
-						| "edition2024"
-				)
-			});
+			let rust = is_doctest(&tags);
 			if let Some(marker) = marker {
 				fence = Some((marker, count, rust, false));
 			}
@@ -205,23 +277,6 @@ fn examples_relevant(kind: &str) -> bool {
 	)
 }
 
-/// Public findings, plus optional internal missing-doc findings.
-pub(crate) fn check(rule: Rule, public: &Api, internal: Option<&Api>) -> Vec<Finding> {
-	let entries = public_entries(public);
-	let mut findings = Vec::new();
-	for entry in entries.values() {
-		push(rule, entry, "public", &mut findings);
-	}
-	if let Some(api) = internal
-		&& rule == Rule::MissingDocs
-	{
-		for entry in internal_entries(api, &entries).values() {
-			push(rule, entry, "internal", &mut findings);
-		}
-	}
-	findings
-}
-
 fn push(rule: Rule, entry: &Entry<'_>, scope: &'static str, findings: &mut Vec<Finding>) {
 	let (text, example) = coverage(entry.item.docs.as_deref().unwrap_or_default());
 	let missing = match rule {
@@ -233,22 +288,10 @@ fn push(rule: Rule, entry: &Entry<'_>, scope: &'static str, findings: &mut Vec<F
 		let mut paths = entry.paths.clone();
 		paths.sort();
 		paths.dedup();
-		let subject = paths.first().cloned().unwrap_or_default();
-		let mut finding = Finding::new(subject, entry.item);
+		let mut finding = Finding::new(entry.subject.clone(), entry.item);
 		finding.paths = paths;
 		finding.kind = Some(entry.kind);
 		finding.scope = scope;
 		findings.push(finding);
 	}
-}
-
-/// Private module/file selectors are recognized by this inventory.
-pub(crate) fn internal_scope_items<'a>(
-	public: &Api,
-	internal: &'a Api,
-) -> Vec<(Vec<String>, &'a Item)> {
-	internal_entries(internal, &public_entries(public))
-		.into_values()
-		.map(|entry| (entry.paths, entry.item))
-		.collect()
 }

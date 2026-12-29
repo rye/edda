@@ -175,15 +175,10 @@ impl Candidate {
 			"carrier-materials" => find!(find_carrier_materials),
 			"changes" => {
 				let filter = serde_json::from_value(self.question.filter.clone())?;
-				// Qualification still serves several legacy search APIs; translate
-				// the typed categories explicitly at this boundary.
-				let found =
-					find_changes(db, &filter, near, time)
-						.await
-						.map_err(|error| match error {
-							SearchError::Refused(refusal) => anyhow::Error::from(refusal),
-							SearchError::Execution(cause) => cause,
-						})?;
+				// Callers find a refusal by its type, which a plain `?` would hide.
+				let found = find_changes(db, &filter, near, time)
+					.await
+					.map_err(SearchError::into_anyhow)?;
 				measure::answered(&found, near.radius_ly());
 				serde_json::to_value(found)?
 			}

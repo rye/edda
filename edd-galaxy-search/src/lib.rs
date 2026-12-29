@@ -118,14 +118,30 @@ impl std::error::Error for Refused {}
 /// execution failure instead retains diagnostic context and the underlying
 /// source (for example a `SQLx` error); the application should choose its own
 /// public error code rather than reveal those diagnostics.
+///
+/// Use [`SearchError::into_anyhow`] where callers look for [`Refused`] in an
+/// [`anyhow::Error`]. A plain `?` wraps this enum instead, which hides a
+/// refusal from them.
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {
 	/// The request cannot be respected; changing its parameters may help.
 	#[error(transparent)]
 	Refused(#[from] Refused),
 	/// The search could not execute. Inspect the source for diagnosis or retry.
-	#[error("galaxy search failed: {0}")]
+	#[error("galaxy search failed")]
 	Execution(#[source] anyhow::Error),
+}
+
+impl SearchError {
+	/// The error as the searches without a typed error return it: a refusal can
+	/// be downcast to [`Refused`], and a failure keeps its context and sources.
+	#[must_use]
+	pub fn into_anyhow(self) -> anyhow::Error {
+		match self {
+			Self::Refused(refusal) => refusal.into(),
+			Self::Execution(cause) => cause,
+		}
+	}
 }
 
 /// A search with the place to start from, as clients send it.

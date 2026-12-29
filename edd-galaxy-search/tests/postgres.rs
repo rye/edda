@@ -1026,7 +1026,13 @@ async fn changes_error_and_coverage(db: &mut PgConnection, search: &ChangeSearch
 	assert!(!incomplete.search_complete);
 	assert_eq!(incomplete.searched_radius_ly, 0.0);
 	assert_eq!(incomplete.rows, [] as [Value; 0]);
-	Near::new([0.0; 3], -1.0, 20).unwrap_err();
+	let outside = Near::new([0.0; 3], -1.0, 20).unwrap_err();
+	assert_eq!(
+		outside.downcast_ref(),
+		Some(&Refused(
+			"the radius must be 0 to 100000 light-years".into()
+		))
+	);
 
 	Ok(())
 }

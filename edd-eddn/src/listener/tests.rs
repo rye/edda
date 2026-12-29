@@ -89,6 +89,8 @@ enum Exit {
 	Interrupt,
 	SecondInterrupt,
 	NaturalInterrupt,
+	SignalError,
+	SignalErrorDuringDrain,
 	Budget,
 	BudgetDuringDrain,
 	Processor,
@@ -135,10 +137,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			}
 			std::future::pending().await
 		},
-		async move || {
-			interrupted.lock().await.recv().await;
-			Ok(())
-		},
+		async move || interrupted.lock().await.recv().await.unwrap_or(Ok(())),
 		move |admit| async move {
 			admit.grant().await?;
 			refused.await?;
@@ -155,10 +154,13 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 		start.send(()).unwrap();
 		queued_rx.await?;
 		assert!(shared.stats.queued_bytes.load(Relaxed) > 0);
+		let signal_error = || Err(std::io::Error::other("fixture signal failure"));
 		match exit {
-			Exit::Interrupt | Exit::SecondInterrupt | Exit::BudgetDuringDrain => {
-				interrupt.send(()).unwrap();
-			}
+			Exit::Interrupt
+			| Exit::SecondInterrupt
+			| Exit::SignalErrorDuringDrain
+			| Exit::BudgetDuringDrain => interrupt.send(Ok(())).unwrap(),
+			Exit::SignalError => interrupt.send(signal_error()).unwrap(),
 			Exit::Budget => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
 			Exit::Processor | Exit::Panic | Exit::NaturalInterrupt => {}
 		}
@@ -171,13 +173,17 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			.await?;
 		}
 		match exit {
-			Exit::SecondInterrupt | Exit::NaturalInterrupt => interrupt.send(()).unwrap(),
+			Exit::SecondInterrupt | Exit::NaturalInterrupt => interrupt.send(Ok(())).unwrap(),
+			Exit::SignalErrorDuringDrain => interrupt.send(signal_error()).unwrap(),
 			Exit::BudgetDuringDrain => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
 			_ => {}
 		}
 		if matches!(
 			exit,
-			Exit::SecondInterrupt | Exit::NaturalInterrupt | Exit::BudgetDuringDrain
+			Exit::SecondInterrupt
+				| Exit::NaturalInterrupt
+				| Exit::SignalErrorDuringDrain
+				| Exit::BudgetDuringDrain
 		) {
 			tokio::time::timeout(TEST_TIMEOUT, async {
 				while !shared.stats.cancelled.load(Relaxed) {
@@ -206,6 +212,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			error.contains(match exit {
 				Exit::Budget | Exit::BudgetDuringDrain => "fixture budget refusal",
 				Exit::SecondInterrupt | Exit::NaturalInterrupt => "second operator interrupt",
+				Exit::SignalError | Exit::SignalErrorDuringDrain => "fixture signal failure",
 				Exit::Panic => "fixture receive panic",
 				_ => "queue quota reached",
 			}),
@@ -266,6 +273,16 @@ async fn a_second_interrupt_abandons_the_backlog() -> Result<()> {
 #[tokio::test]
 async fn first_interrupt_during_natural_drain_abandons_backlog() -> Result<()> {
 	shutdown_fixture(Exit::NaturalInterrupt).await
+}
+
+#[tokio::test]
+async fn failing_host_signal_fails_capture_and_counts_abandonment() -> Result<()> {
+	shutdown_fixture(Exit::SignalError).await
+}
+
+#[tokio::test]
+async fn failing_host_signal_during_drain_abandons_the_backlog() -> Result<()> {
+	shutdown_fixture(Exit::SignalErrorDuringDrain).await
 }
 
 #[tokio::test]
@@ -916,5 +933,67 @@ async fn host_cancellation_during_active_processor_drains_and_releases_lock() ->
 	result?;
 	assert_eq!(spool::Reader::open(root)?.latest()?, 1);
 	CaptureLock::acquire(root)?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn dropping_run_during_active_capture_stops_only_after_the_processor_exits() -> Result<()> {
+	/// Keeps the processor from exiting until the test releases it.
+	struct Held(mpsc::Receiver<()>);
+	impl Drop for Held {
+		fn drop(&mut self) {
+			let _ = self.0.recv_timeout(TEST_TIMEOUT);
+		}
+	}
+	impl Sink for Held {
+		fn write_batch(&mut self, _: &[Record]) -> Result<()> {
+			Ok(())
+		}
+	}
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	spool::initialize(root)?;
+	let listener = Listener::new(Config {
+		spool_root: root.into(),
+		// Nothing answers here: the receiver keeps reconnecting.
+		endpoint: "tcp://127.0.0.1:1".into(),
+		reserve_bytes: 0,
+		..Config::default()
+	})?;
+	let mut state = listener.controller().state();
+	let (release, held) = mpsc::channel();
+	let mut sink = Some(Held(held));
+	let run = tokio::spawn(listener.run(move |_| sink.take().context("sink opened twice")));
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::Running),
+	)
+	.await??;
+	run.abort();
+	assert!(run.await.unwrap_err().is_cancelled());
+	tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| *state == CaptureState::Draining),
+	)
+	.await??;
+	CaptureLock::acquire(root).unwrap_err();
+	assert_eq!(*state.borrow(), CaptureState::Draining);
+	release.send(())?;
+	let last = *tokio::time::timeout(
+		TEST_TIMEOUT,
+		state.wait_for(|state| matches!(state, CaptureState::Stopped | CaptureState::Failed)),
+	)
+	.await??;
+	assert_eq!(last, CaptureState::Stopped);
+	CaptureLock::acquire(root)?;
+	let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+	assert!(events.contains("\"kind\":\"capture_start\""));
+	assert!(
+		events
+			.lines()
+			.last()
+			.unwrap()
+			.contains("\"kind\":\"capture_stop\"")
+	);
 	Ok(())
 }

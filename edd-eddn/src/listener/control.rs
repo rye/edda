@@ -118,13 +118,21 @@ impl CaptureController {
 	pub async fn force(&self) -> Result<(), ControlError> {
 		self.command(Command::Force).await
 	}
+
 	/// Drive an attempt while translating host shutdown notifications into
 	/// graceful shutdown while active, or forced shutdown during drain (even
 	/// if input ended naturally). The run future remains the completion result.
 	/// This does not spawn a second worker.
 	///
+	/// The returned future waits for `signal` itself, on the caller's task, so
+	/// a host must keep polling it for its notifications to reach capture.
+	/// Dropping it together with `run` starts a graceful drain and stops
+	/// listening for `signal`. After that, only [`force`](Self::force) on a
+	/// remaining controller or the drain deadline can cut the drain short.
+	///
 	/// # Errors
-	/// Returns the attempt failure (including a host signal error).
+	/// Returns the attempt failure. An error from `signal` also ends the
+	/// attempt and abandons what is not stored yet.
 	pub async fn until_shutdown<T>(
 		&self,
 		run: impl Future<Output = anyhow::Result<T>>,

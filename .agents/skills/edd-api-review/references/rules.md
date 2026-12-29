@@ -15,9 +15,9 @@ configured compiler settings and use advisory findings.
 | `new_without_default`, naming/conventions | eligible public types/functions | native configured or advisory if explicitly selected | Clippy lint availability and spans | no obvious meaningful default; construction invariant |
 | `private-fields` | public mutable fields | info | supplemental if no equivalent native check | deliberate plain data/wire record |
 | `untyped-json` | public return containing untyped JSON | info | supplemental if native check unavailable | dynamic extension/transport envelope |
-| `swappable-arguments` | neighboring identical primitive/string types | info | native `easy_swappable_parameters` if supported and covers the concern; otherwise supplemental | interchangeable operands, coordinate convention |
+| `swappable-arguments` | neighboring identical primitive/string types | info | supplemental, because Clippy has no lint for this; Clippy `fn_params_excessive_bools` for more than three `bool` parameters | interchangeable operands, coordinate convention |
 | `missing-docs` | public and requested private authored items | info | rustc `missing_docs` when coverage matches; supplemental inventory for gaps | inherited or generated docs, intentional scope exclusion |
-| `missing-examples` | crate and callable/constructible public items | info | [Rustdoc lints](https://doc.rust-lang.org/rustdoc/lints.html) where supported; supplemental fence inventory otherwise | trivial item, useful example elsewhere |
+| `missing-examples` | crate and callable/constructible public items | info | supplemental fence inventory; the [Rustdoc lint](https://doc.rust-lang.org/rustdoc/lints.html) `missing_doc_code_examples` is unstable | trivial item, useful example elsewhere |
 | doctest correctness | applicable documented examples | configured | `cargo test --doc` if authorized and safe | ignored, external-service example: report unverified |
 | invalid states, primitive identity, ambiguous outcomes | semantic boundaries and transitions | contextual | definitions, tests, callers | domain/wire compatibility and complexity |
 | hidden dependencies, over-generalization, errors, capability leakage | crate/module boundary | contextual | call graph and contract | established intentional mechanism |

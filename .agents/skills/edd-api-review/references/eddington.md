@@ -11,37 +11,46 @@ boundaries. Prefer typed library errors; use erased errors where application
 reporting genuinely needs them. Do not introduce generic wrappers without a
 real shared contract.
 
-For docs, use `docs/HUMAN-RUSTDOC-REVIEW.md` when present (the checklist
-introduced in [#665](https://github.com/rye/edda/issues/665)); otherwise apply
-the generic documentation checklist in the skill and report the unavailable
-overlay. Assume an Elite Dangerous–literate caller unfamiliar with the crate,
-unless the API is generic (then no game familiarity). Public first, private
-authored items second. Do not guess or manufacture documentation or examples.
+For docs, use the checklist in `docs/HUMAN-RUSTDOC-REVIEW.md` from the
+repository root. If the checkout does not have it, apply the generic
+documentation questions in the skill and say so. Assume an Elite
+Dangerous–literate caller unfamiliar with the crate, unless the API is
+generic (then no game familiarity). Public first, private authored items
+second. Do not guess or manufacture documentation or examples.
 
 Run in the chosen checkout with the repository's pinned toolchain. The
 [reviewer documentation](../../../../edd-api-review/README.md) describes
 current supported rules and coverage. For example:
 
 ```sh
-cargo run --locked -p edd-api-review -- --workspace . --format json
 cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --format json
-cargo run --locked -p edd-api-review -- --workspace . --module edd-galaxy-search::MODULE --format json
-cargo run --locked -p edd-api-review -- --workspace . --file edd-galaxy-search/src/lib.rs --format json
+cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --module edd-galaxy-search::boxel_estimate --format json
+cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --file edd-galaxy-search/src/lib.rs --format json
 cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --internal --rule missing-docs --rule missing-examples --format json
 cargo clippy --locked -p edd-galaxy-search --lib --message-format=json
 ```
 
-Replace `MODULE` with the actual reachable path; do not assume the sample
-package has that module. Select only supplemental rules for which native
-checks do not cover the requested evidence. Use repeated `--rule` and
-`--severity RULE=LEVEL` to tune supplemental policy per run; don't modify
-workspace lint settings during review. The pinned reviewer currently uses
-host targets/default features; check the output status (0 completed, 1
-policy errors, 2 failed) and report uncovered configurations, rather than
-claiming all feature combinations. The pinned Clippy version does not
-recognize `clippy::easy_swappable_parameters`; use custom swappable-argument
-findings unless a future toolchain provides equivalent coverage. Human doc
-review and safe doctests are separate from missing-example inventory.
+Keep `-p` with `--module` and `--file`. Without it, the reviewer compiles every
+library, including `edd-ui`, whose build needs Bun and the installed dashboard
+dependencies. A review of the whole workspace needs them too:
+
+```sh
+(cd apps/edd-ui && bun install --frozen-lockfile)
+cargo run --locked -p edd-api-review -- --workspace . --format json
+```
+
+`--module` takes a public module, or also a private one with `--internal`.
+Select only supplemental rules for which native checks do not cover the
+requested evidence. Use repeated `--rule` and `--severity RULE=LEVEL` to tune
+supplemental policy per run; don't modify workspace lint settings during
+review. The pinned reviewer currently uses host targets/default features;
+check the output status (0 completed, 1 policy errors, 2 failed) and report
+uncovered configurations, rather than claiming all feature combinations.
+Clippy has no lint for swappable arguments, so use the supplemental findings.
+Functions with more than three `bool` parameters are left to
+`clippy::fn_params_excessive_bools`, which the workspace's pedantic lints
+already enable. Human doc review and safe doctests are separate from
+missing-example inventory.
 
 Review is read-only with respect to maintained source; Cargo creates build
 artifacts. Do not start a server, use a live database, import, deploy, merge

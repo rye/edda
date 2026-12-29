@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use edd_galaxy_model::address::SystemAddress;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Number, Value};
+use serde_json::{Map, Number, Value};
 
 /// A carrier's game market ID, serialized as its decimal string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -69,9 +69,11 @@ impl From<ObservationTime> for String {
 	}
 }
 
-/// A numeric measurement with its original JSON number representation.
-/// Callers read the finite numeric value without coercion; serialization
-/// preserves integer versus fractional representation from the SQL answer.
+/// A finite measurement that serializes as the number the SQL answer had.
+///
+/// Integers stay integers, and decimals keep trailing zeros such as `3.00`.
+/// Only the notation of a tiny value can differ: `-0.0000012` becomes `-1.2e-6`,
+/// which is the same number.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "Number", into = "Number")]
 pub struct Measurement {
@@ -293,8 +295,15 @@ impl TryFrom<Found> for CarrierMaterialFound {
 }
 
 fn decode(row: Value) -> Result<CarrierMaterialRow> {
-	// Serde flatten cannot deny unknown fields. Check the SQL object's shape
-	// at this private boundary so a query change cannot silently discard fields.
+	// Logs leave out messages with run-time values, so each step has a fixed one.
+	let object = row.as_object().context("expected an object")?;
+	check_fields(object).context("carrier row shape mismatch")?;
+	serde_json::from_value(row).context("decode carrier material fields")
+}
+
+/// Serde flatten cannot deny unknown fields. Check the SQL object's shape at this
+/// private boundary so a query change cannot silently discard fields.
+fn check_fields(object: &Map<String, Value>) -> Result<()> {
 	const KEYS: &[&str] = &[
 		"id",
 		"name",
@@ -326,14 +335,13 @@ fn decode(row: Value) -> Result<CarrierMaterialRow> {
 		"materials_at",
 		"placed_at",
 	];
-	let object = row.as_object().context("expected an object")?;
 	for key in KEYS {
 		ensure!(object.contains_key(*key), "missing field {key}");
 	}
 	for key in object.keys() {
 		ensure!(KEYS.contains(&key.as_str()), "unexpected field {key}");
 	}
-	serde_json::from_value(row).context("decode carrier material fields")
+	Ok(())
 }
 
 #[cfg(test)]
@@ -423,7 +431,9 @@ mod tests {
 		for key in ["price", "name", "services", "placed_at"] {
 			let mut wire = offer(false);
 			wire.as_object_mut().unwrap().remove(key);
-			assert!(decode(wire).unwrap_err().to_string().contains(key));
+			let error = refusal(wire);
+			assert!(error.to_string().contains(&format!("missing field {key}")));
+			assert_eq!(fixed_message(&error), Some("carrier row shape mismatch"));
 		}
 		for (key, value) in [
 			("price", json!("1234")),
@@ -435,22 +445,53 @@ mod tests {
 		] {
 			let mut wire = offer(false);
 			wire[key] = value;
-			let answer = Found {
-				rows: vec![offer(true), wire],
-				search_complete: false,
-				searched_radius_ly: 1.0,
-			};
-			let error = CarrierMaterialFound::try_from(answer).unwrap_err();
+			let error = refusal(wire);
 			assert!(error.to_string().contains("row 2"));
+			assert_eq!(
+				fixed_message(&error),
+				Some("decode carrier material fields")
+			);
 		}
 		let mut wire = offer(false);
 		wire["unexpected"] = json!(true);
-		assert!(
-			decode(wire)
-				.unwrap_err()
-				.to_string()
-				.contains("unexpected field")
-		);
+		let error = refusal(wire);
+		assert!(error.to_string().contains("unexpected field unexpected"));
+		assert_eq!(fixed_message(&error), Some("carrier row shape mismatch"));
+	}
+
+	/// The error for an answer whose second row is this one.
+	fn refusal(wire: Value) -> anyhow::Error {
+		let answer = Found {
+			rows: vec![offer(true), wire],
+			search_complete: false,
+			searched_radius_ly: 1.0,
+		};
+		CarrierMaterialFound::try_from(answer).unwrap_err()
+	}
+
+	/// The part of an error that a log may show.
+	fn fixed_message(error: &anyhow::Error) -> Option<&'static str> {
+		error.downcast_ref().copied()
+	}
+
+	#[test]
+	fn measurements_keep_their_value_and_usual_spelling() {
+		for (from_sql, spelled) in [
+			("3.00", "3.00"),
+			("12.50", "12.50"),
+			("0.00", "0.00"),
+			("-42", "-42"),
+			("25.21875", "25.21875"),
+			("-0.0000012", "-1.2e-6"),
+		] {
+			let mut wire = offer(false);
+			wire["latitude_deg"] = serde_json::from_str(from_sql).unwrap();
+			let row = decode(wire).unwrap();
+			let latitude = row.station.latitude_deg.as_ref().unwrap().get();
+			assert_eq!(latitude, from_sql.parse::<f64>().unwrap());
+			let wire = serde_json::to_value(row).unwrap();
+			assert_eq!(wire["latitude_deg"].to_string(), spelled);
+		}
 	}
 
 	#[tokio::test]

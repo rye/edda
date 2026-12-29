@@ -598,7 +598,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn accepted_job_keeps_upload_permit_after_caller_leaves() {
+	async fn queued_job_owns_upload_permit_after_caller_leaves() {
 		let slots = Arc::new(tokio::sync::Semaphore::new(1));
 		let permit = Arc::new(crate::work::UploadPermit {
 			_permit: Arc::clone(&slots).try_acquire_owned().unwrap(),

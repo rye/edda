@@ -149,7 +149,10 @@ pub async fn find_systems_with_execution(
 	time: Duration,
 	execution: &mut crate::Execution,
 ) -> Result<Found> {
-	let mut found = search_systems(db, search, near, time, execution).await?;
+	execution.observe_systems(search.name_prefix.is_none() && search.survey.is_none());
+	let found = search_systems(db, search, near, time, execution).await;
+	execution.observe_systems(false);
+	let mut found = found?;
 	if search.survey.is_some() {
 		survey::count_neighbors(&mut found.rows);
 	}

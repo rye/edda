@@ -56,6 +56,9 @@ pub(super) struct Choice {
 pub(super) struct RequestContext {
 	choice: Choice,
 	caller: Caller,
+	/// Verified account from the existing session middleware. Never derived
+	/// from a commander name, request payload, or caller-supplied header.
+	account: Option<uuid::Uuid>,
 	entry: Result<Arc<commanders::Entry>, Failure>,
 }
 
@@ -71,10 +74,15 @@ impl FromRequestParts<Galaxy> for RequestContext {
 			&parts.headers,
 			parts.extensions.get::<edd_accounts::Guard>().cloned(),
 		);
+		let account = parts
+			.extensions
+			.get::<edd_accounts::Session>()
+			.map(edd_accounts::Session::account);
 		let entry = state.commanders.choose(choice.commander.as_deref());
 		Ok(Self {
 			choice,
 			caller,
+			account,
 			entry,
 		})
 	}
@@ -157,7 +165,16 @@ pub(super) async fn find(
 		Err(refused) => return refused.into_response(),
 	};
 	let request = state.metrics.start(Origin::Foreground, &kind, &body);
-	let search = Box::pin(search_for(&state, &kind, &context, &body, step));
+	let observer = if kind == "systems" {
+		context.account.and_then(|account| {
+			state
+				.metrics
+				.systems_observer(account, || eligible_for_shadow(&body))
+		})
+	} else {
+		None
+	};
+	let search = Box::pin(search_for(&state, &kind, &context, &body, step, observer));
 	let Some(request) = request else {
 		return search.await.into_response();
 	};
@@ -169,6 +186,19 @@ pub(super) async fn find(
 	}
 	request.finish(&mut response);
 	response
+}
+
+/// The initial pilot covers a bounded walk, not name lookup, survey,
+/// commander-relative or other search strategies. An invalid request remains
+/// the normal handler's responsibility and cannot begin observed work.
+fn eligible_for_shadow(body: &[u8]) -> bool {
+	let Ok(request) = serde_json::from_slice::<Around<SystemSearch>>(body) else {
+		return false;
+	};
+	matches!(request.validated_origin(), Ok(SearchOrigin::Coordinates(_)))
+		&& request.radius_ly.is_some()
+		&& request.filter.name_prefix.is_none()
+		&& request.filter.survey.is_none()
 }
 
 /// The search that a request is for. One that goes on has the kind and the body of
@@ -317,10 +347,14 @@ async fn search_for(
 	context: &RequestContext,
 	body: &[u8],
 	step: Option<Step>,
+	observer: Option<search::governor::Workload>,
 ) -> Result<Response, Error> {
 	context.require_explicit_choice()?;
 	let entry = &context.entry;
 	let mut execution = continuation::execution(step.as_ref());
+	if let Some(observer) = observer {
+		execution = execution.with_systems_observer(observer);
+	}
 	let asked = Asked {
 		source: Source::Pool(state.reader.as_ref()),
 		commander: match entry {

@@ -34,6 +34,7 @@ pub(crate) struct SearchMetrics {
 	/// Nothing if they are not measured.
 	store: Option<Arc<Store>>,
 	comparisons: Comparisons,
+	shadow: Option<edd_galaxy_search::governor::Shadow>,
 }
 
 struct Store {
@@ -399,7 +400,30 @@ impl SearchMetrics {
 		Self {
 			store: Some(Arc::new(store)),
 			comparisons: Comparisons::default(),
+			shadow: None,
 		}
+	}
+
+	/// Explicit opt-in for an isolated shadow policy fixture; ordinary server
+	/// configuration has no shadow limits or enforcement.
+	#[cfg(test)]
+	pub(crate) fn with_shadow(self, shadow: edd_galaxy_search::governor::Shadow) -> Self {
+		Self {
+			shadow: Some(shadow),
+			..self
+		}
+	}
+
+	pub(crate) fn systems_observer(
+		&self,
+		account: uuid::Uuid,
+		eligible: impl FnOnce() -> bool,
+	) -> Option<edd_galaxy_search::governor::Workload> {
+		self.shadow.as_ref().filter(|_| eligible()).map(|shadow| {
+			shadow.systems(edd_galaxy_search::governor::Account::verified(
+				*account.as_bytes(),
+			))
+		})
 	}
 
 	/// The same metrics, with some of the incomplete searches compared.

@@ -19,6 +19,7 @@ mod carrier;
 mod colony;
 mod directory;
 pub mod farming;
+pub mod governor;
 mod history;
 mod market;
 pub mod measure;

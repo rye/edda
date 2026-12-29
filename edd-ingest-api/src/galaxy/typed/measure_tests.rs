@@ -1,6 +1,8 @@
 //! Real searches, as the report counts them.
 use super::*;
 use crate::{
+	accounts_tests::{ORIGIN, accounts, signed_in},
+	dashboard,
 	galaxy::test_routes::{READER, call, json_body, measured_routes, request},
 	search_metrics::SearchMetrics,
 	tests::{Temp, query_test_app, typed_galaxy},
@@ -11,6 +13,7 @@ use axum::{
 	http::{Request, header},
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
+use search::governor::{Limits, Outcome, Shadow};
 use sqlx::{Connection as _, postgres::PgPoolOptions};
 use tower::ServiceExt;
 
@@ -293,4 +296,117 @@ async fn other_failures(fixture: &Fixture) -> anyhow::Result<()> {
 	assert_eq!(answer, json!({"error": "galaxy_query_unavailable"}));
 	pool.close().await;
 	Ok(())
+}
+
+/// Every shell costs far more than an account may spend, so nothing that is
+/// observed would be let in, and no account is forgotten.
+fn strict_shadow() -> Shadow {
+	Shadow::new(Limits {
+		account_capacity_ms: 1,
+		global_capacity_ms: 2,
+		account_refill_ms_per_second: 1,
+		global_refill_ms_per_second: 1,
+		cost_per_cell_ms: 60_000,
+		account_concurrency: 1,
+		global_concurrency: 1,
+		accounts: 4,
+		receipts: 64,
+		pressure_after_pool_wait: Duration::from_secs(60),
+	})
+	.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn only_searches_of_a_session_are_observed() -> anyhow::Result<()> {
+	let mut server = IsolatedPostgres::start().await?;
+	let fixture = Fixture::new(&server).await?;
+	let (people, accounts) = accounts().await?;
+	let user = signed_in(&people, "user@example.com", false).await?;
+	let admin = signed_in(&people, "admin@example.com", true).await?;
+	let (_, pool) = fixture.router(PgPoolOptions::new().max_connections(5));
+	let shadow = strict_shadow();
+	let dashboard = |metrics: SearchMetrics| {
+		let options = dashboard::Options {
+			accounts: Some(accounts.clone()),
+			search_metrics: metrics,
+			..Default::default()
+		};
+		let reader = Some(GalaxyReader::from(pool.clone()));
+		dashboard::router_with_options(fixture.app.clone(), None, reader, &options)
+	};
+	let plain = dashboard(SearchMetrics::new())?;
+	let observed = dashboard(SearchMetrics::new().with_shadow(shadow.clone()))?;
+	let send = |router: &Router, cookie: &str, body: &Value| {
+		let request = Request::post(format!("{DASHBOARD}/systems"))
+			.header(header::HOST, "api.internal.test")
+			.header(header::ORIGIN, ORIGIN)
+			.header(header::COOKIE, cookie)
+			.body(Body::from(body.to_string()))
+			.unwrap();
+		router.clone().oneshot(request)
+	};
+
+	let walk = json!({"center": [0, 0, 0], "radius_ly": 40});
+	let without = send(&plain, &user, &walk).await?;
+	assert_eq!(without.status(), StatusCode::OK);
+	assert_eq!(shadow.report().operations, 0);
+	let with = send(&observed, &user, &walk).await?;
+	assert_eq!(with.status(), StatusCode::OK);
+	let with = json_body(with).await;
+	assert_eq!(with, json_body(without).await);
+	assert_eq!(with["rows"].as_array().unwrap().len(), 3);
+	assert_eq!(with["search_complete"], true);
+	let first = shadow.report();
+	assert!(first.operations >= 2, "{first:?}");
+	assert_eq!(first.refused_by_shadow, first.operations);
+	assert_eq!((first.active, first.tracked_accounts), (0, 1));
+	for receipt in &first.recent {
+		assert_eq!(receipt.outcome, Outcome::Complete);
+		assert_eq!(receipt.execution, 1);
+		assert!(receipt.pool_wait.is_some());
+	}
+
+	// Other searches, and the reader token of a tool, are nobody's account.
+	let named = json!({"center": [0, 0, 0], "radius_ly": 40, "filter": {"name_prefix": "secret"}});
+	let answer = send(&observed, &user, &named).await?;
+	assert_eq!(answer.status(), StatusCode::OK);
+	let metrics = SearchMetrics::new().with_shadow(shadow.clone());
+	let reader = Some(GalaxyReader::from(pool.clone()));
+	let tools = measured_routes(&fixture.app, reader, metrics);
+	let answer = call(&tools, &format!("{API}/systems"), &walk).await;
+	assert_eq!(answer.status(), StatusCode::OK);
+	assert_eq!(shadow.report().operations, first.operations);
+
+	// The next account is told apart from the first.
+	let answer = send(&observed, &admin, &walk).await?;
+	assert_eq!(answer.status(), StatusCode::OK);
+	let second = shadow.report();
+	assert_eq!(second.operations, 2 * first.operations);
+	assert_eq!(second.tracked_accounts, 2);
+
+	// Somebody leaves while a shell waits for a table.
+	let mut owner = fixture.database.connect().await?;
+	let mut held = owner.begin().await?;
+	sqlx::raw_sql("LOCK TABLE galaxy.system IN ACCESS EXCLUSIVE MODE")
+		.execute(&mut *held)
+		.await?;
+	let started = async {
+		while shadow.report().active == 0 {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	};
+	tokio::select! {
+		answer = send(&observed, &user, &walk) => panic!("{:?} without a table", answer?.status()),
+		() = started => {}
+	}
+	held.rollback().await?;
+	let last = shadow.report();
+	assert_eq!((last.active, last.abandoned), (0, 1));
+	let receipt = last.recent.back().unwrap();
+	assert_eq!(receipt.outcome, Outcome::Abandoned);
+	assert!(receipt.charged_ms >= receipt.measured_ms);
+	assert!(u128::from(receipt.charged_ms) <= DEFAULT_TIME.as_millis());
+	pool.close().await;
+	server.stop().await
 }

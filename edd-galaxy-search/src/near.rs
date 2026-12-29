@@ -4,7 +4,7 @@ use crate::{
 	measure::{self, Stop, Strategy},
 	resume,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
 use std::{
@@ -34,6 +34,8 @@ const MOST_CELLS: f64 = 20_000.0;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Near {
+	// Searches in this crate also fill these in directly, for example with a radius
+	// from a filter, so what takes a `Near` still has to call `check`.
 	/// Light-years from Sol.
 	pub(crate) center: [f64; 3],
 	pub(crate) radius_ly: f64,
@@ -289,8 +291,30 @@ pub(crate) fn walk<'a>(
 	statement: impl Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync + 'a,
 ) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
 	Box::pin(async move {
+		walk_with_execution(
+			db,
+			near,
+			best,
+			time,
+			&mut resume::Execution::ordinary(),
+			statement,
+		)
+		.await
+	})
+}
+
+/// Walk with caller-owned continuation state.
+pub(crate) fn walk_with_execution<'a>(
+	db: &'a mut PgConnection,
+	near: &'a Near,
+	best: Best,
+	time: Duration,
+	execution: &'a mut resume::Execution,
+	statement: impl Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync + 'a,
+) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
+	Box::pin(async move {
 		near.check()?;
-		let found = walk_unchecked(db, near, best, time, &statement).await?;
+		let found = walk_unchecked(db, near, best, time, execution, &statement).await?;
 		measure::finished(found.search_complete);
 		Ok(found)
 	})
@@ -352,11 +376,36 @@ impl Otherwise {
 
 /// [`walk`] for stations, with another way to a complete answer. Each way gets
 /// half of the time, and what the first leaves goes to the second.
+#[cfg(test)]
 pub(crate) fn walk_or<'a>(
 	db: &'a mut PgConnection,
 	near: &'a Near,
 	best: Best,
 	time: Duration,
+	otherwise: Option<Otherwise>,
+	statement: impl Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync + 'a,
+) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
+	Box::pin(async move {
+		walk_or_with_execution(
+			db,
+			near,
+			best,
+			time,
+			&mut resume::Execution::ordinary(),
+			otherwise,
+			statement,
+		)
+		.await
+	})
+}
+
+/// Walk or try another strategy with explicit continuation state.
+pub(crate) fn walk_or_with_execution<'a>(
+	db: &'a mut PgConnection,
+	near: &'a Near,
+	best: Best,
+	time: Duration,
+	execution: &'a mut resume::Execution,
 	otherwise: Option<Otherwise>,
 	statement: impl Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync + 'a,
 ) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
@@ -376,18 +425,18 @@ pub(crate) fn walk_or<'a>(
 			})
 		};
 		// One that goes on has tried the other way already.
-		let otherwise = otherwise.filter(|_| !resume::is_resumed());
+		let otherwise = otherwise.filter(|_| !execution.is_resumed());
 		let found = match otherwise {
-			None => walk_unchecked(db, near, best, time, &statement).await?,
+			None => walk_unchecked(db, near, best, time, execution, &statement).await?,
 			Some(first @ Otherwise::Whole(_)) if best == Best::Ranked && near.radius_ly >= WIDE => {
 				measure::strategy(Strategy::WholeFirst);
 				match first.rows(db, near, time / 2, &statement).await? {
 					Some(rows) => whole(rows)?,
-					None => walk_unchecked(db, near, best, left(), &statement).await?,
+					None => walk_unchecked(db, near, best, left(), execution, &statement).await?,
 				}
 			}
 			Some(second) => {
-				let found = walk_unchecked(db, near, best, time / 2, &statement).await?;
+				let found = walk_unchecked(db, near, best, time / 2, execution, &statement).await?;
 				if found.search_complete {
 					found
 				} else {
@@ -399,6 +448,9 @@ pub(crate) fn walk_or<'a>(
 				}
 			}
 		};
+		if found.search_complete {
+			execution.completed();
+		}
 		measure::finished(found.search_complete);
 		Ok(found)
 	})
@@ -464,14 +516,23 @@ impl Reader for Statement<'_> {
 }
 
 /// Walk already-checked search bounds.
-pub(crate) async fn walk_unchecked(
+async fn walk_unchecked(
 	db: &mut PgConnection,
 	near: &Near,
 	best: Best,
 	time: Duration,
+	execution: &mut resume::Execution,
 	statement: &(dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
 ) -> Result<Found> {
-	walk_shells(db, near, best, time, &mut Statement { best, statement }).await
+	walk_shells(
+		db,
+		near,
+		best,
+		time,
+		execution,
+		&mut Statement { best, statement },
+	)
+	.await
 }
 
 /// Trade candidates are internal work, not a public result limit. They cannot
@@ -488,12 +549,12 @@ pub(crate) async fn walk_candidates(
 		near,
 		Best::Nearest,
 		time,
+		&mut resume::Execution::ordinary(),
 		&mut Statement {
 			best: Best::Nearest,
 			statement,
 		},
 		candidate_limit,
-		false,
 	)
 	.await
 }
@@ -504,9 +565,10 @@ pub(crate) async fn walk_shells(
 	near: &Near,
 	best: Best,
 	time: Duration,
+	execution: &mut resume::Execution,
 	reader: &mut dyn Reader,
 ) -> Result<Found> {
-	walk_shells_limited(db, near, best, time, reader, near.limit, true).await
+	walk_shells_limited(db, near, best, time, execution, reader, near.limit).await
 }
 
 async fn walk_shells_limited(
@@ -514,22 +576,16 @@ async fn walk_shells_limited(
 	near: &Near,
 	best: Best,
 	time: Duration,
+	execution: &mut resume::Execution,
 	reader: &mut dyn Reader,
 	work_limit: usize,
-	resumable: bool,
 ) -> Result<Found> {
 	let start = Instant::now();
 	// The distances of the shells follow from this alone, so a walk that goes on has
 	// the same ones as a walk that was never interrupted.
-	let (mut searched, mut rows): (f64, Vec<resume::Ranked>) = if resumable {
-		resume::begin(near)?.map_or_else(Default::default, resume::Checkpoint::into_parts)
-	} else {
-		ensure!(!resume::is_resumed(), "a candidate walk cannot go on");
-		// Count this walk too, so a multi-walk search cannot accidentally
-		// publish a checkpoint for only its other walk.
-		resume::begin(near)?;
-		Default::default()
-	};
+	let (mut searched, mut rows) = execution
+		.begin(near)?
+		.map_or_else(Default::default, resume::Checkpoint::into_parts);
 	let mut complete = false;
 	measure::strategy(Strategy::Walk);
 	while !complete {
@@ -545,7 +601,17 @@ async fn walk_shells_limited(
 		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
 		let shell = Shell::new(near.center, searched, outer);
 		measure::shell();
-		let Some(part) = reader.read(db, &shell, left).await? else {
+		let operation = execution.observe_shell(shell.cells.len(), left);
+		let read = reader.read(db, &shell, left).await;
+		if let Some(operation) = operation {
+			use crate::governor::Outcome;
+			operation.finish(match &read {
+				Ok(Some(_)) => Outcome::Complete,
+				Ok(None) => Outcome::Partial,
+				Err(_) => Outcome::Error,
+			});
+		}
+		let Some(part) = read? else {
 			break;
 		};
 		rows.extend(part.rows);
@@ -561,8 +627,8 @@ async fn walk_shells_limited(
 		} else {
 			Stop::EnoughRows
 		});
-	} else if resumable {
-		resume::stopped(near, searched, &rows);
+	} else {
+		execution.stopped(near, searched, &rows);
 	}
 	Ok(Found {
 		rows: rows.into_iter().map(|(.., row)| row).collect(),

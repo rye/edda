@@ -19,6 +19,7 @@ mod carrier;
 mod colony;
 mod directory;
 pub mod farming;
+pub mod governor;
 mod history;
 mod market;
 pub mod measure;
@@ -42,7 +43,8 @@ pub use batch::{
 	read_catalog, read_catalog_bodies,
 };
 pub use body::{
-	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
+	BodySearch, MaterialFilter, Order as BodyOrder, ResolvedBodySearch, SignalFilter, find_bodies,
+	find_bodies_with_execution, footfall_reports,
 };
 pub use boxel::{
 	Bounds, Boxel, Candidate, Evidence, Finished, GapSearch, Gaps, NameBasis, SizeClass, Stop,
@@ -52,12 +54,17 @@ pub use broker::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict,
 	MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
 };
-pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
-pub use colony::{ColonySearch, ColonyWeights, MustHave, find_colonies};
+pub use carrier::{
+	CarrierMaterialSearch, find_carrier_materials, find_carrier_materials_with_execution,
+};
+pub use colony::{
+	ColonySearch, ColonyWeights, MustHave, find_colonies, find_colonies_with_execution,
+};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{
-	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets, find_trades,
+	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets,
+	find_markets_with_execution, find_trades,
 };
 pub use mining::{
 	FarmingOrder, Farms, HotspotAnswer, HotspotRings, HotspotSearch, Hotspots, MaterialSearch,
@@ -74,15 +81,20 @@ pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,
 };
 pub use resume::{
-	Checkpoint, DataVersion, Obstacle, RESUMABLE_KINDS, data_version, obstacle, resumable,
+	Checkpoint, DataVersion, Execution, Obstacle, RESUMABLE_KINDS, data_version, obstacle,
 };
 pub use rings::SellCoverage;
 pub use route::{
-	JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached, Route, RouteEnd, RouteLegs,
-	RouteRules, RouteSearch, RouteStatus, RouteStop, Searched, count_jumps, plot_legs, plot_route,
+	FailedRoute, FoundRoute, Itinerary, JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached,
+	Route, RouteEnd, RouteEvidence, RouteLegs, RouteRules, RouteSearch, RouteStatus, RouteStop,
+	Searched, count_jumps, plot_legs, plot_route,
 };
-pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
-pub use system::{BodyCount, CatalogState, Survey, SystemSearch, find_systems};
+pub use station::{
+	ModuleFilter, Pad, StationSearch, Trader, find_stations, find_stations_with_execution,
+};
+pub use system::{
+	BodyCount, CatalogState, Survey, SystemSearch, find_systems, find_systems_with_execution,
+};
 pub use terms::list_terms;
 pub use tour::{
 	AskedStop, Done, Find, Gap, GrandTour, Market, Pace, PaceSamples, Rate, Seconds, Sight,

@@ -348,3 +348,197 @@ fn the_straight_line_gives_the_fewest_jumps() {
 	assert!((leg(1600.0, 50.0).widest(&plain, 40) - 600.0).abs() < 1e-9);
 	assert!(leg(1001.0, 50.0).widest(&plain, 20).abs() < 1e-9);
 }
+
+/// Two stars at the ends of a synthetic leg; addresses remain decimal strings
+/// even when they lie beyond JavaScript's exact integer range.
+fn wire_leg() -> Leg {
+	Leg {
+		from: star(9_007_199_254_740_993, [0.0; 3], 60),
+		to: star(9_007_199_254_740_995, [40.0, 0.0, 0.0], 5),
+		used: 0,
+		first_range: 10.0,
+		goes_on: false,
+	}
+}
+
+#[test]
+fn found_route_serializes_the_legacy_shape() -> Result<()> {
+	use serde_json::json;
+
+	let leg = wire_leg();
+	let middle = star(9_007_199_254_740_994, [30.0, 0.0, 0.0], 0);
+	let rules = RouteRules {
+		neutron_boost: true,
+		..RouteRules::new(10.0)
+	};
+	let facts = HashMap::from([(
+		leg.from.address,
+		Facts {
+			name: Some("Synthetic start".into()),
+			star_class: Some("Neutron Star".into()),
+			updated_at: None,
+		},
+	)]);
+	let searched = Searched {
+		corridor_ly: 12.0,
+		systems: 42,
+		crowded_cells: 2,
+	};
+	let start = json!({
+		"address": "9007199254740993", "name": "Synthetic start",
+		"position_ly": [0.0, 0.0, 0.0], "star_class": "Neutron Star",
+		"scoopable": false, "jump_ly": null, "boost": null, "updated_at": null
+	});
+	for (constraint, used) in [(None, None), (Some(4), Some(0))] {
+		let rules = RouteRules {
+			scoopable_every: constraint,
+			..rules.clone()
+		};
+		let path = Path::direct(vec![leg.from, middle, leg.to], leg.used, rules.tank());
+		let plot = Plot {
+			status: RouteStatus::Found,
+			path: Some(path),
+			is_fewest: false,
+			cut_off: None,
+			nearest: None,
+			searched,
+		};
+		let route = plot.answer(&leg, &rules, &facts)?;
+		let Route::Found(found) = &route else {
+			panic!("expected a found route")
+		};
+		assert_eq!(found.itinerary.jumps(), 2);
+		assert_eq!(found.itinerary.distance_ly(), 40.0);
+		assert_eq!(found.itinerary.stops().len(), 3);
+		assert_eq!(found.jumps_since_fuel, used);
+		assert_eq!(
+			serde_json::to_value(&route)?,
+			json!({
+				"status":"found",
+				"stops":[
+					start.clone(),
+					{"address":"9007199254740994", "name":null, "position_ly":[30.0,0.0,0.0],
+					 "star_class":null,"scoopable":null,"jump_ly":30.0,"boost":4.0,"updated_at":null},
+					{"address":"9007199254740995", "name":null, "position_ly":[40.0,0.0,0.0],
+					 "star_class":null,"scoopable":true,"jump_ly":10.0,"boost":null,"updated_at":null}
+				],
+				"jumps":2,"distance_ly":40.0,"straight_line_ly":40.0,"fewest_possible_jumps":1,
+				"is_fewest":false,"jumps_since_fuel":used,"cut_off":null,"nearest_reached":null,
+				"searched":{"corridor_ly":12.0,"systems":42,"crowded_cells":2}
+			})
+		);
+	}
+	Ok(())
+}
+
+#[test]
+fn unsuccessful_routes_serialize_null_success_fields() -> Result<()> {
+	use serde_json::json;
+	let leg = wire_leg();
+	let rules = RouteRules::new(10.0);
+	let facts = HashMap::new();
+	for (status, wire_status, cutoff, nearest) in [
+		(
+			RouteStatus::NotFoundInCorridor,
+			"not_found_in_corridor",
+			Some(RouteEnd::Start),
+			Some((leg.from, 0)),
+		),
+		(
+			RouteStatus::OutOfTime,
+			"out_of_time",
+			None,
+			Some((leg.from, 0)),
+		),
+		(RouteStatus::ReadLimit, "read_limit", None, None),
+	] {
+		let route = Plot {
+			status,
+			path: None,
+			is_fewest: false,
+			cut_off: cutoff,
+			nearest,
+			searched: Searched {
+				corridor_ly: 12.0,
+				systems: 42,
+				crowded_cells: 2,
+			},
+		}
+		.answer(&leg, &rules, &facts)?;
+		assert_eq!(route.status(), status);
+		assert!(route.found().is_none());
+		let failed = route.failure().unwrap();
+		assert_eq!(failed.cut_off, cutoff);
+		let nearest_wire = nearest.map(|_| {
+			json!({
+				"system":{"address":"9007199254740993","name":null,"position_ly":[0.0,0.0,0.0],
+					"star_class":null,"scoopable":false,"jump_ly":null,"boost":null,"updated_at":null},
+				"jumps":0,"left_ly":40.0
+			})
+		});
+		assert_eq!(
+			serde_json::to_value(&route)?,
+			json!({
+				"status":wire_status,"stops":[],"jumps":null,"distance_ly":null,
+				"straight_line_ly":40.0,"fewest_possible_jumps":4,"is_fewest":false,
+				"jumps_since_fuel":null,"cut_off":cutoff,"nearest_reached":nearest_wire,
+				"searched":{"corridor_ly":12.0,"systems":42,"crowded_cells":2}
+			})
+		);
+	}
+	Ok(())
+}
+
+#[test]
+fn same_system_and_colocated_systems_have_distinct_jump_counts() -> Result<()> {
+	let mut leg = wire_leg();
+	let rules = RouteRules::new(10.0);
+	let facts = HashMap::new();
+	leg.to = leg.from;
+	let route = Plot::direct(&leg, &rules).answer(&leg, &rules, &facts)?;
+	let found = route.found().unwrap();
+	assert_eq!(found.itinerary.jumps(), 0);
+	assert_eq!(found.itinerary.stops().len(), 1);
+	assert_eq!(found.itinerary.distance_ly(), 0.0);
+	let answer = serde_json::to_value(&route)?;
+	assert_eq!(answer["jumps"], 0);
+	assert_eq!(answer["distance_ly"], 0.0);
+	assert_eq!(answer["stops"][0]["jump_ly"], serde_json::Value::Null);
+
+	leg.to = star(2, leg.from.at.map(f64::from), 0);
+	let route = Plot::direct(&leg, &rules).answer(&leg, &rules, &facts)?;
+	let found = route.found().unwrap();
+	assert_eq!(found.itinerary.jumps(), 1);
+	assert_eq!(found.itinerary.stops().len(), 2);
+	assert_eq!(found.itinerary.distance_ly(), 0.0);
+	assert_ne!(
+		found.itinerary.stops()[0].address,
+		found.itinerary.stops()[1].address
+	);
+	assert_eq!(found.itinerary.stops()[1].jump_ly, Some(0.0));
+	Ok(())
+}
+
+#[test]
+fn an_empty_graph_path_cannot_become_a_found_itinerary() {
+	let leg = wire_leg();
+	let rules = RouteRules::new(10.0);
+	let path = Path {
+		stars: vec![],
+		distance: 0.0,
+		used: 0,
+	};
+	let plot = Plot {
+		status: RouteStatus::Found,
+		path: Some(path),
+		is_fewest: false,
+		cut_off: None,
+		nearest: None,
+		searched: Searched::default(),
+	};
+	let error = plot.answer(&leg, &rules, &HashMap::new()).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"route path must contain at least one stop"
+	);
+}

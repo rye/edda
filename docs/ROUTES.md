@@ -68,6 +68,20 @@ reported the class of the star.
 | `out_of_time` | The time was up first. `nearest_reached` is from what was read until then |
 | `read_limit` | There were too many systems or map cells to read first |
 
+## Rust caller contract
+
+The search crate returns a `Route` outcome with four variants matching these
+statuses. A found route carries an `Itinerary`, whose read-only stops include
+both endpoints and whose jump count and total distance describe those stops.
+A same-system itinerary has one stop and zero jumps; distinct systems at the
+same position still require one jump. The three unsuccessful variants carry
+search coverage and any nearest-reached or cut-off evidence, not an itinerary.
+An invalid request or database failure is a separate error.
+
+The HTTP and MCP responses retain the flat JSON fields above: unsuccessful
+outcomes serialize with empty `stops`, null `jumps`, `distance_ly` and
+`jumps_since_fuel`, and false `is_fewest`.
+
 ## Limits
 
 - The two systems can be 5,000 light-years apart, if the straight line takes no more than 300

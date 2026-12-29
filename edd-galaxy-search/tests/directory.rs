@@ -10,7 +10,7 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_search::{
 	Listed, Near, Refused, SystemSearch, WHOLE_GALAXY, find_by_name, find_in_area, find_systems,
-	is_ready, locate,
+	is_ready, locate, read_system,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -215,12 +215,15 @@ async fn a_name_means_the_system_that_has_it() -> Result<()> {
 	let db = &mut db;
 	for (text, number) in [
 		("wregoe aa-a h7", 8),
-		("own", 7),
+		("  own  ", 7),
 		("wregoe aa-a h3", 3),
 		(&*address(4).to_string(), 4),
 	] {
 		let place = locate(db, text).await?.context("a system")?;
-		assert_eq!(place.address, address(number).to_i64(), "{text}");
+		assert_eq!(place.address, address(number), "{text}");
+	}
+	for absent in ["missing", "-1", "36028797018963968", "18446744073709551616"] {
+		assert_eq!(locate(db, absent).await?, None, "{absent}");
 	}
 	Ok(())
 }
@@ -543,5 +546,32 @@ async fn a_search_near_a_point_takes_names_and_ages() -> Result<()> {
 		let refused = find_systems(db, &impossible, &everywhere, TIME).await;
 		assert!(refused.unwrap_err().is::<Refused>());
 	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_large_system_address_survives_the_sql_and_json_boundaries() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let address = SystemAddress::new((1 << 55) - 1).context("a system address")?;
+	let (_database, mut db) = galaxy(
+		&server,
+		&[(address, "Large Address".into(), [1.0, 2.0, 3.0])],
+	)
+	.await?;
+	let place = locate(&mut db, &address.to_string())
+		.await?
+		.context("a place")?;
+	assert_eq!(place.address, address);
+	assert_eq!(place.position_ly, [1.0, 2.0, 3.0]);
+	let detail = read_system(&mut db, place.address)
+		.await?
+		.context("system detail")?;
+	assert_eq!(detail["address"], address.to_string());
+	assert_eq!(detail["name"], "Large Address");
+	assert_eq!(
+		read_system(&mut db, SystemAddress::new(address.get() - 1).unwrap()).await?,
+		None
+	);
 	Ok(())
 }

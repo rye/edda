@@ -6,7 +6,7 @@ use anyhow::Result;
 use edd_galaxy_model::{eddn, names::address_of};
 use edd_galaxy_search::{
 	AnalyzedGenera, BodyCount, BodyOrder, BodySearch, CatalogState, DEFAULT_TIME, Found, Near,
-	SignalFilter, Survey, SystemSearch, find_bodies, find_systems,
+	ResolvedBodySearch, SignalFilter, Survey, SystemSearch, find_bodies, find_systems,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::IsolatedPostgres;
@@ -314,7 +314,13 @@ async fn every_search_finds_what_a_plain_reading_finds() -> Result<()> {
 			random.pick(&[1, 7, 20, 100]),
 		)
 		.unwrap();
-		let found = find_bodies(&mut db, &search, &near, 10 * DEFAULT_TIME).await?;
+		let found = find_bodies(
+			&mut db,
+			&ResolvedBodySearch::include_all(&search)?,
+			&near,
+			10 * DEFAULT_TIME,
+		)
+		.await?;
 		assert!(found.search_complete, "{search:?}");
 		let expected = expected(&bodies, &search, &near);
 		assert_eq!(ids(&found), expected, "{search:?} {near:?}");
@@ -407,10 +413,14 @@ async fn finished_bodies_are_left_out_before_the_limit() -> Result<()> {
 		min_count: None,
 		include_unconfirmed,
 	};
-	let hide = |search: BodySearch| BodySearch {
-		hide_completed: true,
-		analyzed_genera: Some(Arc::new(analyses())),
-		..search
+	let hide = |search: BodySearch| {
+		ResolvedBodySearch::exclude_analyzed(
+			&BodySearch {
+				hide_completed: true,
+				..search
+			},
+			Arc::new(analyses()),
+		)
 	};
 	let all = vec![(1, 2), (2, 1), (3, 1), (4, 1), (5, 1)];
 	for (search, limit, expected) in [
@@ -449,19 +459,36 @@ async fn finished_bodies_are_left_out_before_the_limit() -> Result<()> {
 			vec![(1, 2)],
 		),
 	] {
-		let found = find_bodies(&mut db, &hide(search.clone()), &near(limit), DEFAULT_TIME).await?;
+		let found =
+			find_bodies(&mut db, &hide(search.clone())?, &near(limit), DEFAULT_TIME).await?;
 		assert!(found.search_complete, "{search:?}");
 		assert_eq!(ids(&found), expected, "{search:?} {limit}");
 	}
+	no_analysis_and_nested_filter_behave_as_before(&mut db, &near(10)).await
+}
+
+/// Empty evidence is valid; a nested filter cannot use personal evidence.
+async fn no_analysis_and_nested_filter_behave_as_before(
+	db: &mut PgConnection,
+	near: &Near,
+) -> Result<()> {
 	// Off by default, and nothing analyzed hides nothing.
-	let found = find_bodies(&mut db, &BodySearch::default(), &near(10), DEFAULT_TIME).await?;
+	let found = find_bodies(
+		db,
+		&ResolvedBodySearch::include_all(&BodySearch::default())?,
+		near,
+		DEFAULT_TIME,
+	)
+	.await?;
 	assert_eq!(ids(&found).len(), FINISHED.len());
-	let nothing = BodySearch {
-		hide_completed: true,
-		analyzed_genera: Some(Arc::default()),
-		..BodySearch::default()
-	};
-	let found = find_bodies(&mut db, &nothing, &near(10), DEFAULT_TIME).await?;
+	let nothing = ResolvedBodySearch::exclude_analyzed(
+		&BodySearch {
+			hide_completed: true,
+			..BodySearch::default()
+		},
+		Arc::default(),
+	)?;
+	let found = find_bodies(db, &nothing, near, DEFAULT_TIME).await?;
 	assert_eq!(ids(&found).len(), FINISHED.len());
 	// A nested body filter cannot hide finished bodies.
 	let systems = SystemSearch {
@@ -474,7 +501,7 @@ async fn finished_bodies_are_left_out_before_the_limit() -> Result<()> {
 		}],
 		..SystemSearch::default()
 	};
-	let refused = find_systems(&mut db, &systems, &near(10), DEFAULT_TIME).await;
+	let refused = find_systems(db, &systems, near, DEFAULT_TIME).await;
 	assert!(refused.unwrap_err().is::<edd_galaxy_search::Refused>());
 	Ok(())
 }

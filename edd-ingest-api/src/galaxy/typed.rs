@@ -10,17 +10,18 @@ use crate::{
 	failure::{Failure, FailureKind, fail, log_cause},
 };
 use axum::{
-	Extension, Json,
+	Json,
 	body::Bytes,
-	extract::{Path, Query, State},
-	http::{HeaderMap, StatusCode},
+	extract::{FromRequestParts, Path, Query, State, rejection::QueryRejection},
+	http::{StatusCode, request::Parts},
 	response::{IntoResponse, Response},
 };
+use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
-	DEFAULT_RADIUS, DEFAULT_TIME, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
-	MaterialSearch, Near, Place, Refused, RouteSearch, SearchError, SearchOrigin, StationRead,
-	StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	DEFAULT_RADIUS, DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
+	MaterialSearch, Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchError,
+	SearchOrigin, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -44,6 +45,60 @@ pub(super) struct Choice {
 	/// Whether an answer that ran out of time says how to go on.
 	#[serde(default)]
 	resumable: bool,
+}
+
+/// A private search's already-authorized caller identity and selected
+/// commander, resolved once for both the continuation lease and execution.
+///
+/// This extractor does not authorize the request or read a journal. The
+/// existing router credential/account middleware must run before it. An absent
+/// guard is valid for reader-token/trusted-device and account-disabled routes.
+pub(super) struct RequestContext {
+	choice: Choice,
+	caller: Caller,
+	/// Verified account from the existing session middleware. Never derived
+	/// from a commander name, request payload, or caller-supplied header.
+	account: Option<uuid::Uuid>,
+	entry: Result<Arc<commanders::Entry>, Failure>,
+}
+
+impl FromRequestParts<Galaxy> for RequestContext {
+	type Rejection = QueryRejection;
+
+	async fn from_request_parts(
+		parts: &mut Parts,
+		state: &Galaxy,
+	) -> Result<Self, Self::Rejection> {
+		let Query(choice) = Query::<Choice>::from_request_parts(parts, state).await?;
+		let caller = Caller::new(
+			&parts.headers,
+			parts.extensions.get::<edd_accounts::Guard>().cloned(),
+		);
+		let account = parts
+			.extensions
+			.get::<edd_accounts::Session>()
+			.map(edd_accounts::Session::account);
+		let entry = state.commanders.choose(choice.commander.as_deref());
+		Ok(Self {
+			choice,
+			caller,
+			account,
+			entry,
+		})
+	}
+}
+
+impl RequestContext {
+	/// Explicit unknown choices are refused; an ambiguous default remains
+	/// available to searches that do not require a commander.
+	fn require_explicit_choice(&self) -> Result<(), Error> {
+		if self.choice.commander.is_some()
+			&& let Err(refused) = &self.entry
+		{
+			return Err((*refused).into());
+		}
+		Ok(())
+	}
 }
 
 /// Where a search looks, and whose journal it may ask. Most searches need none.
@@ -101,19 +156,25 @@ impl<'a> Source<'a> {
 pub(super) async fn find(
 	State(state): State<Galaxy>,
 	Path(kind): Path<String>,
-	Query(choice): Query<Choice>,
-	headers: HeaderMap,
-	session: Option<Extension<edd_accounts::Guard>>,
+	context: RequestContext,
 	body: Bytes,
 ) -> Response {
-	let caller = Caller::new(&headers, session.map(|Extension(guard)| guard));
 	let continuing = kind == CONTINUE;
-	let (kind, body, step) = match begin(&state, &kind, &choice, caller, body) {
+	let (kind, body, step) = match begin(&state, &kind, &context, body) {
 		Ok(begun) => begun,
 		Err(refused) => return refused.into_response(),
 	};
 	let request = state.metrics.start(Origin::Foreground, &kind, &body);
-	let search = Box::pin(search_for(&state, &kind, &choice, &body, step));
+	let observer = if kind == "systems" {
+		context.account.and_then(|account| {
+			state
+				.metrics
+				.systems_observer(account, || eligible_for_shadow(&body))
+		})
+	} else {
+		None
+	};
+	let search = Box::pin(search_for(&state, &kind, &context, &body, step, observer));
 	let Some(request) = request else {
 		return search.await.into_response();
 	};
@@ -127,33 +188,51 @@ pub(super) async fn find(
 	response
 }
 
+/// The initial pilot covers a bounded walk, not name lookup, survey,
+/// commander-relative or other search strategies. An invalid request remains
+/// the normal handler's responsibility and cannot begin observed work.
+fn eligible_for_shadow(body: &[u8]) -> bool {
+	let Ok(request) = serde_json::from_slice::<Around<SystemSearch>>(body) else {
+		return false;
+	};
+	matches!(request.validated_origin(), Ok(SearchOrigin::Coordinates(_)))
+		&& request.radius_ly.is_some()
+		&& request.filter.name_prefix.is_none()
+		&& request.filter.survey.is_none()
+}
+
 /// The search that a request is for. One that goes on has the kind and the body of
 /// the first request, and is refused here before anything is read.
 fn begin<'a>(
 	state: &Galaxy,
 	kind: &'a str,
-	choice: &Choice,
-	caller: Caller,
+	context: &RequestContext,
 	body: Bytes,
 ) -> Result<(Cow<'a, str>, Bytes, Option<Step>), Error> {
-	let commander = state.commanders.choose(choice.commander.as_deref());
-	let commander = commander.map(|entry| entry.id.clone());
+	let commander = context.entry.as_ref().ok().map(|entry| entry.id.clone());
 	if kind == CONTINUE {
-		if choice.commander.is_some() {
-			commander.as_ref().map_err(|refused| *refused)?;
-		}
+		context.require_explicit_choice()?;
 		let Continue { token } = read(&body)?;
 		let lease = state
 			.continuations
-			.take(&token, &caller, commander.as_ref().ok())?;
+			.take(&token, &context.caller, commander.as_ref())?;
 		let (kind, body) = (lease.kind(), lease.body());
-		return Ok((kind.into(), body, Some(Step::next(lease, caller))));
+		return Ok((
+			kind.into(),
+			body,
+			Some(Step::next(lease, context.caller.clone())),
+		));
 	}
 	let step = measure::kind(kind)
-		.filter(|_| choice.resumable)
+		.filter(|_| context.choice.resumable)
 		.map(|kind| {
-			let commander = commander.ok();
-			Step::first(&state.continuations, caller, commander, kind, body.clone())
+			Step::first(
+				&state.continuations,
+				context.caller.clone(),
+				commander,
+				kind,
+				body.clone(),
+			)
 		});
 	Ok((kind.into(), body, step))
 }
@@ -176,7 +255,8 @@ pub(crate) async fn repeat(
 		step: None,
 	};
 	let most = time + DEADLINE.saturating_sub(DEFAULT_TIME);
-	match tokio::time::timeout(most, Box::pin(answer(asked, kind, body))).await {
+	let mut execution = Execution::ordinary();
+	match tokio::time::timeout(most, Box::pin(answer(asked, kind, body, &mut execution))).await {
 		Ok(Ok(_)) => StatusCode::OK,
 		Ok(Err((status, _))) => status,
 		Err(_elapsed) => {
@@ -223,7 +303,12 @@ pub(crate) async fn check(
 		time: Duration::ZERO,
 		center: None,
 	};
-	let answer = tokio::time::timeout(DEADLINE, Box::pin(answer(asked, kind, body))).await;
+	let mut execution = Execution::ordinary();
+	let answer = tokio::time::timeout(
+		DEADLINE,
+		Box::pin(answer(asked, kind, body, &mut execution)),
+	)
+	.await;
 	let Json(mut answer) = answer
 		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))??;
 	let center = serde_json::from_value(answer["center_ly"].take()).map_err(|cause| {
@@ -250,26 +335,29 @@ pub(crate) async fn part(
 		time,
 		center: None,
 	};
-	let (answer, left) = search::resumable(from, Box::pin(answer(asked, kind, body))).await;
+	let mut execution = Execution::from_checkpoint(from);
+	let answer = Box::pin(answer(asked, kind, body, &mut execution)).await;
+	let left = execution.take_checkpoint();
 	(answer.map(|Json(answer)| answer), left)
 }
 
 async fn search_for(
 	state: &Galaxy,
 	kind: &str,
-	choice: &Choice,
+	context: &RequestContext,
 	body: &[u8],
 	step: Option<Step>,
+	observer: Option<search::governor::Workload>,
 ) -> Result<Response, Error> {
-	let entry = state.commanders.choose(choice.commander.as_deref());
-	if choice.commander.is_some()
-		&& let Err(refused) = &entry
-	{
-		return Err((*refused).into());
+	context.require_explicit_choice()?;
+	let entry = &context.entry;
+	let mut execution = continuation::execution(step.as_ref());
+	if let Some(observer) = observer {
+		execution = execution.with_systems_observer(observer);
 	}
 	let asked = Asked {
 		source: Source::Pool(state.reader.as_ref()),
-		commander: match &entry {
+		commander: match entry {
 			Ok(entry) => entry.app(),
 			Err(refused) => Err(*refused),
 		},
@@ -277,30 +365,45 @@ async fn search_for(
 		time: state.time,
 		center: None,
 	};
-	let found = tokio::time::timeout(DEADLINE, Box::pin(answer(asked, kind, body)))
-		.await
-		.map_err(|_elapsed| {
-			measure::deadline();
-			error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout")
-		})?;
+	let found = tokio::time::timeout(
+		DEADLINE,
+		Box::pin(answer(asked, kind, body, &mut execution)),
+	)
+	.await
+	.map_err(|_elapsed| {
+		measure::deadline();
+		error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout")
+	})?;
 	let mut response = found?.into_response();
-	if let Ok(entry) = &entry {
+	if let Ok(entry) = entry {
 		commanders::name(&mut response, &entry.id);
 	}
 	Ok(response)
 }
 
-async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>, Error> {
+async fn answer(
+	asked: Asked<'_>,
+	kind: &str,
+	body: &[u8],
+	execution: &mut Execution,
+) -> Result<Json<Value>, Error> {
+	// These would begin again at the center without a word.
+	if execution.is_resumed() && !search::RESUMABLE_KINDS.contains(&kind) {
+		return Err(error(
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"search_cannot_go_on",
+		));
+	}
 	macro_rules! around {
-		($find:path) => {{
+		($find:path $(, $ctx:ident)?) => {{
 			let mut start = Start::new(asked, body).await?;
-			let found = $find(&mut start.db, &start.filter, &start.near, start.time);
-			let found = continuation::run(&mut start.step, Box::pin(found)).await;
-			start.answer(found, None).await
+			let found = $find(&mut start.db, &start.filter, &start.near, start.time $(, $ctx)?);
+			let found = Box::pin(found).await;
+			start.answer(found, None, execution).await
 		}};
 		// A search with a station filter, which may ask for a kind of broker. The
 		// reports are read before a galaxy connection is taken.
-		($find:path, $filter:ty, $station:expr, $rows_name_brokers:expr) => {{
+		($find:path, $filter:ty, $station:expr, $rows_name_brokers:expr $(, $ctx:ident)?) => {{
 			let mut request: Around<$filter> = read(body)?;
 			check_place(&request)?;
 			let station: fn(&mut $filter) -> &mut StationSearch = $station;
@@ -311,41 +414,28 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			)
 			.await?;
 			let mut start = Start::with(asked, request).await?;
-			let found = $find(&mut start.db, &start.filter, &start.near, start.time);
-			let found = continuation::run(&mut start.step, Box::pin(found)).await;
+			let found = $find(&mut start.db, &start.filter, &start.near, start.time $(, $ctx)?);
+			let found = Box::pin(found).await;
 			let evidence = evidence.map(|coverage| ("technology_broker_reports", coverage));
-			start.answer(found, evidence).await
+			start.answer(found, evidence, execution).await
 		}};
 	}
 	match kind {
-		"systems" => {
-			let mut start = Start::<'_, SystemSearch>::new(asked, body).await?;
-			if start.filter.name_prefix.is_some() && !start.has_radius {
-				start.near = start
-					.near
-					.with_radius(WHOLE_GALAXY)
-					.map_err(|error| failure(&error))?;
-			}
-			let found = search::find_systems(&mut start.db, &start.filter, &start.near, start.time);
-			let found = continuation::run(&mut start.step, Box::pin(found)).await;
-			start.answer(found, None).await
-		}
-		"bodies" => {
-			let mut request: Around<BodySearch> = read(body)?;
-			check_place(&request)?;
-			let evidence = add_analyses(asked.commander, &mut request.filter).await?;
-			let mut start = Start::with(asked, request).await?;
-			let found = search::find_bodies(&mut start.db, &start.filter, &start.near, start.time);
-			let found = continuation::run(&mut start.step, Box::pin(found)).await;
-			let evidence = evidence.map(|coverage| ("analyzed_genera_reports", coverage));
-			start.answer(found, evidence).await
-		}
-		"stations" => around!(search::find_stations, StationSearch, |f| f, true),
+		"systems" => answer_systems(asked, body, execution).await,
+		"bodies" => answer_bodies(asked, body, execution).await,
+		"stations" => around!(
+			search::find_stations_with_execution,
+			StationSearch,
+			|f| f,
+			true,
+			execution
+		),
 		"markets" => around!(
-			search::find_markets,
+			search::find_markets_with_execution,
 			MarketSearch,
 			|f| &mut f.station,
-			false
+			false,
+			execution
 		),
 		"trades" => around!(search::find_trades, TradeSearch, |f| &mut f.station, false),
 		"hotspots" => around!(
@@ -360,9 +450,9 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 			|f| &mut f.station,
 			false
 		),
-		"carrier-materials" => around!(search::find_carrier_materials),
-		"changes" => answer_changes(asked, body).await,
-		"colonies" => around!(search::find_colonies),
+		"carrier-materials" => around!(search::find_carrier_materials_with_execution, execution),
+		"changes" => answer_changes(asked, body, execution).await,
+		"colonies" => around!(search::find_colonies_with_execution, execution),
 		"opportunities" => around!(search::find_opportunities),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
 		"boxel-estimates" => boxel_estimates(asked, body).await,
@@ -393,13 +483,63 @@ async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>
 }
 
 /// Answer changes using the search library's typed error contract.
-async fn answer_changes(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
+async fn answer_changes(
+	asked: Asked<'_>,
+	body: &[u8],
+	execution: &mut Execution,
+) -> Result<Json<Value>, Error> {
 	let mut start = Start::new(asked, body).await?;
 	let found = search::find_changes(&mut start.db, &start.filter, &start.near, start.time);
-	let found = continuation::run(&mut start.step, Box::pin(found))
-		.await
-		.map_err(search_failure)?;
-	start.answer_found(found, None).await
+	let found = Box::pin(found).await.map_err(search_failure)?;
+	start.answer_found(found, None, execution).await
+}
+
+/// Find systems, including the default all-galaxy radius for a name search.
+async fn answer_systems(
+	asked: Asked<'_>,
+	body: &[u8],
+	execution: &mut Execution,
+) -> Result<Json<Value>, Error> {
+	let mut start = Start::<'_, SystemSearch>::new(asked, body).await?;
+	if start.filter.name_prefix.is_some() && !start.has_radius {
+		start.near = start
+			.near
+			.with_radius(WHOLE_GALAXY)
+			.map_err(|error| failure(&error))?;
+	}
+	let found = search::find_systems_with_execution(
+		&mut start.db,
+		&start.filter,
+		&start.near,
+		start.time,
+		execution,
+	);
+	let found = Box::pin(found).await;
+	start.answer(found, None, execution).await
+}
+
+/// Find bodies with any requested private analysis evidence resolved first.
+async fn answer_bodies(
+	asked: Asked<'_>,
+	body: &[u8],
+	execution: &mut Execution,
+) -> Result<Json<Value>, Error> {
+	let request: Around<BodySearch> = read(body)?;
+	check_place(&request)?;
+	let resolved = resolve_analyses(asked.commander, &request.filter).await?;
+	let evidence = resolved
+		.analyses()
+		.map(|analyses| ("analyzed_genera_reports", analyses.coverage.clone()));
+	let mut start = Start::with(asked, request).await?;
+	let found = search::find_bodies_with_execution(
+		&mut start.db,
+		&resolved,
+		&start.near,
+		start.time,
+		execution,
+	);
+	let found = Box::pin(found).await;
+	start.answer(found, evidence, execution).await
 }
 
 /// An answer with one field.
@@ -441,6 +581,8 @@ async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	};
 	let to = named_place(&mut db, &request.to_system).await?;
 	let route = search::plot_route(&mut db, from, to, &request.rules, asked.time).await;
+	// Route serializes its outcome to the existing flat wire response; the HTTP
+	// layer alone adds evidence about how the commander's start was chosen.
 	let mut answer = json!(route.map_err(|error| failure(&error))?);
 	answer["start_context"] = context;
 	Ok(Json(answer))
@@ -461,6 +603,7 @@ pub(super) async fn confirmed_system(
 	let address = context["location"]["system_address"]
 		.as_str()
 		.and_then(|address| address.parse().ok())
+		.and_then(SystemAddress::new)
 		.ok_or_else(no_start)?;
 	Ok((
 		Place {
@@ -517,22 +660,19 @@ async fn add_brokers(
 	}
 }
 
-/// Gives a body search that hides finished bodies this commander's analyses,
-/// from the private journal index, never from the request. Other body searches
-/// read nothing private. Without the index the search fails rather than show
-/// finished bodies as if none were. Answers the coverage of the analyses.
-async fn add_analyses(
+/// Resolve the wire filter before connecting to the galaxy database. Only
+/// exclusion requests read the selected commander's journal. This function is
+/// shared by foreground, replay, checking and background search dispatch.
+async fn resolve_analyses(
 	commander: Result<&App, Failure>,
-	search: &mut BodySearch,
-) -> Result<Option<Value>, Error> {
-	search.analyzed_genera = None;
+	search: &BodySearch,
+) -> Result<ResolvedBodySearch, Error> {
 	if !search.hide_completed {
-		return Ok(None);
+		return ResolvedBodySearch::include_all(search).map_err(|error| failure(&error));
 	}
 	let analyzed = commander?.analyzed_genera().await?;
-	let coverage = analyzed.coverage.clone();
-	search.analyzed_genera = Some(Arc::new(analyzed));
-	Ok(Some(coverage))
+	ResolvedBodySearch::exclude_analyzed(search, Arc::new(analyzed))
+		.map_err(|error| failure(&error))
 }
 
 pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
@@ -665,15 +805,17 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 		self,
 		found: anyhow::Result<impl measure::Answer>,
 		evidence: Option<(&str, Value)>,
+		execution: &mut Execution,
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
-		self.answer_found(found, evidence).await
+		self.answer_found(found, evidence, execution).await
 	}
 
 	async fn answer_found(
 		mut self,
 		found: impl measure::Answer,
 		evidence: Option<(&str, Value)>,
+		execution: &mut Execution,
 	) -> Result<Json<Value>, Error> {
 		measure::answered(&found, self.near.radius_ly());
 		measure::outlined(&found, &self.near);
@@ -681,7 +823,8 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 			log_cause("encoding_failed", cause);
 			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
 		})?;
-		if let Some(step) = self.step.take() {
+		if let Some(mut step) = self.step.take() {
+			step.record(execution);
 			let continuation = step.end(&mut self.db, &self.filter, &self.context, &answer);
 			if let Some(continuation) = continuation.await? {
 				answer["continuation"] = continuation;

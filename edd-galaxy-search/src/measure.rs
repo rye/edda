@@ -226,6 +226,14 @@ impl Drop for Timed {
 	}
 }
 
+/// Pool wait of the current request, if it has been measured.
+pub(crate) fn current_pool_wait() -> Option<Duration> {
+	METER
+		.try_with(|meter| meter.lock().pool_wait)
+		.ok()
+		.flatten()
+}
+
 /// Measures waiting for a connection.
 pub fn pool_wait() -> Timed {
 	Timed::new(|work, time| *work.pool_wait.get_or_insert_default() += time)

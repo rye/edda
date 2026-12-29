@@ -234,7 +234,15 @@ pub async fn find_opportunities_at(
 		// The factions are read after the walk, and need time too.
 		let share = if reads_factions { 0.6 } else { 1.0 };
 		let time = left().mul_f64(share);
-		let found = walk_shells(db, near, Best::Ranked, time, &mut finder).await?;
+		let found = walk_shells(
+			db,
+			near,
+			Best::Ranked,
+			time,
+			&mut crate::Execution::ordinary(),
+			&mut finder,
+		)
+		.await?;
 		radii.powers = finder.reads_powers.then_some(found.searched_radius_ly);
 		if listed.is_none() {
 			reached = found.searched_radius_ly;

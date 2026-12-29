@@ -178,6 +178,22 @@ pub async fn find_colonies(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
+	find_colonies_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
+}
+
+/// Like [`find_colonies`], with caller-owned [`crate::Execution`] continuation state.
+/// A resumed execution skips alternative search strategies already attempted.
+/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// # Errors
+/// Returns invalid-request, checkpoint mismatch, or database errors.
+pub async fn find_colonies_with_execution(
+	db: &mut PgConnection,
+	search: &ColonySearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
+) -> Result<Found> {
 	near.check()?;
 	let weights = search.weights.each().map(|(_, weight)| weight);
 	ensure!(
@@ -205,7 +221,8 @@ pub async fn find_colonies(
 		waiting: Vec::new(),
 	};
 	let walking = time.saturating_sub(start.elapsed()).mul_f64(0.85);
-	let mut found = walk_shells(db, near, Best::Ranked, walking, &mut candidates).await?;
+	let mut found =
+		walk_shells(db, near, Best::Ranked, walking, execution, &mut candidates).await?;
 	measure::finished(found.search_complete);
 	let left = time.saturating_sub(start.elapsed());
 	details::add(db, &mut found.rows, politics, left).await?;

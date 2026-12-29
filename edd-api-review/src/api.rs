@@ -6,7 +6,7 @@ use rustdoc_types::{
 	Crate, FORMAT_VERSION, Function, Id, Item, ItemEnum, Path, Struct, StructKind, Type, Visibility,
 };
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Deserialize)]
 struct Format {
@@ -15,8 +15,10 @@ struct Format {
 
 pub(crate) struct Api {
 	description: Crate,
-	/// Public items with the first path that reaches each one.
+	/// Public items with the shortest path that reaches each one.
 	items: Vec<(String, Id)>,
+	/// Every recorded path of these items and their methods.
+	aliases: HashMap<Id, Vec<String>>,
 }
 
 /// A public function, or a public method of a public type.
@@ -41,17 +43,72 @@ impl Api {
 			 rustdoc-types has to match the Rust toolchain"
 		);
 		let description: Crate = serde_json::from_slice(text)?;
-		let mut items = Vec::new();
+		let root = local(&description, description.root).context("no root module")?;
+		let found = reachable(&description, description.root, name(root).to_owned());
 		let mut seen = HashSet::new();
-		visit(
-			&description,
-			description.root,
-			None,
-			None,
-			&mut seen,
-			&mut items,
-		);
-		Ok(Self { description, items })
+		let items = found.iter().filter(|(_, id)| seen.insert(*id));
+		let items = items.cloned().collect();
+		let mut api = Self {
+			description,
+			items,
+			aliases: HashMap::new(),
+		};
+		api.record(found);
+		Ok(api)
+	}
+
+	/// Records paths to items, and to the methods of the types among them.
+	fn record(&mut self, found: Vec<(String, Id)>) {
+		for (path, id) in found {
+			let methods = self.methods(&self.description.index[&id]);
+			let mut paths: Vec<_> = methods
+				.map(|(method, _)| (format!("{path}::{}", name(method)), method.id))
+				.collect();
+			paths.push((path, id));
+			for (path, id) in paths {
+				let known = self.aliases.entry(id).or_default();
+				if !known.contains(&path) {
+					known.push(path);
+				}
+			}
+		}
+	}
+
+	/// Selects a public module by any of its paths, and records the paths that
+	/// its items have below that one. False if there is no such module.
+	pub(crate) fn select(&mut self, module: &str) -> bool {
+		let description = &self.description;
+		let mut names = module.split("::");
+		if names.next() != description.index[&description.root].name.as_deref() {
+			return false;
+		}
+		let mut modules = HashSet::from([description.root]);
+		for wanted in names {
+			modules = modules
+				.into_iter()
+				.flat_map(|module| exports(description, module))
+				.filter(|(name, id)| *name == wanted && is_module(description, *id))
+				.map(|(_, id)| id)
+				.collect();
+		}
+		let found: Vec<_> = modules
+			.iter()
+			.flat_map(|id| reachable(description, *id, module.to_owned()))
+			.collect();
+		self.record(found);
+		!modules.is_empty()
+	}
+
+	/// Public paths of an item: one for each module and name that export it, and
+	/// those below the selected modules.
+	pub(crate) fn paths(&self, id: Id) -> &[String] {
+		self.aliases.get(&id).map_or(&[], Vec::as_slice)
+	}
+
+	pub(crate) fn source_items(&self) -> impl Iterator<Item = &Item> {
+		self.aliases
+			.keys()
+			.filter_map(|id| self.description.index.get(id))
 	}
 
 	pub(crate) fn items(&self) -> impl Iterator<Item = (&str, &Item)> {
@@ -139,52 +196,72 @@ impl Api {
 	}
 }
 
-/// Follows modules and reexports from the root of the crate.
-fn visit(
-	description: &Crate,
-	id: Id,
-	prefix: Option<&str>,
-	alias: Option<&str>,
-	seen: &mut HashSet<Id>,
-	items: &mut Vec<(String, Id)>,
-) {
-	// Items of other crates are in the description of their own crate.
-	let Some(item) = description.index.get(&id).filter(|item| item.crate_id == 0) else {
-		return;
-	};
-	if !seen.insert(id) {
-		return;
-	}
-	if let ItemEnum::Use(reexport) = &item.inner {
-		let Some(target) = reexport.id else {
-			return;
-		};
-		if !reexport.is_glob {
-			visit(
-				description,
-				target,
-				prefix,
-				Some(&reexport.name),
-				seen,
-				items,
-			);
-		} else if let Some(ItemEnum::Module(module)) =
-			description.index.get(&target).map(|target| &target.inner)
-		{
-			for child in &module.items {
-				visit(description, *child, prefix, None, seen, items);
+/// Public paths to a module and the items below it, shortest first.
+///
+/// Each module is expanded once, at its shortest path. An item therefore has one
+/// path for each module and name that export it. Following every route instead
+/// takes factorial time when modules reexport each other's contents.
+fn reachable(description: &Crate, start: Id, prefix: String) -> Vec<(String, Id)> {
+	let mut found = vec![(prefix.clone(), start)];
+	let mut expanded = HashSet::from([start]);
+	let mut waiting = VecDeque::from([(prefix, start, vec![start])]);
+	while let Some((prefix, module, ancestors)) = waiting.pop_front() {
+		for (name, id) in exports(description, module) {
+			// A glob of a parent module also exports the module it is in.
+			if ancestors.contains(&id) {
+				continue;
 			}
+			let path = format!("{prefix}::{name}");
+			if is_module(description, id) && expanded.insert(id) {
+				let mut ancestors = ancestors.clone();
+				ancestors.push(id);
+				waiting.push_back((path.clone(), id, ancestors));
+			}
+			found.push((path, id));
 		}
-		return;
 	}
-	let own = alias.unwrap_or_else(|| name(item));
-	let path = prefix.map_or_else(|| own.to_owned(), |prefix| format!("{prefix}::{own}"));
-	if let ItemEnum::Module(module) = &item.inner {
+	found
+}
+
+/// The names that a module exports, with its reexports followed.
+fn exports(description: &Crate, module: Id) -> Vec<(&str, Id)> {
+	let mut found = Vec::new();
+	let mut seen = HashSet::new();
+	let mut globs = HashSet::from([module]);
+	let mut waiting = VecDeque::from([module]);
+	while let Some(module) = waiting.pop_front() {
+		let Some(ItemEnum::Module(module)) = description.index.get(&module).map(|i| &i.inner)
+		else {
+			continue;
+		};
 		for child in &module.items {
-			visit(description, *child, Some(&path), None, seen, items);
+			let Some(item) = local(description, *child) else {
+				continue;
+			};
+			let export = match &item.inner {
+				ItemEnum::Use(reexport) if reexport.is_glob => {
+					waiting.extend(reexport.id.filter(|target| globs.insert(*target)));
+					continue;
+				}
+				ItemEnum::Use(reexport) => reexport
+					.id
+					.filter(|target| local(description, *target).is_some())
+					.map(|target| (reexport.name.as_str(), target)),
+				_ => Some((name(item), *child)),
+			};
+			found.extend(export.filter(|export| seen.insert(*export)));
 		}
 	}
-	items.push((path, id));
+	found
+}
+
+/// An item of this crate. Others are in the description of their own crate.
+fn local(description: &Crate, id: Id) -> Option<&Item> {
+	description.index.get(&id).filter(|item| item.crate_id == 0)
+}
+
+fn is_module(description: &Crate, id: Id) -> bool {
+	local(description, id).is_some_and(|item| matches!(item.inner, ItemEnum::Module(_)))
 }
 
 fn name(item: &Item) -> &str {

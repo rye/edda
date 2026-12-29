@@ -57,9 +57,10 @@ impl Rule {
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Finding {
 	/// The path of the item, with what the rule saw there.
-	subject: String,
-	file: String,
-	line: usize,
+	pub(crate) subject: String,
+	pub(crate) file: String,
+	pub(crate) line: usize,
+	pub(crate) item: rustdoc_types::Id,
 }
 
 impl Finding {
@@ -72,6 +73,7 @@ impl Finding {
 			subject,
 			file,
 			line,
+			item: item.id,
 		}
 	}
 }

@@ -1,44 +1,361 @@
-//! Reports public Rust APIs that three design rules flag. A finding is a
-//! question for a reviewer, so findings never fail the command.
+//! Deterministic public Rust API review with configurable rule severity.
 mod api;
 mod rule;
 #[cfg(test)]
 mod tests;
 mod workspace;
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use api::Api;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use rule::Rule;
-use workspace::Workspace;
+use serde::Serialize;
+use std::{
+	collections::BTreeMap,
+	path::{Path, PathBuf},
+	process::ExitCode,
+};
+use workspace::{Description, Workspace};
 
-/// Report public Rust APIs that three design rules flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ValueEnum)]
+#[serde(rename_all = "snake_case")]
+enum Severity {
+	Off,
+	Info,
+	Warning,
+	Error,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Format {
+	Text,
+	Json,
+}
+
+/// Report public Rust API design findings.
 #[derive(Parser)]
 struct Cli {
+	/// Target Cargo workspace directory.
+	#[arg(long, default_value = ".")]
+	workspace: PathBuf,
 	/// Check only this package. May be repeated.
 	#[arg(short, long = "package")]
 	packages: Vec<String>,
+	/// Public module path as `package::module[::nested]`. May be repeated.
+	#[arg(long)]
+	module: Vec<String>,
+	/// Workspace-relative defining source file. May be repeated.
+	#[arg(long)]
+	file: Vec<PathBuf>,
+	/// Output format.
+	#[arg(long, value_enum, default_value = "text")]
+	format: Format,
+	/// Select only these rules. May be repeated.
+	#[arg(long)]
+	rule: Vec<String>,
+	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
+	#[arg(long)]
+	severity: Vec<String>,
 }
 
-fn main() -> Result<()> {
-	let cli = Cli::parse();
-	let apis = Workspace::load()?
-		.describe(&cli.packages)?
+#[derive(Serialize)]
+struct Report {
+	version: u32,
+	status: &'static str,
+	toolchain: String,
+	packages: Vec<AnalyzedPackage>,
+	scope: Scope,
+	policy: BTreeMap<String, Severity>,
+	findings: Vec<Diagnostic>,
+}
+
+#[derive(Serialize)]
+struct Scope {
+	packages: Vec<String>,
+	modules: Vec<String>,
+	files: Vec<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct AnalyzedPackage {
+	package: String,
+	target: String,
+	features: &'static str,
+}
+
+#[derive(Serialize)]
+struct Diagnostic {
+	package: String,
+	rule: &'static str,
+	backend: &'static str,
+	severity: Severity,
+	paths: Vec<String>,
+	file: Option<PathBuf>,
+	line: Option<usize>,
+	subject: String,
+	explanation: &'static str,
+}
+
+fn rule_policy(cli: &Cli) -> Result<BTreeMap<String, Severity>> {
+	let mut policy = Rule::ALL
+		.into_iter()
+		.map(|rule| {
+			let name = rule.name();
+			(
+				name.to_owned(),
+				if cli.rule.is_empty() || cli.rule.iter().any(|r| r == name) {
+					Severity::Info
+				} else {
+					Severity::Off
+				},
+			)
+		})
+		.collect::<BTreeMap<_, _>>();
+	for name in &cli.rule {
+		ensure!(policy.contains_key(name), "unknown rule {name}");
+	}
+	for value in &cli.severity {
+		let (name, level) = value.split_once('=').context("expected RULE=severity")?;
+		let target = policy
+			.get_mut(name)
+			.with_context(|| format!("unknown rule {name}"))?;
+		*target = Severity::from_str(level, false).map_err(anyhow::Error::msg)?;
+	}
+	Ok(policy)
+}
+
+/// Normalize compiler locations to workspace-relative paths where possible.
+fn location(root: &Path, package: &Description, file: &Path) -> Option<PathBuf> {
+	if file == Path::new("(generated)") {
+		return None;
+	}
+	let resolved = if file.is_absolute() {
+		file.to_owned()
+	} else if root.join(file).exists() {
+		root.join(file)
+	} else {
+		package.directory.join(file)
+	};
+	resolved.strip_prefix(root).ok().map(Path::to_owned)
+}
+
+fn module_path(package: &Description, selector: &str) -> Option<String> {
+	if selector == package.package {
+		return Some(package.library.clone());
+	}
+	let suffix = selector
+		.strip_prefix(&package.package)?
+		.strip_prefix("::")?;
+	Some(format!("{}::{suffix}", package.library))
+}
+
+fn in_module(path: &str, module: &str) -> bool {
+	path == module
+		|| path
+			.strip_prefix(module)
+			.is_some_and(|suffix| suffix.starts_with("::"))
+}
+
+/// Apply the selectors that match this package, independently of findings.
+fn matched_scope(
+	cli: &Cli,
+	api: &mut Api,
+	workspace: &Workspace,
+	description: &Description,
+	modules_seen: &mut [bool],
+	files_seen: &mut [bool],
+) -> Vec<String> {
+	let modules = cli
+		.module
 		.iter()
-		.map(|path| Api::read(path))
-		.collect::<Result<Vec<_>>>()?;
+		.enumerate()
+		.filter_map(|(i, selector)| {
+			let module = module_path(description, selector)?;
+			api.select(&module).then(|| {
+				modules_seen[i] = true;
+				module
+			})
+		})
+		.collect::<Vec<_>>();
+	for item in api.source_items() {
+		if let Some(span) = &item.span
+			&& let Some(file) = location(&workspace.root, description, &span.filename)
+		{
+			for (i, selected) in cli.file.iter().enumerate() {
+				if *selected == file {
+					files_seen[i] = true;
+				}
+			}
+		}
+	}
+	modules
+}
+
+fn review(cli: &Cli) -> Result<Report> {
+	let policy = rule_policy(cli)?;
+	for file in &cli.file {
+		ensure!(
+			file.components()
+				.all(|c| matches!(c, std::path::Component::Normal(_))),
+			"file selector must be workspace-relative: {}",
+			file.display()
+		);
+	}
+	let workspace = Workspace::load(&cli.workspace)?;
+	let descriptions = workspace.describe(&cli.packages)?;
+	let mut modules_seen = vec![false; cli.module.len()];
+	let mut files_seen = vec![false; cli.file.len()];
+	let mut findings = Vec::new();
+	let mut packages = Vec::new();
+	for description in &descriptions {
+		let mut api = Api::read(&description.file)?;
+		packages.push(AnalyzedPackage {
+			package: description.package.clone(),
+			target: description.library.clone(),
+			features: "cargo default features; library; host",
+		});
+		let modules = matched_scope(
+			cli,
+			&mut api,
+			&workspace,
+			description,
+			&mut modules_seen,
+			&mut files_seen,
+		);
+		for rule in Rule::ALL {
+			let severity = policy[rule.name()];
+			if severity == Severity::Off {
+				continue;
+			}
+			for finding in rule.check(&api) {
+				let mut paths = api.paths(finding.item).to_vec();
+				paths.sort();
+				paths.dedup();
+				let file = location(&workspace.root, description, Path::new(&finding.file));
+				if !cli.module.is_empty()
+					&& !paths
+						.iter()
+						.any(|path| modules.iter().any(|module| in_module(path, module)))
+				{
+					continue;
+				}
+				if !cli.file.is_empty() && !file.as_ref().is_some_and(|f| cli.file.contains(f)) {
+					continue;
+				}
+				findings.push(Diagnostic {
+					package: description.package.clone(),
+					rule: rule.name(),
+					backend: "custom",
+					severity,
+					paths,
+					file,
+					line: (finding.line != 0).then_some(finding.line),
+					subject: finding.subject,
+					explanation: rule.summary(),
+				});
+			}
+		}
+	}
+	for (i, seen) in modules_seen.into_iter().enumerate() {
+		ensure!(seen, "unknown module {}", cli.module[i]);
+	}
+	for (i, seen) in files_seen.into_iter().enumerate() {
+		ensure!(
+			seen,
+			"no public items in selected source file {}",
+			cli.file[i].display()
+		);
+	}
+	findings.sort_by(|a, b| {
+		(&a.package, a.rule, &a.file, a.line, &a.subject)
+			.cmp(&(&b.package, b.rule, &b.file, b.line, &b.subject))
+	});
+	let status = if findings.iter().any(|f| f.severity == Severity::Error) {
+		"violations"
+	} else {
+		"complete"
+	};
+	Ok(Report {
+		version: 1,
+		status,
+		toolchain: workspace.toolchain,
+		packages,
+		scope: Scope {
+			packages: cli.packages.clone(),
+			modules: cli.module.clone(),
+			files: cli.file.clone(),
+		},
+		policy,
+		findings,
+	})
+}
+
+/// Print the report for people, grouped by rule.
+fn print_text(report: &Report) {
 	for rule in Rule::ALL {
-		let mut findings: Vec<_> = apis.iter().flat_map(|api| rule.check(api)).collect();
-		findings.sort();
+		if report.policy[rule.name()] == Severity::Off {
+			println!("{}: off\n", rule.name());
+			continue;
+		}
+		let findings = report
+			.findings
+			.iter()
+			.filter(|f| f.rule == rule.name())
+			.collect::<Vec<_>>();
 		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
-		for finding in findings {
-			println!("  {finding}");
+		for f in findings {
+			println!(
+				"  [{:?}] {}:{}  {}",
+				f.severity,
+				f.file
+					.as_deref()
+					.unwrap_or(Path::new("(generated)"))
+					.display(),
+				f.line.unwrap_or(0),
+				f.subject
+			);
 		}
 		println!();
 	}
+	let errors = report
+		.findings
+		.iter()
+		.filter(|f| f.severity == Severity::Error)
+		.count();
 	println!(
-		"Checked {} crates. This is a report: each finding needs a person to judge it.",
-		apis.len()
+		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}.",
+		report.packages.len(),
+		report.status,
+		report.findings.len() - errors
 	);
-	Ok(())
+}
+
+fn main() -> ExitCode {
+	let cli = Cli::parse();
+	match review(&cli) {
+		Ok(report) => {
+			match cli.format {
+				Format::Json => println!(
+					"{}",
+					serde_json::to_string_pretty(&report).expect("serializable report")
+				),
+				Format::Text => print_text(&report),
+			}
+			if report.status == "violations" {
+				ExitCode::from(1)
+			} else {
+				ExitCode::SUCCESS
+			}
+		}
+		Err(error) => {
+			if matches!(cli.format, Format::Json) {
+				println!(
+					"{}",
+					serde_json::json!({"version":1,"status":"failed","error":format!("{error:#}")})
+				);
+			}
+			eprintln!("{error:#}");
+			ExitCode::from(2)
+		}
+	}
 }

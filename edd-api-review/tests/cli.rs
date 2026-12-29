@@ -1,0 +1,492 @@
+//! Exercise the installed-style executable against an unrelated workspace.
+use anyhow::{Result, ensure};
+use serde_json::Value;
+use std::{
+	fmt::Write as _,
+	fs,
+	path::Path,
+	process::{Command, Output},
+};
+
+fn write(root: &Path, name: &str, value: &str) -> Result<()> {
+	let path = root.join(name);
+	fs::create_dir_all(path.parent().expect("fixture parent"))?;
+	fs::write(path, value)?;
+	Ok(())
+}
+
+fn fixture(root: &Path) -> Result<()> {
+	write(
+		root,
+		"Cargo.toml",
+		"[workspace]\nresolver='3'\nmembers=['alpha','beta']\n",
+	)?;
+	write(
+		root,
+		"alpha/Cargo.toml",
+		"[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nbeta={path='../beta'}\n",
+	)?;
+	write(
+		root,
+		"beta/Cargo.toml",
+		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n",
+	)?;
+	write(
+		root,
+		"alpha/src/lib.rs",
+		"mod hidden;\npub use hidden::swap as renamed;\npub mod outer { pub use super::hidden::*; pub mod empty {} }\npub use beta::external;\n",
+	)?;
+	write(
+		root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	write(
+		root,
+		"beta/src/lib.rs",
+		"pub fn external(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let result = Command::new("cargo")
+		.arg("generate-lockfile")
+		.current_dir(root)
+		.output()?;
+	ensure!(
+		result.status.success(),
+		"{}",
+		String::from_utf8_lossy(&result.stderr)
+	);
+	Ok(())
+}
+
+fn run(root: &Path, flags: &[&str]) -> Result<(Output, Value)> {
+	run_with_env(root, flags, &[])
+}
+
+fn run_with_env(root: &Path, flags: &[&str], env: &[(&str, &str)]) -> Result<(Output, Value)> {
+	let output = Command::new(env!("CARGO_BIN_EXE_edd-api-review"))
+		.arg("--workspace")
+		.arg(root)
+		.args(["--format", "json"])
+		.args(flags)
+		.envs(env.iter().copied())
+		.current_dir(root.parent().expect("temp parent"))
+		.output()?;
+	let parsed = serde_json::from_slice(&output.stdout)?;
+	Ok((output, parsed))
+}
+
+#[test]
+fn portable_scoped_report_and_exit_policy() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let (all, report) = run(&root, &[])?;
+	assert!(all.status.success(), "{report}");
+	assert_eq!(report["version"], 1);
+	assert_eq!(report["status"], "complete");
+	assert_eq!(report["findings"].as_array().expect("findings").len(), 2);
+	let (again, _) = run(&root, &[])?;
+	assert_eq!(all.stdout, again.stdout);
+
+	for scope in [
+		&["-p", "alpha"][..],
+		&["--module", "alpha::outer"],
+		&["--file", "alpha/src/hidden.rs"],
+	] {
+		let (out, report) = run(&root, scope)?;
+		assert!(out.status.success(), "{report}");
+		let rows = report["findings"].as_array().expect("findings");
+		assert_eq!(rows.len(), 1, "{report}");
+		assert_eq!(
+			rows[0]["paths"],
+			serde_json::json!(["alpha::outer::swap", "alpha::renamed"])
+		);
+	}
+	let (out, report) = run(&root, &["--module", "alpha::outer::empty"])?;
+	assert!(out.status.success());
+	assert_eq!(report["findings"], serde_json::json!([]));
+	for flags in [
+		&["--module", "alpha::missing"][..],
+		&["--file", "missing.rs"],
+		&["--rule", "fake"],
+	] {
+		let (out, report) = run(&root, flags)?;
+		assert_eq!(out.status.code(), Some(2));
+		assert_eq!(report["status"], "failed");
+	}
+
+	let (out, report) = run(
+		&root,
+		&[
+			"--rule",
+			"swappable-arguments",
+			"--severity",
+			"swappable-arguments=off",
+		],
+	)?;
+	assert!(out.status.success());
+	assert_eq!(report["findings"], serde_json::json!([]));
+	let (out, report) = run(&root, &["--severity", "swappable-arguments=error"])?;
+	assert_eq!(out.status.code(), Some(1));
+	assert_eq!(report["status"], "violations");
+	assert_eq!(report["findings"][0]["severity"], "error");
+
+	let (out, report) = run(&root, &["--severity", "swappable-arguments=warning"])?;
+	assert!(out.status.success());
+	assert_eq!(report["findings"][0]["severity"], "warning");
+	Ok(())
+}
+
+/// Writes a workspace of one package, with a lockfile.
+fn package(root: &Path, name: &str, source: &str) -> Result<()> {
+	write(
+		root,
+		"Cargo.toml",
+		&format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n"),
+	)?;
+	write(root, "src/lib.rs", source)?;
+	let result = Command::new("cargo")
+		.arg("generate-lockfile")
+		.current_dir(root)
+		.output()?;
+	ensure!(
+		result.status.success(),
+		"{}",
+		String::from_utf8_lossy(&result.stderr)
+	);
+	Ok(())
+}
+
+fn subjects(report: &Value) -> Vec<&str> {
+	let findings = report["findings"].as_array().expect("findings");
+	let subjects = findings.iter().map(|f| f["subject"].as_str());
+	subjects.map(|s| s.expect("subject")).collect()
+}
+
+/// Following every route through these modules would take factorial time.
+#[test]
+fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let mut source = String::new();
+	for i in 0..10 {
+		writeln!(
+			source,
+			"pub mod m{i} {{ pub use super::*; pub fn f{i}(a: u64, b: u64) {{ let _ = (a, b); }} }}"
+		)?;
+	}
+	package(temp.path(), "circle", &source)?;
+	let (output, report) = run(temp.path(), &[])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	assert_eq!(findings.len(), 10);
+	for (i, finding) in findings.iter().enumerate() {
+		assert_eq!(
+			finding["paths"],
+			serde_json::json!([format!("circle::m{i}::f{i}")])
+		);
+	}
+	// A longer route is still a valid selector.
+	let (output, report) = run(temp.path(), &["--module", "circle::m3::m7"])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	assert_eq!(findings.len(), 10);
+	assert_eq!(
+		findings[7]["paths"],
+		serde_json::json!(["circle::m3::m7::f7", "circle::m7::f7"])
+	);
+	Ok(())
+}
+
+#[test]
+fn every_path_of_a_module_selects_what_it_exports() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"aliases",
+		"pub mod a { pub mod b { pub mod c {
+			pub struct Kind;
+			impl Kind { pub fn swap(&self, a: u64, b: u64) { let _ = (a, b); } }
+		} } }
+		pub use a::b as short;
+		pub use a::b::c as shorter;
+		pub mod other { pub fn swap(a: u64, b: u64) { let _ = (a, b); } }
+		",
+	)?;
+	for module in ["a", "a::b", "a::b::c", "short", "short::c", "shorter"] {
+		let module = format!("aliases::{module}");
+		let (output, report) = run(temp.path(), &["--module", &module])?;
+		assert!(output.status.success(), "{report}");
+		assert_eq!(
+			subjects(&report),
+			["aliases::shorter::Kind::swap (a, b: u64)"]
+		);
+		let paths = report["findings"][0]["paths"].as_array().expect("paths");
+		assert!(
+			paths
+				.iter()
+				.any(|p| p.as_str().is_some_and(|p| p.starts_with(&module))),
+			"{module}: {paths:?}"
+		);
+	}
+	// A type is not a module.
+	let (output, report) = run(temp.path(), &["--module", "aliases::shorter::Kind"])?;
+	assert_eq!(output.status.code(), Some(2), "{report}");
+	Ok(())
+}
+
+const TWO_RULES: &str = "pub struct Open { pub x: u64 }
+impl Open { pub fn set(&mut self, a: u64, b: u64) { self.x = a + b; } }
+";
+
+#[test]
+fn rules_are_selected_disabled_and_configured() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(temp.path(), "rules", TWO_RULES)?;
+	let fields = ("private-fields", "info");
+	let arguments = ("swappable-arguments", "info");
+	for (flags, expected) in [
+		(&[][..], &[fields, arguments][..]),
+		(&["--rule", "private-fields"], &[fields]),
+		(
+			&["--rule", "private-fields", "--rule", "swappable-arguments"],
+			&[fields, arguments],
+		),
+		(&["--severity", "private-fields=off"], &[arguments]),
+		(
+			&[
+				"--rule",
+				"private-fields",
+				"--severity",
+				"swappable-arguments=warning",
+			],
+			&[fields, ("swappable-arguments", "warning")],
+		),
+	] {
+		let (output, report) = run(temp.path(), flags)?;
+		assert!(output.status.success(), "{report}");
+		let found = report["findings"].as_array().expect("findings");
+		let found: Vec<_> = found
+			.iter()
+			.map(|f| (f["rule"].as_str(), f["severity"].as_str()))
+			.collect();
+		let expected: Vec<_> = expected.iter().map(|(r, s)| (Some(*r), Some(*s))).collect();
+		assert_eq!(found, expected, "{flags:?}");
+	}
+	Ok(())
+}
+
+#[test]
+fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(temp.path(), "text", TWO_RULES)?;
+	let text = |flags: &[&str]| -> Result<(Option<i32>, String)> {
+		let output = Command::new(env!("CARGO_BIN_EXE_edd-api-review"))
+			.arg("--workspace")
+			.arg(temp.path())
+			.args(flags)
+			.output()?;
+		Ok((output.status.code(), String::from_utf8(output.stdout)?))
+	};
+	let (code, report) = text(&["--severity", "untyped-json=off"])?;
+	assert_eq!(code, Some(0));
+	assert!(report.contains("private-fields: 1\n"), "{report}");
+	assert!(report.contains("  [Info] src/lib.rs:1  text::Open (x)\n"));
+	assert!(report.contains("untyped-json: off\n"));
+	assert!(report.ends_with(
+		"Checked 1 crates. Status: complete. Errors: 0. Other findings need review: 2.\n"
+	));
+
+	let (code, report) = text(&["--severity", "private-fields=error"])?;
+	assert_eq!(code, Some(1));
+	assert!(report.contains("  [Error] src/lib.rs:1  text::Open (x)\n"));
+	assert!(report.contains("untyped-json: 0\n"));
+	assert!(report.ends_with(
+		"Checked 1 crates. Status: violations. Errors: 1. Other findings need review: 1.\n"
+	));
+	Ok(())
+}
+
+/// `fn_params_excessive_bools` is Clippy's nearest lint to `swappable-arguments`.
+#[test]
+fn clippy_and_the_custom_rule_do_not_report_the_same_function() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path();
+	let many = "(a: bool, b: bool, c: bool, d: bool) { let _ = (a, b, c, d); }";
+	package(
+		root,
+		"compare",
+		&format!(
+			"pub fn numbers(a: u64, b: u64) {{ let _ = (a, b); }}
+pub fn three(a: bool, b: bool, c: bool) {{ let _ = (a, b, c); }}
+pub fn four{many}
+fn private{many}
+pub extern \"C\" fn foreign{many}
+pub fn mixed(a: bool, b: bool, c: bool, d: bool, e: u64, f: u64) {{ let _ = (a, b, c, d, e, f); }}
+"
+		),
+	)?;
+	let lint = "clippy::fn_params_excessive_bools";
+	let output = Command::new("cargo")
+		.args(["clippy", "--message-format=json", "--", "-W", lint])
+		.current_dir(root)
+		.output()?;
+	ensure!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let upstream: Vec<_> = String::from_utf8(output.stdout)?
+		.lines()
+		.filter_map(|line| serde_json::from_str::<Value>(line).ok())
+		.filter(|v| v["message"]["code"]["code"] == lint)
+		.filter_map(|v| v["message"]["spans"][0]["line_start"].as_u64())
+		.collect();
+	assert_eq!(upstream, [3, 4, 6]);
+
+	let (output, custom) = run(root, &["--rule", "swappable-arguments"])?;
+	assert!(output.status.success(), "{custom}");
+	assert_eq!(
+		subjects(&custom),
+		[
+			"compare::numbers (a, b: u64)",
+			"compare::three (a, b: bool; b, c: bool)",
+			"compare::foreign (a, b: bool; b, c: bool; c, d: bool)",
+			// Only the numbers: Clippy has the `bool` arguments.
+			"compare::mixed (e, f: u64)",
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn configured_build_target_cannot_reuse_stale_description() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let (output, before) = run(&root, &["-p", "alpha"])?;
+	assert!(output.status.success(), "{before}");
+	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
+
+	let version = Command::new("rustc").args(["-vV"]).output()?;
+	ensure!(version.status.success(), "could not read host target");
+	let version = String::from_utf8(version.stdout)?;
+	let host = version
+		.lines()
+		.find_map(|line| line.strip_prefix("host: "))
+		.expect("host");
+	write(
+		&root,
+		".cargo/config.toml",
+		&format!("[build]\ntarget={host:?}\n"),
+	)?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
+	)?;
+	let (output, after) = run(&root, &["-p", "alpha"])?;
+	assert!(output.status.success(), "{after}");
+	assert_eq!(after["findings"], serde_json::json!([]));
+
+	// Analysis remains host-only even with a configured foreign target.
+	write(
+		&root,
+		".cargo/config.toml",
+		"[build]\ntarget='wasm32-unknown-unknown'\n",
+	)?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let (output, foreign) = run(&root, &["-p", "alpha"])?;
+	assert!(output.status.success(), "{foreign}");
+	assert_eq!(foreign["findings"].as_array().expect("findings").len(), 1);
+
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"compile_error!(\"broken fixture\");\n",
+	)?;
+	let (output, failure) = run(&root, &["-p", "alpha"])?;
+	assert_eq!(output.status.code(), Some(2));
+	assert_eq!(failure["status"], "failed");
+	Ok(())
+}
+
+#[test]
+fn inherited_rustdoc_flags_cannot_return_stale_json() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let flags = ["-p", "alpha"];
+	let (output, before) = run(&root, &flags)?;
+	assert!(output.status.success(), "{before}");
+	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
+	)?;
+	let (output, after) = run_with_env(&root, &flags, &[("CARGO_ENCODED_RUSTDOCFLAGS", "")])?;
+	assert!(output.status.success(), "{after}");
+	assert_eq!(after["findings"], serde_json::json!([]));
+
+	// The review must use JSON regardless of configuration and inherited flags.
+	write(
+		&root,
+		".cargo/config.toml",
+		"[build]\nrustdocflags=['--output-format','html']\n",
+	)?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let (output, after) = run_with_env(
+		&root,
+		&flags,
+		&[
+			("RUSTDOCFLAGS", "--output-format html"),
+			("CARGO_ENCODED_RUSTDOCFLAGS", "--output-format\x1fhtml"),
+		],
+	)?;
+	assert!(output.status.success(), "{after}");
+	assert_eq!(after["findings"].as_array().expect("findings").len(), 1);
+	Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn successful_cargo_without_json_cannot_reuse_a_description() -> Result<()> {
+	use std::os::unix::fs::PermissionsExt;
+
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let flags = ["-p", "alpha"];
+	let (output, before) = run(&root, &flags)?;
+	assert!(output.status.success(), "{before}");
+	assert_eq!(before["findings"].as_array().expect("findings").len(), 1);
+
+	// Simulate an alternate rustdoc executable that exits successfully but
+	// produces no JSON; the prior result must never be treated as its output.
+	write(&root, "noop-rustdoc", "#!/bin/sh\nexit 0\n")?;
+	let executable = root.join("noop-rustdoc");
+	fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+	write(
+		&root,
+		"alpha/src/hidden.rs",
+		"pub fn swap(first: u64, second: bool) { let _ = (first, second); }\n",
+	)?;
+	let (output, failure) = run_with_env(
+		&root,
+		&flags,
+		&[("RUSTDOC", executable.to_str().expect("path"))],
+	)?;
+	assert_eq!(output.status.code(), Some(2));
+	assert_eq!(failure["status"], "failed");
+	// Cargo itself successfully completed, so failure is due to missing JSON.
+	assert!(String::from_utf8_lossy(&output.stderr).contains("Finished"));
+	Ok(())
+}

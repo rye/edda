@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use rustdoc_types::FORMAT_VERSION;
 use std::{path::Path, process::Command};
 
-fn sample() -> Result<Api> {
+fn sample_description() -> Result<Vec<u8>> {
 	let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
 	let output = tempfile::tempdir()?;
 	let run = |program: &str, arguments: &[&str]| -> Result<()> {
@@ -30,7 +30,11 @@ fn sample() -> Result<Api> {
 		"rustdoc",
 		&[&["sample.rs", &stub], &RUSTDOC_FLAGS[..]].concat(),
 	)?;
-	Api::read(&output.path().join("sample.json"))
+	Ok(std::fs::read(output.path().join("sample.json"))?)
+}
+
+fn sample() -> Result<Api> {
+	Api::parse(&sample_description()?)
 }
 
 fn found(rule: Rule) -> Result<Vec<String>> {
@@ -86,4 +90,26 @@ fn another_format_is_refused_before_its_items_are_read() {
 		.err()
 		.map(|error| error.to_string());
 	assert!(error.is_some_and(|error| error.contains("expected rustdoc JSON format")));
+}
+
+#[test]
+fn generated_finding_does_not_invent_a_source_location() -> Result<()> {
+	let mut description: serde_json::Value = serde_json::from_slice(&sample_description()?)?;
+	let item = description["index"]
+		.as_object_mut()
+		.expect("index")
+		.values_mut()
+		.find(|item| item["name"] == "direct")
+		.expect("direct");
+	item["span"] = serde_json::Value::Null;
+	let api = Api::parse(&serde_json::to_vec(&description)?)?;
+	let findings = Rule::UntypedJson.check(&api);
+	let direct = findings
+		.iter()
+		.find(|finding| finding.subject == "sample::direct")
+		.expect("direct finding");
+	assert_eq!(direct.file, "(generated)");
+	assert_eq!(direct.line, 0);
+	assert_eq!(api.paths(direct.item), ["sample::direct"]);
+	Ok(())
 }

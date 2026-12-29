@@ -2,7 +2,8 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, BTreeSet},
+	fs,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
@@ -23,6 +24,7 @@ struct Metadata {
 #[derive(Deserialize)]
 struct Package {
 	name: String,
+	manifest_path: PathBuf,
 	targets: Vec<Target>,
 }
 
@@ -33,15 +35,26 @@ struct Target {
 }
 
 pub(crate) struct Workspace {
-	root: PathBuf,
+	pub(crate) root: PathBuf,
 	/// Library target names by package.
-	libraries: BTreeMap<String, String>,
+	libraries: BTreeMap<String, (String, PathBuf)>,
+	pub(crate) toolchain: String,
+	host: String,
+	artifacts: tempfile::TempDir,
+}
+
+pub(crate) struct Description {
+	pub(crate) package: String,
+	pub(crate) library: String,
+	pub(crate) directory: PathBuf,
+	pub(crate) file: PathBuf,
 }
 
 impl Workspace {
 	/// The workspace around the current directory.
-	pub(crate) fn load() -> Result<Self> {
+	pub(crate) fn load(directory: &Path) -> Result<Self> {
 		let output = Command::new("cargo")
+			.current_dir(directory)
 			.args(["metadata", "--offline", "--no-deps", "--format-version=1"])
 			.stderr(Stdio::inherit())
 			.output()?;
@@ -56,10 +69,42 @@ impl Workspace {
 					.any(|kind| kind == "lib" || kind == "rlib")
 			});
 			if let Some(library) = library {
-				libraries.insert(package.name, library.name.replace('-', "_"));
+				let directory = package
+					.manifest_path
+					.parent()
+					.context("package has no directory")?
+					.to_owned();
+				libraries.insert(package.name, (library.name.replace('-', "_"), directory));
 			}
 		}
+		let output = Command::new("rustc")
+			.args(["--version", "--verbose"])
+			.current_dir(&metadata.workspace_root)
+			.output()?;
+		ensure!(output.status.success(), "could not read compiler version");
+		let version = String::from_utf8(output.stdout)?;
+		let toolchain = version
+			.lines()
+			.next()
+			.context("missing compiler version")?
+			.to_owned();
+		let host = version
+			.lines()
+			.find_map(|line| line.strip_prefix("host: "))
+			.context("missing compiler host target")?
+			.to_owned();
+		// Use a workspace-local unique output directory: Cargo may succeed
+		// without generating JSON (for example, with an overridden rustdoc).
+		// Never let that invocation read artifacts from an earlier review.
+		let runs = metadata.workspace_root.join("target/api-review/runs");
+		fs::create_dir_all(&runs)?;
+		let artifacts = tempfile::Builder::new()
+			.prefix("review-")
+			.tempdir_in(runs)?;
 		Ok(Self {
+			artifacts,
+			toolchain,
+			host,
 			root: metadata.workspace_root,
 			libraries,
 		})
@@ -67,10 +112,10 @@ impl Workspace {
 
 	/// Describes the chosen packages, or every library when none is chosen, and
 	/// returns the description files.
-	pub(crate) fn describe(&self, chosen: &[String]) -> Result<Vec<PathBuf>> {
-		let selected: BTreeMap<&str, &str> = if chosen.is_empty() {
+	pub(crate) fn describe(&self, chosen: &[String]) -> Result<Vec<Description>> {
+		let selected: BTreeMap<&str, &(String, PathBuf)> = if chosen.is_empty() {
 			let all = self.libraries.iter();
-			all.map(|(package, library)| (package.as_str(), library.as_str()))
+			all.map(|(package, library)| (package.as_str(), library))
 				.collect()
 		} else {
 			chosen
@@ -79,27 +124,53 @@ impl Workspace {
 					let library = self.libraries.get(package);
 					let library =
 						library.with_context(|| format!("no library package {package}"))?;
-					Ok((package.as_str(), library.as_str()))
+					Ok((package.as_str(), library))
 				})
 				.collect::<Result<_>>()?
 		};
 		// A configured target directory can be shared, and another checkout would
 		// then replace these files without Cargo noticing.
-		let target = self.root.join("target/api-review");
+		ensure!(!selected.is_empty(), "no library packages selected");
+		let mut targets = BTreeSet::new();
+		for (name, _) in selected.values() {
+			ensure!(
+				targets.insert(name),
+				"duplicate library target {name}; select packages separately"
+			);
+		}
+		let target = self.artifacts.path().join("public");
+		// Intermediate build products may be reused, but the output directory
+		// above is unique for each review and is removed on drop.
+		let build = self.root.join("target/api-review/build");
 		let status = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
+			// A workspace may select a different build target. Always document
+			// the host and read that same target’s artifacts.
+			.args(["--target", &self.host])
 			.args(selected.keys().flat_map(|package| ["-p", *package]))
 			.current_dir(&self.root)
-			.env("CARGO_TARGET_DIR", &target)
-			.env("CARGO_BUILD_BUILD_DIR", &target)
-			.env("RUSTDOCFLAGS", RUSTDOC_FLAGS.join(" "))
+			.arg("--target-dir")
+			.arg(&target)
+			.env("CARGO_BUILD_BUILD_DIR", &build)
+			.env("CARGO_ENCODED_RUSTDOCFLAGS", RUSTDOC_FLAGS.join("\x1f"))
+			.env_remove("RUSTDOCFLAGS")
 			.env(ALLOW_UNSTABLE.0, ALLOW_UNSTABLE.1)
+			// Standard output is for the report alone.
+			.stdout(std::io::stderr())
 			.status()?;
 		ensure!(status.success(), "could not describe the crates");
-		let file = |library: &&str| Path::new("doc").join(library).with_extension("json");
 		Ok(selected
-			.values()
-			.map(|library| target.join(file(library)))
+			.into_iter()
+			.map(|(package, (library, directory))| Description {
+				package: package.to_owned(),
+				library: library.clone(),
+				directory: directory.clone(),
+				file: target
+					.join(&self.host)
+					.join("doc")
+					.join(library)
+					.with_extension("json"),
+			})
 			.collect())
 	}
 }

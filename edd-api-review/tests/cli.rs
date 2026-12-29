@@ -2,6 +2,7 @@
 use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{
+	fmt::Write as _,
 	fs,
 	path::Path,
 	process::{Command, Output},
@@ -136,37 +137,197 @@ fn portable_scoped_report_and_exit_policy() -> Result<()> {
 	Ok(())
 }
 
-#[test]
-fn clippy_comparison_retains_custom_rule_for_pinned_toolchain() -> Result<()> {
-	let temp = tempfile::tempdir()?;
-	let root = temp.path();
+/// Writes a workspace of one package, with a lockfile.
+fn package(root: &Path, name: &str, source: &str) -> Result<()> {
 	write(
 		root,
 		"Cargo.toml",
-		"[package]\nname='compare'\nversion='0.1.0'\nedition='2024'\n",
+		&format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n"),
 	)?;
-	write(
-		root,
-		"src/lib.rs",
-		"pub fn exposed(first: u64, second: u64) { let _ = (first, second); }\nfn private(first: u64, second: u64) { let _ = (first, second); }\n",
-	)?;
-	let output = Command::new("cargo")
+	write(root, "src/lib.rs", source)?;
+	let result = Command::new("cargo")
 		.arg("generate-lockfile")
 		.current_dir(root)
 		.output()?;
 	ensure!(
-		output.status.success(),
+		result.status.success(),
 		"{}",
-		String::from_utf8_lossy(&output.stderr)
+		String::from_utf8_lossy(&result.stderr)
 	);
+	Ok(())
+}
+
+fn subjects(report: &Value) -> Vec<&str> {
+	let findings = report["findings"].as_array().expect("findings");
+	let subjects = findings.iter().map(|f| f["subject"].as_str());
+	subjects.map(|s| s.expect("subject")).collect()
+}
+
+/// Following every route through these modules would take factorial time.
+#[test]
+fn modules_that_glob_each_other_have_bounded_paths() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let mut source = String::new();
+	for i in 0..10 {
+		writeln!(
+			source,
+			"pub mod m{i} {{ pub use super::*; pub fn f{i}(a: u64, b: u64) {{ let _ = (a, b); }} }}"
+		)?;
+	}
+	package(temp.path(), "circle", &source)?;
+	let (output, report) = run(temp.path(), &[])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	assert_eq!(findings.len(), 10);
+	for (i, finding) in findings.iter().enumerate() {
+		assert_eq!(
+			finding["paths"],
+			serde_json::json!([format!("circle::m{i}::f{i}")])
+		);
+	}
+	// A longer route is still a valid selector.
+	let (output, report) = run(temp.path(), &["--module", "circle::m3::m7"])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	assert_eq!(findings.len(), 10);
+	assert_eq!(
+		findings[7]["paths"],
+		serde_json::json!(["circle::m3::m7::f7", "circle::m7::f7"])
+	);
+	Ok(())
+}
+
+#[test]
+fn every_path_of_a_module_selects_what_it_exports() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"aliases",
+		"pub mod a { pub mod b { pub mod c {
+			pub struct Kind;
+			impl Kind { pub fn swap(&self, a: u64, b: u64) { let _ = (a, b); } }
+		} } }
+		pub use a::b as short;
+		pub use a::b::c as shorter;
+		pub mod other { pub fn swap(a: u64, b: u64) { let _ = (a, b); } }
+		",
+	)?;
+	for module in ["a", "a::b", "a::b::c", "short", "short::c", "shorter"] {
+		let module = format!("aliases::{module}");
+		let (output, report) = run(temp.path(), &["--module", &module])?;
+		assert!(output.status.success(), "{report}");
+		assert_eq!(
+			subjects(&report),
+			["aliases::shorter::Kind::swap (a, b: u64)"]
+		);
+		let paths = report["findings"][0]["paths"].as_array().expect("paths");
+		assert!(
+			paths
+				.iter()
+				.any(|p| p.as_str().is_some_and(|p| p.starts_with(&module))),
+			"{module}: {paths:?}"
+		);
+	}
+	// A type is not a module.
+	let (output, report) = run(temp.path(), &["--module", "aliases::shorter::Kind"])?;
+	assert_eq!(output.status.code(), Some(2), "{report}");
+	Ok(())
+}
+
+const TWO_RULES: &str = "pub struct Open { pub x: u64 }
+impl Open { pub fn set(&mut self, a: u64, b: u64) { self.x = a + b; } }
+";
+
+#[test]
+fn rules_are_selected_disabled_and_configured() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(temp.path(), "rules", TWO_RULES)?;
+	let fields = ("private-fields", "info");
+	let arguments = ("swappable-arguments", "info");
+	for (flags, expected) in [
+		(&[][..], &[fields, arguments][..]),
+		(&["--rule", "private-fields"], &[fields]),
+		(
+			&["--rule", "private-fields", "--rule", "swappable-arguments"],
+			&[fields, arguments],
+		),
+		(&["--severity", "private-fields=off"], &[arguments]),
+		(
+			&[
+				"--rule",
+				"private-fields",
+				"--severity",
+				"swappable-arguments=warning",
+			],
+			&[fields, ("swappable-arguments", "warning")],
+		),
+	] {
+		let (output, report) = run(temp.path(), flags)?;
+		assert!(output.status.success(), "{report}");
+		let found = report["findings"].as_array().expect("findings");
+		let found: Vec<_> = found
+			.iter()
+			.map(|f| (f["rule"].as_str(), f["severity"].as_str()))
+			.collect();
+		let expected: Vec<_> = expected.iter().map(|(r, s)| (Some(*r), Some(*s))).collect();
+		assert_eq!(found, expected, "{flags:?}");
+	}
+	Ok(())
+}
+
+#[test]
+fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(temp.path(), "text", TWO_RULES)?;
+	let text = |flags: &[&str]| -> Result<(Option<i32>, String)> {
+		let output = Command::new(env!("CARGO_BIN_EXE_edd-api-review"))
+			.arg("--workspace")
+			.arg(temp.path())
+			.args(flags)
+			.output()?;
+		Ok((output.status.code(), String::from_utf8(output.stdout)?))
+	};
+	let (code, report) = text(&["--severity", "untyped-json=off"])?;
+	assert_eq!(code, Some(0));
+	assert!(report.contains("private-fields: 1\n"), "{report}");
+	assert!(report.contains("  [Info] src/lib.rs:1  text::Open (x)\n"));
+	assert!(report.contains("untyped-json: off\n"));
+	assert!(report.ends_with(
+		"Checked 1 crates. Status: complete. Errors: 0. Other findings need review: 2.\n"
+	));
+
+	let (code, report) = text(&["--severity", "private-fields=error"])?;
+	assert_eq!(code, Some(1));
+	assert!(report.contains("  [Error] src/lib.rs:1  text::Open (x)\n"));
+	assert!(report.contains("untyped-json: 0\n"));
+	assert!(report.ends_with(
+		"Checked 1 crates. Status: violations. Errors: 1. Other findings need review: 1.\n"
+	));
+	Ok(())
+}
+
+/// `fn_params_excessive_bools` is Clippy's nearest lint to `swappable-arguments`.
+#[test]
+fn clippy_and_the_custom_rule_do_not_report_the_same_function() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path();
+	let many = "(a: bool, b: bool, c: bool, d: bool) { let _ = (a, b, c, d); }";
+	package(
+		root,
+		"compare",
+		&format!(
+			"pub fn numbers(a: u64, b: u64) {{ let _ = (a, b); }}
+pub fn three(a: bool, b: bool, c: bool) {{ let _ = (a, b, c); }}
+pub fn four{many}
+fn private{many}
+pub extern \"C\" fn foreign{many}
+pub fn mixed(a: bool, b: bool, c: bool, d: bool, e: u64, f: u64) {{ let _ = (a, b, c, d, e, f); }}
+"
+		),
+	)?;
+	let lint = "clippy::fn_params_excessive_bools";
 	let output = Command::new("cargo")
-		.args([
-			"clippy",
-			"--message-format=json",
-			"--",
-			"-W",
-			"clippy::easy_swappable_parameters",
-		])
+		.args(["clippy", "--message-format=json", "--", "-W", lint])
 		.current_dir(root)
 		.output()?;
 	ensure!(
@@ -174,22 +335,25 @@ fn clippy_comparison_retains_custom_rule_for_pinned_toolchain() -> Result<()> {
 		"{}",
 		String::from_utf8_lossy(&output.stderr)
 	);
-	let diagnostics = String::from_utf8(output.stdout)?
+	let upstream: Vec<_> = String::from_utf8(output.stdout)?
 		.lines()
 		.filter_map(|line| serde_json::from_str::<Value>(line).ok())
-		.collect::<Vec<_>>();
-	assert!(
-		diagnostics.iter().any(|v| v["message"]["message"]
-			.as_str()
-			.is_some_and(|s| s.contains("unknown lint: `clippy::easy_swappable_parameters`"))),
-		"{diagnostics:?}"
-	);
+		.filter(|v| v["message"]["code"]["code"] == lint)
+		.filter_map(|v| v["message"]["spans"][0]["line_start"].as_u64())
+		.collect();
+	assert_eq!(upstream, [3, 4, 6]);
+
 	let (output, custom) = run(root, &["--rule", "swappable-arguments"])?;
 	assert!(output.status.success(), "{custom}");
-	assert_eq!(custom["findings"].as_array().expect("findings").len(), 1);
 	assert_eq!(
-		custom["findings"][0]["paths"],
-		serde_json::json!(["compare::exposed"])
+		subjects(&custom),
+		[
+			"compare::numbers (a, b: u64)",
+			"compare::three (a, b: bool; b, c: bool)",
+			"compare::foreign (a, b: bool; b, c: bool; c, d: bool)",
+			// Only the numbers: Clippy has the `bool` arguments.
+			"compare::mixed (e, f: u64)",
+		]
 	);
 	Ok(())
 }

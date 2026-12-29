@@ -156,10 +156,10 @@ fn in_module(path: &str, module: &str) -> bool {
 			.is_some_and(|suffix| suffix.starts_with("::"))
 }
 
-/// Record the selectors that match this package, independently of findings.
+/// Apply the selectors that match this package, independently of findings.
 fn matched_scope(
 	cli: &Cli,
-	api: &Api,
+	api: &mut Api,
 	workspace: &Workspace,
 	description: &Description,
 	modules_seen: &mut [bool],
@@ -171,7 +171,7 @@ fn matched_scope(
 		.enumerate()
 		.filter_map(|(i, selector)| {
 			let module = module_path(description, selector)?;
-			api.modules().any(|p| p == module).then(|| {
+			api.select(&module).then(|| {
 				modules_seen[i] = true;
 				module
 			})
@@ -208,7 +208,7 @@ fn review(cli: &Cli) -> Result<Report> {
 	let mut findings = Vec::new();
 	let mut packages = Vec::new();
 	for description in &descriptions {
-		let api = Api::read(&description.file)?;
+		let mut api = Api::read(&description.file)?;
 		packages.push(AnalyzedPackage {
 			package: description.package.clone(),
 			target: description.library.clone(),
@@ -216,7 +216,7 @@ fn review(cli: &Cli) -> Result<Report> {
 		});
 		let modules = matched_scope(
 			cli,
-			&api,
+			&mut api,
 			&workspace,
 			description,
 			&mut modules_seen,
@@ -290,6 +290,46 @@ fn review(cli: &Cli) -> Result<Report> {
 	})
 }
 
+/// Print the report for people, grouped by rule.
+fn print_text(report: &Report) {
+	for rule in Rule::ALL {
+		if report.policy[rule.name()] == Severity::Off {
+			println!("{}: off\n", rule.name());
+			continue;
+		}
+		let findings = report
+			.findings
+			.iter()
+			.filter(|f| f.rule == rule.name())
+			.collect::<Vec<_>>();
+		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
+		for f in findings {
+			println!(
+				"  [{:?}] {}:{}  {}",
+				f.severity,
+				f.file
+					.as_deref()
+					.unwrap_or(Path::new("(generated)"))
+					.display(),
+				f.line.unwrap_or(0),
+				f.subject
+			);
+		}
+		println!();
+	}
+	let errors = report
+		.findings
+		.iter()
+		.filter(|f| f.severity == Severity::Error)
+		.count();
+	println!(
+		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}.",
+		report.packages.len(),
+		report.status,
+		report.findings.len() - errors
+	);
+}
+
 fn main() -> ExitCode {
 	let cli = Cli::parse();
 	match review(&cli) {
@@ -299,33 +339,7 @@ fn main() -> ExitCode {
 					"{}",
 					serde_json::to_string_pretty(&report).expect("serializable report")
 				),
-				Format::Text => {
-					for rule in Rule::ALL {
-						let findings = report
-							.findings
-							.iter()
-							.filter(|f| f.rule == rule.name())
-							.collect::<Vec<_>>();
-						println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
-						for f in findings {
-							println!(
-								"  [{:?}] {}:{}  {}",
-								f.severity,
-								f.file
-									.as_deref()
-									.unwrap_or(Path::new("(generated)"))
-									.display(),
-								f.line.unwrap_or(0),
-								f.subject
-							);
-						}
-						println!();
-					}
-					println!(
-						"Checked {} crates. Informational findings need review.",
-						report.packages.len()
-					);
-				}
+				Format::Text => print_text(&report),
 			}
 			if report.status == "violations" {
 				ExitCode::from(1)

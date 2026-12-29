@@ -94,6 +94,11 @@ enriching the browser variant with local storage. HTTP errors and
 the existing older-server fallback are separate. Validation failures report only
 an endpoint-level error, never the private contents of an account's list.
 
+A new `kept`, `kind` or `side` value is not additive: a page that does not know
+it rejects the whole response, not only the entry that has it. Deploy a
+dashboard that accepts the value before any server sends it. Pages that were
+open before then need a reload.
+
 Account and commander identifiers are opaque wire strings. A synthetic fixture
 also checks a decimal string beyond JavaScript's safe-integer range; legacy
 numeric-token normalization by `parseExact` is tested separately, not treated as

@@ -5,15 +5,6 @@
 import { fileURLToPath } from "node:url";
 
 type Schema = Record<string, unknown>;
-const root = new URL("../", import.meta.url);
-const args = process.argv.slice(2);
-if (args.length && !(args.length === 1 && args[0] === "--check")) throw new Error("usage: bun scripts/generate-stance-contract.ts [--check]");
-const exported = Bun.spawnSync(["cargo", "run", "--quiet", "--locked", "-p", "edd-accounts", "--example", "stances_wire", "--features", "schemars"], {
-	cwd: fileURLToPath(root), stderr: "inherit",
-});
-if (exported.exitCode !== 0) throw new Error("could not export Rust stances wire contract");
-const wire = JSON.parse(exported.stdout.toString()) as Record<string, unknown>;
-
 const literal = (value: unknown) => JSON.stringify(value);
 function record(value: unknown): Schema {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("expected schema object");
@@ -26,7 +17,8 @@ const name = (value: string) => {
 
 const annotations = ["title", "description", "$schema", "$defs", "default", "examples"];
 type Compiled = { type: string; check: (value: string) => string };
-function compile(input: unknown): Compiled {
+/** Throws for anything outside the supported subset. */
+export function compile(input: unknown): Compiled {
 	const schema = record(input);
 	const supported = (...keywords: string[]) => {
 		for (const key of Object.keys(schema)) if (![...annotations, ...keywords].includes(key))
@@ -109,7 +101,7 @@ function compile(input: unknown): Compiled {
 	}
 }
 
-function generate(schema: unknown, rootName: string): string {
+export function generate(schema: unknown, rootName: string): string {
 	const definitions = record(record(schema).$defs ?? {});
 	const names = Object.keys(definitions).sort();
 	if (names.includes(rootName)) throw new Error("root name duplicates a definition");
@@ -118,16 +110,28 @@ function generate(schema: unknown, rootName: string): string {
 		"const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === \"object\" && value !== null && !Array.isArray(value);\n\n" +
 		types.map(([type, shape]) => `export type ${type} = ${shape.type};\nexport function is${type}(value: unknown): value is ${type} {\n\treturn ${shape.check("value")};\n}\n`).join("\n");
 }
-const files = {
-	"apps/edd-ui/src/next/stances/wire.generated.ts": generate(wire.stances, "StancesResponse"),
-	"apps/edd-ui/test/fixtures/stances-example.generated.ts": generate(wire.example, "Example"),
-	"apps/edd-ui/test/fixtures/stances-wire.generated.json": JSON.stringify({ fixtures: wire.fixtures, examples: wire.exampleFixtures }, null, "\t") + "\n",
-};
-for (const [path, content] of Object.entries(files)) {
-	const file = Bun.file(new URL(path, root));
-	if (args[0] === "--check") {
-		if (!await file.exists() || await file.text() !== content) throw new Error(`stale generated artifact: ${path}; run bun scripts/generate-stance-contract.ts`);
-	} else {
-		await Bun.write(file, content);
+
+// Tests import the compiler alone, without running Cargo or touching files.
+if (import.meta.main) {
+	const root = new URL("../", import.meta.url);
+	const args = process.argv.slice(2);
+	if (args.length && !(args.length === 1 && args[0] === "--check")) throw new Error("usage: bun scripts/generate-stance-contract.ts [--check]");
+	const exported = Bun.spawnSync(["cargo", "run", "--quiet", "--locked", "-p", "edd-accounts", "--example", "stances_wire", "--features", "schemars"], {
+		cwd: fileURLToPath(root), stderr: "inherit",
+	});
+	if (exported.exitCode !== 0) throw new Error("could not export Rust stances wire contract");
+	const wire = JSON.parse(exported.stdout.toString()) as Record<string, unknown>;
+	const files = {
+		"apps/edd-ui/src/next/stances/wire.generated.ts": generate(wire.stances, "StancesResponse"),
+		"apps/edd-ui/test/fixtures/stances-example.generated.ts": generate(wire.example, "Example"),
+		"apps/edd-ui/test/fixtures/stances-wire.generated.json": JSON.stringify({ fixtures: wire.fixtures, examples: wire.exampleFixtures }, null, "\t") + "\n",
+	};
+	for (const [path, content] of Object.entries(files)) {
+		const file = Bun.file(new URL(path, root));
+		if (args[0] === "--check") {
+			if (!await file.exists() || await file.text() !== content) throw new Error(`stale generated artifact: ${path}; run bun scripts/generate-stance-contract.ts`);
+		} else {
+			await Bun.write(file, content);
+		}
 	}
 }

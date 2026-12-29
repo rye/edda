@@ -16,6 +16,7 @@ use axum::{
 	http::{HeaderMap, StatusCode},
 	response::{IntoResponse, Response},
 };
+use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_RADIUS, DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
@@ -488,6 +489,8 @@ async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	};
 	let to = named_place(&mut db, &request.to_system).await?;
 	let route = search::plot_route(&mut db, from, to, &request.rules, asked.time).await;
+	// Route serializes its outcome to the existing flat wire response; the HTTP
+	// layer alone adds evidence about how the commander's start was chosen.
 	let mut answer = json!(route.map_err(|error| failure(&error))?);
 	answer["start_context"] = context;
 	Ok(Json(answer))
@@ -508,6 +511,7 @@ pub(super) async fn confirmed_system(
 	let address = context["location"]["system_address"]
 		.as_str()
 		.and_then(|address| address.parse().ok())
+		.and_then(SystemAddress::new)
 		.ok_or_else(no_start)?;
 	Ok((
 		Place {

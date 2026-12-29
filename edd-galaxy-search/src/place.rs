@@ -1,6 +1,6 @@
 //! Everything about one system or station, and systems by name.
 use crate::{body, measure, refuse, station, system, terms::name_of};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use edd_galaxy_model::{
 	address::SystemAddress,
 	names::address_of,
@@ -40,21 +40,23 @@ pub struct SystemRead {
 /// The address and position of a system.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
-	pub address: i64,
+	/// The system-only address, never a station ID or a body address.
+	pub address: SystemAddress,
 	pub position_ly: [f64; 3],
 }
 
 /// Finds a system by its name in any letter case or its address.
 ///
 /// # Errors
-/// Returns an error if the database fails.
+/// Returns an error if the database fails or a matching row has an invalid address.
 pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>> {
 	let name = system.trim();
 	// A generated name spells its address.
 	let address = name
 		.parse::<i64>()
 		.ok()
-		.or_else(|| address_of(name).map(SystemAddress::to_i64));
+		.and_then(SystemAddress::from_i64)
+		.or_else(|| address_of(name));
 	let mut addressed = None;
 	if let Some(address) = address {
 		let measured = measure::statement();
@@ -63,7 +65,7 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 				OR lower(galaxy.system_name(address, region, name)) = lower($2)
 			FROM galaxy.system WHERE address = $1",
 		)
-		.bind(address)
+		.bind(address.to_i64())
 		.bind(name)
 		.fetch_optional(&mut *db)
 		.await?;
@@ -71,7 +73,7 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		if let Some((address, x, y, z, is_it)) = found {
 			addressed = Some((address, x, y, z));
 			if is_it {
-				return Ok(Some(at(address, x, y, z)));
+				return at(address, x, y, z).map(Some);
 			}
 		}
 	}
@@ -85,16 +87,18 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 	.fetch_optional(db)
 	.await?;
 	// Somebody can also call a system by the name that the game would have made.
-	Ok(named
+	named
 		.or(addressed)
-		.map(|(address, x, y, z)| at(address, x, y, z)))
+		.map(|(address, x, y, z)| at(address, x, y, z))
+		.transpose()
 }
 
-fn at(address: i64, x: f32, y: f32, z: f32) -> Place {
-	Place {
-		address,
+/// Decode a system row without interpreting body bits as part of its identity.
+pub(crate) fn at(address: i64, x: f32, y: f32, z: f32) -> Result<Place> {
+	Ok(Place {
+		address: SystemAddress::from_i64(address).context("invalid stored system address")?,
 		position_ly: [x, y, z].map(f64::from),
-	}
+	})
 }
 
 /// Finds where systems are that a message names. A system counts only if it has
@@ -172,7 +176,7 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 		let found = match locate(db, name).await? {
 			Some(place) => {
 				sqlx::query_scalar(sqlx::AssertSqlSafe(statement.as_str()))
-					.bind(place.address)
+					.bind(place.address.to_i64())
 					.bind(i64::from(request.offset))
 					.bind(i64::from(limit))
 					.fetch_optional(&mut *db)
@@ -189,12 +193,31 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 /// if nobody reported it. `known_bodies` and `known_stations` say how many there
 /// are.
 ///
+/// The argument must represent a system, not a raw market or body ID.
+///
+/// ```no_run
+/// use edd_galaxy_model::address::SystemAddress;
+/// use edd_galaxy_search::read_system;
+/// async fn right(db: &mut sqlx::PgConnection, system: SystemAddress) {
+///     let _ = read_system(db, system).await;
+/// }
+/// ```
+///
+/// The same call with a plain integer does not compile:
+///
+/// ```compile_fail
+/// use edd_galaxy_search::read_system;
+/// async fn wrong(db: &mut sqlx::PgConnection, station_id: i64) {
+///     let _ = read_system(db, station_id).await;
+/// }
+/// ```
+///
 /// # Errors
 /// Returns an error if the database fails.
-pub async fn read_system(db: &mut PgConnection, address: i64) -> Result<Option<Value>> {
+pub async fn read_system(db: &mut PgConnection, address: SystemAddress) -> Result<Option<Value>> {
 	Ok(
 		sqlx::query_scalar(sqlx::AssertSqlSafe(whole_system(true, true)))
-			.bind(address)
+			.bind(address.to_i64())
 			.bind(0_i64)
 			.bind(i64::from(MOST_PARTS))
 			.fetch_optional(db)
@@ -333,4 +356,28 @@ pub async fn read_station(db: &mut PgConnection, request: &StationRead) -> Resul
 		.bind(id)
 		.fetch_optional(db)
 		.await?)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn stored_place_requires_a_system_address() -> Result<()> {
+		let largest = (1_i64 << 55) - 1;
+		let place = at(largest, 1.0, 2.0, 3.0)?;
+		assert_eq!(place.address.to_i64(), largest);
+		assert_eq!(place.address.to_string(), "36028797018963967");
+		assert_eq!(place.position_ly, [1.0, 2.0, 3.0]);
+		for invalid in [-1, 1_i64 << 55, i64::MAX] {
+			assert_eq!(
+				at(invalid, 0.0, 0.0, 0.0)
+					.err()
+					.map(|error| error.to_string())
+					.as_deref(),
+				Some("invalid stored system address")
+			);
+		}
+		Ok(())
+	}
 }

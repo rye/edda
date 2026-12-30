@@ -8,8 +8,7 @@ use crate::{
 	BodyOrder, BodySearch, CatalogState, Found, Near, Place, SystemSearch, find_bodies,
 	find_systems,
 };
-use anyhow::{Context, Result};
-use edd_galaxy_model::address::SystemAddress;
+use anyhow::Result;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -519,57 +518,13 @@ fn biological(row: &Value) -> Option<u32> {
 	number(&own["count"])
 }
 
-pub(super) fn place(system: &Value) -> Result<Option<Place>> {
+fn spot<'a>(found: &'a mut BTreeMap<i64, Spot>, system: &Value) -> Result<Option<&'a mut Spot>> {
 	if system.is_null() {
 		return Ok(None);
 	}
-	let address = system["address"]
-		.as_str()
-		.and_then(|address| address.parse().ok())
-		.and_then(SystemAddress::new)
-		.context("invalid stored system address in tour search row")?;
-	let at = |axis: usize| system["position_ly"][axis].as_f64();
-	Ok(at(0).zip(at(1)).zip(at(2)).map(|((x, y), z)| Place {
-		address,
-		position_ly: [x, y, z],
-	}))
-}
-
-fn spot<'a>(found: &'a mut BTreeMap<i64, Spot>, system: &Value) -> Result<Option<&'a mut Spot>> {
-	let Some(place) = place(system)? else {
-		return Ok(None);
-	};
+	let place = Place::of_row(system)?;
 	let spot = found.entry(place.address.to_i64());
 	Ok(Some(spot.or_insert_with(|| {
 		Spot::bare(place, string(&system["name"]))
 	})))
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use serde_json::json;
-
-	#[test]
-	fn tour_place_keeps_the_full_decimal_address() -> Result<()> {
-		let row = json!({"address": "36028797018963967", "position_ly": [1, 2, 3]});
-		let place = place(&row)?.context("a place")?;
-		assert_eq!(place.address.get(), (1 << 55) - 1);
-		assert_eq!(place.address.to_string(), row["address"]);
-		assert_eq!(place.position_ly, [1.0, 2.0, 3.0]);
-		Ok(())
-	}
-
-	#[test]
-	fn tour_place_rejects_invalid_system_addresses() -> Result<()> {
-		assert_eq!(place(&Value::Null)?, None);
-		for invalid in [json!("-1"), json!("36028797018963968"), json!(1)] {
-			let row = json!({"address": invalid, "position_ly": [1, 2, 3]});
-			assert_eq!(
-				place(&row).err().map(|error| error.to_string()).as_deref(),
-				Some("invalid stored system address in tour search row")
-			);
-		}
-		Ok(())
-	}
 }

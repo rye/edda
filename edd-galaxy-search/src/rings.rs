@@ -1,8 +1,9 @@
 //! Rings with hotspots of a mineral, each with the best place to sell it nearby.
 use crate::{
-	MarketFound,
+	MarketFound, Place,
 	body::{RING_KEY, Signal},
 };
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use edd_galaxy_model::{
 	report::FIRST_BELT,
@@ -66,8 +67,7 @@ pub(crate) fn ring_name(ring: &Value, body: &Value, ordinal: i64) -> Option<Stri
 pub(crate) struct Ring {
 	pub row: Value,
 	/// The system to sell from.
-	pub address: String,
-	pub position_ly: [f64; 3],
+	pub system: Place,
 	count: i64,
 	others: i64,
 	distance: f64,
@@ -85,24 +85,27 @@ impl Ring {
 		ordinal: i64,
 		signals: &[Signal],
 		wanted: &Wanted<'_>,
-	) -> Option<Self> {
+	) -> Result<Option<Self>> {
 		let ring = body["rings"]
 			.as_array()
 			.and_then(|rings| rings.iter().find(|ring| ring["ordinal"] == ordinal))
 			.unwrap_or(&Value::Null);
 		if !wanted.has_class(ring["class"].as_str()) {
-			return None;
+			return Ok(None);
 		}
 		let (hotspots, others): (Vec<_>, Vec<_>) = signals
 			.iter()
 			.filter(|signal| signal.ring == Some(ordinal))
 			.partition(|signal| wanted.is_mineral(signal.name()));
-		let count = hotspots.last()?.count;
+		let Some(hotspot) = hotspots.last() else {
+			return Ok(None);
+		};
+		let count = hotspot.count;
 		if wanted
 			.min_count
 			.is_some_and(|least| count.is_none_or(|count| count < i64::from(least)))
 		{
-			return None;
+			return Ok(None);
 		}
 		let other_count = others.iter().filter_map(|signal| signal.count).sum();
 		let others: Vec<_> = others
@@ -110,8 +113,7 @@ impl Ring {
 			.map(|signal| json!({"name": signal.name(), "count": signal.count}))
 			.collect();
 		let system = &body["system"];
-		let at = |axis: usize| system["position_ly"][axis].as_f64().unwrap_or_default();
-		Some(Self {
+		Ok(Some(Self {
 			row: json!({
 				"system": system,
 				"distance_ly": body["distance_ly"],
@@ -131,14 +133,13 @@ impl Ring {
 				"body_signals_at": body["signals_at"],
 				"scanned_at": body["scanned_at"],
 			}),
-			address: system["address"].as_str().unwrap_or_default().to_owned(),
-			position_ly: [at(0), at(1), at(2)],
+			system: Place::of_row(system)?,
 			count: count.unwrap_or(0),
 			others: other_count,
 			distance: body["exact_distance_ly"].as_f64().unwrap_or(f64::INFINITY),
 			body: place,
 			ordinal,
-		})
+		}))
 	}
 
 	fn order(&self) -> (Reverse<i64>, Reverse<i64>, f64, usize, i64) {
@@ -155,7 +156,10 @@ impl Ring {
 /// Takes the rings that match out of body rows, in the order of [`RANKING`], at
 /// most `limit` of them. The rows come from [`crate::body::find_by_best_ring`]
 /// in its order, so the best `limit` rings are among them.
-pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Vec<Ring> {
+///
+/// # Errors
+/// Returns an error if a matching body has no valid system.
+pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Result<Vec<Ring>> {
 	let mut rings = Vec::new();
 	for (place, body) in bodies.iter().enumerate() {
 		let signals = Signal::of(body);
@@ -164,11 +168,9 @@ pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Vec<
 			.filter(|signal| wanted.is_mineral(signal.name()))
 			.filter_map(|signal| signal.ring)
 			.collect();
-		rings.extend(
-			with_mineral
-				.into_iter()
-				.filter_map(|ordinal| Ring::of(body, place, ordinal, &signals, wanted)),
-		);
+		for ordinal in with_mineral {
+			rings.extend(Ring::of(body, place, ordinal, &signals, wanted)?);
+		}
 	}
 	rings.sort_by(|a, b| {
 		let (a, b) = (a.order(), b.order());
@@ -178,7 +180,7 @@ pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Vec<
 			.then((a.3, a.4).cmp(&(b.3, b.4)))
 	});
 	rings.truncate(limit);
-	rings
+	Ok(rings)
 }
 
 /// What the search for a buyer around one system found.
@@ -361,7 +363,7 @@ mod tests {
 
 	#[test]
 	fn rings_rank_by_count_then_others_then_distance() {
-		let found = rings(&bodies(), &wanted(&[], None), 10);
+		let found = rings(&bodies(), &wanted(&[], None), 10).unwrap();
 		let labels: Vec<_> = found.iter().map(label).collect();
 		assert_eq!(labels, ["S20 2:1", "S10 1:1", "S10 1:2"]);
 		let first = &found[1].row;
@@ -379,28 +381,28 @@ mod tests {
 
 	#[test]
 	fn the_limit_counts_rings_after_ranking() {
-		let found = rings(&bodies(), &wanted(&[], None), 2);
+		let found = rings(&bodies(), &wanted(&[], None), 2).unwrap();
 		let labels: Vec<_> = found.iter().map(label).collect();
 		assert_eq!(labels, ["S20 2:1", "S10 1:1"]);
 	}
 
 	#[test]
 	fn unknown_class_and_reserve_stay_unknown() {
-		let found = rings(&bodies(), &wanted(&[], None), 10);
+		let found = rings(&bodies(), &wanted(&[], None), 10).unwrap();
 		let unknown = &found[0].row;
 		assert!(unknown["ring"]["class"].is_null());
 		assert!(unknown["reserve"].is_null());
 		assert!(unknown["arrival_ls"].is_null());
 		// An unknown class matches no class filter.
 		let classes = vec!["metallic".to_owned()];
-		let found = rings(&bodies(), &wanted(&classes, None), 10);
+		let found = rings(&bodies(), &wanted(&classes, None), 10).unwrap();
 		let labels: Vec<_> = found.iter().map(label).collect();
 		assert_eq!(labels, ["S10 1:1"]);
 	}
 
 	#[test]
 	fn min_count_applies_to_each_ring() {
-		let found = rings(&bodies(), &wanted(&[], Some(2)), 10);
+		let found = rings(&bodies(), &wanted(&[], Some(2)), 10).unwrap();
 		let labels: Vec<_> = found.iter().map(label).collect();
 		assert_eq!(labels, ["S20 2:1"]);
 	}
@@ -429,8 +431,8 @@ mod tests {
 		);
 		far["exact_distance_ly"] = json!(1.004);
 		near["exact_distance_ly"] = json!(1.001);
-		let found = rings(&[far, near], &wanted(&[], None), 2);
-		assert_eq!(found[1].address, "2");
+		let found = rings(&[far, near], &wanted(&[], None), 2).unwrap();
+		assert_eq!(found[1].system.address.get(), 2);
 		assert!(found[1].row.get("exact_distance_ly").is_none());
 	}
 
@@ -449,7 +451,8 @@ mod tests {
 			)
 		};
 		let rows = [candidate("1", 2.0, 1001), candidate("2", 1.0, 1000)];
-		assert_eq!(rings(&rows, &wanted(&[], None), 1)[0].address, "1");
+		let best = rings(&rows, &wanted(&[], None), 1).unwrap();
+		assert_eq!(best[0].system.address.get(), 1);
 	}
 
 	fn markets(rows: Vec<Value>, complete: bool) -> MarketFound {

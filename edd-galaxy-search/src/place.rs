@@ -50,6 +50,27 @@ pub struct Place {
 	pub position_ly: [f64; 3],
 }
 
+impl Place {
+	/// The place in the `system` object of a search row without a type.
+	///
+	/// # Errors
+	/// Returns an error if the object lacks a valid address or position. The query
+	/// always gives both, so a caller cannot go on with a made-up place.
+	pub(crate) fn of_row(system: &Value) -> Result<Self> {
+		let address = system["address"]
+			.as_str()
+			.and_then(|address| address.parse().ok())
+			.and_then(SystemAddress::new)
+			.context("invalid system address in search row")?;
+		let position_ly = <[f64; 3]>::deserialize(&system["position_ly"])
+			.context("invalid system position in search row")?;
+		Ok(Self {
+			address,
+			position_ly,
+		})
+	}
+}
+
 /// Finds a system by its name in any letter case or its address.
 ///
 /// # Errors
@@ -404,6 +425,31 @@ pub async fn read_station(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn the_place_of_a_row_is_whole_or_an_error() -> Result<()> {
+		let row = json!({"address": "36028797018963967", "position_ly": [1, 2, 3.5]});
+		let place = Place::of_row(&row)?;
+		assert_eq!(place.address.get(), (1 << 55) - 1);
+		assert_eq!(place.address.to_string(), row["address"]);
+		assert_eq!(place.position_ly, [1.0, 2.0, 3.5]);
+		let refused = |row: Value| Place::of_row(&row).unwrap_err().to_string();
+		for invalid in [
+			json!("-1"),
+			json!("36028797018963968"),
+			json!(1),
+			Value::Null,
+		] {
+			let row = json!({"address": invalid, "position_ly": [1, 2, 3]});
+			assert_eq!(refused(row), "invalid system address in search row");
+		}
+		for invalid in [json!([1, 2]), json!([1, null, 3]), Value::Null] {
+			let row = json!({"address": "1", "position_ly": invalid});
+			assert_eq!(refused(row), "invalid system position in search row");
+		}
+		Ok(())
+	}
 
 	#[test]
 	fn stored_place_requires_a_system_address() -> Result<()> {

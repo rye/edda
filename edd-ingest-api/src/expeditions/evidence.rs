@@ -8,7 +8,6 @@ use edd_journal_protocol::expeditions::{
 	BeforePlot, BodyEvidence, CatalogCheck, CatalogedSystem, Expedition, ExpeditionStop,
 	MAX_EXPEDITION_BODIES, MAX_EXPEDITION_SYSTEMS, SystemEvidence,
 };
-use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
 
 const NOT_IN_CATALOG: &str = "not_in_catalog";
@@ -95,7 +94,7 @@ pub(super) fn observe(
 			at: read.checked_at.timestamp(),
 			dump_loaded_at: read.dump_loaded_at.map(seconds),
 			known: read.systems.get(address).map(|known| CatalogedSystem {
-				state: json!(known.state).as_str().unwrap_or_default().to_owned(),
+				state: known.state.as_str().to_owned(),
 				route_only: known.route_only,
 				updated_at: known.updated_at.map(|at| at.timestamp()),
 				reported_total: known.reported_total,

@@ -29,9 +29,26 @@ struct Requirement {
 	remaining: u64,
 }
 
+/// What stands between a depot and a haul to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DepotStatus {
+	AmbiguousStation,
+	NoReport,
+	TransportGap,
+	NewerInvalidReport,
+	AwaitingReport,
+	Complete,
+	Failed,
+	NothingRemaining,
+	/// Nothing, so it is up to the markets.
+	#[serde(rename = "no_eligible_market")]
+	NeedsMarkets,
+}
+
 pub(crate) struct Depot {
 	view: Value,
-	status: &'static str,
+	status: DepotStatus,
 	market_id: Option<u64>,
 	requirements: Vec<Requirement>,
 }
@@ -52,23 +69,23 @@ impl Depot {
 				.then_with(|| a.name.cmp(&b.name))
 		});
 		let status = if view["status"] == "ambiguous_station" {
-			"ambiguous_station"
+			DepotStatus::AmbiguousStation
 		} else if report.is_null() {
-			"no_report"
+			DepotStatus::NoReport
 		} else if view["transport_gap"] == true {
-			"transport_gap"
+			DepotStatus::TransportGap
 		} else if !site["newer_invalid_report"].is_null() && site["newer_invalid_report"] != false {
-			"newer_invalid_report"
+			DepotStatus::NewerInvalidReport
 		} else if site["awaiting_report_after_contribution"] == true {
-			"awaiting_report"
+			DepotStatus::AwaitingReport
 		} else if report["construction_complete"] == true {
-			"complete"
+			DepotStatus::Complete
 		} else if report["construction_failed"] == true {
-			"failed"
+			DepotStatus::Failed
 		} else if requirements.is_empty() {
-			"nothing_remaining"
+			DepotStatus::NothingRemaining
 		} else {
-			"no_eligible_market"
+			DepotStatus::NeedsMarkets
 		};
 		let market_id = site["market_id"].as_str().and_then(|id| id.parse().ok());
 		Ok(Self {
@@ -80,7 +97,7 @@ impl Depot {
 	}
 
 	pub(crate) fn needs_markets(&self) -> bool {
-		self.status == "no_eligible_market"
+		self.status == DepotStatus::NeedsMarkets
 	}
 }
 
@@ -330,24 +347,28 @@ pub(crate) fn suggest(
 		summary["reason"] = json!(reason);
 		summaries.push(summary);
 	}
-	let mut status = if best.is_some() { "ok" } else { depot.status };
+	let mut status = if best.is_some() {
+		json!("ok")
+	} else {
+		json!(depot.status)
+	};
 	let mut requirements = Value::Null;
 	if let Some(context) = public {
-		let rows = if depot.needs_markets() {
-			public::requirement_status(
-				&depot.requirements,
-				&assessed,
-				candidates_truncated,
-				context,
-			)
-		} else {
-			Vec::new()
-		};
-		if status == "no_eligible_market"
+		let rows: Vec<_> = depot
+			.requirements
+			.iter()
+			.take_while(|_| depot.needs_markets())
+			.map(|requirement| {
+				public::supply(requirement, &assessed, candidates_truncated, context)
+			})
+			.collect();
+		if best.is_none()
 			&& !rows.is_empty()
-			&& rows.iter().all(|row| row["status"] == "no_known_supply")
+			&& rows
+				.iter()
+				.all(|row| row.status == public::SupplyStatus::NoKnownSupply)
 		{
-			status = "no_known_supply";
+			status = json!(public::SupplyStatus::NoKnownSupply);
 		}
 		requirements = json!(rows);
 	}
@@ -365,7 +386,7 @@ pub(crate) fn suggest(
 		"candidates_truncated": candidates_truncated,
 		"note": "Advice only. This does not mark cargo loaded or delivered.",
 	});
-	if depot.status == "ambiguous_station" {
+	if depot.status == DepotStatus::AmbiguousStation {
 		out["market_ids"] = depot.view["market_ids"].clone();
 	}
 	if let Some(context) = public {

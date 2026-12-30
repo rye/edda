@@ -1,7 +1,7 @@
 //! Public market reports near a construction depot, from the typed galaxy
 //! tables. They stay separate from the commander's own snapshots: each
 //! candidate names its source and its own observation time.
-use super::{Assessed, Depot, Limits, Market, Outcome, Requirement, Source};
+use super::{Assessed, Depot, DepotStatus, Limits, Market, Outcome, Requirement, Source};
 use crate::database::{Connection, GalaxyReader};
 use chrono::{DateTime, FixedOffset, Utc};
 use edd_domain::query::LandingPad;
@@ -9,6 +9,7 @@ use edd_galaxy_search::{
 	self as search, MarketOrder, MarketRow, MarketSearch, Near, ObservationTime, Pad, SearchError,
 	Side, StationFacts, StationId, StationSearch,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -59,13 +60,21 @@ impl Options {
 	}
 }
 
+/// How far the public reads came.
+#[derive(Clone, Copy, Debug)]
+enum Progress {
+	Searched,
+	NotNeeded,
+	DepotPositionUnknown,
+	/// With the reason.
+	Unavailable(&'static str),
+}
+
 /// What the public reads found out, apart from the stations themselves.
 #[derive(Debug)]
 pub(crate) struct Context {
 	options: Options,
-	/// `searched`, `not_needed`, `unavailable` or `depot_position_unknown`.
-	status: &'static str,
-	reason: Option<&'static str>,
+	progress: Progress,
 	center: Value,
 	/// By requirement: `complete` or why the search is incomplete.
 	coverage: BTreeMap<String, &'static str>,
@@ -76,8 +85,7 @@ impl Context {
 	pub(crate) fn new(options: Options) -> Self {
 		Self {
 			options,
-			status: "searched",
-			reason: None,
+			progress: Progress::Searched,
 			center: Value::Null,
 			coverage: BTreeMap::new(),
 			stations_truncated: false,
@@ -86,27 +94,27 @@ impl Context {
 
 	pub(crate) fn not_needed(options: Options) -> Self {
 		Self {
-			status: "not_needed",
+			progress: Progress::NotNeeded,
 			..Self::new(options)
 		}
 	}
 
 	fn unavailable(mut self, reason: &'static str) -> Self {
-		self.status = "unavailable";
-		self.reason = Some(reason);
+		self.progress = Progress::Unavailable(reason);
 		self
 	}
 
 	/// Why public evidence for one requirement is incomplete, if it is.
 	fn gap(&self, requirement: &str) -> Option<&'static str> {
-		match self.status {
-			"searched" => match self.coverage.get(requirement) {
+		match self.progress {
+			Progress::Searched => match self.coverage.get(requirement) {
 				Some(&"complete") => None,
 				Some(reason) => Some(reason),
 				None => Some("public_search_not_run"),
 			},
-			"depot_position_unknown" => Some("depot_position_unknown"),
-			_ => Some(self.reason.unwrap_or("public_unavailable")),
+			Progress::DepotPositionUnknown => Some("depot_position_unknown"),
+			Progress::NotNeeded => Some("public_unavailable"),
+			Progress::Unavailable(reason) => Some(reason),
 		}
 	}
 
@@ -116,9 +124,15 @@ impl Context {
 			.values()
 			.filter(|state| **state != "public_search_not_run")
 			.count();
+		let (status, reason) = match self.progress {
+			Progress::Searched => ("searched", None),
+			Progress::NotNeeded => ("not_needed", None),
+			Progress::DepotPositionUnknown => ("depot_position_unknown", None),
+			Progress::Unavailable(reason) => ("unavailable", Some(reason)),
+		};
 		json!({
-			"status": self.status,
-			"reason": self.reason,
+			"status": status,
+			"reason": reason,
 			"center": self.center,
 			"radius_ly": self.options.radius_ly,
 			"min_pad": self.options.min_pad,
@@ -414,7 +428,7 @@ async fn search_near(
 			center
 		}
 		Ok(None) => {
-			context.status = "depot_position_unknown";
+			context.progress = Progress::DepotPositionUnknown;
 			return (context, Vec::new());
 		}
 		Err(()) => {
@@ -475,83 +489,99 @@ async fn search_near(
 	(context, markets)
 }
 
-/// For each remaining requirement: `supplied` if any eligible market has it,
-/// `no_known_supply` if none does and every source was read in full, else
-/// `incomplete_evidence` with the reasons.
-pub(crate) fn requirement_status(
-	requirements: &[Requirement],
+/// Whether the commander can buy what a depot still requires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SupplyStatus {
+	/// An eligible market has it.
+	Supplied,
+	/// None has it, and every source was read in full.
+	NoKnownSupply,
+	/// None is known to have it, for the reasons listed.
+	IncompleteEvidence,
+}
+
+/// What the markets have of one requirement.
+#[derive(Debug, Serialize)]
+pub(crate) struct Supply<'a> {
+	commodity: &'a str,
+	display_name: &'a str,
+	remaining: u64,
+	pub(crate) status: SupplyStatus,
+	private_candidates: usize,
+	public_candidates: usize,
+	incomplete_reasons: BTreeSet<&'a str>,
+}
+
+pub(crate) fn supply<'a>(
+	requirement: &'a Requirement,
 	assessed: &[(&Market, Outcome<'_>)],
 	private_truncated: bool,
 	context: &Context,
-) -> Vec<Value> {
-	requirements
-		.iter()
-		.map(|requirement| {
-			let mut private = 0;
-			let mut public = 0;
-			let mut reasons = BTreeSet::new();
-			for (market, outcome) in assessed {
-				match outcome {
-					Ok(stock) if stock.get(&requirement.name).is_some_and(|units| *units > 0) => {
-						if market.source.is_private() {
-							private += 1;
-						} else {
-							public += 1;
-						}
-					}
-					// A later offer can be fresh even if the station's first row
-					// was stale. Preserve the ambiguity regardless of that age check.
-					_ if !market.source.is_private()
-						&& market
-							.stock
-							.as_ref()
-							.and_then(|stock| stock.get(&requirement.name))
-							== Some(&0) =>
-					{
-						reasons.insert("ambiguous_public_offer");
-					}
-					Err("partial") if market.source.is_private() => {
-						reasons.insert("private_snapshot_partial");
-					}
-					// Public searches may omit goods in the older snapshot.
-					Err(
-						reason @ ("dock_unverified"
-						| "pad_unknown"
-						| "arrival_unknown"
-						| "superseded_by_public_market"),
-					) if market.stock.as_ref().is_some_and(|stock| {
-						stock.get(&requirement.name).is_some_and(|units| *units > 0)
-					}) =>
-					{
-						reasons.insert(*reason);
-					}
-					_ => {}
+) -> Supply<'a> {
+	let mut private = 0;
+	let mut public = 0;
+	let mut reasons = BTreeSet::new();
+	for (market, outcome) in assessed {
+		match outcome {
+			Ok(stock) if stock.get(&requirement.name).is_some_and(|units| *units > 0) => {
+				if market.source.is_private() {
+					private += 1;
+				} else {
+					public += 1;
 				}
 			}
-			if private_truncated {
-				reasons.insert("private_candidates_truncated");
+			// A later offer can be fresh even if the station's first row
+			// was stale. Preserve the ambiguity regardless of that age check.
+			_ if !market.source.is_private()
+				&& market
+					.stock
+					.as_ref()
+					.and_then(|stock| stock.get(&requirement.name))
+					== Some(&0) =>
+			{
+				reasons.insert("ambiguous_public_offer");
 			}
-			if let Some(gap) = context.gap(&requirement.name) {
-				reasons.insert(gap);
+			Err("partial") if market.source.is_private() => {
+				reasons.insert("private_snapshot_partial");
 			}
-			let status = if private + public > 0 {
-				"supplied"
-			} else if reasons.is_empty() {
-				"no_known_supply"
-			} else {
-				"incomplete_evidence"
-			};
-			json!({
-				"commodity": requirement.name,
-				"display_name": requirement.display_name,
-				"remaining": requirement.remaining,
-				"status": status,
-				"private_candidates": private,
-				"public_candidates": public,
-				"incomplete_reasons": reasons,
-			})
-		})
-		.collect()
+			// Public searches may omit goods in the older snapshot.
+			Err(
+				reason @ ("dock_unverified"
+				| "pad_unknown"
+				| "arrival_unknown"
+				| "superseded_by_public_market"),
+			) if market.stock.as_ref().is_some_and(|stock| {
+				stock.get(&requirement.name).is_some_and(|units| *units > 0)
+			}) =>
+			{
+				reasons.insert(*reason);
+			}
+			_ => {}
+		}
+	}
+	if private_truncated {
+		reasons.insert("private_candidates_truncated");
+	}
+	if let Some(gap) = context.gap(&requirement.name) {
+		reasons.insert(gap);
+	}
+	let status = if private + public > 0 {
+		SupplyStatus::Supplied
+	} else if reasons.is_empty() {
+		SupplyStatus::NoKnownSupply
+	} else {
+		SupplyStatus::IncompleteEvidence
+	};
+	Supply {
+		commodity: &requirement.name,
+		display_name: &requirement.display_name,
+		remaining: requirement.remaining,
+		status,
+		private_candidates: private,
+		public_candidates: public,
+		incomplete_reasons: reasons,
+	}
 }
 
 /// Which requirements to list, and how many candidates of each source.
@@ -609,13 +639,7 @@ pub(crate) fn sources(
 	let rows: Vec<Value> = selected
 		.iter()
 		.map(|requirement| {
-			let status = requirement_status(
-				std::slice::from_ref(requirement),
-				&outcomes,
-				private_truncated,
-				context,
-			)
-			.remove(0);
+			let supply = supply(requirement, &outcomes, private_truncated, context);
 			let mut lists = [Vec::new(), Vec::new()];
 			for (market, (_, age_seconds, outcome)) in &assessed {
 				let Ok(stock) = outcome else { continue };
@@ -631,7 +655,7 @@ pub(crate) fn sources(
 				}
 			}
 			let [private, public] = lists;
-			let mut out = status;
+			let mut out = json!(supply);
 			out["private"] = json!(private);
 			out["public"] = json!(public);
 			out
@@ -639,7 +663,7 @@ pub(crate) fn sources(
 		.collect();
 	let gated = !depot.needs_markets();
 	let mut out = json!({
-		"status": if gated { depot.status } else { "ok" },
+		"status": if gated { json!(depot.status) } else { json!("ok") },
 		"site": depot.view["site"],
 		"transport_gap": depot.view["transport_gap"] == true,
 		"max_market_age_seconds": limits.max_market_age_seconds,
@@ -650,7 +674,7 @@ pub(crate) fn sources(
 		"public_supply": context.render(),
 		"note": "Advice only. Public reports come from other players and may be older than they look; stock may have changed.",
 	});
-	if depot.status == "ambiguous_station" {
+	if depot.status == DepotStatus::AmbiguousStation {
 		out["market_ids"] = depot.view["market_ids"].clone();
 	}
 	out

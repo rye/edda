@@ -6,6 +6,7 @@ mod declaration;
 mod rule;
 #[cfg(test)]
 mod tests;
+mod uses;
 mod workspace;
 
 use anyhow::{Context, Result, ensure};
@@ -14,7 +15,7 @@ use callers::{Caller, Dependents};
 use clap::{Parser, ValueEnum};
 use comparisons::Comparisons;
 use rule::{
-	Finding, Rule,
+	Finding, Library, Rule,
 	docs::{self, Inventory},
 	source,
 };
@@ -25,6 +26,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::ExitCode,
 };
+use uses::Uses;
 use workspace::{Description, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ValueEnum)]
@@ -70,7 +72,7 @@ struct Cli {
 	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
-	/// Include authored internal items in `text-values` and `missing-docs`.
+	/// Include authored internal items in `text-values`, `closed-values` and `missing-docs`.
 	#[arg(long)]
 	internal: bool,
 }
@@ -262,13 +264,20 @@ fn diagnostics(
 	};
 	let dependents = Dependents::read(workspace, description)?;
 	let comparisons = Comparisons::read(workspace, description)?;
+	let uses = Uses::read(workspace, description)?;
+	let library = Library {
+		api,
+		inventory,
+		comparisons: &comparisons,
+		uses: &uses,
+	};
 	let mut findings = Vec::new();
 	for rule in Rule::ALL {
 		let severity = policy[rule.name()];
 		if severity == Severity::Off {
 			continue;
 		}
-		for mut finding in rule.check(api, inventory, &comparisons) {
+		for mut finding in rule.check(&library) {
 			if finding.paths.is_empty() {
 				finding.paths = api.paths(finding.item.id).to_vec();
 			}
@@ -463,7 +472,11 @@ fn print_text(report: &Report) {
 	print_findings(report, &Rule::ALL, "public");
 	if report.scope.internal {
 		println!("Internal items:");
-		print_findings(report, &[Rule::TextValues, Rule::MissingDocs], "internal");
+		let rules: Vec<_> = Rule::ALL
+			.into_iter()
+			.filter(|rule| rule.has_internal_items())
+			.collect();
+		print_findings(report, &rules, "internal");
 	}
 	let errors = report
 		.findings

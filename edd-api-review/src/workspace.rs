@@ -27,6 +27,8 @@ struct Package {
 	manifest_path: PathBuf,
 	targets: Vec<Target>,
 	dependencies: Vec<Dependency>,
+	/// The registries that may have it. Null for all of them.
+	publish: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +37,8 @@ struct Dependency {
 	name: String,
 	/// Only of a package on this computer.
 	path: Option<PathBuf>,
+	/// `dev` or `build`, or nothing for one that the package itself uses.
+	kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +53,10 @@ pub(crate) struct Workspace {
 	libraries: BTreeMap<String, (String, PathBuf)>,
 	/// Every package, with its directory and the packages here that it depends on.
 	packages: BTreeMap<String, (PathBuf, BTreeSet<String>)>,
+	/// The packages that some other one here needs for more than its tests.
+	needed: BTreeSet<String>,
+	/// The packages that never leave this workspace.
+	unpublished: BTreeSet<String>,
 	pub(crate) toolchain: String,
 	host: String,
 	artifacts: tempfile::TempDir,
@@ -73,15 +81,31 @@ impl Workspace {
 		let metadata: Metadata = serde_json::from_slice(&output.stdout)?;
 		let mut libraries = BTreeMap::new();
 		let mut packages = BTreeMap::new();
+		let mut needed = BTreeSet::new();
+		let mut unpublished = BTreeSet::new();
 		for package in metadata.packages {
 			let directory = package
 				.manifest_path
 				.parent()
 				.context("package has no directory")?
 				.to_owned();
+			if package
+				.publish
+				.is_some_and(|registries| registries.is_empty())
+			{
+				unpublished.insert(package.name.clone());
+			}
 			let local = package.dependencies.into_iter();
 			let local = local.filter(|dependency| dependency.path.is_some());
-			let local = local.map(|dependency| dependency.name).collect();
+			let local: Vec<_> = local.collect();
+			let beyond_tests = local
+				.iter()
+				.filter(|dependency| dependency.kind.as_deref() != Some("dev"));
+			needed.extend(beyond_tests.map(|dependency| dependency.name.clone()));
+			let local = local
+				.into_iter()
+				.map(|dependency| dependency.name)
+				.collect();
 			packages.insert(package.name.clone(), (directory.clone(), local));
 			let library = package.targets.into_iter().find(|target| {
 				target
@@ -124,7 +148,18 @@ impl Workspace {
 			root: metadata.workspace_root,
 			libraries,
 			packages,
+			needed,
+			unpublished,
 		})
+	}
+
+	pub(crate) fn is_unpublished(&self, package: &str) -> bool {
+		self.unpublished.contains(package)
+	}
+
+	/// Whether other packages here depend on this one, all of them for their tests.
+	pub(crate) fn is_for_tests(&self, package: &str) -> bool {
+		!self.needed.contains(package) && self.dependents(package).next().is_some()
 	}
 
 	/// The packages that depend on this one, with their directories.
@@ -136,6 +171,21 @@ impl Workspace {
 			.iter()
 			.filter(move |(_, (_, dependencies))| dependencies.contains(package))
 			.map(|(name, (directory, _))| (name.as_str(), directory.as_path()))
+	}
+
+	/// The directories of the packages that depend on this one, directly or through others,
+	/// which can reexport its items.
+	pub(crate) fn all_dependents<'a>(&'a self, package: &'a str) -> Vec<&'a Path> {
+		let mut found = BTreeMap::new();
+		let mut waiting = vec![package];
+		while let Some(package) = waiting.pop() {
+			for (dependent, directory) in self.dependents(package) {
+				if found.insert(dependent, directory).is_none() {
+					waiting.push(dependent);
+				}
+			}
+		}
+		found.into_values().collect()
 	}
 
 	/// Describes the chosen packages, or every library when none is chosen, and

@@ -3,7 +3,9 @@ mod fields;
 mod mentions;
 
 use anyhow::{Context, Result, ensure};
-use rustdoc_types::{Crate, FORMAT_VERSION, Function, Id, Item, ItemEnum, Path, Type, Visibility};
+use rustdoc_types::{
+	Attribute, Crate, FORMAT_VERSION, Function, Id, Impl, Item, ItemEnum, Path, Type, Visibility,
+};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -219,6 +221,26 @@ impl Api {
 			},
 		)
 	}
+}
+
+/// The traits that a type of this description implements: the name of each, and whether a
+/// derive wrote the implementation.
+pub(crate) fn traits<'a>(
+	description: &'a Crate,
+	item: &'a Item,
+) -> impl Iterator<Item = (&'a str, bool)> {
+	impls(item).iter().filter_map(|id| {
+		let block = description.index.get(id)?;
+		let ItemEnum::Impl(Impl {
+			trait_: Some(path), ..
+		}) = &block.inner
+		else {
+			return None;
+		};
+		let name = path.path.rsplit("::").next()?;
+		let derived = block.attrs.contains(&Attribute::AutomaticallyDerived);
+		Some((name, derived))
+	})
 }
 
 /// The `impl` blocks of a type. None for other items.

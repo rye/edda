@@ -1,4 +1,5 @@
 //! The design rules, each in its own module, and the documentation rules.
+mod closed_values;
 pub(crate) mod docs;
 mod glob_reexports;
 mod plain_durations;
@@ -7,9 +8,10 @@ mod swappable_arguments;
 mod switch_arguments;
 mod text_values;
 mod untyped_json;
+mod unused_items;
 mod weak_errors;
 
-use crate::{api::Api, callers::Caller, comparisons::Comparisons};
+use crate::{api::Api, callers::Caller, comparisons::Comparisons, uses::Uses};
 use docs::Inventory;
 use rustdoc_types::Item;
 use std::path::Path;
@@ -21,23 +23,27 @@ pub(crate) enum Rule {
 	SwappableArguments,
 	SwitchArguments,
 	TextValues,
+	ClosedValues,
 	PlainDurations,
 	WeakErrors,
 	GlobReexports,
+	UnusedItems,
 	MissingDocs,
 	MissingExamples,
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 10] = [
+	pub(crate) const ALL: [Self; 12] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
 		Self::SwitchArguments,
 		Self::TextValues,
+		Self::ClosedValues,
 		Self::PlainDurations,
 		Self::WeakErrors,
 		Self::GlobReexports,
+		Self::UnusedItems,
 		Self::MissingDocs,
 		Self::MissingExamples,
 	];
@@ -55,15 +61,17 @@ impl Rule {
 			Self::SwappableArguments => "swappable-arguments",
 			Self::SwitchArguments => "switch-arguments",
 			Self::TextValues => "text-values",
+			Self::ClosedValues => "closed-values",
 			Self::PlainDurations => "plain-durations",
 			Self::WeakErrors => "weak-errors",
 			Self::GlobReexports => "glob-reexports",
+			Self::UnusedItems => "unused-items",
 			Self::MissingDocs => "missing-docs",
 			Self::MissingExamples => "missing-examples",
 		}
 	}
 
-	/// What it reports, with the entry in the Rust API Guidelines.
+	/// What it reports, with the guideline that asks for it, if there is one.
 	pub(crate) fn summary(self) -> &'static str {
 		match self {
 			Self::PrivateFields => {
@@ -84,6 +92,9 @@ impl Rule {
 				"Text that may stand for one of a few values, by its name or by comparisons with \
 				 literals (C-CUSTOM-TYPE)"
 			}
+			Self::ClosedValues => {
+				"Enum whose derived `Deserialize` refuses a name that it does not know"
+			}
 			Self::PlainDurations => {
 				"Number argument with a unit of time in its name (C-NEWTYPE, M-STRONG-TYPES)"
 			}
@@ -93,29 +104,51 @@ impl Rule {
 			Self::GlobReexports => {
 				"Reexport of everything in a module of the crate (M-NO-GLOB-REEXPORTS)"
 			}
+			Self::UnusedItems => {
+				"Public item that no code in the workspace names, or only its tests"
+			}
 			Self::MissingDocs => "Authored item has no documentation prose outside fences",
 			Self::MissingExamples => "Public item has no nonempty Rust doctest fence",
 		}
 	}
 
-	pub(crate) fn check<'a>(
-		self,
-		api: &'a Api,
-		inventory: &Inventory<'a>,
-		comparisons: &Comparisons,
-	) -> Vec<Finding<'a>> {
+	/// Whether `--internal` adds items that callers cannot reach to it.
+	pub(crate) fn has_internal_items(self) -> bool {
+		matches!(
+			self,
+			Self::TextValues | Self::ClosedValues | Self::MissingDocs
+		)
+	}
+
+	pub(crate) fn check<'a>(self, library: &Library<'_, 'a>) -> Vec<Finding<'a>> {
+		let Library {
+			api,
+			inventory,
+			comparisons,
+			uses,
+		} = *library;
 		match self {
 			Self::PrivateFields => private_fields::check(api),
 			Self::UntypedJson => untyped_json::check(api),
 			Self::SwappableArguments => swappable_arguments::check(api),
 			Self::SwitchArguments => switch_arguments::check(api),
 			Self::TextValues => text_values::check(api, inventory, comparisons),
+			Self::ClosedValues => closed_values::check(inventory),
 			Self::PlainDurations => plain_durations::check(api),
 			Self::WeakErrors => weak_errors::check(api),
 			Self::GlobReexports => glob_reexports::check(api),
+			Self::UnusedItems => unused_items::check(api, uses),
 			Self::MissingDocs | Self::MissingExamples => inventory.check(self),
 		}
 	}
+}
+
+/// What the rules know about a library.
+pub(crate) struct Library<'l, 'a> {
+	pub(crate) api: &'a Api,
+	pub(crate) inventory: &'l Inventory<'a>,
+	pub(crate) comparisons: &'l Comparisons,
+	pub(crate) uses: &'l Uses,
 }
 
 /// One match.

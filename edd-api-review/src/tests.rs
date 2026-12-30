@@ -3,15 +3,20 @@ use crate::{
 	api::{Api, parse},
 	comparisons::Comparisons,
 	rule::{
-		Finding, Rule,
+		Finding, Library, Rule,
 		docs::{Inventory, coverage},
 		source,
 	},
+	uses::Uses,
 	workspace::{ALLOW_UNSTABLE, RUSTDOC_FLAGS},
 };
 use anyhow::{Result, ensure};
 use rustdoc_types::FORMAT_VERSION;
-use std::{path::Path, process::Command};
+use std::{
+	env::consts::{DLL_PREFIX, DLL_SUFFIX},
+	path::Path,
+	process::Command,
+};
 
 fn sample_description(internal: bool) -> Result<Vec<u8>> {
 	let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
@@ -29,9 +34,14 @@ fn sample_description(internal: bool) -> Result<Vec<u8>> {
 		Ok(())
 	};
 	run("rustc", &["--crate-type=rlib", "serde_json.rs"])?;
-	let stub = output.path().join("libserde_json.rlib");
-	let stub = format!("--extern=serde_json={}", stub.display());
-	let mut args = [&["sample.rs", &stub], &RUSTDOC_FLAGS[..]].concat();
+	run("rustc", &["--crate-type=proc-macro", "derive.rs"])?;
+	let stub = |name: &str, file: &str| {
+		let file = output.path().join(file);
+		format!("--extern={name}={}", file.display())
+	};
+	let json = stub("serde_json", "libserde_json.rlib");
+	let derive = stub("derive", &format!("{DLL_PREFIX}derive{DLL_SUFFIX}"));
+	let mut args = [&["sample.rs", &json, &derive], &RUSTDOC_FLAGS[..]].concat();
 	if internal {
 		args.push("--document-private-items");
 	}
@@ -51,10 +61,21 @@ fn compared() -> Comparisons {
 	)
 }
 
+fn check<'a>(rule: Rule, api: &'a Api, inventory: &Inventory<'a>) -> Vec<Finding<'a>> {
+	rule.check(&Library {
+		api,
+		inventory,
+		comparisons: &compared(),
+		uses: &Uses::of_text(
+			"wait(1);\nlet queue = Queue;\n#[cfg(test)]\nmod tests {\n\tsleep(1);\n}",
+		),
+	})
+}
+
 fn found(rule: Rule) -> Result<Vec<String>> {
 	let api = sample()?;
 	let inventory = Inventory::new(&api, None);
-	let mut findings = rule.check(&api, &inventory, &compared());
+	let mut findings = check(rule, &api, &inventory);
 	findings.sort_by(|a, b| a.subject.cmp(&b.subject));
 	Ok(findings.iter().map(place).collect())
 }
@@ -98,7 +119,7 @@ fn json_is_found_at_any_depth_of_a_returned_type() -> Result<()> {
 fn a_type_with_json_is_one_finding_with_every_function_that_returns_it() -> Result<()> {
 	let api = sample()?;
 	let inventory = Inventory::new(&api, None);
-	let findings = Rule::UntypedJson.check(&api, &inventory, &compared());
+	let findings = check(Rule::UntypedJson, &api, &inventory);
 	let returned_by = |subject: &str| {
 		let subject = format!("sample::carried::{subject}");
 		let finding = findings.iter().find(|finding| finding.subject == subject);
@@ -147,7 +168,7 @@ fn text_values_have_such_a_name_or_are_compared() -> Result<()> {
 	let public = sample()?;
 	let private = parse(&sample_description(true)?)?;
 	let inventory = Inventory::new(&public, Some(&private));
-	let findings = Rule::TextValues.check(&public, &inventory, &compared());
+	let findings = check(Rule::TextValues, &public, &inventory);
 	let internal = findings.iter().filter(|f| f.scope == "internal");
 	assert_eq!(
 		internal.map(place).collect::<Vec<_>>(),
@@ -160,6 +181,24 @@ fn text_values_have_such_a_name_or_are_compared() -> Result<()> {
 		.iter()
 		.find(|f| f.subject.ends_with("Job (state, priority)"));
 	assert_eq!(job.expect("job").compared_in.len(), 1);
+	Ok(())
+}
+
+#[test]
+fn closed_values_have_no_place_for_an_unknown_name() -> Result<()> {
+	assert_eq!(
+		found(Rule::ClosedValues)?,
+		["sample.rs:244  sample::read::Closed"]
+	);
+	let public = sample()?;
+	let private = parse(&sample_description(true)?)?;
+	let inventory = Inventory::new(&public, Some(&private));
+	let findings = check(Rule::ClosedValues, &public, &inventory);
+	let internal = findings.iter().filter(|f| f.scope == "internal");
+	assert_eq!(
+		internal.map(place).collect::<Vec<_>>(),
+		["sample.rs:250  sample::read::PrivateClosed"]
+	);
 	Ok(())
 }
 
@@ -203,7 +242,7 @@ fn weak_errors_do_not_implement_error() -> Result<()> {
 fn glob_reexports_are_of_modules() -> Result<()> {
 	let api = sample()?;
 	let inventory = Inventory::new(&api, None);
-	let findings = Rule::GlobReexports.check(&api, &inventory, &compared());
+	let findings = check(Rule::GlobReexports, &api, &inventory);
 	assert_eq!(
 		findings[0].paths,
 		["sample::glob", "sample::plain::other_glob"]
@@ -212,6 +251,19 @@ fn glob_reexports_are_of_modules() -> Result<()> {
 		found(Rule::GlobReexports)?,
 		["sample.rs:30  sample::glob (inner::*)"]
 	);
+	Ok(())
+}
+
+#[test]
+fn unused_items_are_named_nowhere_or_only_in_tests() -> Result<()> {
+	let found = found(Rule::UnusedItems)?;
+	let has = |name: &str| found.iter().any(|finding| finding.ends_with(name));
+	assert!(has("sample::plain::Job"));
+	assert!(has("sample::plain::Queue::run"));
+	assert!(has("sample::plain::sleep (only in tests)"));
+	assert!(!has("sample::plain::Queue"));
+	assert!(!has("sample::plain::wait"));
+	assert!(!has("sample::read::JsonSchema"));
 	Ok(())
 }
 
@@ -234,7 +286,7 @@ fn generated_finding_does_not_invent_a_source_location() -> Result<()> {
 	item["span"] = serde_json::Value::Null;
 	let api = Api::new(parse(&serde_json::to_vec(&description)?)?)?;
 	let inventory = Inventory::new(&api, None);
-	let findings = Rule::UntypedJson.check(&api, &inventory, &compared());
+	let findings = check(Rule::UntypedJson, &api, &inventory);
 	let direct = findings
 		.iter()
 		.find(|finding| finding.subject == "sample::direct")
@@ -242,8 +294,7 @@ fn generated_finding_does_not_invent_a_source_location() -> Result<()> {
 	assert_eq!(source(direct.item), None);
 	assert_eq!(api.paths(direct.item.id), ["sample::direct"]);
 	assert!(
-		!Rule::MissingDocs
-			.check(&api, &inventory, &compared())
+		!check(Rule::MissingDocs, &api, &inventory)
 			.iter()
 			.flat_map(|finding| &finding.items)
 			.any(|part| part.item.id == direct.item.id)

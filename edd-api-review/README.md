@@ -36,9 +36,11 @@ These design rules run by default:
 | `swappable-arguments` | Neighboring arguments of the same plain type |
 | `switch-arguments` | `bool` arguments, unless the function's name says what the value is, as in `set_paused(paused)` |
 | `text-values` | Text arguments and fields that may stand for one of a few values |
+| `closed-values` | Enums of plain names that refuse any other name when they are read |
 | `plain-durations` | Number arguments with a unit of time in their name, such as `timeout_ms` |
 | `weak-errors` | Functions whose error is text, `()`, or a type of the crate that does not implement `Error` |
 | `glob-reexports` | `pub use module::*` of a module of the crate |
+| `unused-items` | Functions, types and constants that no code of the workspace names, or only tests |
 
 Use `--rule NAME` to run only the named rules, and
 `--severity NAME=off|info|warning|error` to override selection/severity; it also
@@ -59,8 +61,24 @@ has one finding for all its fields. Only a literal that looks like an identifier
 and a field called `name` is never reported. A set of values that another system decides, and
 may extend, is a good reason for text.
 
+`closed-values` reports an enum with a derived `Deserialize` and only plain variants, none of
+them marked `#[serde(other)]`. When another program adds a value, reading fails for the whole
+record. That is right for values that the program itself defines and reads back. The rule leaves
+out enums that implement `JsonSchema` or `ValueEnum`, because an unknown choice of a caller is
+an error, and those with `#[serde(from)]` or `#[serde(try_from)]`, where another type decides.
+
 `weak-errors` does not look into aliases such as `anyhow::Result`, or at error types
 of other crates.
+
+`unused-items` finds what the compiler does not, because it takes every public item for used.
+It runs only for packages with `publish = false`, whose users are normally all in the
+workspace. It looks for the name anywhere in the package and in those that depend on it,
+also through others, except in imports, in declarations and after `impl`. So it misses an
+unused item that shares its name with a used one, and reports one that is used only by a
+macro, under another name (`use a::Item as Other`) or in another repository. An item that
+only tests name says so in its subject, except in a package that others need only for
+their tests. Tests are known by the path of their file, or by `#[cfg(test)]` directly
+before their module. The rule leaves out traits and macros.
 
 The default human-readable report groups findings by rule, marks disabled
 rules as `off`, and ends with the status and the number of errors.
@@ -130,10 +148,11 @@ of trait implementations, which inherit the documentation of the trait.
 
 `--internal` adds a second compiler pass with private items. With `missing-docs`
 selected, it reports missing documentation, not examples, of items that callers cannot
-reach. `text-values` also reports private fields and the fields of private types, because a type for the
-values helps the code of the crate as much as its callers. These findings have the scope `internal`, come after the public ones, and have as their path
-the place where the item is written. All other findings have the scope `public`.
-The other design rules never report internal items.
+reach. `text-values` also reports private fields and the fields of private types, because
+a type for the values helps the code of the crate as much as its callers. `closed-values`
+also reports private enums. These findings have the scope `internal`, come after the
+public ones, and have as their path the place where the item is written. All other
+findings have the scope `public`. The other design rules never report internal items.
 
 With `--internal`, `--module` also accepts a private module. That selects the
 internal items in it, and the public items that are written in it and

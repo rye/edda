@@ -198,15 +198,14 @@ fn walk<'a>(
 	}
 }
 
-/// A field, variant or method, with the type or trait that has it.
-pub(crate) struct Member<'a> {
-	pub(crate) owner: Id,
+/// An item that the crate's authors wrote.
+pub(crate) struct Authored<'a> {
 	pub(crate) item: &'a Item,
-	/// Its path below the owner.
-	pub(crate) name: String,
 	pub(crate) scope: &'static str,
 	/// The description that the item is from. Item IDs mean nothing in another one.
 	pub(crate) description: &'a Crate,
+	/// The type or trait that has it as a part, and its path below that one.
+	pub(crate) owner: Option<(Id, String)>,
 }
 
 /// The authored items of a crate, separated by whether its users can reach them.
@@ -272,36 +271,39 @@ impl<'a> Inventory<'a> {
 		self.internal.iter().map(|id| self.all[id].item)
 	}
 
-	/// The parts of public types, and those that callers cannot reach.
-	pub(crate) fn members(&self) -> impl Iterator<Item = Member<'a>> {
+	/// The items of both scopes. Internal ones are there if the crate has a description of
+	/// its private items.
+	pub(crate) fn authored(&self) -> impl Iterator<Item = Authored<'a>> {
 		let public = self.public.values();
-		let public = public.map(|entry| (&self.public, entry, "public", self.description));
+		let public = public.map(|entry| (entry, "public", self.description));
 		let internal = self.internal.iter().filter_map(|id| {
 			let private = self.private?;
-			Some((&self.all, &self.all[id], "internal", private))
+			Some((&self.all[id], "internal", private))
 		});
 		public
 			.chain(internal)
-			.filter_map(|(entries, entry, scope, description)| {
-				let owner = entry.owner?;
-				Some(Member {
-					owner,
-					item: entry.item,
-					name: entry.name_below(&entries[&owner]),
-					scope,
-					description,
-				})
+			.map(|(entry, scope, description)| Authored {
+				item: entry.item,
+				scope,
+				description,
+				owner: entry.owner.map(|owner| {
+					let name = entry.name_below(&self.entries(scope)[&owner]);
+					(owner, name)
+				}),
 			})
+	}
+
+	fn entries(&self, scope: &str) -> &BTreeMap<Id, Entry<'a>> {
+		if scope == "public" {
+			&self.public
+		} else {
+			&self.all
+		}
 	}
 
 	/// A finding about a type or trait in one of the two scopes.
 	pub(crate) fn finding(&self, scope: &'static str, id: Id) -> Finding<'a> {
-		let entries = if scope == "public" {
-			&self.public
-		} else {
-			&self.all
-		};
-		entries[&id].finding(scope)
+		self.entries(scope)[&id].finding(scope)
 	}
 
 	/// Missing documentation in both scopes, or missing public examples. A type

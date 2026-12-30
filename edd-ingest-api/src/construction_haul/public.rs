@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use edd_domain::query::LandingPad;
 use edd_galaxy_search::{
 	self as search, MarketOrder, MarketRow, MarketSearch, Near, ObservationTime, Pad, Refused,
-	Side, StationRead, StationSearch,
+	Side, StationFacts, StationId, StationSearch,
 };
 use serde_json::{Value, json};
 use std::{
@@ -192,37 +192,23 @@ fn pad(pad: LandingPad) -> Pad {
 	}
 }
 
-fn pad_rank(name: &str) -> Option<u8> {
-	match name {
-		"small" => Some(1),
-		"medium" => Some(2),
-		"large" => Some(3),
-		_ => None,
-	}
-}
-
 /// Whether the stated ship can use a station, from its public facts. An
 /// unknown pad or distance satisfies no filter.
-pub(crate) fn dock_check(station: Option<&Value>, options: Options) -> Option<&'static str> {
+pub(crate) fn dock_check(station: Option<&StationFacts>, options: Options) -> Option<&'static str> {
 	let Some(station) = station else {
 		return Some("dock_unverified");
 	};
 	if let Some(needed) = options.min_pad {
-		let needed = match needed {
-			LandingPad::Small => 1,
-			LandingPad::Medium => 2,
-			LandingPad::Large => 3,
-		};
-		match station["largest_pad"].as_str().and_then(pad_rank) {
+		match station.largest_pad {
 			None => return Some("pad_unknown"),
-			Some(largest) if largest < needed => return Some("pad_too_small"),
+			Some(largest) if largest < pad(needed) => return Some("pad_too_small"),
 			Some(_) => {}
 		}
 	}
 	if let Some(farthest) = options.max_arrival_ls {
-		match station["arrival_ls"].as_f64() {
+		match &station.arrival_ls {
 			None => return Some("arrival_unknown"),
-			Some(distance) if distance > farthest => return Some("arrival_too_far"),
+			Some(distance) if distance.get() > farthest => return Some("arrival_too_far"),
 			Some(_) => {}
 		}
 	}
@@ -255,12 +241,12 @@ fn stations(rows: Vec<(String, MarketRow)>) -> (Vec<Market>, BTreeSet<String>) {
 						"station_type": place.station_type,
 						"star_system": system.map(|system| &system.name),
 						"system_address": system.map(|system| system.address.to_string()),
-						"distance_ly": place.distance_ly,
+						"distance_ly": row.distance_ly,
 						"arrival_ls": place.arrival_ls,
 						"largest_pad": place.largest_pad,
 					}),
 					observed_at: place.market_at.clone(),
-					distance_ly: place.distance_ly.get(),
+					distance_ly: row.distance_ly.get(),
 					prices: BTreeMap::new(),
 				},
 				BTreeMap::new(),
@@ -356,17 +342,19 @@ async fn read_station(
 	db: &mut Connection,
 	id: u64,
 	deadline: Instant,
-) -> Result<Option<Value>, ()> {
-	let request = StationRead {
-		id: id.to_string(),
-		market: false,
-		outfitting: false,
+) -> Result<Option<StationFacts>, ()> {
+	// An ID beyond the signed range is in no table.
+	let Ok(id) = i64::try_from(id) else {
+		return Ok(None);
 	};
-	match timeout(left(deadline), search::read_station(db, &request)).await {
+	let station = search::read_station_facts(db, StationId::new(id));
+	match timeout(left(deadline), station).await {
 		Ok(Ok(station)) => Ok(station),
-		// An ID beyond the signed range is in no table.
-		Ok(Err(error)) if error.downcast_ref::<Refused>().is_some() => Ok(None),
-		_ => Err(()),
+		Ok(Err(error)) => {
+			crate::failure::log_cause("public_station_failed", error);
+			Err(())
+		}
+		Err(_) => Err(()),
 	}
 }
 
@@ -379,9 +367,9 @@ async fn depot_position(
 ) -> Result<Option<([f64; 3], Value)>, ()> {
 	if let Some(id) = depot.market_id
 		&& let Some(station) = read_station(db, id, deadline).await?
-		&& let Ok(center) =
-			serde_json::from_value::<[f64; 3]>(station["system"]["position_ly"].clone())
+		&& let Some(system) = station.system
 	{
+		let center = system.position_ly.map(|at| at.get());
 		return Ok(Some((
 			center,
 			json!({"source":"public_station","market_id":id.to_string(),"position_ly":center}),

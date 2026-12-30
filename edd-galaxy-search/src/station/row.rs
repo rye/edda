@@ -12,6 +12,12 @@ use serde_json::{Map, Number, Value};
 pub struct StationId(i64);
 
 impl StationId {
+	/// A market ID as the game gives it.
+	#[must_use]
+	pub const fn new(id: i64) -> Self {
+		Self(id)
+	}
+
 	/// The signed database representation of this game market ID.
 	#[must_use]
 	pub const fn get(self) -> i64 {
@@ -165,7 +171,7 @@ pub struct StationPads {
 	pub large: Option<i16>,
 }
 
-/// Station facts returned with an offer. Nullable facts are unknown,
+/// What was last reported of one station. Nullable facts are unknown,
 /// not proof of absence. They are serialized as null, not omitted.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct StationFacts {
@@ -180,8 +186,6 @@ pub struct StationFacts {
 	/// Null when no matching system record is known.
 	#[serde(deserialize_with = "nullable")]
 	pub system: Option<StationSystem>,
-	/// Distance from the search center, rounded to hundredths of light-years.
-	pub distance_ly: Measurement,
 	/// Arrival distance from the main star in light-seconds.
 	#[serde(deserialize_with = "nullable")]
 	pub arrival_ls: Option<Measurement>,
@@ -267,7 +271,11 @@ impl Shape {
 			.collect()
 	}
 
-	fn row<T: DeserializeOwned>(&self, row: Value) -> Result<T> {
+	/// Decodes one row.
+	///
+	/// # Errors
+	/// Returns an error if the row has other fields than expected.
+	pub(crate) fn row<T: DeserializeOwned>(&self, row: Value) -> Result<T> {
 		let object = row.as_object().context("expected an object")?;
 		self.check(object).context(self.mismatch)?;
 		serde_json::from_value(row).context(self.undecoded)
@@ -296,7 +304,6 @@ const STATION: &[&str] = &[
 	"name",
 	"type",
 	"system",
-	"distance_ly",
 	"arrival_ls",
 	"body_id",
 	"latitude_deg",

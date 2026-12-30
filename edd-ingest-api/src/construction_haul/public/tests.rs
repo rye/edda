@@ -328,7 +328,11 @@ fn ship_filters_reach_the_search_and_exclude_private_markets() {
 	assert_eq!(request.station.max_arrival_ls, Some(2000.0));
 	assert!(!request.station.include_carriers);
 
-	let station = |pad: Value, arrival: Value| json!({"largest_pad": pad, "arrival_ls": arrival});
+	let station = |pad: Value, arrival: Value| StationFacts {
+		largest_pad: serde_json::from_value(pad).unwrap(),
+		arrival_ls: serde_json::from_value(arrival).unwrap(),
+		..public_row("2", "Steel", 1, 1, 1.0).station
+	};
 	for (facts, expected) in [
 		(None, Some("dock_unverified")),
 		(Some(station(json!("large"), json!(10.0))), None),

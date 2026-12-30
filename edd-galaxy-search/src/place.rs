@@ -1,5 +1,10 @@
 //! Everything about one system or station, and systems by name.
-use crate::{body, measure, refuse, station, system, terms::name_of};
+use crate::{
+	StationFacts, StationId, body, measure, refuse,
+	station::{self, Shape},
+	system,
+	terms::name_of,
+};
 use anyhow::{Context, Result, ensure};
 use edd_galaxy_model::{
 	address::SystemAddress,
@@ -308,6 +313,36 @@ fn whole_body() -> String {
 	)
 }
 
+/// The station with the ID `$1`, with the distance that [`station::answer`] needs.
+const ONE_STATION: &str =
+	" FROM (SELECT *, 0::float8 AS distance FROM galaxy.station WHERE id = $1) AS t";
+
+/// Reads the facts of one station, or nothing if nobody reported it.
+///
+/// # Errors
+/// Returns an error if the database fails or the row does not have the expected
+/// fields.
+pub async fn read_station_facts(
+	db: &mut PgConnection,
+	id: StationId,
+) -> Result<Option<StationFacts>> {
+	const SHAPE: Shape = Shape {
+		name: "station",
+		offer: &[],
+		mismatch: "station row shape mismatch",
+		undecoded: "decode station fields",
+	};
+	let statement = format!(
+		"SELECT {} - 'distance_ly'{ONE_STATION}",
+		station::answer("t")
+	);
+	let row: Option<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
+		.bind(id.get())
+		.fetch_optional(db)
+		.await?;
+	row.map(|row| SHAPE.row(row)).transpose()
+}
+
 /// Which stations, and how much about them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -321,7 +356,8 @@ pub struct StationRead {
 	pub outfitting: bool,
 }
 
-/// Reads one station, or nothing if nobody reported it.
+/// Reads one station as clients get it, or nothing if nobody reported it. A caller
+/// that needs its facts and not its goods has [`read_station_facts`].
 ///
 /// # Errors
 /// Returns [`crate::Refused`] if the ID is not a number, and other errors if the
@@ -351,7 +387,7 @@ pub async fn read_station(db: &mut PgConnection, request: &StationRead) -> Resul
 			'ships', (SELECT jsonb_agg(coalesce(c.name, c.symbol) ORDER BY c.name)
 				FROM galaxy.ship AS c WHERE c.id = ANY(t.ships)))";
 	}
-	statement += " FROM (SELECT *, 0::float8 AS distance FROM galaxy.station WHERE id = $1) AS t";
+	statement += ONE_STATION;
 	Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
 		.bind(id)
 		.fetch_optional(db)

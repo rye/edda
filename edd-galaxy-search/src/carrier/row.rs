@@ -1,11 +1,18 @@
 //! Typed version of the existing flat carrier-material response.
-use crate::{Found, ObservationTime, StationFacts, station::Shape};
+use crate::{Found, Measurement, ObservationTime, StationFacts, station::Shape};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 const SHAPE: Shape = Shape {
 	name: "carrier material",
-	offer: &["material", "price", "quantity", "materials_at", "placed_at"],
+	offer: &[
+		"distance_ly",
+		"material",
+		"price",
+		"quantity",
+		"materials_at",
+		"placed_at",
+	],
 	mismatch: "carrier row shape mismatch",
 	undecoded: "decode carrier material fields",
 };
@@ -17,6 +24,8 @@ pub struct CarrierMaterialRow {
 	#[serde(flatten)]
 	/// Station facts associated with this offer.
 	pub station: StationFacts,
+	/// Distance from the search center, rounded to hundredths of light-years.
+	pub distance_ly: Measurement,
 	/// Material display name (or symbol if unnamed).
 	pub material: String,
 	/// Credits for one unit.
@@ -128,7 +137,7 @@ mod tests {
 			assert_eq!(row.price, 1234);
 			assert_eq!(row.quantity, 12);
 			assert_eq!(row.material, "Aerogel");
-			assert_eq!(row.station.distance_ly.get(), 3.27);
+			assert_eq!(row.distance_ly.get(), 3.27);
 			assert_eq!(
 				row.station.services,
 				if sparse { None } else { Some(vec![]) }

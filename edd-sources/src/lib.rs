@@ -23,9 +23,16 @@ pub fn normalizer_revision(adapter: AdapterKind) -> Option<u32> {
 	}
 }
 mod contract;
-pub use contract::*;
+pub use contract::{
+	AdapterKind, ArrivalUnitEvidence, CompressionBoundary, ContainerEvidence, Framing, Guarantee,
+	IdentityPolicy, InputScope, MissingFieldPolicy, PublicField, RawObjectPolicy,
+	SourceCapabilities, SourceContainer, TermsEvidence, TimestampPolicy,
+};
 mod failure;
-pub use failure::*;
+pub use failure::{
+	ArtifactContext, DigestScope, FailureReason, FailureStage, InvalidSourceDigest, SafeIoKind,
+	SourceDigest, SourceFailure, SourceFailureCode, StreamFailure,
+};
 mod raw_json;
 pub use raw_json::{MAX_KEYS_PER_OBJECT, MAX_KEYS_PER_RECORD};
 mod framing;

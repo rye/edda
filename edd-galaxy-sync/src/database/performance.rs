@@ -8,7 +8,12 @@ use sqlx::{Connection as _, Executor};
 pub(crate) mod server;
 mod store;
 
-pub(crate) use store::*;
+#[cfg(test)]
+pub(crate) use store::RESOLVE_AFTER;
+pub(crate) use store::{
+	Span, Status, cleanup_failed, findings, history, plans, retain, scanned_tables, status,
+	summary, window,
+};
 
 /// Session advisory lock held by the one collector of a database.
 const COLLECTOR_LOCK: i64 = 3_671_360_060;

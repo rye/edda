@@ -46,7 +46,7 @@ fn record(seq: u64) -> StoredRecord {
 fn artifact(record: &StoredRecord) -> Result<ArtifactDescriptor> {
 	let bytes = serde_json::to_vec(record)?;
 	Ok(ArtifactDescriptor {
-		kind: "legacy".into(),
+		kind: ArtifactKind::Legacy,
 		key: format!("{:020}.json", record.record.sequence),
 		sha256: format!("{:x}", Sha256::digest(&bytes)),
 		bytes: bytes.len() as u64,
@@ -181,7 +181,7 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 	);
 	let second = activate_generation(&mut db, corrected, Some(generation)).await?;
 	ensure!(first["source_generation"] != second["source_generation"]);
-	ensure!(read_generation(&mut db, generation).await?.unwrap().state == "retired");
+	ensure!(read_generation(&mut db, generation).await?.unwrap().state == GenerationState::Retired);
 	cluster.assert_storage_bound()?;
 	Ok(())
 }

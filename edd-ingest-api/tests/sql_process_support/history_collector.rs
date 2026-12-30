@@ -24,7 +24,7 @@ fn archive(
 			.file_name()
 			.into_string()
 			.map_err(|_not_utf8| anyhow::anyhow!("invalid artifact key"))?;
-		ensure!(edd_journal_archive::valid_artifact_key("batch", &key));
+		ensure!(ArtifactKind::Batch.is_valid_key(&key));
 		let raw = read_bytes(&mut File::open(entry.path())?, MAX_ARTIFACT_BYTES)?;
 		bytes += raw.len() as u64;
 		ensure!(bytes <= 100_663_296 && artifacts.len() < ARTIFACTS as usize);

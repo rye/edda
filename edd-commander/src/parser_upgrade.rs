@@ -5,6 +5,7 @@ use crate::archive::read_file;
 use crate::backup::AuditMode;
 use crate::commanders::WriterLock;
 use crate::online::{bounded_json, publish};
+use crate::states::ChangeState;
 use crate::{ApiAuthority, BackupSnapshot, GenerationPolicyFence, RebindLimits};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -350,7 +351,7 @@ where
 				&& saved["intent"] == serde_json::to_value(plan)?
 			{
 				ensure!(
-					saved["state"] == "verified",
+					ChangeState::of(saved) == Some(ChangeState::Verified),
 					"pending SQL parser upgrade is missing its filesystem intent"
 				);
 				let snapshot = audit(db, &root, &held, limits, start, None).await?;
@@ -362,7 +363,9 @@ where
 				return Ok(plan.outcome(true));
 			}
 			ensure!(
-				saved.as_ref().is_none_or(|s| s["state"] == "verified"),
+				saved
+					.as_ref()
+					.is_none_or(|s| ChangeState::of(s) == Some(ChangeState::Verified)),
 				"another SQL parser upgrade is pending"
 			);
 			let before = audit(db, &root, &held, limits, start, None).await?;
@@ -381,8 +384,8 @@ where
 		let state = saved
 			.as_ref()
 			.filter(|s| s["intent"] == serde_json::to_value(plan).unwrap_or(Value::Null))
-			.and_then(|s| s["state"].as_str());
-		if matches!(state, Some("applied" | "verified")) {
+			.and_then(ChangeState::of);
+		if matches!(state, Some(ChangeState::Applied | ChangeState::Verified)) {
 			port(
 				db,
 				"SELECT '{}'::pg_catalog.jsonb FROM edda_commander.parser_upgrade_assert_proof($1,true)",

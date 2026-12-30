@@ -2,8 +2,9 @@
 //! file is written, removed, renamed or imported into SQL by this workflow.
 use crate::repository::sha;
 use crate::{
-	ArtifactDescriptor, Checkpoint, CommanderProfile, StoredRecord, advance_receipt,
-	index_artifact, raw_page, read_generation, read_profile, record_metadata, save_checkpoint,
+	ArtifactDescriptor, ArtifactKind, Checkpoint, CommanderProfile, GenerationState, StoredRecord,
+	advance_receipt, index_artifact, raw_page, read_generation, read_profile, record_metadata,
+	save_checkpoint,
 };
 use anyhow::{Context, Result, ensure};
 use edd_journal_archive::{DecodeMode, MAX_ARTIFACT_BYTES};
@@ -46,7 +47,7 @@ impl OfflineArchive {
 			Err(e) => return Err(e.into()),
 			Ok(_) => anyhow::bail!("raw replay authority is an incomplete restore"),
 		}
-		for directory in ["records", "batches"] {
+		for directory in ArtifactKind::ALL.map(ArtifactKind::folder) {
 			ensure!(
 				fs::symlink_metadata(root.join(directory))?
 					.file_type()
@@ -89,16 +90,14 @@ impl OfflineArchive {
 	}
 	pub(crate) fn artifact(
 		&self,
-		kind: &str,
+		kind: ArtifactKind,
 		key: &str,
 	) -> Result<(ArtifactDescriptor, Vec<StoredRecord>)> {
-		let folder = match kind {
-			"legacy" => "records",
-			"batch" => "batches",
-			_ => anyhow::bail!("unsupported raw artifact kind"),
-		};
-		ensure!(valid_key(kind, key), "invalid private raw artifact locator");
-		let directory = self.root.join(folder);
+		ensure!(
+			kind.is_valid_key(key),
+			"invalid private raw artifact locator"
+		);
+		let directory = self.root.join(kind.folder());
 		let metadata = fs::symlink_metadata(&directory)?;
 		ensure!(
 			metadata.file_type().is_dir(),
@@ -115,15 +114,16 @@ impl OfflineArchive {
 		}
 		let path = directory.join(key);
 		let bytes = read_file(&path, MAX_ARTIFACT_BYTES)?;
-		let records = if kind == "legacy" {
-			vec![edd_journal_archive::decode_record(&bytes)?]
-		} else {
-			let batch = edd_journal_archive::decode_batch(&bytes, DecodeMode::Strict)?;
-			ensure!(
-				batch.archive_version == edd_journal_archive::ARCHIVE_VERSION,
-				"unsupported raw archive batch version"
-			);
-			batch.records
+		let records = match kind {
+			ArtifactKind::Legacy => vec![edd_journal_archive::decode_record(&bytes)?],
+			ArtifactKind::Batch => {
+				let batch = edd_journal_archive::decode_batch(&bytes, DecodeMode::Strict)?;
+				ensure!(
+					batch.archive_version == edd_journal_archive::ARCHIVE_VERSION,
+					"unsupported raw archive batch version"
+				);
+				batch.records
+			}
 		};
 		ensure!(
 			!records.is_empty() && records.len() <= 256,
@@ -140,7 +140,7 @@ impl OfflineArchive {
 			raw_bytes <= 4 * 1024 * 1024,
 			"raw artifact logical bytes exceed bounded replay unit"
 		);
-		if kind == "legacy" {
+		if kind == ArtifactKind::Legacy {
 			ensure!(
 				key == format!("{:020}.json", records[0].record.sequence),
 				"legacy raw artifact filename/sequence differs"
@@ -148,7 +148,7 @@ impl OfflineArchive {
 		}
 		Ok((
 			ArtifactDescriptor {
-				kind: kind.into(),
+				kind,
 				key: key.into(),
 				sha256: sha(&bytes),
 				bytes: bytes.len() as u64,
@@ -170,9 +170,6 @@ fn refuse_parser_upgrade(root: &Path) -> Result<()> {
 		);
 	}
 	Ok(())
-}
-pub(crate) fn valid_key(kind: &str, key: &str) -> bool {
-	edd_journal_archive::valid_artifact_key(kind, key)
 }
 pub(crate) fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 	let metadata = fs::symlink_metadata(path)?;
@@ -221,7 +218,7 @@ async fn replay_parser_version(db: &mut PgConnection, generation: uuid::Uuid) ->
     .fetch_one(&mut *db)
     .await?;
 	ensure!(
-		metadata.get::<String, _>("state") == "building",
+		metadata.try_get::<GenerationState, _>("state")? == GenerationState::Building,
 		"offline rebuild requires an inactive generation"
 	);
 	let parser_version = u32::try_from(metadata.get::<i32, _>("parser_version"))?;
@@ -267,8 +264,8 @@ pub(crate) async fn bootstrap_locked(
 	let mut files = 0u64;
 	let mut bytes = 0u64;
 	let mut indexed = 0u64;
-	for (folder, kind) in [("records", "legacy"), ("batches", "batch")] {
-		for entry in fs::read_dir(archive.root.join(folder))? {
+	for kind in ArtifactKind::ALL {
+		for entry in fs::read_dir(archive.root.join(kind.folder()))? {
 			ensure!(
 				started.elapsed() < Duration::from_secs(u64::from(max_seconds)),
 				"offline bootstrap time budget exhausted; raw input and committed metadata preserved"
@@ -287,7 +284,7 @@ pub(crate) async fn bootstrap_locked(
 				continue;
 			}
 			ensure!(
-				valid_key(kind, &name),
+				kind.is_valid_key(&name),
 				"unexpected file in raw archive artifact directory"
 			);
 			files += 1;
@@ -416,7 +413,7 @@ where
 			});
 			let (artifact, records) = &*cache.insert(match cached {
 				Some(cached) => cached,
-				None => archive.artifact(&locator.artifact_kind, &locator.artifact_key)?,
+				None => archive.artifact(locator.artifact_kind, &locator.artifact_key)?,
 			});
 			ensure!(
 				artifact.sha256 == locator.artifact_sha256

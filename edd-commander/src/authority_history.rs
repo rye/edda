@@ -1,6 +1,6 @@
 //! Bounded read-only proof of immutable authority transitions. The caller owns
 //! the operator metadata scope,943 transaction fence and locked archive audit.
-use crate::{ApiAuthority, GenerationPolicy};
+use crate::{ApiAuthority, GenerationPolicy, GenerationState};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,12 +9,20 @@ use sqlx::{PgConnection, Row};
 use std::collections::BTreeSet;
 use std::time::Instant;
 use uuid::Uuid;
+/// What replaced one authority by the next.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChangeKind {
+	/// The archive moved to another file system.
+	Physical,
+	ParserUpgrade,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Edge {
 	ordinal: u32,
 	operation_id: Uuid,
-	kind: String,
+	kind: ChangeKind,
 	previous: ApiAuthority,
 	next: ApiAuthority,
 	previous_generation: Uuid,
@@ -100,21 +108,14 @@ pub(crate) async fn audit(
 		);
 		crate::require_supported_versions(edge.previous_parser, edge.previous_reducer)?;
 		crate::require_supported_versions(edge.target_parser, edge.target_reducer)?;
-		ensure!(
-			matches!(edge.kind.as_str(), "physical" | "parser_upgrade"),
-			"unknown authority transition kind"
-		);
-		let valid: bool = if edge.kind == "physical" {
-			sqlx::query_scalar("SELECT edda_commander.valid_rebind_intent($1)")
-				.bind(&edge.receipt["intent"])
-				.fetch_one(&mut *db)
-				.await?
-		} else {
-			sqlx::query_scalar("SELECT edda_commander.valid_upgrade_intent($1)")
-				.bind(&edge.receipt["intent"])
-				.fetch_one(&mut *db)
-				.await?
+		let is_valid = match edge.kind {
+			ChangeKind::Physical => "SELECT edda_commander.valid_rebind_intent($1)",
+			ChangeKind::ParserUpgrade => "SELECT edda_commander.valid_upgrade_intent($1)",
 		};
+		let valid: bool = sqlx::query_scalar(is_valid)
+			.bind(&edge.receipt["intent"])
+			.fetch_one(&mut *db)
+			.await?;
 		ensure!(
 			valid
 				&& edge.receipt["state"] == "verified"
@@ -142,7 +143,7 @@ pub(crate) async fn audit(
 				&& intent["prefix_sha256"] == edge.prefix_sha256,
 			"retained receipt is not the exact authority edge"
 		);
-		if edge.kind == "physical" {
+		if edge.kind == ChangeKind::Physical {
 			ensure!(
 				intent["state_sha256"] == edge.previous_state_sha256
 					&& edge.previous_state_sha256 == edge.target_state_sha256
@@ -196,21 +197,20 @@ pub(crate) async fn audit(
 		] {
 			crate::backup::budget(started, max_seconds)?;
 			let proof=sqlx::query("SELECT g.state,g.parser_version,g.reducer_version,c.processed_through::pg_catalog.text,c.prefix_sha256,c.state_sha256,c.state_bytes_length FROM edda_commander.generation g JOIN edda_commander.checkpoint c ON c.generation_id=g.id WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid").bind(id.to_string()).fetch_one(&mut *db).await?;
+			let state: GenerationState = proof.try_get("state")?;
 			let through = proof.get::<String, _>("processed_through").parse::<u64>()?;
 			ensure!(
 				proof.get::<i32, _>("parser_version") == i32::try_from(parser)?
 					&& proof.get::<i32, _>("reducer_version") == i32::try_from(reducer)?
 					&& (2..=1_048_576).contains(&proof.get::<i32, _>("state_bytes_length"))
 					&& if source {
-						proof.get::<String, _>("state") == "retired"
+						state == GenerationState::Retired
 							&& through == edge.through
 							&& proof.get::<String, _>("prefix_sha256") == edge.prefix_sha256
 							&& proof.get::<String, _>("state_sha256") == edge.previous_state_sha256
 					} else {
-						matches!(
-							proof.get::<String, _>("state").as_str(),
-							"retired" | "active"
-						) && through >= edge.through
+						matches!(state, GenerationState::Retired | GenerationState::Active)
+							&& through >= edge.through
 							&& (through > edge.through
 								|| (proof.get::<String, _>("prefix_sha256") == edge.prefix_sha256
 									&& proof.get::<String, _>("state_sha256")

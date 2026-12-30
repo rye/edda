@@ -1,7 +1,6 @@
 //! The files in the archive directory, without their content.
 use super::{AuditMode, budget, private_entry};
-use crate::RebindLimits;
-use crate::archive::valid_key;
+use crate::{ArtifactKind, RebindLimits};
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, time::Instant};
 
@@ -68,8 +67,8 @@ pub(super) fn check_files(
 			.checked_add(m.len())
 			.context("commander archive size overflow")?;
 	}
-	for (folder, kind) in [("records", "legacy"), ("batches", "batch")] {
-		let parent = root.join(folder);
+	for kind in ArtifactKind::ALL {
+		let parent = root.join(kind.folder());
 		private_entry(&parent, true, 0)?;
 		for entry in fs::read_dir(parent)? {
 			budget(started, max_seconds)?;
@@ -79,7 +78,7 @@ pub(super) fn check_files(
 				.into_string()
 				.map_err(|_not_utf8| anyhow::anyhow!("invalid commander artifact name"))?;
 			ensure!(
-				valid_key(kind, &name),
+				kind.is_valid_key(&name),
 				"unexpected commander artifact or unfinished scratch"
 			);
 			let m = private_entry(&entry.path(), false, 8_388_608)?;

@@ -7,7 +7,7 @@ pub use edd_commander_state::{
 	MaterialEventKind, MaterialEvidence, Materials, Progress, REDUCER_VERSION, Reading,
 	ReconciliationStatus, Situation, require_supported_versions,
 };
-pub use edd_journal_archive::StoredRecord;
+pub use edd_journal_archive::{ArtifactKind, StoredRecord};
 mod archive;
 mod authority_history;
 mod backup;
@@ -45,6 +45,7 @@ mod profile;
 mod rebind;
 mod receipt_status;
 mod repository;
+mod states;
 pub use edd_pg_session::ensure_idle_connection as ensure_idle_rebind_connection;
 pub use generation::{
 	GenerationCheckpoint, activate_generation, new_generation, read_generation, save_checkpoint,
@@ -60,6 +61,7 @@ pub use repository::{
 	ArtifactDescriptor, Locator, RecordMetadata, advance_receipt, configure_profile,
 	index_artifact, migrate, raw_page, read_profile, record_metadata,
 };
+pub use states::GenerationState;
 
 pub use edd_commander_state::{
 	analyzed_organics, body_scans, commander_profile, community_goals, construction, crime_debts,

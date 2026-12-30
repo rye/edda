@@ -1,8 +1,10 @@
 //! Read-only, operator-owned consistency audit for an already locked raw archive.
 use crate::archive::{OfflineArchive, read_file};
 use crate::repository::sha;
+use crate::states::PayloadState;
 use crate::{
-	ApiAuthority, Checkpoint, CommanderProfile, CommanderRoles, GenerationPolicy, RebindLimits,
+	ApiAuthority, Checkpoint, CommanderProfile, CommanderRoles, GenerationPolicy, GenerationState,
+	RebindLimits,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -762,8 +764,8 @@ async fn generations(
 	for row in &rows {
 		budget(started, max_seconds)?;
 		absorb(&mut hash, &row.get::<Value, _>("generation"))?;
-		let state: String = row.get("state");
-		if state == "aborted" {
+		let state: GenerationState = row.try_get("state")?;
+		if state == GenerationState::Aborted {
 			let referenced:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE r.intent->'previous'->>'generation_id'=$1 OR r.intent->'next'->>'generation_id'=$1) OR EXISTS(SELECT 1 FROM edda_commander.progress WHERE active_generation=$1::pg_catalog.uuid) OR EXISTS(SELECT 1 FROM edda_commander.api_authority WHERE generation_id=$1::pg_catalog.uuid)").bind(row.get::<String,_>("id")).fetch_one(&mut *db).await?;
 			ensure!(
 				aborts && !referenced,
@@ -772,7 +774,7 @@ async fn generations(
 		}
 		if !row.get::<bool, _>("checkpoint_present") {
 			ensure!(
-				state == "building" || (aborts && state == "aborted"),
+				state == GenerationState::Building || (aborts && state == GenerationState::Aborted),
 				"commander generation lacks a checkpoint"
 			);
 			continue;
@@ -816,16 +818,17 @@ async fn generations(
 				&& (position.is_some() || observed.is_none()),
 			"invalid generation checkpoint typed metadata"
 		);
-		if row.get::<String, _>("payload_state") == "aborted" {
+		let payload: PayloadState = row.try_get("payload_state")?;
+		if payload == PayloadState::Aborted {
 			ensure!(
-				aborts && state == "aborted",
+				aborts && state == GenerationState::Aborted,
 				"aborted checkpoint differs from terminal generation"
 			);
 			continue;
 		}
-		if row.get::<String, _>("payload_state") == "pruned" {
+		if payload == PayloadState::Pruned {
 			ensure!(
-				policy.is_some() && state == "retired",
+				policy.is_some() && state == GenerationState::Retired,
 				"only retired derived payloads may be pruned"
 			);
 			let referenced:bool=sqlx::query_scalar(if upgrades {"SELECT edda_commander.generation_operational_reference($1::pg_catalog.text::pg_catalog.uuid)"}else{"SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE r.intent->'previous'->>'generation_id'=$1 OR r.intent->'next'->>'generation_id'=$1)"}).bind(row.get::<String,_>("id")).fetch_one(&mut *db).await?;
@@ -857,7 +860,7 @@ async fn generations(
 				&& received == location.map(|l| l.received_at_unix.to_string()),
 			"checkpoint typed interest differs from normalized state"
 		);
-		if state == "active" {
+		if state == GenerationState::Active {
 			active += 1;
 			crate::require_supported_versions(
 				u32::try_from(row.get::<i32, _>("parser_version"))?,

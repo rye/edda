@@ -129,7 +129,8 @@ async fn every_ending_is_counted_once() -> anyhow::Result<()> {
 	let fixture = Fixture::new(&server).await?;
 	let (router, pool) = fixture.router(PgPoolOptions::new().max_connections(5));
 	let systems = format!("{API}/systems");
-	let place = [11.25, 0.5, 0.25];
+	// More decimals than a time in the report has, so that no time contains it.
+	let place = [11.254_321, 0.5, 0.25];
 
 	for (query, status) in [
 		(json!({"center": place, "limit": 1}), 200),
@@ -184,7 +185,7 @@ async fn every_ending_is_counted_once() -> anyhow::Result<()> {
 	assert_eq!(last["samples"]["dropped_since_start"], 0);
 	assert_eq!(last["background"]["totals"]["requests"], 0);
 	let text = last.to_string().to_lowercase();
-	for value in ["secret", "hidden", "11.25", "fixture"] {
+	for value in ["secret", "hidden", "11.254321", "fixture"] {
 		assert!(!text.contains(value), "{value} is in the report");
 	}
 	pool.close().await;

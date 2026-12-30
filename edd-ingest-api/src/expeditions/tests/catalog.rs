@@ -201,7 +201,9 @@ async fn only_public_additions_matching_the_journal_are_confirmed() -> anyhow::R
 		catalog,
 		&temp,
 		&trip,
-		vec![public_honk(&honk_5, 5), public_scan(&scan_5, 5)],
+		// The later one first. A check in the background can come between the two, and
+		// must not see the count with a time of its own.
+		vec![public_scan(&scan_5, 5), public_honk(&honk_5, 5)],
 	)
 	.await
 }
@@ -243,7 +245,7 @@ async fn publish_after_the_end(
 		rows(&late["stops"][2]),
 		[
 			"1 system confirmed -",
-			// The later scan replaced the system time before the check.
+			// The system has the time of the later scan.
 			"1 body_count unresolved other_report",
 			"1 body confirmed -",
 		]

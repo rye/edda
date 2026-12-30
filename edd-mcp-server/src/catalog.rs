@@ -1,12 +1,43 @@
 //! Bounded catalog read port. No migrations, importer or source-provider calls.
 use anyhow::{Context, Result, ensure};
+use edd_catalog::read::{LookupOutcome, SystemLookup, SystemMatch};
 use edd_domain::PositionLy;
 use edd_domain::confirmed_location::{self, DecodeError};
+use edd_search::{PublicCenterAlternative, PublicCenterLookup, PublicCenterMatch};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, postgres::PgConnectOptions};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) use crate::catalog_args::{BodyArgs, CoverageArgs, LookupArgs, SearchArgs};
+fn center_alternative(system: SystemMatch) -> PublicCenterAlternative {
+	PublicCenterAlternative {
+		system_address: system.system_address,
+		name: system.name,
+		position_ly: system.position_ly,
+	}
+}
+
+/// What a center needs of the catalog's answer. The sources of an unresolved system stay out.
+fn center_lookup(lookup: SystemLookup) -> PublicCenterLookup {
+	PublicCenterLookup {
+		catalog_generation: lookup.catalog_generation,
+		found: match lookup.outcome {
+			LookupOutcome::Resolved(system) => {
+				PublicCenterMatch::Resolved(center_alternative(system))
+			}
+			LookupOutcome::Ambiguous {
+				alternatives,
+				has_more,
+			} => PublicCenterMatch::Ambiguous {
+				alternatives: alternatives.into_iter().map(center_alternative).collect(),
+				has_more,
+			},
+			LookupOutcome::NotFound => PublicCenterMatch::NotFound,
+			LookupOutcome::Unresolved { .. } => PublicCenterMatch::Unresolved,
+		},
+	}
+}
+
 #[derive(Clone)]
 pub(crate) struct Catalog {
 	pool: PgPool,
@@ -72,7 +103,7 @@ impl Catalog {
 		)
 		.await
 		.context("public center lookup failed")?;
-		edd_search::resolve_public_center(selector, &lookup)
+		edd_search::resolve_public_center(selector, center_lookup(lookup))
 	}
 	pub(crate) async fn system(&self, args: &LookupArgs) -> Result<Value> {
 		let selector = args.selector()?;

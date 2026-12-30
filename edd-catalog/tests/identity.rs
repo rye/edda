@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use common::{Extract, body, counts};
 use edd_catalog::{
 	catalog_generation, load_extract, migrate,
-	read::{SystemSelector, read_body, read_system, resolve_system},
+	read::{LookupOutcome, SystemSelector, read_body, read_system, resolve_system},
 };
 use edd_domain::{GameBodyId, SystemAddress};
 use edd_test_support::TestDatabase;
@@ -68,7 +68,10 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 		external_key: "id:77".into(),
 	};
 	ensure!(
-		resolve_system(&mut db, &selector, 20).await?["status"] == "unresolved",
+		matches!(
+			resolve_system(&mut db, &selector, 20).await?.outcome,
+			LookupOutcome::Unresolved { .. }
+		),
 		"pending provider identity not visible as unresolved"
 	);
 	let first = Extract::from_system(
@@ -85,7 +88,10 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 	)?;
 	let known = load_extract(&mut db, &first.0).await?;
 	ensure!(
-		resolve_system(&mut db, &selector, 20).await?["alternatives"][0]["system_address"] == "42",
+		matches!(
+			resolve_system(&mut db, &selector, 20).await?.outcome,
+			LookupOutcome::Resolved(system) if system.system_address == SystemAddress::new(42)
+		),
 		"exact provider alias not registered"
 	);
 	edd_catalog::reconcile_extract(&mut db, &pending.0).await?;
@@ -107,7 +113,7 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 	)
 	.await?;
 	ensure!(
-		earlier["status"] == "resolved" && earlier["alternatives"][0]["name"] == "Newer Name",
+		matches!(earlier.outcome, LookupOutcome::Resolved(system) if system.name == "Newer Name"),
 		"historical name alias or deterministic name projection missing"
 	);
 	let body = read_body(&mut db, &address(42), GameBodyId(1)).await?;

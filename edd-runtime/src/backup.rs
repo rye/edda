@@ -510,7 +510,7 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		let (raw_records, mirror) = if let Some(commander) = unmirrored {
 			(
 				commander.indexed_records,
-				json!({"present":false,"raw_authority":"filesystem_archive"}),
+				edd_private_journal::no_archive_mirror(),
 			)
 		} else {
 			let (count, mirror) =
@@ -1111,7 +1111,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 				!edd_private_journal::archive_mirror_present(&mut postflight).await?,
 				"unexpected private mirror requires explicit archive verification"
 			);
-			json!({"present":false,"raw_authority":"filesystem_archive"})
+			edd_private_journal::no_archive_mirror()
 		};
 		ensure!(
 			mirror == manifest.mirror,

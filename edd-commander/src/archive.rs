@@ -305,10 +305,7 @@ pub(crate) async fn bootstrap_locked(
 				.enumerate()
 				.map(|(i, r)| record_metadata(r, u32::try_from(i)?))
 				.collect::<Result<Vec<_>>>()?;
-			let receipt = index_artifact(db, &artifact, &metadata).await?;
-			indexed += receipt["indexed"]
-				.as_u64()
-				.context("invalid metadata index receipt")?;
+			indexed += index_artifact(db, &artifact, &metadata).await?.indexed;
 		}
 	}
 	loop {
@@ -316,7 +313,7 @@ pub(crate) async fn bootstrap_locked(
 			started.elapsed() < Duration::from_secs(u64::from(max_seconds)),
 			"bootstrap receipt-prefix budget exhausted; restart safely"
 		);
-		if advance_receipt(db, 256).await?["advanced"] == 0 {
+		if advance_receipt(db, 256).await?.advanced == 0 {
 			break;
 		}
 	}

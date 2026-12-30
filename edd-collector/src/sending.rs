@@ -25,20 +25,17 @@ pub(crate) enum Access {
 	TokenFile(String),
 	/// The server asks for the commander of every upload.
 	Paired(String),
-	/// There is none yet.
-	Unpaired,
 }
 
 impl Access {
-	pub(crate) fn load(args: &Args) -> Result<Self> {
+	/// The credential there is, if any.
+	pub(crate) fn load(args: &Args) -> Result<Option<Self>> {
 		if let Some(token) = pairing::load(&args.state_dir)? {
-			return Ok(Self::Paired(token));
+			return Ok(Some(Self::Paired(token)));
 		}
 		let file = args.token_file.as_deref();
-		Ok(match file.map(crate::read_credential_file).transpose()? {
-			Some(token) => Self::TokenFile(token),
-			None => Self::Unpaired,
-		})
+		let token = file.map(crate::read_credential_file).transpose()?;
+		Ok(token.map(Self::TokenFile))
 	}
 }
 
@@ -142,7 +139,6 @@ impl Collector {
 		let (token, is_paired) = match access {
 			Access::TokenFile(token) => (token, false),
 			Access::Paired(token) => (token, true),
-			Access::Unpaired => unreachable!("the collector was paired first"),
 		};
 		// A store that has a commander never takes another one's lines.
 		let is_surveyed = is_paired || store.state.commander.is_some();

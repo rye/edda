@@ -217,29 +217,7 @@ impl Cursor {
 		let hex = encoded
 			.strip_prefix("edda1.")
 			.context("unsupported search cursor")?;
-		ensure!(
-			!hex.is_empty()
-				&& hex.len().is_multiple_of(2)
-				&& hex.bytes().all(|b| b.is_ascii_hexdigit()),
-			"malformed search cursor"
-		);
-		let raw = hex
-			.as_bytes()
-			.as_chunks::<2>()
-			.0
-			.iter()
-			.map(|b| {
-				let nibble = |n: u8| -> u8 {
-					match n {
-						b'0'..=b'9' => n - b'0',
-						b'a'..=b'f' => n - b'a' + 10,
-						b'A'..=b'F' => n - b'A' + 10,
-						_ => unreachable!(),
-					}
-				};
-				(nibble(b[0]) << 4) | nibble(b[1])
-			})
-			.collect::<Vec<_>>();
+		let raw = decode_hex(hex).context("malformed search cursor")?;
 		let value: Self = serde_json::from_slice(&raw).context("malformed search cursor")?;
 		ensure!(
 			value.version == 1 && value.query_sha256 == fingerprint,
@@ -262,9 +240,28 @@ impl Cursor {
 	}
 }
 
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+	let digit = |byte: u8| char::from(byte).to_digit(16);
+	let (pairs, []) = hex.as_bytes().as_chunks::<2>() else {
+		return None;
+	};
+	pairs
+		.iter()
+		.map(|&[high, low]| u8::try_from((digit(high)? << 4) | digit(low)?).ok())
+		.collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn hex_takes_both_cases_and_only_whole_bytes() {
+		assert_eq!(decode_hex("00aFfa"), Some(vec![0, 0xaf, 0xfa]));
+		for malformed in ["0", "0g", "+1", "ü"] {
+			assert_eq!(decode_hex(malformed), None);
+		}
+	}
 
 	#[test]
 	fn cursors_issued_before_the_rename_still_decode() -> Result<()> {

@@ -323,12 +323,12 @@ pub(crate) async fn lifecycle(
 	let result=async {
         let before=crate::verify_backup_archive(db,&root,&held,limits,None).await?;
         before.authority.verify_archive(&root,&held)?;
-        if matches!(&action,Action::Setup){crate::rebind::install_rebind_migration(db).await?;install(db).await?;return Ok(serde_json::to_value(generation_policy(db).await?)?)}
+        if matches!(&action,Action::Setup){crate::rebind::install_rebind_migration(db).await?;install(db).await?;}
         ensure!(installed(db).await?,"explicit generation lifecycle setup is required");
-        if matches!(&action,Action::SetupAbort){crate::generation_abort::install(db).await?;return Ok(serde_json::to_value(generation_usage(db).await?)?)}
         if matches!(&action,Action::PlanAbort(_)|Action::Abort(_)){ensure!(crate::generation_abort::installed(db).await?,"explicit abandoned-build setup is required");}
         match action {
-            Action::Setup|Action::SetupAbort=>unreachable!(),
+            Action::Setup=>Ok(serde_json::to_value(generation_policy(db).await?)?),
+            Action::SetupAbort=>{crate::generation_abort::install(db).await?;Ok(serde_json::to_value(generation_usage(db).await?)?)},
             Action::Status=>sql_port(db,"SELECT pg_catalog.jsonb_build_object('fence',edda_commander.generation_fence(),'usage',edda_commander.generation_usage()) WHERE $1::pg_catalog.jsonb IS NOT NULL",json!({})).await,
             Action::Configure(request)=>sql_port(db,"SELECT edda_commander.generation_configure($1)",serde_json::to_value(request)?).await,
             Action::Plan(ids)=>sql_port(db,"SELECT edda_commander.generation_plan($1)",json!(ids)).await,

@@ -268,26 +268,37 @@ async fn reconcile_position(db: &mut PgConnection, system: i64, generation: i64)
 const OPERATOR_POLICY: &str = "operator-position-v1";
 const SOURCE_POLICY: &str = "source-coordinate-v2";
 
-/// How the coordinates of a system are chosen from now on.
+/// Which source gives the position of a system from now on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PositionSelection {
+	/// The game's number of the system.
 	pub system_address: SystemAddress,
-	/// The artifact that an operator chose.
+	/// The artifact that an operator chose, or `None` if the usual rule applies again.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub selected_artifact_key: Option<String>,
+	/// The catalog generation after the change.
 	pub catalog_generation: i64,
+	/// The name of the rule that chose the position.
 	pub policy_version: &'static str,
-	/// Newer sources don't replace the coordinates.
+	/// True if an operator chose the position. A newer source then does not change it.
 	pub forced: bool,
 }
 
-/// Operator mutation: select only an existing public observation. No coordinates
-/// can be supplied here, so private locations cannot become public corrections.
+/// Makes a system take its position from a certain artifact, against the usual rule.
+///
+/// Usually the newest observation counts. An operator can use this if that one is wrong.
+/// The position itself can't be given, only an artifact that has one. The choice holds
+/// until [`resume_position_selection`], or until a newer normalizer revision replaces
+/// that artifact.
+///
+/// `expected_generation` is the catalog generation that the operator looked at, and
+/// `reason`, up to 500 bytes, is saved with the choice.
 ///
 /// # Errors
 ///
-/// Returns an error if the catalog generation has changed or is exhausted, the selection
-/// cannot be applied, or a database operation fails.
+/// Returns an error if the catalog has changed since, if the system is unknown, if the
+/// artifact has no current position for it, if an argument is invalid, or if the database
+/// fails.
 pub async fn select_position(
 	db: &mut PgConnection,
 	address: SystemAddress,
@@ -348,12 +359,12 @@ pub async fn select_position(
 	})
 }
 
-/// Ends the forced position of a system, and lets the source policy select one again.
+/// Ends a choice of [`select_position`], so that the newest observation counts again.
 ///
 /// # Errors
 ///
-/// Returns an error if the catalog generation has changed or is exhausted, the selection
-/// cannot be applied, or a database operation fails.
+/// Returns an error if the catalog generation is no longer `expected_generation`, if the
+/// system is unknown, or if the database fails.
 pub async fn resume_position_selection(
 	db: &mut PgConnection,
 	address: SystemAddress,

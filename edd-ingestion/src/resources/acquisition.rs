@@ -1,12 +1,26 @@
-//! Bounded acquisition and renewal, preserving owner-specific deadlines.
+//! Reservations for programs that write files.
 use super::{
 	AtomicBool, Connection, Context, Duration, Instant, Json, Mutex, MutexGuard, Ordering, Path,
 	PathBuf, PgConnection, ResourceAdmission, ResourceGrowth, ResourcePolicy, Result, Row,
 	Serialize, device, ensure, local_resource_identity, observe_resources, release_resources,
 	reserve_resources, resource_admission, tree_bytes,
 };
-/// Acquisition commitment. Dropping/cancellation deliberately keeps the SQL
-/// reservation: partially written bytes must not silently regain free headroom.
+/// Reserved room for a program that writes files, and the two places that it may write to.
+///
+/// The program writes to [`staging_target`](Self::staging_target), and moves the finished
+/// result to [`source_target`](Self::source_target). It calls
+/// [`check_live`](Self::check_live) or [`check_progress`](Self::check_progress) often, and
+/// [`validate_acquisition`] before it publishes. After success it calls
+/// [`finish_acquisition`].
+///
+/// If the program fails, crashes or drops the value, the reservation stays in the database
+/// and blocks new work after it has run out. That is on purpose, because files may have been
+/// left behind. An operator looks at them, and then calls
+/// [`release_resources`](super::release_resources) and
+/// [`observe_resources`](super::observe_resources).
+///
+/// The deadline here is measured with the clock of this process, from before the reservation
+/// was made, so it comes before the one in the database.
 pub struct AcquisitionReservation {
 	id: uuid::Uuid,
 	lease: Mutex<AcquisitionLease>,
@@ -38,16 +52,21 @@ impl AcquisitionReservation {
 			.lock()
 			.map_err(|_poisoned| anyhow::anyhow!("acquisition lease lock failed"))
 	}
-	/// Terminal cancellation is shared by every producer/consumer Arc. It never
-	/// releases a SQL commitment or permits a later acknowledgement to revive it.
+	/// Ends the reservation for this process.
+	///
+	/// All later checks fail, also in other threads that share the value. The reservation
+	/// stays in the database.
 	pub fn cancel(&self) {
 		self.terminal.store(true, Ordering::Release);
 	}
-	/// When to look at the lease again: in time for a renewal, or at its end.
+	/// When to look at the reservation again.
+	///
+	/// For one that can still be extended it is half its length before it runs out, and
+	/// otherwise its end.
 	///
 	/// # Errors
-	/// Returns an error if the reservation has been cancelled or expired, or if the platform
-	/// cannot represent the renewal midpoint.
+	///
+	/// Returns an error if the reservation has run out or was canceled.
 	pub fn next_lease_check(&self) -> Result<Instant> {
 		self.check_live()?;
 		let lease = self.lease()?;
@@ -59,32 +78,41 @@ impl AcquisitionReservation {
 			_ => lease.deadline,
 		})
 	}
-	/// Whether it is time to renew the lease.
+	/// Whether it is time to call [`renew_acquisition`]. It is false for a reservation that
+	/// can't be extended.
 	///
 	/// # Errors
-	/// Returns an error if the reservation is no longer live.
+	///
+	/// Returns an error if the reservation has run out or was canceled.
 	pub fn renewal_due(&self) -> Result<bool> {
 		self.check_live()?;
 		Ok(self.renewal_seconds.is_some() && Instant::now() >= self.next_lease_check()?)
 	}
+	/// The revision of the policy that it was made under. If the policy changes,
+	/// [`validate_acquisition`] fails.
 	pub fn policy_revision(&self) -> i64 {
 		self.policy_revision
 	}
+	/// Where the finished result goes: an absolute path below the source root.
 	pub fn source_target(&self) -> &Path {
 		&self.source_target
 	}
+	/// Where unfinished files go: an absolute path below the staging root.
 	pub fn staging_target(&self) -> &Path {
 		&self.staging_target
 	}
+	/// The ID of the reservation in the database.
 	pub fn id(&self) -> uuid::Uuid {
 		self.id
 	}
-	/// Cooperative check before each bounded read/record and immediately before
-	/// publication. This cannot interrupt an already-blocked OS read/write.
+	/// Checks that the reservation has not run out, and was not canceled.
+	///
+	/// It asks no database, so call it before each part of the work. It can't interrupt a
+	/// read or write that hangs.
 	///
 	/// # Errors
-	/// Returns an error if the reservation is cancelled, expired, or past its application
-	/// deadline.
+	///
+	/// Returns an error if the reservation has run out or was canceled.
 	pub fn check_live(&self) -> Result<()> {
 		let deadline = self.lease()?.deadline;
 		if Instant::now() >= deadline || Instant::now() >= self.overall_deadline {
@@ -96,10 +124,16 @@ impl AcquisitionReservation {
 		);
 		Ok(())
 	}
-	/// Checks that the reservation is live, and that both sizes are within its budget.
+	/// Checks the same as [`check_live`](Self::check_live), and that the files are not too
+	/// large.
+	///
+	/// Each of the two sizes, in bytes, may be as large as the reservation. The caller has to
+	/// count them.
 	///
 	/// # Errors
-	/// Returns an error if the reservation is no longer live or a byte budget is exceeded.
+	///
+	/// Returns an error if the reservation has run out or was canceled, or a size is too
+	/// large.
 	pub fn check_progress(&self, source_bytes: u64, staging_bytes: u64) -> Result<()> {
 		self.check_live()?;
 		ensure!(
@@ -181,12 +215,17 @@ pub(super) async fn checked_policy_host(db: &mut PgConnection) -> Result<(i64, R
 	);
 	Ok((revision, policy))
 }
-/// Operator CLI acquisition boundary; request handlers never need policy/path
-/// table reads or an operator connection. No files/directories are created.
+/// Reserves room for `max_bytes` of files at each of two new places, for `seconds`.
+///
+/// `source_target` and `staging_target` are absolute paths below the two roots of the
+/// [`ResourcePolicy`]. They don't have to exist, and the function doesn't create them.
+/// `seconds` is from 1 to 300.
 ///
 /// # Errors
-/// Returns an error if a measured reservation cannot be created for the requested paths and
-/// limits.
+///
+/// Returns an error if there is no policy, PostgreSQL or the volume is not that of the
+/// policy, a path is outside its root, a value is out of its range, or the policy refuses the
+/// work.
 pub async fn begin_acquisition(
 	db: &mut PgConnection,
 	source_target: &Path,
@@ -196,12 +235,17 @@ pub async fn begin_acquisition(
 ) -> Result<AcquisitionReservation> {
 	begin_acquisition_mode(db, source_target, staging_target, max_bytes, seconds, None).await
 }
-/// Explicit operator-only opt-in. The absolute budget is frozen for this one
-/// execution; resuming later requires the existing explicit release/new fence.
+/// Like [`begin_acquisition`], but the reservation can be extended.
+///
+/// Each renewal gives it another `seconds`, but not beyond `overall_seconds` from the start,
+/// which is at most a day. The caller has to call [`renew_acquisition`] when it is
+/// [due](AcquisitionReservation::renewal_due).
 ///
 /// # Errors
-/// Returns an error for invalid paths, limits, or lease timing, or if measured admission
-/// fails.
+///
+/// Returns an error for the same reasons, if `overall_seconds` is less than `seconds` or more
+/// than 86,400, the connection is in a transaction, or the login doesn't have the rights of
+/// the database owner.
 pub async fn begin_renewable_acquisition(
 	db: &mut PgConnection,
 	source_target: &Path,
@@ -291,20 +335,28 @@ pub(super) async fn begin_acquisition_mode(
 	guard.check_live()?;
 	Ok(guard)
 }
-/// A renewal that this reservation accepted.
+/// A renewal that succeeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Renewal {
-	/// Counts the extensions of this reservation. A renewal must name the current
-	/// one, so a late or repeated request cannot extend it again.
+	/// How often the reservation was extended.
+	///
+	/// A renewal has to name the current number, so a late or repeated request can't extend
+	/// it again.
 	pub fence: i64,
-	/// False if the lease already runs to the overall deadline.
+	/// Whether the reservation was extended. It is false if it already ran to its last
+	/// possible end.
 	pub extended: bool,
 }
-/// The single async operator calls this between filesystem/SQL phases, never
-/// inside a merge transaction. Observation invalidation commits independently.
+/// Extends a renewable reservation, after a new measurement of the disk.
+///
+/// Call it outside a transaction, and between two parts of the work.
 ///
 /// # Errors
-/// Returns an error if the lease, resource observation, policy, or database renewal fails.
+///
+/// Returns an error if the reservation can't be extended, has run out or was canceled, the
+/// resources don't allow it, or the database fails. An error
+/// [cancels](AcquisitionReservation::cancel) the reservation, and so does dropping the
+/// future.
 pub async fn renew_acquisition(
 	db: &mut PgConnection,
 	guard: &AcquisitionReservation,
@@ -413,12 +465,15 @@ pub(super) async fn ensure_renewal_operator(db: &mut PgConnection) -> Result<()>
 	);
 	Ok(())
 }
-/// Checks that the reservation still allows publication: its lease, policy, paths and
-/// sizes.
+/// Checks that the reservation still allows the result to be published.
+///
+/// It compares the policy, the machine and the paths with those from the start, measures the
+/// files at both places, and asks the database whether the reservation and the admission are
+/// still valid.
 ///
 /// # Errors
-/// Returns an error if the reservation cannot authorize publication or its database checks
-/// fail.
+///
+/// Returns an error if one of these is not as it should be.
 pub async fn validate_acquisition(
 	db: &mut PgConnection,
 	guard: &AcquisitionReservation,
@@ -465,10 +520,14 @@ pub async fn validate_acquisition(
 	);
 	guard.check_live()
 }
-/// Releases the reservation.
+/// Releases the reservation after the work has succeeded.
+///
+/// New work then needs a new measurement. See
+/// [`release_resources`](super::release_resources).
 ///
 /// # Errors
-/// Returns an error if the reservation cannot be released.
+///
+/// Returns an error if the database fails. The reservation may then still be there.
 pub async fn finish_acquisition(
 	db: &mut PgConnection,
 	guard: AcquisitionReservation,
@@ -476,13 +535,12 @@ pub async fn finish_acquisition(
 	release_resources(db, guard.id).await?;
 	Ok(())
 }
-/// New measured registration must live under the attested source root. External
-/// historical files need deliberate operator legacy handling outside this API.
+/// Checks that a directory is below the source root, and that new work is allowed.
 ///
 /// # Errors
-/// Returns an error if the directory is not beneath the measured source root, if the
-/// resource policy is missing or does not match this host, or if the policy does not admit
-/// work now.
+///
+/// Returns an error if the directory is somewhere else, there is no policy, PostgreSQL or the
+/// volume is not that of the policy, or the admission refuses new work.
 pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) -> Result<()> {
 	let (_, policy) = checked_policy_host(db).await?;
 	let canonical = std::fs::canonicalize(directory)?;
@@ -498,12 +556,14 @@ pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) ->
 	);
 	Ok(())
 }
-/// Operator-only existing artifact placement; no copy, download or registration.
+/// Checks that a file is below the source root, and that new work is allowed.
+///
+/// It returns the path without symbolic links. The file itself may not be one.
 ///
 /// # Errors
-/// Returns an error if the path is not a regular file beneath the measured source root, if
-/// the resource policy is missing or does not match this host, or if the policy does not
-/// admit work now.
+///
+/// Returns an error for the same reasons as [`require_measured_source`], or if the path is
+/// not a regular file.
 pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) -> Result<PathBuf> {
 	let (_, policy) = checked_policy_host(db).await?;
 	ensure!(
@@ -520,19 +580,25 @@ pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) ->
 	ensure!(status.allowed, "broad source resource admission refused");
 	Ok(path)
 }
-/// Totals of the registered sources. A system or body counts once for each source
-/// that has it.
+/// The totals over all registered sources, also those that are marked as missing.
+///
+/// A system or body counts once for each source that has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RegisteredSources {
+	/// How many sources there are.
 	pub references: i64,
+	/// The size of all their `systems.jsonl` in bytes, as it was when they were registered.
 	pub declared_stream_bytes: i64,
+	/// How many systems they have.
 	pub source_system_entries: i64,
+	/// How many bodies they have.
 	pub source_body_entries: i64,
 }
-/// Counts the registered sources and their size.
+/// Counts the registered sources and what they have.
 ///
 /// # Errors
-/// Returns an error if the database cannot report registered source usage.
+///
+/// Returns an error if the database fails.
 pub async fn registered_resource_summary(db: &mut PgConnection) -> Result<RegisteredSources> {
 	let row=sqlx::query("SELECT count(*) AS references,coalesce(sum(bytes),0)::bigint AS stream_bytes,coalesce(sum(cardinality(systems)),0)::bigint AS source_system_entries,coalesce(sum(bodies),0)::bigint AS source_body_entries FROM edda_ingestion.source_reference").fetch_one(db).await?;
 	Ok(RegisteredSources {

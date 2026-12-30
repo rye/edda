@@ -5,8 +5,10 @@ use std::{fs::File, io::BufReader, path::PathBuf};
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
+	/// Uncompressed file with one system record of a dump on each line.
 	#[arg(long)]
 	input: PathBuf,
+	/// Longest record to accept, in bytes, up to 256 MiB.
 	#[arg(long, default_value_t = 16_777_216)]
 	max_record_bytes: usize,
 }

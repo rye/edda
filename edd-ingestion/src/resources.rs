@@ -1,4 +1,4 @@
-//! Operator-only source cost aggregates; no paths, manifests or individual scope.
+//! Limits for the disk and the database: policy, measurement, admission and reservation.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, PgConnection, Row, types::Json};

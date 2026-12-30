@@ -10,29 +10,79 @@ use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row, types::Json};
 use std::{collections::BTreeSet, path::Path};
 
+/// What a caller wants to have in the catalog, and what it may cost.
+///
+/// There is one job for each set of systems and tier. When a request meets an existing job,
+/// the job takes the stricter value of each field, for example the higher revision and the
+/// lower byte limit. If that is more than the job had to fulfill before, it starts over with
+/// new attempts. It also starts over for another [`policy_version`](Self::policy_version),
+/// and when a new request asks for a job that failed because all its
+/// [interests](crate::enqueue_interest) had ended.
+///
+/// Otherwise the job stays as it is, also if it is complete or failed. Nothing is imported
+/// again then.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
+	/// The game addresses of 1 to 64 systems. A source has to have all of them.
 	pub systems: BTreeSet<SystemAddress>,
+	/// How much detail to merge. Lower tiers come with it.
 	pub tier: DetailTier,
-	/// From 0 to 100. Ready work with a higher priority is claimed first.
+	/// From 0 to 100. Among the jobs that are ready, a worker takes the highest first.
+	///
+	/// [`enqueue_interest`](crate::enqueue_interest) ignores it, and has a priority of its
+	/// own.
 	pub priority: u32,
+	/// Why somebody wants it: 1 to 16 short codes for the operator, such as
+	/// `operator_request`.
+	///
+	/// Each has up to 64 ASCII letters, digits, `_`, `.` or `-`. A job collects the reasons
+	/// of its requests, and refuses a request that would give it more than 16.
 	pub reasons: BTreeSet<String>,
+	/// The caller's name for the rules that it made the request by, in up to 128 of the same
+	/// characters.
+	///
+	/// This crate only compares it. A different one starts the job over, so change it when
+	/// old results are no longer good enough.
 	pub policy_version: String,
-	/// Monotonic demand/hydration generation. A newer requirement reopens work.
+	/// A counter of the caller, from 0. A higher one than the job has starts it over.
+	///
+	/// Raise it to have the same systems imported again, for example after a job has failed,
+	/// or after the catalog has evicted their details. It has nothing to do with the
+	/// generation of the catalog.
 	pub required_generation: i64,
+	/// The lowest normalizer revision that a source may have, from 1 to 65,535.
+	///
+	/// Each provider counts its own revisions, but this number applies to all of them. If more
+	/// than one provider will do, use the lowest that you accept from any. See
+	/// [`PreparedSource::normalizer_revision`](edd_prepared_source::PreparedSource::normalizer_revision).
 	pub required_revision: u32,
+	/// How recent the facts have to be, in RFC 3339. `None` accepts any age.
+	///
+	/// With a time, a source counts only if all its facts for the wanted systems and tier
+	/// have a time, and none is older. A source with quarantined records doesn't count then.
 	pub required_observed_after: Option<String>,
+	/// How long the job may take from now, in seconds: 1 to 86,400, which is a day.
+	///
+	/// The job fails when the time is over, even if it only waited for a source. This is not
+	/// the pause between attempts. For a job that exists it counts only if the job starts
+	/// over.
 	pub retry_seconds: u32,
+	/// How often a worker may begin the job before it fails: 1 to 5. Waiting for a source is
+	/// no attempt.
 	pub max_attempts: u32,
+	/// The size limit for the source in bytes, up to 64 MiB.
+	///
+	/// It counts the whole `systems.jsonl`, not only the wanted systems.
 	pub max_bytes: u64,
+	/// The most bodies that the whole source may have, up to 100,000.
 	pub max_bodies: u64,
 }
 impl Request {
-	/// Checks the scope and the limits of the request.
+	/// Checks that each field is in its range. [`enqueue`] does it too.
 	///
 	/// # Errors
-	/// Returns an error if scope, priority, freshness, generation, or retry and resource
-	/// limits are invalid.
+	///
+	/// Returns an error for the first field that is not.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.systems.is_empty() && self.systems.len() <= 64,
@@ -65,20 +115,36 @@ impl Request {
 		Ok(())
 	}
 }
+/// The right of one worker to do one job for a limited time.
+///
+/// Hand it to [`finish`] or [`retry`]. It doesn't say when it ends.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Lease {
+	/// The job.
 	pub job_id: String,
-	/// Every claim, expiry and reopening of the job raises this number, so `finish`
-	/// and `retry` refuse a worker that holds an older lease.
+	/// The number of this lease. It has to be the current one of the job.
+	///
+	/// Each claim, expiry and new start of the job raises that number, so `finish` and
+	/// `retry` refuse a worker that holds an older lease.
 	pub fence: i64,
+	/// The name that the worker gave to [`claim`].
 	pub worker_id: String,
+	/// The source that was chosen for the job. See
+	/// [`PreparedSource::id`](edd_prepared_source::PreparedSource::id).
 	pub source_id: String,
 }
 
-/// Queues work for the systems of the request.
+/// Asks for systems, as a new job or as part of an existing one.
+///
+/// The request does not have to be possible yet: the job waits for a source. See [`Request`]
+/// for what happens to an existing job.
 ///
 /// # Errors
-/// Returns an error if the request is invalid or work cannot be enqueued.
+///
+/// Returns an error if the request is not valid, there are already 8,192 jobs, the job has too
+/// many reasons or attempts behind it, the admission of a restricted login is refused, or the
+/// database fails. See [the limits](crate#limits-that-count-finished-work) for how to make
+/// room.
 pub async fn enqueue(db: &mut PgConnection, request: &Request) -> Result<Enqueued> {
 	enqueue_inner(db, request, false).await
 }
@@ -192,11 +258,23 @@ fn trigger_resource_refusal(error: &sqlx::Error) -> Option<&'static str> {
 	)
 }
 
-/// No lease is taken when measured resource admission is paused. Direct SQL
-/// remains protected by the admission trigger, including races after preflight.
+/// Leases the most urgent job that is ready and has a source.
+///
+/// `worker` is a name for the operator, in up to 128 ASCII letters, digits, `_`, `.` or `-`.
+/// The lease lasts for `lease_seconds`, 1 to 300, but not longer than the job has time.
+/// Before it looks for a job, the call takes back jobs whose lease or time has run out.
+///
+/// If several sources fit, it takes the one with the highest normalizer revision, and of
+/// those the one that was registered last. It compares the revisions of different providers
+/// too, although each counts its own. A job without a source is looked at again after 30
+/// seconds, or when one is registered.
+///
+/// It returns `None` if none of the first 32 ready jobs has a source, two jobs are already
+/// leased, or the admission refuses new work. [`run_one`] tells the last case apart.
 ///
 /// # Errors
-/// Returns an error if lease parameters are invalid or the claim transaction fails.
+///
+/// Returns an error if the name or the time is not allowed, or the database fails.
 pub async fn claim(
 	db: &mut PgConnection,
 	worker: &str,
@@ -300,9 +378,16 @@ async fn claim_outcome(
 
 /// Merges the source of a leased job into the catalog, and completes the job.
 ///
+/// It merges only the systems and the tier that the job wants. The merge and the end of the
+/// job are one transaction. If the lease runs out before the commit, all of it is rolled
+/// back.
+///
+/// It relies on the files being as registered. [`run_one`] checks that before.
+///
 /// # Errors
-/// Returns an error if the lease is lost, the source is unavailable or invalid, or the
-/// catalog merge or completion fails.
+///
+/// Returns an error if the lease is not valid any more, the source is missing or not valid,
+/// or the merge fails. The job stays leased. Call [`retry`], or let the lease run out.
 pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<CompletedWork> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
@@ -363,10 +448,19 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<CompletedWor
 	})
 }
 
-/// Gives a leased job back after an error, to be tried again if attempts are left.
+/// Ends an attempt that failed, so that the job can be tried again.
+///
+/// `error` is a short code for the operator, in up to 128 ASCII letters, digits, `_`, `.` or
+/// `-`. The job waits before the next attempt: 2 seconds after the first, and twice as long
+/// after each further one. It fails instead if it has no attempts or no time left.
+///
+/// The code `source_missing` is special. It marks the source as missing for all jobs, and
+/// this job then waits for another source, if it has attempts and time left.
 ///
 /// # Errors
-/// Returns an error if the reason is invalid, the lease is stale, or retry recording fails.
+///
+/// Returns an error if the code is not allowed, the lease is not valid any more, or the
+/// database fails.
 pub async fn retry(db: &mut PgConnection, lease: &Lease, error: &str) -> Result<StoppedWork> {
 	code(error, 128)?;
 	let mut tx = db.begin().await?;
@@ -402,10 +496,15 @@ pub async fn retry(db: &mut PgConnection, lease: &Lease, error: &str) -> Result<
 	})
 }
 
-/// Reports how many jobs are in each state, and lists up to `limit` of them.
+/// Reports the queue as JSON for the operator.
+///
+/// `counts` has the number of jobs in each state that occurs. `jobs` has up to `limit` of
+/// them, 1 to 100, the last changed first, with for example their tier, attempts and last
+/// error. `limits` has the fixed limits of the queue.
 ///
 /// # Errors
-/// Returns an error if the limit is invalid or the work query fails.
+///
+/// Returns an error if `limit` is not in its range, or the database fails.
 pub async fn status(db: &mut PgConnection, limit: u32) -> Result<Value> {
 	ensure!((1..=100).contains(&limit), "status limit must be 1..100");
 	let mut tx = db.begin().await?;
@@ -432,19 +531,34 @@ pub async fn status(db: &mut PgConnection, limit: u32) -> Result<Value> {
 	)
 }
 
-/// One bounded work unit; caller stops taking new leases on shutdown. Work is
-/// rolled back on cancellation and reclaimed by finite lease expiry after crash.
+/// Does at most one job from claim to end, with a lease of 120 seconds.
+///
+/// See [`run_one_with_lease`].
 ///
 /// # Errors
 /// Returns an error if a job cannot be claimed or its outcome cannot be recorded.
 pub async fn run_one(db: &mut PgConnection, worker: &str) -> Result<WorkOutcome> {
 	run_one_with_lease(db, worker, 120).await
 }
-/// Operator-configured finite lease; useful for short recovery trials as well
-/// as production tuning. It never extends a lease after work was claimed.
+/// Does at most one job from claim to end.
+///
+/// It claims a job as [`claim`] does, reads the files of its source again, and merges them
+/// with [`finish`], for which it allows 30 seconds. If one of these fails, it calls [`retry`]
+/// with one of these codes:
+///
+/// - `source_missing`: the files can't be read, or are not the registered ones any more.
+/// - `merge_or_source_verification_failed`: the merge failed.
+/// - `merge_deadline_exceeded`: the merge took too long.
+///
+/// The lease is not extended, so `lease_seconds` has to be enough for the reading and the
+/// merge. If the caller drops the future or crashes, the transaction rolls back, and the job
+/// can be claimed again when the lease has run out.
 ///
 /// # Errors
-/// Returns an error if the lease cannot be acquired or the job outcome cannot be recorded.
+///
+/// Returns an error if the claim fails, or the end of the attempt can't be recorded. That is
+/// also so if the lease ran out meanwhile. The next claim then takes the job back. Any other
+/// attempt that fails is no error, but [`WorkOutcome::Stopped`].
 pub async fn run_one_with_lease(
 	db: &mut PgConnection,
 	worker: &str,

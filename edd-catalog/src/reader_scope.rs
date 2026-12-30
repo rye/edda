@@ -1,8 +1,13 @@
-//! Public-reader startup capability audit.
+//! Ensures that a login which answers public questions can do nothing but read.
 //!
-//! No runtime-role binding dependency, migrations, SET ROLE or mutation. Membership is
-//! checked conservatively even where NOINHERIT/SET options would currently hide a
-//! capability.
+//! A program that serves many clients should use a login with few rights, so that an
+//! error in the program can't change or reveal anything else. [`public_reader_pool`]
+//! makes a connection pool for such a login, and checks the rights of each new connection
+//! with [`verify_public_reader`]. The MCP server uses it for the material catalog, and
+//! the HTTP API for the schema `galaxy`.
+//!
+//! The check looks at all roles that the login is a member of, also where a membership
+//! has no effect at the moment. `docs/READER-SCOPE.md` lists what is refused.
 use anyhow::{Context, Result, ensure};
 use edd_pg_session::CauseLog;
 use sqlx::{
@@ -11,15 +16,25 @@ use sqlx::{
 };
 use std::{pin::Pin, sync::Arc, time::Duration};
 
+/// The most roles that a login may have.
+///
+/// The login itself and its indirect memberships count.
+/// [`verify_public_reader`] refuses a login with more.
 pub const MAX_READER_ROLES: usize = 64;
 
-/// Ends a transaction that a request left open on a pooled connection, which a request
-/// canceled during `BEGIN` can do.
+/// A connection option that ends a transaction in which nothing happens for ten seconds.
 ///
-/// It counts only the time between two statements, and is longer than the API lets a
-/// whole reader request take, so it does not end a transaction that is in use.
+/// A request that is canceled during `BEGIN` can leave a transaction open on a pooled
+/// connection. The time counts only between two statements. It is longer than the API
+/// lets a whole reader request take, so a transaction in use does not end.
+///
+/// [`public_reader_pool`] sets it. For a pool of your own, pass this pair of name and
+/// milliseconds to [`PgConnectOptions::options`].
 pub const IDLE_TRANSACTION_TIMEOUT: (&str, &str) = ("idle_in_transaction_session_timeout", "10000");
 
+/// A check of the caller's own, for a new connection that has passed the shared one.
+///
+/// An error refuses the connection.
 pub type AdditionalReaderAudit =
 	for<'a> fn(&'a mut PgConnection) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
@@ -48,10 +63,15 @@ fn public_reader_checks(
 	]
 }
 
-/// Connect lazily with the public-reader limits and mandatory capability audit.
+/// Makes a pool of read-only connections whose rights are checked.
 ///
-/// An adapter may add a narrower audit after the shared check succeeds. `audit_error`
-/// starts the log line about a connection that an audit refuses.
+/// It connects when a connection is first needed, and has at most two. A caller waits up
+/// to three seconds for one. A statement may take five seconds. `additional_audit` runs
+/// after [`verify_public_reader`].
+///
+/// A refused connection looks to the caller like a pool that is busy, because the pool
+/// tries again until the time is up. So the reason goes to standard error, in a line that
+/// starts with `audit_error`.
 #[must_use]
 pub fn public_reader_pool(
 	options: PgConnectOptions,
@@ -89,16 +109,18 @@ pub fn public_reader_pool(
 		.connect_lazy_with(options)
 }
 
-/// Bounded startup audit of current/session identities and their complete transitive
-/// membership closure.
+/// Checks that the login of a connection can only read public data.
 ///
-/// Login attributes are deliberately permitted: the historical reader itself is LOGIN and
-/// may be inherited by another login.
+/// It refuses for example a superuser, the owner of a table, a login that can write or
+/// create something, and one that can use a private schema. It takes at most two seconds.
+///
+/// The login needs no tables of the material catalog, so this also fits other public
+/// schemas.
 ///
 /// # Errors
 ///
-/// Returns an error if the capability audit fails, times out, or finds privileges outside the
-/// reader's expected scope.
+/// Returns an error if the login can do more than it should, or if the check fails or
+/// takes too long.
 pub async fn verify_public_reader(db: &mut PgConnection) -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(2), audit(db))
 		.await

@@ -17,12 +17,16 @@ impl std::fmt::Display for CaptureStopped {
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
+	/// Address of the EDDN relay.
 	#[arg(long, default_value = edd_eddn::DEFAULT_ENDPOINT)]
 	endpoint: String,
+	/// Most bytes that captured messages may use in the spool. `worker` needs the same value.
 	#[arg(long, default_value_t = edd_eddn::DEFAULT_QUEUE_BYTES)]
 	queue_bytes: u64,
+	/// Free bytes to leave on the volume of the root.
 	#[arg(long, default_value_t = edd_eddn::DEFAULT_RESERVE_BYTES)]
 	reserve_bytes: u64,
+	/// Longest message to accept, in bytes, after it is unpacked.
 	#[arg(long, default_value_t = edd_eddn::DEFAULT_MAX_RECORD_BYTES)]
 	max_record_bytes: usize,
 	/// Stop once storage has refused every attempt for this many seconds.

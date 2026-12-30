@@ -11,6 +11,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+/// An extract that [`inspect`](Self::inspect) has read to its end and found valid.
+///
+/// It describes the files as they were then. They can change afterwards.
 #[derive(Debug)]
 pub struct PreparedSource {
 	id: String,
@@ -75,15 +78,27 @@ fn validate_disposition(manifest: &Value) -> Result<()> {
 	Ok(())
 }
 
-/// What the source has of one system for one tier.
+/// What an extract has of one system for one tier of detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope {
+	/// The address of the system in the game.
 	pub address: SystemAddress,
+	/// The tier: `system_coordinates`, `body_details` or `body_materials`.
+	///
+	/// These are the names of [`DetailTier`](edd_domain::DetailTier).
 	pub tier: &'static str,
-	/// The oldest of the times that its facts were observed, if any of them has one.
+	/// The oldest time among the facts, in RFC 3339 and UTC. It is from the provider.
+	///
+	/// `None` if no fact has a time. For `system_coordinates` it is also `None` if the
+	/// extract has no position, and the time is that of the system record. The other two
+	/// tiers share the times of the bodies.
 	pub observed_at: Option<String>,
-	/// How many of the facts are missing or have no time, and at least 1 if the source
-	/// has records in quarantine.
+	/// How many facts are missing or have no time, so that nobody can say how old they are.
+	///
+	/// For `system_coordinates` it is 1 if the position or its time is missing, and otherwise
+	/// 0. For the other tiers it counts the bodies without a time, and is 1 if the extract
+	/// has no bodies of the system. It is at least 1 in an extract with quarantined records,
+	/// because one of them could have been about this system.
 	pub unknown: i64,
 }
 
@@ -121,60 +136,92 @@ fn append_body_scopes(
 }
 
 impl PreparedSource {
+	/// The identity of the extract: 64 lowercase hexadecimal digits.
+	///
+	/// It is a checksum over the manifest's checksum and the checksum of `systems.jsonl`.
+	/// Copies of the same files in another directory have the same identity.
 	#[must_use]
 	pub fn id(&self) -> &str {
 		&self.id
 	}
+	/// The directory of the extract, as an absolute path without symbolic links.
 	#[must_use]
 	pub fn directory(&self) -> &Path {
 		&self.directory
 	}
+	/// The size of `systems.jsonl` in bytes.
 	#[must_use]
 	pub fn bytes(&self) -> u64 {
 		self.bytes
 	}
+	/// The addresses of the systems in the extract, sorted and without duplicates: 1 to 64.
 	#[must_use]
 	pub fn systems(&self) -> &[SystemAddress] {
 		&self.systems
 	}
+	/// How many bodies the extract has, over all its systems.
 	#[must_use]
 	pub fn bodies(&self) -> u64 {
 		self.bodies
 	}
+	/// The revision of the normalizer that wrote the extract. See
+	/// [`normalizer_revision`](crate::normalizer_revision).
 	#[must_use]
 	pub fn normalizer_revision(&self) -> i32 {
 		self.revision
 	}
-	/// Private operational metadata; public projection filtering belongs to the catalog.
+	/// The whole manifest as JSON.
+	///
+	/// It can have private details, for example the place around which somebody extracted
+	/// systems. Don't pass it on to readers of the public catalog.
 	#[must_use]
 	pub fn manifest(&self) -> &Value {
 		&self.manifest
 	}
+	/// The SHA-256 of the bytes of `manifest.json` in lowercase hexadecimal.
 	#[must_use]
 	pub fn manifest_hash(&self) -> &str {
 		&self.manifest_hash
 	}
+	/// What the extract has of each system: one entry per system and supplied tier.
+	///
+	/// An extract with only one [`ProjectionFamily`] has no entries for the tiers of the
+	/// other.
 	#[must_use]
 	pub fn scopes(&self) -> &[Scope] {
 		&self.scopes
 	}
-	/// Verify EOF, checksums, counts and finite budgets before registering bytes.
-	/// No downloads, gzip seeking, directory writes or unbounded source traversal.
+	/// Reads a whole extract and checks it against its manifest and the limits of the format.
+	///
+	/// It checks, for example, that:
+	///
+	/// - the files are regular files, and not symbolic links,
+	/// - the provider is `edsm` or `spansh`, and each record is from it,
+	/// - the manifest declares its coverage as `partial`,
+	/// - each system has an address, none is there twice, and there are 1 to 64,
+	/// - there are at most 100,000 bodies,
+	/// - the numbers of systems and bodies, and the checksum of `systems.jsonl`, are those of
+	///   the manifest,
+	/// - the quarantine, if there is one, passes
+	///   [`verify_quarantine`](crate::verify_quarantine).
+	///
+	/// It can't tell whether the facts are true, or whether the extract has everything that
+	/// the provider knows.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or
-	/// checksum validation, or exceeds a budget.
+	/// Returns an error if a file can't be read, or a check fails.
 	pub fn inspect(directory: &Path) -> Result<Self> {
 		Self::inspect_with_check(directory, || Ok(()))
 	}
-	/// Cooperative application deadline/cancellation check around bounded IO and
-	/// row/body processing. An already blocked OS read cannot be preempted.
+	/// Like [`inspect`](Self::inspect), with a check that can stop it.
+	///
+	/// It calls `check` around each read, and for each system and body.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or checksum
-	/// validation, exceeds a budget, or the check callback fails.
+	/// Returns an error for the same reasons as [`inspect`](Self::inspect), and if `check`
+	/// fails.
 	pub fn inspect_with_check(directory: &Path, check: impl Fn() -> Result<()>) -> Result<Self> {
 		check()?;
 		let directory = directory.canonicalize()?;

@@ -1,4 +1,4 @@
-//! Bounded operator acquisition, separate from ordinary queries and DB loading.
+//! Downloads a small region from the EDSM API, and makes extracts of it.
 use crate::{
 	acquisition, extract_edsm,
 	publication::{Staging, parent},
@@ -23,14 +23,16 @@ const MAX_TOTAL: usize = 128 * 1024 * 1024;
 
 #[derive(clap::Args)]
 struct Args {
+	/// Name of the system in the center.
 	#[arg(long)]
 	center_system: String,
-	/// EDSM sphere API maximum is 100 ly. Zero prepares only the center system.
+	/// Radius in light-years, from 0 to 100. With 0, only the center system is prepared.
 	#[arg(long, default_value_t = 30.0)]
 	radius_ly: f64,
+	/// Prepare at most this many systems, the nearest first, from 1 to 64.
 	#[arg(long, default_value_t = 24)]
 	max_systems: usize,
-	/// New directory; never intentionally overwrite an existing acquisition.
+	/// New directory for the region. An existing one is refused.
 	#[arg(long)]
 	output_dir: PathBuf,
 }
@@ -39,16 +41,17 @@ struct Args {
 	about = "Prepare a bounded partial EDSM region with attested resource admission; no journals or public catalog writes"
 )]
 struct Cli {
+	/// Database with the resource policy.
 	#[arg(long, default_value = "edda-dev")]
 	database: String,
 	#[command(flatten)]
 	resources: acquisition::ResourceOptions,
 	#[command(flatten)]
 	region: Args,
-	/// Override the public source only for explicit isolated-development HTTP fixtures.
+	/// Server of the EDSM API. Another one is only for tests in development.
 	#[arg(long, default_value = "https://www.edsm.net")]
 	source_server: String,
-	/// Synthetic loopback HTTP transport only; resource admission remains enabled.
+	/// Allow HTTP to a server on this machine, for tests in development.
 	#[arg(long)]
 	allow_source_loopback_http_for_development: bool,
 }
@@ -421,10 +424,26 @@ async fn prepare(args: &Args, api: &mut Api<'_>) -> Result<Value> {
 	prepare_controlled(args, api, None, || async { Ok(()) }).await
 }
 
-/// Downloads a region from EDSM and prepares an extract of it, as the arguments say.
+/// Runs `eddington region-prepare`: downloads systems from EDSM, and writes an extract for
+/// each.
+///
+/// It asks for the center system, the systems within the radius, and then the bodies of the
+/// nearest ones, and starts at most one request per second. The output directory has:
+///
+/// - `extracts`, with one extract per system, in directories named `000`, `001` and so on,
+/// - `sources`, with the responses that they were made from,
+/// - `region-manifest.json`, with the list of requests and what was selected.
+///
+/// The directory appears only when all of it is complete. If the command fails, it has to
+/// start over, and the reservation stays. See [`acquisition::begin`]. The result is partial:
+/// EDSM may not know each system, and those beyond the limit are left out.
+///
+/// `input` is the whole command line, with the name of the program first.
 ///
 /// # Errors
-/// Returns an error if acquisition, source normalization, or publication fails.
+///
+/// Returns an error if an argument is out of its range, the reservation is refused or runs
+/// out, a request fails or its response isn't as expected, or the output exists.
 pub async fn prepare_region_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let Cli {
 		database,

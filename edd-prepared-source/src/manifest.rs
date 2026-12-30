@@ -4,20 +4,27 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The facts that a prepared source supplies.
+/// A group of facts that an extract supplies.
 // In the order of their names, which artifact keys in the catalog depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectionFamily {
+	/// The bodies of the systems and their surface materials.
 	Body,
+	/// The systems themselves: their names, addresses and positions.
 	System,
 }
 
-/// The revision of the normalizer that wrote an extract. The first extracts give only their
-/// format, which had the same number.
+/// Returns the revision of the normalizer that wrote an extract.
+///
+/// The normalizer turns the records of a provider into the common form, and each provider has
+/// its own count of revisions. A higher one is newer, but the numbers of two providers say
+/// nothing about each other. The first extracts have no
+/// `normalizer_revision`. For them it is the number of their format.
 ///
 /// # Errors
-/// Returns an error if there is no revision, or it is not in 1 to 65535.
+///
+/// Returns an error if the manifest has neither, or the number is not in 1 to 65,535.
 pub fn normalizer_revision(manifest: &Value) -> Result<i32> {
 	let revision = manifest
 		.get("normalizer_revision")
@@ -31,10 +38,12 @@ pub fn normalizer_revision(manifest: &Value) -> Result<i32> {
 	Ok(i32::try_from(revision)?)
 }
 
-/// The families that an extract supplies: both, if it does not say.
+/// Returns the groups of facts that an extract supplies: both, if the manifest has no
+/// `projection_families`.
 ///
 /// # Errors
-/// Returns an error if the manifest names no family, more than two, or an unknown one.
+///
+/// Returns an error if `projection_families` is not a list of one or two known names.
 pub fn projection_families(manifest: &Value) -> Result<BTreeSet<ProjectionFamily>> {
 	let Some(families) = manifest.get("projection_families") else {
 		return Ok([ProjectionFamily::Body, ProjectionFamily::System].into());

@@ -12,13 +12,17 @@ static DESCRIPTIONS: LazyLock<Descriptions> = LazyLock::new(|| {
 		.expect("storage descriptions are valid")
 });
 
-/// Say what one row of an `edda_galaxy` table holds.
+/// Says in one sentence what a table of `edda_galaxy` is for, to show to a person.
+///
+/// It is `None` for other names. The name is without the schema.
 #[must_use]
 pub fn table_description(name: &str) -> Option<&'static str> {
 	DESCRIPTIONS.tables.get(name).map(String::as_str)
 }
 
-/// Say what an `edda_galaxy` index is for.
+/// Says in one sentence what an index of `edda_galaxy` is for, to show to a person.
+///
+/// It is `None` for other names. The name is without the schema.
 #[must_use]
 pub fn index_description(name: &str) -> Option<&'static str> {
 	DESCRIPTIONS.indexes.get(name).map(String::as_str)

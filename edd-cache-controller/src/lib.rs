@@ -1,4 +1,39 @@
-//! Private bounded cache demand and policy controller.
+//! The service `eddington cache-controller`, which asks for details in the material
+//! catalog where somebody needs them.
+//!
+//! The *material catalog* is the PostgreSQL schema `edda_catalog`, with the bodies and
+//! raw materials of some systems. This service has nothing to do with the much larger
+//! schema `galaxy`, which `edd-galaxy-sync` fills.
+//!
+//! This crate is only the running program, and [`run_cli`] is all that others can use.
+//! The rules are in the crate `edd-cache`, whose page explains the terms. Programs that
+//! want details about an area ask the service through `edd-cache-client`.
+//!
+//! # What it does
+//!
+//! - It accepts such requests, called *demands*, over HTTP. It listens only on the
+//!   computer that it runs on, by default at `127.0.0.1:8736`.
+//! - Every few seconds it does one *pass*. If it was given an *interest server*, which is
+//!   the API server `edd-ingest-api`, it first asks that roughly where the commander is.
+//!   Then it adds import jobs for the systems that need details. The report of each pass
+//!   goes to standard error, as a line of JSON.
+//!
+//! **It gets no data from outside.** If no registered extract has the systems of a job,
+//! the job waits until somebody registers one, and fails if none comes in time. The page
+//! of `edd-catalog` says how to do that. A worker, `eddington import-work work`, carries
+//! the jobs out.
+//!
+//! The service also deletes no details. An operator does that with `eddington catalog
+//! cache`.
+//!
+//! # Before the first start
+//!
+//! The database needs the tables of the cache and a policy: `eddington catalog cache
+//! migrate` and `eddington catalog cache configure`. The service refuses to start without
+//! a policy. It also refuses a database login with more rights than it needs.
+//!
+//! Each client of the service, and the service at the interest server, needs a token.
+//! The options for the files with them are in `eddington cache-controller --help`.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_cache_client::InterestClient;
@@ -9,23 +44,34 @@ use std::{fs::File, io::Read, net::SocketAddr, path::PathBuf, time::Duration};
 #[derive(Parser)]
 #[command(about = "Private bounded cache demand and policy controller")]
 struct Args {
+	/// Database with the material catalog.
 	#[arg(long, default_value = "edda-dev")]
 	database: String,
+	/// Address to listen on. It must be a loopback address.
 	#[arg(long, default_value = "127.0.0.1:8736")]
 	bind: SocketAddr,
+	/// File with the token that clients must send with a demand (24 to 4096 characters).
 	#[arg(long)]
 	demand_token_file: PathBuf,
+	/// Name under which demands with this token are counted. The policy limits them by
+	/// name.
 	#[arg(long, default_value = "local-mcp")]
 	principal_id: String,
+	/// Address of the API server to ask roughly where the commander is. Without it, the
+	/// area around the commander is not updated.
 	#[arg(long, requires = "interest_token_file")]
 	interest_server: Option<String>,
+	/// File with the token for that server. It must differ from the demand token.
 	#[arg(long, requires = "interest_server")]
 	interest_token_file: Option<PathBuf>,
+	/// Allow HTTP for an interest server on this computer. Otherwise HTTPS is required.
 	#[arg(long)]
 	allow_loopback_http: bool,
+	/// Seconds between two passes.
 	#[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=60))]
 	tick_seconds: u32,
-	/// Explicit isolated development bypass; production requires a verified service login.
+	/// Start even if the database login has more rights than the service needs. Only for
+	/// development in a database of its own.
 	#[arg(long)]
 	allow_operator_credentials_for_development: bool,
 }
@@ -40,11 +86,18 @@ fn secret(path: PathBuf) -> Result<String> {
 	);
 	Ok(token.into())
 }
-/// Runs the cache controller command line.
-/// `input` is the whole command line, including the program name.
+/// Runs the service until Ctrl-C.
+///
+/// `input` is the whole command line, including the program name. The connection settings
+/// beside `--database` are those of PostgreSQL, such as `PGHOST`. Wrong arguments and
+/// `--help` end the process.
+///
+/// If a pass fails, for example because the interest server does not answer, the service
+/// reports it to standard error and goes on.
 ///
 /// # Errors
-/// Returns an error if the selected command fails.
+/// Returns an error if the service can't start, for example because of an unusable token
+/// file, a login with too many rights, a missing policy or an address in use.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	ensure!(

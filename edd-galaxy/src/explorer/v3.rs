@@ -1,5 +1,10 @@
-//! Format 3 adds the systems without a scan to format 2: a flag for each system in a
-//! leaf, and a second height profile for each cell of an aggregate.
+//! Format 3 of the map tiles: it adds which systems nobody has shared a scan of.
+//!
+//! A leaf has a flag for each such system, [`UNSCANNED`]. A cell of an aggregate has a
+//! second height profile, which counts only these systems. Everything else is as in
+//! format 2, in the module [`v2`]. All tiles of a generation must have the same format.
+//!
+//! The builder decides which systems count. [`UnscannedCheck`] says how it found out.
 use super::{
 	AgeEdges, Encoded, GRID, Kind, MAX_LEAF_RECORDS, MAX_LEVEL, POPULATION_FLAGS, Pyramid, System,
 	TileId, compress,
@@ -9,18 +14,22 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
+/// The number of this format.
 pub const FORMAT: i16 = 3;
-/// Bit 2 of the flags in a leaf: nobody's scan of the system is on file.
+/// The bit in [`System::flags`] that says that nobody's scan of the system is on file.
 pub const UNSCANNED: u8 = 4;
 const MAGIC: &[u8; 4] = b"EGT3";
+/// No aggregate of this format is longer than this, before compression.
 pub const MAX_AGGREGATE_BYTES: usize =
 	v2::MAX_AGGREGATE_BYTES + super::GRID_CELLS * MAX_PROFILE_BYTES;
 
 /// How a build found out which systems have no scan on file.
+///
+/// With both, a system where somebody is known to live never counts as unscanned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnscannedCheck {
-	/// No reported number of bodies, and no star or planet in the catalog.
+	/// No reported number of bodies, and no star or planet in the schema `galaxy`.
 	Bodies,
 	/// Only no reported number of bodies. Includes systems with scans from before the
 	/// number was reported.
@@ -38,13 +47,15 @@ impl UnscannedCheck {
 	}
 }
 
-/// The manifest JSON for a generation with outer `format = 3`.
+/// Describes a generation of format 3 to its readers.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
+	/// What format 2 has too.
 	#[serde(flatten, deserialize_with = "read_known")]
 	pub known: v2::Manifest,
-	/// Systems without a scan, decimal.
+	/// How many systems have no scan on file, as decimal text.
 	pub unscanned: String,
+	/// How the build found them.
 	pub unscanned_check: UnscannedCheck,
 }
 
@@ -54,6 +65,7 @@ fn read_known<'de, D: Deserializer<'de>>(d: D) -> Result<v2::Manifest, D::Error>
 }
 
 impl Manifest {
+	/// A manifest for a build with these edges, with all counts still at zero.
 	#[must_use]
 	pub fn new(edges: &AgeEdges, check: UnscannedCheck) -> Self {
 		Self {
@@ -64,14 +76,17 @@ impl Manifest {
 	}
 }
 
+/// A cell of an aggregate of format 3.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell {
-	/// Everything known in the cell, scanned or not.
+	/// The counts of all systems in the cell, scanned or not.
 	pub known: v2::Cell,
-	/// Of those, the systems without a scan.
+	/// The height profile of the systems without a scan. They are also in
+	/// [`known`](Self::known).
 	pub unscanned: Heights,
 }
 
+/// A decoded tile of format 3.
 pub type Tile = super::Decoded<Cell>;
 
 fn check_part(unscanned: &Heights, known: &Heights) -> Result<()> {
@@ -82,7 +97,7 @@ fn check_part(unscanned: &Heights, known: &Heights) -> Result<()> {
 	Ok(())
 }
 
-/// Mergeable counts of one global cell, before leaf truncation.
+/// The counts of a cell while a build adds systems to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CellSum {
 	known: v2::CellSum,
@@ -90,26 +105,25 @@ pub struct CellSum {
 }
 
 impl CellSum {
-	/// The counts for checkpoint writers.
+	/// The parts of the sums, for a program that saves them in its working files.
 	#[must_use]
 	pub fn parts(&self) -> (&v2::CellSum, &Heights) {
 		(&self.known, &self.unscanned)
 	}
 
-	/// Restore a nonempty cell from a versioned checkpoint.
+	/// Puts the sums together again from [`parts`](Self::parts).
 	///
 	/// # Errors
-	/// Rejects more unscanned systems than systems.
+	/// Returns an error if a band has more unscanned systems than systems.
 	pub fn from_parts(known: v2::CellSum, unscanned: Heights) -> Result<Self> {
 		check_part(&unscanned, known.parts().1)?;
 		Ok(Self { known, unscanned })
 	}
 
-	/// Adds a system to the sums, and to the second profile if nobody's scan of it is on
-	/// file.
+	/// Adds a system whose age is in `bucket`.
 	///
 	/// # Errors
-	/// As for [`v2::CellSum::add`].
+	/// Returns the errors of [`v2::CellSum::add`].
 	pub fn add(&mut self, system: &System, bucket: usize) -> Result<()> {
 		self.known.add(system.y, system.populated(), bucket)?;
 		if system.unscanned() {
@@ -118,10 +132,10 @@ impl CellSum {
 		Ok(())
 	}
 
-	/// Adds the sums and both height profiles of another part of the cell.
+	/// Adds the systems of another part of the cell.
 	///
 	/// # Errors
-	/// As for [`v2::CellSum::merge`], before changing either count.
+	/// Returns the errors of [`v2::CellSum::merge`]. Nothing has changed then.
 	pub fn merge(&mut self, other: &Self) -> Result<()> {
 		self.known.merge(&other.known)?;
 		// Each is at most the known count, which has just been checked.
@@ -143,12 +157,13 @@ impl CellSum {
 	}
 }
 
+/// The cells of tiles at one level, by column and row counted over the whole map.
 pub type Summary = BTreeMap<(u32, u32), CellSum>;
 
-/// Merge each 2 × 2 block of global cells into its parent.
+/// Turns the cells of one level into those of the level above.
 ///
 /// # Errors
-/// Rejects overflowing parent cells.
+/// Returns an error if a cell would have more systems than the format can count.
 pub fn coarsen(summary: &Summary) -> Result<Summary> {
 	let mut out = Summary::new();
 	for (&(x, z), sum) in summary {
@@ -167,11 +182,11 @@ pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u
 	Ok(out)
 }
 
-/// The columns of format 1, then for each cell the height profile of all systems and that
-/// of the unscanned ones. The second has no runs if there are none.
+/// The bytes of an aggregate of format 3, before compression.
 ///
 /// # Errors
-/// Rejects invalid columns and inconsistent counts.
+/// Returns an error for what [`v2::encode_aggregate`] refuses, and if a band has more
+/// unscanned systems than systems.
 pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Vec<u8>> {
 	super::validate_aggregate(id, child_mask, cells.len())?;
 	let base: Vec<_> = cells.iter().map(|cell| cell.known.base).collect();
@@ -186,10 +201,10 @@ pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Ve
 	Ok(out)
 }
 
-/// Decodes a tile of format 3, and checks it.
+/// Reads and checks a tile of format 3, after [`super::decompress`].
 ///
 /// # Errors
-/// Rejects other versions, invalid columns and noncanonical or inconsistent runs.
+/// Returns an error for any malformed input, and for a tile of another format.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {
 	super::decode_as(
 		bytes,
@@ -205,10 +220,10 @@ pub fn decode(bytes: &[u8]) -> Result<Tile> {
 	)
 }
 
-/// Encodes an aggregate from a summary at `id`'s cell size.
+/// Makes an aggregate of format 3 from a summary, like [`super::aggregate_tile`].
 ///
 /// # Errors
-/// Rejects invalid summaries and cells outside this tile.
+/// Returns an error if a summary cell lies outside `id` or encoding fails.
 pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<Encoded> {
 	super::validate_aggregate(id, child_mask, summary.len())?;
 	let mut cells = Vec::with_capacity(summary.len());
@@ -231,10 +246,10 @@ pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<E
 	})
 }
 
-/// As [`super::leaf_tile`], in this format.
+/// Makes a leaf of format 3, like [`super::leaf_tile`].
 ///
 /// # Errors
-/// Returns an error if the retained records cannot be encoded.
+/// Returns an error if encoding fails.
 pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
 	let kept = &systems[..systems.len().min(MAX_LEAF_RECORDS)];
 	Ok(Encoded {
@@ -246,10 +261,11 @@ pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
 }
 
 impl Pyramid {
-	/// Summarize deduplicated rows before limiting leaf records.
+	/// Counts systems in the cells of tiles at `level`, for format 3.
 	///
 	/// # Errors
-	/// Rejects invalid levels, unplaced systems and overflowing cells.
+	/// Returns an error if the level does not exist, a system is outside the root tile,
+	/// or a cell is full.
 	pub fn summarize_v3(&self, systems: &[System], level: u8) -> Result<Summary> {
 		ensure!(level <= MAX_LEVEL, "invalid summary level");
 		let mut out = Summary::new();
@@ -262,10 +278,12 @@ impl Pyramid {
 		Ok(out)
 	}
 
-	/// Like [`Pyramid::subtree`], for sorted, unique rows of a format-3 generation.
+	/// Does the same as [`Pyramid::subtree`], in format 3.
 	///
 	/// # Errors
-	/// Returns an error if aggregation, encoding or emission fails.
+	/// Returns an error if a leaf would have systems that are not sorted or not unique, or if
+	/// encoding or `emit` fails. A system outside the root tile is an error too, unless `id`
+	/// itself becomes a leaf.
 	pub fn subtree_v3(
 		&self,
 		id: TileId,

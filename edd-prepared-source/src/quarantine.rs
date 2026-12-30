@@ -1,4 +1,4 @@
-//! Versioned redacted disposition format. No provider parser or SQL dependency.
+//! The records that a producer left out of an extract, and why.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,15 +7,24 @@ use std::{
 	io::{Cursor, Read},
 	path::Path,
 };
+/// The most records that one extract may leave out: 1,024.
 pub const MAX_QUARANTINE_RECORDS: u64 = 1024;
+/// The size limit of `quarantine.jsonl` in bytes: 1 MiB.
 pub const MAX_QUARANTINE_BYTES: u64 = 1_048_576;
 pub(crate) const MAX_QUARANTINE_RECORD_BYTES: usize = 2048;
+/// Why a source record was left out.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum QuarantineReason {
+	/// The record is JSON, but a value has the wrong type or is not allowed.
 	InvalidValues,
+	/// An object in the record has the same key twice, so it is unclear which value counts.
 	DuplicateObjectKey,
 }
+/// A line of `quarantine.jsonl`: where a record was that the producer left out.
+///
+/// It says nothing of what the record contained. It has a checksum, with which somebody who
+/// has the source can find the record again.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuarantineRecord {
@@ -31,11 +40,17 @@ fn hex(s: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl QuarantineRecord {
-	/// Creates a record, if its values are valid.
+	/// Describes a record that is left out.
+	///
+	/// `record_ordinal` is the position of the record in the source, from 1.
+	/// `decoded_byte_offset` is how many bytes of the decompressed source had been read at
+	/// its end. `record_sha256` is the checksum of its decompressed bytes, in lowercase
+	/// hexadecimal.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the ordinal or the offset is zero, or the checksum is invalid.
+	/// Returns an error if one of the numbers is 0, or the checksum is not 64 lowercase
+	/// hexadecimal digits.
 	pub fn new(
 		reason: QuarantineReason,
 		record_ordinal: u64,
@@ -63,11 +78,16 @@ impl QuarantineRecord {
 		Ok(())
 	}
 }
+/// What a manifest says about its `quarantine.jsonl`.
 #[derive(Debug, Clone)]
 pub struct QuarantineSummary {
+	/// How many records were left out: 1 to [`MAX_QUARANTINE_RECORDS`].
 	pub records: u64,
+	/// The size of `quarantine.jsonl` in bytes: 1 to [`MAX_QUARANTINE_BYTES`].
 	pub bytes: u64,
+	/// The SHA-256 of `quarantine.jsonl` in lowercase hexadecimal.
 	pub sha256: String,
+	/// How many records the source has, with those that were left out.
 	pub seen: u64,
 }
 fn same_file(before: &Metadata, after: &Metadata) -> bool {
@@ -91,13 +111,18 @@ fn same_file(before: &Metadata, after: &Metadata) -> bool {
 		before.modified().ok() == after.modified().ok()
 	}
 }
-/// Format1/2 retain their old EOF contract. Format3 cannot claim normalization
-/// completeness after a skipped record, even when its supplied input reached EOF.
+/// Returns what the manifest says about records that were left out, or `None` for formats 1
+/// and 2.
+///
+/// Formats 1 and 2 leave nothing out, and must say that the source was read completely.
+/// Format 3 is only for Spansh, has at least one such record, and its normalizer has at least
+/// revision 4. The function reads no file. [`verify_quarantine`] compares the summary with
+/// `quarantine.jsonl`.
 ///
 /// # Errors
 ///
-/// Returns an error if quarantine metadata is missing, malformed, or inconsistent with the
-/// manifest's counts.
+/// Returns an error if the format is unknown, or what the manifest says is incomplete or
+/// contradicts itself.
 pub fn manifest_quarantine(manifest: &Value) -> Result<Option<QuarantineSummary>> {
 	if manifest["format_version"] == 1 || manifest["format_version"] == 2 {
 		ensure!(
@@ -154,12 +179,16 @@ pub fn manifest_quarantine(manifest: &Value) -> Result<Option<QuarantineSummary>
 		seen,
 	}))
 }
-/// Checks that the file of quarantined records fits its summary.
+/// Checks that `quarantine.jsonl` in `directory` is the file that the manifest describes.
+///
+/// It has to be a regular file of the size and with the checksum of `summary`, and on Unix
+/// without a second hard link. Its records have to be in the order of the source, and as many
+/// as `summary` says.
 ///
 /// # Errors
 ///
-/// Returns an error if the quarantine ledger fails its declared count, digest, or byte
-/// budget, or the check callback fails.
+/// Returns an error if the file does not match, is not valid, or changes while it is read, or
+/// if `check` fails.
 pub fn verify_quarantine(
 	directory: &Path,
 	summary: &QuarantineSummary,

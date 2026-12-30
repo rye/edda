@@ -7,31 +7,56 @@ use sqlx::{Connection, PgConnection};
 /// A source that jobs can now use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceRegistration {
+	/// Its identity. See [`PreparedSource::id`].
 	pub source_id: String,
+	/// `available`, the only state that a registration ends in.
 	pub state: &'static str,
+	/// The size of its `systems.jsonl` in bytes.
 	pub bytes: u64,
+	/// How many systems it has.
 	pub systems: usize,
+	/// How many bodies it has.
 	pub bodies: u64,
+	/// The revision of the normalizer that wrote it.
 	pub normalizer_revision: i32,
 }
 
-/// Registers a prepared source, so that work can use it.
+/// Makes a prepared source known, so that jobs can use it.
+///
+/// Only its path and description are stored. The files stay where they are, and have to stay
+/// there until no job needs them. A worker reads them through this path, so it has to run on
+/// a machine that has them.
+///
+/// Jobs that waited for a source are looked at again if the new one has all their systems.
+/// Jobs that another source had completed start over, if the new one has all their systems,
+/// an [interest](crate::enqueue_interest) still wants them, and their time is not over. A
+/// call does that for up to 256 jobs of each kind. Registering the same source again is
+/// allowed. It makes the source available again, also from another directory.
 ///
 /// # Errors
-/// Returns an error for invalid quarantine or source metadata, exhausted registry capacity,
-/// or database failure.
+///
+/// Returns an error if the quarantine of the source is not valid, there are already 4,096
+/// sources, this one would bring them over 4 GiB together, the admission of a restricted login
+/// is refused, or the database fails. See
+/// [the limits](crate#limits-that-count-finished-work) for how to make room.
 pub async fn register_prepared_source(
 	db: &mut PgConnection,
 	source: &PreparedSource,
 ) -> Result<SourceRegistration> {
 	register_source(db, source, None).await
 }
-/// Acquisition CLI publication boundary. Legacy prepared-source maintenance
-/// remains compatible; measured application registration validates at commit.
+/// Registers a source that was written under a reservation.
+///
+/// It does the same as [`register_prepared_source`], and checks the reservation before it
+/// commits. It doesn't release it. Call [`finish_acquisition`](crate::finish_acquisition)
+/// afterwards.
 ///
 /// # Errors
-/// Returns an error if the measured reservation or prepared source is invalid, or
-/// registration fails.
+///
+/// Returns an error for the same reasons, if the source isn't in
+/// [`AcquisitionReservation::source_target`](crate::AcquisitionReservation::source_target),
+/// or if the reservation is not valid. See
+/// [`validate_acquisition`](crate::validate_acquisition).
 pub async fn register_prepared_source_guarded(
 	db: &mut PgConnection,
 	source: &PreparedSource,
@@ -124,12 +149,17 @@ async fn register_source(
 		normalizer_revision: source.normalizer_revision(),
 	})
 }
-/// Never remove referenced source bytes here. Mark waiting before an operator
-/// removes them; an active lease refuses retirement and must finish or expire.
+/// Tells the queue that the files of a source are gone, or will be.
+///
+/// Call it before you delete the files. It doesn't touch them itself. Jobs that had this
+/// source and are not finished wait for another one, or fail if they have no attempts left.
+/// What was merged from the source stays in the catalog. The source still counts toward the
+/// limits of [`register_prepared_source`].
 ///
 /// # Errors
-/// Returns an error if the source is unknown, referenced by an active lease, or the
-/// database update fails.
+///
+/// Returns an error if the source is not registered, a worker has a job with it right now, or
+/// the database fails.
 pub async fn mark_source_missing(db: &mut PgConnection, id: &str) -> Result<()> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;

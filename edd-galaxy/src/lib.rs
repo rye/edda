@@ -1,5 +1,60 @@
-//! The `edda_galaxy` schema of operational state beside the typed `galaxy`
-//! schema, the format of the map tiles, and which EDDN messages are read.
+//! What the programs that fill the galaxy database share: their state, and the format of
+//! the map.
+//!
+//! Eddington keeps its public facts about the galaxy, such as systems and markets, in the
+//! PostgreSQL schema `galaxy`. The programs that fill it need to remember more: how far
+//! an import is, what a worker did last, when the map was built. That *operational state*
+//! is in the schema `edda_galaxy`, which this crate creates.
+//!
+//! # Which crate to use
+//!
+//! **This crate can't find a system, a station or a price. New code that asks about the
+//! galaxy should use `edd-galaxy-search`.**
+//!
+//! | Crate | Use it to |
+//! |---|---|
+//! | `edd-galaxy-search` | Search the schema `galaxy`: systems, bodies, stations, markets, routes, materials |
+//! | `edd-galaxy-store` | Create the schema `galaxy` and write to it |
+//! | `edd-galaxy-model` | Read EDDN messages and Spansh records into the form that the store accepts |
+//! | `edd-galaxy` (this crate) | Read or write the state of the programs, and the tiles of the map |
+//! | `edd-galaxy-sync` | Run the programs themselves: the listener, the worker, imports, maintenance and the build of the map |
+//! | `edd-catalog`, `edd-search` | Work with the *material catalog*, a separate and smaller store of imported systems |
+//!
+//! `edd-galaxy-sync` uses most of this crate. The API server `edd-ingest-api` uses the
+//! storage limit, the descriptions of the tables and [`explorer::v3::UnscannedCheck`].
+//!
+//! # What is here
+//!
+//! - **The schema.** [`migrate`] creates `edda_galaxy` or brings it up to date.
+//!   [`grant_dashboard`] and [`grant_reader`] let a login read it. [`table_description`]
+//!   and [`index_description`] say what each of its tables and indexes is for. The
+//!   programs use the tables with their own SQL.
+//! - **The map.** [`explorer`] has the format of the map tiles that the dashboard draws.
+//!   `edd-galaxy-sync` writes them to the table `edda_galaxy.explorer_tile`, and their
+//!   manifest to `edda_galaxy.explorer_generation`. A reader takes the newest generation
+//!   whose `status` is `ready`, whose `format` it knows, and whose manifest does not have
+//!   `withdrawn`. The dashboard's server does it in `apps/edd-ui/src/explorer.ts`.
+//! - **What is read from EDDN.** EDDN is a public network on which players share what
+//!   their game reports. Each message has a *schema*, such as `journal/1`, and many have
+//!   an *event*, such as `Docked`. [`projected_schemas`] lists the schemas that Eddington
+//!   reads for an event. A public archive keeps the messages in daily files, one for each
+//!   *family*. [`projected_archive_families`], [`archive_messages`] and
+//!   [`archive_family_needs`] say which files to import, and in which order.
+//! - **Facts for coverage reports.** [`timestamp`], [`spansh_system_observed_at`],
+//!   [`eddn_system_name`] and [`is_without_system`] read single values from a message or
+//!   a Spansh record.
+//! - **Room on the disk.** [`storage_limit`] says whether there is room for more data.
+//! - **Time spent.** [`write_timing`] measures the phases of a write to the database.
+//!
+//! ```
+//! use edd_galaxy::{ArchiveNeeds, archive_family_needs, projected_schemas};
+//!
+//! // An arrival in a system comes in messages of one schema.
+//! assert_eq!(projected_schemas("FSDJump").collect::<Vec<_>>(), ["journal/1"]);
+//!
+//! // Market prices name a system without its position, so it must be known first.
+//! assert_eq!(archive_family_needs("Commodity"), ArchiveNeeds::Systems);
+//! ```
 use anyhow::{Context, Result, ensure};
 use sqlx::PgConnection;
 
@@ -20,12 +75,18 @@ pub use observed::{
 };
 pub use storage_descriptions::{index_description, table_description};
 
-/// Lets a role read the galaxy and the map tiles. The role must exist and may not
-/// have any power over the database.
+/// Lets a role read the schema `galaxy` and the map tiles.
+///
+/// The role must exist, and may not have any power over the database server. It gets the
+/// right to read the tables that exist now, so first create both schemas: this one with
+/// [`migrate`], and `galaxy` with `edd-galaxy-store`. `eddington galaxy migrate` does both.
+///
+/// The module `reader_scope` of `edd-catalog` makes a pool for such a login that checks
+/// that it can only read.
 ///
 /// # Errors
 /// Returns an error if the role does not exist or has unsafe privileges, if the database
-/// has no galaxy tables, or if a database command fails.
+/// has no tables of either schema, or if a database command fails.
 pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = restricted(db, role).await?;
 	// A database can have only one of the schemas.
@@ -52,10 +113,11 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	Ok(())
 }
 
-/// Lets the login that serves the dashboard read the reports, and ask for Spansh dumps and
-/// map tiles.
+/// Lets the login that serves the dashboard read the reports, and ask for Spansh dumps
+/// and map tiles.
+///
 /// It must not be the login of the galaxy search, which refuses to run with one that can
-/// write.
+/// write. This gives no access to the schema `galaxy`.
 ///
 /// # Errors
 /// Returns an error if the role does not exist or has unsafe privileges, or if a database

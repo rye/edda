@@ -1,4 +1,5 @@
-//! Durable import work queue command line.
+//! The command `eddington import-work`: the queue of jobs that merge extracts into the
+//! catalog.
 use anyhow::{Result, ensure};
 use clap::Parser;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
@@ -6,9 +7,11 @@ use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 #[derive(Parser)]
 #[command(about = "Bounded durable public ingestion with restricted worker credentials")]
 struct Args {
+	/// Database of the catalog and the queue.
 	#[arg(long, default_value = "edda-dev")]
 	database: String,
-	/// Explicit isolated-development bypass; worker defaults to a verified importer login.
+	/// Let work run with an operator's login, for development. Otherwise it needs the
+	/// restricted importer login.
 	#[arg(long)]
 	allow_operator_credentials_for_development: bool,
 	#[command(flatten)]
@@ -17,11 +20,18 @@ struct Args {
 	command: edd_ingestion::operator::Command,
 }
 
-/// Runs the durable import work command line.
-/// `input` is the whole command line, including the program name.
+/// Runs `eddington import-work`, and prints the report of the command.
+///
+/// The commands are those of [`edd_ingestion::operator`], with two differences. `register`
+/// accepts only an extract below the source root of the resource policy, and reserves room
+/// while it checks the files. `work` runs only with a restricted login, which `edd-runtime`
+/// sets up. Both have a flag that turns this off for development.
+///
+/// `input` is the whole command line, with the name of the program first.
 ///
 /// # Errors
-/// Returns an error if the selected command fails.
+///
+/// Returns an error if the connection, one of these checks or the command fails.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	ensure!(

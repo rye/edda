@@ -17,6 +17,7 @@ const FRESH_WINDOWS: f64 = 6.;
 
 #[derive(clap::Args)]
 pub(crate) struct Options {
+	/// Print the report as text for people, or as JSON for programs.
 	#[arg(long, value_enum, default_value_t = Format::Text)]
 	format: Format,
 	/// Show and judge only this rule.
@@ -51,9 +52,19 @@ fn rule_names() -> Vec<&'static str> {
 	.concat()
 }
 
-/// `report.sql`, for a reader with its own connection and error handling. It binds
-/// hours (`int`), the row limit (`bigint`), a rule (`text`) and a statement id
-/// (`bigint`); the last two may be NULL.
+/// The SQL query for the report on slow or costly database queries.
+///
+/// It is for a reader with its own connection and error handling. The result is one row with
+/// one column, `payload`: a JSON document with the state of the collector, the open findings
+/// and the statements that took the most time. The login needs `SELECT` on the tables
+/// `edda_galaxy.query_*`.
+///
+/// The query has four parameters:
+///
+/// 1. `int`: how many hours back the statements are totaled.
+/// 2. `bigint`: the most findings to list, and also the most statements.
+/// 3. `text`: show findings of this rule only. NULL shows all rules.
+/// 4. `bigint`: show this statement and the findings about it only. NULL shows all.
 pub const SQL: &str = include_str!("report.sql");
 
 /// The report was printed, and it holds findings `--fail-on` asked about.

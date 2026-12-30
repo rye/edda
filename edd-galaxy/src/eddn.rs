@@ -88,7 +88,10 @@ pub fn eddn_short_schema(schema_ref: &str) -> &str {
 	schema.strip_prefix(EDDN_SCHEMAS).unwrap_or(schema)
 }
 
-/// The EDDN schemas projected for a journal event, such as `journal/1`.
+/// The EDDN schemas that Eddington reads for a journal event, such as `journal/1`.
+///
+/// There are none for an event that it does not read. Schemas without an event, such as
+/// `commodity/3`, are not found here.
 pub fn projected_schemas(event: &str) -> impl Iterator<Item = &'static str> {
 	PROJECTED_EDDN
 		.iter()
@@ -96,9 +99,11 @@ pub fn projected_schemas(event: &str) -> impl Iterator<Item = &'static str> {
 		.map(|(schema, _, _)| *schema)
 }
 
-/// Archive families consumed by the EDDN projector. Versions of one schema share
-/// a family, except where the archive files a version on its own, such as
-/// `outfitting/3` in `Outfitting3`.
+/// The archive families that Eddington reads, each once.
+///
+/// A family is the first part of a file name in the archive, such as `Journal.Docked`.
+/// Versions of one schema share a family, except where the archive files a version on its
+/// own, such as `outfitting/3` in `Outfitting3`.
 pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 	let family = |(_, _, family): &(_, _, &'static str)| *family;
 	PROJECTED_EDDN
@@ -112,7 +117,9 @@ pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 		.map(move |(_, row)| family(row))
 }
 
-/// The schema and event of the messages in an archive family.
+/// The schemas and events of the messages in an archive family.
+///
+/// It is empty for a family that Eddington does not read.
 pub fn archive_messages(
 	family: &str,
 ) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
@@ -122,11 +129,13 @@ pub fn archive_messages(
 		.map(|(schema, event, _)| (*schema, *event))
 }
 
-/// What another message or a dump must have stored before the messages of an
-/// archive family can be projected. Until then they are deferred. Families import
-/// in this order.
+/// What the database must know before the messages of an archive family can be stored.
+///
+/// First import the files of all days that need [`Nothing`](Self::Nothing), then all that
+/// need [`Systems`](Self::Systems), and then those that need [`Carriers`](Self::Carriers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ArchiveNeeds {
+	/// They say themselves what is needed, such as the position of their system.
 	Nothing,
 	/// They name their system without its position.
 	Systems,
@@ -135,6 +144,10 @@ pub enum ArchiveNeeds {
 	Carriers,
 }
 
+/// What must be imported before an archive family.
+///
+/// A family that Eddington does not read gives [`ArchiveNeeds::Nothing`], so check it
+/// with [`projected_archive_families`] first.
 #[must_use]
 pub fn archive_family_needs(family: &str) -> ArchiveNeeds {
 	let rows = PROJECTED_EDDN.iter().filter(|row| row.2 == family);

@@ -1,4 +1,4 @@
-//! Operator-only post-restore source recovery. No filesystem mutation or service grants.
+//! Registered sources before a backup and after a restore.
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -13,7 +13,7 @@ async fn operator(db: &mut PgConnection) -> Result<()> {
 	);
 	Ok(())
 }
-/// Work that still uses the registered sources.
+/// How much work still uses the registered sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceReadiness {
 	active_leases: i64,
@@ -22,8 +22,10 @@ pub struct SourceReadiness {
 }
 
 impl SourceReadiness {
-	/// Whether nothing uses the sources. Expired leases don't count: they still
-	/// need the fenced recovery.
+	/// Whether no valid lease, no running attempt and no
+	/// [reservation](crate::ResourceReservation) is left.
+	///
+	/// Leases that ran out don't count. The next [`claim`](crate::claim) takes them back.
 	#[must_use]
 	pub fn is_quiescent(&self) -> bool {
 		self.active_leases == 0 && self.running_attempts == 0 && self.reservations == 0
@@ -45,11 +47,15 @@ async fn readiness(db: &mut PgConnection) -> Result<SourceReadiness> {
 		reservations,
 	})
 }
-/// Aggregate source-side readiness; never certifies absence of private file
-/// writers or external clients. Backup/restore owns those separate checks.
+/// Counts the leases, attempts and reservations that are still open.
+///
+/// A backup asks for it before it begins. It knows only what is in the database, and not
+/// whether some program writes files.
 ///
 /// # Errors
-/// Returns an error if restored source and work readiness cannot be inspected.
+///
+/// Returns an error if the login doesn't have the rights of an operator, the database has
+/// more sources, jobs or reservations than this crate allows, or a query fails.
 pub async fn restore_source_readiness(db: &mut PgConnection) -> Result<SourceReadiness> {
 	let mut tx = db.begin().await?;
 	let result = async {
@@ -69,15 +75,20 @@ pub async fn restore_source_readiness(db: &mut PgConnection) -> Result<SourceRea
 		}
 	}
 }
-/// On an offline restored target, invalidate physical measurements and every available
-/// prepared-file path atomically.
+/// Marks all sources as missing after a database was restored, perhaps on another machine.
 ///
-/// Keep IDs/digests/completed receipts; expired source leases follow the existing owner
-/// port's monotonic fence rules.
+/// The files may not be there any more, and the old measurement of the disk says nothing
+/// about a new one. So the sources have to be registered again, and
+/// [`observe_resources`](crate::observe_resources) called again. Finished jobs and the
+/// catalog stay as they are. No file is changed.
+///
+/// It returns a JSON report with the number of sources that it marked.
 ///
 /// # Errors
-/// Returns an error if a lease, an attempt or an acquisition reservation is still active,
-/// if there are too many sources, or if the database update fails or times out.
+///
+/// Returns an error if the login doesn't have the rights of an operator, something is still
+/// open (see [`SourceReadiness::is_quiescent`]), or the change fails or takes more than 10
+/// seconds.
 pub async fn quiesce_restored_sources(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result=tokio::time::timeout(std::time::Duration::from_secs(10),async {

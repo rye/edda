@@ -9,16 +9,21 @@ use std::path::PathBuf;
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
+	/// First UTC day, such as 2026-01-02.
 	#[arg(long)]
 	from: chrono::NaiveDate,
+	/// The UTC day after the last one: at most 31 days after the first, and not later than
+	/// today.
 	#[arg(long)]
 	until: chrono::NaiveDate,
+	/// Kinds of messages to list, as the archive names its files, separated by commas.
 	#[arg(
 		long,
 		value_delimiter = ',',
 		default_values = edd_galaxy::projected_archive_families()
 	)]
 	pub(crate) families: Vec<String>,
+	/// Where to write the list. The file must not exist yet.
 	#[arg(long)]
 	output: PathBuf,
 }

@@ -79,11 +79,13 @@ impl ImportScope<'_> {
 	}
 }
 
-/// Reads the current generation of the catalog.
+/// Reads the current catalog generation.
+///
+/// The [crate page](crate#terms) says what it is for. This starts no transaction.
 ///
 /// # Errors
 ///
-/// Returns an error if the catalog state row cannot be read.
+/// Returns an error if it can't be read, for example because the schema is missing.
 pub async fn catalog_generation(db: &mut PgConnection) -> Result<i64> {
 	Ok(
 		sqlx::query_scalar("SELECT generation FROM edda_catalog.catalog_state WHERE singleton")
@@ -205,11 +207,28 @@ pub(crate) async fn record(
 	Ok(())
 }
 
-/// Source-relative point scopes only. Complete rows cannot certify a region.
+/// Reads what each artifact gave for a system, as JSON.
+///
+/// `limit` is the most entries to return, from 1 to 100. An entry of `source_tiers` is
+/// about one artifact and one tier. Its `status` is one of these:
+///
+/// - `complete`: the source stated each field that belongs to this tier. It does not mean
+///   that the source knows all bodies of the system.
+/// - `partial`: something is missing or uncertain, and `reasons` says what.
+/// - `unhydrated`: the source had nothing for this tier.
+/// - `evicted`: the details were imported and later deleted to save space.
+///
+/// Its `projection_status` is `superseded` if a newer normalizer revision of the same
+/// source data has replaced it.
+///
+/// The `status` of the whole answer is `unhydrated` if there are no entries, and
+/// otherwise `partial`. It is never `complete`. A system that the catalog does not know
+/// is `unhydrated` too.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested coverage limit is invalid or the database read fails.
+/// Returns an error if `limit` is out of range, if the connection is inside a
+/// transaction, or if the database fails.
 pub async fn coverage_for_system(
 	db: &mut PgConnection,
 	address: SystemAddress,

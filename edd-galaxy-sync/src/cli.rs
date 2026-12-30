@@ -43,13 +43,20 @@ pub(super) struct Cli {
 	/// Disable shared TOML settings for listen.
 	#[arg(long, global = true)]
 	no_config: bool,
+	/// Directory with the EDDN spool, the downloaded files and the checkpoints. `init`
+	/// prepares it.
 	#[arg(long, default_value_os_t = PathBuf::from(edd_config::state_root(std::path::Path::new("."))).join("galaxy-sync"))]
 	root: PathBuf,
+	/// PostgreSQL connection string. The login has to be able to write the galaxy tables, and
+	/// for `migrate` to create schemas.
 	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
 	database_url: Option<String>,
-	/// Free bytes to reserve on both volumes (default 10 GiB).
+	/// Free bytes to leave on the volume of the root, and on that of --database-volume if
+	/// given. The default is 10 GiB, and 50 GiB for `full-sync` and `handoff`.
 	#[arg(long)]
 	pub(super) disk_reserve_bytes: Option<u64>,
+	/// A directory on the volume of the PostgreSQL data, if it is on this host. Work stops
+	/// before its free space falls below the reserve.
 	#[arg(long)]
 	database_volume: Option<PathBuf>,
 	/// Import telemetry volume measured on this host.
@@ -80,8 +87,9 @@ impl Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
-	/// Capture EDDN, stream a full baseline into a fresh database and maintain it.
-	/// Requires --database-volume. The first run downloads the entire Spansh galaxy.
+	/// Set up a new galaxy database from the dump of the whole galaxy: capture EDDN, load the
+	/// dump into a fresh database, then maintain it. Requires --database-volume. The first run
+	/// downloads the entire Spansh galaxy.
 	FullSync {
 		/// After each dump cycle, fill recorded capture gaps from the public EDDN
 		/// archives, one importable UTC day at a time. Off by default.
@@ -101,6 +109,7 @@ pub(super) enum Command {
 		#[arg(long)]
 		fill_gaps: bool,
 	},
+	/// Prepare the root: create its directories and the EDDN spool. Existing data stays.
 	Init,
 	/// Create the galaxy schemas, or add what is new. Services can keep running.
 	Migrate {
@@ -112,15 +121,19 @@ pub(super) enum Command {
 	},
 	/// Build and publish galaxy explorer tile generations.
 	ExplorerTiles(explorer_tiles::Args),
-	/// Persist the full compressed source anchor and additional retained filesystem paths.
+	/// Limit the disk space that the root and the galaxy tables may use together.
 	ConfigureBudget {
+		/// Manifest of a compressed full dump, as written by `inspect`.
 		#[arg(long)]
 		manifest: PathBuf,
+		/// Further file or directory whose size counts, such as other sources or the WAL of
+		/// PostgreSQL; repeatable. Leave out its table files, which are counted already.
 		#[arg(long)]
 		include_path: Vec<PathBuf>,
+		/// Bytes to keep unused below the ceiling.
 		#[arg(long, default_value_t = 21_474_836_480)]
 		margin_bytes: u64,
-		/// Stable partial source filename; reserve its remaining pinned bytes.
+		/// A full dump that is still being downloaded. The bytes that it lacks count as used.
 		#[arg(long)]
 		source_path: Option<PathBuf>,
 		/// Maximum accounted bytes for this root (default 236990713146).
@@ -130,64 +143,86 @@ pub(super) enum Command {
 		#[arg(long)]
 		disk_floor_only: bool,
 	},
-	/// Detailed heap/TOAST/index and retained filesystem accounting.
+	/// Print how much disk space the database tables and the files of the root use.
 	StorageReport,
 
 	/// Let this root collect the whole galaxy. Every import needs it.
 	ConfigureScope {
+		/// Collect all systems. There is no other choice, and the option confirms it.
 		#[arg(long, required = true)]
 		all: bool,
 	},
-	/// Re-read a completed artifact and check its original SHA256 receipt.
+	/// Read a downloaded file again and check that it still has the SHA-256 sum recorded for
+	/// it.
 	Verify {
+		/// Manifest of the file, as written by `inspect`.
 		#[arg(long)]
 		manifest: PathBuf,
 	},
+	/// Use a file that was downloaded in another way. It is linked into the root, not copied,
+	/// so it has to be on the same file system.
 	Adopt {
+		/// Manifest of the file, as written by `inspect`.
 		#[arg(long)]
 		manifest: PathBuf,
+		/// The downloaded file.
 		#[arg(long)]
 		input: PathBuf,
 	},
-	/// HEAD-only finalized `EDGalaxyData` daily archive discovery, no repeated polling.
+	/// Write a list of the daily EDDN archives in a range of days, for `catch-up`. Asks only
+	/// for their sizes and versions.
 	DiscoverArchives(discover_archives::Args),
 	/// Let `maintain` keep running, but delay the import of its next dump.
 	#[command(subcommand)]
 	ImportHold(import_hold::Command),
-	/// Foreground Spansh-only supervisor; refresh metadata on every cycle.
+	/// Keep the galaxy database current: import new Spansh dumps at an interval and merge the
+	/// captured EDDN messages. Runs until it is stopped. Capture needs `listen` beside it.
 	Maintain {
+		/// Address of the dump of the whole galaxy. Used only with --allow-full.
 		#[arg(long, default_value = "https://downloads.spansh.co.uk/galaxy.json.gz")]
 		full_url: String,
+		/// Address of the dump with the changes of one day.
 		#[arg(
 			long,
 			default_value = "https://downloads.spansh.co.uk/galaxy_1day.json.gz"
 		)]
 		day_url: String,
+		/// Address of the dump with the changes of 7 days.
 		#[arg(
 			long,
 			default_value = "https://downloads.spansh.co.uk/galaxy_7days.json.gz"
 		)]
 		week_url: String,
+		/// Address of the dump with the changes of 30 days.
 		#[arg(
 			long,
 			default_value = "https://downloads.spansh.co.uk/galaxy_1month.json.gz"
 		)]
 		month_url: String,
+		/// Seconds from the end of one look for new dumps to the next, from 3600 to 604800.
 		#[arg(long, default_value_t = 21600)]
 		interval_seconds: u64,
+		/// Free bytes that a download leaves on the volume of the root.
 		#[arg(long, default_value_t = 10737418240)]
 		reserve_bytes: u64,
+		/// Longest record of a dump to accept, in bytes, up to 256 MiB. One record is one
+		/// system.
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
+		/// Allow the download of the whole galaxy if no rolling dump continues what is
+		/// already imported.
 		#[arg(long)]
 		allow_full: bool,
-		/// Start an empty chain from the 1month dump and accept the earlier gap.
+		/// Start an empty database with the dump of a month. Systems that did not change in
+		/// that month are missing at first.
 		#[arg(long, value_enum, conflicts_with = "allow_full")]
 		bootstrap: Option<Bootstrap>,
-		/// Accept a gap and recover from one pinned 1month dump.
+		/// Go on with the dump of a month after a gap that no rolling dump covers, and accept
+		/// the gap. Needs --once.
 		#[arg(long, value_enum, conflicts_with_all = ["bootstrap", "allow_full"], requires = "once")]
 		rebootstrap: Option<Bootstrap>,
-		/// Number of completed rolling artifacts to retain per tier (at least 1).
+		/// How many imported dumps to keep on disk of each kind: day, week and month. At
+		/// least 1.
 		#[arg(
 			long,
 			default_value_t = 1,
@@ -198,62 +233,95 @@ pub(super) enum Command {
 		/// archives, one importable UTC day at a time. Off by default.
 		#[arg(long)]
 		fill_gaps: bool,
+		/// Accept addresses on this computer without encryption, for tests.
 		#[arg(long, hide = true)]
 		allow_loopback_http: bool,
-		/// Run one reconciliation cycle and fail explicitly on a cycle error.
+		/// Look for dumps and merge the waiting messages once, then end. A failure ends with
+		/// an error.
 		#[arg(long)]
 		once: bool,
 	},
-	/// Read a bounded raw system JSONL sample and report sizing observations.
+	/// Count the systems, bodies and stations in a small sample of a dump, and measure its
+	/// records.
 	SizeSample(size_sample::Args),
+	/// Try the captured messages again that could not be unpacked and were kept in the root,
+	/// for example because they were too long. Merge those that can be read now. Stop
+	/// `maintain` and `worker` first.
 	RetryRejected {
+		/// Longest message to accept, in bytes, up to 256 MiB.
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
-	/// Inspect HEAD metadata and publish an immutable pinned manifest (no body download).
+	/// Ask a server for the size and version of a file, and write a manifest that pins both.
+	/// The file itself is not downloaded. `download` and `import` need the manifest.
 	Inspect {
+		/// Address of the file. It has to begin with https.
 		#[arg(long)]
 		url: String,
+		/// What the file holds.
 		#[arg(long)]
 		kind: ArtifactKind,
+		/// How the file is compressed.
 		#[arg(long, default_value = "gzip")]
 		encoding: Encoding,
+		/// Start of the time that the file covers, such as 2026-01-02T00:00:00Z. For a day,
+		/// week or month dump, it is computed from the end instead.
 		#[arg(long)]
 		coverage_start: chrono::DateTime<chrono::Utc>,
+		/// End of the time that the file covers, such as 2026-01-03T00:00:00Z. For a dump, the
+		/// server's time of the last change is used instead.
 		#[arg(long)]
 		coverage_end: chrono::DateTime<chrono::Utc>,
+		/// Where to write the manifest. The file must not exist yet.
 		#[arg(long)]
 		output: PathBuf,
 	},
+	/// Print the state of the root: the spool, the imports and what the dumps cover. With a
+	/// database, also its state.
 	Status(status::Args),
+	/// Check that the volume of the root has enough free space for planned work.
 	Preflight(preflight::Args),
+	/// Capture live EDDN messages into the spool until stopped. `maintain` or `worker` merges
+	/// them.
 	Listen(listen::Args),
+	/// Merge the captured EDDN messages into the database. Not needed beside `maintain`, which
+	/// does the same.
 	Worker(worker::Args),
+	/// Download the file of a manifest into the root. Run it again to resume.
 	Download {
+		/// Manifest of the file, as written by `inspect`.
 		#[arg(long)]
 		manifest: PathBuf,
+		/// Free bytes to leave on the volume of the root.
 		#[arg(long, default_value_t = 10_737_418_240)]
 		reserve_bytes: u64,
 	},
+	/// Import a downloaded dump or archive into the database. Run it again to resume.
 	Import {
+		/// Manifest of the file, as written by `inspect`.
 		#[arg(long)]
 		manifest: PathBuf,
+		/// Longest record to accept, in bytes, up to 256 MiB.
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
-	/// Select the smallest newer rolling dump that extends continuous coverage.
+	/// Download and import the smallest dump of a list that continues what is already
+	/// imported.
 	Reconcile(reconcile::Args),
-	/// Explicit finite one-shot archive manifest list; never polls archives.
+	/// Import a list of daily EDDN archives, once. Capture has to run on the same root.
 	CatchUp(catch_up::Args),
-	/// Fill a bounded batch of recorded capture gaps from finalized daily archives.
+	/// Import the daily EDDN archives of days on which capture missed messages.
 	FillGaps {
+		/// Most UTC days to import in this run.
 		#[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u8).range(1..=31))]
 		max_days: u8,
 		/// Earliest UTC archive day to consider in this run.
 		#[arg(long)]
 		from: Option<chrono::NaiveDate>,
+		/// Free bytes that a download leaves on the volume of the root.
 		#[arg(long, default_value_t = 10_737_418_240)]
 		reserve_bytes: u64,
+		/// Longest message to accept, in bytes, up to 256 MiB.
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
@@ -265,6 +333,7 @@ pub(super) enum Command {
 		/// Minimum message age; newer acknowledged messages are never deleted.
 		#[arg(long, default_value_t = 86400)]
 		older_than_seconds: u64,
+		/// Delete the messages. Without it they are only counted.
 		#[arg(long)]
 		apply: bool,
 		/// Most messages deleted in one run. Kept messages do not count.
@@ -302,6 +371,7 @@ pub(super) enum ImportProgressCommand {
 		/// Most samples deleted in one run.
 		#[arg(long, default_value_t = import_progress::DEFAULT_LIMIT)]
 		limit: i64,
+		/// Delete the samples. Without it they are only counted.
 		#[arg(long)]
 		apply: bool,
 	},

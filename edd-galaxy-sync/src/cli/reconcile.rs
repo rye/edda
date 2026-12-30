@@ -12,10 +12,14 @@ use std::path::{Path, PathBuf};
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
+	/// JSON file with a list of manifests. The size and version of each dump are asked for
+	/// again.
 	#[arg(long)]
 	manifests: PathBuf,
+	/// Free bytes that a download leaves on the volume of the root.
 	#[arg(long, default_value_t = 10_737_418_240)]
 	reserve_bytes: u64,
+	/// Longest record to accept, in bytes, up to 256 MiB. One record is one system.
 	#[arg(long, default_value_t = 16_777_216)]
 	max_record_bytes: usize,
 }

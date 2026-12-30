@@ -1,5 +1,11 @@
-//! Format 2 adds measured height profiles to the format-1 aggregate columns.
-//! Select this module explicitly for a whole generation, including its leaves.
+//! Format 2 of the map tiles: it adds a *height profile* to each cell of an aggregate.
+//!
+//! A height profile counts the systems of a cell in [`BANDS`] ranges of the height Y.
+//! With it the map can leave out what is too high or too low, also from far away.
+//!
+//! The other columns and the leaves are as in format 1. All tiles of a generation must
+//! have the same format, so encode its leaves with this module too. The names here mean
+//! the same as those of the [parent module](super).
 use super::{
 	AgeEdges, Encoded, GRID, GRID_CELLS, Kind, MAX_LEAF_RECORDS, MAX_LEVEL, Pyramid, System,
 	TileId, compress,
@@ -8,24 +14,35 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
+/// The number of this format.
 pub const FORMAT: i16 = 2;
 const MAGIC: &[u8; 4] = b"EGT2";
-/// Lower-inclusive edges in ly. Band 0 and the last band extend without limit.
+/// The heights that separate the bands, in light-years.
+///
+/// A height that equals an edge is in the band above it. The first and the last band have
+/// no end.
 pub const HEIGHT_EDGES_LY: [i16; 23] = [
 	-4096, -2048, -1536, -1024, -896, -768, -640, -512, -384, -256, -128, 0, 128, 256, 384, 512,
 	640, 768, 896, 1024, 1536, 2048, 4096,
 ];
+/// How many bands a height profile has.
 pub const BANDS: usize = HEIGHT_EDGES_LY.len() + 1;
+/// A height profile: how many systems each band has, the lowest band first.
 pub type Heights = [u32; BANDS];
 // Each extra run needs at least one intervening zero, saving four count
 // bytes at a cost of two run header bytes. One full run is the largest.
 pub(super) const MAX_PROFILE_BYTES: usize = 3 + 4 * BANDS;
+/// No aggregate of this format is longer than this, before compression.
 pub const MAX_AGGREGATE_BYTES: usize =
 	super::HEADER_BYTES + GRID_CELLS * (2 + super::AGGREGATE_RECORD_BYTES + MAX_PROFILE_BYTES);
 
-/// The manifest JSON for a generation with outer `format = 2`.
+/// Describes a generation of format 2 to its readers.
+///
+/// It is the manifest of format 1 with [`HEIGHT_EDGES_LY`] added. One with other edges
+/// can't be read.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
+	/// What format 1 has too.
 	#[serde(flatten, deserialize_with = "read_base")]
 	pub base: super::Manifest,
 	#[serde(deserialize_with = "read_edges")]
@@ -47,6 +64,7 @@ fn read_edges<'de, D: Deserializer<'de>>(d: D) -> Result<[i16; BANDS - 1], D::Er
 }
 
 impl Manifest {
+	/// A manifest for a build with these edges, with all counts still at zero.
 	#[must_use]
 	pub fn new(edges: &AgeEdges) -> Self {
 		Self {
@@ -56,15 +74,19 @@ impl Manifest {
 	}
 }
 
+/// A cell of an aggregate of format 2.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell {
+	/// What format 1 has too.
 	pub base: super::Cell,
+	/// The height profile. Its counts add up to the systems of the cell.
 	pub heights: Heights,
 }
 
+/// A decoded tile of format 2.
 pub type Tile = super::Decoded<Cell>;
 
-/// Return the band containing a finite Y coordinate.
+/// The band that a height in light-years lies in, or `None` if it is not finite.
 #[must_use]
 pub fn band(y: f32) -> Option<usize> {
 	y.is_finite()
@@ -79,8 +101,9 @@ pub(super) fn check_total(heights: &Heights, systems: u32) -> Result<()> {
 	Ok(())
 }
 
-/// Full-precision moments and counts for one global cell, before leaf truncation.
-/// Private fields keep every component bounded by the u32 cell total.
+/// The counts of a cell while a build adds systems to it.
+///
+/// Its functions check the counts, so that the cell always fits the format.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CellSum {
 	base: super::CellSum,
@@ -88,16 +111,16 @@ pub struct CellSum {
 }
 
 impl CellSum {
-	/// Expose the original summary and fixed-size counts for checkpoint writers.
+	/// The parts of the sums, for a program that saves them in its working files.
 	#[must_use]
 	pub fn parts(&self) -> (&super::CellSum, &Heights) {
 		(&self.base, &self.heights)
 	}
 
-	/// Restore a nonempty cell from a versioned checkpoint.
+	/// Puts the sums together again from [`parts`](Self::parts).
 	///
 	/// # Errors
-	/// Rejects invalid statistics, inconsistent counts or values outside the format.
+	/// Returns an error if the parts are empty, damaged or do not fit each other.
 	pub fn from_parts(base: super::CellSum, heights: Heights) -> Result<Self> {
 		ensure!(
 			base.m2.is_finite() && base.m2 >= 0.,
@@ -109,10 +132,11 @@ impl CellSum {
 		Ok(Self { base, heights })
 	}
 
-	/// Adds a system at height `y` to the sums and to the height profile.
+	/// Adds a system at height `y` whose age is in `bucket`.
 	///
 	/// # Errors
-	/// Rejects nonfinite heights, invalid age buckets and overflowing counts.
+	/// Returns an error if the height is not finite, the bucket does not exist, or the
+	/// cell is full.
 	pub fn add(&mut self, y: f32, populated: bool, bucket: usize) -> Result<()> {
 		let index = band(y).context("nonfinite height")?;
 		ensure!(bucket < super::BUCKETS, "invalid age bucket");
@@ -125,10 +149,11 @@ impl CellSum {
 		Ok(())
 	}
 
-	/// Adds the sums and the height profile of another part of the cell.
+	/// Adds the systems of another part of the cell.
 	///
 	/// # Errors
-	/// Rejects a combined count above the u32 cell limit before changing either summary.
+	/// Returns an error if there would be more than the format can count. Nothing has
+	/// changed then.
 	pub fn merge(&mut self, other: &Self) -> Result<()> {
 		ensure!(
 			u32::try_from(self.base.systems + other.base.systems).is_ok(),
@@ -153,12 +178,13 @@ impl CellSum {
 	}
 }
 
+/// The cells of tiles at one level, by column and row counted over the whole map.
 pub type Summary = BTreeMap<(u32, u32), CellSum>;
 
-/// Merge each 2 × 2 block of global cells into its parent.
+/// Turns the cells of one level into those of the level above.
 ///
 /// # Errors
-/// Rejects overflowing parent cells.
+/// Returns an error if a cell would have more systems than the format can count.
 pub fn coarsen(summary: &Summary) -> Result<Summary> {
 	let mut out = Summary::new();
 	for (&(x, z), sum) in summary {
@@ -177,10 +203,11 @@ pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u
 	Ok(out)
 }
 
-/// Encodes an aggregate tile of format 2, with a height profile for each cell.
+/// The bytes of an aggregate of format 2, before compression.
 ///
 /// # Errors
-/// Rejects invalid format-1 columns and inconsistent height counts.
+/// Returns an error for what [`super::encode_aggregate`] refuses, and if a height profile
+/// does not add up to the systems of its cell.
 pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Vec<u8>> {
 	super::validate_aggregate(id, child_mask, cells.len())?;
 	let base: Vec<_> = cells.iter().map(|cell| cell.base).collect();
@@ -251,10 +278,10 @@ pub(super) fn read_cell(base: super::Cell, extra: &mut &[u8]) -> Result<Cell> {
 	Ok(Cell { base, heights })
 }
 
-/// Decodes a tile of format 2, and checks it.
+/// Reads and checks a tile of format 2, after [`super::decompress`].
 ///
 /// # Errors
-/// Rejects other versions, invalid columns and noncanonical or inconsistent runs.
+/// Returns an error for any malformed input, and for a tile of another format.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {
 	super::decode_as(
 		bytes,
@@ -265,10 +292,10 @@ pub fn decode(bytes: &[u8]) -> Result<Tile> {
 	)
 }
 
-/// Encodes an aggregate from a summary at `id`'s cell size.
+/// Makes an aggregate of format 2 from a summary, like [`super::aggregate_tile`].
 ///
 /// # Errors
-/// Rejects invalid summaries and cells outside this tile.
+/// Returns an error if a summary cell lies outside `id` or encoding fails.
 pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<Encoded> {
 	super::validate_aggregate(id, child_mask, summary.len())?;
 	let mut cells = Vec::with_capacity(summary.len());
@@ -291,10 +318,10 @@ pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<E
 	})
 }
 
-/// As [`super::leaf_tile`], in this format.
+/// Makes a leaf of format 2, like [`super::leaf_tile`].
 ///
 /// # Errors
-/// Returns an error if the retained records cannot be encoded.
+/// Returns an error if encoding fails.
 pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
 	let kept = &systems[..systems.len().min(MAX_LEAF_RECORDS)];
 	Ok(Encoded {
@@ -306,10 +333,11 @@ pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
 }
 
 impl Pyramid {
-	/// Summarize deduplicated rows before limiting leaf records.
+	/// Counts systems in the cells of tiles at `level`, for format 2.
 	///
 	/// # Errors
-	/// Rejects invalid levels, unplaced systems and overflowing cells.
+	/// Returns an error if the level does not exist, a system is outside the root tile,
+	/// or a cell is full.
 	pub fn summarize_v2(&self, systems: &[System], level: u8) -> Result<Summary> {
 		ensure!(level <= MAX_LEVEL, "invalid summary level");
 		let mut out = Summary::new();
@@ -324,10 +352,12 @@ impl Pyramid {
 		Ok(out)
 	}
 
-	/// Like [`Pyramid::subtree`], for sorted, unique rows of a format-2 generation.
+	/// Does the same as [`Pyramid::subtree`], in format 2.
 	///
 	/// # Errors
-	/// Returns an error if aggregation, encoding or emission fails.
+	/// Returns an error if a leaf would have systems that are not sorted or not unique, or if
+	/// encoding or `emit` fails. A system outside the root tile is an error too, unless `id`
+	/// itself becomes a leaf.
 	pub fn subtree_v2(
 		&self,
 		id: TileId,

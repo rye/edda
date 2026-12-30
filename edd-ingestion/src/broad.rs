@@ -1,4 +1,33 @@
-//! Operator-only bounded source progress, atomically composed with catalog merges.
+//! Runs over one Spansh file, which can go on after an interruption.
+//!
+//! The file can have up to 1 GiB on disk and 262,144 systems. So this is not for the dump of
+//! the whole galaxy, but for smaller ones. See [`Limits`].
+//!
+//! A *run* reads a file of systems from the start to the end. It adds the identity of each
+//! system to the catalog: its name, address and position. For the systems that its
+//! *selection* chooses, it adds the *detail* too: the bodies and their materials. This module
+//! keeps the plan and the progress of the runs in the database, and commits their parts. The
+//! program that reads the file is `eddington broad-scan` in `edd-importer`.
+//!
+//! # The course of a run
+//!
+//! 1. Reserve room with [`begin_acquisition`](crate::begin_acquisition), and fix a [`Plan`].
+//! 2. [`begin`] starts the run, or resumes an earlier one.
+//! 3. [`commit_chunk`] merges up to 64 records at a time. Their facts and the new
+//!    [`Progress`] are one transaction.
+//! 4. [`complete`] ends the run when the file was read and verified to its end, or [`fail`]
+//!    when something went wrong.
+//! 5. Release the reservation with [`finish_acquisition`](crate::finish_acquisition).
+//!
+//! # Going on after an interruption
+//!
+//! There is no way to jump into the middle of a compressed file. A resumed run reads the file
+//! from the start again, and doesn't merge the first [`Progress::committed_records`] a second
+//! time. The caller has to compute [`Progress::prefix_sha256`] over them again and compare
+//! it, so that the run can't go on with another file.
+//!
+//! A complete run doesn't mean that the catalog has all detail of the selection. Systems that
+//! went over a limit are only counted, as [`Progress::deferred_systems`].
 use crate::{AcquisitionReservation, digest, lock};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -7,16 +36,34 @@ use sqlx::{Connection, PgConnection, Row};
 use std::path::Path;
 use uuid::Uuid;
 
+/// What a run may read and merge at most.
+///
+/// The defaults are for a file of up to 64 MiB. [`validate`](Self::validate) checks the
+/// ranges.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
+	/// The most systems that the file may have, 1 to 262,144, which is the default.
+	///
+	/// It is not a way to read only a part: `edd-importer` fails a run whose file has more.
 	pub max_records: u64,
+	/// The size limit of the file as it is on disk, usually compressed, in bytes: up to 1
+	/// GiB. The default is 64 MiB.
 	pub max_input_bytes: u64,
+	/// The size limit of one decompressed record in bytes: up to 16 MiB, which is the
+	/// default.
 	pub max_record_bytes: u64,
+	/// The most records that are merged in one transaction: 1 to 64. The default is 32.
 	pub chunk_records: u64,
+	/// The size limit of the normalized records of one chunk in bytes: 1 KiB to 4 MiB. The
+	/// default is 1 MiB.
 	pub chunk_bytes: u64,
+	/// How many systems may get detail in the whole run: 1 to 262,144. The default is 4,096.
 	pub max_detail_systems: u64,
+	/// How many bodies may be added in the whole run: 1 to 1,000,000. The default is 100,000.
 	pub max_detail_bodies: u64,
+	/// The size limit of the normalized detail of the whole run in bytes: up to 64 MiB, which
+	/// is the default.
 	pub max_detail_bytes: u64,
 }
 impl Default for Limits {
@@ -34,10 +81,11 @@ impl Default for Limits {
 	}
 }
 impl Limits {
-	/// Checks the limits against the supported ranges.
+	/// Checks that each limit is in its range.
 	///
 	/// # Errors
-	/// Returns an error if input, chunk, or detail limits exceed the supported ranges.
+	///
+	/// Returns an error if one is not.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(1..=262_144).contains(&self.max_records)
@@ -56,12 +104,23 @@ impl Limits {
 		Ok(())
 	}
 }
+/// What a run will do. It is fixed when the run begins.
+///
+/// A resumed run keeps its plan, even if the policies that it was made from have changed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+	/// The version of this structure: 1.
 	pub schema_version: u32,
+	/// The rule for which systems get detail, as a JSON object with `schema_version` 1.
+	///
+	/// `edd-importer` stores a `FrozenScanSelection` of `edd-cache` here. This crate checks
+	/// only the version, and the size of the whole plan.
 	pub selection: Value,
+	/// The limits of the run.
 	pub limits: Limits,
+	/// The revision of the [`ResourcePolicy`](crate::ResourcePolicy) that the reservation is
+	/// under.
 	pub resource_policy_revision: i64,
 }
 impl Plan {
@@ -83,14 +142,30 @@ impl Plan {
 		Ok(())
 	}
 }
+/// How far a run is. The counters are from the start of the run, and include earlier
+/// attempts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Progress {
+	/// How many records of the file have been merged, from the first one on.
 	pub committed_records: u64,
+	/// How many chunks have been merged.
 	pub committed_chunks: u64,
+	/// A checksum over these records, in hexadecimal. With it a resumed run proves that it
+	/// reads the same file.
+	///
+	/// This crate only stores it. `edd-importer` computes the SHA-256 over the normalized
+	/// records with their bodies, each as JSON and a line feed. At the start of a run it is
+	/// that of no bytes.
 	pub prefix_sha256: String,
+	/// How many systems got detail.
 	pub admitted_systems: u64,
+	/// How many bodies came with it.
 	pub admitted_bodies: u64,
+	/// The size of the normalized detail in bytes.
 	pub admitted_bytes: u64,
+	/// How many systems were chosen, but got no detail because of a limit.
+	///
+	/// Their identity is in the catalog like that of the others.
 	pub deferred_systems: u64,
 }
 impl Default for Progress {
@@ -111,26 +186,50 @@ impl Default for Progress {
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum RunState {
+	/// The run has begun and not ended. It can also be the state of a run whose program has
+	/// crashed.
 	Running,
-	/// It can be resumed.
+	/// The run ended early. It can be resumed.
 	Failed,
-	/// The source was read and verified to its end.
+	/// The file was read and verified to its end.
 	Complete,
 }
+/// A run as the database has it.
 #[derive(Debug, Clone)]
 pub struct Run {
+	/// The ID of the run.
 	pub id: Uuid,
+	/// The SHA-256 of the file as it is on disk, in lowercase hexadecimal.
 	pub artifact_sha256: String,
+	/// The revision of the normalizer that reads the records. A run can be resumed only with
+	/// the same one.
 	pub revision: u32,
+	/// What the run will do.
 	pub plan: Plan,
+	/// The checksum of the plan, as the database computed it from its copy.
 	pub plan_sha256: String,
+	/// Whether somebody has to approve the run before it can go on, because the database was
+	/// restored from a backup.
+	///
+	/// See [`review_restored`](crate::broad_restore::review_restored).
 	pub restore_review_required: bool,
+	/// The revision of the resource policy that was approved in that review.
+	///
+	/// It then counts instead of [`Plan::resource_policy_revision`]. `None` if there was no
+	/// such review, or it is still to come.
 	pub resume_resource_policy_revision: Option<i64>,
+	/// Which attempt the run belongs to: the ID of its [`AcquisitionReservation`].
+	///
+	/// After a restore it is a random ID that no reservation has.
 	pub execution_token: Uuid,
-	/// Every resume and restore of the run raises this number, so an older process
-	/// can no longer commit chunks.
+	/// The number of the attempt.
+	///
+	/// Each resume, restore and review raises it, so an older process can no longer commit
+	/// chunks.
 	pub fence: i64,
+	/// What became of the run.
 	pub state: RunState,
+	/// How far the run is.
 	pub progress: Progress,
 }
 fn from_row(row: &sqlx::postgres::PgRow) -> Result<Run> {
@@ -166,15 +265,28 @@ const ROW: &str = "SELECT *,id::text AS run_id_text,execution_token::text AS exe
 /// Reads a run and its progress.
 ///
 /// # Errors
-/// Returns an error if the run is absent, unreadable, or its stored plan fails validation.
+///
+/// Returns an error if there is no such run, its plan is not valid or has been changed, or
+/// the database fails.
 pub async fn read(db: &mut PgConnection, id: Uuid) -> Result<Run> {
 	from_row(&sqlx::query(ROW).bind(id.to_string()).fetch_one(db).await?)
 }
-/// Starts a run with a plan, or resumes one that has not finished.
+/// Starts a run with a plan, or resumes one that is not complete.
+///
+/// `artifact` is the SHA-256 of the Spansh file, and `revision` that of the normalizer. A new run
+/// needs `plan`. To resume one, give its ID as `resume`, and the plan is ignored. The run
+/// then belongs to the reservation `guard`. The login needs the rights of the database owner.
 ///
 /// # Errors
-/// Returns an error for an invalid artifact, plan, reservation, or resume state, or on
-/// database failure.
+///
+/// Returns an error if the values or the reservation are not valid, there are already 128
+/// runs, or the database fails. See [the limits](crate#limits-that-count-finished-work) for
+/// how to make room. A run can't be resumed if, for example:
+///
+/// - it is complete, or has another file or normalizer,
+/// - the reservation of its last attempt was not released,
+/// - the reservation is under another revision of the resource policy,
+/// - the database was restored, and nobody has reviewed the run.
 pub async fn begin(
 	db: &mut PgConnection,
 	artifact: &str,
@@ -253,10 +365,18 @@ pub async fn begin(
 	tx.commit().await?;
 	read(db, id).await
 }
+/// The next part of a run.
+///
+/// `identities` and `details` are directories with a `manifest.json` and a `systems.jsonl`,
+/// similar to a prepared source.
 #[derive(Debug)]
 pub struct Chunk<'a> {
+	/// The directory with all systems of the chunk, without their bodies.
 	pub identities: &'a Path,
+	/// The directory with those systems that get detail. `None` if there is none in this
+	/// chunk.
 	pub details: Option<&'a Path>,
+	/// The progress of the run after this chunk.
 	pub progress: &'a Progress,
 }
 fn check_progress(run: &Run, next: &Progress) -> Result<()> {
@@ -329,9 +449,15 @@ fn broad_progress_rejects_overflowing_deferred_count() {
 
 /// Merges the next chunk into the catalog, and saves the progress with it.
 ///
+/// It first measures the disk with [`observe_resources`](crate::observe_resources). The
+/// merge, the progress and a last check of the reservation are one transaction. On success it
+/// updates `run`.
+///
 /// # Errors
-/// Returns an error if the checkpoint, resource observation, acquisition fence, or catalog
-/// transaction fails.
+///
+/// Returns an error, and merges nothing, if the progress doesn't follow the last one or goes
+/// over a limit, the resources or the reservation don't allow it, another attempt has taken
+/// over the run, or the merge fails.
 pub async fn commit_chunk(
 	db: &mut PgConnection,
 	run: &mut Run,
@@ -381,11 +507,15 @@ pub async fn commit_chunk(
 	run.progress = p.clone();
 	Ok(())
 }
-/// Marks a run as complete, once its source has been read and verified to the end.
+/// Marks a run as complete, once the caller has read and verified its file to the end.
+///
+/// `verified_source_bytes` is the size of the file on disk.
 ///
 /// # Errors
-/// Returns an error if verified bytes exceed the frozen budget, resource or fence checks
-/// fail, or the database update fails.
+///
+/// Returns an error if the file is larger than the plan allows, the resources or the
+/// reservation don't allow it, the run is no longer in the state that `run` says, or the
+/// database fails.
 pub async fn complete(
 	db: &mut PgConnection,
 	run: &mut Run,
@@ -412,13 +542,21 @@ pub async fn complete(
 }
 /// Marks a run as failed, with a code for the reason. It can be resumed.
 ///
+/// `reason` has up to 64 lowercase ASCII letters, digits and `_`. If another attempt has
+/// taken over the run, or it has ended, nothing changes, and the function still returns `Ok`.
+///
 /// # Errors
-/// Returns an error if the reason code is invalid or the database update fails.
+///
+/// Returns an error if the code is not allowed, or the database fails.
 pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> {
 	crate::code(reason, 64)?;
 	sqlx::query("UPDATE edda_ingestion.broad_scan_run SET state='failed',reason=$4,updated_at=clock_timestamp() WHERE id=$1::text::uuid AND execution_token=$2::text::uuid AND fence=$3 AND state='running'").bind(run.id.to_string()).bind(run.execution_token.to_string()).bind(run.fence).bind(reason).execute(db).await?;
 	Ok(())
 }
+/// A run as JSON for the operator: its state, progress, limits and versions.
+///
+/// It leaves out the selection, because that can show where a commander is. `coverage` is
+/// `partial` even for a complete run.
 #[must_use]
 pub fn report(run: &Run) -> Value {
 	json!({"run_id":run.id.to_string(),"state":run.state,"verified_eof":run.state==RunState::Complete,"fence":run.fence,"artifact_sha256":run.artifact_sha256,"normalizer_revision":run.revision,"plan_sha256":run.plan_sha256,"restore_review_required":run.restore_review_required,"progress":run.progress,"limits":run.plan.limits,"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),"original_resource_policy_revision":run.plan.resource_policy_revision,"coverage":"partial","frozen_policy_revision":run.plan.selection["policy_revision"],"frozen_interest_revision":run.plan.selection["interest_revision"],"source_resume":"replay_from_zero_verified_prefix","retained_source_copy":false})

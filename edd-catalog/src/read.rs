@@ -1,4 +1,14 @@
-//! Bounded consistent public lookups. No source calls, private reads or writes.
+//! Finds systems and bodies in the material catalog, with the sources of what it says.
+//!
+//! - [`resolve_system`] finds the system that a name, an address or a provider's ID
+//!   means.
+//! - [`read_system`] and [`read_body`] return what the catalog knows, as JSON for a
+//!   client.
+//! - [`read_route_body_lists`] returns the bodies of a few systems at once.
+//!
+//! Each call reads one state of the catalog, and starts its own transaction. The
+//! connection must not be inside one already. Times in the answers are in UTC, in
+//! PostgreSQL's text form.
 use crate::catalog_generation;
 use anyhow::{Context, Result, ensure};
 use edd_domain::{GameBodyId, PositionLy, SystemAddress};
@@ -6,17 +16,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
+/// How a caller names a system.
+///
+/// In JSON the field `kind` is `address`, `name` or `provider`, beside the other fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SystemSelector {
+	/// The system with this address.
 	Address {
+		/// The game's number of the system.
 		system_address: SystemAddress,
 	},
+	/// The systems that have this name, or had it in some source.
 	Name {
+		/// The whole name, up to 512 bytes. Case is ignored.
 		name: String,
 	},
+	/// The system that a provider knows by this ID.
 	Provider {
+		/// Either `edsm` or `spansh`.
 		provider: String,
+		/// `id:` with the provider's own ID, such as `id:4532`, or `id64:` with the
+		/// game's number of the system, such as `id64:1419260217731`. Up to 260 bytes.
 		external_key: String,
 	},
 }
@@ -59,43 +80,61 @@ pub(crate) async fn transaction(db: &mut PgConnection) -> Result<Transaction<'_,
 /// A system in the catalog that a selector fits.
 #[derive(Debug, Serialize)]
 pub struct SystemMatch {
+	/// The number of the system in the catalog. It is not the game's.
 	pub system_id: i64,
+	/// The game's number of the system.
 	pub system_address: SystemAddress,
+	/// The name that the catalog prefers. It can differ from the one that was searched.
 	pub name: String,
+	/// The position of the system, or `None` if no source gave one.
 	pub position_ly: Option<PositionLy>,
 }
 
-/// A source that reported a system without saying which one in the catalog it is.
+/// A record of a system whose game address the source did not state.
 #[derive(Debug, Serialize)]
 pub struct UnresolvedSource {
+	/// The artifact that the record is from.
 	pub artifact_key: String,
+	/// The source, `edsm` or `spansh`.
 	pub provider: String,
+	/// The ID of the system at that source, or `None` if the record has none.
 	pub provider_id: Option<String>,
+	/// The name in the record, or `None` if it has none.
 	pub reported_name: Option<String>,
+	/// A code that says what the record lacked, for example
+	/// `unresolved_provider_system_identity`.
 	pub reason: String,
 }
 
-/// What the catalog knows about a selector.
+/// What the catalog knows about a [`SystemSelector`].
 #[derive(Debug)]
 pub enum LookupOutcome {
+	/// Exactly one system fits.
 	Resolved(SystemMatch),
+	/// The catalog has nothing that fits.
 	NotFound,
-	/// No system fits, but sources reported one that would.
+	/// No system fits, but there are records of one that nobody could identify.
 	Unresolved {
+		/// The records, up to the limit of the call.
 		sources: Vec<UnresolvedSource>,
+		/// Whether there are more records.
 		has_more: bool,
 	},
 	/// Several systems fit.
 	Ambiguous {
+		/// The systems, up to the limit of the call.
 		alternatives: Vec<SystemMatch>,
+		/// Whether there are more systems.
 		has_more: bool,
 	},
 }
 
-/// The answer to a lookup, and the catalog that gave it.
+/// What [`resolve_system`] found.
 #[derive(Debug)]
 pub struct SystemLookup {
+	/// The catalog generation that the answer is from.
 	pub catalog_generation: i64,
+	/// What was found.
 	pub outcome: LookupOutcome,
 }
 
@@ -225,9 +264,12 @@ async fn resolve_in(
 }
 /// Finds the system that a selector means.
 ///
+/// `limit` is the most alternatives to return, from 1 to 100.
+///
 /// # Errors
 ///
-/// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
+/// Returns an error if the selector or the limit is invalid, or if the database read
+/// fails.
 pub async fn resolve_system(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -250,16 +292,28 @@ async fn point_coverage(db: &mut PgConnection, system: i64) -> Result<Value> {
 		json!({"status":if scopes.is_empty(){"unhydrated"}else{"partial"},"source_tiers":scopes,"has_more":has_more,"scope":"explicit public system only; no complete regional/game coverage claim"}),
 	)
 }
-/// Reads what the catalog knows about a system, with at most `limit` of its bodies, as
-/// JSON.
+/// Reads what the catalog knows about a system, as JSON.
+///
+/// `limit`, from 1 to 100, is both the most bodies and the most alternatives to return.
+///
+/// The answer is an object. These keys are always there:
+///
+/// - `status`: `resolved`, `ambiguous`, `unresolved` or `not_found`, as in
+///   [`LookupOutcome`].
+/// - `alternatives`: the systems that fit. For `resolved` it is the one system.
+/// - `has_more`: whether more systems fit than `alternatives` lists.
+/// - `selector`, `catalog_generation` and `identity_policy`.
+///
+/// For `resolved` there are also `bodies`, `bodies_have_more`, `name_evidence`,
+/// `position_evidence` and `coverage`. Each entry of `bodies` has `game_body_id`,
+/// `body_address`, `name`, `observed_at` and `detail_status`, which is `retained` or
+/// `unavailable`. For `unresolved` there are `unresolved_sources` and
+/// `unresolved_have_more`.
 ///
 /// # Errors
 ///
-/// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
-///
-/// # Panics
-///
-/// Panics if the database returns a row that does not match the expected catalog schema.
+/// Returns an error if the selector or the limit is invalid, or if the database read
+/// fails.
 pub async fn read_system(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -287,13 +341,30 @@ pub async fn read_system(
 }
 /// Reads what the catalog knows about one body of a system, as JSON.
 ///
+/// `body` is the game's number of the body within its system. The answer is like the one
+/// of [`read_system`], but for `resolved` it adds only `body` and `coverage`. The object
+/// `body` has these keys:
+///
+/// - `game_body_id`: the number that was asked for.
+/// - `detail_status`: `retained`, `unavailable` if the catalog knows only the identity of
+///   the body, or `not_found` if not even that. The keys below are then missing.
+/// - `name` and `body_address`.
+/// - `attributes`: an object, or null without details.
+/// - `materials`: a list of objects with `key`, `percent` and `grade`, or null if they are
+///   not known.
+/// - `material_status`: `complete`, `partial` if some materials have an unknown name,
+///   `unknown` if the source gave none, `unhydrated`, `evicted` or `unavailable`.
+/// - `unresolved_materials`: at most 100 of the materials with an unknown name.
+///   `unresolved_materials_have_more` says whether there are more. Without details both
+///   are missing.
+/// - `evidence` and `name_evidence`: the sources of the details and of the name.
+/// - `conflicts`: an object that says how many observations of the body there are, and
+///   whether their attributes or their material values differ.
+///
 /// # Errors
 ///
-/// Returns an error if the selector or the body ID is invalid, or the catalog lookup fails.
-///
-/// # Panics
-///
-/// Panics if the database returns a row that does not match the expected catalog schema.
+/// Returns an error if the selector or the body ID is invalid, or if the database read
+/// fails.
 pub async fn read_body(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -357,29 +428,51 @@ pub async fn read_body(
 	Ok(outcome.into_response(selector, generation, details))
 }
 
+/// The most systems that one call of [`read_route_body_lists`] accepts.
 pub const MAX_ROUTE_SYSTEMS: usize = 8;
+/// The most bodies that [`read_route_body_lists`] returns for a system.
 pub const MAX_ROUTE_BODIES_PER_SYSTEM: usize = 100;
 
+/// A body in a [`RouteBodyList`].
 #[derive(Debug)]
 pub struct RouteBody {
+	/// The game's number of the body, unique only within its system.
 	pub body_id: u64,
+	/// The name of the body, cut to 128 characters.
 	pub name: String,
+	/// The class of the body in the words of the source, for example `Neutron Star`.
+	///
+	/// It is `None` if the source does not state it, or if the catalog has no details of
+	/// the body.
 	pub sub_type: Option<String>,
+	/// When the source last updated its record of the body.
+	///
+	/// It is `None` if the source does not say, or if the catalog has no details.
 	pub observed_at: Option<String>,
 }
 
+/// The bodies that the catalog knows in one system.
 #[derive(Debug)]
 pub struct RouteBodyList {
+	/// The bodies by their ID, at most [`MAX_ROUTE_BODIES_PER_SYSTEM`].
 	pub bodies: Vec<RouteBody>,
+	/// Whether a source gave all details of the bodies that it lists, and each has a
+	/// class.
+	///
+	/// Only then does the list show which of these bodies are neutron stars, for example.
+	/// The system can still have bodies that the source does not know.
 	pub source_complete: bool,
+	/// Whether the catalog has more bodies than were returned.
 	pub truncated: bool,
 }
 
-/// Read bounded body lists under one catalog snapshot. A complete tier describes
-/// the retained source's fields, with no assertion about bodies absent upstream.
+/// Reads the bodies of a few systems, for example of the next jumps of a route.
+///
+/// The result has no entry for a system that the catalog does not know.
 ///
 /// # Errors
-/// Returns an error if the address count exceeds the route limit or the catalog lookup fails.
+/// Returns an error if there are more than [`MAX_ROUTE_SYSTEMS`] addresses, or if the
+/// database read fails.
 pub async fn read_route_body_lists(
 	db: &mut PgConnection,
 	addresses: &[SystemAddress],

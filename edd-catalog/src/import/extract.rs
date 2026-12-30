@@ -19,30 +19,47 @@ const MAX_SYSTEMS: u64 = 64;
 const MAX_CHUNK_BODIES: u64 = 1024;
 const MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Merges a prepared extract into the catalog, without the systems it already has from it.
+/// Imports all systems of an extract, with all their details.
+///
+/// `directory` is the prepared source. The number of its systems has no limit, so this
+/// also accepts an extract that is too large for the queue of `edd-ingestion`. The import
+/// is one transaction.
+///
+/// Systems that the catalog still has from the same artifact are skipped, so it is cheap
+/// to repeat an import. Details that were evicted since are imported again.
+///
+/// Records without a game identity are kept aside and counted in the receipt. If another
+/// import makes the identity known, use [`reconcile_extract`] with this extract.
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source or its manifest is invalid, the catalog
-/// generation is exhausted, or the import transaction fails.
+/// Returns an error if the extract is damaged or inconsistent, contradicts what the
+/// catalog knows about the identity of a system or body, or if the database fails.
+/// Nothing has changed then.
 pub async fn load_extract(db: &mut PgConnection, directory: &Path) -> Result<ImportReceipt> {
 	import(db, directory, Mode::Everything).await
 }
-/// Merges every system again, also those that the catalog already has.
+/// Imports all systems of an extract again, also those that the catalog still has.
+///
+/// It differs from [`load_extract`] only in that. Use it when records of an earlier
+/// import had no game identity, and a later import has made it known.
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source or its manifest is invalid, the catalog
-/// generation is exhausted, or the import transaction fails.
+/// Returns the errors of [`load_extract`].
 pub async fn reconcile_extract(db: &mut PgConnection, directory: &Path) -> Result<ImportReceipt> {
 	import(db, directory, Mode::Reconcile).await
 }
-/// Merges the selected systems of a prepared extract into the catalog.
+/// Imports only the selected systems of an extract, and only up to the selected tier.
+///
+/// It checks the whole extract nevertheless. Otherwise it does the same as
+/// [`load_extract`], but the import does not count for
+/// [`coverage_for_region`](crate::coverage_for_region).
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
-/// generation is exhausted, or the import transaction fails.
+/// Returns the errors of [`load_extract`], and an error if the extract does not fit the
+/// [`ExtractSelection`].
 pub async fn load_scoped_extract(
 	db: &mut PgConnection,
 	directory: &Path,
@@ -51,23 +68,28 @@ pub async fn load_scoped_extract(
 	selection.validate()?;
 	import(db, directory, Mode::Selection(selection)).await
 }
+/// What a chunk for [`load_broad_chunk`] has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BroadChunkKind {
+	/// Names and positions of systems, without their bodies.
 	Identities,
+	/// The bodies of systems, with their materials.
 	Details,
 }
-/// Merges a chunk of a source that has not been read to its end, for an operator's broad
-/// scan.
+/// Imports one chunk of a source that is still being read.
 ///
-/// A bounded derived prefix is never passed off as a completed upstream source, and
-/// identity-only merges cannot replace an existing body projection. Runtime leased-worker
-/// semantics are unchanged.
+/// The broad scan of `edd-ingestion` reads a whole dump and passes it on in such chunks.
+/// A chunk is an extract with at most 64 systems, 1,024 bodies and 4 MiB of records.
+/// Coverage of its systems is never `complete`, because the source was not read to its
+/// end.
+///
+/// Each chunk becomes an artifact of its own. `artifact_sha256` is not the key of that
+/// artifact, but the digest of the source file that the chunk must come from.
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source or its manifest is invalid, does not match
-/// `kind` or `artifact_sha256`, or exceeds the limits of a chunk, if the catalog generation
-/// is exhausted, or if the import transaction fails.
+/// Returns the errors of [`load_extract`], and an error if the chunk is too large or does
+/// not match `kind` or `artifact_sha256`.
 pub async fn load_broad_chunk(
 	db: &mut PgConnection,
 	directory: &Path,

@@ -1,43 +1,60 @@
-//! Bounded public read ports for cache policy. No policy/private SQL lives here.
+//! What `edd-cache` reads to find the systems that need an import.
+//!
+//! A [`Neighborhood`] describes the area, and its functions read the systems there. These
+//! reads start no transaction, so that the cache can use them inside its own.
 use anyhow::{Context, Result, ensure};
 use edd_domain::{DetailTier, PositionLy, SystemAddress, SystemId};
 use sqlx::{PgConnection, Row};
 
+/// A system of the catalog, as the cache sees it.
 #[derive(Debug, Clone)]
 pub struct CacheSystem {
+	/// The number of the system in the catalog. It is not the game's.
 	pub id: SystemId,
+	/// The game's number of the system.
 	pub address: SystemAddress,
+	/// The position of the system. A [`Neighborhood`] finds only systems that have one.
 	pub position: Option<PositionLy>,
+	/// Whether the details of [`Neighborhood::tier`] are missing.
+	///
+	/// They are missing if no artifact has at least partial coverage of the tier with a
+	/// new enough normalizer revision. Coverage that a newer revision has replaced does
+	/// not count.
 	pub needs_work: bool,
 }
-/// The systems around a point that the cache cares about.
+/// An area around a point, and the detail that its systems should have.
 #[derive(Debug, Clone, Copy)]
 pub struct Neighborhood {
+	/// The middle of the area, in the game's galactic coordinates.
 	pub center: PositionLy,
+	/// The radius in light-years, from 0 to 1,000.
 	pub radius_ly: f64,
-	/// The details that a system needs.
+	/// The detail that a system should have.
 	pub tier: DetailTier,
-	/// Details from an older normalizer don't count.
+	/// The least normalizer revision that counts, from 1 to 65,535.
+	///
+	/// Details from an older one count as missing.
 	pub minimum_normalizer_revision: u32,
-	/// The most systems to return.
+	/// The most systems to return, from 1 to 100,000.
 	pub max_systems: u32,
 }
-/// Systems, the nearest first.
+/// The systems of a [`Neighborhood`], the nearest first.
 #[derive(Debug, Clone)]
 pub struct Neighbors {
+	/// The systems, at most [`Neighborhood::max_systems`].
 	pub systems: Vec<CacheSystem>,
-	/// There were more than the limit.
+	/// Whether there were more systems than that.
 	pub truncated: bool,
 }
 impl Neighborhood {
-	/// All systems.
+	/// Reads all systems in the area, whether they need work or not.
 	///
 	/// # Errors
 	/// Returns an error if a limit is out of range, or the database read fails.
 	pub async fn read_systems(self, db: &mut PgConnection) -> Result<Neighbors> {
 		self.read(db, false).await
 	}
-	/// Only the systems that miss details.
+	/// Reads only the systems that [need work](CacheSystem::needs_work).
 	///
 	/// # Errors
 	/// Returns an error if a limit is out of range, or the database read fails.
@@ -82,12 +99,14 @@ impl Neighborhood {
 		Ok(Neighbors { systems, truncated })
 	}
 }
-/// Reads the addresses of systems, sorted by system ID and not in the order of `ids`.
+/// Turns the catalog's numbers of systems into the game's.
+///
+/// The result is sorted by the catalog's number and not in the order of `ids`.
 ///
 /// # Errors
 ///
-/// Returns an error if the ID scope is out of bounds, the query fails, or a returned address
-/// is invalid.
+/// Returns an error if an ID is unknown or occurs twice, if there are more than 100,000,
+/// or if the database read fails.
 pub async fn addresses_for_ids(
 	db: &mut PgConnection,
 	ids: &[SystemId],

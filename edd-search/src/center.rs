@@ -1,22 +1,38 @@
-//! What a public system means as the center of a search.
+//! Turns a system that a client names into the center of a search.
 use anyhow::{Result, ensure};
 use edd_domain::{PositionLy, SystemAddress};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// How many systems of the same name [`resolve_public_center`] accepts and lists at most.
+///
+/// Use it as the limit of the lookup.
 pub const MAX_CENTER_ALTERNATIVES: u32 = 20;
+/// How a client names the system in the middle of a search.
+///
+/// In JSON the field `kind` is `system_address` or `system_name`, beside the field of
+/// that name or `name`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PublicCenterSelector {
-	SystemAddress { system_address: SystemAddress },
-	SystemName { name: String },
+	/// The system with this address.
+	SystemAddress {
+		/// The game's number of the system.
+		system_address: SystemAddress,
+	},
+	/// The system with this name. Several systems can have the same one.
+	SystemName {
+		/// The name: 1 to 512 bytes, not only spaces, and without control characters.
+		name: String,
+	},
 }
 impl PublicCenterSelector {
-	/// Checks the name, if the center has one.
+	/// Checks the name. An address needs no check.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the center name falls outside its allowed text bounds.
+	/// Returns an error if the name is outside the bounds of
+	/// [`PublicCenterSelector::SystemName`].
 	pub fn validate(&self) -> Result<()> {
 		if let Self::SystemName { name } = self {
 			ensure!(
@@ -27,20 +43,40 @@ impl PublicCenterSelector {
 		Ok(())
 	}
 }
+/// What [`resolve_public_center`] makes of a lookup.
 #[derive(Debug)]
 pub enum PublicCenterResolution {
+	/// The system is known, and so is its position. A search can start.
 	Resolved {
+		/// The position of the system, for
+		/// [`MaterialQuery::center`](crate::MaterialQuery::center).
 		position: PositionLy,
+		/// The catalog generation in which the system was looked up.
+		///
+		/// Put it into
+		/// [`MaterialQuery::resolved_center_generation`](crate::MaterialQuery::resolved_center_generation).
 		catalog_generation: i64,
+		/// A JSON object about the system, to show to the client beside the results.
+		///
+		/// It has for example the address, the name and the selector.
 		metadata: Value,
 	},
+	/// There is no center, so do not search. Send this JSON object to the client as the
+	/// answer.
+	///
+	/// Its `status` is `center_ambiguous` if several systems have the name, and otherwise
+	/// `center_unavailable`. Its `center_resolution` has a `reason` and the
+	/// `alternatives` to choose from.
 	Unavailable(Value),
 }
-/// A system that the catalog found for a selector.
+/// A system that the catalog found for a [`PublicCenterSelector`].
 #[derive(Debug, Serialize)]
 pub struct PublicCenterAlternative {
+	/// The game's number of the system.
 	pub system_address: SystemAddress,
+	/// The name of the system in the catalog.
 	pub name: String,
+	/// The position of the system, or `None` if the catalog does not know it.
 	pub position_ly: Option<PositionLy>,
 }
 impl PublicCenterAlternative {
@@ -58,28 +94,40 @@ impl PublicCenterAlternative {
 /// What the catalog knows about a selected system.
 #[derive(Debug)]
 pub enum PublicCenterMatch {
+	/// Exactly one system fits. Its position may still be unknown.
 	Resolved(PublicCenterAlternative),
-	/// Several systems fit; at most [`MAX_CENTER_ALTERNATIVES`] are given.
+	/// Several systems fit the name.
 	Ambiguous {
+		/// The systems, at most [`MAX_CENTER_ALTERNATIVES`].
 		alternatives: Vec<PublicCenterAlternative>,
+		/// Whether there are more than those.
 		has_more: bool,
 	},
+	/// The catalog has no such system.
 	NotFound,
 	/// Sources reported such a system without saying which one it is.
 	Unresolved,
 }
 /// The catalog's answer to a [`PublicCenterSelector`].
+///
+/// A caller fills it from the result of `edd_catalog::read::resolve_system`.
 #[derive(Debug)]
 pub struct PublicCenterLookup {
+	/// The catalog generation in which the system was looked up.
 	pub catalog_generation: i64,
+	/// What was found.
 	pub found: PublicCenterMatch,
 }
-/// Turns what the catalog found into a center for a search, or into the answer that says why
-/// there is none.
+/// Turns a lookup into a center for a search, or into an answer that says why there is
+/// none.
+///
+/// It uses no database.
 ///
 /// # Errors
 ///
-/// Returns an error if the selector is invalid, or the catalog's evidence is out of bounds.
+/// Returns an error if the selector is invalid, or if the lookup is not a possible one.
+/// That is for example a negative generation, a position that is not finite, or more than
+/// [`MAX_CENTER_ALTERNATIVES`] systems.
 pub fn resolve_public_center(
 	selector: &PublicCenterSelector,
 	lookup: PublicCenterLookup,

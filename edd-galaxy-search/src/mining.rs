@@ -383,6 +383,21 @@ async fn collect(
 	Ok(found)
 }
 
+/// A farm that a player documented, and where its system is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DocumentedFarm {
+	/// Always `documented_farm`, unlike the evidence for a candidate.
+	pub evidence: &'static str,
+	pub farm: &'static farming::Farm,
+	/// Always false: nobody checks these reports in the game.
+	pub verified_by_eddington: bool,
+	/// A decimal string. Null if no source has reported the system.
+	pub system_address: Option<String>,
+	pub position_ly: Option<[f64; 3]>,
+	/// From the center of the search, rounded to hundredths.
+	pub distance_ly: Option<f64>,
+}
+
 /// Bodies to farm a raw material on, and the farms that players documented.
 #[derive(Clone, Debug, Serialize)]
 pub struct Farms {
@@ -395,7 +410,7 @@ pub struct Farms {
 	/// How the material is collected on candidates, with sources, if known.
 	pub method: Option<&'static farming::Pool>,
 	/// Places that players reported, within the radius or not located.
-	pub documented_farms: Vec<Value>,
+	pub documented_farms: Vec<DocumentedFarm>,
 	/// False if time ran out while locating the documented farms.
 	pub farm_lookup_complete: bool,
 }
@@ -477,17 +492,17 @@ pub async fn find_material_farms(
 		if distance.is_some_and(|distance| distance > near.radius_ly) {
 			continue;
 		}
-		documented_farms.push(json!({
-			"evidence": "documented_farm",
-			"verified_by_eddington": false,
-			"system_address": place.map(|place| place.address.to_string()),
-			"position_ly": place.map(|place| place.position_ly),
-			"distance_ly": distance.map(|distance| (distance * 100.0).round() / 100.0),
-			"farm": farm,
-		}));
+		documented_farms.push(DocumentedFarm {
+			evidence: "documented_farm",
+			farm,
+			verified_by_eddington: false,
+			system_address: place.map(|place| place.address.to_string()),
+			position_ly: place.map(|place| place.position_ly),
+			distance_ly: distance.map(|distance| (distance * 100.0).round() / 100.0),
+		});
 	}
 	documented_farms.sort_by(|a, b| {
-		let at = |row: &Value| row["distance_ly"].as_f64().unwrap_or(f64::INFINITY);
+		let at = |farm: &DocumentedFarm| farm.distance_ly.unwrap_or(f64::INFINITY);
 		at(a).total_cmp(&at(b))
 	});
 	Ok(Farms {

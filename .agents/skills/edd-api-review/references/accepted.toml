@@ -1,0 +1,545 @@
+# Findings of the API review that were judged and stay as they are, for `--accepted`.
+#
+# A subject is exactly what the report shows, so a type that gains a field like those named
+# here is reported again. Add a group only with a reason that was checked in the code.
+
+[[accepted]]
+rule = "untyped-json"
+why = "The caller writes it, and the search never reads it. The HTTP API copies it into the answer as it is."
+reopen = "A search or another Rust caller decides something from it."
+subjects = [
+	"edd_galaxy_search::AnalyzedGenera (coverage)",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "One type holds the filter of every kind of search. `Candidate::read` checks it against the type of its kind and writes out every default. Callers store it, or compare it field by field in the same way for all kinds."
+reopen = "A caller reads a named field of one kind of filter."
+subjects = [
+	"edd_galaxy_search::qualify::Candidate::find",
+	"edd_galaxy_search::qualify::Candidate::request",
+	"edd_galaxy_search::qualify::Question (filter)",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "The rows go on to clients as they are, and a type for each search would repeat its SQL answer. In Rust, the crate itself reads some of the keys, above all for a tour, and the client in `eddington::peer` checks the address and the number of each body."
+reopen = "More code outside of the crate reads the rows by key. Then give that one search typed rows, as `find_carrier_materials` has."
+subjects = [
+	"edd_galaxy_search::Found (rows)",
+	"edd_galaxy_search::HotspotRings (rings)",
+	"edd_galaxy_search::Listed (systems)",
+	"edd_galaxy_search::Named (stations, bodies)",
+	"edd_galaxy_search::Opportunities (rows)",
+	"edd_galaxy_search::read_batch",
+	"edd_galaxy_search::read_history",
+	"edd_galaxy_search::read_station",
+	"edd_galaxy_search::read_system",
+	"edd_galaxy_search::read_systems",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "Its type belongs to `edd-cache`, which depends on `edd-ingestion`, and the hash of a plan covers its text."
+reopen = "The type of the selection moves to a crate below both."
+subjects = [
+	"edd_ingestion::broad::Plan (selection)",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "A backup stores the report, and a restore compares all of it."
+reopen = "A caller decides from more than `present`."
+subjects = [
+	"edd_private_journal::no_archive_mirror",
+	"edd_private_journal::verify_archive_mirror",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "It is JSON of a source: an event of the journal, a message or record of a public source, or a field that the model does not know. Its readers pick what they understand, and the rest has to survive."
+subjects = [
+	"edd_commander_state::Reading (event)",
+	"edd_eddn::decompress",
+	"edd_events::JournalEvent (payload)",
+	"edd_galaxy_model::report::Unmapped (value)",
+	"edd_sources::parse_public_json_record",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "Adapters copy it into their answers: the name, the address and the sequence, or the whole object. Everything that they calculate with is a typed field or `system_address()`."
+reopen = "A caller decides something from one of the fields."
+subjects = [
+	"edd_domain::confirmed_location::ConfirmedLocation (fields)",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "The parts that Rust reads are typed fields next to it. This one keeps the rest of the answer for those that print it or send it on."
+reopen = "Rust code reads a key of the rest."
+subjects = [
+	"edd_ingestion::ResourceAdmission (details)",
+	"edd_search::MaterialCoverage (source_tier_statuses, source_artifacts)",
+	"edd_search::MaterialPage (query_plan)",
+	"edd_search::PublicCenterResolution (Resolved::metadata, Unavailable::0)",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "The value is the exact stored form of a batch, whose digest covers it."
+reopen = "A caller builds or reads one of its keys."
+subjects = [
+	"edd_journal_archive::batch_value",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "A report of a command, a read or an administrative operation. Callers print it, store it or send it on."
+reopen = "Rust code reads a key of it. Then type that one, as `advance_receipt` is."
+subjects = [
+	"edd_cache::configure",
+	"edd_cache::interest_reconciliations",
+	"edd_cache::operator::execute",
+	"edd_cache::plan_watermark",
+	"edd_cache::reconcile_interest",
+	"edd_cache::select_watermark_plan",
+	"edd_cache::status",
+	"edd_cache::update_interest",
+	"edd_catalog::coverage_for_region",
+	"edd_catalog::coverage_for_system",
+	"edd_catalog::read::read_body",
+	"edd_catalog::read::read_system",
+	"edd_collector::Store::retry_rejections",
+	"edd_collector::Store::set_paused",
+	"edd_collector::Store::status",
+	"edd_commander::OnlineArchive::append",
+	"edd_commander::OnlineArchive::append_with_hook",
+	"edd_commander::OnlineArchive::recover",
+	"edd_commander::OnlineArchive::tick",
+	"edd_commander::abort_building_generations",
+	"edd_commander::activate_generation",
+	"edd_commander::activate_runtime_generation",
+	"edd_commander::bootstrap_archive",
+	"edd_commander::configure_profile",
+	"edd_commander::reclaim_generation_checkpoints",
+	"edd_commander::replay_generation",
+	"edd_commander::replay_generation_with",
+	"edd_commander::save_checkpoint",
+	"edd_commander::save_runtime_checkpoint",
+	"edd_commander::setup_parser_upgrade",
+	"edd_commander::setup_several_commanders",
+	"edd_galaxy_sync::map_numbers",
+	"edd_ingestion::WorkOutcome::report",
+	"edd_ingestion::broad::report",
+	"edd_ingestion::broad_restore::quiesce",
+	"edd_ingestion::broad_restore::review_restored",
+	"edd_ingestion::operator::execute",
+	"edd_ingestion::quiesce_restored_sources",
+	"edd_ingestion::status",
+	"edd_private_journal::status",
+	"edd_runtime::audit_commander_login",
+	"edd_runtime::authorize_commander_login",
+	"edd_runtime::authorize_login",
+	"edd_runtime::backup::backup",
+	"edd_runtime::backup::restore",
+	"edd_runtime::commander_abort_building_generations",
+	"edd_runtime::commander_lifecycle::execute",
+	"edd_runtime::commander_operator::execute",
+	"edd_runtime::commander_parser::execute",
+	"edd_runtime::commander_reclaim_generation_checkpoints",
+	"edd_runtime::commander_setup_parser_upgrade",
+	"edd_runtime::configure_commander_profile",
+	"edd_runtime::configure_roles",
+	"edd_runtime::operator::execute",
+	"edd_runtime::role_status",
+	"edd_runtime::storage",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "The game, a source or a client decides the words and can add new ones. An unknown one has to pass through."
+reopen = "Code decides something from a word that it only shows now, such as the kind of a mission or a rank."
+subjects = [
+	"edd_announcements::Observation (kind)",
+	"edd_body_context::Evidence (event_kind)",
+	"edd_collector::survey::Named (event)",
+	"edd_commander_state::event::Event (kind)",
+	"edd_commander_state::event_support::JournalEvent (kind)",
+	"edd_commander_state::event_support::find (kind)",
+	"edd_commander_state::missions::Mission (kind)",
+	"edd_commander_state::missions::Passengers (kind)",
+	"edd_commander_state::missions::Target (kind)",
+	"edd_commander_state::ranks::Rank (kind)",
+	"edd_domain::ParentReference (kind)",
+	"edd_domain::ProviderKey (entity_kind)",
+	"edd_event_narration::Narration (kind)",
+	"edd_events::JournalEvent (kind)",
+	"edd_events::valid_event_type (kind)",
+	"edd_events_client::Session (last_kind)",
+	"edd_events_client::sse::Frame (event)",
+	"edd_exploration_scoring::BodyEvidence (terraform_state)",
+	"edd_galaxy_search::Market (kind)",
+	"edd_galaxy_search::StationFacts (state)",
+	"edd_galaxy_search::opportunity::rules::Facts (Influence::state)",
+	"edd_ingest_api::private_views::Source (event_kind)",
+	"edd_mcp_server::push::store::Store (last_kind)",
+	"edd_mcp_server::sse::Decoder (kind)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "The reader has to understand a newer server or writer, so an unknown word is no error."
+reopen = "The answers get a version."
+subjects = [
+	"edd_collector::sending::Answer (status)",
+	"edd_events::StateSnapshot (topic)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "The parameter is part of the schema of a tool or an API, and is parsed once, where the request arrives. An enum in its place would change the schema and the message for a wrong value."
+reopen = "A second place compares the text."
+subjects = [
+	"edd_domain::query::ConstructionQuery (view)",
+	"edd_galaxy_search::qualify::classify (kind)",
+	"edd_ingest_api::admin::Command (ReadConstruction::view)",
+	"edd_ingest_api::deep_searches::Submission (kind)",
+	"edd_ingest_api::public_search::policy::Approval (kind)",
+	"edd_mcp_server::push::Delivery (mode)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "Eddington writes `parse_status`, with two values in one place. The other field has the names of journal events, which the game decides."
+reopen = "A second place decides something from `parse_status`."
+subjects = [
+	"edd_private_journal::Facts (parse_status, event_kind)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "A function of the database decides the reason, and its receipt has to be printed unchanged. An unknown reason is never taken for an admission: a claim and the readiness report have a general word for it, and `growth_factor` fails if there is no factor."
+reopen = "Another place decides something from the reason."
+subjects = [
+	"edd_ingestion::ResourceAdmission (reason, measurement_scope)",
+	"edd_ingestion::work::ClaimAdmission (reason)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "It is compared with the names in the answer of the server. One that is not there gives an empty list, together with the names that are."
+reopen = "The names become a fixed list."
+subjects = [
+	"edd_mcp_server::performance::WriteTimingArgs (phase)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "SQL or one place in Rust writes it, and it is printed, stored or sent on. At most one place compares it."
+reopen = "A second place decides something from it."
+subjects = [
+	"edd_accounts::database::EventRow (kind)",
+	"edd_galaxy_sync::database::import_progress::Report (classification)",
+	"edd_galaxy_sync::database::performance::store::Status (state)",
+	"edd_galaxy_sync::database::write_timing::Window (source_kind)",
+	"edd_galaxy_sync::eddn_status::Outcome (classification)",
+	"edd_galaxy_sync::performance::Extension (state)",
+	"edd_galaxy_sync::spansh_chain::Chain (baseline_status)",
+	"edd_galaxy_sync::write_timing::Identity (source_kind)",
+	"edd_galaxy_sync::write_timing::PhaseRow (phase)",
+	"edd_ingest_api::dashboard::Resolved (status)",
+	"edd_ingest_api::owned_ships::modules::Fitted (slot_kind)",
+	"edd_ingest_api::read_models::CategoryStatus (source_age_status, receipt_age_status)",
+	"edd_ingest_api::read_models::ConfirmedLocation (source_time_status)",
+	"edd_ingest_api::read_models::Evidence (event_kind, source_time_status)",
+	"edd_ingest_api::read_models::NotGiven (status)",
+	"edd_ingest_api::read_models::Observation (event_kind, source_time_status, source_age_status, receipt_age_status)",
+	"edd_ingestion::SourceRegistration (state)",
+	"edd_journal_protocol::expeditions::CatalogedSystem (state)",
+	"edd_journal_protocol::route_history::KnownSystem (state)",
+	"edd_runtime::backup::companion::Stored (retention)",
+	"edd_search::MaterialCoverage (status)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "No set of values: a host, a scheme or the name of a setting, with one that is treated differently."
+subjects = [
+	"edd_accounts::mail::MailConfig (server)",
+	"edd_config::profile::Binding (key)",
+	"edd_mcp_server::http::Origin (scheme)",
+]
+
+[[accepted]]
+rule = "swappable-arguments"
+why = "Callers pass variables or fields with the same names, and most functions check the values."
+reopen = "A pair was swapped, or a caller passes literals that look alike."
+subjects = [
+	"edd_accounts::Report::new (frontier_id, name: String)",
+	"edd_catalog::retention::replace_guards (expected_generation, expected_revision: i64)",
+	"edd_collector::Store::acknowledge_companion (name, sha256: &str)",
+	"edd_commander::new_generation (parser, reducer: u32)",
+	"edd_commander_state::body_scans::Trail::arrived_after (system, sequence: u64)",
+	"edd_commander_state::require_supported_versions (parser, reducer: u32)",
+	"edd_config::parse_private_toml (source, label: &str)",
+	"edd_config::shared_application_table (application, table: &str)",
+	"edd_eddn::spool::CaptureLock::record_event (kind, detail: &str)",
+	"edd_eddn::spool::Reader::page (limit, bytes: usize)",
+	"edd_exploration::ExplorationState::checkpoint_within_bounds (max_systems, max_bodies_per_system: usize)",
+	"edd_galaxy::explorer::CellSum::to_bytes (gx, gz: u32)",
+	"edd_galaxy::explorer::Fine::locate (x, z: f32)",
+	"edd_ingestion::AcquisitionReservation::check_progress (source_bytes, staging_bytes: u64)",
+	"edd_ingestion::begin_renewable_acquisition (seconds, overall_seconds: u32)",
+	"edd_prepared_source::QuarantineRecord::new (record_ordinal, decoded_byte_offset: u64)",
+	"edd_private_journal::status (collector_id, stream_id: &str)",
+]
+
+[[accepted]]
+rule = "switch-arguments"
+why = "It selects rows by a property that they have, and callers pass it on from a request."
+reopen = "A caller outside of the tests passes a literal."
+subjects = [
+	"edd_commander_state::crime_debts::CrimeDebts::totals (pending)",
+	"edd_commander_state::trades::Trades::cargo (pending)",
+	"edd_commander_state::trades::Trades::cargo_totals (pending)",
+	"edd_commander_state::trades::Trades::ledger (pending)",
+	"edd_commander_state::vouchers::Vouchers::totals (pending)",
+]
+
+[[accepted]]
+rule = "switch-arguments"
+why = "It carries a setting with the same name."
+reopen = "A second setting next to it."
+subjects = [
+	"edd_cache_client::DemandClient::new (allow_loopback_http)",
+	"edd_cache_client::DemandClient::new_direct (allow_loopback_http)",
+	"edd_cache_client::InterestClient::new (allow_loopback_http)",
+	"edd_reader_client::server_url (allow_insecure_http)",
+]
+
+[[accepted]]
+rule = "switch-arguments"
+why = "It says whether the commander was added for this report. The only caller passes it through a closure that names it."
+reopen = "A second caller, or another literal next to it."
+subjects = [
+	"edd_accounts::Accounts::link_commander (is_added)",
+]
+
+[[accepted]]
+rule = "switch-arguments"
+why = "It carries a command-line option, or a property of the thing."
+reopen = "A caller outside of the tests passes a literal."
+subjects = [
+	"edd_cache::interest_score (stale)",
+	"edd_galaxy::explorer::CellSum::add (populated)",
+	"edd_galaxy::explorer::v2::CellSum::add (populated)",
+	"edd_runtime::storage (exact_catalog_counts)",
+]
+
+[[accepted]]
+rule = "plain-durations"
+why = "Whole seconds with a checked range, which PostgreSQL counts from its own clock."
+reopen = "A caller has a `Duration`, or passes another unit."
+subjects = [
+	"edd_catalog::retention::replace_guards (valid_seconds)",
+	"edd_importer::acquisition::begin_with_budget (overall_seconds)",
+	"edd_ingestion::begin_acquisition (seconds)",
+	"edd_ingestion::begin_renewable_acquisition (seconds, overall_seconds)",
+	"edd_ingestion::claim (lease_seconds)",
+	"edd_ingestion::reserve_resources (seconds)",
+	"edd_ingestion::run_one_with_lease (lease_seconds)",
+]
+
+[[accepted]]
+rule = "plain-durations"
+why = "It carries a command-line option with the same name and range."
+reopen = "A caller calculates it."
+subjects = [
+	"edd_commander::bootstrap_archive (max_seconds)",
+	"edd_commander::prepare_api (max_seconds)",
+	"edd_commander::replay_generation (max_seconds)",
+	"edd_commander::replay_generation_with (max_seconds)",
+]
+
+[[accepted]]
+rule = "plain-durations"
+why = "It is a point in time, not a duration."
+subjects = [
+	"edd_commander_state::construction::Site::as_of_time (millis)",
+]
+
+[[accepted]]
+rule = "plain-durations"
+why = "The question is whether this number of minutes is allowed in a request."
+reopen = "Code calculates with it."
+subjects = [
+	"edd_journal_protocol::expeditions::is_playtime (minutes)",
+]
+
+[[accepted]]
+rule = "private-fields"
+why = "Plain data. The readers of the sources fill a report field by field and check it, and the store completes its codes and places."
+reopen = "A report with fields that contradict each other reaches the store."
+subjects = [
+	"edd_commander_state::body_scans::Findings (honked, bodies, undiscovered, mapped, unmapped, footfalls, untrodden, samples, credits, unvalued)",
+	"edd_galaxy_model::report::SystemReport (address, source, observed_at, witness, name, position, place_is_hearsay, society, factions, power, body_count, non_body_count, star_class, bodies, ring_signals, organisms, codex, stations, signals, carriers, unmapped)",
+]
+
+[[accepted]]
+rule = "glob-reexports"
+why = "The module has nothing but the vocabularies and the list of all of them."
+reopen = "Anything else in that module."
+subjects = [
+	"edd_galaxy_model::vocabulary (lists::*)",
+]
+
+[[accepted]]
+rule = "weak-errors"
+why = "The reason belongs to the same list as the other outcomes in a `Decision`, and callers record or show it as one of them."
+reopen = "A caller has to add it to a chain of errors."
+subjects = [
+	"edd_galaxy_search::qualify::Candidate::read (Reason)",
+]
+
+[[accepted]]
+rule = "unused-items"
+why = "`specs/domain/SPEC.md` names it for all components, and the move to it is not finished."
+reopen = "The specification drops it."
+subjects = [
+	"edd_domain::MaterialCount (only in tests)",
+	"edd_domain::MaterialCount::checked_delta (only in tests)",
+	"edd_domain::ObservationRef",
+	"edd_domain::Presence (only in tests)",
+]
+
+[[accepted]]
+rule = "unused-items"
+why = "It reads the coverage proofs that imports still store."
+reopen = "The imports stop storing them."
+subjects = [
+	"edd_catalog::coverage_for_region (only in tests)",
+]
+
+[[accepted]]
+rule = "unused-items"
+why = "It is documented as the way to give another login read access."
+reopen = "A command replaces it."
+subjects = [
+	"edd_galaxy::grant_reader (only in tests)",
+]
+
+[[accepted]]
+rule = "unused-items"
+why = "Tests use it to prepare or check what other code does."
+reopen = "The last test of it goes away."
+subjects = [
+	"edd_catalog::load_scoped_extract (only in tests)",
+	"edd_commander::CommanderRoles::with_prefix (only in tests)",
+	"edd_domain::RAW_MATERIAL_REGISTRY_VERSION (only in tests)",
+	"edd_domain::query::STATION_SERVICES (only in tests)",
+	"edd_eddn::spool::CaptureLock::record_event (only in tests)",
+	"edd_exploration_scoring::body_value::BodyValueInput::from_spansh (only in tests)",
+	"edd_galaxy::projected_schemas (only in tests)",
+	"edd_galaxy_search::Near::with_limit (only in tests)",
+	"edd_galaxy_search::Near::with_radius (only in tests)",
+	"edd_galaxy_search::measure::Meter::keeps_outline (only in tests)",
+	"edd_galaxy_store::create_indexes (only in tests)",
+	"edd_ingestion::run_one (only in tests)",
+	"edd_ingestion::withdraw_interest (only in tests)",
+	"edd_runtime::RoleSet::with_prefix (only in tests)",
+	"edd_runtime::commander_upgrade_parser_with_hook (only in tests)",
+	"edd_sources::edsm_system (only in tests)",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "The client takes an answer that it cannot check in full for an unavailable service, and the search goes on without it."
+reopen = "A client has to tell a new state from an outage."
+subjects = [
+	"edd_cache_client::Availability",
+	"edd_cache_client::DemandPhase",
+	"edd_cache_client::DemandState",
+	"edd_cache_client::ReceiptStatus",
+	"edd_domain::WorkState",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "A caller chooses it in a request, a form or a setting, so an unknown one is the caller's mistake and refused."
+reopen = "Someone other than a caller writes it."
+subjects = [
+	"edd_accounts::database::PersonChange",
+	"edd_accounts::mail::Security",
+	"edd_domain::DetailTier",
+	"edd_ingest_api::dashboard::Scope",
+	"edd_ingest_api::dashboard::maintenance::Tier",
+	"edd_ingest_api::dashboard::maintenance::tiles::Action",
+	"edd_ingest_api::dashboard::maintenance::tiles::Check",
+	"edd_ingest_api::database::dashboard::storage::Command",
+	"edd_ingest_api::expeditions::Kind",
+	"edd_ingest_api::galaxy::batch::Include",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "The API writes the request into the database, and the maintenance service reads it. The database allows only the names that both know, and the service takes an unknown one for none. Only tests read `v3::Manifest`, which would refuse it."
+reopen = "A new name is allowed before the service knows it, and it must not be ignored."
+subjects = [
+	"edd_galaxy::explorer::v3::UnscannedCheck",
+	"edd_galaxy_sync::maintenance::tiles::rules::Asked",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "The names are those of the game, but Eddington's own code picks them first: a parser that has no error for another name, or a form."
+reopen = "The enum is read directly from the journal, a companion file or a public source."
+subjects = [
+	"edd_accounts::colony_plans::Reserve",
+	"edd_commander_state::MaterialCategory",
+	"edd_commander_state::MaterialEventKind",
+	"edd_domain::MaterialCategory",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "The collector maps the answers of a server to it, with a case for new ones, and reads back only what it stored."
+subjects = [
+	"edd_collector::RejectionReason",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "Eddington defines the values and writes the data itself."
+reopen = "Another program writes it, or a service that is deployed on its own."
+subjects = [
+	"edd_accounts::bookmarks::Color",
+	"edd_accounts::colony_plans::State",
+	"edd_accounts::stances::Kind",
+	"edd_accounts::stances::Side",
+	"edd_catalog::import::ImportCoverage",
+	"edd_catalog::retention::EvictionTier",
+	"edd_catalog::retention::GuardReason",
+	"edd_commander::authority_history::ChangeKind",
+	"edd_commander::states::ChangeState",
+	"edd_exploration_scoring::Action",
+	"edd_exploration_scoring::Category",
+	"edd_exploration_scoring::Tier",
+	"edd_galaxy::explorer::Kind",
+	"edd_galaxy_search::BrokerSource",
+	"edd_galaxy_search::BrokerStatus",
+	"edd_galaxy_search::SearchKind",
+	"edd_galaxy_search::qualify::Data",
+	"edd_galaxy_search::qualify::End",
+	"edd_galaxy_search::qualify::Phase",
+	"edd_galaxy_search::qualify::Reason",
+	"edd_galaxy_search::qualify::Verdict",
+	"edd_galaxy_sync::explorer_tiles::state::Phase",
+	"edd_galaxy_sync::maintenance::tiles::rules::Reason",
+	"edd_ingest_api::deep_searches::book::Reason",
+	"edd_ingest_api::deep_searches::book::State",
+	"edd_journal_archive::ArtifactKind",
+	"edd_journal_protocol::expeditions::Aim",
+	"edd_journal_protocol::expeditions::StopKind",
+	"edd_prepared_source::QuarantineReason",
+]

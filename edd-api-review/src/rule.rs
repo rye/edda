@@ -16,7 +16,7 @@ use docs::Inventory;
 use rustdoc_types::Item;
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rule {
 	PrivateFields,
 	UntypedJson,
@@ -47,6 +47,10 @@ impl Rule {
 		Self::MissingDocs,
 		Self::MissingExamples,
 	];
+
+	pub(crate) fn named(name: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|rule| rule.name() == name)
+	}
 
 	/// Whether it runs when no rule is selected. The documentation rules report
 	/// most of a crate, which would bury the few design leads.

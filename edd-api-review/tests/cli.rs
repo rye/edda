@@ -587,7 +587,7 @@ fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
 	assert!(report.contains("untyped-json: off\n"));
 	assert!(report.contains("missing-docs: off\n"));
 	assert!(report.ends_with(
-		"Checked 1 crates. Status: complete. Errors: 0. Other findings need review: 2.\n"
+		"Checked 1 crates. Status: complete. Errors: 0. Other findings need review: 2. Accepted: 0.\n"
 	));
 
 	let (_, report) = text(&["--rule", "missing-docs"])?;
@@ -598,8 +598,19 @@ fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
 	assert!(report.contains("  [Error] src/lib.rs:2  text::Open (x)\n"));
 	assert!(report.contains("untyped-json: 0\n"));
 	assert!(report.ends_with(
-		"Checked 1 crates. Status: violations. Errors: 1. Other findings need review: 1.\n"
+		"Checked 1 crates. Status: violations. Errors: 1. Other findings need review: 1. Accepted: 0.\n"
 	));
+
+	let file = temp.path().join("accepted.toml");
+	fs::write(
+		&file,
+		"[[accepted]]\nrule = 'private-fields'\nwhy = 'Checked.'\nsubjects = ['text::Open (x)', 'text::Gone (x)']\n",
+	)?;
+	let (code, report) = text(&["--accepted", file.to_str().expect("path")])?;
+	assert_eq!(code, Some(0));
+	assert!(report.contains("private-fields: 0 and 1 accepted\n"));
+	assert!(!report.contains("  text::Open (x)\n"), "{report}");
+	assert!(report.contains("Accepted, but no longer found:\n  private-fields  text::Gone (x)\n"));
 	Ok(())
 }
 
@@ -953,5 +964,122 @@ fn successful_cargo_without_json_cannot_reuse_a_description() -> Result<()> {
 	assert_eq!(failure["status"], "failed");
 	// Cargo itself successfully completed, so failure is due to missing JSON.
 	assert!(String::from_utf8_lossy(&output.stderr).contains("Finished"));
+	Ok(())
+}
+
+#[test]
+fn accepted_findings_are_no_errors_and_stale_entries_are_listed() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let group = |rule: &str, subject: &str| {
+		format!(
+			"[[accepted]]\nrule = '{rule}'\nwhy = 'Checked.'\nsubjects = [\"\"\"{subject}\"\"\"]\n"
+		)
+	};
+	let rule = [
+		"--rule",
+		"swappable-arguments",
+		"--severity",
+		"swappable-arguments=error",
+	];
+	let (_, report) = run(&root, &rule)?;
+	let [first, second] = subjects(&report)[..] else {
+		anyhow::bail!("{report}");
+	};
+	let file = root.join("accepted.toml");
+	let flags = |more: &[&'static str]| {
+		let mut flags = rule.to_vec();
+		flags.extend(["--accepted", file.to_str().expect("path")]);
+		flags.extend(more);
+		flags.into_iter().map(str::to_owned).collect::<Vec<_>>()
+	};
+	let review = |more: &[&'static str]| {
+		let flags = flags(more);
+		run(&root, &flags.iter().map(String::as_str).collect::<Vec<_>>())
+	};
+
+	let entries = [
+		group("swappable-arguments", first),
+		group("swappable-arguments", "alpha::gone"),
+		group("swappable-arguments", "gamma::gone"),
+		// This rule is not part of the review.
+		group("text-values", "alpha::Gone (kind)"),
+	];
+	fs::write(&file, entries.concat())?;
+	let (output, report) = review(&[])?;
+	assert_eq!(output.status.code(), Some(1), "{report}");
+	assert_eq!(report["findings"][0]["accepted"]["why"], "Checked.");
+	assert_eq!(report["findings"][1]["accepted"], Value::Null);
+	let stale = |names: &[&str]| {
+		let entry = |name| serde_json::json!({"rule": "swappable-arguments", "subject": name});
+		names.iter().map(entry).collect::<Value>()
+	};
+	// No library is called `gamma`, so a review of all of them would have found it.
+	assert_eq!(report["unmatched"], stale(&["alpha::gone", "gamma::gone"]));
+	let (_, report) = review(&["-p", "alpha"])?;
+	assert_eq!(report["unmatched"], stale(&["alpha::gone"]));
+
+	let entries = [first, second].map(|subject| group("swappable-arguments", subject));
+	fs::write(&file, entries.concat())?;
+	let (output, report) = review(&[])?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(report["status"], "complete");
+	assert_eq!(report["unmatched"], serde_json::json!([]));
+	// The entry of `beta` can't match here.
+	let (_, report) = review(&["--module", "alpha::outer"])?;
+	assert_eq!(report["unmatched"], serde_json::json!([]));
+
+	fs::write(&file, group("swappable-argument", first))?;
+	let (output, report) = review(&[])?;
+	assert_eq!(output.status.code(), Some(2));
+	assert_eq!(report["status"], "failed");
+	Ok(())
+}
+
+/// Another package can switch on a feature that decides whether there is a finding.
+#[test]
+fn a_package_alone_has_the_features_that_the_workspace_gives_it() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	write(
+		&root,
+		"alpha/Cargo.toml",
+		"[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nbeta={path='../beta',features=['extra']}
+[dev-dependencies]\nbeta={path='../beta',features=['tested']}\n",
+	)?;
+	write(
+		&root,
+		"beta/Cargo.toml",
+		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n[features]\nextra=[]\ntested=[]\nunused=[]\n",
+	)?;
+	write(
+		&root,
+		"beta/src/lib.rs",
+		"#[cfg(feature = \"extra\")]\npub fn external(first: u64, second: u64) { let _ = (first, second); }
+#[cfg(feature = \"unused\")]\npub fn unused(first: u64, second: u64) { let _ = (first, second); }
+#[cfg(feature = \"tested\")]\npub fn tested(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let (output, report) = run(&root, &["-p", "beta", "--rule", "swappable-arguments"])?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["beta::external (first, second: u64)"]);
+	Ok(())
+}
+
+/// The first resolver of Cargo can't name the features of the root package.
+#[test]
+fn a_root_package_with_the_first_resolver_can_have_features() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let source = "#[cfg(feature = \"extra\")]\npub fn swap(first: u64, second: u64) { let _ = (first, second); }\n";
+	package(temp.path(), "old", source)?;
+	write(
+		temp.path(),
+		"Cargo.toml",
+		"[package]\nname='old'\nversion='0.1.0'\nedition='2018'\n[features]\ndefault=['extra']\nextra=[]\n",
+	)?;
+	let (output, report) = run(temp.path(), &["--rule", "swappable-arguments"])?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["old::swap (first, second: u64)"]);
 	Ok(())
 }

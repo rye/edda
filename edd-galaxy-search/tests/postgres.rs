@@ -700,7 +700,7 @@ async fn markets_pair_and_rank() -> Result<()> {
 	};
 	let farms = find_material_farms(db, &farming, &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(names(&farms.candidates.rows), ["Beta 1", "Alpha 1"]);
-	assert_eq!(farms.documented_farms, Vec::<Value>::new());
+	assert_eq!(farms.documented_farms, []);
 	for row in &farms.candidates.rows {
 		assert_eq!(row["farming"]["evidence"], "catalog_candidate");
 		assert!(row["farming"]["pool_share_percent"].is_null());
@@ -886,13 +886,14 @@ async fn selenium_rank_precedes_the_limit_and_keeps_reports_separate() -> Result
 	assert_eq!(facts["competing_materials"][0]["name"], "zinc");
 	assert_eq!(facts["method"]["collect"], "Crystalline Fragments");
 	assert!(answer.farm_lookup_complete);
-	let farm = &answer.documented_farms[0];
+	let farm = serde_json::to_value(&answer.documented_farms[0])?;
 	assert_eq!(farm["farm"]["body"], "HR 3230 3 a a");
 	assert_eq!(farm["farm"]["coordinates"], json!([17.89, 173.34]));
 	assert_eq!(farm["farm"]["source"]["published"], "2025-04-18");
 	assert_eq!(farm["verified_by_eddington"], false);
 	assert_eq!(farm["distance_ly"], 12.0);
-	assert!(answer.documented_farms[1]["distance_ly"].is_null());
+	assert!(farm["system_address"].is_string());
+	assert_eq!(answer.documented_farms[1].distance_ly, None);
 
 	let nearest = MaterialSearch {
 		farming_order: FarmingOrder::Distance,
@@ -909,7 +910,7 @@ async fn selenium_rank_precedes_the_limit_and_keeps_reports_separate() -> Result
 		answer
 			.documented_farms
 			.iter()
-			.all(|farm| farm["distance_ly"].is_null())
+			.all(|farm| farm.distance_ly.is_none())
 	);
 	Ok(())
 }

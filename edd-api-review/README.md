@@ -9,9 +9,10 @@ documentation tests.
 The tool supports Rust 1.100.0 and its matching rustdoc JSON format (0.61.0
 rustdoc-types); the target workspace needs an up-to-date `Cargo.lock`, because
 Cargo runs with `--locked`. Incompatible formats fail rather than silently
-producing empty reports. Analysis uses the target workspace's default features and the
-host library targets, even if the workspace configures a different build
-target. It uses its own required Rustdoc JSON flags and per-review output
+producing empty reports. Each library has the features that a build of the whole
+workspace gives it, also in a review of that library alone. Features that only tests or other
+platforms switch on are left out. Analysis uses the host library
+targets, even if the workspace configures a different build target. It uses its own required Rustdoc JSON flags and per-review output
 directory; a missing description is a failure, not a cached result. It does
 not cover inactive configurations.
 
@@ -47,6 +48,22 @@ Use `--rule NAME` to run only the named rules, and
 adds a rule to the default ones, as in `--severity missing-docs=info`.
 Findings are informational by default, which means that the tool cannot tell
 whether they are problems. Last severity override wins.
+
+`--accepted FILE` reads the findings that a project has judged and leaves as they are:
+
+```toml
+[[accepted]]
+rule = "text-values"
+why = "The game decides the words, and adds new ones."
+reopen = "The program starts to decide the values itself." # optional
+subjects = ["meter::Reading (kind)", "meter::Scan (state)"]
+```
+
+A subject has to be exactly that of the finding. The text report only counts accepted
+findings, and an accepted one is no error, whatever its severity. The report also lists the
+entries that match nothing, if the review covers them: their library was reviewed, or all of them, without
+`--module` or `--file`, their rule was on, and `--internal` was set for the rules that need it.
+An unknown rule or key, an empty reason and a repeated subject are errors.
 
 `untyped-json` reports each function that returns JSON, and each type with JSON in
 a public field that some public function returns. The type has one finding,
@@ -99,6 +116,8 @@ has to judge it:
 - `callers`: for a design rule, the files of other packages in the workspace that
   use the item, or one of the functions in `returned_by`. Each has its package,
   file, lines, and whether its path is one of tests, examples or benchmarks.
+- `accepted`: why the project leaves it as it is, with `why` and `reopen`, or null. Entries
+  of the file that match nothing are in `unmatched`, next to `findings`.
 - `items`: for a documentation rule, what lacks documentation. Each has a kind,
   a name below the subject (null for the subject itself), a file and a line.
 

@@ -13,18 +13,18 @@ clap.workspace = true
 tokio.workspace = true
 axum.workspace = true
 serde_json.workspace = true
-edd-cache = { path = "../edd-cache" }
-edd-pg-session = { path = "../edd-pg-session" }
-edd-runtime = { path = "../edd-runtime" }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+edd-cache.workspace = true
+edd-pg-session.workspace = true
+edd-runtime.workspace = true
+sqlx = { workspace = true, features = ["json"] }
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
-edd-domain = { path = "../edd-domain" }
-edd-catalog = { path = "../edd-catalog" }
-edd-ingestion = { path = "../edd-ingestion" }
+edd-test-support.workspace = true
+edd-domain.workspace = true
+edd-catalog.workspace = true
+edd-ingestion.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"
+libc.workspace = true

@@ -11,25 +11,25 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { workspace = true, features = ["std"] }
 clap.workspace = true
-edd-config = { path = "../edd-config" }
-edd-http = { path = "../edd-http" }
-edd-pg-session = { path = "../edd-pg-session" }
-edd-reader-client = { path = "../edd-reader-client" }
-flate2 = "1"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-http-body = "1"
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+edd-config.workspace = true
+edd-http.workspace = true
+edd-pg-session.workspace = true
+edd-reader-client.workspace = true
+flate2.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+http-body.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
-subtle = "2"
+sqlx.workspace = true
+subtle.workspace = true
 tokio.workspace = true
-toml = "0.9"
+toml.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
-tower = { version = "0.5", features = ["util"] }
+tempfile.workspace = true
+tower.workspace = true

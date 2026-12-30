@@ -8,7 +8,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-tokio = { version = "1", features = ["sync"] }
-
-[dev-dependencies]
 tokio.workspace = true

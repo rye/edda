@@ -8,21 +8,21 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edd-controller = { path = "../edd-controller" }
+edd-controller.workspace = true
 anyhow.workspace = true
-chrono = { version = "0.4", features = ["serde"] }
-edd-sources = { path = "../edd-sources" }
-flate2 = "1"
-fs2 = "0.4"
-rusqlite = "0.32.1"
+chrono = { workspace = true, default-features = true, features = ["serde"] }
+edd-sources.workspace = true
+flate2.workspace = true
+fs2.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
-zeromq = "0.6"
+zeromq.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true

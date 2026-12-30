@@ -10,22 +10,22 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-edd-config = { path = "../edd-config" }
-dotenvy = "0.15"
+edd-config.workspace = true
+dotenvy.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
-edd-catalog = { path = "../edd-catalog" }
-edd-search = { path = "../edd-search" }
-edd-domain = { path = "../edd-domain" }
-edd-ingestion = { path = "../edd-ingestion" }
-edd-cache = { path = "../edd-cache" }
-edd-runtime = { path = "../edd-runtime" }
-edd-reader-client = { path = "../edd-reader-client" }
+sqlx = { workspace = true, features = ["json"] }
+edd-catalog.workspace = true
+edd-search.workspace = true
+edd-domain.workspace = true
+edd-ingestion.workspace = true
+edd-cache.workspace = true
+edd-runtime.workspace = true
+edd-reader-client.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
-edd-test-support = { path = "../edd-test-support" }
+tempfile.workspace = true
+edd-test-support.workspace = true
 sha2.workspace = true
 uuid.workspace = true

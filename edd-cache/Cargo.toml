@@ -8,7 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edd-pg-session = { path = "../edd-pg-session" }
+edd-pg-session.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,15 +17,14 @@ uuid.workspace = true
 tokio.workspace = true
 axum.workspace = true
 clap.workspace = true
-reqwest.workspace = true
-chrono = "0.4"
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
-edd-domain = { path = "../edd-domain" }
-edd-cache-client = { path = "../edd-cache-client" }
-edd-catalog = { path = "../edd-catalog" }
-edd-ingestion = { path = "../edd-ingestion" }
+chrono = { workspace = true, default-features = true }
+sqlx = { workspace = true, features = ["json"] }
+edd-domain.workspace = true
+edd-cache-client.workspace = true
+edd-catalog.workspace = true
+edd-ingestion.workspace = true
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
-tower = { version = "0.5", features = ["util"] }
+edd-test-support.workspace = true
+tower.workspace = true
 

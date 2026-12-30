@@ -8,53 +8,50 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edd-controller = { path = "../edd-controller" }
-edd-accounts = { path = "../edd-accounts" }
-edd-galaxy-sync = { path = "../edd-galaxy-sync" }
-edd-galaxy = { path = "../edd-galaxy" }
-edd-galaxy-model = { path = "../edd-galaxy-model" }
-edd-galaxy-search = { path = "../edd-galaxy-search" }
-edd-galaxy-store = { path = "../edd-galaxy-store" }
-edd-pg-session = { path = "../edd-pg-session" }
-edd-catalog = { path = "../edd-catalog" }
-edd-config = { path = "../edd-config" }
-edd-eddn = { path = "../edd-eddn" }
+edd-controller.workspace = true
+edd-accounts.workspace = true
+edd-galaxy-sync.workspace = true
+edd-galaxy.workspace = true
+edd-galaxy-model.workspace = true
+edd-galaxy-search.workspace = true
+edd-galaxy-store.workspace = true
+edd-pg-session.workspace = true
+edd-catalog.workspace = true
+edd-config.workspace = true
+edd-eddn.workspace = true
 anyhow.workspace = true
-percent-encoding = "2"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+percent-encoding.workspace = true
+chrono = { workspace = true, features = ["std"] }
 axum = { workspace = true, features = ["ws"] }
 clap.workspace = true
-edd-domain = { path = "../edd-domain" }
-edd-files = { path = "../edd-files" }
-edd-http = { path = "../edd-http" }
-edd-body-context = { path = "../edd-body-context" }
-edd-commander = { path = "../edd-commander" }
-edd-journal-archive = { path = "../edd-journal-archive" }
-edd-runtime = { path = "../edd-runtime" }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+edd-domain.workspace = true
+edd-files.workspace = true
+edd-http.workspace = true
+edd-body-context.workspace = true
+edd-commander.workspace = true
+edd-journal-archive.workspace = true
+edd-runtime.workspace = true
+sqlx = { workspace = true, features = ["json"] }
 sha2.workspace = true
-edd-announcements = { path = "../edd-announcements" }
-edd-events = { path = "../edd-events" }
-edd-exploration = { path = "../edd-exploration" }
+edd-announcements.workspace = true
+edd-events.workspace = true
+edd-exploration.workspace = true
 edd-journal-protocol.workspace = true
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { workspace = true, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tower = { version = "0.5", features = ["util"] }
+tower.workspace = true
 uuid.workspace = true
 reqwest.workspace = true
-getrandom = "0.4"
-libc = "0.2"
+getrandom.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
-flate2 = "1"
-zeromq = "0.6"
-edd-collector = { path = "../edd-collector" }
-edd-test-support = { path = "../edd-test-support" }
-tempfile = "3"
+flate2.workspace = true
+zeromq.workspace = true
+edd-collector.workspace = true
+edd-test-support.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite = "0.29"
-
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"
+tokio-tungstenite.workspace = true

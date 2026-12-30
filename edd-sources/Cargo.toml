@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-edd-domain = { path = "../edd-domain" }
+edd-domain.workspace = true
 memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true

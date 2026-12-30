@@ -69,8 +69,13 @@ The fast lane uses nextest for ordinary workspace tests and Cargo for workspace
 doctests. Both use their default ignored-test selection. To list ordinary
 tests without executing them, run `cargo nextest list --workspace --locked --offline`.
 
-Run `python3 scripts/verify.py boundaries` for Cargo-metadata dependency checks,
-or choose one of these explicit offline lanes:
+Run `python3 scripts/verify.py boundaries` for the checks of the crates' manifests:
+which crates may depend on which, and that each crate takes its version, lints and
+dependencies from the workspace and uses every dependency it lists. A new dependency goes into `[workspace.dependencies]`
+of the root [`Cargo.toml`](../Cargo.toml) first; crates then name it with
+`workspace = true` and add the features and `optional` they need.
+
+Or choose one of these explicit offline lanes:
 
 - `fast`: architecture checks, strict workspace Clippy, and ordinary workspace
   tests. Ignored database acceptance is not implied by this lane.

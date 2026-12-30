@@ -9,13 +9,13 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-edd-events = { path = "../edd-events" }
-edd-event-narration = { path = "../edd-event-narration" }
-edd-exploration = { path = "../edd-exploration" }
-edd-exploration-scoring = { path = "../edd-exploration-scoring" }
+chrono = { workspace = true, features = ["std"] }
+edd-events.workspace = true
+edd-event-narration.workspace = true
+edd-exploration.workspace = true
+edd-exploration-scoring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-edd-commander-state = { path = "../edd-commander-state" }
+edd-commander-state.workspace = true

@@ -1,3 +1,5 @@
+//! A restored index is taken into use, and backed up again.
+
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-private-journal/tests/support/mod.rs"]

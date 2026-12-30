@@ -1,3 +1,5 @@
+//! The database roles of a commander's index.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;

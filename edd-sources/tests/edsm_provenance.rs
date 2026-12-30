@@ -1,3 +1,5 @@
+//! Which of EDSM's answers gives the position, and that the age of the position stays unknown.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_sources::{
 	AdapterKind, ArtifactContext, DigestScope, EdsmPairContext, FailureReason, FailureStage,

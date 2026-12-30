@@ -68,6 +68,14 @@ example.
 A short sentence is enough where nothing is unclear. If you can only write a filler,
 ask whether the item should be public at all.
 
+The compiler's lint `missing_docs` is on for the whole workspace, so a public item without
+documentation fails the check. It can't tell a filler from an explanation. That is what
+the review below is for. A test file needs one line that says what it covers.
+
+Some comments are also shown to people who never open the documentation. Comments on the
+arguments of a command are its `--help`. Comments on types that an assistant's tools use
+become the descriptions of those tools.
+
 ## Independent review
 
 Whoever wrote the text can't see what is missing from it. So two reviewers who did
@@ -90,8 +98,7 @@ scripts/rustdoc_text.py target/doc/edd_journal_protocol
 
 ## Verification for a scoped documentation pass
 
-Run the following for the reviewed package (here, the initial
-`edd-reader-client` pilot):
+Run the following for each crate that you changed (here `edd-reader-client`):
 
 ```sh
 cargo test -p edd-reader-client --doc

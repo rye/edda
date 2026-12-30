@@ -1,3 +1,5 @@
+//! Restoring a backup with broad scans, and one of an old version.
+
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache;

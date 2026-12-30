@@ -1,3 +1,5 @@
+//! Which password a connection through a Unix socket uses: address, environment or password file.
+
 #![cfg(unix)]
 
 use anyhow::{Result, ensure};

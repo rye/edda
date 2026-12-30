@@ -1,3 +1,5 @@
+//! Records that can't be used are set apart, and the result says that it is partial.
+
 #![cfg(unix)]
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;

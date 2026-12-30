@@ -1,3 +1,5 @@
+//! How the first two versions of the journal parser treat damaged lists of materials and bad times.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_commander_state::{
 	Checkpoint,

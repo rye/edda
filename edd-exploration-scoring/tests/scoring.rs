@@ -1,3 +1,5 @@
+//! Which bodies are worth a visit, and when an alert is raised or withdrawn.
+
 use edd_exploration_scoring::{Action, BodyEvidence, Category, ScoringState, Tier, assess};
 use serde_json::{Value, json};
 

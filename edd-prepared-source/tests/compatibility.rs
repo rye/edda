@@ -1,3 +1,5 @@
+//! Extracts of older versions keep their bytes and IDs; incomplete or too large files are refused.
+
 use anyhow::{Result, bail};
 use edd_prepared_source::{
 	JsonlReader, MAX_MANIFEST_BYTES, PreparedSource, encode_manifest, encode_record, read_manifest,

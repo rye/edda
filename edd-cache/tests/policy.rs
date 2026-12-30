@@ -1,3 +1,5 @@
+//! The policy's limits and scores.
+
 mod support;
 use anyhow::{Result, ensure};
 use edd_cache::{PIN_SCORE, interest_score};

@@ -1,3 +1,5 @@
+//! What the index stores about records, without their text, and when a new state may be used.
+
 #![cfg(unix)]
 use anyhow::{Result, ensure};
 use edd_commander::*;

@@ -1,3 +1,5 @@
+//! A signal stops the check of a large download, and the file stays.
+
 #![cfg(unix)]
 
 #[path = "../../edd-test-support/src/eddington.rs"]

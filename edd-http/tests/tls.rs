@@ -1,3 +1,5 @@
+//! Connections with TLS, and which certificate files are refused.
+
 #![cfg(unix)]
 mod support;
 use anyhow::{Result, ensure};

@@ -1,3 +1,5 @@
+//! A signal stops an import, which goes on from the same place later.
+
 #![cfg(unix)]
 
 #[path = "../../edd-test-support/src/eddington.rs"]

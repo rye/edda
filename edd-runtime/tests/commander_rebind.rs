@@ -1,3 +1,5 @@
+//! Taking a copied archive into use, with a crash at each step.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;

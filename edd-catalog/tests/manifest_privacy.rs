@@ -1,3 +1,5 @@
+//! Private details of an import are not stored, and a migration removes those from before.
+
 mod common;
 use anyhow::{Result, ensure};
 use common::{Extract, body};

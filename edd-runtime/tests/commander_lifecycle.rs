@@ -1,3 +1,5 @@
+//! Removing old saved states of a commander.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;

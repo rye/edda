@@ -1,3 +1,5 @@
+//! Changing the parser version of an index, also with a crash at each step.
+
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;

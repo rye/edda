@@ -1,3 +1,5 @@
+//! A restore copies no access rights to the database, and a failed restore is marked.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_runtime::{

@@ -1,3 +1,5 @@
+//! Limits for the database and disk space: what stops when they are reached, and what goes on.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;

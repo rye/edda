@@ -1,3 +1,5 @@
+//! Giving up a build of an index: what is freed, and what is kept.
+
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;

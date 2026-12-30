@@ -1,3 +1,5 @@
+//! Names of database roles, and what the logins of the cache, the reader and the importer may do.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;

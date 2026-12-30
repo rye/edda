@@ -1,3 +1,5 @@
+//! What an extract proves about a region, and who may read it.
+
 mod common;
 
 use anyhow::Result;

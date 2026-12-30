@@ -1,3 +1,5 @@
+//! Which settings file is used, and which roles are refused.
+
 #![cfg(feature = "services")]
 use std::{fs, path::Path, process::Command};
 

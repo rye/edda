@@ -1,3 +1,5 @@
+//! A new build of the commander's data waits for an operator; no details are removed until then.
+
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;
 #[path = "../../edd-catalog/tests/common/mod.rs"]

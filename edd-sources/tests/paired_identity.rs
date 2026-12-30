@@ -1,3 +1,5 @@
+//! Two answers of EDSM belong together only if they share an ID and no shared ID differs.
+
 use edd_sources::{
 	ArtifactContext, DigestScope, EdsmPairContext, FailureReason, FailureStage, SourceDigest,
 	SourceFailureCode, edsm_system_checked, read_edsm_pair,

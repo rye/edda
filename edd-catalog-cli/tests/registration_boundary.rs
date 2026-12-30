@@ -1,3 +1,5 @@
+//! An old form of registration is refused before anything is opened.
+
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 

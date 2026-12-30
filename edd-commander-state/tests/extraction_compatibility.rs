@@ -1,3 +1,5 @@
+//! A state that an older version saved has the same bytes and hash today.
+
 use anyhow::Result;
 use edd_commander_state::MaterialCategory::Raw;
 use edd_commander_state::{Checkpoint, CheckpointBounds};

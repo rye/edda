@@ -1,11 +1,8 @@
 #![allow(dead_code, reason = "each test uses part of this module")]
 use crate::common::{Extract, body};
 use anyhow::Result;
-use edd_catalog::{
-	import::{DetailTier, ExtractSelection, ImportReceipt},
-	load_extract, load_scoped_extract,
-};
-use edd_domain::{PositionLy, SystemAddress};
+use edd_catalog::{ExtractSelection, ImportReceipt, load_extract, load_scoped_extract};
+use edd_domain::{DetailTier, PositionLy, SystemAddress};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};

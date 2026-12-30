@@ -5,7 +5,8 @@ use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
-	configure_commander_profile, rebind_commander_physical, rebind_commander_physical_with_hook,
+	commander_operator::{rebind_commander_physical, rebind_commander_physical_with_hook},
+	configure_commander_profile,
 };
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};

@@ -11,7 +11,10 @@ use edd_commander::{
 };
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};
 use edd_journal_protocol::{JournalRecord, event_id};
-use edd_runtime::{RoleSet, rebind_commander_physical, rebind_commander_physical_with_hook};
+use edd_runtime::{
+	RoleSet,
+	commander_operator::{rebind_commander_physical, rebind_commander_physical_with_hook},
+};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};

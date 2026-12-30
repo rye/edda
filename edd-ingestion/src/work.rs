@@ -3,7 +3,7 @@ use crate::{
 	work_outcome::{CompletedWork, Enqueued, StoppedState, StoppedWork, WorkOutcome},
 };
 use anyhow::{Context, Result, ensure};
-use edd_catalog::import::ExtractSelection;
+use edd_catalog::ExtractSelection;
 use edd_domain::SystemAddress;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

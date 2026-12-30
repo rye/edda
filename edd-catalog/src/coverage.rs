@@ -1,6 +1,5 @@
-use crate::import::DetailTier;
 use anyhow::{Result, ensure};
-use edd_domain::{SystemAddress, SystemObservation};
+use edd_domain::{DetailTier, SystemAddress, SystemObservation};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 

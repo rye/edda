@@ -3,8 +3,8 @@
 //! the database at `DATABASE_URL` and writes nothing.
 use anyhow::{Result, bail};
 use edd_galaxy_search::{
-	DEFAULT_TIME,
-	boxel_estimate::{Bounds, EstimateSearch, estimate_missing},
+	Bounds, DEFAULT_TIME,
+	boxel_estimate::{EstimateSearch, estimate_missing},
 };
 use sqlx::{Connection, PgConnection};
 

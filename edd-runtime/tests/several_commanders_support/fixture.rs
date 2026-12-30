@@ -5,9 +5,14 @@ use anyhow::{Context, Result};
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{
-	RoleSet, commander_configure_generation_policy, commander_generation_lifecycle_status,
-	commander_plan_parser_upgrade, commander_setup_generation_abort,
-	commander_setup_generation_lifecycle, commander_setup_parser_upgrade, commander_upgrade_parser,
+	RoleSet,
+	commander_lifecycle::{
+		commander_configure_generation_policy, commander_generation_lifecycle_status,
+		commander_setup_generation_abort, commander_setup_generation_lifecycle,
+	},
+	commander_parser::{
+		commander_plan_parser_upgrade, commander_setup_parser_upgrade, commander_upgrade_parser,
+	},
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};

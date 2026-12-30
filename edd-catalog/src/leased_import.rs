@@ -1,7 +1,7 @@
 //! Restricted streaming import composition; all catalog mutation is closed SQL.
-use crate::import::{DetailTier, ExtractSelection, ImportReceipt};
+use crate::import::{ExtractSelection, ImportReceipt};
 use anyhow::{Context, Result, ensure};
-use edd_domain::RegionalSystem;
+use edd_domain::{DetailTier, RegionalSystem};
 use edd_prepared_source::{JsonlReader, MAX_RECORD_BYTES, read_manifest};
 use sqlx::{Connection, Postgres, Transaction, types::Json};
 use std::{collections::BTreeSet, fs::File, path::Path};

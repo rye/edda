@@ -297,7 +297,7 @@ pub(super) async fn verify(
 		max_seconds: 60,
 	};
 	println!("SQL history recovery: explicitly rebinding verified physical authority");
-	let rebound = edd_runtime::rebind_commander_physical(
+	let rebound = edd_runtime::commander_operator::rebind_commander_physical(
 		&mut db,
 		&restored,
 		&f.authority,

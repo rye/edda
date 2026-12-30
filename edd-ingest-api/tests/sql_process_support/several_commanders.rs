@@ -12,9 +12,20 @@ async fn add_second(f: &mut Fixture) -> Result<()> {
 		max_archive_bytes: 100_663_296,
 		max_seconds: 60,
 	};
-	edd_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;
-	edd_runtime::commander_setup_generation_abort(&mut f.admin, &f.raw, &limits).await?;
-	edd_runtime::commander_setup_parser_upgrade(&mut f.admin, &f.raw, &limits).await?;
+	edd_runtime::commander_lifecycle::commander_setup_generation_lifecycle(
+		&mut f.admin,
+		&f.raw,
+		&limits,
+	)
+	.await?;
+	edd_runtime::commander_lifecycle::commander_setup_generation_abort(
+		&mut f.admin,
+		&f.raw,
+		&limits,
+	)
+	.await?;
+	edd_runtime::commander_parser::commander_setup_parser_upgrade(&mut f.admin, &f.raw, &limits)
+		.await?;
 	setup_several_commanders(&mut f.admin, &f.raw, &limits).await?;
 	let first = read_profile(&mut f.admin).await?;
 	let profile = CommanderProfile {

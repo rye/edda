@@ -1,7 +1,6 @@
 //! Merging prepared public data into the catalog.
 use anyhow::{Result, ensure};
-pub use edd_domain::DetailTier;
-use edd_domain::SystemAddress;
+use edd_domain::{DetailTier, SystemAddress};
 use std::collections::BTreeSet;
 mod extract;
 mod prepared;

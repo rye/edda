@@ -3,14 +3,13 @@ mod common;
 mod tier;
 use anyhow::{Context, Result, ensure};
 use edd_catalog::{
-	import::DetailTier,
 	load_extract,
 	read::{SystemSelector, read_body},
 	retention::{
 		EvictionTier, execute_eviction, plan_eviction, protection_revision, replace_guards,
 	},
 };
-use edd_domain::{GameBodyId, PositionLy, SystemAddress, SystemId};
+use edd_domain::{DetailTier, GameBodyId, PositionLy, SystemAddress, SystemId};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

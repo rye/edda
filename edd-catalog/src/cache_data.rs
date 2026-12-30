@@ -1,7 +1,6 @@
 //! Bounded public read ports for cache policy. No policy/private SQL lives here.
-use crate::import::DetailTier;
 use anyhow::{Context, Result, ensure};
-use edd_domain::{PositionLy, SystemAddress, SystemId};
+use edd_domain::{DetailTier, PositionLy, SystemAddress, SystemId};
 use sqlx::{PgConnection, Row};
 
 #[derive(Debug, Clone)]

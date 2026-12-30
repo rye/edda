@@ -16,9 +16,12 @@ use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
 	RoleSet,
 	backup::{BackupLimits, BackupOptions, LocalTools, RestoreOptions, backup, restore},
-	commander_configure_generation_policy, commander_generation_lifecycle_status,
-	commander_plan_generation_reclaim, commander_reclaim_generation_checkpoints,
-	commander_setup_generation_lifecycle, rebind_commander_physical,
+	commander_lifecycle::{
+		commander_configure_generation_policy, commander_generation_lifecycle_status,
+		commander_plan_generation_reclaim, commander_reclaim_generation_checkpoints,
+		commander_setup_generation_lifecycle,
+	},
+	commander_operator::rebind_commander_physical,
 };
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};

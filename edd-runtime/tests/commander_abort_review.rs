@@ -5,7 +5,7 @@ mod private;
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
-use edd_runtime::{
+use edd_runtime::commander_lifecycle::{
 	commander_abort_building_generations, commander_plan_generation_abort,
 	commander_setup_generation_abort, commander_setup_generation_lifecycle,
 };

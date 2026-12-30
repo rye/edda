@@ -39,6 +39,55 @@ item in scope; not all items need a long description or a standalone example.
   which gaps warrant changes; preserve the scope and record what remains for
   a future crate-by-crate pass.
 
+## Writing for a caller
+
+Write for somebody who knows Rust and Elite Dangerous, has never seen this project,
+and may read English as a second language. The crate `edd-journal-protocol` is an
+example.
+
+- **Say what the name does not.** `/// The batch ID.` on `batch_id` is worse than
+  nothing, because it hides that something is missing. Say who chooses the value, when,
+  and what it is used for.
+- **Answer the questions that a type can't.** For a number: its unit, what is counted,
+  and its range. For a time: whose clock it is from. For a text: its form, and the
+  known values if there are few. For an `Option`: what `None` means, and whether it
+  means "no" or "not known". For a flag: what is true when it is false. For a limit:
+  what happens at it. For a list: its order, and whether it can be empty.
+- **Explain relations once.** Put the concepts, the sequence of calls and the terms
+  into the module or crate documentation, and link there. Explain a term before you use
+  it. Use one word for one thing.
+- **Say what can go wrong.** When does it return an error or `None`? What is true
+  afterwards? What does it deliberately not check?
+- **Keep to facts that hold.** Read the code on both sides of an interface before you
+  describe it. Words like *always*, *never* and *only* need proof. Name the exceptions.
+  Values that a game update can extend are "for example", not a complete list.
+- **Write plainly.** Use short sentences, common words, and the active voice. The first
+  sentence stands alone in lists: make it a complete thought of at most two lines. Don't
+  tell the history of the code, or repeat the signature.
+
+A short sentence is enough where nothing is unclear. If you can only write a filler,
+ask whether the item should be public at all.
+
+## Independent review
+
+Whoever wrote the text can't see what is missing from it. So two reviewers who did
+not write it look at it, each with a different source:
+
+1. **The reader** sees only the rendered documentation, never the code. They explain
+   in their own words how the crate works and how to use it, and list what they had to
+   guess, what they had to read twice, and what contradicts something else.
+2. **The checker** compares each factual sentence with the code, its callers and its
+   tests, and compares the reader's account too. They report what is wrong,
+   overstated, or surprising and not mentioned.
+
+Change the text until the reader's account is right and the open questions that matter are
+answered. Print what the reader gets with:
+
+```sh
+cargo doc -p edd-journal-protocol --no-deps
+scripts/rustdoc_text.py target/doc/edd_journal_protocol
+```
+
 ## Verification for a scoped documentation pass
 
 Run the following for the reviewed package (here, the initial

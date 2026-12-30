@@ -1,12 +1,12 @@
 //! What a manifest says about how its source was normalized.
-use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// The facts that a prepared source supplies.
 // In the order of their names, which artifact keys in the catalog depend on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectionFamily {
 	Body,
@@ -39,13 +39,19 @@ pub fn projection_families(manifest: &Value) -> Result<BTreeSet<ProjectionFamily
 	let Some(families) = manifest.get("projection_families") else {
 		return Ok([ProjectionFamily::Body, ProjectionFamily::System].into());
 	};
-	let families =
-		Vec::<ProjectionFamily>::deserialize(families).context("invalid projection families")?;
+	let families = families.as_array().context("invalid projection families")?;
 	ensure!(
 		(1..=2).contains(&families.len()),
 		"unsupported projection families"
 	);
-	Ok(families.into_iter().collect())
+	families
+		.iter()
+		.map(|family| match family.as_str() {
+			Some("body") => Ok(ProjectionFamily::Body),
+			Some("system") => Ok(ProjectionFamily::System),
+			_ => bail!("unsupported projection families"),
+		})
+		.collect()
 }
 
 #[cfg(test)]
@@ -82,6 +88,7 @@ mod tests {
 			json!(["ring"]),
 			json!(["body", "system", "body"]),
 			json!("body"),
+			json!([{"body": null}]),
 			json!(null),
 		] {
 			projection_families(&json!({"projection_families": families})).unwrap_err();

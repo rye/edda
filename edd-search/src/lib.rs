@@ -4,8 +4,8 @@ mod postgres;
 mod query;
 mod result;
 pub use center::{
-	MAX_CENTER_ALTERNATIVES, PublicCenterAlternative, PublicCenterLookup, PublicCenterResolution,
-	PublicCenterSelector, resolve_center_evidence, resolve_public_center,
+	MAX_CENTER_ALTERNATIVES, PublicCenterAlternative, PublicCenterLookup, PublicCenterMatch,
+	PublicCenterResolution, PublicCenterSelector, resolve_public_center,
 };
 pub use postgres::{MATERIAL_SEARCH_SQL, explain_material, search_material};
 pub use query::{MAX_CURSOR_BYTES, MaterialFilters, MaterialQuery};

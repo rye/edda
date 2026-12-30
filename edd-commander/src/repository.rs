@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, types::Json};
 /// Held for the length of one transaction on a commander's metadata.
 pub(crate) const METADATA_LOCK: i32 = 734_781_943;
 /// Held by the one session that may write a commander's journal.
@@ -187,6 +187,13 @@ pub fn record_metadata(record: &StoredRecord, index: u32) -> Result<RecordMetada
 		record_index: index,
 	})
 }
+/// What [`index_artifact`] did with the records of an artifact.
+#[derive(Debug, Deserialize)]
+pub struct IndexedArtifact {
+	pub indexed: u64,
+	/// Records that the index had already.
+	pub duplicates: u64,
+}
 /// # Errors
 ///
 /// Returns an error if the artifact or metadata is invalid, or the database rejects the index
@@ -195,7 +202,7 @@ pub async fn index_artifact(
 	db: &mut PgConnection,
 	artifact: &ArtifactDescriptor,
 	records: &[RecordMetadata],
-) -> Result<Value> {
+) -> Result<IndexedArtifact> {
 	ensure!(
 		!records.is_empty() && records.len() <= 256,
 		"receipt metadata batch must be bounded"
@@ -213,7 +220,7 @@ pub async fn index_artifact(
 		.fetch_one(&mut *tx)
 		.await;
 	match result {
-		Ok(value) => {
+		Ok(Json(value)) => {
 			tx.commit().await?;
 			Ok(value)
 		}
@@ -223,10 +230,18 @@ pub async fn index_artifact(
 		}
 	}
 }
+/// How far the records run without a gap, after [`advance_receipt`].
+#[derive(Debug, Deserialize)]
+pub struct ReceiptProgress {
+	/// Records added to the run by this call. None are left to add once it is 0.
+	pub advanced: u32,
+	pub received_through: String,
+	pub transport_gap: bool,
+}
 /// # Errors
 ///
 /// Returns an error if the requested bound is invalid or the database operation fails.
-pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<Value> {
+pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<ReceiptProgress> {
 	ensure!(
 		(1..=256).contains(&max_records),
 		"bounded receipt progress step required"
@@ -238,7 +253,7 @@ pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<
 		.fetch_one(&mut *tx)
 		.await;
 	match result {
-		Ok(value) => {
+		Ok(Json(value)) => {
 			tx.commit().await?;
 			Ok(value)
 		}

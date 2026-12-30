@@ -73,15 +73,20 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 	ensure!(configure_profile(&mut db, &changed).await.is_err());
 	let two = record(2);
 	index_artifact(&mut db, &artifact(&two)?, &[record_metadata(&two, 0)?]).await?;
-	ensure!(advance_receipt(&mut db, 256).await?["received_through"] == "0");
+	ensure!(advance_receipt(&mut db, 256).await?.received_through == "0");
 	let one = record(1);
 	let descriptor = artifact(&one)?;
 	let meta = record_metadata(&one, 0)?;
 	index_artifact(&mut db, &descriptor, std::slice::from_ref(&meta)).await?;
-	ensure!(index_artifact(&mut db, &descriptor, &[meta]).await?["duplicates"] == 1);
+	ensure!(
+		index_artifact(&mut db, &descriptor, &[meta])
+			.await?
+			.duplicates
+			== 1
+	);
 	let advanced = advance_receipt(&mut db, 1).await?;
-	ensure!(advanced["received_through"] == "1" && advanced["transport_gap"] == true);
-	ensure!(advance_receipt(&mut db, 256).await?["received_through"] == "2");
+	ensure!(advanced.received_through == "1" && advanced.transport_gap);
+	ensure!(advance_receipt(&mut db, 256).await?.received_through == "2");
 	let page = raw_page(&mut db, 0, 256).await?;
 	ensure!(
 		page.len() == 2

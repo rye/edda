@@ -435,6 +435,12 @@ pub async fn archive_mirror_present(db: &mut PgConnection) -> Result<bool> {
 	.fetch_one(db)
 	.await?)
 }
+/// What [`verify_archive_mirror`] reports when the database has no mirror. A restore compares
+/// this report with the one in the backup.
+#[must_use]
+pub fn no_archive_mirror() -> Value {
+	json!({"present":false,"raw_authority":"filesystem_archive"})
+}
 /// Read-only consistency port for a locked, offline single-archive backup.
 /// Other enrolled streams are refused rather than omitting their raw authority.
 ///
@@ -443,7 +449,7 @@ pub async fn archive_mirror_present(db: &mut PgConnection) -> Result<bool> {
 /// Returns an error if the mirror conflicts with the archive or its verification query fails.
 pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex) -> Result<Value> {
 	if !archive_mirror_present(db).await? {
-		return Ok(json!({"present":false,"raw_authority":"filesystem_archive"}));
+		return Ok(no_archive_mirror());
 	}
 	let sha: Option<String> =
 		sqlx::query_scalar("SELECT sha256 FROM edda_private.schema_migration WHERE version=1")

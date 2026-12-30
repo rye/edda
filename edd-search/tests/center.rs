@@ -3,8 +3,8 @@ mod common;
 use anyhow::{Result, ensure};
 use edd_domain::{PositionLy, SystemAddress};
 use edd_search::{
-	MaterialQuery, PublicCenterResolution, PublicCenterSelector, resolve_public_center,
-	search_material,
+	MaterialQuery, PublicCenterAlternative, PublicCenterLookup, PublicCenterMatch,
+	PublicCenterResolution, PublicCenterSelector, resolve_public_center, search_material,
 };
 use edd_test_support::TestDatabase;
 use serde_json::json;
@@ -41,11 +41,22 @@ async fn resolved_public_center_generation_cannot_cross_a_catalog_change() -> Re
 		20,
 	)
 	.await?;
+	let edd_catalog::read::LookupOutcome::Resolved(system) = lookup.outcome else {
+		anyhow::bail!("known system was not found");
+	};
+	let lookup = PublicCenterLookup {
+		catalog_generation: lookup.catalog_generation,
+		found: PublicCenterMatch::Resolved(PublicCenterAlternative {
+			system_address: system.system_address,
+			name: system.name,
+			position_ly: system.position_ly,
+		}),
+	};
 	let PublicCenterResolution::Resolved {
 		position,
 		catalog_generation,
 		metadata,
-	} = resolve_public_center(&selector, &lookup)?
+	} = resolve_public_center(&selector, lookup)?
 	else {
 		anyhow::bail!("known center did not resolve");
 	};

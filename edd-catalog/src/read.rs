@@ -56,34 +56,47 @@ pub(crate) async fn transaction(db: &mut PgConnection) -> Result<Transaction<'_,
 		.await?;
 	Ok(tx)
 }
-#[derive(Serialize)]
-struct SystemMatch {
-	system_id: i64,
-	system_address: String,
-	name: String,
-	position_ly: Option<PositionLy>,
+/// A system in the catalog that a selector fits.
+#[derive(Debug, Serialize)]
+pub struct SystemMatch {
+	pub system_id: i64,
+	pub system_address: SystemAddress,
+	pub name: String,
+	pub position_ly: Option<PositionLy>,
 }
 
-#[derive(Serialize)]
-struct UnresolvedSource {
-	artifact_key: String,
-	provider: String,
-	provider_id: Option<String>,
-	reported_name: Option<String>,
-	reason: String,
+/// A source that reported a system without saying which one in the catalog it is.
+#[derive(Debug, Serialize)]
+pub struct UnresolvedSource {
+	pub artifact_key: String,
+	pub provider: String,
+	pub provider_id: Option<String>,
+	pub reported_name: Option<String>,
+	pub reason: String,
 }
 
-enum LookupOutcome {
+/// What the catalog knows about a selector.
+#[derive(Debug)]
+pub enum LookupOutcome {
 	Resolved(SystemMatch),
 	NotFound,
+	/// No system fits, but sources reported one that would.
 	Unresolved {
 		sources: Vec<UnresolvedSource>,
 		has_more: bool,
 	},
+	/// Several systems fit.
 	Ambiguous {
 		alternatives: Vec<SystemMatch>,
 		has_more: bool,
 	},
+}
+
+/// The answer to a lookup, and the catalog that gave it.
+#[derive(Debug)]
+pub struct SystemLookup {
+	pub catalog_generation: i64,
+	pub outcome: LookupOutcome,
 }
 
 impl LookupOutcome {
@@ -182,16 +195,21 @@ async fn resolve_in(
 	} else {
 		Vec::new()
 	};
-	let matches = rows.into_iter().map(|row| SystemMatch {
-		system_id: row.get("id"),
-		system_address: row.get("system_address"),
-		name: row.get("canonical_name"),
-		position_ly: row.get::<Option<f64>, _>("x_ly").map(|x| PositionLy {
-			x,
-			y: row.get("y_ly"),
-			z: row.get("z_ly"),
-		}),
-	});
+	let matches = rows
+		.into_iter()
+		.map(|row| {
+			Ok(SystemMatch {
+				system_id: row.get("id"),
+				system_address: row.get::<String, _>("system_address").parse()?,
+				name: row.get("canonical_name"),
+				position_ly: row.get::<Option<f64>, _>("x_ly").map(|x| PositionLy {
+					x,
+					y: row.get("y_ly"),
+					z: row.get("z_ly"),
+				}),
+			})
+		})
+		.collect::<Result<Vec<_>>>()?;
 	let pending = pending.into_iter().map(|row| UnresolvedSource {
 		artifact_key: row.get("artifact_key"),
 		provider: row.get("provider"),
@@ -200,11 +218,13 @@ async fn resolve_in(
 		reason: row.get("reason"),
 	});
 	Ok(LookupOutcome::from_matches(
-		matches,
+		matches.into_iter(),
 		pending,
 		limit as usize,
 	))
 }
+/// Finds the system that a selector means.
+///
 /// # Errors
 ///
 /// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
@@ -212,12 +232,15 @@ pub async fn resolve_system(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
 	limit: u32,
-) -> Result<Value> {
+) -> Result<SystemLookup> {
 	let mut tx = transaction(db).await?;
 	let outcome = resolve_in(&mut tx, selector, limit).await?;
-	let generation = catalog_generation(&mut tx).await?;
+	let catalog_generation = catalog_generation(&mut tx).await?;
 	tx.commit().await?;
-	Ok(outcome.into_response(selector, generation, Map::new()))
+	Ok(SystemLookup {
+		catalog_generation,
+		outcome,
+	})
 }
 async fn point_coverage(db: &mut PgConnection, system: i64) -> Result<Value> {
 	let rows=sqlx::query("SELECT c.artifact_key,c.tier,c.status,c.fields,c.reasons,c.retained_generation,c.completed_at::text AS completed_at,c.earliest_observed_at::text AS earliest_observed_at,c.latest_observed_at::text AS latest_observed_at,c.unknown_observation_times,a.provider,a.source_sha256,a.normalizer_revision,CASE WHEN p.active_revision IS NULL THEN 'legacy' WHEN p.active_revision=a.normalizer_revision THEN 'active' ELSE 'superseded' END AS projection_status FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) LEFT JOIN edda_catalog.source_projection_activation p ON p.provider=a.provider AND p.source_snapshot_key=a.source_snapshot_key AND p.system_id=c.system_id AND p.family=CASE WHEN c.tier='system_coordinates' THEN 'system' ELSE 'body' END WHERE c.system_id=$1 ORDER BY c.artifact_key,c.tier LIMIT 101").bind(system).fetch_all(db).await?;
@@ -431,7 +454,7 @@ mod tests {
 		[
 			SystemMatch {
 				system_id: 41,
-				system_address: "42".into(),
+				system_address: SystemAddress::new(42),
 				name: "Fixture".into(),
 				position_ly: Some(PositionLy {
 					x: 1.0,
@@ -441,7 +464,7 @@ mod tests {
 			},
 			SystemMatch {
 				system_id: 42,
-				system_address: u64::MAX.to_string(),
+				system_address: SystemAddress::new(u64::MAX),
 				name: "Fixture".into(),
 				position_ly: None,
 			},

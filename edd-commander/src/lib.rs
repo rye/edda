@@ -58,8 +58,8 @@ pub use profile::{CommanderProfile, CommanderRoles};
 pub use rebind::{RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind_with_hook};
 pub use receipt_status::{ReceiptStatus, receipt_status};
 pub use repository::{
-	ArtifactDescriptor, Locator, RecordMetadata, advance_receipt, configure_profile,
-	index_artifact, migrate, raw_page, read_profile, record_metadata,
+	ArtifactDescriptor, IndexedArtifact, Locator, ReceiptProgress, RecordMetadata, advance_receipt,
+	configure_profile, index_artifact, migrate, raw_page, read_profile, record_metadata,
 };
 pub use states::GenerationState;
 

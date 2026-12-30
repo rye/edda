@@ -26,6 +26,8 @@ export const minPitch = 5;
 export const maxPitch = 89.9;
 export const flyDurationMs = 600;
 export const systemDistance = 60;
+/** Range over which leaf positions take priority over the distant disc. */
+export const localFieldLy = 850;
 export const defaultPitch = 45;
 /**
  * How far from the eye a 3D view draws: `drawRangeFactor` times the distance

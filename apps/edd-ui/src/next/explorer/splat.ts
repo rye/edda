@@ -4,7 +4,8 @@
 // it stands for, so neighboring levels of detail show the same surface
 // brightness. Pure functions over caller-owned buffers; hot loops allocate
 // nothing.
-import { drawFadeFrom, projection, unproject, type Camera, type Projection, type ScreenPoint, type Vec3, type Viewport } from "./camera";
+import { DistantLight } from "./sky";
+import { drawFadeFrom, localFieldLy, projection, unproject, type Camera, type Projection, type ScreenPoint, type Vec3, type Viewport } from "./camera";
 import { ageValue, cellAt, cellCenter, cellQuadrant, layerFromAggregate, staleCount, unknownCount, unscannedCounts, type AgeThreshold, type CellLayer } from "./layers";
 import { bandBlock, type BandWindow } from "./band-window";
 import type { DrawTile } from "./select";
@@ -544,6 +545,15 @@ function toneRamp(stops: readonly string[]) {
 	return new Uint32Array(256).map((_, i) => ramp[Math.round(255 * tonePosition(i / 255))]);
 }
 const diskRamp = toneRamp(diskStops);
+// Extend midtones in the perspective view. The analytical ramps and
+// their density units stay fixed. The legend still spans the same limits.
+export const spaceGamma = 0.71;
+export const grazing = (pitch: number) => 1 - smooth((Math.abs(pitch) - 35) / 50);
+// Let tenuous wisps inside the outline fade before the midtone boost
+// makes them opaque. The projected coverage handles the larger silhouette.
+export const rimTone = 0.19;
+const thinHaze = new Float32Array(256).map((_, i) => smooth(i / (255 * rimTone)));
+const liftedTone = new Float32Array(256).map((_, i) => 255 * (i / 255) ** (spaceGamma / toneGamma) - i);
 export const hazeAlphas = new Float32Array(256).map((_, i) => hazeOpacity * smooth(tonePosition(i / 255) / 0.15));
 const over = (color: number, alpha: number, r: number, g: number, b: number) => pack(
 	Math.round(r + ((color & 0xff) - r) * alpha), Math.round(g + ((color >> 8 & 0xff) - g) * alpha), Math.round(b + ((color >> 16 & 0xff) - b) * alpha));
@@ -603,7 +613,7 @@ export function hazeLimit(lift: number, pitch: number) {
 	return hazeBright / ((1 + (hazeGlow[0] - 1) * lift) * Math.sqrt(0.01 + 0.99 * sine * sine));
 }
 
-// Realistic 3D only. Treat a neighborhood as an ellipsoid, up to as
+// In 3D, treat a neighborhood as an ellipsoid, up to as
 // thick as it is wide. A thin sheet still foreshortens with pitch.
 export const heightSpan = 2.6;
 // Split tall columns into a central Gaussian and a symmetric pair.
@@ -647,6 +657,8 @@ export interface SplatState {
 	disk: boolean;
 	/** Vertical components of the view basis and field of view for the close sky. */
 	sky?: Projection;
+	distant?: DistantLight;
+	exposure: number;
 	/** Resolved systems of this frame: device x, y, opacity and radius, then a packed color. */
 	stars: Float32Array;
 	starColors: Uint32Array;
@@ -658,7 +670,7 @@ export function createSplatState(): SplatState {
 	return {
 		width: 0, height: 0, channels: 2, image, pixels: new Uint32Array(image.buffer), cloudScale: 1, cloudWidth: 0, cloudHeight: 0,
 		levels: [], columnWeights: new Float32Array(0), levelWidth: new Int32Array(cloudLevels), levelHeight: new Int32Array(cloudLevels), top: -1, cloudOpacity: 1, lift: 0, disk: false,
-		pitch: 90, stars: new Float32Array(0), starColors: new Uint32Array(0), starCount: 0,
+		pitch: 90, exposure: 1, stars: new Float32Array(0), starColors: new Uint32Array(0), starCount: 0,
 	};
 }
 
@@ -704,7 +716,10 @@ export const cloudDim = (spacingPx: number) => smooth(Math.log(spacingPx / cloud
 /** Star radius in CSS pixels: wider where systems are far apart on screen. */
 export const starRadius = (spacingPx: number) => 1 + 1.2 * smooth((spacingPx - starFade[1]) / 24);
 /** In 3D a star nearer than the view's target is drawn larger and a farther one smaller, within these factors. */
-export const starDepthScale = [0.8, 2.5] as const;
+export const starDepthScale = [0.48, 1.4] as const;
+/** Keep even the brightest 3D star within a 16 CSS pixel sprite. */
+export const maxCoreRadius = 2.4;
+export const distantColor = [105, 85, 74] as const;
 /**
  * Distances from a 3D view's eye to its target, in light years, over which
  * the view changes from stars to the cloud: at the first and closer every
@@ -713,6 +728,22 @@ export const starDepthScale = [0.8, 2.5] as const;
  * apart on screen.
  */
 export const closeRange = [80, 250] as const;
+/** Leave room for point colors at low pitch and while the local field
+ * resolves. This affects only the backdrop, never the weighted ratios. */
+export function cloudExposure(p: Projection, realistic: boolean, pitch: number) {
+	if (p.mode === "2d") return 1;
+	const tilt = Math.abs(p.forward.y);
+	const wide = smooth(Math.log(p.distance / 120) / Math.log(18000 / 120));
+	if (realistic) return 1 - 0.76 * (1 - wide) * grazing(pitch);
+	return 1 - (1 - smooth(tilt / 0.82)) * (0.64 - 0.22 * wide);
+}
+
+// At regional scales a few refined foreground tiles should not light up
+// an entire quadrant. Return their light to the haze as a group.
+export const localStarShare = (distance: number) => 1 - 0.96 * smooth(Math.log(distance / localFieldLy) / Math.log(6500 / localFieldLy));
+
+const foregroundFade = (local: number, depth: number) => local * local + (1 - local * local) * smooth((depth - 0.32) / 0.5);
+
 /** In 3D a star fainter than this opacity is not drawn. */
 const faintStar = 0.005;
 /** An item this far faded toward the draw range is not drawn. */
@@ -890,10 +921,12 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	// Close to its target a 3D view is every system in range as a star and no cloud; see `closeness`.
 	const hazy = mode === "realistic";
 	const close = flat ? 0 : closeness(p.distance);
+	const local = !flat && hazy ? localStarShare(p.distance) : 1;
 	const clouded = close < 1;
 	state.cloudOpacity = 1 - close;
 	state.disk = hazy;
-	state.sky = state.disk && close > 0 ? p : undefined;
+	state.exposure = cloudExposure(p, hazy, camera.pitch);
+	state.sky = state.disk && !flat ? p : undefined;
 	state.pitch = flat ? 90 : camera.pitch;
 	state.lift = mode === "realistic" ? hazeLift(p.distance) : 0;
 	// Screen height of a unit of world height, and of a unit of ground depth, relative to a unit across.
@@ -902,7 +935,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
 		const cells = source.kind === "cells";
-		const detail = cells ? 1 : source.detail ?? 1;
+		const detail = cells ? 1 : (source.detail ?? 1) * local;
 		const populated = !cells && plain(mode) ? source.tile.systemFlags : undefined;
 		const seed = frame.seeds[s];
 		for (let i = frame.start[s], end = frame.end[s]; i < end; i++) {
@@ -924,13 +957,19 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					if (fade < faintFade) continue;
 				}
 			}
+			// Above the local field, taper the foreground nearest the eye.
+			// Magnified kernels here would cover the distant disc.
+			if (local < 1) {
+				fade *= foregroundFade(local, depth / p.distance);
+				if (fade < faintFade) continue;
+			}
 			const k = flat ? orthographic : focal / depth;
 			const kc = k * cs;
 			// Cloud pixels across the item's cell, and up its column of heights.
 			const footprint = sizeLy * kc;
 			const column = flat ? 0 : spread[i] * kc * lift;
 			const systems = c0[i];
-			const thickness = state.disk && !cells ? Math.min(1, heightSpan * spread[i] / sizeLy) : 0;
+			const thickness = !flat && !cells ? Math.min(1, heightSpan * spread[i] / sizeLy) : 0;
 			const area = thickness ? Math.sqrt(sink * sink + (thickness * lift) ** 2) : sink;
 			const spacing = sizeLy * k * Math.sqrt(area / crowd[i]);
 			// Only sparse flat cells can resolve entirely into bounded samples.
@@ -1052,8 +1091,17 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				const color = itemColor(mode, w1, w2);
 				if (!cells) {
 					const light = frame.lights.get(i);
-					const scale = state.disk ? 1 + (closeStarRadius - 1) * close : 1;
-					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius * scale * (light?.radius ?? 1),
+					// Stable through camera motion, tile ordering and redraws. A few
+					// bright cores sit above many much fainter points.
+					let scale = 1;
+					if (!flat && hazy) {
+						const sparkle = unit((seed ^ Math.imul(record[i] + 1, 0x9e3779b1)) + 3) ** 7;
+						star *= 0.78 + 1.65 * sparkle;
+						scale = (0.62 + 0.23 * close + 0.87 * sparkle) * (1 + (closeStarRadius - 1) * close);
+					} else if (!flat) scale = 0.67;
+					let size = radius * scale * (light?.radius ?? 1);
+					if (!flat && hazy) size = Math.min(maxCoreRadius * (0.75 + 0.25 * close) * dpr, size);
+					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, size,
 						light?.pixel ?? (populated && populated[record[i]] & 2 ? populatedPixel : color));
 					continue;
 				}
@@ -1109,7 +1157,7 @@ export function collapse(state: SplatState) {
 export const toneOf = (density: number) => Math.min(1, Math.log1p(density * toneRange / brightDensity) / Math.log1p(toneRange));
 
 /** Tone-maps the collapsed cloud into `state.image` and draws the stars over it. */
-export function toneMap(state: SplatState, mode: FrameMode) {
+export function toneMap(state: SplatState, mode: FrameMode, root?: CellLayer) {
 	const { cloudWidth, cloudHeight, cloudScale, channels, width, height, pixels } = state;
 	const cloud = state.levels[0], stride = state.levelWidth[0];
 	const real = mode === "realistic", potential = mode === "potential";
@@ -1121,6 +1169,8 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 	const empty = state.top < 0 || opacity <= 0;
 	const fade = 1 - cloudFloor;
 	const sky = real ? state.sky : undefined;
+	const distant = sky && root && (state.distant ??= new DistantLight()).project(root, sky) ? state.distant : undefined;
+	const rim = distant?.rim ?? 0;
 	const ground = real ? nightPixel : backgroundPixel;
 	if (empty && !sky) {
 		// No cloud this frame: the ground and the stars.
@@ -1129,6 +1179,7 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 		return state;
 	}
 	const whole = real ? diskTable : densityTable;
+	const boost = sky ? grazing(state.pitch) : 0;
 	const ramp = real ? diskRamp : rampTable;
 	const alphas = real ? hazeAlphas : cloudAlphas;
 	let groundR = real ? nightR : bgR, groundG = real ? nightG : bgG, groundB = real ? nightB : bgB;
@@ -1141,24 +1192,29 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 		for (let cxColumn = 0; cxColumn < cloudWidth; cxColumn++, o += channels) {
 			const density = empty ? 0 : cloud[o];
 			let pixel = ground;
+			let light = 0;
 			if (sky) {
 				const dx = (2 * (cxColumn + 0.5) / cloudWidth - 1) * sky.tanX;
 				const latitude2 = vertical * vertical / (1 + dx * dx + dy * dy);
 				const glow = (1 - opacity) * (0.5 + 0.5 / (1 + 6 * latitude2));
-				groundR = nightR + glow * skyGlow[0];
-				groundG = nightG + glow * skyGlow[1];
-				groundB = nightB + glow * skyGlow[2];
+				light = distant?.sample((cxColumn + 0.5) / cloudWidth, (cyRow + 0.5) / cloudHeight) ?? 0;
+				const band = rim ? 0 : light;
+				groundR = nightR + glow * skyGlow[0] + band * distantColor[0];
+				groundG = nightG + glow * skyGlow[1] + band * distantColor[1];
+				groundB = nightB + glow * skyGlow[2] + band * distantColor[2];
 				pixel = pack(Math.round(groundR), Math.round(groundG), Math.round(groundB));
 			}
 			if (density > 0) {
 				const amount = potential ? cloud[o + 3] + scannedLight * (density - cloud[o + 3]) : density;
-				const tone = Math.min(255, Math.log1p(amount * gain) * scale) | 0;
+				const index = Math.min(255, Math.log1p(amount * gain) * scale) | 0;
+				const tone = Math.round(index + boost * liftedTone[index]);
+				const coverage = rim ? 1 - rim * (1 - light * thinHaze[index]) : 1;
 				const resolved = cloud[o + 1];
 				// The cloud dims toward `cloudFloor` where the systems under the pixel are drawn as stars.
-				const dim = (resolved > 0 ? 1 - fade * Math.min(1, resolved / density) : 1) * opacity;
+				const dim = (resolved > 0 ? 1 - fade * Math.min(1, resolved / density) : 1) * opacity * state.exposure;
 				if (channels === 2) {
-					if (dim === 1 && lift === 0) pixel = whole[tone];
-					else if (tone > 0) pixel = over(ramp[tone], Math.min(1, alphas[tone] * dim * lifted), groundR, groundG, groundB);
+					if (!sky && dim === 1 && lift === 0) pixel = whole[tone];
+					else if (tone > 0) pixel = over(ramp[tone], Math.min(1, alphas[tone] * dim * lifted * coverage), groundR, groundG, groundB);
 				} else if (tone > 0) {
 					const known = cloud[o + 2];
 					let r = unknownR, g = unknownG, b = unknownB;
@@ -1182,13 +1238,14 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 	return state;
 }
 
-/** Blends each star over the image as a soft disc, in list order. */
+/** Add 3D starlight. Flat and analytical markers retain their hue on overlap. */
 function drawStars(state: SplatState) {
 	const { stars, starColors, width, height, image } = state;
+	const luminous = !!state.sky;
 	const gain = state.disk ? 1 + (closeStarGain - 1) * (1 - state.cloudOpacity) : 1;
 	for (let n = 0; n < state.starCount; n++) {
 		const sx = stars[4 * n], sy = stars[4 * n + 1], opacity = stars[4 * n + 2];
-		const reach = stars[4 * n + 3] + 0.5, inverse = 1 / (reach * reach);
+		const reach = (luminous ? 3 : 1) * stars[4 * n + 3] + 0.5, inverse = 1 / (reach * reach);
 		const color = starColors[n];
 		const r = color & 0xff, g = color >> 8 & 0xff, b = color >> 16 & 0xff;
 		const x0 = Math.max(0, Math.floor(sx - reach)), x1 = Math.min(width - 1, Math.floor(sx + reach));
@@ -1199,8 +1256,22 @@ function drawStars(state: SplatState) {
 				const dx = px + 0.5 - sx;
 				const falloff = 1 - (dx * dx + dy * dy) * inverse;
 				if (falloff <= 0) continue;
-				const alpha = Math.min(1, gain * opacity * falloff * falloff);
 				const o = (py * width + px) * 4;
+				if (luminous) {
+					const r2 = 9 * (1 - falloff);
+					const core = Math.exp(-2.7 * r2);
+					const axis2 = Math.min(dx * dx, dy * dy) * inverse * 9;
+					const axes = Math.exp(-r2 * 0.36 - 9 * axis2);
+					const flux = gain * opacity;
+					const glow = flux * (core + 0.18 * axes * Math.min(1, flux));
+					const halo = flux * 0.16 * Math.max(0, Math.exp(-0.52 * r2) - 0.01);
+					const white = 66 * flux * core * core;
+					image[o] += r * (glow + halo) + white;
+					image[o + 1] += g * (glow + 0.78 * halo) + white;
+					image[o + 2] += b * (glow + 0.58 * halo) + white;
+					continue;
+				}
+				const alpha = Math.min(1, gain * opacity * falloff * falloff);
 				image[o] += (r - image[o]) * alpha;
 				image[o + 1] += (g - image[o + 1]) * alpha;
 				image[o + 2] += (b - image[o + 2]) * alpha;
@@ -1210,10 +1281,10 @@ function drawStars(state: SplatState) {
 }
 
 /** Renders a frame; `state.image` is ready for `new ImageData(state.image, width, height)`. */
-export function renderFrame(state: SplatState, frame: Frame, camera: Camera, viewport: Viewport, dpr = 1) {
+export function renderFrame(state: SplatState, frame: Frame, camera: Camera, viewport: Viewport, dpr = 1, root?: CellLayer) {
 	accumulate(state, frame, camera, viewport, dpr);
 	collapse(state);
-	return toneMap(state, frame.mode);
+	return toneMap(state, frame.mode, root);
 }
 
 // Picking.
@@ -1231,10 +1302,11 @@ export interface PickedSystem {
 /** Nearest drawn leaf system within `radius` CSS pixels; ties go to the nearer depth, then the lower address. */
 export function pickSystem(frame: Frame, camera: Camera, viewport: Viewport, pixel: ScreenPoint, radius = 10): PickedSystem | undefined {
 	const p = projection(camera, viewport);
+	const local = p.mode === "3d" && frame.mode === "realistic" ? localStarShare(p.distance) : 1;
 	let best: { s: number; i: number; distance: number; depth: number } | undefined;
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
-		if (source.kind !== "points" || (source.detail ?? 1) < faintStar) continue;
+		if (source.kind !== "points" || (source.detail ?? 1) * local < faintStar) continue;
 		for (let i = frame.start[s], end = frame.end[s]; i < end; i++) {
 			const dx = frame.x[i] - p.eye.x, dy = frame.y[i] - p.eye.y, dz = frame.z[i] - p.eye.z;
 			const depth = dx * p.forward.x + dy * p.forward.y + dz * p.forward.z;
@@ -1248,6 +1320,7 @@ export function pickSystem(frame: Frame, camera: Camera, viewport: Viewport, pix
 				sy = p.cy - vy * p.scale;
 			} else {
 				if (depth <= p.near) continue;
+				if (local < 1 && (source.detail ?? 1) * local * foregroundFade(local, depth / p.distance) < faintStar) continue;
 				sx = p.cx + vx * p.focal / depth;
 				sy = p.cy - vy * p.focal / depth;
 			}

@@ -1,12 +1,14 @@
 // WebGL2 Explorer. Keep the selected world-space frame on the GPU across camera
 // moves. Accumulate surface density in a floating-point target, tone-map it
 // once, then add the resolved stars at device resolution.
+import { DistantLight } from "./sky";
 import { defaultBudgets } from "./select";
 import type { CellLayer } from "./layers";
 import type { TileImages } from "./tile-fade";
 import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import {
-	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
+	ageStops, background, brightDensity, cloudFade, cloudFloor, cloudExposure, closeness, maxCoreRadius, localStarShare, rimTone, spaceGamma, grazing,
+	densityStops, deviceSize, distantColor,
 	flatHazeSpacing, flatHazeMax, maxCellStars, diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, heightSpan, itemColor, itemRadius, scannedLight, shareStops, unknownColor,
 	closeStarGain, closeStarRadius, skyGlow, splitHeight, splitJitter, splitVariance,
 	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
@@ -28,7 +30,7 @@ uniform bool orthographic, realistic;
 uniform mat3 basis;
 uniform vec3 eye;
 uniform vec2 viewport;
-uniform float focal, distanceLy, farLy, nearLy, closeUp, dpr;
+uniform float focal, distanceLy, farLy, nearLy, closeUp, dpr, localShare;
 uniform vec2 heights;
 uniform float visibility[${defaultBudgets.tiles}];
 
@@ -47,11 +49,12 @@ void main() {
 		float range = length(delta);
 		if (view.z <= nearLy || range >= farLy) return;
 		fade -= smoothstep(farLy * ${number(drawFadeFrom)}, farLy, range);
+		fade *= mix(localShare * localShare, 1., smoothstep(0.32, 0.82, view.z / distanceLy));
 	}
 	float k = focal / view.z;
 	vec2 center = view.xy * k;
 	float edge = item.w * k;
-	float thickness = realistic ? min(1., ${number(heightSpan)} * stats.y / item.w) : 0.;
+	float thickness = !orthographic && stats.z < 0. ? min(1., ${number(heightSpan)} * stats.y / item.w) : 0.;
 	float areaScale = length(vec2(basis[1].z, thickness * basis[1].y));
 	float spacing = edge * sqrt(areaScale / stats.x);
 	vec2 transition = realistic ? vec2(${diskStarFade.map(number).join(", ")}) : vec2(${starFade.map(number).join(", ")});
@@ -150,6 +153,14 @@ const starVertex = header + `flat out vec4 light;
 		radius *= mix(1., ${number(closeStarRadius)}, closeUp);
 		opacity *= mix(1., ${number(closeStarGain)}, closeUp);
 	}
+	if (!orthographic) {
+		if (realistic) {
+			float sparkle = pow(randomUnit(seed + 3u), 7.);
+			opacity *= 0.78 + 1.65 * sparkle;
+			radius *= 0.62 + 0.23 * closeUp + 0.87 * sparkle;
+			radius = min(radius, ${number(maxCoreRadius)} * (0.75 + 0.25 * closeUp));
+		} else radius *= 0.67;
+	}
 	gl_PointSize = (realistic ? 6. : 2.) * radius * dpr + 1.;
 	gl_Position = vec4(center * 2. / viewport, 0., 1.);
 	light = vec4(tint.rgb, opacity);
@@ -185,7 +196,7 @@ uniform float lift;
 
 const starFragment = header + `
 flat in vec4 light;
-uniform bool luminous;
+uniform bool luminous, diffraction;
 out vec4 color;
 void main() {
 	if (!luminous) {
@@ -199,7 +210,9 @@ void main() {
 	float r2 = dot(d, d);
 	float core = exp(-2.7 * r2);
 	float halo = max(0., exp(-0.52 * r2) - 0.01);
-	color = vec4((light.rgb * (core + 0.13 * halo) + 0.26 * core * core) * light.a, 1.);
+	float axes = diffraction ? exp(-0.36 * r2 - 9. * min(d.x*d.x, d.y*d.y)) * min(1., light.a) : 0.;
+	vec3 tint = diffraction ? vec3(1., 0.78, 0.58) * 0.16 : vec3(0.13);
+	color = vec4((light.rgb * (core + tint * halo + 0.18 * axes) + 0.26 * core * core) * light.a, 1.);
 }`;
 
 const screenVertex = header + `
@@ -217,7 +230,10 @@ void main() {
 	color = mix(texture(previousMap, uv), texture(nextMap, uv), share);
 }`;
 const screenFragment = header + `
-uniform highp sampler2D cloud;
+uniform highp sampler2D cloud, distant;
+uniform float exposure, rim;
+uniform bool backdrop;
+uniform float boost;
 uniform float lift, closeUp, gain;
 uniform vec4 sky; // half-angle tangents, forward Y and up Y
 uniform bool realistic, hued, potential;
@@ -239,17 +255,21 @@ void main() {
 		float glow = closeUp * (0.5 + 0.5 / (1. + 6. * latitude2));
 		ground += glow * vec3(${skyGlow.map(n => number(n / 255)).join(", ")});
 	}
+	float light = backdrop ? texture(distant, vec2(uv.x, 1. - uv.y)).r : 0.;
+	if (rim == 0.) ground += light * vec3(${distantColor.map(n => number(n / 255)).join(", ")});
 	if (sums.r <= 0. || closeUp >= 1.) {
 		color = vec4(ground, 1.);
 		return;
 	}
 	float amount = potential ? mix(sums.a, sums.r, ${number(scannedLight)}) : sums.r;
 	float tone = min(1., log(1. + amount * gain) / ${number(Math.log1p(toneRange))});
+	float coverage = mix(1., light * smoothstep(0., ${number(rimTone)}, tone), rim);
+	tone = mix(tone, pow(tone, ${number(spaceGamma / toneGamma)}), boost);
 	float t = pow(tone, ${number(toneGamma)});
 	vec3 hue = shade(t);
 	float alpha;
 	if (realistic) {
-		alpha = ${number(hazeOpacity)} * smoothstep(0., 0.15, t) * mix(1., ${number(hazeGlow[1])}, lift);
+		alpha = ${number(hazeOpacity)} * smoothstep(0., 0.15, t) * mix(1., ${number(hazeGlow[1])}, lift) * coverage;
 	} else {
 		float dim = mix(1., ${number(cloudFloor)}, clamp(sums.g / sums.r, 0., 1.));
 		alpha = smoothstep(0., 0.1, t) * dim;
@@ -259,7 +279,7 @@ void main() {
 			alpha *= 0.5 + 0.5 * t;
 		}
 	}
-	color = vec4(mix(ground, hue, alpha * (1. - closeUp)), 1.);
+	color = vec4(mix(ground, hue, alpha * exposure * (1. - closeUp)), 1.);
 }`;
 
 const ramp = (stops: readonly string[]) =>
@@ -326,6 +346,8 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 	const full = createTarget(), motion = createTarget();
 	const buffer = gl.createBuffer();
 	const dustBuffer = gl.createBuffer();
+	const sky = new DistantLight();
+	const distant = gl.createTexture();
 	const dispose = () => {
 		for (const program of programs) gl.deleteProgram(program);
 		for (const target of [full, motion]) {
@@ -334,6 +356,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 		}
 		gl.deleteBuffer(buffer);
 		gl.deleteBuffer(dustBuffer);
+		gl.deleteTexture(distant);
 	};
 	const link = (vertex: string, fragment: string) => {
 		const program = gl.createProgram()!;
@@ -360,8 +383,16 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 		};
 	};
 	try {
-		if (!full.texture || !full.framebuffer || !motion.texture || !motion.framebuffer || !buffer || !dustBuffer)
+		if (!full.texture || !full.framebuffer || !motion.texture || !motion.framebuffer || !buffer || !dustBuffer || !distant)
 			throw new Error("WebGL allocation failed");
+		// Tile fades temporarily bind both units 0 and 1.
+		gl.activeTexture(gl.TEXTURE2);
+		gl.bindTexture(gl.TEXTURE_2D, distant);
+		gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, sky.width, sky.height);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		gl.activeTexture(gl.TEXTURE0);
 		let texture = full.texture;
 		const cloud = link(cloudVertex, cloudFragment), stars = link(starVertex, starFragment), screen = link(screenVertex, screenFragment);
 		const dust = link(dustVertex, starFragment);
@@ -475,9 +506,10 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				uploaded = frame.x;
 				revision = frame.revision;
 			}
+			const local = real && !flat ? localStarShare(camera.distance) : 1;
 			for (let s = 0; s < frame.sources.length; s++) {
 				const source = frame.sources[s];
-				visibility[s] = source.kind === "points" ? source.detail ?? 1 : 1;
+				visibility[s] = source.kind === "points" ? (source.detail ?? 1) * local : 1;
 			}
 			const p = projection(camera, viewport);
 			const close = flat ? 0 : closeness(camera.distance);
@@ -488,6 +520,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				gl.uniform3f(uniform("eye"), eye.x - base.x, eye.y - base.y, eye.z - base.z);
 				gl.uniform2f(uniform("viewport"), viewport.width, viewport.height);
 				gl.uniform1f(uniform("focal"), p.focal);
+				gl.uniform1f(uniform("localShare"), local);
 				gl.uniform1f(uniform("nearLy"), p.near);
 				gl.uniform1fv(uniform("visibility[0]"), visibility);
 				gl.uniform1f(uniform("farLy"), flat ? 0 : p.far);
@@ -517,6 +550,17 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.viewport(0, 0, size.width, size.height);
 			gl.disable(gl.BLEND);
 			screen.use();
+			const backdrop = real && !flat && !!root && sky.project(root, p);
+			if (backdrop) {
+				gl.activeTexture(gl.TEXTURE2);
+				gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sky.width, sky.height, gl.RED, gl.UNSIGNED_BYTE, sky.pixels);
+				gl.activeTexture(gl.TEXTURE0);
+			}
+			gl.uniform1i(screen.uniform("distant"), 2);
+			gl.uniform1i(screen.uniform("backdrop"), +backdrop);
+			gl.uniform1f(screen.uniform("rim"), backdrop ? sky.rim : 0);
+			gl.uniform1f(screen.uniform("boost"), real && !flat ? grazing(camera.pitch) : 0);
+			gl.uniform1f(screen.uniform("exposure"), cloudExposure(p, real, camera.pitch));
 			gl.uniform3fv(screen.uniform("ramp[0]"), real ? disk : potential ? share : hued ? age : density);
 			gl.uniform1i(screen.uniform("realistic"), +real);
 			gl.uniform1i(screen.uniform("hued"), +hued);
@@ -531,6 +575,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				scene(stars);
 				const luminous = real;
 				gl.uniform1i(stars.uniform("luminous"), +luminous);
+				gl.uniform1i(stars.uniform("diffraction"), +!flat);
 				if (luminous) gl.blendFunc(gl.ONE, gl.ONE);
 				else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 				gl.uniform1f(stars.uniform("dpr"), dpr);
@@ -542,7 +587,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 					gl.drawArraysInstanced(gl.POINTS, 0, maxCellStars, frame.cells);
 				}
 			}
-			if (real && root && !root.heights && camera.distance > 3000) {
+			if (real && root && (!flat || !root.heights) && camera.distance > 3000) {
 				bind(dustBuffer);
 				if (root !== uploadedDust) {
 					gl.bufferData(gl.ARRAY_BUFFER, packDust(root), gl.STATIC_DRAW);

@@ -100,7 +100,7 @@ export function Legend(reading: Reading) {
 			<p className="readout">Nearby stars use reported class for tint and relative brightness. Coverage is partial. Brightness is illustrative.</p>
 		</>}
 		<p className="readout">{camera.mode === "3d" && mode === "realistic"
-			? "Within 80 ly, the density haze gives way to nearby stars and a soft background glow. The glow is illustrative."
+			? "Within 80 ly, nearby stars stand out against a soft sky. The distant glow uses the whole map when available. Brightness is illustrative."
 			: "Within 80 ly of the target, 3D shows nearby stars alone."}</p>
 	</>;
 }

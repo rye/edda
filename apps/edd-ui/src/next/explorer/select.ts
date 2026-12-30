@@ -1,7 +1,7 @@
 // Level-of-detail walk ("Selection and budgets"): which loaded tiles to
 // draw for a camera, and which tiles to request next.
 import { bandView, bandWindow, type BandWindow } from "./band-window";
-import { projection as project, type Camera, type Projection, type Viewport } from "./camera";
+import { localFieldLy, projection as project, type Camera, type Projection, type Viewport } from "./camera";
 import { bands, cellEdge, childId, heightEdges, quadrantOfCell, tileBounds, tileKey, type AggregateTile, type Manifest, type Tile, type TileId } from "./tile-format";
 
 export interface Budgets {
@@ -269,10 +269,15 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		const range = Math.max(distance, p.distance / 4);
 		return { ...id, key, size, distance: range, priority: Math.sqrt(cellEdge(manifest, id.level)) / range };
 	};
+	// At regional scales, columns straddling the eye have arbitrarily
+	// large projections. Avoid spending the budget on one foreground
+	// quadrant when its individual stars have already faded into haze.
+	const minDepth = measured && rootTile.kind === "aggregate" && rootTile.heights
+		? 1.5 * Math.max(0, p.distance - localFieldLy) : 0;
 	const consider = (id: TileId, key: string, tile: Tile) => {
 		if (tile.kind !== "aggregate" || id.level >= manifest.maxLevel) return;
 		const heights = heightsOf(tile, measured)[0];
-		const size = test.cellPx(id, heights);
+		const size = Math.min(test.cellPx(id, heights), minDepth > 0 ? cellEdge(manifest, id.level) * p.focal / minDepth : Infinity);
 		if (size > limits.cellPx) {
 			const distance = test.distance(id, heights);
 			queue.push(rank(id, key, size, distance));

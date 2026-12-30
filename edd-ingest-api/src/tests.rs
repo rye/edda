@@ -216,7 +216,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		)
 		.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(0),
 		shutdown,
 	};
@@ -444,7 +444,7 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 		)
 		.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(3),
 		shutdown,
 	};
@@ -544,7 +544,7 @@ async fn coarse_interest_filesystem_replay_matches_sql_view_rows() {
 		)
 		.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(3),
 		shutdown,
 	};
@@ -692,7 +692,7 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
 		)
 		.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(8),
 		shutdown,
 	};
@@ -779,7 +779,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 		shutdown,
 		credentials: credentials.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 	};
 	assert_eq!(
 		events(
@@ -1732,7 +1732,7 @@ pub(super) fn query_test_app(temp: &Temp) -> App {
 		)
 		.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(0),
 		shutdown,
 	}
@@ -2407,7 +2407,7 @@ async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot(
 		)
 		.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: hub.clone(),
 		shutdown,
 	});
@@ -2523,7 +2523,7 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 		freshness: None,
 		credentials: Credentials::new(COLLECTOR, READER, Some(INTEREST), false).unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(2),
 		shutdown,
 	};
@@ -2857,7 +2857,7 @@ async fn plotted_routes_follow_the_processed_archive_and_survive_restart() {
 			freshness: None,
 			credentials: Credentials::new(COLLECTOR, READER, None, false).unwrap(),
 			commander_id: CommanderId::new("synthetic").unwrap(),
-			collector_id: Arc::new("collector".into()),
+			collector_id: "collector".into(),
 			hub: Hub::new(0),
 			shutdown: shutdown.clone(),
 		};

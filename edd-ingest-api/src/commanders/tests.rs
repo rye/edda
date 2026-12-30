@@ -119,7 +119,7 @@ impl Fixture {
 				let mut app = query_test_app(&temps[index]);
 				let (id, system) = COMMANDERS[index];
 				app.commander_id = CommanderId::new(id).unwrap();
-				app.collector_id = Arc::new("collector".into());
+				app.collector_id = "collector".into();
 				app.credentials =
 					Credentials::new(COLLECTORS[index], READER, Some(INTERESTS[index]), false)
 						.unwrap();

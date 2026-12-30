@@ -14,7 +14,7 @@ use edd_journal_protocol::route_history::{
 };
 use std::{
 	collections::BTreeSet,
-	path::{Path, PathBuf},
+	path::Path,
 	sync::{Arc, Mutex, OnceLock},
 	time::Duration,
 };
@@ -44,8 +44,8 @@ pub(crate) struct Baselines {
 
 #[derive(Clone)]
 struct Worker {
-	root: Arc<PathBuf>,
-	collector: Arc<String>,
+	root: Arc<Path>,
+	collector: Arc<str>,
 	/// Of all writers of the companion files.
 	files: Arc<Mutex<()>>,
 	galaxy: GalaxyReader,
@@ -60,8 +60,8 @@ struct Pending {
 
 impl Baselines {
 	pub(crate) fn new(
-		root: &Arc<PathBuf>,
-		collector: &Arc<String>,
+		root: &Arc<Path>,
+		collector: &Arc<str>,
 		files: &Arc<Mutex<()>>,
 		galaxy: GalaxyReader,
 	) -> Self {

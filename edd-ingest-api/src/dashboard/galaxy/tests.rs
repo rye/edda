@@ -25,7 +25,7 @@ fn test_app(fixture: &Fixture) -> App {
 		)
 		.unwrap(),
 		commander_id: edd_domain::CommanderId::new("fixture").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: edd_events::Hub::new(0),
 		shutdown,
 	}

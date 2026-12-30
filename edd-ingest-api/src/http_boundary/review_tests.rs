@@ -109,7 +109,7 @@ async fn case(actual_handler: bool) -> Result<()> {
 		freshness: None,
 		credentials: Credentials::new(COLLECTOR, READER, None, false)?,
 		commander_id: CommanderId::new("synthetic")?,
-		collector_id: Arc::new("synthetic".into()),
+		collector_id: "synthetic".into(),
 		hub: Hub::new(0),
 		shutdown,
 	};

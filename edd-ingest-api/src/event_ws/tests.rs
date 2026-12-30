@@ -79,7 +79,7 @@ impl Fixture {
 			freshness: None,
 			credentials,
 			commander_id: CommanderId::new("synthetic").unwrap(),
-			collector_id: Arc::new("collector".into()),
+			collector_id: "collector".into(),
 			hub: hub.clone(),
 			shutdown: receiver.clone(),
 		};

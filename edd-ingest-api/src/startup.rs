@@ -425,7 +425,7 @@ impl Opening {
 			freshness: self.freshness,
 			credentials: credentials.clone(),
 			commander_id: id.clone(),
-			collector_id: Arc::new(settings.collector_id.clone()),
+			collector_id: settings.collector_id.as_str().into(),
 			hub,
 			shutdown: self.shutdown.clone(),
 		};

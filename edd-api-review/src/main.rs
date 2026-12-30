@@ -408,14 +408,11 @@ fn sort(findings: &mut [Diagnostic]) {
 /// but did not find.
 fn accept(
 	cli: &Cli,
+	mut accepted: Accepted,
 	policy: &BTreeMap<String, Severity>,
 	libraries: &[&str],
 	findings: &mut [Diagnostic],
 ) -> Result<Vec<Unmatched>> {
-	let Some(path) = &cli.accepted else {
-		return Ok(Vec::new());
-	};
-	let mut accepted = Accepted::read(path)?;
 	for finding in findings {
 		let rule = Rule::named(finding.rule).context("unknown rule")?;
 		finding.accepted = accepted.reason(rule, &finding.subject);
@@ -426,7 +423,8 @@ fn accept(
 		is_whole
 			&& policy[rule.name()] != Severity::Off
 			&& (cli.internal || !rule.has_internal_items())
-			&& libraries.contains(&library)
+			// A review of every library also covers those that are gone.
+			&& (cli.packages.is_empty() || libraries.contains(&library))
 	});
 	let unmatched = unmatched.into_iter().map(|(rule, subject)| Unmatched {
 		rule: rule.name(),
@@ -438,6 +436,8 @@ fn accept(
 fn review(cli: &Cli) -> Result<Report> {
 	let policy = rule_policy(cli)?;
 	check_files(&cli.file)?;
+	// First, because the analysis takes longer than finding a mistake in the file.
+	let accepted = cli.accepted.as_deref().map(Accepted::read).transpose()?;
 	let workspace = Workspace::load(&cli.workspace)?;
 	let descriptions = workspace.describe(&cli.packages, false)?;
 	let private = if cli.internal {
@@ -454,7 +454,7 @@ fn review(cli: &Cli) -> Result<Report> {
 		packages.push(AnalyzedPackage {
 			package: description.package.clone(),
 			target: description.library.clone(),
-			features: "cargo default features; library; host",
+			features: "those that the workspace uses; library; host",
 		});
 		let private = private
 			.iter()
@@ -502,7 +502,10 @@ fn review(cli: &Cli) -> Result<Report> {
 		.iter()
 		.map(|one| one.library.as_str())
 		.collect();
-	let unmatched = accept(cli, &policy, &libraries, &mut findings)?;
+	let unmatched = match accepted {
+		Some(accepted) => accept(cli, accepted, &policy, &libraries, &mut findings)?,
+		None => Vec::new(),
+	};
 	let status = if findings.iter().any(is_error) {
 		"violations"
 	} else {

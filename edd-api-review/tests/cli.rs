@@ -1002,17 +1002,23 @@ fn accepted_findings_are_no_errors_and_stale_entries_are_listed() -> Result<()> 
 	let entries = [
 		group("swappable-arguments", first),
 		group("swappable-arguments", "alpha::gone"),
-		// Neither this rule nor this library is part of the review.
-		group("text-values", "alpha::Gone (kind)"),
 		group("swappable-arguments", "gamma::gone"),
+		// This rule is not part of the review.
+		group("text-values", "alpha::Gone (kind)"),
 	];
 	fs::write(&file, entries.concat())?;
 	let (output, report) = review(&[])?;
 	assert_eq!(output.status.code(), Some(1), "{report}");
 	assert_eq!(report["findings"][0]["accepted"]["why"], "Checked.");
 	assert_eq!(report["findings"][1]["accepted"], Value::Null);
-	let stale = serde_json::json!([{"rule": "swappable-arguments", "subject": "alpha::gone"}]);
-	assert_eq!(report["unmatched"], stale);
+	let stale = |names: &[&str]| {
+		let entry = |name| serde_json::json!({"rule": "swappable-arguments", "subject": name});
+		names.iter().map(entry).collect::<Value>()
+	};
+	// No library is called `gamma`, so a review of all of them would have found it.
+	assert_eq!(report["unmatched"], stale(&["alpha::gone", "gamma::gone"]));
+	let (_, report) = review(&["-p", "alpha"])?;
+	assert_eq!(report["unmatched"], stale(&["alpha::gone"]));
 
 	let entries = [first, second].map(|subject| group("swappable-arguments", subject));
 	fs::write(&file, entries.concat())?;
@@ -1028,5 +1034,33 @@ fn accepted_findings_are_no_errors_and_stale_entries_are_listed() -> Result<()> 
 	let (output, report) = review(&[])?;
 	assert_eq!(output.status.code(), Some(2));
 	assert_eq!(report["status"], "failed");
+	Ok(())
+}
+
+/// Another package can switch on a feature that decides whether there is a finding.
+#[test]
+fn a_package_alone_has_the_features_that_the_workspace_gives_it() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	write(
+		&root,
+		"alpha/Cargo.toml",
+		"[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nbeta={path='../beta',features=['extra']}\n",
+	)?;
+	write(
+		&root,
+		"beta/Cargo.toml",
+		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n[features]\nextra=[]\nunused=[]\n",
+	)?;
+	write(
+		&root,
+		"beta/src/lib.rs",
+		"#[cfg(feature = \"extra\")]\npub fn external(first: u64, second: u64) { let _ = (first, second); }
+#[cfg(feature = \"unused\")]\npub fn unused(first: u64, second: u64) { let _ = (first, second); }\n",
+	)?;
+	let (output, report) = run(&root, &["-p", "beta", "--rule", "swappable-arguments"])?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["beta::external (first, second: u64)"]);
 	Ok(())
 }

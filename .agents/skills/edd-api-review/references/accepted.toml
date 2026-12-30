@@ -23,8 +23,8 @@ subjects = [
 
 [[accepted]]
 rule = "untyped-json"
-why = "The rows go on to clients as they are. A type for each search would repeat its SQL answer without a reader in Rust."
-reopen = "Rust code outside of the search reads the rows by key. Then give that one search typed rows, as `find_carrier_materials` has."
+why = "The rows go on to clients as they are, and a type for each search would repeat its SQL answer. In Rust, the crate itself reads some of the keys, above all for a tour, and the client in `eddington::peer` checks the address and the number of each body."
+reopen = "More code outside of the crate reads the rows by key. Then give that one search typed rows, as `find_carrier_materials` has."
 subjects = [
 	"edd_galaxy_search::Found (rows)",
 	"edd_galaxy_search::HotspotRings (rings)",
@@ -44,16 +44,6 @@ why = "Its type belongs to `edd-cache`, which depends on `edd-ingestion`, and th
 reopen = "The type of the selection moves to a crate below both."
 subjects = [
 	"edd_ingestion::broad::Plan (selection)",
-]
-
-[[accepted]]
-rule = "untyped-json"
-why = "Three versions of the format are accepted, and the exact bytes identify a source. Readers need few keys, and the crate reads those with a fallback for them."
-reopen = "A second crate needs its own fallback or default for a key."
-subjects = [
-	"edd_prepared_source::ManifestDocument::into_value",
-	"edd_prepared_source::ManifestDocument::value",
-	"edd_prepared_source::PreparedSource::manifest",
 ]
 
 [[accepted]]
@@ -78,10 +68,10 @@ subjects = [
 
 [[accepted]]
 rule = "untyped-json"
-why = "Each topic has its own payload, and a client ignores topics that it does not know."
-reopen = "A client reads many fields of one topic. Then give that topic a type, as `FootfallReport` is."
+why = "Two adapters copy the name, the address and the sequence into their answers, one of them only if the type is right and the other one as they are. Everything that they calculate with is a typed field or `system_address()`."
+reopen = "A caller decides something from one of the fields."
 subjects = [
-	"edd_events::StateSnapshot (payload)",
+	"edd_domain::confirmed_location::ConfirmedLocation (fields)",
 ]
 
 [[accepted]]
@@ -89,7 +79,6 @@ rule = "untyped-json"
 why = "The parts that Rust reads are typed fields next to it. This one keeps the rest of the answer for those that print it or send it on."
 reopen = "Rust code reads a key of the rest."
 subjects = [
-	"edd_domain::confirmed_location::ConfirmedLocation (fields)",
 	"edd_ingestion::ResourceAdmission (details)",
 	"edd_search::MaterialCoverage (source_tier_statuses, source_artifacts)",
 	"edd_search::MaterialPage (query_plan)",
@@ -170,7 +159,7 @@ subjects = [
 [[accepted]]
 rule = "text-values"
 why = "The game, a source or a client decides the words and can add new ones. An unknown one has to pass through."
-reopen = "Eddington starts to decide the values itself."
+reopen = "Code decides something from a word that it only shows now, such as the kind of a mission or a rank."
 subjects = [
 	"edd_announcements::Observation (kind)",
 	"edd_body_context::Evidence (event_kind)",
@@ -194,10 +183,8 @@ subjects = [
 	"edd_galaxy_search::StationFacts (state)",
 	"edd_galaxy_search::opportunity::rules::Facts (Influence::state)",
 	"edd_ingest_api::private_views::Source (event_kind)",
-	"edd_mcp_server::push::Delivery (mode)",
 	"edd_mcp_server::push::store::Store (last_kind)",
 	"edd_mcp_server::sse::Decoder (kind)",
-	"edd_private_journal::Facts (parse_status, event_kind)",
 ]
 
 [[accepted]]
@@ -207,7 +194,6 @@ reopen = "The answers get a version."
 subjects = [
 	"edd_collector::sending::Answer (status)",
 	"edd_events::StateSnapshot (topic)",
-	"edd_mcp_server::route_neutron_stars::RoutePage (status)",
 ]
 
 [[accepted]]
@@ -220,6 +206,31 @@ subjects = [
 	"edd_ingest_api::admin::Command (ReadConstruction::view)",
 	"edd_ingest_api::deep_searches::Submission (kind)",
 	"edd_ingest_api::public_search::policy::Approval (kind)",
+	"edd_mcp_server::push::Delivery (mode)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "Eddington writes `parse_status`, with two values in one place. The other field has the names of journal events, which the game decides."
+reopen = "A second place decides something from `parse_status`."
+subjects = [
+	"edd_private_journal::Facts (parse_status, event_kind)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "A function of the database decides the reason, and its receipt has to be printed unchanged. The places that compare it treat an unknown one as a refusal that they cannot name."
+reopen = "A caller has to act differently for a certain reason."
+subjects = [
+	"edd_ingestion::ResourceAdmission (reason, measurement_scope)",
+	"edd_ingestion::work::ClaimAdmission (reason)",
+]
+
+[[accepted]]
+rule = "text-values"
+why = "It is compared with the names in the answer of the server. One that is not there gives an empty list, together with the names that are."
+reopen = "The names become a fixed list."
+subjects = [
 	"edd_mcp_server::performance::WriteTimingArgs (phase)",
 ]
 
@@ -229,8 +240,6 @@ why = "SQL or one place in Rust writes it, and it is printed, stored or sent on.
 reopen = "A second place decides something from it."
 subjects = [
 	"edd_accounts::database::EventRow (kind)",
-	"edd_eddn::events::Event (kind)",
-	"edd_eddn::spool::CaptureLock::record_event (kind)",
 	"edd_galaxy_sync::database::import_progress::Report (classification)",
 	"edd_galaxy_sync::database::performance::store::Status (state)",
 	"edd_galaxy_sync::database::write_timing::Window (source_kind)",
@@ -246,9 +255,7 @@ subjects = [
 	"edd_ingest_api::read_models::Evidence (event_kind, source_time_status)",
 	"edd_ingest_api::read_models::NotGiven (status)",
 	"edd_ingest_api::read_models::Observation (event_kind, source_time_status, source_age_status, receipt_age_status)",
-	"edd_ingestion::ResourceAdmission (reason, measurement_scope)",
 	"edd_ingestion::SourceRegistration (state)",
-	"edd_ingestion::work::ClaimAdmission (reason)",
 	"edd_journal_protocol::expeditions::CatalogedSystem (state)",
 	"edd_journal_protocol::route_history::KnownSystem (state)",
 	"edd_runtime::backup::companion::Stored (retention)",
@@ -313,10 +320,17 @@ subjects = [
 
 [[accepted]]
 rule = "switch-arguments"
-why = "It carries a command-line option, a check box, or a property of the thing."
-reopen = "A caller passes a literal."
+why = "It says whether the commander was added for this report. The only caller passes it through a closure that names it."
+reopen = "A second caller, or another literal next to it."
 subjects = [
 	"edd_accounts::Accounts::link_commander (is_added)",
+]
+
+[[accepted]]
+rule = "switch-arguments"
+why = "It carries a command-line option, or a property of the thing."
+reopen = "A caller passes a literal."
+subjects = [
 	"edd_cache::interest_score (stale)",
 	"edd_galaxy::explorer::CellSum::add (populated)",
 	"edd_galaxy::explorer::v2::CellSum::add (populated)",
@@ -447,6 +461,33 @@ subjects = [
 	"edd_cache_client::DemandPhase",
 	"edd_cache_client::DemandState",
 	"edd_cache_client::ReceiptStatus",
+	"edd_domain::WorkState",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "A caller chooses it in a request, a form or a setting, so an unknown one is the caller's mistake and refused."
+reopen = "Someone other than a caller writes it."
+subjects = [
+	"edd_accounts::database::PersonChange",
+	"edd_accounts::mail::Security",
+	"edd_domain::DetailTier",
+	"edd_ingest_api::dashboard::Scope",
+	"edd_ingest_api::dashboard::maintenance::Tier",
+	"edd_ingest_api::dashboard::maintenance::tiles::Action",
+	"edd_ingest_api::dashboard::maintenance::tiles::Check",
+	"edd_ingest_api::database::dashboard::storage::Command",
+	"edd_ingest_api::expeditions::Kind",
+	"edd_ingest_api::galaxy::batch::Include",
+]
+
+[[accepted]]
+rule = "closed-values"
+why = "The API writes the request into the database, and the maintenance service reads it. The database allows only the names that both know, and the service takes an unknown one for none."
+reopen = "A new name is allowed before the service knows it, and it must not be ignored."
+subjects = [
+	"edd_galaxy::explorer::v3::UnscannedCheck",
+	"edd_galaxy_sync::maintenance::tiles::rules::Asked",
 ]
 
 [[accepted]]
@@ -474,8 +515,6 @@ reopen = "Another program writes it, or a service that is deployed on its own."
 subjects = [
 	"edd_accounts::bookmarks::Color",
 	"edd_accounts::colony_plans::State",
-	"edd_accounts::database::PersonChange",
-	"edd_accounts::mail::Security",
 	"edd_accounts::stances::Kind",
 	"edd_accounts::stances::Side",
 	"edd_catalog::import::ImportCoverage",
@@ -483,14 +522,10 @@ subjects = [
 	"edd_catalog::retention::GuardReason",
 	"edd_commander::authority_history::ChangeKind",
 	"edd_commander::states::ChangeState",
-	"edd_domain::DetailTier",
-	"edd_domain::WorkState",
-	"edd_exploration::FootfallStatus",
 	"edd_exploration_scoring::Action",
 	"edd_exploration_scoring::Category",
 	"edd_exploration_scoring::Tier",
 	"edd_galaxy::explorer::Kind",
-	"edd_galaxy::explorer::v3::UnscannedCheck",
 	"edd_galaxy_search::BrokerSource",
 	"edd_galaxy_search::BrokerStatus",
 	"edd_galaxy_search::SearchKind",
@@ -500,17 +535,9 @@ subjects = [
 	"edd_galaxy_search::qualify::Reason",
 	"edd_galaxy_search::qualify::Verdict",
 	"edd_galaxy_sync::explorer_tiles::state::Phase",
-	"edd_galaxy_sync::maintenance::tiles::rules::Asked",
 	"edd_galaxy_sync::maintenance::tiles::rules::Reason",
-	"edd_ingest_api::dashboard::Scope",
-	"edd_ingest_api::dashboard::maintenance::Tier",
-	"edd_ingest_api::dashboard::maintenance::tiles::Action",
-	"edd_ingest_api::dashboard::maintenance::tiles::Check",
-	"edd_ingest_api::database::dashboard::storage::Command",
 	"edd_ingest_api::deep_searches::book::Reason",
 	"edd_ingest_api::deep_searches::book::State",
-	"edd_ingest_api::expeditions::Kind",
-	"edd_ingest_api::galaxy::batch::Include",
 	"edd_journal_archive::ArtifactKind",
 	"edd_journal_protocol::expeditions::Aim",
 	"edd_journal_protocol::expeditions::StopKind",

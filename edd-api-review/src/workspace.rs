@@ -18,11 +18,27 @@ pub(crate) const ALLOW_UNSTABLE: (&str, &str) = ("RUSTC_BOOTSTRAP", "1");
 #[derive(Deserialize)]
 struct Metadata {
 	workspace_root: PathBuf,
+	/// Also those from outside of the workspace.
 	packages: Vec<Package>,
+	workspace_members: BTreeSet<String>,
+	resolve: Resolve,
+}
+
+#[derive(Deserialize)]
+struct Resolve {
+	nodes: Vec<Resolved>,
+}
+
+/// A package as the workspace builds it.
+#[derive(Deserialize)]
+struct Resolved {
+	id: String,
+	features: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct Package {
+	id: String,
 	name: String,
 	manifest_path: PathBuf,
 	targets: Vec<Target>,
@@ -57,6 +73,8 @@ pub(crate) struct Workspace {
 	needed: BTreeSet<String>,
 	/// The packages that never leave this workspace.
 	unpublished: BTreeSet<String>,
+	/// The features that some package here switches on, by package.
+	features: BTreeMap<String, Vec<String>>,
 	pub(crate) toolchain: String,
 	host: String,
 	artifacts: tempfile::TempDir,
@@ -72,9 +90,26 @@ pub(crate) struct Description {
 impl Workspace {
 	/// The workspace around the current directory.
 	pub(crate) fn load(directory: &Path) -> Result<Self> {
+		let output = Command::new("rustc")
+			.args(["--version", "--verbose"])
+			.current_dir(directory)
+			.output()?;
+		ensure!(output.status.success(), "could not read compiler version");
+		let version = String::from_utf8(output.stdout)?;
+		let toolchain = version
+			.lines()
+			.next()
+			.context("missing compiler version")?
+			.to_owned();
+		let host = version
+			.lines()
+			.find_map(|line| line.strip_prefix("host: "))
+			.context("missing compiler host target")?
+			.to_owned();
 		let output = Command::new("cargo")
 			.current_dir(directory)
-			.args(["metadata", "--offline", "--no-deps", "--format-version=1"])
+			.args(["metadata", "--locked", "--format-version=1"])
+			.args(["--filter-platform", &host])
 			.stderr(Stdio::inherit())
 			.output()?;
 		ensure!(output.status.success(), "could not read the workspace");
@@ -83,7 +118,14 @@ impl Workspace {
 		let mut packages = BTreeMap::new();
 		let mut needed = BTreeSet::new();
 		let mut unpublished = BTreeSet::new();
-		for package in metadata.packages {
+		let resolved = metadata.resolve.nodes.into_iter();
+		let mut resolved: BTreeMap<_, _> = resolved.map(|node| (node.id, node.features)).collect();
+		let mut features = BTreeMap::new();
+		let members = metadata.packages.into_iter();
+		for package in members.filter(|one| metadata.workspace_members.contains(&one.id)) {
+			if let Some(chosen) = resolved.remove(&package.id) {
+				features.insert(package.name.clone(), chosen);
+			}
 			let directory = package
 				.manifest_path
 				.parent()
@@ -117,22 +159,6 @@ impl Workspace {
 				libraries.insert(package.name, (library.name.replace('-', "_"), directory));
 			}
 		}
-		let output = Command::new("rustc")
-			.args(["--version", "--verbose"])
-			.current_dir(&metadata.workspace_root)
-			.output()?;
-		ensure!(output.status.success(), "could not read compiler version");
-		let version = String::from_utf8(output.stdout)?;
-		let toolchain = version
-			.lines()
-			.next()
-			.context("missing compiler version")?
-			.to_owned();
-		let host = version
-			.lines()
-			.find_map(|line| line.strip_prefix("host: "))
-			.context("missing compiler host target")?
-			.to_owned();
 		// Use a workspace-local unique output directory: Cargo may succeed
 		// without generating JSON (for example, with an overridden rustdoc).
 		// Never let that invocation read artifacts from an earlier review.
@@ -150,6 +176,7 @@ impl Workspace {
 			packages,
 			needed,
 			unpublished,
+			features,
 		})
 	}
 
@@ -225,12 +252,18 @@ impl Workspace {
 		if internal {
 			flags.push("--document-private-items");
 		}
+		// Otherwise a package has other features alone than together with those that use it.
+		let features = selected.keys().flat_map(|package| {
+			let features = self.features.get(*package).into_iter().flatten();
+			features.map(move |feature| format!("{package}/{feature}"))
+		});
 		let status = Command::new("cargo")
 			.args(["doc", "--lib", "--no-deps", "--locked"])
 			// A workspace may select a different build target. Always document
 			// the host and read that same target’s artifacts.
 			.args(["--target", &self.host])
 			.args(selected.keys().flat_map(|package| ["-p", *package]))
+			.args(["--features", &features.collect::<Vec<_>>().join(",")])
 			.current_dir(&self.root)
 			.arg("--target-dir")
 			.arg(&target)

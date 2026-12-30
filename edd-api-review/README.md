@@ -9,9 +9,9 @@ documentation tests.
 The tool supports Rust 1.100.0 and its matching rustdoc JSON format (0.61.0
 rustdoc-types); the target workspace needs an up-to-date `Cargo.lock`, because
 Cargo runs with `--locked`. Incompatible formats fail rather than silently
-producing empty reports. Analysis uses the target workspace's default features and the
-host library targets, even if the workspace configures a different build
-target. It uses its own required Rustdoc JSON flags and per-review output
+producing empty reports. Each library has the features that packages of the workspace
+switch on, also in a review of that library alone. Analysis uses the host library
+targets, even if the workspace configures a different build target. It uses its own required Rustdoc JSON flags and per-review output
 directory; a missing description is a failure, not a cached result. It does
 not cover inactive configurations.
 
@@ -60,7 +60,7 @@ subjects = ["meter::Reading (kind)", "meter::Scan (state)"]
 
 A subject has to be exactly that of the finding. The text report only counts accepted
 findings, and an accepted one is no error, whatever its severity. The report also lists the
-entries that match nothing, if the review covers them: their library was reviewed without
+entries that match nothing, if the review covers them: their library was reviewed, or all of them, without
 `--module` or `--file`, their rule was on, and `--internal` was set for the rules that need it.
 An unknown rule or key, an empty reason and a repeated subject are errors.
 

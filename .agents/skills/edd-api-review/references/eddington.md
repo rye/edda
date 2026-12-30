@@ -80,7 +80,8 @@ cargo run --locked -p edd-api-review -- --workspace . --accepted .agents/skills/
 `--module` takes a public module, or also a private one with `--internal`.
 For a design review, use the default rules. Use repeated `--rule` and
 `--severity RULE=LEVEL` to tune supplemental policy per run; don't modify
-workspace lint settings during review. The pinned reviewer currently uses host targets/default features;
+workspace lint settings during review. The pinned reviewer currently uses host targets and the
+features that the workspace switches on;
 check the output status (0 completed, 1 policy errors, 2 failed) and report
 uncovered configurations, rather than claiming all feature combinations.
 Clippy has no lint for swappable arguments, so use the supplemental findings.

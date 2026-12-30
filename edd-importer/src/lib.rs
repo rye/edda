@@ -1,3 +1,4 @@
+//! The commands that prepare extracts of public sources and import them.
 mod output_writer;
 mod preparation;
 mod publication;

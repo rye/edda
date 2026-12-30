@@ -6,9 +6,11 @@ use sqlx::{Connection, PgConnection};
 pub const DAYS_KEPT: i32 = 30;
 const TASK: &str = "thin history";
 
-/// Goes through the days that ended more than `kept` days ago and were not done
-/// yet. Of each it keeps the last change, which is the value that the next day
-/// starts with. Days are in UTC. Returns how many rows it deleted.
+/// Thins the history of the days that ended more than `kept` days ago.
+///
+/// It skips the days that are done. Of each other day it keeps the last change, which is
+/// the value that the next day starts with. Days are in UTC. Returns how many rows it
+/// deleted.
 ///
 /// # Errors
 /// Returns an error if a statement fails. The days before are done then.

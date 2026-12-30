@@ -151,11 +151,11 @@ pub async fn find_hotspots(
 	Ok(Hotspots { hotspots, markets })
 }
 
-/// Finds at most `limit` rings with hotspots of a mineral, ranked as
-/// `rings::RANKING` says, and for each the best price for it within
-/// `sell_radius_ly` of the ring's system. The limit counts rings after ranking.
-/// Each system is searched for a buyer at most once, in rank order.
-/// `sell.status` says whether that search was complete.
+/// Finds at most `limit` rings with hotspots of a mineral, ranked as `rings::RANKING`
+/// says, and for each the best price for it within `sell_radius_ly` of the ring's system.
+///
+/// The limit counts rings after ranking. Each system is searched for a buyer at most
+/// once, in rank order. `sell.status` says whether that search was complete.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
@@ -440,9 +440,11 @@ pub async fn search_materials(
 	})
 }
 
-/// Ranks bodies for farming the first material, and lists the farms that
-/// players documented within the radius. The order of the candidates is
-/// explained in each row's `farming.reasons`. Ranking precedes the result limit.
+/// Ranks bodies for farming the first material, and lists the farms that players
+/// documented within the radius.
+///
+/// The order of the candidates is explained in each row's `farming.reasons`. Ranking
+/// precedes the result limit.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

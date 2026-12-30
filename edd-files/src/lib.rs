@@ -15,9 +15,10 @@ pub fn entry_absent(path: &Path) -> io::Result<bool> {
 	}
 }
 
-/// Atomically rename to a previously absent entry. Every existing target,
-/// including an empty directory or dangling symlink, is preserved. The caller
-/// owns durability sync of the parent directory and source/target validation.
+/// Atomically rename to a previously absent entry.
+///
+/// Every existing target, including an empty directory or dangling symlink, is preserved.
+/// The caller owns durability sync of the parent directory and source/target validation.
 /// Unsupported platforms fail closed; callers must not substitute overwriting
 /// rename/copy. Windows support needs a separate native implementation/proof.
 ///

@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub struct CauseLog(Mutex<Option<String>>);
 
 impl CauseLog {
-	/// The [`safe_cause`] of a failure, unless the previous try failed the same way.
+	/// The [`safe_cause()`] of a failure, unless the previous try failed the same way.
 	pub fn failed(&self, error: &Error) -> Option<String> {
 		let cause = safe_cause(error);
 		let mut last = self.last();

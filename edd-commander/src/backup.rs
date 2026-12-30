@@ -248,9 +248,11 @@ fn absorb(hash: &mut Sha256, value: &Value) -> Result<()> {
 	Ok(())
 }
 
-/// The caller retains its exact store.lock descriptor and controls the outer
-/// exported snapshot. This port adds the commander transaction fence and never
-/// changes state, migrations, files, authority, role grants or activation.
+/// Verifies a backup archive against the commander state of the database.
+///
+/// The caller retains its exact store.lock descriptor and controls the outer exported
+/// snapshot. This port adds the commander transaction fence and never changes state,
+/// migrations, files, authority, role grants or activation.
 ///
 /// # Errors
 ///

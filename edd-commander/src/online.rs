@@ -185,9 +185,11 @@ async fn durable(db: &mut PgConnection) -> Result<()> {
 	);
 	Ok(())
 }
-/// An additional database-session fence prevents two archive copies from
-/// accepting against one SQL authority. One dedicated connection owns it;
-/// do not return that connection to a shared pool or hand it to other work.
+/// Makes this database session the only one that may write for the commander.
+///
+/// An additional database-session fence prevents two archive copies from accepting
+/// against one SQL authority. One dedicated connection owns it; do not return that
+/// connection to a shared pool or hand it to other work.
 ///
 /// # Errors
 ///

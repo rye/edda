@@ -123,9 +123,10 @@ impl AuthScope {
 /// the same numbers.
 pub const PIN_SCORE: u32 = 100;
 
-/// Score of a system near the commander's confirmed position. It falls by up to 10
-/// with distance: from 75 to 65, or from 35 to 25 if the position is stale. A system
-/// outside `radius` light years, or at an unknown distance, scores 0.
+/// Score of a system near the commander's confirmed position.
+///
+/// It falls by up to 10 with distance: from 75 to 65, or from 35 to 25 if the position is
+/// stale. A system outside `radius` light years, or at an unknown distance, scores 0.
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,

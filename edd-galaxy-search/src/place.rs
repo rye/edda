@@ -128,9 +128,10 @@ pub(crate) fn at(address: i64, x: f32, y: f32, z: f32) -> Result<Place> {
 	})
 }
 
-/// Finds where systems are that a message names. A system counts only if it has
-/// exactly that name, and the address if the message gives one. If two systems
-/// have the name, there is no position, and neither if there is none.
+/// Finds where systems are that a message names.
+///
+/// A system counts only if it has exactly that name, and the address if the message gives
+/// one. If two systems have the name, there is no position, and neither if there is none.
 ///
 /// # Errors
 /// Returns an error if the database fails.

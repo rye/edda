@@ -37,6 +37,7 @@ map_err_ignore = "warn"
 rc_buffer = "warn"
 redundant_type_annotations = "warn"
 renamed_function_params = "warn"
+too_long_first_doc_paragraph = "warn"
 undocumented_unsafe_blocks = "warn"
 unnecessary_safety_comment = "warn"
 unnecessary_safety_doc = "warn"
@@ -45,6 +46,10 @@ unused_result_ok = "warn"
 unwrap_used = "warn"
 # The fields of a record have the names that its format gives them.
 struct_field_names = "allow"
+
+[workspace.lints.rustdoc]
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
 
 [workspace.dependencies]
 anyhow = "1"

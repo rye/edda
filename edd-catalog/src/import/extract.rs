@@ -52,9 +52,12 @@ pub enum BroadChunkKind {
 	Identities,
 	Details,
 }
-/// Explicit operator broad-scan port. A bounded derived prefix is never passed
-/// off as a completed upstream source, and identity-only merges cannot replace
-/// an existing body projection. Runtime leased-worker semantics are unchanged.
+/// Merges a chunk of a source that has not been read to its end, for an operator's broad
+/// scan.
+///
+/// A bounded derived prefix is never passed off as a completed upstream source, and
+/// identity-only merges cannot replace an existing body projection. Runtime leased-worker
+/// semantics are unchanged.
 ///
 /// # Errors
 ///

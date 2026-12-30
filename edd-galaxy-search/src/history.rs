@@ -48,11 +48,12 @@ fn recent(table: &str, key: &str) -> String {
 	)
 }
 
-/// Reads how population and influence, or prices, changed. Each value holds from
-/// its time until the next one. What never changed has no rows. A faction that left
-/// has influence 0. `influence_since` is the first change stored for any faction of
-/// the system, whatever `days` says, and `factions_at` when the factions were last
-/// reported.
+/// Reads how population and influence, or prices, changed.
+///
+/// Each value holds from its time until the next one. What never changed has no rows. A
+/// faction that left has influence 0. `influence_since` is the first change stored for
+/// any faction of the system, whatever `days` says, and `factions_at` when the factions
+/// were last reported.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

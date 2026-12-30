@@ -202,8 +202,9 @@ impl From<MaterialKey> for String {
 }
 
 /// Raw-material definitions from EDCD/FDevIDs material.csv, checked 2026-10-25.
-/// <https://github.com/EDCD/FDevIDs/blob/master/material.csv>
-/// Versioned facts only; trading-family semantics are intentionally absent.
+///
+/// <https://github.com/EDCD/FDevIDs/blob/master/material.csv> Versioned facts only;
+/// trading-family semantics are intentionally absent.
 pub const RAW_MATERIAL_REGISTRY_VERSION: &str = "edcd-raw-2026-10-25-v1";
 pub const RAW_MATERIALS: &[(&str, u8)] = &[
 	("antimony", 4),

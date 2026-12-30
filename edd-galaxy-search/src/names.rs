@@ -26,8 +26,9 @@ pub struct Named {
 	pub search_complete: bool,
 }
 
-/// Finds stations and bodies whose names start with a text in any letter case. The
-/// name of a carrier is its call sign. The bodies are those with a name of their own,
+/// Finds stations and bodies whose names start with a text in any letter case.
+///
+/// The name of a carrier is its call sign. The bodies are those with a name of their own,
 /// and if the text begins with the name of a system, those of the system.
 ///
 /// # Errors

@@ -56,9 +56,11 @@ impl RouteSnapshotHistory {
 pub const ROUTE_BASELINES_FILE: &str = ".route-baselines";
 pub const MAX_ROUTE_BASELINES_BYTES: usize = 8 * 1024 * 1024;
 
-/// What the public catalog had about the systems of each retained route when the
-/// route was captured. It stays beside the routes: nothing of it is published, and
-/// no later report changes it. Times are in Unix seconds.
+/// What the public catalog had about the systems of each retained route when the route
+/// was captured.
+///
+/// It stays beside the routes: nothing of it is published, and no later report changes
+/// it. Times are in Unix seconds.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteBaselines {

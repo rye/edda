@@ -100,9 +100,10 @@ pub(crate) async fn is_installed(db: &mut PgConnection) -> Result<bool, sqlx::Er
 			.is_some_and(|newer| newer.iter().all(|row| !row.is_breaking)))
 }
 
-/// Creates or updates the schema, and lets the API's login use it. The caller
-/// owns the schema. The login can't change the tables or the history.
-/// An API that uses the schema can keep running, unless a migration is breaking.
+/// Creates or updates the schema, and lets the API's login use it.
+///
+/// The caller owns the schema. The login can't change the tables or the history. An API
+/// that uses the schema can keep running, unless a migration is breaking.
 ///
 /// # Errors
 /// Returns an error and changes nothing if the login doesn't exist, or if the

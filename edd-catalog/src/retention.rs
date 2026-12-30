@@ -98,9 +98,11 @@ async fn bounded(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
-/// Operator/internal cache-owner capability. The runtime cache principal is
-/// deliberately not granted this function: it certifies guards through the
-/// cache-owned function that reads current pins/interest/leases itself.
+/// Replaces the guards of the cache, as its owner.
+///
+/// The runtime cache principal is deliberately not granted this function: it certifies
+/// guards through the cache-owned function that reads current pins/interest/leases
+/// itself.
 ///
 /// # Errors
 ///

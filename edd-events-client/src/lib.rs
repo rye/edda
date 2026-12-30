@@ -1,3 +1,4 @@
+//! The command that follows the live events of a commander and announces them.
 mod audio;
 mod sse;
 

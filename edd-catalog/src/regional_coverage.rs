@@ -192,8 +192,9 @@ impl Verdict {
 }
 
 /// Check an operator-owned sphere proof against the current catalog snapshot.
-/// Checks up to 16 candidates and 100,001 membership rows per candidate.
-/// An extra candidate row detects truncation without checking its membership.
+///
+/// Checks up to 16 candidates and 100,001 membership rows per candidate. An extra
+/// candidate row detects truncation without checking its membership.
 ///
 /// # Errors
 /// Returns an error for an invalid request sphere or a failed catalog read.

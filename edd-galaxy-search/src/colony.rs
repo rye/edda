@@ -1,7 +1,7 @@
 //! Which systems would make a good colony.
 //!
 //! The search reads every system that can be claimed within the radius, gives it
-//! [points](points) for four aspects, and ranks them by the weights of the request.
+//! [points] for four aspects, and ranks them by the weights of the request.
 //! What is behind the points of the best is [read afterwards](details).
 use crate::{
 	Found, Near, SearchError, locate, measure,
@@ -182,8 +182,9 @@ pub async fn find_colonies(
 }
 
 /// Like [`find_colonies`], with caller-owned [`crate::Execution`] continuation state.
-/// A resumed execution skips alternative search strategies already attempted.
-/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// A resumed execution skips alternative search strategies already attempted. The caller
+/// may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

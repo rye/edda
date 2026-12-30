@@ -11,10 +11,11 @@ use url::Url;
 
 static DEFAULT_APPLICATION_NAME: OnceLock<String> = OnceLock::new();
 
-/// Name this process's sessions in `pg_stat_activity`, so a query can be traced
-/// to the component that ran it. The first call wins. An `application_name` in
-/// the connection URL, `PGAPPNAME`, or a caller that names its own connection
-/// takes precedence.
+/// Name this process's sessions in `pg_stat_activity`, so a query can be traced to the
+/// component that ran it.
+///
+/// The first call wins. An `application_name` in the connection URL, `PGAPPNAME`, or a
+/// caller that names its own connection takes precedence.
 pub fn set_default_application_name(name: &str) {
 	DEFAULT_APPLICATION_NAME.get_or_init(|| name.to_owned());
 }

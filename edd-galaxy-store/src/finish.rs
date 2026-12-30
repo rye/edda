@@ -1,4 +1,4 @@
-//! Making a store ready for use after [`load`](crate::load).
+//! Making a store ready for use after [`load`](crate::load()).
 use crate::{
 	Disk, after_load, fill_values, is_ready,
 	schema::{
@@ -18,10 +18,11 @@ pub(crate) const APPLICATION: &str = "edd-galaxy-store";
 /// the program was renamed.
 const OLD_LOADERS: [&str; 2] = [APPLICATION, "edda-galaxy-store"];
 
-/// Makes the store ready after a complete [`load`](crate::load): checks that
-/// every batch is stored, builds the keys and indexes, gives the tables their
-/// everyday settings, values the bodies, vacuums and analyzes the tables, and
-/// reads one system back.
+/// Makes the store ready after a complete [`load`](crate::load()).
+///
+/// It checks that every batch is stored, builds the keys and indexes, gives the tables
+/// their everyday settings, values the bodies, vacuums and analyzes the tables, and reads
+/// one system back.
 ///
 /// `expected_batches` is `skipped + batches` of the [`Loaded`](crate::Loaded)
 /// that the load returned for the whole dump with `every` 1. The caller has to

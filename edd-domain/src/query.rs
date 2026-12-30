@@ -138,7 +138,8 @@ impl EarningsWindow {
 }
 
 /// The earnings bounds of an unsold-data query are incomplete or invalid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the earnings window needs two RFC 3339 times that are at least a second apart")]
 pub struct InvalidEarningsWindow;
 
 /// The rows that one owned-ships page lists.
@@ -356,7 +357,8 @@ pub struct TradesQuery {
 }
 
 /// The time range of trades is not usable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the time range needs RFC 3339 times, the first before the second")]
 pub struct InvalidTradeRange;
 
 type GameTime = chrono::DateTime<chrono::FixedOffset>;

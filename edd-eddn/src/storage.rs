@@ -254,14 +254,15 @@ mod tests {
 	}
 }
 
-/// A future timestamp is never eligible; metadata failures fail closed.
+/// Whether nobody wrote to a file for at least a duration. A future timestamp is never
+/// eligible; metadata failures fail closed.
 ///
 /// # Errors
 /// Returns an error if the file metadata cannot be read.
-pub fn old_enough(path: &Path, seconds: u64, now: std::time::SystemTime) -> Result<bool> {
+pub fn old_enough(path: &Path, least: Duration, now: std::time::SystemTime) -> Result<bool> {
 	Ok(now
 		.duration_since(path.metadata()?.modified()?)
-		.is_ok_and(|age| age.as_secs() >= seconds))
+		.is_ok_and(|age| age >= least))
 }
 
 #[cfg(test)]
@@ -269,15 +270,16 @@ mod retention_tests {
 	use super::*;
 	#[test]
 	fn retention_boundary_and_future_file() -> Result<()> {
+		const DAY: Duration = Duration::from_hours(24);
 		let d = tempfile::tempdir()?;
 		let p = d.path().join("row");
 		let f = File::create(&p)?;
 		let stamp = std::time::UNIX_EPOCH + Duration::from_secs(100_000);
 		f.set_modified(stamp)?;
-		assert!(!old_enough(&p, 86400, stamp + Duration::from_secs(86399))?);
-		assert!(old_enough(&p, 86400, stamp + Duration::from_hours(24))?);
-		assert!(!old_enough(&p, 86400, stamp - Duration::from_secs(1))?);
-		old_enough(&d.path().join("missing"), 86400, stamp).unwrap_err();
+		assert!(!old_enough(&p, DAY, stamp + Duration::from_secs(86399))?);
+		assert!(old_enough(&p, DAY, stamp + DAY)?);
+		assert!(!old_enough(&p, DAY, stamp - Duration::from_secs(1))?);
+		old_enough(&d.path().join("missing"), DAY, stamp).unwrap_err();
 		Ok(())
 	}
 }

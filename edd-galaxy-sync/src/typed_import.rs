@@ -137,7 +137,7 @@ impl Import<'_> {
 			reader: &mut reader,
 			bytes: &input_bytes,
 		});
-		let input = decode(source, &self.artifact.encoding)?;
+		let input = decode(source, self.artifact.encoding);
 		let mut input = BufReader::with_capacity(1 << 20, InterruptibleInput { input, stop });
 		let observations = (!archive).then(|| Observations::of(self.artifact, &mut merged));
 		// What is read, ahead of what is merged and what is published.

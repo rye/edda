@@ -117,6 +117,7 @@ async fn catch_up_artifacts(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::encoding::Encoding;
 	use crate::interrupt::import_interrupted;
 
 	#[tokio::test]
@@ -126,7 +127,7 @@ mod tests {
 			bytes: 1,
 			sha256: None,
 			etag: "\"test\"".into(),
-			encoding: "bzip2".into(),
+			encoding: Encoding::Bzip2,
 			kind: ArtifactKind::Archive,
 			coverage_start: chrono::DateTime::UNIX_EPOCH,
 			coverage_end: chrono::DateTime::UNIX_EPOCH + chrono::Duration::days(1),

@@ -7,7 +7,7 @@
 //! A connection that breaks off is replaced by one that continues at the next byte.
 //! The parser does not notice, and what it verifies is still the whole dump.
 use super::{Artifact, Unavailable, check_digest, client, request_range};
-use crate::{parser, spansh_chain::newest_observation};
+use crate::{encoding::Encoding, parser, spansh_chain::newest_observation};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{DateTime, Utc};
 use edd_galaxy_model::spansh;
@@ -84,7 +84,10 @@ enum State {
 /// bound is out of range, or if the server does not offer exactly this artifact.
 pub(crate) async fn open(a: &Artifact, loopback: bool, max_record_bytes: usize) -> Result<Stream> {
 	a.validate(loopback)?;
-	ensure!(a.encoding == "gzip", "only a gzip dump can be streamed");
+	ensure!(
+		a.encoding == Encoding::Gzip,
+		"only a gzip dump can be streamed"
+	);
 	parser::check_record_bound(max_record_bytes)?;
 	let client = client(loopback)?;
 	let body = request_range(&client, a, 0).await?.bytes_stream();
@@ -508,7 +511,7 @@ mod tests {
 			bytes: bytes as u64,
 			sha256: None,
 			etag: "\"v1\"".into(),
-			encoding: "gzip".into(),
+			encoding: Encoding::Gzip,
 			kind: ArtifactKind::Full,
 			coverage_start: DateTime::UNIX_EPOCH,
 			coverage_end: "2026-12-12T04:00:00Z".parse().unwrap(),
@@ -843,9 +846,9 @@ mod tests {
 			};
 			refused(&a, true, BOUND, "strong ETag required").await;
 		}
-		for encoding in ["raw", "bzip2"] {
+		for encoding in [Encoding::Raw, Encoding::Bzip2] {
 			let a = Artifact {
-				encoding: encoding.into(),
+				encoding,
 				..valid.clone()
 			};
 			refused(&a, true, BOUND, "only a gzip dump").await;

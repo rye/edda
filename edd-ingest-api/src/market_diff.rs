@@ -4,7 +4,7 @@
 //! `market_history`: newest reported game timestamp first, ties broken by
 //! snapshot ID.
 use crate::market_history::{History, canonical_market_id, valid_id};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -123,10 +123,20 @@ fn exact(change: i128) -> Value {
 		.unwrap_or_else(|_| Value::from(change.to_string()))
 }
 
+/// What became of a commodity between two snapshots.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Change {
+	Added,
+	Changed,
+	Removed,
+	Unchanged,
+}
+
 /// One commodity's comparison and its largest exact integer change, or none
 /// when a difference cannot be measured as an integer.
 struct Row {
-	status: &'static str,
+	status: Change,
 	largest: Option<u128>,
 	view: Value,
 }
@@ -166,10 +176,10 @@ fn compare(name: &str, before: Option<&Value>, after: Option<&Value>) -> Row {
 		);
 	}
 	let status = match (before, after) {
-		(None, _) => "added",
-		(_, None) => "removed",
-		_ if differs => "changed",
-		_ => "unchanged",
+		(None, _) => Change::Added,
+		(_, None) => Change::Removed,
+		_ if differs => Change::Changed,
+		_ => Change::Unchanged,
 	};
 	view.insert("status".into(), json!(status));
 	Row {
@@ -233,13 +243,13 @@ fn compare_rows(
 	filter: Option<&BTreeSet<String>>,
 	query: &Query,
 	page: std::ops::Range<usize>,
-) -> (BTreeMap<&'static str, usize>, usize, Vec<Value>) {
+) -> (BTreeMap<Change, usize>, usize, Vec<Value>) {
 	let names: BTreeSet<&str> = old.keys().chain(new.keys()).copied().collect();
 	let mut counts = BTreeMap::from([
-		("added", 0),
-		("changed", 0),
-		("removed", 0),
-		("unchanged", 0),
+		(Change::Added, 0),
+		(Change::Changed, 0),
+		(Change::Removed, 0),
+		(Change::Unchanged, 0),
 	]);
 	let mut total = 0;
 	let mut reported = Vec::new();
@@ -251,12 +261,12 @@ fn compare_rows(
 		let row = compare(name, before, after);
 		*counts.entry(row.status).or_default() += 1;
 		let keep = match row.status {
-			"unchanged" => query.include_unchanged.unwrap_or(false),
-			"changed" => query.min_change.is_none_or(|minimum| {
+			Change::Unchanged => query.include_unchanged.unwrap_or(false),
+			Change::Changed => query.min_change.is_none_or(|minimum| {
 				row.largest
 					.is_none_or(|largest| largest >= u128::from(minimum))
 			}),
-			_ => true,
+			Change::Added | Change::Removed => true,
 		};
 		if keep {
 			if page.contains(&total) {

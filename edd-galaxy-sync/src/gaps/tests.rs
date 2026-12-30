@@ -604,7 +604,7 @@ impl Passes {
 			for (day, family, _) in work.archives {
 				if broken(day, family) {
 					let mut text = String::new();
-					crate::input::decode(&b"no archive"[..], "bzip2")?
+					crate::input::decode(&b"no archive"[..], crate::encoding::Encoding::Bzip2)
 						.read_to_string(&mut text)
 						.with_context(|| ArchiveFailure {
 							action: "import",

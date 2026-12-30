@@ -217,7 +217,7 @@ impl Worker {
 				})
 				.await?;
 			if let [held] = held.as_slice()
-				&& Classification::parse(&held.classification) == Some(Classification::Rejected)
+				&& held.classification == Classification::Rejected
 			{
 				return Ok(());
 			}

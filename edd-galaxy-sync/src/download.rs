@@ -1,4 +1,5 @@
 use crate::artifact_kind::ArtifactKind;
+use crate::encoding::Encoding;
 use anyhow::{Context, Result, bail, ensure};
 use edd_eddn::storage::{atomic, load, lock, sync_dir};
 use reqwest::{Client, StatusCode, header};
@@ -33,14 +34,11 @@ pub(crate) struct Artifact {
 	pub bytes: u64,
 	pub sha256: Option<String>,
 	pub etag: String,
-	#[serde(default = "gzip")]
-	pub encoding: String,
+	#[serde(default)]
+	pub encoding: Encoding,
 	pub kind: ArtifactKind,
 	pub coverage_start: chrono::DateTime<chrono::Utc>,
 	pub coverage_end: chrono::DateTime<chrono::Utc>,
-}
-fn gzip() -> String {
-	"gzip".into()
 }
 impl Artifact {
 	pub(crate) fn id(&self) -> String {
@@ -50,10 +48,6 @@ impl Artifact {
 		)
 	}
 	pub(crate) fn validate(&self, loopback: bool) -> Result<()> {
-		ensure!(
-			matches!(self.encoding.as_str(), "gzip" | "raw" | "bzip2"),
-			"encoding must be gzip, bzip2 or raw"
-		);
 		let u = reqwest::Url::parse(&self.url)?;
 		ensure!(
 			u.scheme() == "https"
@@ -783,7 +777,7 @@ mod tests {
 			bytes: 6,
 			sha256: None,
 			etag: "\"v1\"".into(),
-			encoding: "raw".into(),
+			encoding: Encoding::Raw,
 			kind: ArtifactKind::Archive,
 			coverage_start: "2026-10-30T00:00:00Z".parse().unwrap(),
 			coverage_end: "2026-10-31T00:00:00Z".parse().unwrap(),
@@ -1171,7 +1165,7 @@ mod adoption_tests {
 			bytes: 7,
 			sha256: Some("0".repeat(64)),
 			etag: "\"v1\"".into(),
-			encoding: "raw".into(),
+			encoding: Encoding::Raw,
 			kind: ArtifactKind::Archive,
 			coverage_start: "2026-10-30T00:00:00Z".parse()?,
 			coverage_end: "2026-10-31T00:00:00Z".parse()?,

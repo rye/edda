@@ -1,127 +1,123 @@
-//! Additive private context/body read schema2. No replay or storage mutation.
-use crate::read_models::PrivateState;
+//! What the journal says about the commander's surroundings. No replay or storage mutation.
+use crate::freshness::Age;
+use crate::read_models::{
+	Body, BodyContext, BodyIdentity, CommanderContext, ConfirmedLocation, Dossier, Evidence,
+	NotGiven, Observation, PrivateState,
+};
+use edd_commander::Location;
 use serde_json::{Value, json};
 
-fn age(now: u64, timestamp: Option<i128>) -> (Option<u64>, &'static str) {
-	match timestamp {
-		Some(at) if at > i128::from(now) => (None, "future_timestamp"),
-		Some(at) => u64::try_from(i128::from(now) - at)
-			.map_or((None, "out_of_range"), |age| (Some(age), "known")),
-		None => (None, "unknown"),
-	}
+/// A journal event, as evidence of a fact.
+struct Source<'a> {
+	observed_at: Option<&'a str>,
+	sequence: u64,
+	event_kind: Option<&'a str>,
+	received_at_unix: Option<u64>,
 }
-fn decimal(value: Option<&Value>) -> Option<String> {
-	match value? {
-		Value::Number(value) => value.as_u64().map(|n| n.to_string()),
-		Value::String(value) if value.len() <= 20 => {
-			value.parse::<u64>().ok().map(|n| n.to_string())
-		}
-		_ => None,
-	}
-}
-fn observation(
-	source: Option<&Value>,
-	sequence: Option<&Value>,
-	event_kind: Option<&Value>,
-	receipt: Option<u64>,
-	now: u64,
-) -> Value {
+fn observation(source: &Source<'_>, state: &PrivateState<'_>) -> Observation {
 	let parsed = source
-		.and_then(Value::as_str)
+		.observed_at
 		.filter(|time| time.len() <= 128)
 		.and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok());
-	let observed = parsed.as_ref().and_then(|_| source.and_then(Value::as_str));
-	let time_status = if parsed.is_some() {
-		"reported"
-	} else if source.is_none_or(Value::is_null) {
-		"unknown"
-	} else {
-		"invalid"
-	};
-	let (source_age, source_status) = age(now, parsed.map(|time| i128::from(time.timestamp())));
-	let (receipt_age, receipt_status) = age(now, receipt.map(i128::from));
-	json!({"version":1,"source":"private_journal","sequence":decimal(sequence),"event_kind":event_kind,
-        "observed_at":observed,"source_time_status":time_status,"source_age_seconds":source_age,"source_age_status":source_status,
-        "received_at_unix":receipt,"receipt_age_seconds":receipt_age,"receipt_age_status":receipt_status,"stale":null})
-}
-fn normalize_evidence(evidence: &mut Value, now: u64) {
-	if !evidence.is_object() {
-		return;
+	let source_age = Age::at(state.now, parsed.map(|time| i128::from(time.timestamp())));
+	let receipt_age = Age::at(state.now, source.received_at_unix.map(i128::from));
+	Observation {
+		version: 1,
+		source: "private_journal",
+		sequence: source.sequence.to_string(),
+		event_kind: source.event_kind.map(str::to_owned),
+		observed_at: parsed.and(source.observed_at).map(str::to_owned),
+		source_time_status: if parsed.is_some() {
+			"reported"
+		} else if source.observed_at.is_none() {
+			"unknown"
+		} else {
+			"invalid"
+		},
+		source_age_seconds: source_age.seconds(),
+		source_age_status: source_age.status(),
+		received_at_unix: source.received_at_unix,
+		receipt_age_seconds: receipt_age.seconds(),
+		receipt_age_status: receipt_age.status(),
+		stale: state.is_stale(source_age),
 	}
-	let receipt = evidence
-		.get("receipt")
-		.filter(|receipt| receipt.get("version").and_then(Value::as_u64) == Some(1))
-		.and_then(|receipt| receipt.get("received_at_unix").and_then(Value::as_u64))
-		.filter(|time| *time > 0);
-	let typed = observation(
-		evidence.get("observed_at"),
-		evidence.get("sequence"),
-		evidence.get("event_kind"),
-		receipt,
-		now,
+}
+fn evidence(evidence: edd_body_context::Evidence, state: &PrivateState<'_>) -> Evidence {
+	let observation = observation(
+		&Source {
+			observed_at: evidence.observed_at.as_deref(),
+			sequence: evidence.sequence,
+			event_kind: Some(&evidence.event_kind),
+			received_at_unix: evidence.received_at_unix(),
+		},
+		state,
 	);
-	evidence["observed_at"] = typed["observed_at"].clone();
-	evidence["source_time_status"] = typed["source_time_status"].clone();
-	evidence["observation"] = typed;
-	if let Some(fields) = evidence.as_object_mut() {
-		fields.remove("receipt");
+	Evidence {
+		source: evidence.source,
+		event_kind: evidence.event_kind,
+		sequence: evidence.sequence,
+		observed_at: observation.observed_at.clone(),
+		source_time_status: observation.source_time_status,
+		observation,
 	}
 }
-fn identity(body: &mut Value, system_address: Option<&str>) {
-	if !body.is_object() {
-		return;
-	}
-	body["identity"] = match (system_address, decimal(body.get("body_id"))) {
-		(Some(system), Some(id)) => json!({"version":1,"system_address":system,"body_id":id}),
-		_ => Value::Null,
-	};
+/// `None` if the system is not known.
+fn identity(system_address: Option<u64>, body_id: u64) -> Option<BodyIdentity> {
+	system_address.map(|address| BodyIdentity {
+		version: 1,
+		system_address: address.to_string(),
+		body_id: body_id.to_string(),
+	})
 }
-fn body(body: &mut Value, system_address: Option<&str>, now: u64) {
-	identity(body, system_address);
-	if let Some(evidence) = body.get_mut("evidence") {
-		normalize_evidence(evidence, now);
+fn body(body: edd_body_context::Body<Evidence>, system_address: Option<u64>) -> Body {
+	Body {
+		identity: identity(system_address, body.reference.body_id),
+		reference: body.reference,
+		dossier: body.dossier.map(|facts| Dossier {
+			identity: identity(system_address, facts.body_id),
+			facts,
+		}),
 	}
-	if let Some(dossier) = body.get_mut("dossier") {
-		identity(dossier, system_address);
-		if let Some(evidence) = dossier.get_mut("name_evidence") {
-			normalize_evidence(evidence, now);
-		}
-		if let Some(evidence) = dossier
-			.get_mut("scan")
-			.and_then(|scan| scan.get_mut("evidence"))
-		{
-			normalize_evidence(evidence, now);
-		}
-		if let Some(reports) = dossier
-			.get_mut("signal_reports")
-			.and_then(Value::as_array_mut)
-		{
-			for report in reports {
-				if let Some(evidence) = report.get_mut("evidence") {
-					normalize_evidence(evidence, now);
-				}
-			}
-		}
+}
+fn confirmed_location(location: &Location, state: &PrivateState<'_>) -> ConfirmedLocation {
+	let observation = observation(
+		&Source {
+			observed_at: location.observed_at.as_deref(),
+			sequence: location.sequence,
+			event_kind: None,
+			received_at_unix: Some(location.received_at_unix),
+		},
+		state,
+	);
+	ConfirmedLocation {
+		system_name: location.system_name.clone(),
+		system_address: location.system_address.clone(),
+		star_pos_ly: location.star_pos_ly,
+		observed_at: observation.observed_at.clone(),
+		source_time_status: observation.source_time_status,
+		received_at_unix: location.received_at_unix,
+		sequence: location.sequence,
+		observation,
 	}
 }
 pub(super) fn context(state: &PrivateState<'_>) -> Value {
 	let progress = state.progress;
-	let mut location = serde_json::to_value(state.situation.location())
-		.expect("bounded finite normalized location");
-	if location.is_object() {
-		let typed = observation(
-			location.get("observed_at"),
-			location.get("sequence"),
-			None,
-			location.get("received_at_unix").and_then(Value::as_u64),
-			state.now,
-		);
-		location["observed_at"] = typed["observed_at"].clone();
-		location["source_time_status"] = typed["source_time_status"].clone();
-		location["observation"] = typed;
-	}
-	json!(crate::read_models::CommanderContext {
+	let location = state
+		.situation
+		.location()
+		.map(|location| confirmed_location(location, state));
+	json!(CommanderContext {
 		schema_version: 2,
+		location_confidence: if location.is_none() {
+			"unknown"
+		} else if state.transport_gap {
+			"incomplete_prefix"
+		} else {
+			"last_confirmed_observation"
+		},
+		stale: location
+			.as_ref()
+			.and_then(|location| location.observation.stale),
 		confirmed_location: location,
 		received_through: state.received_through,
 		processed_through: progress.processed_through(),
@@ -130,47 +126,53 @@ pub(super) fn context(state: &PrivateState<'_>) -> Value {
 		unknown_events: progress.unknown_events(),
 		malformed_events: progress.malformed_events(),
 		warnings: progress.warnings(),
-		location_confidence: if state.situation.location().is_none() {
-			"unknown"
-		} else if state.transport_gap {
-			"incomplete_prefix"
-		} else {
-			"last_confirmed_observation"
-		},
-		stale: None,
-		freshness_policy: None
+		freshness_policy: state.freshness_policy(),
 	})
 }
 pub(super) fn body_context(state: &PrivateState<'_>) -> Value {
-	let now = state.now;
-	let mut view = state.situation.body_context().snapshot();
-	let address = decimal(view.get("system").and_then(|s| s.get("system_address")));
-	if let Some(evidence) = view.get_mut("system").and_then(|s| s.get_mut("evidence")) {
-		normalize_evidence(evidence, now);
-	}
-	for key in ["current_body", "last_scanned_body"] {
-		if let Some(value) = view.get_mut(key) {
-			body(value, address.as_deref(), now);
-		}
-	}
-	view["schema_version"] = json!(2);
-	view["processed_through"] = json!(state.progress.processed_through());
-	view["received_through"] = json!(state.received_through);
-	view["transport_gap"] = json!(state.transport_gap);
-	view["freshness_policy"] = Value::Null;
-	view["stale"] = Value::Null;
-	view["identity_encoding"] = json!(
-		"Use scoped identity version1 decimal strings; numeric body_id fields are compatibility-only."
-	);
-	view["receipt_evidence"] = json!(
-		"Receipt times belong to each retained evidence event; missing legacy receipts remain unknown. Receipt time does not establish source freshness."
-	);
-	view
+	let known = state
+		.situation
+		.body_context()
+		.snapshot()
+		.map_evidence(|event| evidence(event, state));
+	let address = known
+		.system
+		.as_ref()
+		.and_then(|system| system.system_address.parse().ok());
+	json!(BodyContext {
+		schema_version: 2,
+		system: known.system,
+		current_body: known.current_body.map(|at| body(at, address)),
+		last_scanned_body: known.last_scanned_body.map(|at| body(at, address)),
+		selected_target: NotGiven {
+			status: "unsupported",
+			reason: "UI selection is not observed by supported journal events",
+		},
+		journal_coverage: known.journal_coverage,
+		public_catalog: NotGiven {
+			status: "unavailable",
+			reason: "not implemented in this endpoint",
+		},
+		caveats: [
+			"Signal counts are not named POIs or surface coordinates; contents and legality are unknown.",
+			"Footfall flags are observations, not guarantees of an unvisited body.",
+		],
+		processed_through: state.progress.processed_through(),
+		received_through: state.received_through,
+		transport_gap: state.transport_gap,
+		freshness_policy: state.freshness_policy(),
+		// Evidence of different ages has no single time. Each observation says whether it is
+		// stale.
+		stale: None,
+		identity_encoding: "Use scoped identity version1 decimal strings; numeric body_id fields are compatibility-only.",
+		receipt_evidence: "Receipt times belong to each retained evidence event; missing legacy receipts remain unknown. Receipt time does not establish source freshness.",
+	})
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::freshness::SourceAgePolicy;
 	use edd_commander::{Checkpoint, StoredRecord};
 
 	/// A checkpoint after these events, each with its receipt time. A receipt
@@ -197,33 +199,36 @@ mod tests {
 			received_through: checkpoint.processed_through(),
 			transport_gap,
 			now: 100,
+			freshness: None,
 		}
 	}
 
 	#[test]
 	fn source_time_validation_never_borrows_a_recent_receipt_or_clamps_the_future() {
-		for source in [
-			json!("invalid"),
-			json!("x".repeat(129)),
-			json!("2000-01-01T00:00:00Z\u{0}"),
-			json!(99),
-		] {
-			let result = observation(Some(&source), Some(&json!(u64::MAX)), None, Some(99), 100);
+		let empty = Checkpoint::new(1);
+		let state = state(&empty, false);
+		let observed = |observed_at| {
+			json!(observation(
+				&Source {
+					observed_at,
+					sequence: u64::MAX,
+					event_kind: None,
+					received_at_unix: Some(99),
+				},
+				&state,
+			))
+		};
+		let too_long = "x".repeat(129);
+		for source in ["invalid", &too_long, "2000-01-01T00:00:00Z\u{0}"] {
+			let result = observed(Some(source));
 			assert!(result["observed_at"].is_null());
 			assert_eq!(result["source_time_status"], "invalid");
 			assert!(result["source_age_seconds"].is_null());
 			assert_eq!(result["receipt_age_seconds"], 1);
 			assert_eq!(result["sequence"], u64::MAX.to_string());
 		}
-		let missing = observation(None, None, None, Some(99), 100);
-		assert_eq!(missing["source_time_status"], "unknown");
-		let future = observation(
-			Some(&json!("2000-01-01T00:00:00Z")),
-			None,
-			None,
-			Some(99),
-			100,
-		);
+		assert_eq!(observed(None)["source_time_status"], "unknown");
+		let future = observed(Some("2000-01-01T00:00:00Z"));
 		assert_eq!(future["observed_at"], "2000-01-01T00:00:00Z");
 		assert_eq!(future["source_age_status"], "future_timestamp");
 		assert!(future["source_age_seconds"].is_null() && future["stale"].is_null());
@@ -285,9 +290,7 @@ mod tests {
 			scan["evidence"]["observation"]["receipt_age_status"],
 			"unknown"
 		);
-		let mut unscoped = json!({"body_id":7});
-		identity(&mut unscoped, None);
-		assert!(unscoped["identity"].is_null());
+		assert!(identity(None, 7).is_none());
 	}
 
 	#[test]
@@ -326,15 +329,56 @@ mod tests {
 		assert!(view["current_body"]["evidence"]["observation"]["observed_at"].is_null());
 		assert!(view["current_body"]["evidence"].get("receipt").is_none());
 		assert!(view["stale"].is_null());
-		let mut future = json!({"receipt":{"version":1,"received_at_unix":101}});
-		normalize_evidence(&mut future, 100);
-		assert_eq!(
-			future["observation"]["receipt_age_status"],
-			"future_timestamp"
+	}
+
+	#[test]
+	fn every_observation_says_whether_its_source_is_stale() {
+		let checkpoint = after(
+			1,
+			&[
+				(
+					0,
+					json!({"event":"Location","SystemAddress":10,"StarPos":[0,0,0],"timestamp":"1970-01-01T00:00:10Z"}),
+				),
+				(
+					101,
+					json!({"event":"Scan","BodyID":1,"BodyName":"One","timestamp":"1970-01-01T00:00:39Z"}),
+				),
+				(
+					99,
+					json!({"event":"FSSBodySignals","BodyID":1,"Signals":[],"timestamp":"1970-01-01T00:00:40Z"}),
+				),
+				(99, json!({"event":"ApproachBody","BodyID":1})),
+			],
 		);
-		assert!(future["observation"]["receipt_age_seconds"].is_null());
-		let mut unsupported = json!({"receipt":{"version":2,"received_at_unix":99}});
-		normalize_evidence(&mut unsupported, 100);
-		assert_eq!(unsupported["observation"]["receipt_age_status"], "unknown");
+		let state = PrivateState {
+			freshness: Some(SourceAgePolicy::new(std::num::NonZeroU32::new(60).unwrap())),
+			..state(&checkpoint, false)
+		};
+		let view = body_context(&state);
+		let is_stale = |pointer: &str| {
+			view.pointer(pointer).unwrap_or_else(|| panic!("{pointer}"))["observation"]["stale"]
+				.clone()
+		};
+		assert_eq!(is_stale("/system/evidence"), true);
+		assert_eq!(is_stale("/last_scanned_body/evidence"), true);
+		assert!(is_stale("/current_body/evidence").is_null());
+		let dossier = "/current_body/dossier";
+		assert_eq!(is_stale(&format!("{dossier}/name_evidence")), true);
+		assert_eq!(is_stale(&format!("{dossier}/scan/evidence")), true);
+		assert_eq!(
+			is_stale(&format!("{dossier}/signal_reports/0/evidence")),
+			false
+		);
+		let received_later = &view["last_scanned_body"]["evidence"]["observation"];
+		assert_eq!(received_later["receipt_age_status"], "future_timestamp");
+		assert!(received_later["receipt_age_seconds"].is_null());
+		assert!(view["stale"].is_null());
+		let policy = json!({"version":1,"basis":"source_observation_age","max_age_seconds":60});
+		assert_eq!(view["freshness_policy"], policy);
+		let context = context(&state);
+		assert_eq!(context["freshness_policy"], policy);
+		assert_eq!(context["stale"], true);
+		assert_eq!(context["confirmed_location"]["observation"]["stale"], true);
 	}
 }

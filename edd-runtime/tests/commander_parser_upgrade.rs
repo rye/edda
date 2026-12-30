@@ -311,7 +311,7 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 			&& current.checkpoint.materials().is_complete(Raw) == Some(false)
 			&& current.checkpoint.materials().count(Raw, "polonium") == Some(15)
 	);
-	let body = current.checkpoint.situation().body_context().snapshot();
+	let body = json!(current.checkpoint.situation().body_context().snapshot());
 	ensure!(
 		body["last_scanned_body"]["dossier"]["scan"]["evidence"]["observed_at"].is_null()
 			&& body["last_scanned_body"]["dossier"]["scan"]["landable"] == false

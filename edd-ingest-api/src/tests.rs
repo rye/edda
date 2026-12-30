@@ -675,10 +675,10 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
                 rec(3, r#"{"event":"ApproachBody","SystemAddress":10,"BodyID":15,"Body":"Synthetic c"}"#),
                 rec(4, r#"{"event":"SAASignalsFound","SystemAddress":10,"BodyID":15,"Signals":[{"Type":"$SAA_SignalType_Human;","Count":1}]}"#),
             ])).unwrap();
-		store.situation().body_context().snapshot()
+		json!(store.situation().body_context().snapshot())
 	};
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(store.situation().body_context().snapshot(), before);
+	assert_eq!(json!(store.situation().body_context().snapshot()), before);
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	let app = App {
 		store: Arc::new(Mutex::new(store)).into(),

@@ -1,17 +1,18 @@
 //! Bounded, private journal observations; never a selected-target or POI catalogue.
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const MAX_BODIES: usize = 128;
 const MAX_SIGNALS: usize = 32;
 
+/// The journal event that a fact comes from.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Evidence {
-	source: String,
-	event_kind: String,
-	sequence: u64,
-	observed_at: Option<String>,
+	pub source: String,
+	pub event_kind: String,
+	pub sequence: u64,
+	pub observed_at: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	receipt: Option<ReceiptEvidence>,
 }
@@ -23,63 +24,170 @@ struct ReceiptEvidence {
 	version: u32,
 	received_at_unix: u64,
 }
-impl Evidence {
-	fn receipt_within_bounds(&self) -> bool {
-		self.receipt
-			.as_ref()
-			.is_none_or(|receipt| receipt.version == 1 && receipt.received_at_unix > 0)
+impl ReceiptEvidence {
+	fn is_known(&self) -> bool {
+		self.version == 1 && self.received_at_unix > 0
 	}
 }
+impl Evidence {
+	fn receipt_within_bounds(&self) -> bool {
+		self.receipt.as_ref().is_none_or(ReceiptEvidence::is_known)
+	}
+	/// When the event arrived, or `None` if that was not kept.
+	#[must_use]
+	pub fn received_at_unix(&self) -> Option<u64> {
+		self.receipt
+			.as_ref()
+			.filter(|receipt| receipt.is_known())
+			.map(|receipt| receipt.received_at_unix)
+	}
+}
+
+// Checkpoints keep these types with their evidence. A read turns the evidence into what it
+// shows of it, with `map_evidence`.
+
+/// The system that the commander is in.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[expect(
-	clippy::struct_field_names,
-	reason = "Checkpoint and context JSON retain their system_address and system_name fields"
-)]
-struct System {
-	system_address: String,
-	system_name: Option<String>,
-	evidence: Evidence,
+pub struct System<E = Evidence> {
+	/// Decimal, because it can be greater than what a JSON reader keeps exactly.
+	pub system_address: String,
+	pub system_name: Option<String>,
+	pub evidence: E,
+}
+/// Why a body is the current or the last scanned one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reference<E = Evidence> {
+	pub body_id: u64,
+	pub body_name: Option<String>,
+	pub basis: String,
+	pub evidence: E,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Reference {
-	body_id: u64,
-	body_name: Option<String>,
-	basis: String,
-	evidence: Evidence,
+pub struct Scan<E = Evidence> {
+	pub evidence: E,
+	pub planet_class: Option<String>,
+	pub star_type: Option<String>,
+	pub landable: Option<bool>,
+	pub atmosphere_type: Option<String>,
+	pub temperature_k: Option<f64>,
+	pub distance_from_arrival_ls: Option<f64>,
+	pub was_discovered: Option<bool>,
+	pub was_mapped: Option<bool>,
+	pub was_footfalled: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Scan {
-	evidence: Evidence,
-	planet_class: Option<String>,
-	star_type: Option<String>,
-	landable: Option<bool>,
-	atmosphere_type: Option<String>,
-	temperature_k: Option<f64>,
-	distance_from_arrival_ls: Option<f64>,
-	was_discovered: Option<bool>,
-	was_mapped: Option<bool>,
-	was_footfalled: Option<bool>,
+pub struct Signal {
+	pub canonical_type: Option<String>,
+	pub display_name: Option<String>,
+	pub category: String,
+	pub count: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Signal {
-	canonical_type: Option<String>,
-	display_name: Option<String>,
-	category: String,
-	count: Option<u64>,
+pub struct SignalReport<E = Evidence> {
+	pub evidence: E,
+	/// `None` if the event has no list of signals.
+	pub signals: Option<Vec<Signal>>,
+	pub truncated: bool,
 }
+/// What the journal says about one body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct SignalReport {
-	evidence: Evidence,
-	signals: Option<Vec<Signal>>,
-	truncated: bool,
+pub struct Dossier<E = Evidence> {
+	pub body_id: u64,
+	pub body_name: Option<String>,
+	pub name_evidence: Option<E>,
+	pub scan: Option<Scan<E>>,
+	pub signal_reports: Vec<SignalReport<E>>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Dossier {
-	body_id: u64,
-	body_name: Option<String>,
-	name_evidence: Option<Evidence>,
-	scan: Option<Scan>,
-	signal_reports: Vec<SignalReport>,
+/// A body that the commander is or was at, with what is known about it.
+#[derive(Debug, Serialize)]
+pub struct Body<E = Evidence> {
+	#[serde(flatten)]
+	pub reference: Reference<E>,
+	pub dossier: Option<Dossier<E>>,
+}
+/// How much of the current system the journal events cover.
+#[derive(Debug, Serialize)]
+pub struct JournalCoverage {
+	pub scope: &'static str,
+	pub bodies_retained: usize,
+	pub max_bodies: usize,
+	pub truncated: bool,
+	pub complete: bool,
+}
+/// What is known around the commander at one position in the journal.
+#[derive(Debug, Serialize)]
+pub struct BodyContext<E = Evidence> {
+	pub system: Option<System<E>>,
+	pub current_body: Option<Body<E>>,
+	pub last_scanned_body: Option<Body<E>>,
+	pub journal_coverage: JournalCoverage,
+}
+
+impl<E> System<E> {
+	fn map_evidence<F>(self, change: impl Fn(E) -> F) -> System<F> {
+		System {
+			system_address: self.system_address,
+			system_name: self.system_name,
+			evidence: change(self.evidence),
+		}
+	}
+}
+impl<E> Scan<E> {
+	fn map_evidence<F>(self, change: impl Fn(E) -> F) -> Scan<F> {
+		Scan {
+			evidence: change(self.evidence),
+			planet_class: self.planet_class,
+			star_type: self.star_type,
+			landable: self.landable,
+			atmosphere_type: self.atmosphere_type,
+			temperature_k: self.temperature_k,
+			distance_from_arrival_ls: self.distance_from_arrival_ls,
+			was_discovered: self.was_discovered,
+			was_mapped: self.was_mapped,
+			was_footfalled: self.was_footfalled,
+		}
+	}
+}
+impl<E> Body<E> {
+	fn map_evidence<F>(self, change: impl Fn(E) -> F) -> Body<F> {
+		Body {
+			reference: Reference {
+				body_id: self.reference.body_id,
+				body_name: self.reference.body_name,
+				basis: self.reference.basis,
+				evidence: change(self.reference.evidence),
+			},
+			dossier: self.dossier.map(|dossier| Dossier {
+				body_id: dossier.body_id,
+				body_name: dossier.body_name,
+				name_evidence: dossier.name_evidence.map(&change),
+				scan: dossier.scan.map(|scan| scan.map_evidence(&change)),
+				signal_reports: dossier
+					.signal_reports
+					.into_iter()
+					.map(|report| SignalReport {
+						evidence: change(report.evidence),
+						signals: report.signals,
+						truncated: report.truncated,
+					})
+					.collect(),
+			}),
+		}
+	}
+}
+impl<E> BodyContext<E> {
+	/// Replaces every piece of evidence, for a read that shows it in another form.
+	#[must_use]
+	pub fn map_evidence<F>(self, change: impl Fn(E) -> F) -> BodyContext<F> {
+		BodyContext {
+			system: self.system.map(|system| system.map_evidence(&change)),
+			current_body: self.current_body.map(|body| body.map_evidence(&change)),
+			last_scanned_body: self
+				.last_scanned_body
+				.map(|body| body.map_evidence(&change)),
+			journal_coverage: self.journal_coverage,
+		}
+	}
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -345,25 +453,39 @@ impl BodyContextState {
 		true
 	}
 
-	fn reference(&self, r: Option<&Reference>) -> Value {
-		match r {
-			None => Value::Null,
-			Some(r) => {
-				let mut value = json!(r);
-				value["dossier"] = json!(self.bodies.get(&r.body_id));
-				value
-			}
+	fn body(&self, reference: &Reference) -> Body {
+		Body {
+			reference: reference.clone(),
+			dossier: self.bodies.get(&reference.body_id).cloned(),
 		}
 	}
 	#[must_use]
-	pub fn snapshot(&self) -> Value {
-		json!({"schema_version":1,"system":self.system,"current_body":self.reference(self.current_body.as_ref()),"last_scanned_body":self.reference(self.last_scanned_body.as_ref()),"selected_target":{"status":"unsupported","reason":"UI selection is not observed by supported journal events"},"journal_coverage":{"scope":"current_confirmed_system","bodies_retained":self.bodies.len(),"max_bodies":MAX_BODIES,"truncated":self.truncated,"complete":false},"public_catalog":{"status":"unavailable","reason":"not implemented in this endpoint"},"caveats":["Signal counts are not named POIs or surface coordinates; contents and legality are unknown.","Footfall flags are observations, not guarantees of an unvisited body."]})
+	pub fn snapshot(&self) -> BodyContext {
+		BodyContext {
+			system: self.system.clone(),
+			current_body: self
+				.current_body
+				.as_ref()
+				.map(|reference| self.body(reference)),
+			last_scanned_body: self
+				.last_scanned_body
+				.as_ref()
+				.map(|reference| self.body(reference)),
+			journal_coverage: JournalCoverage {
+				scope: "current_confirmed_system",
+				bodies_retained: self.bodies.len(),
+				max_bodies: MAX_BODIES,
+				truncated: self.truncated,
+				complete: false,
+			},
+		}
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use serde_json::json;
 	fn state() -> BodyContextState {
 		let mut s = BodyContextState::default();
 		s.apply(
@@ -377,7 +499,7 @@ mod tests {
 		let mut s = state();
 		s.apply(&json!({"event":"Scan","SystemAddress":10,"BodyID":15,"BodyName":"Synthetic c","PlanetClass":"Rocky body","WasFootfalled":false}),2);
 		s.apply(&json!({"event":"SAASignalsFound","SystemAddress":10,"BodyID":15,"Signals":[{"Type":"$PlanetaryMiningLocation_Name;","Count":12},{"Type":"$SAA_SignalType_Human;","Count":1},{"Type":"new-type","Type_Localised":"Biological","Count":-1}]}),3);
-		let v = s.snapshot();
+		let v = json!(s.snapshot());
 		let d = &v["last_scanned_body"]["dossier"];
 		assert!(v["current_body"].is_null());
 		assert!(d["scan"]["landable"].is_null());
@@ -399,28 +521,34 @@ mod tests {
 			("Touchdown", "landed"),
 		] {
 			s.apply(&json!({"event":kind,"BodyID":15,"SystemAddress":10}), 2);
-			assert_eq!(s.snapshot()["current_body"]["basis"], basis);
+			assert_eq!(json!(s.snapshot())["current_body"]["basis"], basis);
 		}
 		s.apply(&json!({"event":"LeaveBody"}), 3);
-		assert!(s.snapshot()["current_body"].is_null());
+		assert!(json!(s.snapshot())["current_body"].is_null());
 		s.apply(
 			&json!({"event":"FSDJump","SystemAddress":11,"StarPos":[1,2,3]}),
 			4,
 		);
-		assert_eq!(s.snapshot()["journal_coverage"]["bodies_retained"], 0);
+		assert_eq!(
+			json!(s.snapshot())["journal_coverage"]["bodies_retained"],
+			0
+		);
 	}
 	#[test]
 	fn bounds_and_foreign_systems_and_false_surface_landing() {
 		let mut s = state();
 		s.apply(&json!({"event":"Touchdown","BodyID":1,"OnStation":true}), 2);
-		assert!(s.snapshot()["current_body"].is_null());
+		assert!(json!(s.snapshot())["current_body"].is_null());
 		s.apply(&json!({"event":"Scan","SystemAddress":99,"BodyID":99}), 2);
-		assert!(s.snapshot()["last_scanned_body"].is_null());
+		assert!(json!(s.snapshot())["last_scanned_body"].is_null());
 		for id in 0..200 {
 			s.apply(&json!({"event":"Scan","BodyID":id}), id + 3);
 		}
-		assert_eq!(s.snapshot()["journal_coverage"]["bodies_retained"], 128);
-		assert_eq!(s.snapshot()["journal_coverage"]["truncated"], true);
+		assert_eq!(
+			json!(s.snapshot())["journal_coverage"]["bodies_retained"],
+			128
+		);
+		assert_eq!(json!(s.snapshot())["journal_coverage"]["truncated"], true);
 	}
 
 	#[test]
@@ -433,7 +561,7 @@ mod tests {
 			4,
 		);
 		s.apply(&json!({"event":"SAASignalsFound","BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}),5);
-		let v = s.snapshot();
+		let v = json!(s.snapshot());
 		let d = &v["last_scanned_body"]["dossier"];
 		assert_eq!(d["scan"]["landable"], false);
 		assert_eq!(d["signal_reports"].as_array().unwrap().len(), 2);
@@ -451,16 +579,19 @@ mod tests {
 		] {
 			s.apply(&v, 2);
 		}
-		assert_eq!(s.snapshot()["journal_coverage"]["bodies_retained"], 0);
+		assert_eq!(
+			json!(s.snapshot())["journal_coverage"]["bodies_retained"],
+			0
+		);
 		s.apply(&json!({"event":"ApproachBody","BodyID":1}), 3);
 		s.apply(
 			&json!({"event":"SupercruiseExit","BodyID":7,"BodyType":"Station"}),
 			4,
 		);
-		assert!(s.snapshot()["current_body"].is_null());
+		assert!(json!(s.snapshot())["current_body"].is_null());
 		s.apply(&json!({"event":"ApproachBody","BodyID":1}), 5);
 		s.apply(&json!({"event":"StartJump","JumpType":"Hyperspace"}), 6);
-		assert!(s.snapshot()["current_body"].is_null());
+		assert!(json!(s.snapshot())["current_body"].is_null());
 	}
 
 	#[test]
@@ -490,7 +621,7 @@ mod tests {
 		let restored: BodyContextState = serde_json::from_slice(&before).unwrap();
 		assert_eq!(serde_json::to_vec(&restored).unwrap(), before);
 		assert!(restored.checkpoint_within_bounds());
-		let v = restored.snapshot();
+		let v = json!(restored.snapshot());
 		assert_eq!(v["system"]["evidence"]["receipt"]["received_at_unix"], 10);
 		assert_eq!(
 			v["current_body"]["evidence"]["receipt"]["received_at_unix"],
@@ -523,6 +654,10 @@ mod tests {
 				!invalid.checkpoint_within_bounds(),
 				"unsupported receipt version at {pointer}"
 			);
+			if pointer == "/system/evidence" {
+				let system = invalid.snapshot().system.unwrap();
+				assert_eq!(system.evidence.received_at_unix(), None);
+			}
 		}
 	}
 
@@ -536,7 +671,7 @@ mod tests {
 		assert_eq!(serde_json::to_vec(&restored).unwrap(), legacy);
 		s.apply_with_receipt(&json!({"event":"ApproachBody","BodyID":1}), 3, Some(0));
 		assert!(
-			s.snapshot()["current_body"]["evidence"]
+			json!(s.snapshot())["current_body"]["evidence"]
 				.get("receipt")
 				.is_none()
 		);

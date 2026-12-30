@@ -1,18 +1,9 @@
 //! Private read schema2. Source time, receipt lag and completeness are distinct.
+use crate::freshness::Age;
 use crate::read_models::PrivateState;
 use edd_commander::MaterialCategory;
 use serde_json::{Value, json};
 
-fn age(now: u64, timestamp: Option<i128>) -> (Option<u64>, &'static str) {
-	match timestamp {
-		Some(at) if at > i128::from(now) => (None, "future_timestamp"),
-		Some(at) => match u64::try_from(i128::from(now) - at) {
-			Ok(age) => (Some(age), "known"),
-			Err(_) => (None, "out_of_range"),
-		},
-		None => (None, "unknown"),
-	}
-}
 pub(super) fn read(state: &PrivateState<'_>) -> Value {
 	let materials = state.situation.materials();
 	let PrivateState {
@@ -25,9 +16,8 @@ pub(super) fn read(state: &PrivateState<'_>) -> Value {
 			.and_then(|e| e.observed_at.as_deref())
 			.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
 			.map(|at| i128::from(at.timestamp()));
-		let (source_age, source_status) = age(now, source);
-		let (receipt_age, receipt_status) =
-			age(now, evidence.map(|e| i128::from(e.received_at_unix)));
+		let source = Age::at(now, source);
+		let receipt = Age::at(now, evidence.map(|e| i128::from(e.received_at_unix)));
 		let complete = materials.is_complete(category);
 		let confidence = match (transport_gap, complete) {
 			(true, _) | (_, Some(false)) => "incomplete",
@@ -45,11 +35,11 @@ pub(super) fn read(state: &PrivateState<'_>) -> Value {
 				complete,
 				confidence,
 				evidence,
-				source_age_seconds: source_age,
-				source_age_status: source_status,
-				receipt_age_seconds: receipt_age,
-				receipt_age_status: receipt_status,
-				stale: None,
+				source_age_seconds: source.seconds(),
+				source_age_status: source.status(),
+				receipt_age_seconds: receipt.seconds(),
+				receipt_age_status: receipt.status(),
+				stale: state.is_stale(source),
 			},
 		);
 	}
@@ -64,15 +54,20 @@ pub(super) fn read(state: &PrivateState<'_>) -> Value {
 		received_through: state.received_through.to_string(),
 		transport_gap,
 		warnings: state.progress.warnings(),
-		freshness_policy: None,
+		freshness_policy: state.freshness_policy(),
 		stale: None,
-		interpretation: "Confidence describes counts in the applied journal prefix. Category evidence is its latest understood inventory event. Missing evidence/source time stays unknown; receipt time is not source freshness. No stale threshold is configured."
+		interpretation: if state.freshness.is_some() {
+			"Confidence describes counts in the applied prefix. Source-age policy applies independently per category; receipt time and completeness do not establish source freshness. Unknown or future source age stays unknown."
+		} else {
+			"Confidence describes counts in the applied journal prefix. Category evidence is its latest understood inventory event. Missing evidence/source time stays unknown; receipt time is not source freshness. No stale threshold is configured."
+		}
 	})
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::freshness::SourceAgePolicy;
 	use edd_commander::Checkpoint;
 	#[test]
 	fn legacy_counts_stay_usable_without_inventing_receipts_or_staleness() {
@@ -93,6 +88,7 @@ mod tests {
 			received_through: 0,
 			transport_gap: false,
 			now: 1000,
+			freshness: None,
 		};
 		let read = read(&state);
 		assert_eq!(read["materials"]["Raw"]["polonium"], 7);
@@ -118,11 +114,46 @@ mod tests {
 			"incomplete"
 		);
 	}
+
 	#[test]
-	fn future_and_out_of_range_times_are_unknown_age_instead_of_zero() {
-		assert_eq!(age(100, Some(101)), (None, "future_timestamp"));
-		assert_eq!(age(100, None), (None, "unknown"));
-		assert_eq!(age(100, Some(80)), (Some(20), "known"));
-		assert_eq!(age(u64::MAX, Some(-1)), (None, "out_of_range"));
+	fn only_the_age_of_a_source_makes_a_category_stale() {
+		let mut checkpoint = Checkpoint::new(1);
+		let stored = |event: &Value| -> edd_commander::StoredRecord {
+			serde_json::from_value(json!({
+				"record":{"sequence":1,"file_id":"synthetic","byte_offset":0,
+					"event_id":"0".repeat(64),"raw_line":format!("{event}\n")},
+				"received_at_unix":100,
+			}))
+			.unwrap()
+		};
+		let event = json!({"event":"Materials","timestamp":"1970-01-01T00:00:39Z",
+			"Raw":[{"Name":"iron","Count":9}],"Manufactured":[],"Encoded":[]});
+		checkpoint.advance(Some(&event), &stored(&event));
+		let state = |freshness| PrivateState {
+			progress: checkpoint.progress(),
+			situation: checkpoint.situation(),
+			received_through: 1,
+			transport_gap: false,
+			now: 100,
+			freshness,
+		};
+		let policy = |seconds| {
+			Some(SourceAgePolicy::new(
+				std::num::NonZeroU32::new(seconds).unwrap(),
+			))
+		};
+		for (freshness, expected) in [
+			(None, json!(null)),
+			(policy(60), json!(true)),
+			(policy(61), json!(false)),
+		] {
+			let shown = freshness.map(SourceAgePolicy::descriptor);
+			let read = read(&state(freshness));
+			assert_eq!(read["category_status"]["Raw"]["stale"], expected);
+			assert_eq!(read["category_status"]["Raw"]["complete"], true);
+			assert_eq!(read["materials"]["Raw"]["iron"], 9);
+			assert_eq!(read["freshness_policy"], json!(shown));
+			assert!(read["stale"].is_null());
+		}
 	}
 }

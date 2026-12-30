@@ -27,6 +27,7 @@ clap.workspace = true
 edd-domain = { path = "../edd-domain" }
 edd-files = { path = "../edd-files" }
 edd-http = { path = "../edd-http" }
+edd-body-context = { path = "../edd-body-context" }
 edd-commander = { path = "../edd-commander" }
 edd-journal-archive = { path = "../edd-journal-archive" }
 edd-runtime = { path = "../edd-runtime" }

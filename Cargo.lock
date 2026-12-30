@@ -1396,6 +1396,7 @@ dependencies = [
  "clap",
  "edd-accounts",
  "edd-announcements",
+ "edd-body-context",
  "edd-catalog",
  "edd-collector",
  "edd-commander",

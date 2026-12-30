@@ -71,7 +71,7 @@ fn corrected_parser_validates_raw_source_time_before_body_text_sanitization() {
 				.observed_at
 				.is_none()
 		);
-		let body = corrected.situation().body_context().snapshot();
+		let body = json!(corrected.situation().body_context().snapshot());
 		assert_eq!(
 			body["current_body"]["body_id"].as_u64(),
 			Some(9_007_199_254_740_993)

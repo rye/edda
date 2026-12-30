@@ -75,5 +75,6 @@ only when that is authorized:
 
 | Item | Rule | Why it stays | What would reopen it |
 |---|---|---|---|
-
-None are recorded yet.
+| `edd_galaxy_search::AnalyzedGenera` (`coverage`) | `untyped-json` | The caller writes it, and the search never reads it. The HTTP API copies it into the answer as it is. | A search or another Rust caller decides something from it. |
+| `edd_galaxy_search::qualify::Question` and `Candidate` (`filter`) | `untyped-json` | One type holds the filter of every kind of search. `Candidate::read` checks it against the type of its kind and writes out every default. Callers store it, or compare it field by field in the same way for all kinds. | A caller reads a named field of one kind of filter. |
+| `edd_galaxy_search::Found` (`rows`) | `untyped-json` | Callers outside the crate pass the rows on to clients. A type for each search would repeat its SQL answer without a reader. | Rust code reads the rows of a search by key. Then give that one search typed rows, as `find_carrier_materials` has. |

@@ -106,7 +106,7 @@ async fn a_failure_beside_a_requested_pass_stays_a_failure_of_maintenance() -> R
 			Some("not a database"),
 			&guard,
 			Invocation::Hosted,
-			Some("day"),
+			Some(ArtifactKind::Day),
 			&mut retirements,
 			shutdown,
 		)
@@ -686,7 +686,7 @@ mod postgres {
 				sha256: None,
 				etag: "\"pinned\"".into(),
 				encoding: "gzip".into(),
-				kind: "month".into(),
+				kind: ArtifactKind::Month,
 				coverage_start: DateTime::UNIX_EPOCH,
 				coverage_end: "2026-12-12T04:39:29Z".parse()?,
 			};

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+	artifact_kind::ArtifactKind,
 	import::{ImportMode, import_with_shutdown},
 	init,
 	scope::configure_scope,
@@ -174,7 +175,7 @@ fn records_that_nobody_measured_are_counted_apart() {
 	assert_eq!(loaded, measurement);
 }
 
-fn dump(kind: &str, day: u32) -> Artifact {
+fn dump(kind: ArtifactKind, day: u32) -> Artifact {
 	let end = at(&format!("{day:02}T04:00"));
 	Artifact {
 		url: format!("https://example.invalid/{kind}.gz"),
@@ -182,7 +183,7 @@ fn dump(kind: &str, day: u32) -> Artifact {
 		sha256: None,
 		etag: format!("\"{kind} {day}\""),
 		encoding: "gzip".into(),
-		kind: kind.into(),
+		kind,
 		coverage_start: end - TimeDelta::days(1),
 		coverage_end: end,
 	}
@@ -226,7 +227,12 @@ fn a_new_import_has_no_checkpoint_yet() -> Result<()> {
 		scope_hash: Scope::ALL.intake(),
 		..Progress::default()
 	};
-	spansh_chain::record(root.path(), &dump("day", 3), &progress, MonthMode::Normal)?;
+	spansh_chain::record(
+		root.path(),
+		&dump(ArtifactKind::Day, 3),
+		&progress,
+		MonthMode::Normal,
+	)?;
 	let list = generations(root.path())?;
 	assert_eq!(list[0]["measurement"], "unavailable");
 	assert_eq!(list[0]["reasons"], json!(["no checkpoint yet"]));
@@ -238,10 +244,10 @@ fn the_report_says_what_is_not_known() -> Result<()> {
 	let root = root()?;
 	let root = root.path();
 	assert!(report(root, at("30T00:00"))?.is_none());
-	import(root, &dump("full", 2), complete(None))?;
+	import(root, &dump(ArtifactKind::Full, 2), complete(None))?;
 	assert!(report(root, at("30T00:00"))?.is_none());
 
-	let artifact = dump("day", 3);
+	let artifact = dump(ArtifactKind::Day, 3);
 	let mut measurement = Measurement::new(&artifact, 0);
 	measurement.processing = Duration::from_millis(12_700);
 	measurement.add(&[const { Outcome::Merged }; 5], Some(new_systems(5)));
@@ -250,32 +256,32 @@ fn the_report_says_what_is_not_known() -> Result<()> {
 	observed.observation_scan_start = Some(1);
 	import(root, &artifact, observed)?;
 	// By an earlier version.
-	import(root, &dump("day", 4), complete(None))?;
+	import(root, &dump(ArtifactKind::Day, 4), complete(None))?;
 	let elsewhere = Progress {
 		merged_elsewhere: true,
 		..complete(None)
 	};
-	import(root, &dump("day", 5), elsewhere)?;
+	import(root, &dump(ArtifactKind::Day, 5), elsewhere)?;
 	let elsewhere = Progress {
 		merged_elsewhere: true,
 		..complete(Some(measurement.clone()))
 	};
-	import(root, &dump("day", 6), elsewhere)?;
+	import(root, &dump(ArtifactKind::Day, 6), elsewhere)?;
 	let interrupted = Progress {
 		complete: false,
 		..complete(Some(measurement.clone()))
 	};
-	import(root, &dump("day", 7), interrupted)?;
-	let resumed = Measurement::new(&dump("day", 8), 3);
-	import(root, &dump("day", 8), complete(Some(resumed)))?;
-	import(root, &dump("day", 9), complete(None))?;
+	import(root, &dump(ArtifactKind::Day, 7), interrupted)?;
+	let resumed = Measurement::new(&dump(ArtifactKind::Day, 8), 3);
+	import(root, &dump(ArtifactKind::Day, 8), complete(Some(resumed)))?;
+	import(root, &dump(ArtifactKind::Day, 9), complete(None))?;
 	let damaged = format!(
 		"imports/{}-{}.json",
-		dump("day", 9).id(),
+		dump(ArtifactKind::Day, 9).id(),
 		Scope::ALL.intake()
 	);
 	fs::write(root.join(damaged), "{")?;
-	import(root, &dump("day", 10), Progress::default())?;
+	import(root, &dump(ArtifactKind::Day, 10), Progress::default())?;
 
 	let list = generations(root)?;
 	let states: Vec<_> = list
@@ -342,7 +348,7 @@ fn the_report_says_what_is_not_known() -> Result<()> {
 fn the_report_reads_the_capture_log_of_the_root() -> Result<()> {
 	let root = root()?;
 	let root = root.path();
-	import(root, &dump("day", 3), complete(None))?;
+	import(root, &dump(ArtifactKind::Day, 3), complete(None))?;
 	let events = [
 		("01T00:00", "capture_receipt"),
 		("02T10:00", "reconnect"),
@@ -370,7 +376,7 @@ fn a_month_without_an_observed_start_has_no_window() -> Result<()> {
 		month_observations: Some(MonthObservations::default()),
 		..complete(None)
 	};
-	import(root.path(), &dump("month", 9), progress)?;
+	import(root.path(), &dump(ArtifactKind::Month, 9), progress)?;
 	let list = generations(root.path())?;
 	assert_eq!(list[0]["tier"], "month");
 	assert_eq!(list[0]["window"], json!(null));
@@ -382,7 +388,7 @@ fn a_month_without_an_observed_start_has_no_window() -> Result<()> {
 fn the_report_has_the_newest_generations() -> Result<()> {
 	let root = root()?;
 	for day in 1..=17 {
-		for kind in ["day", "week"] {
+		for kind in [ArtifactKind::Day, ArtifactKind::Week] {
 			import(root.path(), &dump(kind, day), complete(None))?;
 		}
 	}
@@ -423,7 +429,7 @@ async fn a_dump_is_compared_with_what_messages_left() -> Result<()> {
 	let mut known = record(11, DUMPED, 900);
 	known["bodyCount"] = json!(null);
 	let dump = fixture.artifact(
-		"day",
+		ArtifactKind::Day,
 		&[
 			record(9, DUMPED, 1_100),
 			record(10, DUMPED, 1_000),
@@ -460,7 +466,7 @@ async fn a_dump_is_compared_with_what_messages_left() -> Result<()> {
 	// The same generation again adds nothing to the numbers, and neither does an
 	// archive.
 	fixture.import(&dump).await?;
-	let archive = fixture.artifact("archive", &[trade(9, EARLIER, 5)])?;
+	let archive = fixture.artifact(ArtifactKind::Archive, &[trade(9, EARLIER, 5)])?;
 	fixture.import(&archive).await?;
 	assert!(fixture.progress(&archive)?.contribution.is_none());
 	assert_eq!(super::report(fixture.root(), now)?, Some(report));
@@ -474,7 +480,7 @@ async fn a_dump_is_compared_with_what_messages_left() -> Result<()> {
 async fn a_failed_attempt_leaves_what_it_may_have_merged_unmeasured() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut fixture = Fixture::start(&pg).await?;
-	let dump = fixture.artifact("day", &records(2_500))?;
+	let dump = fixture.artifact(ArtifactKind::Day, &records(2_500))?;
 	// The second part fails.
 	fail_at(&mut fixture.db, 100 + 1_200).await?;
 	assert!(fixture.import(&dump).await.is_err());
@@ -494,7 +500,7 @@ async fn a_failed_attempt_leaves_what_it_may_have_merged_unmeasured() -> Result<
 	// remembers how far it came without the checkpoint.
 	let mut again = records(1_500);
 	again.push(record(5_000, DUMPED, 1_000));
-	let dump = fixture.artifact("week", &again)?;
+	let dump = fixture.artifact(ArtifactKind::Week, &again)?;
 	fail_at(&mut fixture.db, 5_000).await?;
 	assert!(fixture.import(&dump).await.is_err());
 	assert_eq!(fixture.count(MARKS).await?, 1);
@@ -534,7 +540,7 @@ async fn an_import_that_stops_between_parts_loses_no_numbers() -> Result<()> {
 	)))
 	.execute(&mut fixture.db)
 	.await?;
-	let dump = fixture.artifact("day", &records(1_500))?;
+	let dump = fixture.artifact(ArtifactKind::Day, &records(1_500))?;
 	let mut other = crate::database::connect(Some(&fixture.url)).await?;
 	let shutdown = async move {
 		let merged = async {

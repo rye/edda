@@ -1,3 +1,4 @@
+use crate::artifact_kind::ArtifactKind;
 use anyhow::{Context, Result, bail, ensure};
 use edd_eddn::storage::{atomic, load, lock, sync_dir};
 use reqwest::{Client, StatusCode, header};
@@ -34,8 +35,7 @@ pub(crate) struct Artifact {
 	pub etag: String,
 	#[serde(default = "gzip")]
 	pub encoding: String,
-	/// spansh full/day/week/month or archive
-	pub kind: String,
+	pub kind: ArtifactKind,
 	pub coverage_start: chrono::DateTime<chrono::Utc>,
 	pub coverage_end: chrono::DateTime<chrono::Utc>,
 }
@@ -729,7 +729,7 @@ async fn discover_metadata(
 		.context("missing ETag")?
 		.to_str()?
 		.into();
-	if a.kind != "archive" {
+	if a.kind != ArtifactKind::Archive {
 		let modified = r
 			.headers()
 			.get(header::LAST_MODIFIED)
@@ -737,15 +737,8 @@ async fn discover_metadata(
 			.to_str()?;
 		let end = chrono::DateTime::parse_from_rfc2822(modified)?.with_timezone(&chrono::Utc);
 		a.coverage_end = end;
-		let days = match a.kind.as_str() {
-			"day" => Some(1),
-			"week" => Some(7),
-			"month" => Some(30),
-			"full" => None,
-			_ => anyhow::bail!("unknown snapshot family"),
-		};
-		if let Some(days) = days {
-			a.coverage_start = end - chrono::Duration::days(days);
+		if let Some(days) = a.kind.rolling_days() {
+			a.coverage_start = end - chrono::Duration::days(days.into());
 		}
 	}
 	// A changed validator invalidates an operator-supplied checksum.
@@ -791,7 +784,7 @@ mod tests {
 			sha256: None,
 			etag: "\"v1\"".into(),
 			encoding: "raw".into(),
-			kind: "archive".into(),
+			kind: ArtifactKind::Archive,
 			coverage_start: "2026-10-30T00:00:00Z".parse().unwrap(),
 			coverage_end: "2026-10-31T00:00:00Z".parse().unwrap(),
 		}
@@ -1179,7 +1172,7 @@ mod adoption_tests {
 			sha256: Some("0".repeat(64)),
 			etag: "\"v1\"".into(),
 			encoding: "raw".into(),
-			kind: "archive".into(),
+			kind: ArtifactKind::Archive,
 			coverage_start: "2026-10-30T00:00:00Z".parse()?,
 			coverage_end: "2026-10-31T00:00:00Z".parse()?,
 		};

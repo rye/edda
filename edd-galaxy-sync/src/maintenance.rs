@@ -7,6 +7,7 @@ pub(crate) mod tiles;
 mod turns;
 
 use crate::{
+	artifact_kind::ArtifactKind,
 	database::{self, Connection, Fence, Lost, TTL, maintenance as stored},
 	gaps,
 	guard::ResourceGuard,
@@ -454,7 +455,7 @@ async fn run_owned(
 	let mut requests = Requests::new(requests::Stored::new(url, fence));
 	// The status row is about to name this lease, which would revive a dead request.
 	requests.start().await?;
-	let mut requested: Option<String> = None;
+	let mut requested: Option<ArtifactKind> = None;
 	// What the last scheduled pass reported. A manual pass adds to it.
 	let mut standing = Value::Null;
 	let mut scheduled = Utc::now();
@@ -482,7 +483,7 @@ async fn run_owned(
 			url,
 			guard,
 			invocation,
-			requested.as_deref(),
+			requested,
 			&mut retirements,
 			&mut shutdown,
 		))
@@ -516,10 +517,10 @@ async fn run_owned(
 			let outcome = requests::outcome(stopped || signaled, error.as_ref(), &state);
 			(tier, outcome)
 		});
-		if let Some((tier, outcome)) = &finished {
+		if let Some((tier, outcome)) = finished {
 			outcome.log(tier, error.as_ref());
 			let coverage = spansh_chain::State::load(root, &intake)?.status();
-			state = requests::merge(&standing, tier, *outcome, state, coverage);
+			state = requests::merge(&standing, tier, outcome, state, coverage);
 		} else {
 			scheduled =
 				Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed());
@@ -564,7 +565,7 @@ async fn check_dumps(
 	url: Option<&str>,
 	guard: &ResourceGuard,
 	invocation: Invocation,
-	requested: Option<&str>,
+	requested: Option<ArtifactKind>,
 	retirements: &mut Vec<Retirement>,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> (Result<(Value, bool)>, Option<Ended>) {

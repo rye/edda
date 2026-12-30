@@ -1,5 +1,5 @@
 //! Measures the time that the records of a dump cover.
-use crate::{download::Artifact, import::Progress, spansh_chain};
+use crate::{artifact_kind::ArtifactKind, download::Artifact, import::Progress, spansh_chain};
 use serde_json::Value;
 
 type Instant = chrono::DateTime<chrono::Utc>;
@@ -19,10 +19,10 @@ impl Observations {
 			ceiling: Some(artifact.coverage_end),
 			month_window: None,
 		};
-		if artifact.kind == "month" {
+		if artifact.kind == ArtifactKind::Month {
 			let nominal = spansh_chain::cutoff(artifact.coverage_end);
-			observations.month_window =
-				spansh_chain::window_start("month", nominal).map(|start| (start, nominal));
+			observations.month_window = spansh_chain::window_start(ArtifactKind::Month, nominal)
+				.map(|start| (start, nominal));
 			if progress.ordinal == 0 {
 				progress.month_observations = Some(spansh_chain::MonthObservations::default());
 			}
@@ -49,14 +49,14 @@ mod tests {
 	use anyhow::Result;
 	use serde_json::json;
 
-	fn published(kind: &str, at: &str) -> Result<Artifact> {
+	fn published(kind: ArtifactKind, at: &str) -> Result<Artifact> {
 		Ok(Artifact {
 			url: format!("https://example.invalid/{kind}"),
 			bytes: 1,
 			sha256: None,
 			etag: "\"fixture\"".into(),
 			encoding: "raw".into(),
-			kind: kind.into(),
+			kind,
 			coverage_start: chrono::DateTime::UNIX_EPOCH,
 			coverage_end: at.parse()?,
 		})
@@ -65,8 +65,10 @@ mod tests {
 	#[test]
 	fn timestamps_after_publication_do_not_hide_a_short_window() -> Result<()> {
 		let mut progress = Progress::default();
-		let observations =
-			Observations::of(&published("day", "2026-12-12T22:30:00Z")?, &mut progress);
+		let observations = Observations::of(
+			&published(ArtifactKind::Day, "2026-12-12T22:30:00Z")?,
+			&mut progress,
+		);
 		let records = [
 			json!({"date":"2026-12-11T21:58:00Z"}),
 			// One field is an upstream outlier; the record's valid field still counts.
@@ -85,7 +87,7 @@ mod tests {
 
 	#[test]
 	fn measured_month_start_survives_a_checkpoint() -> Result<()> {
-		let month = published("month", "2026-12-12T04:39:29Z")?;
+		let month = published(ArtifactKind::Month, "2026-12-12T04:39:29Z")?;
 		let oldest = "2026-11-18T01:00:00Z";
 		let mut first = Progress::default();
 		Observations::of(&month, &mut first).note(&mut first, 1, &json!({"date":oldest}));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::artifact_kind::ArtifactKind;
 use edd_test_support::IsolatedPostgres;
 
 #[tokio::test]
@@ -71,10 +72,10 @@ async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	assert_eq!(
-		requests::take_request(&mut db, &owner).await?.as_deref(),
-		Some("week")
+		requests::take_request(&mut db, &owner).await?,
+		Some(ArtifactKind::Week)
 	);
-	requests::finish_request(&mut db, &owner, "week", "failed", Some("gap")).await?;
+	requests::finish_request(&mut db, &owner, ArtifactKind::Week, "failed", Some("gap")).await?;
 	assert_eq!(requests::take_request(&mut db, &owner).await?, None);
 	owner.release(&mut db).await?;
 	assert!(
@@ -123,8 +124,8 @@ async fn a_queue_keeps_its_order_and_outlives_its_worker() -> Result<()> {
 		let owner = Fence::acquire(&mut db, "fixture").await?.unwrap();
 		requests::interrupt_requests(&mut db, &owner).await?;
 		assert_eq!(
-			requests::take_request(&mut db, &owner).await?.as_deref(),
-			Some("month")
+			requests::take_request(&mut db, &owner).await?,
+			Some(ArtifactKind::Month)
 		);
 		assert_eq!(
 			queue(&mut db).await?,
@@ -136,17 +137,18 @@ async fn a_queue_keeps_its_order_and_outlives_its_worker() -> Result<()> {
 		);
 		if attempt == 2 {
 			// This one could still say so.
-			requests::finish_request(&mut db, &owner, "month", "interrupted", None).await?;
+			requests::finish_request(&mut db, &owner, ArtifactKind::Month, "interrupted", None)
+				.await?;
 			assert_eq!(queue(&mut db).await?[0], row("month", None, None, 2));
 		}
 		owner.release(&mut db).await?;
 	}
 	let owner = Fence::acquire(&mut db, "fixture").await?.unwrap();
-	for (tier, outcome, reason) in [("day", "completed", None), ("week", "failed", Some("gap"))] {
-		assert_eq!(
-			requests::take_request(&mut db, &owner).await?.as_deref(),
-			Some(tier)
-		);
+	for (tier, outcome, reason) in [
+		(ArtifactKind::Day, "completed", None),
+		(ArtifactKind::Week, "failed", Some("gap")),
+	] {
+		assert_eq!(requests::take_request(&mut db, &owner).await?, Some(tier));
 		requests::finish_request(&mut db, &owner, tier, outcome, reason).await?;
 	}
 	assert_eq!(requests::take_request(&mut db, &owner).await?, None);
@@ -214,8 +216,8 @@ async fn what_expired_under_an_earlier_worker_stays_ended() -> Result<()> {
 	];
 	assert_eq!(rows, expected);
 	let taken = requests::take_request(&mut db, &owner).await?;
-	assert_eq!(taken.as_deref(), Some("month"));
-	requests::finish_request(&mut db, &owner, "month", "completed", None).await?;
+	assert_eq!(taken, Some(ArtifactKind::Month));
+	requests::finish_request(&mut db, &owner, ArtifactKind::Month, "completed", None).await?;
 	assert_eq!(requests::take_request(&mut db, &owner).await?, None);
 
 	// This worker keeps its queue, so the next one goes on with it.
@@ -228,7 +230,7 @@ async fn what_expired_under_an_earlier_worker_stays_ended() -> Result<()> {
 	.await?;
 	requests::interrupt_requests(&mut db, &owner).await?;
 	let taken = requests::take_request(&mut db, &owner).await?;
-	assert_eq!(taken.as_deref(), Some("day"));
+	assert_eq!(taken, Some(ArtifactKind::Day));
 	Ok(())
 }
 
@@ -246,7 +248,7 @@ async fn a_second_holder_with_only_grants_ends_the_requests_of_the_first() -> Re
 		.execute(&mut db)
 		.await?;
 	let taken = requests::take_request(&mut db, &first).await?;
-	assert_eq!(taken.as_deref(), Some("day"));
+	assert_eq!(taken, Some(ArtifactKind::Day));
 	// It dies here. A finished request keeps its outcome.
 	sqlx::raw_sql(
 		"UPDATE edda_galaxy.spansh_request SET outcome = 'completed' WHERE tier = 'week';

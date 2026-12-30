@@ -3,6 +3,7 @@ pub mod eddn_status;
 pub mod maintenance;
 
 mod archives;
+mod artifact_kind;
 mod budget;
 mod capture;
 mod capture_history;

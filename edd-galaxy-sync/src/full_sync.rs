@@ -1,5 +1,6 @@
 //! Finish one full baseline and hand it to the existing leased maintenance loop.
 use crate::{
+	artifact_kind::ArtifactKind,
 	budget,
 	database::{self, Connection, baseline as stored, schema},
 	download::Artifact,
@@ -65,7 +66,9 @@ fn validate_source(a: &Artifact) -> Result<()> {
 		"expected a public snapshot URL without credentials or query parameters"
 	);
 	ensure!(
-		a.kind == "full" && a.encoding == "gzip" && a.coverage_start == DateTime::UNIX_EPOCH,
+		a.kind == ArtifactKind::Full
+			&& a.encoding == "gzip"
+			&& a.coverage_start == DateTime::UNIX_EPOCH,
 		"expected a full gzip Spansh manifest"
 	);
 	Ok(())

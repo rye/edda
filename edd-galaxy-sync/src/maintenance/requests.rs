@@ -8,7 +8,10 @@ use super::{
 	cycle::ALREADY_IMPORTED,
 	database::{self, Connection, Fence, Fenced, Lost, maintenance as stored},
 };
-use crate::{database::Cause, download::NoRoom, interrupt::is_clean_import_stop, spansh_chain};
+use crate::{
+	artifact_kind::ArtifactKind, database::Cause, download::NoRoom,
+	interrupt::is_clean_import_stop, spansh_chain,
+};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use edd_galaxy::storage_limit::ResourceStop;
@@ -87,7 +90,7 @@ pub(super) struct Outcome {
 
 impl Outcome {
 	/// The log is the only place that has the whole error for good.
-	pub(super) fn log(self, tier: &str, error: Option<&anyhow::Error>) {
+	pub(super) fn log(self, tier: ArtifactKind, error: Option<&anyhow::Error>) {
 		if let Some(error) = error {
 			eprintln!(
 				"The manual Spansh {tier} request ended as {}: {error:#}",
@@ -104,8 +107,8 @@ pub(super) trait Table {
 	/// Puts the request that a former holder left running back into the queue, or ends it
 	/// if that has happened too often.
 	async fn interrupt(&mut self) -> Result<()>;
-	async fn take(&mut self) -> Result<Option<String>>;
-	async fn finish(&mut self, tier: &str, outcome: Outcome) -> Result<()>;
+	async fn take(&mut self) -> Result<Option<ArtifactKind>>;
+	async fn finish(&mut self, tier: ArtifactKind, outcome: Outcome) -> Result<()>;
 	/// Forget a connection that an abandoned statement may still use.
 	fn disconnect(&mut self);
 }
@@ -145,12 +148,12 @@ impl Table for Stored<'_> {
 		stored::interrupt_requests(self.db().await?, fence).await
 	}
 
-	async fn take(&mut self) -> Result<Option<String>> {
+	async fn take(&mut self) -> Result<Option<ArtifactKind>> {
 		let fence = self.fence;
 		stored::take_request(self.db().await?, fence).await
 	}
 
-	async fn finish(&mut self, tier: &str, outcome: Outcome) -> Result<()> {
+	async fn finish(&mut self, tier: ArtifactKind, outcome: Outcome) -> Result<()> {
 		let fence = self.fence;
 		let reason = outcome.reason.map(Reason::code);
 		stored::finish_request(self.db().await?, fence, tier, outcome.name, reason).await
@@ -176,7 +179,7 @@ pub(super) struct Requests<T> {
 	access: Access,
 	/// An outcome that is not in the table yet. It goes there before another request is
 	/// taken, which would mark this one as interrupted.
-	unrecorded: Option<(String, Outcome)>,
+	unrecorded: Option<(ArtifactKind, Outcome)>,
 	failing: bool,
 }
 
@@ -206,7 +209,7 @@ impl<T: Table> Requests<T> {
 
 	/// Waits for a request, or until the next scheduled pass is due. A claim is not
 	/// canceled at that time.
-	pub(super) async fn wait(&mut self, scheduled: DateTime<Utc>) -> Result<Option<String>> {
+	pub(super) async fn wait(&mut self, scheduled: DateTime<Utc>) -> Result<Option<ArtifactKind>> {
 		let deadline = Instant::now() + (scheduled - Utc::now()).to_std().unwrap_or_default();
 		while deadline.saturating_duration_since(Instant::now()) > RETRY {
 			tokio::time::sleep(RETRY).await;
@@ -220,13 +223,13 @@ impl<T: Table> Requests<T> {
 	}
 
 	/// Records an outcome, now or before the next request is taken.
-	pub(super) async fn finish(&mut self, tier: String, outcome: Outcome) -> Result<()> {
+	pub(super) async fn finish(&mut self, tier: ArtifactKind, outcome: Outcome) -> Result<()> {
 		self.unrecorded = Some((tier, outcome));
 		let recorded = tokio::time::timeout(RETRY, self.record()).await;
 		self.settle(recorded).map(|_| ())
 	}
 
-	async fn poll(&mut self) -> Result<Option<String>> {
+	async fn poll(&mut self) -> Result<Option<ArtifactKind>> {
 		if !self.available().await? {
 			return Ok(None);
 		}
@@ -254,8 +257,8 @@ impl<T: Table> Requests<T> {
 	}
 
 	async fn record(&mut self) -> Result<()> {
-		if let Some((tier, outcome)) = &self.unrecorded {
-			self.table.finish(tier, *outcome).await?;
+		if let Some((tier, outcome)) = self.unrecorded {
+			self.table.finish(tier, outcome).await?;
 			self.unrecorded = None;
 		}
 		Ok(())
@@ -404,7 +407,7 @@ pub(super) fn outcome(interrupted: bool, error: Option<&anyhow::Error>, report: 
 /// on from it.
 pub(super) fn merge(
 	scheduled: &Value,
-	tier: &str,
+	tier: ArtifactKind,
 	outcome: Outcome,
 	mut report: Value,
 	coverage: Value,

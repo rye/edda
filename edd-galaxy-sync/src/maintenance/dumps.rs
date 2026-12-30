@@ -1,6 +1,6 @@
 //! The latest dump of each rolling tier that the site has offered, for the dashboard.
 //! Nothing is selected or skipped by it.
-use crate::{download::Artifact, spansh_chain};
+use crate::{artifact_kind::ArtifactKind, download::Artifact, spansh_chain};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use edd_eddn::storage::{atomic, load};
@@ -18,7 +18,7 @@ struct Known {
 
 /// By tier. A file that cannot be read is as good as none, since the next check of the
 /// site replaces it.
-fn read(root: &Path) -> BTreeMap<String, Known> {
+fn read(root: &Path) -> BTreeMap<ArtifactKind, Known> {
 	load(&root.join(FILE)).unwrap_or_default()
 }
 
@@ -28,7 +28,7 @@ pub(super) fn remember(root: &Path, artifact: &Artifact) -> Result<()> {
 		artifact: artifact.clone(),
 		checked_at: Utc::now(),
 	};
-	known.insert(artifact.kind.clone(), checked);
+	known.insert(artifact.kind, checked);
 	atomic(&root.join(FILE), &known)
 }
 
@@ -41,7 +41,7 @@ pub(super) fn report(root: &Path, state: &spansh_chain::State) -> Value {
 		json!({
 			"artifact": artifact.id(),
 			"published_at": artifact.coverage_end,
-			"window_start": spansh_chain::window_start(&artifact.kind, end),
+			"window_start": spansh_chain::window_start(artifact.kind, end),
 			"window_end": end,
 			"bytes": artifact.bytes,
 			"checked_at": known.checked_at,
@@ -52,6 +52,6 @@ pub(super) fn report(root: &Path, state: &spansh_chain::State) -> Value {
 	let known = read(root);
 	let tiers = known
 		.iter()
-		.map(|(tier, known)| (tier.clone(), describe(known)));
+		.map(|(tier, known)| (tier.to_string(), describe(known)));
 	Value::Object(tiers.collect())
 }

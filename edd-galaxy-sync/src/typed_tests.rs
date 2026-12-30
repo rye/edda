@@ -1,5 +1,6 @@
 //! Messages, dumps and archives that end up in the same tables.
 use crate::{
+	artifact_kind::ArtifactKind,
 	checkpoint, database,
 	download::Artifact,
 	guard::ResourceGuard,
@@ -145,9 +146,9 @@ impl Fixture {
 		.await
 	}
 
-	pub(crate) fn artifact(&self, kind: &str, records: &[Value]) -> Result<Artifact> {
+	pub(crate) fn artifact(&self, kind: ArtifactKind, records: &[Value]) -> Result<Artifact> {
 		let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-		if kind == "archive" {
+		if kind == ArtifactKind::Archive {
 			for record in records {
 				writeln!(encoder, "{record}")?;
 			}
@@ -158,14 +159,16 @@ impl Fixture {
 		let end: chrono::DateTime<chrono::Utc> = "2026-12-11T04:00:00Z".parse()?;
 		let artifact = Artifact {
 			url: match kind {
-				"archive" => crate::archives::archive_url(end.date_naive(), "Commodity"),
+				ArtifactKind::Archive => {
+					crate::archives::archive_url(end.date_naive(), "Commodity")
+				}
 				_ => format!("https://example.invalid/{kind}.gz"),
 			},
 			bytes: bytes.len() as u64,
 			sha256: None,
 			etag: format!("\"{kind} {}\"", records.len()),
 			encoding: "gzip".into(),
-			kind: kind.into(),
+			kind,
 			coverage_start: end - chrono::Duration::days(1),
 			coverage_end: end,
 		};
@@ -271,7 +274,7 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 		fixture.push(&jump(9, "2026-12-10T12:00:00Z", 1_000))?;
 		fixture.push(&jump(10, "2026-12-10T22:00:00Z", 2_200))?;
 		let dump = fixture.artifact(
-			"day",
+			ArtifactKind::Day,
 			&[
 				record(9, "2026-12-10T18:00:00Z", 1_100),
 				record(10, "2026-12-10T18:00:00Z", 2_000),
@@ -279,7 +282,7 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 			],
 		)?;
 		let archive = fixture.artifact(
-			"archive",
+			ArtifactKind::Archive,
 			&[
 				trade(9, "2026-12-10T16:00:00Z", 300),
 				jump(11, "2026-12-10T20:00:00Z", 3_300),
@@ -328,14 +331,14 @@ async fn a_dump_with_covered_dates_adds_facts_and_replaces_none() -> Result<()> 
 		record
 	};
 	let full = fixture.artifact(
-		"full",
+		ArtifactKind::Full,
 		&[
 			record(9, "2026-11-01T12:00:00Z", 10, 100),
 			super::typed_tests::record(13, "2026-12-09T21:59:00Z", 3_000),
 		],
 	)?;
 	let day = fixture.artifact(
-		"day",
+		ArtifactKind::Day,
 		&[
 			record(9, "2026-12-10T12:00:00Z", 1_100, 400),
 			super::typed_tests::record(10, "2026-12-10T21:59:00Z", 2_000),
@@ -357,7 +360,7 @@ async fn a_dump_with_covered_dates_adds_facts_and_replaces_none() -> Result<()> 
 	assert_eq!(covered["baseline_status"], "anchored");
 	assert_eq!(covered["covered_until"], "2026-12-10T21:59:00Z");
 
-	for kind in ["month", "week"] {
+	for kind in [ArtifactKind::Month, ArtifactKind::Week] {
 		let late = fixture.artifact(
 			kind,
 			&[
@@ -439,7 +442,7 @@ async fn a_failure_at_any_point_loses_no_message_and_no_dump() -> Result<()> {
 	let records: Vec<_> = (100..2_600)
 		.map(|number| record(number, "2026-12-10T18:00:00Z", 1_000))
 		.collect();
-	let dump = fixture.artifact("day", &records)?;
+	let dump = fixture.artifact(ArtifactKind::Day, &records)?;
 	fail_at(&mut fixture.db, 100 + 1_500).await?;
 	assert!(fixture.import(&dump).await.is_err());
 	assert_eq!(fixture.progress(&dump)?.ordinal, 1_000);
@@ -479,7 +482,7 @@ async fn an_archive_goes_on_past_records_that_cannot_be_stored() -> Result<()> {
 	let mut refused = good(21);
 	refused["message"]["Factions"] = json!([{"Name": "Example\0Club", "Influence": 0.5}]);
 	let records = [good(20), refused, impossible_scan(22), good(23)];
-	let archive = fixture.artifact("archive", &records)?;
+	let archive = fixture.artifact(ArtifactKind::Archive, &records)?;
 	fixture.import(&archive).await?;
 	let progress = fixture.progress(&archive)?;
 	assert!(progress.complete);
@@ -504,7 +507,7 @@ async fn an_archive_goes_on_past_records_that_cannot_be_stored() -> Result<()> {
 		assert_eq!(fixture.galaxy().await?, stored);
 	}
 	// A malformed file is different from a constraint rejecting every row.
-	let bad = fixture.artifact("archive", &records[1..3])?;
+	let bad = fixture.artifact(ArtifactKind::Archive, &records[1..3])?;
 	fixture.import(&bad).await?;
 	let skipped = fixture.progress(&bad)?;
 	assert!(skipped.complete);
@@ -558,7 +561,7 @@ async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
 		),
 	] {
 		let mut fixture = Fixture::start(&pg).await?;
-		let archive = fixture.artifact("archive", &records)?;
+		let archive = fixture.artifact(ArtifactKind::Archive, &records)?;
 		sqlx::raw_sql(
 			"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT FROM 13)",
 		)
@@ -603,7 +606,7 @@ async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
 		.chain(accepted(1_000..1_001))
 		.chain(refusals(2_000..1_999 + run))
 		.collect();
-	let archive = fixture.artifact("archive", &records)?;
+	let archive = fixture.artifact(ArtifactKind::Archive, &records)?;
 	fixture.import(&archive).await?;
 	let progress = fixture.progress(&archive)?;
 	assert!(progress.complete);
@@ -623,7 +626,7 @@ async fn a_lost_connection_stops_an_archive_and_the_next_run_goes_on() -> Result
 	let records: Vec<_> = (100..1_600)
 		.map(|number| jump(number, "2026-12-10T12:00:00Z", 1_000))
 		.collect();
-	let archive = fixture.artifact("archive", &records)?;
+	let archive = fixture.artifact(ArtifactKind::Archive, &records)?;
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"CREATE FUNCTION public.fail() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$;
@@ -665,7 +668,10 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 	)
 	.execute(&mut fixture.db)
 	.await?;
-	let dump = fixture.artifact("day", &[record(9, "2026-12-10T18:00:00Z", 1_100)])?;
+	let dump = fixture.artifact(
+		ArtifactKind::Day,
+		&[record(9, "2026-12-10T18:00:00Z", 1_100)],
+	)?;
 	{
 		let import = fixture.import(&dump);
 		tokio::pin!(import);
@@ -700,8 +706,14 @@ async fn a_root_goes_on_where_the_tables_are() -> Result<()> {
 	}
 	// The root acknowledged three messages, and the tables have two.
 	atomic(&fixture.root().join("ack.json"), &3)?;
-	let merged = fixture.artifact("day", &[record(9, "2026-12-10T18:00:00Z", 1_100)])?;
-	let skipped = fixture.artifact("week", &[record(9, "2026-12-10T18:00:00Z", 1_100)])?;
+	let merged = fixture.artifact(
+		ArtifactKind::Day,
+		&[record(9, "2026-12-10T18:00:00Z", 1_100)],
+	)?;
+	let skipped = fixture.artifact(
+		ArtifactKind::Week,
+		&[record(9, "2026-12-10T18:00:00Z", 1_100)],
+	)?;
 	for (source, position) in [
 		("eddn".into(), 2),
 		(spansh_chain::source(&merged.id()), 1),

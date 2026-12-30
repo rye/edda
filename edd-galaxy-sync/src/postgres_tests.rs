@@ -1,4 +1,5 @@
 use crate::{
+	artifact_kind::ArtifactKind,
 	budget,
 	capture::{budgeted_capture, guarded_listen},
 	database,
@@ -126,7 +127,7 @@ async fn maintenance_sigterm_checkpoint() -> Result<()> {
 		sha256: None,
 		etag: "\"fixture\"".into(),
 		encoding: "gzip".into(),
-		kind: "full".into(),
+		kind: ArtifactKind::Full,
 		coverage_start: chrono::DateTime::UNIX_EPOCH,
 		coverage_end: chrono::Utc::now(),
 	};

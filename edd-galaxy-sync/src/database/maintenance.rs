@@ -1,6 +1,6 @@
 //! What scheduled maintenance shows about itself. Only the holder of the lease writes.
 use super::{Connection, Fence};
-use crate::download::Artifact;
+use crate::{artifact_kind::ArtifactKind, download::Artifact};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -82,7 +82,7 @@ pub(crate) async fn set_artifact(
 		WHERE singleton",
 	)
 	.bind(phase)
-	.bind(&artifact.kind)
+	.bind(artifact.kind.as_str())
 	.bind(&artifact.etag)
 	.bind(artifact.coverage_end)
 	.bind(i64::try_from(artifact.bytes)?)
@@ -110,7 +110,7 @@ pub(crate) async fn set_received(
 		WHERE singleton AND phase = 'downloading' AND tier = $1 AND etag = $2
 			AND jsonb_typeof(chain_state) = 'object'",
 	)
-	.bind(&artifact.kind)
+	.bind(artifact.kind.as_str())
 	.bind(&artifact.etag)
 	.bind(i64::try_from(received)?)
 	.execute(&mut *tx)
@@ -209,7 +209,10 @@ async fn interrupt_running(db: &mut Connection, keeps_queue: bool) -> Result<()>
 
 /// Only called while the lease owner is idle. A previous running entry means
 /// the process lost its lease or stopped before recording an outcome.
-pub(crate) async fn take_request(db: &mut Connection, fence: &Fence) -> Result<Option<String>> {
+pub(crate) async fn take_request(
+	db: &mut Connection,
+	fence: &Fence,
+) -> Result<Option<ArtifactKind>> {
 	let mut tx = db.begin().await?;
 	fence.check(&mut tx).await?;
 	let keeps_queue = keeps_queue(&mut tx).await?;
@@ -231,15 +234,15 @@ pub(crate) async fn take_request(db: &mut Connection, fence: &Fence) -> Result<O
 			ORDER BY requested_at, tier LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING tier"
 	};
-	let tier = sqlx::query_scalar(take).fetch_optional(&mut *tx).await?;
+	let tier: Option<String> = sqlx::query_scalar(take).fetch_optional(&mut *tx).await?;
 	tx.commit().await?;
-	Ok(tier)
+	tier.as_deref().map(str::parse).transpose()
 }
 
 pub(crate) async fn finish_request(
 	db: &mut Connection,
 	fence: &Fence,
-	tier: &str,
+	tier: ArtifactKind,
 	outcome: &str,
 	reason: Option<&str>,
 ) -> Result<()> {
@@ -253,7 +256,7 @@ pub(crate) async fn finish_request(
 			"UPDATE edda_galaxy.spansh_request SET outcome = $2, reason = $3,
 				finished_at = clock_timestamp() WHERE tier = $1 AND outcome = 'running'",
 		)
-		.bind(tier)
+		.bind(tier.as_str())
 		.bind(outcome)
 		.bind(reason)
 		.execute(&mut *tx)
@@ -262,7 +265,7 @@ pub(crate) async fn finish_request(
 		sqlx::query(
 			"UPDATE edda_galaxy.spansh_request SET outcome=$2 WHERE tier=$1 AND outcome='running'",
 		)
-		.bind(tier)
+		.bind(tier.as_str())
 		.bind(outcome)
 		.execute(&mut *tx)
 		.await?;

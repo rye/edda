@@ -1,5 +1,5 @@
 //! The daily EDDN archives of edgalaxydata.space.
-use crate::download::Artifact;
+use crate::{artifact_kind::ArtifactKind, download::Artifact};
 use anyhow::{Context, Result, ensure};
 use edd_galaxy::ArchiveNeeds;
 
@@ -56,7 +56,7 @@ pub(crate) fn archive_probe(day: chrono::NaiveDate, url: String) -> Artifact {
 	let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
 	Artifact {
 		url,
-		kind: "archive".into(),
+		kind: ArtifactKind::Archive,
 		encoding: "bzip2".into(),
 		bytes: 1,
 		etag: "\"probe\"".into(),
@@ -79,7 +79,7 @@ mod tests {
 				sha256: None,
 				etag: "\"test\"".into(),
 				encoding: "bzip2".into(),
-				kind: "archive".into(),
+				kind: ArtifactKind::Archive,
 				coverage_start: start,
 				coverage_end: start + chrono::Duration::days(1),
 			})

@@ -41,7 +41,7 @@ fn a_check_without_progress_keeps_every_scheduled_finding() {
 	] {
 		let mut state = merge(
 			&scheduled,
-			"day",
+			ArtifactKind::Day,
 			ended(outcome),
 			report.clone(),
 			coverage(BEFORE),
@@ -74,7 +74,13 @@ fn a_manual_failure_is_not_a_failure_of_the_schedule() {
 		name: "failed",
 		reason: Some(Reason::Gap),
 	};
-	let state = merge(&scheduled, "week", gap, report, coverage(BEFORE));
+	let state = merge(
+		&scheduled,
+		ArtifactKind::Week,
+		gap,
+		report,
+		coverage(BEFORE),
+	);
 	assert_eq!(super::super::cycle_error(&state), None);
 	assert_eq!(state["manual_request"]["reason"], "gap");
 	assert_eq!(state["result"], "no newer snapshot");
@@ -92,7 +98,7 @@ fn new_coverage_ends_the_break_but_not_other_errors() {
 		let scheduled = troubled(error);
 		let state = merge(
 			&scheduled,
-			"week",
+			ArtifactKind::Week,
 			ended("completed"),
 			report.clone(),
 			coverage(AFTER),
@@ -161,14 +167,14 @@ struct Script {
 }
 
 impl Script {
-	async fn play(&mut self, call: String) -> Result<Option<String>> {
+	async fn play(&mut self, call: String) -> Result<Option<ArtifactKind>> {
 		self.calls.push(call);
 		match self.steps.pop_front().unwrap_or(Step::Nothing) {
 			Step::Fail => bail!("connection reset"),
 			Step::Hang => std::future::pending().await,
 			Step::Lost => Err(Fenced.into()),
 			Step::Nothing => Ok(None),
-			Step::Day => Ok(Some("day".into())),
+			Step::Day => Ok(Some(ArtifactKind::Day)),
 		}
 	}
 }
@@ -185,11 +191,11 @@ impl Table for Script {
 		self.play("interrupt".into()).await.map(|_| ())
 	}
 
-	async fn take(&mut self) -> Result<Option<String>> {
+	async fn take(&mut self) -> Result<Option<ArtifactKind>> {
 		self.play("take".into()).await
 	}
 
-	async fn finish(&mut self, tier: &str, outcome: Outcome) -> Result<()> {
+	async fn finish(&mut self, tier: ArtifactKind, outcome: Outcome) -> Result<()> {
 		self.play(format!("{tier} {}", outcome.name))
 			.await
 			.map(|_| ())
@@ -222,7 +228,10 @@ async fn failed_polls_are_tried_again() -> Result<()> {
 		Step::Nothing,
 		Step::Day,
 	]);
-	assert_eq!(requests.wait(in_minutes(10)).await?.as_deref(), Some("day"));
+	assert_eq!(
+		requests.wait(in_minutes(10)).await?,
+		Some(ArtifactKind::Day)
+	);
 	assert_eq!(
 		requests.table.calls,
 		[
@@ -275,8 +284,13 @@ async fn an_outcome_is_recorded_before_the_next_claim() -> Result<()> {
 		Step::Nothing,
 		Step::Day,
 	]);
-	requests.finish("week".into(), ended("completed")).await?;
-	assert_eq!(requests.wait(in_minutes(10)).await?.as_deref(), Some("day"));
+	requests
+		.finish(ArtifactKind::Week, ended("completed"))
+		.await?;
+	assert_eq!(
+		requests.wait(in_minutes(10)).await?,
+		Some(ArtifactKind::Day)
+	);
 	assert_eq!(
 		requests.table.calls,
 		[
@@ -300,7 +314,7 @@ async fn a_lost_lease_ends_maintenance() {
 		.await;
 	assert!(taking.unwrap_err().is::<Fenced>());
 	let finishing = script([Step::Lost])
-		.finish("day".into(), ended("failed"))
+		.finish(ArtifactKind::Day, ended("failed"))
 		.await;
 	assert!(finishing.unwrap_err().is::<Fenced>());
 	let starting = script([Step::Nothing, Step::Lost]).start().await;
@@ -314,7 +328,10 @@ async fn a_table_that_appears_later_is_used() -> Result<()> {
 	requests.start().await?;
 	assert_eq!(requests.table.calls, ["available", "disconnect"]);
 	let start = Instant::now();
-	assert_eq!(requests.wait(in_minutes(10)).await?.as_deref(), Some("day"));
+	assert_eq!(
+		requests.wait(in_minutes(10)).await?,
+		Some(ArtifactKind::Day)
+	);
 	assert_eq!(start.elapsed(), 2 * RECHECK);
 	assert_eq!(
 		requests.table.calls[2..],

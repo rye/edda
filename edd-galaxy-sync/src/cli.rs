@@ -8,6 +8,7 @@ mod status;
 mod worker;
 
 use crate::{
+	artifact_kind::ArtifactKind,
 	budget, coverage,
 	database::{self, import_progress, schema},
 	download::{self, Artifact},
@@ -213,7 +214,7 @@ pub(super) enum Command {
 		#[arg(long)]
 		url: String,
 		#[arg(long)]
-		kind: String,
+		kind: ArtifactKind,
 		#[arg(long, default_value = "gzip")]
 		encoding: String,
 		#[arg(long)]

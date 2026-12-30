@@ -246,6 +246,22 @@ fn unnamed_parts_are_numbers_or_alike_or_many() -> Result<()> {
 }
 
 #[test]
+fn enums_of_plain_names_can_be_copied_and_compared() -> Result<()> {
+	let found = found(Rule::EnumTraits)?;
+	let values = found
+		.iter()
+		.filter(|finding| finding.contains("::values::"));
+	assert_eq!(
+		values.collect::<Vec<_>>(),
+		[
+			"sample.rs:318  sample::values::Neither (Copy, Eq)",
+			"sample.rs:315  sample::values::NotCopy (Copy)"
+		]
+	);
+	Ok(())
+}
+
+#[test]
 fn weak_errors_do_not_implement_error() -> Result<()> {
 	assert_eq!(
 		found(Rule::WeakErrors)?,

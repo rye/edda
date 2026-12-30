@@ -44,7 +44,7 @@ fn enums<'a>(inventory: &Inventory<'a>) -> impl Iterator<Item = (Finding<'a>, BT
 }
 
 /// The variants of an enum, if none of them has data.
-fn names(description: &Crate, item: &Item) -> Option<BTreeSet<String>> {
+pub(super) fn names(description: &Crate, item: &Item) -> Option<BTreeSet<String>> {
 	let ItemEnum::Enum(kind) = &item.inner else {
 		return None;
 	};

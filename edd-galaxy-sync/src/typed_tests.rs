@@ -880,7 +880,7 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 	let (send, receive) = std::sync::mpsc::channel();
 	let observer = Box::new(move |timing: Option<Timing>| {
 		if let Some(timing) = timing
-			&& matches!(timing.phase, Phase::Apply)
+			&& timing.phase == Phase::Apply
 			&& !timing.has_failed
 		{
 			let _ = send.send(timing.rows);

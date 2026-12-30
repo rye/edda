@@ -69,7 +69,7 @@ struct BodyFacts {
 	evidence_change_observed_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FootfallStatus {
 	ReportedPresent,

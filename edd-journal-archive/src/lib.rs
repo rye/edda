@@ -94,7 +94,7 @@ fn records<'de, D: Deserializer<'de>>(
 }
 
 /// Preserve each reader's existing top-level extension-field policy.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeMode {
 	Compatible,
 	Strict,

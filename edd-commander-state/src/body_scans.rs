@@ -277,7 +277,7 @@ pub struct FoundBy {
 	pub other_scan: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompleteBy {
 	/// `FSSAllBodiesFound` was captured.

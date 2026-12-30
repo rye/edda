@@ -6,7 +6,8 @@ use crate::database::{Connection, GalaxyReader};
 use chrono::{DateTime, FixedOffset, Utc};
 use edd_domain::query::LandingPad;
 use edd_galaxy_search::{
-	self as search, MarketOrder, MarketSearch, Near, Pad, Refused, Side, StationRead, StationSearch,
+	self as search, MarketOrder, MarketRow, MarketSearch, Near, ObservationTime, Pad, Refused,
+	Side, StationRead, StationSearch,
 };
 use serde_json::{Value, json};
 use std::{
@@ -137,17 +138,14 @@ impl Context {
 pub(crate) struct Station {
 	pub(super) market_id: u64,
 	facts: Value,
-	observed_at: Option<String>,
+	observed_at: Option<ObservationTime>,
 	distance_ly: f64,
 	prices: BTreeMap<String, u64>,
 }
 
 impl Station {
 	pub(super) fn time(&self) -> Option<DateTime<FixedOffset>> {
-		let value = self.observed_at.as_deref()?;
-		(value.len() <= 64)
-			.then(|| DateTime::parse_from_rfc3339(value).ok())
-			.flatten()
+		self.observed_at.as_ref().map(ObservationTime::instant)
 	}
 
 	pub(super) fn render(&self, age_seconds: Option<i64>) -> Value {
@@ -231,40 +229,38 @@ pub(crate) fn dock_check(station: Option<&Value>, options: Options) -> Option<&'
 	None
 }
 
-fn positive(value: &Value) -> Option<u64> {
-	value.as_u64().filter(|value| *value > 0)
+fn positive(value: i32) -> Option<u64> {
+	u64::try_from(value).ok().filter(|value| *value > 0)
 }
 
 /// Groups search rows by station, nearest first. A requirement reported twice
 /// by one station is ambiguous and counts as no stock.
-fn stations(rows: Vec<(String, Value)>) -> (Vec<Market>, BTreeSet<String>) {
+fn stations(rows: Vec<(String, MarketRow)>) -> (Vec<Market>, BTreeSet<String>) {
 	let mut by_id: BTreeMap<u64, (Station, BTreeMap<String, u64>)> = BTreeMap::new();
 	for (requirement, row) in rows {
-		let Some(market_id) = row["id"]
-			.as_str()
-			.and_then(|id| id.parse::<u64>().ok().filter(|v| v.to_string() == id))
-		else {
+		let place = row.station;
+		let Ok(market_id) = u64::try_from(place.id.get()) else {
 			continue;
 		};
-		let (Some(units), Some(price)) = (positive(&row["supply"]), positive(&row["buy_price"]))
-		else {
+		let (Some(units), Some(price)) = (positive(row.supply), positive(row.buy_price)) else {
 			continue;
 		};
 		let (station, stock) = by_id.entry(market_id).or_insert_with(|| {
+			let system = place.system.as_ref();
 			(
 				Station {
 					market_id,
 					facts: json!({
-						"station_name": row["name"],
-						"station_type": row["type"],
-						"star_system": row["system"]["name"],
-						"system_address": row["system"]["address"],
-						"distance_ly": row["distance_ly"],
-						"arrival_ls": row["arrival_ls"],
-						"largest_pad": row["largest_pad"],
+						"station_name": place.name,
+						"station_type": place.station_type,
+						"star_system": system.map(|system| &system.name),
+						"system_address": system.map(|system| system.address.to_string()),
+						"distance_ly": place.distance_ly,
+						"arrival_ls": place.arrival_ls,
+						"largest_pad": place.largest_pad,
 					}),
-					observed_at: row["market_at"].as_str().map(str::to_owned),
-					distance_ly: row["distance_ly"].as_f64().unwrap_or(f64::INFINITY),
+					observed_at: place.market_at.clone(),
+					distance_ly: place.distance_ly.get(),
 					prices: BTreeMap::new(),
 				},
 				BTreeMap::new(),
@@ -272,9 +268,7 @@ fn stations(rows: Vec<(String, Value)>) -> (Vec<Market>, BTreeSet<String>) {
 		});
 		// Separate searches can straddle a market update. Do not attribute
 		// offers from different snapshots to one observation time.
-		if station.observed_at.as_deref() != row["market_at"].as_str()
-			|| stock.contains_key(&requirement)
-		{
+		if station.observed_at != place.market_at || stock.contains_key(&requirement) {
 			stock.insert(requirement.clone(), 0);
 			station.prices.remove(&requirement);
 		} else {

@@ -9,13 +9,15 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	CarrierMaterialSearch, DEFAULT_TIME, Found, MarketOrder, MarketSearch, ModuleFilter, Near, Pad,
-	Refused, Side, StationSearch, find_carrier_materials, find_markets, find_stations,
+	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, CarrierMaterialSearch,
+	DEFAULT_TIME, Found, MarketFound, MarketOrder, MarketSearch, ModuleFilter, Near, Pad, Refused,
+	Side, StationBroker, StationSearch, find_carrier_materials, find_markets, find_stations,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
+use std::sync::Arc;
 
 struct Galaxy {
 	_database: IsolatedDatabase,
@@ -335,6 +337,10 @@ fn ids(found: &Found) -> Vec<i64> {
 		.collect()
 }
 
+fn market_ids(found: &MarketFound) -> Vec<i64> {
+	found.rows.iter().map(|row| row.station.id.get()).collect()
+}
+
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn searches_agree_with_a_plain_filter() -> Result<()> {
@@ -398,7 +404,7 @@ async fn searches_agree_with_a_plain_filter() -> Result<()> {
 		}
 		let found = find_markets(db, &market, &near, DEFAULT_TIME).await?;
 		assert!(found.search_complete);
-		assert_eq!(ids(&found), first(&expected), "{near:?} {market:?}");
+		assert_eq!(market_ids(&found), first(&expected), "{near:?} {market:?}");
 		sizes.push(expected.len());
 	}
 	assert!(sizes.contains(&0));
@@ -512,8 +518,9 @@ async fn a_market_counts_where_it_was_reported() -> Result<()> {
 			let places: Vec<_> = found.rows.iter().map(place).collect();
 			assert_eq!(places, [station], "{messages:?}");
 			let found = find_markets(db, &markets, &near(50.0), DEFAULT_TIME).await?;
-			let places: Vec<_> = found.rows.iter().map(place).collect();
-			assert_eq!(places, Vec::from_iter(market), "{messages:?}");
+			let places = found.rows.iter().map(|row| row.station.system.as_ref());
+			let places: Vec<_> = places.map(|system| system?.name.as_deref()).collect();
+			assert_eq!(places, Vec::from_iter(market.map(Some)), "{messages:?}");
 		}
 	}
 
@@ -681,12 +688,10 @@ async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 	};
 	let found = find_markets(db, &brandy, &anywhere, DEFAULT_TIME).await?;
 	assert!(found.search_complete);
-	assert_eq!(ids(&found), [3]);
+	assert_eq!(market_ids(&found), [3]);
 	let row = found.rows.first().context("a market")?;
-	assert_eq!(
-		(&row["buy_price"], &row["supply"]),
-		(&json!(70), &json!(10))
-	);
+	assert_eq!((row.buy_price, row.supply), (70, 10));
+	assert_eq!(row.commodity, "Lavian Brandy");
 	Ok(())
 }
 
@@ -788,7 +793,7 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		assert!(found.search_complete, "{search:?}");
 		let most = DEFAULT_TIME + std::time::Duration::from_secs(1);
 		assert!(start.elapsed() <= most, "{search:?}");
-		assert_eq!(ids(&found), expected, "{search:?}");
+		assert_eq!(market_ids(&found), expected, "{search:?}");
 		assert_eq!(expected.len(), 100);
 		// The third of the stations that are carriers have the best prices. It passes
 		// them in the index, and reads little more than the answer.
@@ -1004,26 +1009,24 @@ async fn the_best_of_many_carriers_are_looked_up_first() -> Result<()> {
 	Ok(())
 }
 
-#[tokio::test]
-#[ignore = "starts an isolated PostgreSQL server"]
-async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
-	use edd_galaxy_search::{
-		BrokerEvidence, BrokerReports, BrokerSource, BrokerType, StationBroker,
-	};
-	use std::sync::Arc;
+/// Stations with brokers, 1 the nearest and 4 the farthest.
+async fn brokers() -> Result<Galaxy> {
 	let time = "2026-01-02T00:00:00Z";
 	let broker = |id: i64| {
 		json!({"id": id, "name": format!("Port {id}"), "type": "Coriolis Starport",
 			"updateTime": time, "services": ["Technology Broker"]})
 	};
-	// Station 1 is the nearest and station 4 the farthest.
-	let mut galaxy = Galaxy::new(&[
+	Galaxy::new(&[
 		system("One", 1, [1.0, 0.0, 0.0], time, &[broker(1)]),
 		system("Two", 2, [2.0, 0.0, 0.0], time, &[broker(2)]),
 		system("Three", 3, [3.0, 0.0, 0.0], time, &[broker(3)]),
 		system("Four", 4, [4.0, 0.0, 0.0], time, &[broker(4)]),
 	])
-	.await?;
+	.await
+}
+
+/// Station 2 has no report, and an older one of station 1 disagrees.
+fn broker_reports() -> Arc<BrokerReports> {
 	let report = |kind, source, at: &str| BrokerEvidence {
 		broker_type: kind,
 		source,
@@ -1033,7 +1036,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		evidence,
 		observed_unlocks: Vec::new(),
 	};
-	let reports = Arc::new(BrokerReports {
+	Arc::new(BrokerReports {
 		stations: [
 			(
 				1,
@@ -1069,7 +1072,14 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		]
 		.into(),
 		coverage: json!({}),
-	});
+	})
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
+	let mut galaxy = brokers().await?;
+	let reports = broker_reports();
 	let one = near(50.0).with_limit(1).unwrap();
 	for (kind, expected) in [
 		(BrokerType::Guardian, vec![4]),
@@ -1104,5 +1114,40 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 	};
 	let refused = find_stations(&mut galaxy.db, &unreported, &one, DEFAULT_TIME).await;
 	refused.unwrap_err().downcast::<Refused>().unwrap();
+	Ok(())
+}
+
+/// An offer has the verdict on the broker, if a kind was asked for.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn offers_say_which_kind_of_broker_the_station_has() -> Result<()> {
+	let mut galaxy = brokers().await?;
+	let one = near(50.0).with_limit(1).unwrap();
+	sqlx::raw_sql(
+		"UPDATE galaxy.station SET market_at = updated_at;
+		INSERT INTO galaxy.market (station_id, commodity_id, buy_price, sell_price, supply, demand)
+			SELECT s.id, c.id, 9000, 0, 50, 0 FROM galaxy.station AS s, galaxy.commodity AS c
+			WHERE lower(c.symbol) = 'gold'",
+	)
+	.execute(&mut galaxy.db)
+	.await?;
+	let mut gold = MarketSearch {
+		commodity: Some("gold".into()),
+		station: StationSearch {
+			technology_broker_type: Some(BrokerType::Human),
+			broker_reports: Some(broker_reports()),
+			..StationSearch::default()
+		},
+		..MarketSearch::default()
+	};
+	let found = find_markets(&mut galaxy.db, &gold, &one, DEFAULT_TIME).await?;
+	assert_eq!(market_ids(&found), [1]);
+	let broker = found.rows[0].technology_broker.as_ref().context("broker")?;
+	assert_eq!(broker.broker_type, Some(BrokerType::Human));
+	assert_eq!(broker.status, BrokerStatus::Verified);
+	assert!(broker.contradicted && broker.age_hours.is_some());
+	gold.station.technology_broker_type = None;
+	let found = find_markets(&mut galaxy.db, &gold, &one, DEFAULT_TIME).await?;
+	assert_eq!(found.rows[0].technology_broker, None);
 	Ok(())
 }

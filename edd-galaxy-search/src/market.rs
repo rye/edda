@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use std::{collections::HashMap, time::Duration};
+pub(crate) mod row;
+pub use row::{MarketFound, MarketRow};
 
 /// What the pilot does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -67,13 +69,13 @@ const IN_PLACE: &str = " AND coalesce(t.market_system = t.system_address, true)"
 ///
 /// # Errors
 /// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// the database fails or a returned row does not have the expected fields.
 pub async fn find_markets(
 	db: &mut PgConnection,
 	search: &MarketSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<MarketFound> {
 	find_markets_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -82,14 +84,31 @@ pub async fn find_markets(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors.
+/// Returns invalid-request, checkpoint mismatch, or database errors, and an error if
+/// a returned row does not have the expected fields.
 pub async fn find_markets_with_execution(
 	db: &mut PgConnection,
 	search: &MarketSearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<Found> {
+) -> Result<MarketFound> {
+	let (found, filter) = select(db, search, near, time, execution).await?;
+	let mut found = MarketFound::try_from(found)?;
+	for row in &mut found.rows {
+		row.technology_broker = filter.broker(Some(row.station.id.get()));
+	}
+	Ok(found)
+}
+
+/// The rows as the database builds them, and the station filter that chose them.
+async fn select(
+	db: &mut PgConnection,
+	search: &MarketSearch,
+	near: &Near,
+	time: Duration,
+	execution: &mut crate::Execution,
+) -> Result<(Found, station::Filter)> {
 	let commodities = match (&search.commodity, search.rare) {
 		(Some(name), false) => goods(db, &COMMODITY, std::slice::from_ref(name)).await?,
 		(None, true) => {
@@ -177,7 +196,7 @@ pub async fn find_markets_with_execution(
 	});
 	// Looks at the markets of one station after the other, the nearest first. If
 	// that is also the order of the answer, it ends when there are enough.
-	let mut found = walk_or_with_execution(db, near, best, time, execution, whole, |shell| {
+	let found = walk_or_with_execution(db, near, best, time, execution, whole, |shell| {
 		let mut query = answer();
 		query.push(format!("SELECT t.*, {columns} FROM (SELECT t.*, "));
 		shell.distance(&mut query, "t");
@@ -193,8 +212,7 @@ pub async fn find_markets_with_execution(
 		query
 	})
 	.await?;
-	filter.describe_brokers(&mut found.rows);
-	Ok(found)
+	Ok((found, filter))
 }
 
 /// What a pilot wants from a route between two stations and back.

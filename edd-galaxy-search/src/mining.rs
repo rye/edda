@@ -1,7 +1,7 @@
 //! Searches that pair a place to collect something with a place to bring it.
 use crate::{
-	BodyOrder, BodySearch, Found, MarketSearch, MaterialFilter, Near, Side, SignalFilter,
-	StationSearch, Trader,
+	BodyOrder, BodySearch, Found, MarketFound, MarketSearch, MaterialFilter, Near, Side,
+	SignalFilter, StationSearch, Trader,
 	body::material,
 	farming, find_bodies, find_markets, find_stations, measure,
 	place::locate,
@@ -50,7 +50,7 @@ pub struct HotspotSearch {
 #[derive(Clone, Debug, Serialize)]
 pub struct Hotspots {
 	pub hotspots: Found,
-	pub markets: Found,
+	pub markets: MarketFound,
 }
 
 /// Rings with hotspots of a mineral, each with the best sell near it.

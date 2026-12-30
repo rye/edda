@@ -1,6 +1,6 @@
 //! Stations near a point.
 use crate::{
-	Found, Near, Refused, SearchError,
+	Near, Refused, SearchError,
 	broker::{BrokerReports, BrokerSummary, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
 	measure,
 	near::{Best, FEW, Otherwise, Shell, walk_or_with_execution},
@@ -15,7 +15,9 @@ use edd_galaxy_model::vocabulary::{
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use std::{sync::Arc, time::Duration};
+mod found;
 mod row;
+pub use found::{StationFound, StationRow};
 pub(crate) use row::Shape;
 pub use row::{Measurement, ObservationTime, StationFacts, StationId, StationPads, StationSystem};
 
@@ -156,13 +158,14 @@ impl StationSearch {
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// [`SearchError::Execution`] if the database fails or a returned row does not have
+/// the expected fields.
 pub async fn find_stations(
 	db: &mut PgConnection,
 	search: &StationSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found, SearchError> {
+) -> Result<StationFound, SearchError> {
 	find_stations_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -172,29 +175,33 @@ pub async fn find_stations(
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
+/// [`SearchError::Execution`] for another search's checkpoint, if the database fails, or if
+/// a returned row does not have the expected fields.
 pub async fn find_stations_with_execution(
 	db: &mut PgConnection,
 	search: &StationSearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<Found, SearchError> {
+) -> Result<StationFound, SearchError> {
 	let filter = Filter::new(db, search).await?;
 	let limit = near.sql_limit()?;
 	let few = filter.few().map(Otherwise::Few);
-	let mut found =
-		walk_or_with_execution(db, near, Best::Nearest, time, execution, few, |shell| {
-			filter.statement(limit, shell)
-		})
-		.await?;
+	let found = walk_or_with_execution(db, near, Best::Nearest, time, execution, few, |shell| {
+		filter.statement(limit, shell)
+	})
+	.await?;
+	let mut found = StationFound::try_from(found)?;
 	let reports = search
 		.broker_reports
 		.as_deref()
 		.cloned()
 		.unwrap_or_default();
+	let max_age = evidence_age(search);
 	for row in &mut found.rows {
-		add_broker(row, &reports, filter.now, evidence_age(search));
+		let id = row.station.id.get();
+		let has_service = row.station.has_service("technology_broker");
+		row.technology_broker = reports.describe(id, has_service, filter.now, max_age);
 	}
 	Ok(found)
 }
@@ -208,25 +215,6 @@ fn evidence_age(search: &StationSearch) -> Option<Duration> {
 	search
 		.max_broker_evidence_age_hours
 		.map(|hours| Duration::from_secs(u64::try_from(hours.max(0)).unwrap_or(0) * 3600))
-}
-
-/// Says what is known of the technology broker of a station that reports one or
-/// that the reports name.
-fn add_broker(
-	row: &mut serde_json::Value,
-	reports: &BrokerReports,
-	now: chrono::DateTime<chrono::Utc>,
-	max_age: Option<Duration>,
-) {
-	let has_service = row["services"]
-		.as_array()
-		.is_some_and(|services| services.iter().any(|name| name == "technology_broker"));
-	let id = row["id"].as_str().and_then(|id| id.parse().ok());
-	if let Some(broker) = reports.describe(id, has_service, now, max_age)
-		&& let Some(row) = row.as_object_mut()
-	{
-		row.insert("technology_broker".into(), broker);
-	}
 }
 
 /// The stations with a verified broker of the kind asked for, if one is.
@@ -506,7 +494,7 @@ pub(crate) fn answer(t: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Around, broker::fixtures};
+	use crate::{Around, BrokerStatus, broker::fixtures};
 	use serde_json::json;
 
 	fn parse(filter: &serde_json::Value) -> serde_json::Result<Around<StationSearch>> {
@@ -689,46 +677,33 @@ mod tests {
 	#[test]
 	fn rows_say_what_is_known_of_their_broker() {
 		let reports = fixtures::reports();
-		let describe = |row: serde_json::Value| {
-			let mut row = row;
-			add_broker(&mut row, &reports, now(), None);
-			row.get("technology_broker").cloned()
-		};
-		let unknown = describe(json!({"id": "5", "services": ["dock", "technology_broker"]}));
+		let describe = |id, has_service| reports.describe(id, has_service, now(), None);
+		let unknown = describe(5, true).unwrap();
 		assert_eq!(
-			unknown,
-			Some(
-				json!({"type": null, "status": "unknown", "observed_at": null,
+			serde_json::to_value(&unknown).unwrap(),
+			json!({"type": null, "status": "unknown", "observed_at": null,
 				"contradicted": false, "evidence": [], "observed_unlocks": []})
-			)
 		);
-		let superseded = describe(json!({"id": "1", "services": ["technology_broker"]})).unwrap();
+		let superseded = describe(1, true).unwrap();
+		let verdict = &superseded.verdict;
+		assert!(verdict.is_verified(BrokerType::Human));
+		assert!(verdict.contradicted);
+		assert_eq!(superseded.age_hours, Some(31.0 * 24.0));
+		assert_eq!(verdict.evidence[1].broker_type, BrokerType::Guardian);
+		let day = Some(Duration::from_hours(24));
+		let stale = reports.describe(1, true, now(), day).unwrap();
+		assert_eq!(stale.verdict.status, BrokerStatus::Stale);
+		let guardian = describe(4, false).unwrap();
 		assert_eq!(
-			(&superseded["type"], &superseded["status"]),
-			(&json!("human"), &json!("verified"))
-		);
-		assert_eq!(superseded["contradicted"], true);
-		assert_eq!(superseded["age_hours"], 31.0 * 24.0);
-		assert!(unknown.unwrap().get("age_hours").is_none());
-		assert_eq!(superseded["evidence"][1]["type"], "guardian");
-		let mut stale = json!({"id": "1", "services": ["technology_broker"]});
-		add_broker(&mut stale, &reports, now(), Some(Duration::from_hours(24)));
-		assert_eq!(stale["technology_broker"]["status"], "stale");
-		let guardian = describe(json!({"id": "4", "services": null})).unwrap();
-		assert_eq!(
-			guardian["status"], "verified",
+			guardian.verdict.status,
+			BrokerStatus::Verified,
 			"reports count without the service"
 		);
 		assert_eq!(
-			guardian["observed_unlocks"][0]["item"],
+			guardian.observed_unlocks[0].item,
 			"Int_GuardianFSDBooster_Size1"
 		);
-		for row in [
-			json!({"id": "6", "services": ["dock"]}),
-			json!({"services": null}),
-		] {
-			assert_eq!(describe(row.clone()), None, "{row}");
-		}
+		assert_eq!(describe(6, false), None);
 	}
 
 	#[cfg(feature = "schemars")]

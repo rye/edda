@@ -64,7 +64,7 @@ pub enum BrokerStatus {
 }
 
 /// What the reports of one broker add up to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct BrokerVerdict {
 	/// The kind that the newest report says, unless they disagree.
 	#[serde(rename = "type")]
@@ -85,6 +85,18 @@ impl BrokerVerdict {
 	pub fn is_verified(&self, wanted: BrokerType) -> bool {
 		self.status == BrokerStatus::Verified && self.broker_type == Some(wanted)
 	}
+}
+
+/// What the row of a station says of its broker, with every report.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct BrokerDetails {
+	#[serde(flatten)]
+	pub verdict: BrokerVerdict,
+	/// The age of the newest report at the time of the search. Left out without one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub age_hours: Option<f64>,
+	/// Newest first.
+	pub observed_unlocks: Vec<ObservedUnlock>,
 }
 
 /// What a row that is not about the station itself says of its broker.
@@ -153,7 +165,7 @@ pub(crate) fn judge(
 
 /// Something that the journal says a commander unlocked at a broker. It says
 /// nothing about what the broker offers now, or what Outfitting sells.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ObservedUnlock {
 	/// The symbol, as the journal writes it.
 	pub item: String,
@@ -200,23 +212,22 @@ impl BrokerReports {
 	/// known and the station reports no broker.
 	pub(crate) fn describe(
 		&self,
-		id: Option<i64>,
+		id: i64,
 		has_service: bool,
 		now: DateTime<Utc>,
 		max_age: Option<Duration>,
-	) -> Option<Value> {
-		let broker = id.and_then(|id| self.stations.get(&id));
+	) -> Option<BrokerDetails> {
+		let broker = self.stations.get(&id);
 		if broker.is_none() && !has_service {
 			return None;
 		}
 		let broker = broker.cloned().unwrap_or_default();
 		let verdict = judge(&broker.evidence, now, max_age);
-		let mut value = serde_json::to_value(&verdict).ok()?;
-		if let Some(at) = verdict.observed_at {
-			value["age_hours"] = Value::from(age_hours(at, now));
-		}
-		value["observed_unlocks"] = serde_json::to_value(broker.observed_unlocks).ok()?;
-		Some(value)
+		Some(BrokerDetails {
+			age_hours: verdict.observed_at.map(|at| age_hours(at, now)),
+			verdict,
+			observed_unlocks: broker.observed_unlocks,
+		})
 	}
 
 	/// The verdict on the broker of the station `id`, without the reports.

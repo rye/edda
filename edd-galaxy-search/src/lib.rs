@@ -51,8 +51,8 @@ pub use boxel::{
 	Unread, find_gaps,
 };
 pub use broker::{
-	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerSummary, BrokerType,
-	BrokerVerdict, MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
+	BrokerDetails, BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerSummary,
+	BrokerType, BrokerVerdict, MAX_BROKER_STATIONS, ObservedUnlock, StationBroker,
 };
 pub use carrier::{
 	CarrierMaterialFound, CarrierMaterialRow, CarrierMaterialSearch, find_carrier_materials,
@@ -92,8 +92,9 @@ pub use route::{
 	Searched, count_jumps, plot_legs, plot_route,
 };
 pub use station::{
-	Measurement, ModuleFilter, ObservationTime, Pad, StationFacts, StationId, StationPads,
-	StationSearch, StationSystem, Trader, find_stations, find_stations_with_execution,
+	Measurement, ModuleFilter, ObservationTime, Pad, StationFacts, StationFound, StationId,
+	StationPads, StationRow, StationSearch, StationSystem, Trader, find_stations,
+	find_stations_with_execution,
 };
 pub use system::{
 	BodyCount, CatalogState, Survey, SystemSearch, find_systems, find_systems_with_execution,

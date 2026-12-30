@@ -12,9 +12,9 @@ use edd_galaxy_search::{
 	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, Checkpoint, DEFAULT_TIME, Execution,
 	FarmingOrder, Found, HistorySearch, HotspotAnswer, HotspotSearch, MarketFound, MarketOrder,
 	MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, SearchError,
-	Side, SignalFilter, StationId, StationRead, StationSearch, SystemRead, SystemSearch,
-	TradeSearch, Trader, find_bodies, find_changes, find_hotspot_rings, find_hotspots,
-	find_markets, find_material_farms, find_materials, find_stations, find_systems,
+	Side, SignalFilter, StationFound, StationId, StationRead, StationSearch, SystemRead,
+	SystemSearch, TradeSearch, Trader, find_bodies, find_changes, find_hotspot_rings,
+	find_hotspots, find_markets, find_material_farms, find_materials, find_stations, find_systems,
 	find_systems_with_execution, find_trades,
 	governor::{Account, Decision, Limits, Outcome, Shadow},
 	list_terms, positions, read_batch, read_history, read_station, read_station_facts, read_system,
@@ -140,6 +140,11 @@ fn names(rows: &[Value]) -> Vec<&str> {
 	rows.iter()
 		.map(|row| row["name"].as_str().unwrap_or_default())
 		.collect()
+}
+
+fn station_names(found: &StationFound) -> Vec<&str> {
+	let names = found.rows.iter().map(|row| row.station.name.as_deref());
+	names.map(Option::unwrap_or_default).collect()
 }
 
 fn market_names(found: &MarketFound) -> Vec<&str> {
@@ -425,7 +430,7 @@ async fn untouched_bodies_and_unreported_pads() -> Result<()> {
 		..StationSearch::default()
 	};
 	let found = find_stations(db, &search(Pad::Large), &near(15.0), DEFAULT_TIME).await?;
-	assert_eq!(names(&found.rows), ["Port"]);
+	assert_eq!(station_names(&found), ["Port"]);
 	// Without a report the type decides.
 	sqlx::raw_sql(
 		"UPDATE galaxy.station SET small_pads = NULL, medium_pads = NULL, large_pads = NULL",
@@ -433,7 +438,7 @@ async fn untouched_bodies_and_unreported_pads() -> Result<()> {
 	.execute(&mut *db)
 	.await?;
 	let found = find_stations(db, &search(Pad::Large), &near(15.0), DEFAULT_TIME).await?;
-	assert_eq!(names(&found.rows), ["Port"]);
+	assert_eq!(station_names(&found), ["Port"]);
 	let found = find_stations(db, &search(Pad::Medium), &near(15.0), DEFAULT_TIME).await?;
 	assert_eq!(found.rows.len(), 2);
 	Ok(())
@@ -608,7 +613,7 @@ async fn stations_match_every_filter() -> Result<()> {
 		),
 	] {
 		let found = find_stations(db, &search, &near(100.0), DEFAULT_TIME).await?;
-		let mut found = names(&found.rows);
+		let mut found = station_names(&found);
 		found.sort_unstable();
 		assert_eq!(found, expected, "{search:?}");
 	}

@@ -622,7 +622,7 @@ pub(crate) fn sources(
 	selection: Selection<'_>,
 ) -> Value {
 	let Selection { commodity, limit } = selection;
-	let assessed: Vec<(&Market, Assessed)> = markets
+	let assessed: Vec<(&Market, Assessed<'_>)> = markets
 		.iter()
 		.take_while(|_| depot.needs_markets())
 		.map(|market| (market, depot.assess(market, markets, now, limits)))

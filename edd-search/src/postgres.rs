@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use edd_domain::{DetailTier, HydrationSuggestion};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
-pub const MATERIAL_SEARCH_SQL: &str = r"
+pub const MATERIAL_SEARCH_SQL: &str = "
 WITH near AS MATERIALIZED (
  SELECT system_id,
         public.cube(ARRAY[x_ly,y_ly,z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) AS distance_ly
@@ -225,7 +225,7 @@ struct Nearby {
 }
 
 async fn nearby(db: &mut PgConnection, request: &MaterialQuery) -> Result<Nearby> {
-	let retained = sqlx::query(r"
+	let retained = sqlx::query("
 SELECT count(*) AS systems,
        count(*) FILTER (WHERE EXISTS(
            SELECT 1 FROM edda_catalog.body_catalog b
@@ -255,7 +255,7 @@ WHERE public.cube(ARRAY[x_ly,y_ly,z_ly]) <@ public.cube_enlarge(public.cube(ARRA
 async fn source_artifacts(db: &mut PgConnection) -> Result<Vec<Value>> {
 	// Report declared extraction scopes alongside actually retained rows. These
 	// small samples never establish complete geographic/body coverage.
-	let source_rows = sqlx::query(r"
+	let source_rows = sqlx::query("
 SELECT a.artifact_key,a.provider,a.source_sha256,a.imported_at::text AS imported_at,a.coverage_status,
        a.manifest->'source_scan_complete' AS source_scan_complete,
        a.manifest->'systems_scanned' AS systems_scanned,

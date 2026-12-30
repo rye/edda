@@ -481,7 +481,7 @@ fn push_column(cells: &mut Vec<(i32, i32)>, x: i32, z: i32, heights: Option<(i32
 	let Some((low, high)) = heights else {
 		return;
 	};
-	let base = (x & 4095) << 20 | (z & 4095) << 8;
+	let base = ((x & 4095) << 20) | ((z & 4095) << 8);
 	if high - low >= 255 {
 		cells.push((base, base | 255));
 		return;
@@ -532,7 +532,7 @@ fn ring(
 
 /// Adds the numbers of whole columns side by side. They start again at z = 0.
 fn push_slab(cells: &mut Vec<(i32, i32)>, x: i32, from: i32, to: i32) {
-	let number = |z: i32, y: i32| (x & 4095) << 20 | (z & 4095) << 8 | y;
+	let number = |z: i32, y: i32| ((x & 4095) << 20) | ((z & 4095) << 8) | y;
 	for (from, to) in [(from, to.min(-1)), (from.max(0), to)] {
 		if from <= to {
 			cells.push((number(from, 0), number(to, 255)));

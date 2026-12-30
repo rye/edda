@@ -50,7 +50,7 @@ struct Timing {
 }
 
 /// A collector running beside its host. Dropping it stops it.
-pub(crate) struct Collector(Option<JoinHandle<()>>);
+pub(crate) struct Collector(Option<JoinHandle<!>>);
 
 impl Collector {
 	/// Never fails: a bad URL is reported and nothing is collected.
@@ -111,7 +111,7 @@ impl Blocked {
 	}
 }
 
-async fn supervise(address: Address, timing: Timing) {
+async fn supervise(address: Address, timing: Timing) -> ! {
 	let mut reported = None;
 	let mut retry = FIRST_RETRY;
 	let mut last_error = None;

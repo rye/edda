@@ -40,7 +40,7 @@ fn read_source(
 	args: &Args,
 	guard: Option<&edd_ingestion::AcquisitionReservation>,
 	quarantine: Option<QuarantineLimits>,
-	writer: &mut OutputWriter,
+	writer: &mut OutputWriter<'_>,
 ) -> Result<Reading> {
 	let mut input = HashReader::new(
 		File::open(&args.input).context("open source artifact")?,
@@ -96,7 +96,7 @@ fn read_quarantined(
 	guard: Option<&edd_ingestion::AcquisitionReservation>,
 	limits: QuarantineLimits,
 	source: &mut impl BufRead,
-	writer: &mut OutputWriter,
+	writer: &mut OutputWriter<'_>,
 ) -> Result<StreamReport> {
 	let mut seen = 0;
 	stream_spansh_quarantined(
@@ -134,7 +134,7 @@ fn manifest(
 	center: &Center,
 	quarantine: Option<QuarantineLimits>,
 	reading: &Reading,
-	writer: &OutputWriter,
+	writer: &OutputWriter<'_>,
 	started: Instant,
 ) -> Value {
 	let adapter = args.source.adapter();

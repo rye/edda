@@ -252,7 +252,7 @@ fn manual_unscanned_sizes() -> Result<()> {
 			.map(|(k, _)| *k)
 			.collect();
 		eprintln!("{percent}%: {} of {} unscanned", other.len(), rows.len());
-		let builds: [(&str, Build); 3] = [
+		let builds: [(&str, Build<'_>); 3] = [
 			("format 2", &|emit| {
 				pyramid.subtree_v2(TileId::ROOT, &known, emit)
 			}),

@@ -169,7 +169,7 @@ ORDER BY r.oid LIMIT 65
 
 	// Check each reachable role explicitly. Effective privilege predicates on
 	// only current_user would miss the precise NOINHERIT/SET ROLE case.
-	let ddl_or_private_usage:bool=sqlx::query_scalar(r"
+	let ddl_or_private_usage:bool=sqlx::query_scalar("
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE pg_catalog.has_database_privilege(s.role_name,pg_catalog.current_database(),'CREATE')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n
@@ -190,7 +190,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
 		!ddl_or_private_usage,
 		"public reader has DDL, ownership or private schema capabilities"
 	);
-	let relation_capability:bool=sqlx::query_scalar(r"
+	let relation_capability:bool=sqlx::query_scalar("
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_class c ON true JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
@@ -211,7 +211,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
 		!relation_capability,
 		"public reader has mutation or private relation capabilities"
 	);
-	let delegation:bool=sqlx::query_scalar(r"
+	let delegation:bool=sqlx::query_scalar("
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE pg_catalog.has_database_privilege(s.role_name,pg_catalog.current_database(),'CREATE WITH GRANT OPTION,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
@@ -227,7 +227,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
 		!delegation,
 		"public reader has delegating object privileges"
 	);
-	let routines:bool=sqlx::query_scalar(r"
+	let routines:bool=sqlx::query_scalar("
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_proc p ON true JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
  WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
@@ -244,7 +244,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
 	.fetch_one(&mut *tx)
 	.await?;
 	if parameter_acl {
-		let parameters:bool=sqlx::query_scalar(r"
+		let parameters:bool=sqlx::query_scalar("
 SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_parameter_acl p
 CROSS JOIN LATERAL pg_catalog.aclexplode(p.paracl) a
 LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(p.parname)

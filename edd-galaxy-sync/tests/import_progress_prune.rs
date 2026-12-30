@@ -75,7 +75,7 @@ async fn import_progress_prune_thins_finished_sources_idempotently() -> Result<(
 	// Four sources of 600 one-minute samples, one per classification. The
 	// superseded month is listed by maintenance; the rolling day is covered.
 	sqlx::raw_sql(
-		r"
+		"
 		INSERT INTO edda_galaxy.import_progress
 			(root, scope_hash, source, observed_at, ordinal, selected, outside, deferred, complete)
 		SELECT 'root', 'scope', source, finish - (600 - n) * interval '1 minute',
@@ -159,7 +159,7 @@ async fn append_during_prune(
 	let mut writer = database.connect().await?;
 	let mut appending = sqlx::Connection::begin(&mut writer).await?;
 	sqlx::raw_sql(
-		r"
+		"
 		SELECT pg_advisory_xact_lock(hashtextextended(
 			jsonb_build_array('root'::text, 'scope'::text, 'complete-month'::text)::text, 42));
 		INSERT INTO edda_galaxy.import_progress

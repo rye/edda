@@ -51,7 +51,8 @@ fine. Check the list again after a new toolchain, and never switch on the group
 | `clippy::let_underscore_must_use`, `clippy::collection_is_never_read` | An error or a result that nobody looks at |
 | `clippy::suspicious_operation_groupings`, `clippy::same_name_method` | A mistake in a condition, or a call of the wrong method |
 | `clippy::future_not_send` | A public future that callers cannot spawn; one that is generic over a type can be fine |
-| `clippy::needless_collect`, `clippy::iter_with_drain` | A collection that nothing needs, or a `drain` where `into_iter` is enough |
+| `clippy::needless_collect` | A collection that nothing needs; threads to join and values that a test reads twice do need theirs |
+| `clippy::infinite_loop`, on in this workspace | A function that never returns and doesn't say so with `-> !` |
 | `clippy::too_long_first_doc_paragraph`, on in this workspace | A comment without a short summary, which lists of items show; often it doesn't say first what the item does |
 | `rustdoc::missing_crate_level_docs`, `rustdoc::unescaped_backticks`, on in this workspace, elsewhere through `RUSTDOCFLAGS` | A crate that doesn't say what it is for, or broken markup |
 
@@ -61,7 +62,8 @@ link to a name that is both a function and a module.
 `clippy::struct_field_names` and `clippy::filetype_is_file` say little about code that reads
 and writes given formats or refuses anything but regular files. `clippy::multiple_inherent_impl`,
 `clippy::suboptimal_flops` and `clippy::significant_drop_tightening` are matters of style
-or speed.
+or speed. `clippy::semicolon_outside_block` and `clippy::deref_by_slicing` ask for code that is
+harder to read, and the first contradicts `clippy::semicolon_if_nothing_returned`.
 
 There is no rule for several `bool` fields that contradict each other. Most types with two
 or more of them hold independent facts, and nothing in a type's description tells those from

@@ -221,7 +221,7 @@ async fn query_performance_lists_and_selects_stored_statements() -> anyhow::Resu
 	assert_eq!(missing["status"], "migration_required");
 	edd_galaxy::migrate(&mut db).await?;
 	sqlx::raw_sql(
-		r"
+		"
 		INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
 		VALUES (-9007199254740993, now(), now(), 'SELECT ?'), (2, now(), now(), 'SELECT slow'), (3, now(), now(), 'SELECT stopped');
 		INSERT INTO edda_galaxy.query_window (window_start, window_end, query_id, calls, total_ms, rows, shared_hit_blocks,
@@ -368,7 +368,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	Ok(())
 }
 
-const WRITE_TIMINGS: &str = r"
+const WRITE_TIMINGS: &str = "
 		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
 		windows AS (
 			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
@@ -519,7 +519,7 @@ async fn galaxy_imports_classify_sources_from_maintenance_status() -> anyhow::Re
 	let app = test_app(&fixture);
 	let new_router = || router(app.clone(), None, Some(pool.clone().into()));
 	sqlx::raw_sql(
-		r"
+		"
 		INSERT INTO edda_galaxy.import_progress
 			(root, scope_hash, source, observed_at, ordinal, selected, outside, deferred, complete)
 		VALUES

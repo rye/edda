@@ -174,7 +174,7 @@ impl SystemAddress {
 			value |= u64::from(cube.position[axis]) << shift;
 			shift += u32::from(7 - cube.size) + SECTOR_BITS[axis];
 		}
-		(number < 1 << (SYSTEM_BITS - shift)).then_some(Self(value | number << shift))
+		(number < 1 << (SYSTEM_BITS - shift)).then_some(Self(value | (number << shift)))
 	}
 
 	#[must_use]
@@ -227,7 +227,7 @@ impl SystemAddress {
 	/// The address of one of the system's bodies.
 	#[must_use]
 	pub fn body(self, body_id: u16) -> Option<u64> {
-		(body_id <= MAX_BODY_ID).then_some(self.0 | u64::from(body_id) << SYSTEM_BITS)
+		(body_id <= MAX_BODY_ID).then_some(self.0 | (u64::from(body_id) << SYSTEM_BITS))
 	}
 
 	/// Splits a body's address into its system and body ID.

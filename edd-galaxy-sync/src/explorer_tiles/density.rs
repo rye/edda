@@ -28,8 +28,8 @@ pub(super) struct Partition {
 /// cell next to each other, at every level.
 fn interleaved(fine: Fine) -> u64 {
 	(0..u32::BITS).fold(0, |key, bit| {
-		key | u64::from(fine.x >> bit & 1) << (2 * bit)
-			| u64::from(fine.z >> bit & 1) << (2 * bit + 1)
+		key | (u64::from((fine.x >> bit) & 1) << (2 * bit))
+			| (u64::from((fine.z >> bit) & 1) << (2 * bit + 1))
 	})
 }
 

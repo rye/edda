@@ -344,7 +344,7 @@ pub(crate) async fn run(bridge: Bridge, push: Arc<Push>) {
 	tokio::join!(follow(&bridge, &push), deliver(&push));
 }
 
-async fn deliver(push: &Push) {
+async fn deliver(push: &Push) -> ! {
 	loop {
 		match push.deliver_one().await {
 			Ok(true) => {}
@@ -357,7 +357,7 @@ async fn deliver(push: &Push) {
 	}
 }
 
-async fn follow(bridge: &Bridge, push: &Push) {
+async fn follow(bridge: &Bridge, push: &Push) -> ! {
 	loop {
 		let error = read_stream(bridge, push).await.err();
 		push.store().disconnected(error.is_some());

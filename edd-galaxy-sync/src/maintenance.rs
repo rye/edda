@@ -34,7 +34,6 @@ use requests::{Change, Requests};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-	convert::Infallible,
 	panic::AssertUnwindSafe,
 	path::{Path, PathBuf},
 	time::Duration,
@@ -751,7 +750,7 @@ async fn report_received(
 	url: Option<&str>,
 	fence: &Fence,
 	artifact: &crate::download::Artifact,
-) -> Infallible {
+) -> ! {
 	let mut connection = None;
 	let mut shown = None;
 	let mut is_failing = false;

@@ -113,6 +113,10 @@ def clippy():
     run('cargo', 'doc', '--workspace', '--no-deps', '--offline',
         env={**os.environ, 'RUSTDOCFLAGS': '-D warnings'})
 
+def api_review():
+    run('cargo', 'run', '--locked', '--offline', '-p', 'edd-api-review', '--', '--check',
+        '--accepted', '.agents/skills/edd-api-review/references/accepted.toml')
+
 def require_nextest():
     version = '0.9.152'
     installed = subprocess.run(['cargo', 'nextest', '--version'], cwd=ROOT,
@@ -142,7 +146,7 @@ def role_checks():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'roles', 'database', 'platform'])
+    parser.add_argument('lane', choices=['boundaries', 'clippy', 'api-review', 'test', 'fast', 'roles', 'database', 'platform'])
     parser.add_argument('--partition', help='run one part of the database tests, such as count:1/2')
     options = parser.parse_args()
     lane = options.lane
@@ -159,6 +163,9 @@ def main():
     if lane == 'clippy':
         clippy()
         return
+    if lane == 'api-review':
+        api_review()
+        return
     if lane == 'test':
         workspace_tests()
         return
@@ -171,6 +178,7 @@ def main():
     boundaries()
     if lane == 'fast':
         clippy()
+        api_review()
         workspace_tests()
 
 if __name__ == '__main__':

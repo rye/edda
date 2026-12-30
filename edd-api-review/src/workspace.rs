@@ -278,6 +278,7 @@ fn features(metadata: &Metadata, host: &str) -> Result<BTreeMap<String, BTreeSet
 	let output = Command::new("cargo")
 		.current_dir(&metadata.workspace_root)
 		.args(["tree", "--workspace", "--locked", "--edges", "no-dev"])
+		.args(["--color", "never"])
 		.args(["--target", host, "--prefix", "none", "--format", "{p}|{f}"])
 		.stderr(Stdio::inherit())
 		.output()?;

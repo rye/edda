@@ -82,6 +82,9 @@ struct Cli {
 	/// TOML file with findings that stay as they are, and why.
 	#[arg(long, value_name = "FILE")]
 	accepted: Option<PathBuf>,
+	/// Fail unless every finding is accepted and every accepted entry is still found.
+	#[arg(long)]
+	check: bool,
 }
 
 #[derive(Serialize)]
@@ -541,7 +544,9 @@ fn review(cli: &Cli) -> Result<Report> {
 		Some(accepted) => accept(cli, accepted, &policy, &names, &mut findings)?,
 		None => Vec::new(),
 	};
-	let status = if findings.iter().any(is_error) {
+	let is_unjudged = |finding: &Diagnostic| finding.accepted.is_none();
+	let fails_check = !unmatched.is_empty() || findings.iter().any(is_unjudged);
+	let status = if findings.iter().any(is_error) || cli.check && fails_check {
 		"violations"
 	} else {
 		"complete"

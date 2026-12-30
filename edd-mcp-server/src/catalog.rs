@@ -197,8 +197,7 @@ fn confirmed_center_at(value: &Value, now: u64) -> Result<(PositionLy, Value)> {
 		DecodeError::MissingCoordinates | DecodeError::WrongCoordinateCount => {
 			anyhow::anyhow!("center_unavailable: confirmed coordinates missing")
 		}
-		DecodeError::InvalidCoordinate(axis) => anyhow::anyhow!("invalid {axis}"),
-		DecodeError::NonFiniteCoordinates => anyhow::anyhow!("non-finite coordinates"),
+		DecodeError::InvalidCoordinate(_) | DecodeError::NonFiniteCoordinates => error.into(),
 	})?;
 	Ok((
 		location.position,

@@ -2,20 +2,11 @@
 use crate::AdapterKind;
 use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use std::{fmt, io};
+use std::{fmt, io, str::FromStr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceDigest(String);
 impl SourceDigest {
-	/// # Errors
-	///
-	/// Returns an error if the input is unsupported or cannot be decoded.
-	pub fn parse(value: &str) -> Result<Self, &'static str> {
-		if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-			return Err("source digest requires 64 hexadecimal characters");
-		}
-		Ok(Self(value.to_ascii_lowercase()))
-	}
 	#[must_use]
 	pub fn of(bytes: &[u8]) -> Self {
 		Self(format!("{:x}", Sha256::digest(bytes)))
@@ -25,6 +16,24 @@ impl SourceDigest {
 		&self.0
 	}
 }
+impl FromStr for SourceDigest {
+	type Err = InvalidSourceDigest;
+	fn from_str(value: &str) -> Result<Self, Self::Err> {
+		if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+			return Err(InvalidSourceDigest);
+		}
+		Ok(Self(value.to_ascii_lowercase()))
+	}
+}
+/// The text is not a SHA-256 digest. The error does not repeat it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidSourceDigest;
+impl fmt::Display for InvalidSourceDigest {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("source digest requires 64 hexadecimal characters")
+	}
+}
+impl std::error::Error for InvalidSourceDigest {}
 impl Serialize for SourceDigest {
 	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
 		serializer.serialize_str(&self.0)

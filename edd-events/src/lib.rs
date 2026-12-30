@@ -1,5 +1,7 @@
 //! Private, live-only event fanout. The durable journal remains the replay authority.
+mod error;
 mod recent;
+pub use error::HubError;
 pub use recent::{Gap, RecentPage, RingStatus};
 
 use serde::{Deserialize, Serialize};
@@ -27,9 +29,9 @@ pub fn valid_event_type(kind: &str) -> bool {
 			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-fn validate_types(types: &[String]) -> Result<(), &'static str> {
+fn validate_types(types: &[String]) -> Result<(), HubError> {
 	if types.len() > 64 || types.iter().any(|kind| !valid_event_type(kind)) {
-		return Err("invalid_event_types");
+		return Err(HubError::InvalidEventTypes);
 	}
 	Ok(())
 }
@@ -155,8 +157,8 @@ impl Hub {
 		after: Option<u64>,
 		types: &[String],
 		limit: usize,
-	) -> Result<RecentPage, &'static str> {
-		let state = self.0.lock().map_err(|_poisoned| "event_hub_unavailable")?;
+	) -> Result<RecentPage, HubError> {
+		let state = self.0.lock().map_err(|_poisoned| HubError::Unavailable)?;
 		Ok(state.recent.page(after, types, limit))
 	}
 
@@ -199,19 +201,15 @@ impl Hub {
 	///
 	/// Returns an error if the event types or queue capacity are invalid, or the hub is
 	/// unavailable.
-	pub fn subscribe(
-		&self,
-		types: Vec<String>,
-		capacity: usize,
-	) -> Result<Subscription, &'static str> {
+	pub fn subscribe(&self, types: Vec<String>, capacity: usize) -> Result<Subscription, HubError> {
 		validate_types(&types)?;
 		if !(1..=32).contains(&capacity) {
-			return Err("invalid_queue_capacity");
+			return Err(HubError::InvalidQueueCapacity);
 		}
-		let mut state = self.0.lock().map_err(|_poisoned| "event_hub_unavailable")?;
+		let mut state = self.0.lock().map_err(|_poisoned| HubError::Unavailable)?;
 		state.subscribers.retain(|s| !s.events.is_closed());
 		if state.subscribers.len() >= MAX_SUBSCRIBERS {
-			return Err("too_many_subscribers");
+			return Err(HubError::TooManySubscribers);
 		}
 		let (subscriber, subscription) = state.subscription(types, capacity);
 		state.subscribers.push(subscriber);
@@ -227,14 +225,14 @@ impl Hub {
 		&self,
 		subscription: &mut Subscription,
 		types: Vec<String>,
-	) -> Result<(), &'static str> {
+	) -> Result<(), HubError> {
 		validate_types(&types)?;
-		let mut state = self.0.lock().map_err(|_poisoned| "event_hub_unavailable")?;
+		let mut state = self.0.lock().map_err(|_poisoned| HubError::Unavailable)?;
 		let slot = state
 			.subscribers
 			.iter()
 			.position(|entry| Arc::ptr_eq(&entry.dropped, &subscription.dropped))
-			.ok_or("subscription_unavailable")?;
+			.ok_or(HubError::SubscriptionUnavailable)?;
 		let (sender, receiver) = state.subscription(types, subscription.events.max_capacity());
 		state.subscribers[slot] = sender;
 		*subscription = receiver;
@@ -409,11 +407,13 @@ mod tests {
 	#[test]
 	fn subscriptions_are_bounded_and_bad_filters_fail() {
 		let hub = Hub::new(0);
-		hub.subscribe(vec!["bad,name".into()], 1).unwrap_err();
+		let refusal = hub.subscribe(vec!["bad,name".into()], 1).unwrap_err();
+		assert_eq!(refusal, HubError::InvalidEventTypes);
 		let subscriptions = (0..MAX_SUBSCRIBERS)
 			.map(|_| hub.subscribe(vec![], 1).unwrap())
 			.collect::<Vec<_>>();
-		hub.subscribe(vec![], 1).unwrap_err();
+		let refusal = hub.subscribe(vec![], 1).unwrap_err();
+		assert_eq!(refusal, HubError::TooManySubscribers);
 		drop(subscriptions);
 		hub.subscribe(vec![], 1).unwrap();
 	}

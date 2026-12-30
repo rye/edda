@@ -1,16 +1,34 @@
 //! Decode confirmed movement evidence from a commander context response.
 use crate::{PositionLy, SystemAddress};
 use serde_json::{Map, Value};
+use std::fmt;
 
+/// Why a commander context has no usable confirmed position.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DecodeError {
 	MissingLocation,
 	InvalidLocation,
 	MissingCoordinates,
 	WrongCoordinateCount,
+	/// The named axis has no number.
 	InvalidCoordinate(&'static str),
 	NonFiniteCoordinates,
 }
+
+impl fmt::Display for DecodeError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::MissingLocation => f.write_str("no confirmed location"),
+			Self::InvalidLocation => f.write_str("invalid confirmed location"),
+			Self::MissingCoordinates => f.write_str("confirmed coordinates missing"),
+			Self::WrongCoordinateCount => f.write_str("invalid confirmed position"),
+			Self::InvalidCoordinate(axis) => write!(f, "invalid {axis}"),
+			Self::NonFiniteCoordinates => f.write_str("non-finite coordinates"),
+		}
+	}
+}
+
+impl std::error::Error for DecodeError {}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ObservationAge {

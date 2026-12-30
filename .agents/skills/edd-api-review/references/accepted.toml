@@ -502,6 +502,14 @@ subjects = [
 
 [[accepted]]
 rule = "repeated-enums"
+why = "One is what the database records of a change. The other also has the steps between, which only the hook of the procedure sees."
+reopen = "The database records those steps too."
+subjects = [
+	"edd_commander::states::ChangeState (like edd_commander::ParserUpgradeStage)",
+]
+
+[[accepted]]
+rule = "repeated-enums"
 why = "The programs are deployed separately, and each has what it understands."
 subjects = [
 	"edd_ingest_api::dashboard::maintenance::tiles::Action (like edd_galaxy_sync::maintenance::tiles::rules::Asked)",
@@ -510,11 +518,10 @@ subjects = [
 
 [[accepted]]
 rule = "repeated-enums"
-why = "The same words for different things, which change for different reasons: steps of two procedures, doubts about two kinds of record, the ends of two loops, or two things that concern a system or a body."
+why = "The same words for different things, which change for different reasons: steps of two procedures, doubts about two kinds of record, the ends of two loops, whom a debt or a stance is about, or two things that concern a system or a body."
 reopen = "Code treats both in the same way."
 subjects = [
 	"edd_commander::RebindStage (like edd_commander::ParserUpgradeStage)",
-	"edd_commander::states::ChangeState (like edd_commander::ParserUpgradeStage)",
 	"edd_commander_state::crime_debts::JurisdictionKind (like edd_accounts::stances::Kind)",
 	"edd_commander_state::trades::TradeDoubt (like edd_commander_state::trades::CargoDoubt)",
 	"edd_commander_state::vouchers::Doubt (like edd_commander_state::trades::TradeDoubt)",

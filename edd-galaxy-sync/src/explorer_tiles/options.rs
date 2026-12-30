@@ -136,7 +136,7 @@ impl BuildOptions {
 	}
 }
 
-/// The value of `--unscanned-check` for a check.
+/// The check for a value of `--unscanned-check`.
 fn unscanned_check(name: &str) -> Result<UnscannedCheck, String> {
 	match name {
 		"bodies" => Ok(UnscannedCheck::Bodies),

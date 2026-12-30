@@ -89,9 +89,10 @@ an error, and those with `#[serde(from)]` or `#[serde(try_from)]`, where another
 `repeated-enums` compares all reviewed libraries, so it needs a review of the whole workspace
 or several `-p`. Two enums match if none of their variants has data and one has all names of
 the other, at least two, and at most twice as many. Each pair has one finding, at the enum with
-the later path. Two types can be right, for example in programs that are deployed separately,
-or if one is a choice of fewer values. Otherwise they need code between them, and a value that
-is added to one can be missing in the other.
+the later path. A review of only the module or file of the other enum does not show the pair.
+Two types can be right, for example in programs that are deployed separately, or if one is a
+choice of fewer values. Otherwise they need code between them, and a value that is added to
+one can be missing in the other.
 
 `weak-errors` does not look into aliases such as `anyhow::Result`, or at error types
 of other crates.

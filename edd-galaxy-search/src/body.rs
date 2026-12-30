@@ -815,6 +815,7 @@ impl Signal {
 
 /// Return a bounded set of public leads and contradictions for one visit.
 /// The private journal supplies the additional zero-population requirement.
+///
 /// # Errors
 /// Returns the database error when the reports cannot be read.
 pub async fn footfall_reports(

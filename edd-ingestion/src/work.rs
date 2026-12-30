@@ -28,6 +28,8 @@ pub struct Request {
 	pub max_bodies: u64,
 }
 impl Request {
+	/// Checks the scope and the limits of the request.
+	///
 	/// # Errors
 	/// Returns an error if scope, priority, freshness, generation, or retry and resource
 	/// limits are invalid.
@@ -73,6 +75,8 @@ pub struct Lease {
 	pub source_id: String,
 }
 
+/// Queues work for the systems of the request.
+///
 /// # Errors
 /// Returns an error if the request is invalid or work cannot be enqueued.
 pub async fn enqueue(db: &mut PgConnection, request: &Request) -> Result<Enqueued> {
@@ -294,6 +298,8 @@ async fn claim_outcome(
 	Ok(ClaimOutcome::Idle)
 }
 
+/// Merges the source of a leased job into the catalog, and completes the job.
+///
 /// # Errors
 /// Returns an error if the lease is lost, the source is unavailable or invalid, or the
 /// catalog merge or completion fails.
@@ -357,6 +363,8 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<CompletedWor
 	})
 }
 
+/// Gives a leased job back after an error, to be tried again if attempts are left.
+///
 /// # Errors
 /// Returns an error if the reason is invalid, the lease is stale, or retry recording fails.
 pub async fn retry(db: &mut PgConnection, lease: &Lease, error: &str) -> Result<StoppedWork> {
@@ -394,6 +402,8 @@ pub async fn retry(db: &mut PgConnection, lease: &Lease, error: &str) -> Result<
 	})
 }
 
+/// Reports how many jobs are in each state, and lists up to `limit` of them.
+///
 /// # Errors
 /// Returns an error if the limit is invalid or the work query fails.
 pub async fn status(db: &mut PgConnection, limit: u32) -> Result<Value> {

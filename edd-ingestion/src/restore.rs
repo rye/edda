@@ -76,7 +76,8 @@ pub async fn restore_source_readiness(db: &mut PgConnection) -> Result<SourceRea
 /// port's monotonic fence rules.
 ///
 /// # Errors
-/// Returns an error if restored access and active work cannot be quiesced.
+/// Returns an error if a lease, an attempt or an acquisition reservation is still active,
+/// if there are too many sources, or if the database update fails or times out.
 pub async fn quiesce_restored_sources(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result=tokio::time::timeout(std::time::Duration::from_secs(10),async {

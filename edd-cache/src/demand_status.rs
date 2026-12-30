@@ -4,6 +4,8 @@ use anyhow::{Result, ensure};
 use edd_cache_client::{Availability, DemandStatus};
 use sqlx::{Connection, PgConnection, Row};
 
+/// Reads the status of one demand of the caller.
+///
 /// # Errors
 /// Returns an error for an invalid demand identifier, invalid status data, or a database
 /// failure.

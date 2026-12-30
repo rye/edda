@@ -128,6 +128,8 @@ fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
 	Ok(client.build()?)
 }
 
+/// Runs the collector until it is interrupted, or only once or only to pair if asked to.
+///
 /// # Errors
 /// Returns configuration or operation errors from this command.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {

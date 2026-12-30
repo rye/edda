@@ -33,6 +33,8 @@ pub struct RebindLimits {
 	pub max_seconds: u32,
 }
 impl RebindLimits {
+	/// Checks the limits against the supported ranges.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the rebind parameters, inventory scope, or timing budget are invalid.

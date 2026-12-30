@@ -206,6 +206,8 @@ async fn read_private(
 	}
 	serde_json::from_slice(&bytes).context("private response is not valid JSON")
 }
+/// Runs an administrative command of the API, and prints the result.
+///
 /// # Errors
 /// Returns configuration or operation errors from this command.
 pub async fn run_admin(input: Vec<std::ffi::OsString>) -> Result<()> {

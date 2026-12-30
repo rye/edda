@@ -30,10 +30,12 @@ impl Default for MaterialFilters {
 	}
 }
 impl MaterialFilters {
+	/// Checks the filters against the supported ranges.
+	///
 	/// # Errors
 	///
-	/// Returns an error if a query filter, sphere, cursor, or result cap falls outside the
-	/// allowed range.
+	/// Returns an error if a bound is negative, not finite or too large, or a minimum
+	/// exceeds its maximum.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.min_material_percent

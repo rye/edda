@@ -28,7 +28,7 @@ An unmatched scope fails, including a file with no identifiable authored items
 of the reviewed scope.
 Generated items without a source span have no file or line.
 
-These design rules run by default:
+These rules run by default:
 
 | Rule | Reports |
 |---|---|
@@ -45,6 +45,7 @@ These design rules run by default:
 | `weak-errors` | Functions whose error is text, `()`, or a type of the crate that does not implement `Error` |
 | `glob-reexports` | `pub use module::*` of a module of the crate |
 | `unused-items` | Functions, types and constants that no code of the workspace names, or only tests |
+| `missing-summaries` | Documentation that starts with something else than text, such as a heading or a list, and functions whose first paragraph is over 200 characters |
 
 Use `--rule NAME` to run only the named rules, and
 `--severity NAME=off|info|warning|error` to override selection/severity; it also
@@ -175,8 +176,15 @@ So it is a list of places to read, not a proof:
 
 `missing-docs` reports items without documentation text. `missing-examples`
 reports crates, functions, methods, types, traits and macros without a Rust
-example; fields, variants and other items do not need one. Neither runs by
+example; fields, variants and other items do not need one. These two do not run by
 default, because they report most items of most crates. Select them with `--rule`.
+
+`missing-summaries` runs by default. It reports items that have documentation, but
+not a short text at its start, which lists of items and editors show. That is often
+a function with only an `# Errors` section. Clippy's
+`too_long_first_doc_paragraph` measures the first paragraph of other items, but
+neither methods nor the other parts of a type or trait, and does not report a
+heading in its place.
 
 A type or trait has one finding for each rule, which lists the fields, variants,
 methods and other parts that lack something. Module and file selectors apply to

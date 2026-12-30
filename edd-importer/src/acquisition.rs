@@ -23,6 +23,8 @@ pub struct ResourceOptions {
 	#[arg(long)]
 	pub allow_unmeasured_resources_for_development: bool,
 }
+/// Connects to the database that admits acquisitions, with short timeouts.
+///
 /// # Errors
 /// Returns an error if the database URL or connection is invalid.
 pub async fn connect(database: &str) -> Result<PgConnection> {
@@ -47,6 +49,8 @@ pub async fn connect(database: &str) -> Result<PgConnection> {
 	.context("resource connection deadline exceeded")?
 	.context("connect to attested acquisition policy database")
 }
+/// Reserves resources for an acquisition that writes to `source`.
+///
 /// # Errors
 /// Returns an error if the source options or database cannot establish a reservation.
 pub async fn begin(
@@ -99,6 +103,8 @@ pub async fn begin_with_budget(
 	);
 	Ok(guard)
 }
+/// Checks that the reservation is still live, if there is one.
+///
 /// # Errors
 /// Returns an error if the supplied reservation is no longer live.
 pub fn check(guard: Option<&AcquisitionReservation>) -> Result<()> {

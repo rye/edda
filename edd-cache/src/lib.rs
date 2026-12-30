@@ -33,6 +33,8 @@ const PENDING_GENERATION_MIGRATION: &str =
 const RESOURCE_MIGRATION: &str = include_str!("../../migrations/0021_cache_resource_admission.sql");
 const WATERMARK_MIGRATION: &str =
 	include_str!("../../migrations/0033_cache_watermark_selection.sql");
+/// Brings the schemas of the catalog, the ingestion and the cache up to date.
+///
 /// # Errors
 /// Returns an error if the cache schema migrations cannot be applied.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {

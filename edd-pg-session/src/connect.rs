@@ -23,7 +23,7 @@ pub fn set_default_application_name(name: &str) {
 /// Build PostgreSQL options with URL, environment, then password-file precedence.
 ///
 /// `PGHOSTADDR` stands in for a host that the URL doesn't give, also for the
-/// password lookup, and a host in the URL takes its place.
+/// password lookup. An IP address or a socket directory in the URL takes its place.
 ///
 /// As in libpq, an empty password counts as absent. Socket lookups accept the
 /// socket directory and `localhost`, in file order. A password file that is not
@@ -31,8 +31,9 @@ pub fn set_default_application_name(name: &str) {
 /// with a warning that names only its path.
 ///
 /// # Errors
-/// Returns an error if the URL or its connection parameters are invalid, or if the
-/// URL names a host while `PGHOSTADDR` is set.
+/// Returns an error if the URL or its connection parameters are invalid, or if the URL
+/// gives a host name, not an IP address or socket directory, while `PGHOSTADDR` is set to
+/// an IP address.
 pub fn connect_options(database_url: Option<&str>) -> Result<PgConnectOptions, sqlx::Error> {
 	let options = authenticated_options(database_url)?;
 	let name = DEFAULT_APPLICATION_NAME.get().map(String::as_str);

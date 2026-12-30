@@ -29,6 +29,8 @@ pub struct PositionLy {
 	pub z: f64,
 }
 impl PositionLy {
+	/// Returns the position if its coordinates are finite.
+	///
 	/// # Errors
 	///
 	/// Returns an error if any position coordinate is non-finite.

@@ -10,12 +10,16 @@ use std::{
 	time::{Duration, Instant},
 };
 
+/// Makes sure that changes to the entries of a directory are on the disk.
+///
 /// # Errors
 /// Returns an error if the directory cannot be opened or synchronized.
 pub fn sync_dir(p: &Path) -> Result<()> {
 	File::open(p)?.sync_all()?;
 	Ok(())
 }
+/// Replaces a file with a value as JSON, so that readers see the old or the new file.
+///
 /// # Errors
 /// Returns an error if the path has no parent, or if the JSON cannot be serialized,
 /// written, or synchronized.
@@ -29,6 +33,8 @@ pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	fs::rename(tmp, p)?;
 	sync_dir(p.parent().context("the target path has no parent")?)
 }
+/// Replaces a file, so that readers see the old or the new one.
+///
 /// # Errors
 /// Returns an error if the path has no parent, or if the bytes cannot be written or
 /// synchronized.
@@ -40,11 +46,15 @@ pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
 	fs::rename(tmp, p)?;
 	sync_dir(p.parent().context("the target path has no parent")?)
 }
+/// Reads a value from a JSON file.
+///
 /// # Errors
 /// Returns an error if the file cannot be opened or decoded.
 pub fn load<T: DeserializeOwned>(p: &Path) -> Result<T> {
 	Ok(serde_json::from_reader(File::open(p)?).map_err(std::io::Error::from)?)
 }
+/// Locks a file of the spool, or fails at once if another process holds the lock.
+///
 /// # Errors
 /// Returns an error if the lock file cannot be opened or is already locked.
 pub fn lock(root: &Path, name: &str) -> Result<File> {
@@ -80,6 +90,8 @@ pub fn lock_waiting(root: &Path, name: &str, patience: Duration) -> Result<File>
 		}
 	}
 }
+/// The SHA-256 checksum of a file, in hexadecimal digits.
+///
 /// # Errors
 /// Returns an error if the file cannot be read.
 pub fn hash(p: &Path) -> Result<String> {
@@ -113,6 +125,8 @@ fn record_sequence(name: &OsStr) -> Result<Option<u64>> {
 	clippy::unnecessary_debug_formatting,
 	reason = "quoted and escaped paths are part of the existing operator-facing diagnostic"
 )]
+/// Lists the messages of a queue in the earlier format, in order.
+///
 /// # Errors
 /// Returns an error if the legacy records or their filenames are invalid.
 pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
@@ -133,6 +147,8 @@ pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	out.sort_by_key(|x| x.0);
 	Ok(out)
 }
+/// Reads the highest acknowledged sequence, or 0 if there is none.
+///
 /// # Errors
 /// Returns an error if the acknowledgment exists and cannot be read.
 pub fn ack(root: &Path) -> Result<u64> {

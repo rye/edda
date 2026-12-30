@@ -46,6 +46,8 @@ pub enum QueueSummary {
 }
 
 impl Reader {
+	/// Opens the queue of a spool for reading, in the current or the earlier format.
+	///
 	/// # Errors
 	/// Returns an error if the spool is missing, ambiguous, or unreadable.
 	pub fn open(root: &Path) -> Result<Self> {
@@ -61,6 +63,8 @@ impl Reader {
 			Ok(Self::Legacy(root.into()))
 		}
 	}
+	/// Whether the queue still has a message.
+	///
 	/// # Errors
 	/// Returns an error if the queue cannot be inspected.
 	pub fn contains(&self, seq: u64) -> Result<bool> {
@@ -78,6 +82,8 @@ impl Reader {
 			)?),
 		}
 	}
+	/// The sequence of the newest message in the queue, or 0 if it is empty.
+	///
 	/// # Errors
 	/// Returns an error if the queue watermark cannot be read.
 	pub fn latest(&self) -> Result<u64> {
@@ -90,6 +96,10 @@ impl Reader {
 			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
 		}
 	}
+	/// Reads a message as it was stored, after checking its checksum.
+	///
+	/// A legacy queue has no checksums to check.
+	///
 	/// # Errors
 	/// Returns an error if the sequence is absent, unreadable, or corrupted.
 	pub fn raw(&self, seq: u64) -> Result<Vec<u8>> {
@@ -113,6 +123,8 @@ impl Reader {
 			)?),
 		}
 	}
+	/// Counts the messages of the queue, and those after `ack`.
+	///
 	/// # Errors
 	/// Returns an error if the queue cannot be inspected.
 	pub fn summary(&self, ack: u64) -> Result<QueueSummary> {
@@ -153,6 +165,8 @@ impl Reader {
 			}
 		}
 	}
+	/// Reads the schemas of up to `limit` messages after `ack`.
+	///
 	/// # Errors
 	/// Returns an error if the pending queue cannot be inspected.
 	pub fn pending_schemas(&self, ack: u64, limit: usize) -> Result<Vec<String>> {
@@ -244,9 +258,10 @@ impl Reader {
 				.find(|sequence| range.contains(sequence))),
 		}
 	}
-	/// Up to `limit` retained messages in `range`, in order, stopping after about
-	/// `bytes` of payload. Payload checksums are not verified here. Each call
-	/// is its own read transaction, so a long scan never pins the WAL that
+	/// Reads up to `limit` retained messages in `range`, in order.
+	///
+	/// It stops after about `bytes` of payload. Payload checksums are not verified here.
+	/// Each call is its own read transaction, so a long scan never pins the WAL that
 	/// capture is appending to.
 	///
 	/// # Errors
@@ -327,7 +342,7 @@ impl Reader {
 	/// Which of the sequences in `range` have a quarantine copy.
 	///
 	/// # Errors
-	/// Returns an error if the queue cannot be read.
+	/// Returns an error for a legacy queue, or if the queue cannot be read.
 	pub fn quarantined(&self, range: RangeInclusive<u64>) -> Result<HashSet<u64>> {
 		match self {
 			Self::Sqlite(db) => Ok(db

@@ -3,6 +3,8 @@ use super::{
 	Connection, Context, PgConnection, Policy, Result, Row, Value, digest, ensure, json, lock,
 	retention,
 };
+/// Reads the policy of the cache and its revision.
+///
 /// # Errors
 /// Returns an error if the policy is absent, invalid, or unreadable.
 pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
@@ -14,6 +16,10 @@ pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
 	policy.validate()?;
 	Ok((policy, row.get("revision")))
 }
+/// Stores a new policy, if the stored one still has the expected revision.
+///
+/// This expires all active demands and invalidates the guards.
+///
 /// # Errors
 /// Returns an error if the policy is invalid, its revision check fails, or the database
 /// refuses the update.

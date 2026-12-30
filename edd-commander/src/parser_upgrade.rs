@@ -82,6 +82,9 @@ pub struct ParserUpgradeOutcome {
 	pub coalesced: bool,
 }
 impl ParserUpgradePlan {
+	/// Checks that the plan is consistent in itself and leads to a supported parser
+	/// version.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the requested parser upgrade is outside the supported scope or bounds.
@@ -234,10 +237,12 @@ async fn audit(
 	};
 	crate::backup::verify_archive(db, root, held, &limits, mode).await
 }
+/// Installs what the database needs to upgrade the parser.
+///
 /// # Errors
 ///
-/// Returns an error if the database rejects or cannot install the corresponding operator
-/// capability.
+/// Returns an error if the limits are invalid, the archive or the database fails its audit,
+/// the lifecycle of generations is not set up, or a database operation fails.
 pub async fn setup_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -261,6 +266,9 @@ pub async fn setup_parser_upgrade(
  }.await;
 	lock.release(db, result).await
 }
+/// Plans the change to a replayed generation, whose parser is not older than the current
+/// one.
+///
 /// # Errors
 ///
 /// Returns an error if the supplied generation or expected state is invalid, or the database
@@ -295,10 +303,12 @@ pub async fn plan_parser_upgrade(
 	.await;
 	lock.release(db, result).await
 }
+/// Upgrades the parser as planned, or finishes an upgrade that was interrupted.
+///
 /// # Errors
 ///
-/// Returns an error if the upgrade plan, replay, or activation evidence fails validation, or
-/// an I/O, database, or hook operation fails.
+/// Returns an error if the plan does not match the archive or the database, or an I/O or
+/// database operation fails.
 pub async fn perform_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -307,10 +317,12 @@ pub async fn perform_parser_upgrade(
 ) -> Result<ParserUpgradeOutcome> {
 	perform_parser_upgrade_with_hook(db, path, limits, plan, |_| Ok(())).await
 }
+/// Like [`perform_parser_upgrade`], with a hook after each stage.
+///
 /// # Errors
 ///
-/// Returns an error if the upgrade plan, replay, or activation evidence fails validation, or
-/// an I/O, database, or hook operation fails.
+/// Returns an error if the plan does not match the archive or the database, or an I/O,
+/// database or hook operation fails.
 #[expect(
 	clippy::too_many_lines,
 	reason = "The upgrade fence, inactive replay and activation have an explicit recovery order"

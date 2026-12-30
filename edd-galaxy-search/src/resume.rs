@@ -162,16 +162,19 @@ impl Execution {
 		checkpoint.map_or_else(Self::fresh, Self::resume)
 	}
 
-	/// Retrieve the checkpoint of this invocation, if exactly one walk stopped
-	/// early after positive coverage. A resumed timeout can retain the incoming
-	/// checkpoint; callers offering new tokens must check for actual progress.
+	/// Takes the checkpoint of this invocation, if exactly one walk stopped early after
+	/// positive coverage.
+	///
+	/// A resumed timeout can retain the incoming checkpoint; callers offering new tokens
+	/// must check for actual progress.
 	pub fn take_checkpoint(&mut self) -> Option<Checkpoint> {
 		self.left.take().filter(|_| self.walks == 1)
 	}
 
-	/// Attach an observation-only workload for a systems shell walk. Only
-	/// systems without name-prefix or survey logic use it; other searches
-	/// ignore it. It does not affect checkpoint creation or search output.
+	/// Attaches a workload that only observes the shell walk of a system search.
+	///
+	/// Only systems without name-prefix or survey logic use it; other searches ignore it.
+	/// It does not affect checkpoint creation or search output.
 	#[must_use]
 	pub fn with_systems_observer(mut self, observer: crate::governor::Workload) -> Self {
 		self.observer = Some(observer);

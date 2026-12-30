@@ -26,10 +26,11 @@ pub struct GenerationPolicyFence {
 	pub sha256: String,
 }
 impl GenerationPolicy {
+	/// Checks the limits of the policy, and that its checksum is well-formed.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the policy, fence, or operation parameters fall outside the configured
-	/// limits.
+	/// Returns an error if a limit, the revision or the form of the checksum is invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1
@@ -117,10 +118,11 @@ pub(crate) fn digest(value: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl GenerationFence {
+	/// Checks the policy, the authority and the checkpoint that the fence names.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the policy, fence, or operation parameters fall outside the configured
-	/// limits.
+	/// Returns an error if the policy, the authority or the checkpoint is invalid.
 	pub fn validate(&self) -> Result<()> {
 		self.policy.validate()?;
 		ensure!(
@@ -137,10 +139,11 @@ impl GenerationFence {
 	}
 }
 impl GenerationReclaimPlan {
+	/// Checks the fence and the candidates of the plan.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the policy, fence, or operation parameters fall outside the configured
-	/// limits.
+	/// Returns an error if the fence, a candidate or the checksum is invalid.
 	pub fn validate(&self) -> Result<()> {
 		self.fence.validate()?;
 		let ids = self
@@ -184,6 +187,8 @@ pub(crate) async fn installed(db: &mut PgConnection) -> Result<bool> {
 	.fetch_one(db)
 	.await?)
 }
+/// Reads the policy for generations, or the default one before the setup.
+///
 /// # Errors
 ///
 /// Returns an error if the database cannot supply valid generation policy or inventory
@@ -208,6 +213,8 @@ pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy
 		}
 	}
 }
+/// Counts the generations and what their checkpoints take.
+///
 /// # Errors
 ///
 /// Returns an error if the database cannot supply valid generation policy or inventory
@@ -343,8 +350,9 @@ pub(crate) async fn lifecycle(
 ///
 /// # Errors
 ///
-/// Returns an error if the database rejects or cannot install the corresponding operator
-/// capability.
+/// Returns an error if the limits are invalid, another writer session is active, the
+/// archive or the database fails its audit, or the lifecycle of generations cannot be
+/// installed.
 pub async fn setup_generation_lifecycle(
 	db: &mut PgConnection,
 	path: &Path,
@@ -355,6 +363,8 @@ pub async fn setup_generation_lifecycle(
 	policy.validate()?;
 	Ok(policy)
 }
+/// Reads the fence for a change of the generations, and how much is in use.
+///
 /// # Errors
 ///
 /// Returns an error if the database cannot supply valid generation policy or inventory
@@ -369,6 +379,8 @@ pub async fn generation_lifecycle_status(
 	status.fence.validate()?;
 	Ok(status)
 }
+/// Changes how many generations, and how many with a saved state, may exist.
+///
 /// # Errors
 ///
 /// Returns an error if the policy is invalid or the database rejects its revision or
@@ -392,6 +404,8 @@ pub async fn configure_generation_policy(
 	policy.validate()?;
 	Ok(policy)
 }
+/// Plans to delete the saved checkpoint states of some generations, without changing them.
+///
 /// # Errors
 ///
 /// Returns an error if the supplied generation or expected state is invalid, or the database
@@ -408,6 +422,8 @@ pub async fn plan_generation_reclaim(
 	plan.validate()?;
 	Ok(plan)
 }
+/// Deletes the saved states of a plan's checkpoints, but keeps their checksums on record.
+///
 /// # Errors
 ///
 /// Returns an error if the operation or its fence is invalid, or the database refuses the

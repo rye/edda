@@ -129,6 +129,8 @@ impl Store {
 		Ok(captured)
 	}
 
+	/// Removes a companion file from the spool after the server has stored it.
+	///
 	/// # Errors
 	///
 	/// Returns an error if receipt evidence differs from pending input or the updated spool

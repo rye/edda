@@ -193,6 +193,8 @@ async fn pinned_systems(
 		.collect())
 }
 
+/// Reports the policy, the demands and the resources of the cache as JSON.
+///
 /// # Errors
 /// Returns an error if the controller status query fails.
 pub async fn status(db: &mut PgConnection) -> Result<Value> {

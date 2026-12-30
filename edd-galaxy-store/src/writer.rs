@@ -101,6 +101,8 @@ type Station = (Box<StationReport>, Vec<Unmapped>);
 pub(crate) const LOCK: i64 = 0x6d65_7267_6521;
 
 impl Writer {
+	/// Prepares a connection for merging reports, which the writer keeps.
+	///
 	/// # Errors
 	/// Returns an error if the schema is missing.
 	pub async fn new(mut db: PgConnection) -> Result<Self> {

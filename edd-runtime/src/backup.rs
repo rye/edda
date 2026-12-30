@@ -892,6 +892,8 @@ fn validate_entries(entries: &[Entry], companion: bool, limits: &BackupLimits) -
 	Ok(())
 }
 
+/// Restores a backup into an empty database and new archive directories.
+///
 /// # Errors
 /// Returns an error if verification, restore preflight, tool execution, or post-restore
 /// checks fail.

@@ -30,6 +30,10 @@ impl std::fmt::Debug for Settings {
 }
 
 impl Settings {
+	/// Reads the settings of the API from arguments and the configuration file.
+	///
+	/// It opens no storage yet.
+	///
 	/// # Errors
 	/// Returns configuration errors or the original Clap help/error.
 	pub fn parse_from(input: Vec<std::ffi::OsString>) -> Result<Self> {
@@ -108,6 +112,8 @@ impl Settings {
 		Ok(())
 	}
 
+	/// Runs the API with its embedded services, until it is told to stop.
+	///
 	/// # Errors
 	/// Returns startup or serving failures after shutting down embedded services.
 	pub async fn run(

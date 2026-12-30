@@ -53,6 +53,8 @@ pub async fn configure_material_reader(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
+/// Brings the schema of the catalog up to date.
+///
 /// # Errors
 ///
 /// Returns an error if a schema migration or database operation fails.

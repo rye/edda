@@ -19,14 +19,14 @@ pub struct BodyTreeValidation {
 	pub unknown_parent_lists: usize,
 }
 
+/// Checks the parent chains of a system's bodies for cycles, and returns their references.
+///
+/// A parent that is not among the bodies is no error, but an unresolved reference.
+///
 /// # Errors
 ///
-/// Returns an error if the tree contains duplicate body identities, conflicting parent
-/// evidence, or a cycle.
-///
-/// # Panics
-///
-/// Panics if the checked singleton parent map unexpectedly has no entry.
+/// Returns an error if a body has no ID or shares one, a parent entry is malformed or
+/// repeated, or there is a cycle.
 pub fn validate_body_tree(bodies: &[BodyObservation]) -> Result<BodyTreeValidation> {
 	let mut by_id = BTreeMap::new();
 	for body in bodies {

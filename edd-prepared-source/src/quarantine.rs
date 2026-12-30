@@ -31,9 +31,11 @@ fn hex(s: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl QuarantineRecord {
+	/// Creates a record, if its values are valid.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the output ledger cannot be created.
+	/// Returns an error if the ordinal or the offset is zero, or the checksum is invalid.
 	pub fn new(
 		reason: QuarantineReason,
 		record_ordinal: u64,
@@ -152,6 +154,8 @@ pub fn manifest_quarantine(manifest: &Value) -> Result<Option<QuarantineSummary>
 		seen,
 	}))
 }
+/// Checks that the file of quarantined records fits its summary.
+///
 /// # Errors
 ///
 /// Returns an error if the quarantine ledger fails its declared count, digest, or byte

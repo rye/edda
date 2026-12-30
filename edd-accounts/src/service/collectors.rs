@@ -94,7 +94,8 @@ impl Accounts {
 	/// Notes a commander that a collector found, and says what to do with its events.
 	///
 	/// # Errors
-	/// Returns an error if the database is unavailable.
+	/// Returns an error if the collector would have more than 64 commanders, or if the
+	/// database is unavailable.
 	pub async fn report_commander(
 		&self,
 		collector: &Collector,

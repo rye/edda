@@ -294,8 +294,8 @@ impl<R: Read> Tracked<'_, R> {
 ///
 /// # Errors
 ///
-/// Returns an error if the stream cannot be read within its bounds, a record is rejected by
-/// the selected policy, or a callback fails.
+/// Returns an error if the stream cannot be read within its bounds, a record is invalid, or
+/// the callback fails.
 pub fn stream_spansh_checked<E>(
 	input: &mut impl Read,
 	max_record_bytes: usize,
@@ -314,7 +314,8 @@ pub fn stream_spansh_checked<E>(
 	)
 	.map(|report| report.accepted)
 }
-/// Streams a Spansh dump, and passes on objects with semantic failures as quarantined.
+/// Streams a Spansh dump, and gives an object with a semantic failure to the consumer
+/// instead of stopping, up to the limits.
 ///
 /// Continue only past complete grammar-valid objects with semantic failures. Framing,
 /// JSON syntax, byte/depth/key bounds and decoder faults remain fatal. The consumer owns

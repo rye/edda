@@ -7,9 +7,10 @@ use super::{
 };
 use crate::survey::Survey;
 impl Store {
-	/// Capture a bounded burst, stopping earlier if the spool is full or no complete lines remain.
-	/// Returns the number of newly captured lines. Every cursor advance is committed
-	/// in the same snapshot as its raw pending record.
+	/// Captures a bounded burst of complete journal lines, and returns how many are new.
+	///
+	/// It stops earlier if the spool is full or no complete lines remain. Every cursor
+	/// advance is committed in the same snapshot as its raw pending record.
 	///
 	/// # Errors
 	///

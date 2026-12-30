@@ -29,6 +29,8 @@ async fn bound(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
+/// Brings the base of the commander schema up to date.
+///
 /// # Errors
 ///
 /// Returns an error if a schema migration or database operation fails.
@@ -113,6 +115,8 @@ pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile
 	tx.commit().await?;
 	Ok(json!({"configured":true,"default_api_activated":false,"raw_content_copied":false}))
 }
+/// Reads the profile of the commander.
+///
 /// # Errors
 ///
 /// Returns an error if the profile is missing, malformed, or cannot be queried.
@@ -158,6 +162,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 	}
 	output
 }
+/// Describes a record of an archive file, for the index in the database.
+///
 /// # Errors
 ///
 /// Returns an error if the stored record identity, sequence, offset, or raw bytes are
@@ -194,6 +200,8 @@ pub struct IndexedArtifact {
 	/// Records that the index had already.
 	pub duplicates: u64,
 }
+/// Adds an archive file and its records to the index in the database.
+///
 /// # Errors
 ///
 /// Returns an error if the artifact or metadata is invalid, or the database rejects the index
@@ -238,6 +246,8 @@ pub struct ReceiptProgress {
 	pub received_through: String,
 	pub transport_gap: bool,
 }
+/// Extends the received range by up to `max_records` records that follow it without a gap.
+///
 /// # Errors
 ///
 /// Returns an error if the requested bound is invalid or the database operation fails.

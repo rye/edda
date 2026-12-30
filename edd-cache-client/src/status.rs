@@ -22,8 +22,12 @@ pub struct DemandStatus {
 	pub reason: String,
 }
 impl DemandStatus {
+	/// Checks that the fields fit the availability, and that the counts are within their
+	/// bounds.
+	///
 	/// # Errors
-	/// Returns an error if the status, receipts, or metadata exceed bounds or disagree.
+	/// Returns an error if a field does not fit the availability, or a count or text is out
+	/// of bounds.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.reason.is_empty()

@@ -8,9 +8,9 @@ const TASK: &str = "thin history";
 
 /// Thins the history of the days that ended more than `kept` days ago.
 ///
-/// It skips the days that are done. Of each other day it keeps the last change, which is
-/// the value that the next day starts with. Days are in UTC. Returns how many rows it
-/// deleted.
+/// It skips the days that are already done. Of each remaining day it keeps the last
+/// change, which is the value that the next day starts with. Days are in UTC. Returns how
+/// many rows it deleted.
 ///
 /// # Errors
 /// Returns an error if a statement fails. The days before are done then.

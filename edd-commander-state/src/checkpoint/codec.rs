@@ -24,6 +24,8 @@ impl Checkpoint {
 		Ok(output.bytes)
 	}
 
+	/// Reads a checkpoint, after checking its size and its checksum.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the checksum differs, the bytes are not a checkpoint, or the state

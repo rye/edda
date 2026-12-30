@@ -21,8 +21,10 @@ pub struct Snapshot {
 	pub sha256: String,
 }
 impl Snapshot {
+	/// Checks that the counts of the snapshot add up, and that its checksum is well-formed.
+	///
 	/// # Errors
-	/// Returns an error if a restored run or checkpoint violates the snapshot contract.
+	/// Returns an error if the version, the counts or the form of the checksum is invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1
@@ -158,6 +160,8 @@ async fn snapshot_inner(db: &mut PgConnection) -> Result<Snapshot> {
 	result.validate()?;
 	Ok(result)
 }
+/// Counts the runs, and hashes their metadata for a backup.
+///
 /// # Errors
 /// Returns an error if scan metadata cannot be read or fails snapshot validation.
 pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
@@ -181,7 +185,8 @@ pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
 /// untouched; unfinished work loses its old execution identity and requires review.
 ///
 /// # Errors
-/// Returns an error if the restored scan state cannot be quiesced in the database.
+/// Returns an error if an acquisition reservation is still open, or if the database update
+/// fails or times out.
 pub async fn quiesce(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = scope(db).await?;
 	let result=tokio::time::timeout(Duration::from_secs(10),async {

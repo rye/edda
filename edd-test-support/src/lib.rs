@@ -19,6 +19,8 @@ pub struct TestDatabase {
 	roles: Vec<String>,
 }
 impl TestDatabase {
+	/// Creates a database with a name of its own on the local server.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the disposable database cannot be created.
@@ -43,9 +45,11 @@ impl TestDatabase {
 	pub fn options(&self) -> PgConnectOptions {
 		PgConnectOptions::new().database(&self.name)
 	}
+	/// Connects to the database.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the database connection fails or times out.
+	/// Returns an error if the database connection fails.
 	pub async fn connect(&self) -> Result<PgConnection> {
 		Ok(PgConnection::connect_with(&self.options()).await?)
 	}

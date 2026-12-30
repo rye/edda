@@ -26,6 +26,7 @@ configured compiler settings and use advisory findings.
 | `weak-errors` | public functions whose error is text, `()` or no `Error` | info | supplemental; Clippy `result_unit_err` for `()` | the value is a normal outcome, which would be clearer as its own type than as an error |
 | `glob-reexports` | public globs of modules of the crate | info | supplemental, because Clippy `wildcard_imports` leaves out `pub use` | a generated or closed list, such as constants |
 | `unused-items` | public functions, types and constants of packages with `publish = false` | info | supplemental, because rustc's `dead_code` takes public items for used; search the name before removal | a documented operator or test hook; a value that tests need to check behavior |
+| `missing-summaries` | public items with documentation | info | supplemental; Clippy `too_long_first_doc_paragraph` only measures the first paragraph, and leaves out methods and other parts of a type | crate documentation that starts with the title of a README; read the code before you write the sentence, and check the `# Errors` section with it |
 | `missing-docs` | public and requested private authored items, in documentation reviews | info | rustc `missing_docs` when coverage matches; supplemental inventory for gaps | inherited or generated docs, intentional scope exclusion |
 | `missing-examples` | crate and callable/constructible public items, in documentation reviews | info | supplemental fence inventory; the [Rustdoc lint](https://doc.rust-lang.org/rustdoc/lints.html) `missing_doc_code_examples` is unstable | trivial item, useful example elsewhere |
 | doctest correctness | applicable documented examples | configured | `cargo test --doc` if authorized and safe | ignored, external-service example: report unverified |
@@ -51,8 +52,8 @@ fine. Check the list again after a new toolchain, and never switch on the group
 | `clippy::suspicious_operation_groupings`, `clippy::same_name_method` | A mistake in a condition, or a call of the wrong method |
 | `clippy::future_not_send` | A public future that callers cannot spawn; one that is generic over a type can be fine |
 | `clippy::needless_collect`, `clippy::iter_with_drain` | A collection that nothing needs, or a `drain` where `into_iter` is enough |
-| `clippy::too_long_first_doc_paragraph` | A comment without a short summary, which lists of items show; often it doesn't say first what the item does |
-| `rustdoc::missing_crate_level_docs`, `rustdoc::unescaped_backticks`, through `RUSTDOCFLAGS` | A crate that doesn't say what it is for, or broken markup |
+| `clippy::too_long_first_doc_paragraph`, on in this workspace | A comment without a short summary, which lists of items show; often it doesn't say first what the item does |
+| `rustdoc::missing_crate_level_docs`, `rustdoc::unescaped_backticks`, on in this workspace, elsewhere through `RUSTDOCFLAGS` | A crate that doesn't say what it is for, or broken markup |
 
 `cargo doc --document-private-items` also checks the links in private documentation, such as a
 link to a name that is both a function and a module.
@@ -61,6 +62,11 @@ link to a name that is both a function and a module.
 and writes given formats or refuses anything but regular files. `clippy::multiple_inherent_impl`,
 `clippy::suboptimal_flops` and `clippy::significant_drop_tightening` are matters of style
 or speed.
+
+There is no rule for several `bool` fields that contradict each other. Most types with two
+or more of them hold independent facts, and nothing in a type's description tells those from
+states that exclude each other. `clippy::struct_excessive_bools` asks for a reason from four
+on; look for the others while you read a type and the code that sets its fields.
 
 ## Selection
 

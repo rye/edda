@@ -25,6 +25,8 @@ pub struct FrozenScanSelection {
 	pub demands: Vec<ScanSphere>,
 }
 impl FrozenScanSelection {
+	/// Checks the frozen interest, pins and demands against their bounds.
+	///
 	/// # Errors
 	/// Returns an error if the frozen selection has unsupported or out-of-bounds values.
 	pub fn validate(&self) -> Result<()> {
@@ -85,6 +87,8 @@ impl FrozenScanSelection {
 				.any(|sphere| point.distance_ly(sphere.center) <= sphere.radius_ly)
 	}
 }
+/// Reads the policy, the interest, the pins and the active demands in one snapshot.
+///
 /// # Errors
 /// Returns an error if policy, interests, or pins cannot be read or validated.
 pub async fn freeze_scan_selection(db: &mut PgConnection) -> Result<FrozenScanSelection> {

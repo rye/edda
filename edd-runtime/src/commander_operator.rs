@@ -281,6 +281,8 @@ pub async fn execute(
 		}
 	}
 }
+/// Binds the commander's database to the archive that was restored with it from a backup.
+///
 /// # Errors
 /// Returns an error if rebind evidence, authority checks, or the database transaction fail.
 pub async fn rebind_commander_physical(
@@ -292,6 +294,8 @@ pub async fn rebind_commander_physical(
 ) -> Result<edd_commander::RebindOutcome> {
 	rebind_commander_physical_with_hook(db, path, expected, marker, limits, |_| Ok(())).await
 }
+/// Like [`rebind_commander_physical`], with a hook after each stage.
+///
 /// # Errors
 /// Returns an error if rebind evidence, authority checks, the hook, or the database
 /// transaction fail.

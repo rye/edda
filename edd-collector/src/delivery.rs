@@ -5,6 +5,8 @@ use super::{
 	Store, Uuid, ensure,
 };
 impl Store {
+	/// Builds the next batch from the pending records, or returns `None` if there are none.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the pending records cannot be represented as a valid delivery batch.
@@ -34,6 +36,8 @@ impl Store {
 		Ok(Some(batch))
 	}
 
+	/// Removes the pending records of a batch that the receipt confirms.
+	///
 	/// # Errors
 	///
 	/// Returns an error if receipt evidence differs from pending input or the updated spool

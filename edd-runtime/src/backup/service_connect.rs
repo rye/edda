@@ -69,6 +69,8 @@ impl CommanderServiceConnect {
 		authorization.validate()?;
 		Ok(authorization)
 	}
+	/// Checks that the logins are valid and different.
+	///
 	/// # Errors
 	/// Returns an error if the restore service connection metadata is invalid.
 	pub fn validate(&self) -> Result<()> {

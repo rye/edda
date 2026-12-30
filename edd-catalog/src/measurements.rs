@@ -13,6 +13,8 @@ pub struct ResourceCounts {
 	pub material_observations: i64,
 }
 
+/// Counts the systems, positions, bodies and observations in the catalog.
+///
 /// # Errors
 ///
 /// Returns an error if the catalog resource totals cannot be read.

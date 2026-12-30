@@ -86,9 +86,10 @@ pub struct CaptureController {
 }
 
 impl CaptureController {
-	/// Subscribe to changes in the attempt's latest lifecycle state, not an event log.
-	/// Copy the state out of the watch borrow before awaiting a command or
-	/// other work: holding a borrow across an await can block the state update.
+	/// Subscribes to the latest lifecycle state of the attempt, which is not an event log.
+	///
+	/// Copy the state out of the watch borrow before awaiting a command or other work:
+	/// holding a borrow across an await can block the state update.
 	#[must_use]
 	pub fn state(&self) -> watch::Receiver<CaptureState> {
 		self.state.clone()
@@ -120,10 +121,11 @@ impl CaptureController {
 		self.command(Command::Force).await
 	}
 
-	/// Drive an attempt while translating host shutdown notifications into
-	/// graceful shutdown while active, or forced shutdown during drain (even
-	/// if input ended naturally). The run future remains the completion result.
-	/// This does not spawn a second worker.
+	/// Drives an attempt, and turns shutdown notifications of the host into commands.
+	///
+	/// A notification starts a graceful shutdown while the attempt is active, and forces
+	/// the shutdown during a drain, even if input ended naturally. The run future remains
+	/// the completion result. This does not spawn a second worker.
 	///
 	/// The returned future waits for `signal` itself, on the caller's task, so
 	/// a host must keep polling it for its notifications to reach capture.

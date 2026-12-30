@@ -50,6 +50,8 @@ async fn auth(
 	}
 	Ok(next.run(request).await)
 }
+/// Creates the routes that accept demands and report their status.
+///
 /// # Errors
 /// Returns an error if the bearer token is invalid or the configured scope is refused by
 /// the database.

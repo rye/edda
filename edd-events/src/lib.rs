@@ -150,6 +150,10 @@ impl Hub {
 			.collect()
 	}
 
+	/// Reads about `limit` recent events of some types, after a sequence if one is given.
+	///
+	/// Events with the same sequence stay together, so there can be more.
+	///
 	/// # Errors
 	/// Returns an error when the event hub is unavailable.
 	pub fn recent_page(
@@ -197,10 +201,12 @@ impl Hub {
 		true
 	}
 
+	/// Subscribes to events of some types, with a queue for `capacity` of them.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the event types or queue capacity are invalid, or the hub is
-	/// unavailable.
+	/// Returns an error if the event types or queue capacity are invalid, there are too
+	/// many subscribers, or the hub is unavailable.
 	pub fn subscribe(&self, types: Vec<String>, capacity: usize) -> Result<Subscription, HubError> {
 		validate_types(&types)?;
 		if !(1..=32).contains(&capacity) {

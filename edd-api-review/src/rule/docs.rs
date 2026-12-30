@@ -306,8 +306,8 @@ impl<'a> Inventory<'a> {
 		self.entries(scope)[&id].finding(scope)
 	}
 
-	/// Missing documentation in both scopes, or missing public examples. A type
-	/// or trait has one finding in each scope for itself and all its parts.
+	/// Missing documentation in both scopes, or missing public summaries or examples.
+	/// A type or trait has one finding in each scope for itself and all its parts.
 	pub(crate) fn check(&self, rule: Rule) -> Vec<Finding<'a>> {
 		let mut findings = group(rule, &self.public, self.public.keys(), "public");
 		if rule == Rule::MissingDocs {
@@ -383,9 +383,52 @@ fn examples_relevant(kind: &str) -> bool {
 	)
 }
 
+/// Whether a doc string has text for lists of items to show, short enough for a function.
+/// Clippy measures the text of other items, but leaves out methods. Like [`coverage`], this
+/// only looks at how lines start.
+pub(crate) fn has_summary(docs: &str, kind: &str) -> bool {
+	const LONG: usize = 200;
+	let mut lines = docs.lines().skip_while(|line| line.trim().is_empty());
+	let Some(first) = lines.next().filter(|line| !line.starts_with("    ")) else {
+		return false;
+	};
+	let paragraph = std::iter::once(first)
+		.chain(lines)
+		.map(str::trim)
+		.take_while(|line| !line.is_empty() && !starts_block(line))
+		.collect::<Vec<_>>()
+		.join(" ");
+	!paragraph.is_empty() && (kind != "function" || paragraph.chars().count() <= LONG)
+}
+
+/// Whether a line starts a heading, a list, a quote, a table, a code block, a comment or an
+/// image, which end a paragraph before them.
+fn starts_block(line: &str) -> bool {
+	let is_heading = |line: &str| {
+		let rest = line.trim_start_matches('#');
+		(1..=6).contains(&(line.len() - rest.len())) && (rest.is_empty() || rest.starts_with(' '))
+	};
+	let is_numbered = |line: &str| {
+		let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+		rest.len() < line.len() && (rest.starts_with(". ") || rest.starts_with(") "))
+	};
+	// A line such as "```code``` is text" has inline code, not a fence.
+	let is_fence = line.starts_with("~~~")
+		|| line
+			.strip_prefix("```")
+			.is_some_and(|rest| !rest.trim_start_matches('`').contains('`'));
+	let marks = ["- ", "* ", "+ ", "> ", "| ", "|-", "<!--", "![", "[!["];
+	is_heading(line)
+		|| is_numbered(line)
+		|| is_fence
+		|| marks.iter().any(|mark| line.starts_with(mark))
+}
+
 fn missing(rule: Rule, entry: &Entry<'_>) -> bool {
-	let (text, example) = coverage(entry.item.docs.as_deref().unwrap_or_default());
+	let docs = entry.item.docs.as_deref().unwrap_or_default();
+	let (text, example) = coverage(docs);
 	match rule {
+		Rule::MissingSummaries => !docs.trim().is_empty() && !has_summary(docs, entry.kind),
 		Rule::MissingDocs => !text,
 		Rule::MissingExamples => examples_relevant(entry.kind) && !example,
 		_ => false,

@@ -624,6 +624,8 @@ async fn stopped(db: &mut PgConnection, mut run: Run, error: &anyhow::Error) -> 
 		run.id
 	)
 }
+/// Runs a command for a broad scan, and prints its report.
+///
 /// # Errors
 /// Returns an error if setup, source verification, normalization, or publication fails.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {

@@ -13,6 +13,8 @@ pub struct CheckpointBounds {
 }
 
 impl CheckpointBounds {
+	/// Checks the limits against the supported ranges.
+	///
 	/// # Errors
 	///
 	/// Returns an error if a checkpoint policy limit is zero or outside its supported range.

@@ -472,6 +472,8 @@ impl Policy {
 			self.cargo_capacity = None;
 		}
 	}
+	/// Applies a message of the stream, and returns what there is to announce.
+	///
 	/// # Errors
 	/// Returns an error if the stream contract is violated or scoring output cannot be serialized.
 	pub fn update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {

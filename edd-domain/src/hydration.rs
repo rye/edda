@@ -19,9 +19,11 @@ impl DetailTier {
 			Self::BodyMaterials => "body_materials",
 		}
 	}
+	/// Reads a tier from its name.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the input is unsupported or cannot be decoded.
+	/// Returns an error if no tier has this name.
 	pub fn parse(s: &str) -> Result<Self> {
 		match s {
 			"system_coordinates" => Ok(Self::SystemCoordinates),

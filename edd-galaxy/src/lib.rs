@@ -24,7 +24,8 @@ pub use storage_descriptions::{index_description, table_description};
 /// have any power over the database.
 ///
 /// # Errors
-/// Returns an error if the role has unsafe privileges or a database command fails.
+/// Returns an error if the role does not exist or has unsafe privileges, if the database
+/// has no galaxy tables, or if a database command fails.
 pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = restricted(db, role).await?;
 	// A database can have only one of the schemas.
@@ -57,7 +58,8 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 /// write.
 ///
 /// # Errors
-/// Returns an error if the role has unsafe privileges or a database command fails.
+/// Returns an error if the role does not exist or has unsafe privileges, or if a database
+/// command fails.
 pub async fn grant_dashboard(db: &mut PgConnection, role: &str) -> Result<()> {
 	let role = restricted(db, role).await?;
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(

@@ -83,6 +83,8 @@ impl Neighborhood {
 		Ok(Neighbors { systems, truncated })
 	}
 }
+/// Reads the addresses of systems, sorted by system ID and not in the order of `ids`.
+///
 /// # Errors
 ///
 /// Returns an error if the ID scope is out of bounds, the query fails, or a returned address

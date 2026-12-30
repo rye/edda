@@ -43,6 +43,8 @@ impl AcquisitionReservation {
 	pub fn cancel(&self) {
 		self.terminal.store(true, Ordering::Release);
 	}
+	/// When to look at the lease again: in time for a renewal, or at its end.
+	///
 	/// # Errors
 	/// Returns an error if the reservation has been cancelled or expired, or if the platform
 	/// cannot represent the renewal midpoint.
@@ -57,6 +59,8 @@ impl AcquisitionReservation {
 			_ => lease.deadline,
 		})
 	}
+	/// Whether it is time to renew the lease.
+	///
 	/// # Errors
 	/// Returns an error if the reservation is no longer live.
 	pub fn renewal_due(&self) -> Result<bool> {
@@ -92,6 +96,8 @@ impl AcquisitionReservation {
 		);
 		Ok(())
 	}
+	/// Checks that the reservation is live, and that both sizes are within its budget.
+	///
 	/// # Errors
 	/// Returns an error if the reservation is no longer live or a byte budget is exceeded.
 	pub fn check_progress(&self, source_bytes: u64, staging_bytes: u64) -> Result<()> {
@@ -407,6 +413,9 @@ pub(super) async fn ensure_renewal_operator(db: &mut PgConnection) -> Result<()>
 	);
 	Ok(())
 }
+/// Checks that the reservation still allows publication: its lease, policy, paths and
+/// sizes.
+///
 /// # Errors
 /// Returns an error if the reservation cannot authorize publication or its database checks
 /// fail.
@@ -456,6 +465,8 @@ pub async fn validate_acquisition(
 	);
 	guard.check_live()
 }
+/// Releases the reservation.
+///
 /// # Errors
 /// Returns an error if the reservation cannot be released.
 pub async fn finish_acquisition(
@@ -469,8 +480,9 @@ pub async fn finish_acquisition(
 /// historical files need deliberate operator legacy handling outside this API.
 ///
 /// # Errors
-/// Returns an error if the source path is invalid or a measured resource policy is missing
-/// or incompatible.
+/// Returns an error if the directory is not beneath the measured source root, if the
+/// resource policy is missing or does not match this host, or if the policy does not admit
+/// work now.
 pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) -> Result<()> {
 	let (_, policy) = checked_policy_host(db).await?;
 	let canonical = std::fs::canonicalize(directory)?;
@@ -489,7 +501,9 @@ pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) ->
 /// Operator-only existing artifact placement; no copy, download or registration.
 ///
 /// # Errors
-/// Returns an error if the source file or its measured resource policy cannot be verified.
+/// Returns an error if the path is not a regular file beneath the measured source root, if
+/// the resource policy is missing or does not match this host, or if the policy does not
+/// admit work now.
 pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) -> Result<PathBuf> {
 	let (_, policy) = checked_policy_host(db).await?;
 	ensure!(
@@ -515,6 +529,8 @@ pub struct RegisteredSources {
 	pub source_system_entries: i64,
 	pub source_body_entries: i64,
 }
+/// Counts the registered sources and their size.
+///
 /// # Errors
 /// Returns an error if the database cannot report registered source usage.
 pub async fn registered_resource_summary(db: &mut PgConnection) -> Result<RegisteredSources> {

@@ -28,6 +28,8 @@ pub struct ResourcePolicy {
 	pub same_host_untunneled_unix_socket: bool,
 }
 impl ResourcePolicy {
+	/// Checks the limits and the paths of the policy.
+	///
 	/// # Errors
 	/// Returns an error if resource thresholds or measurement limits are invalid.
 	pub fn validate(&self) -> Result<()> {
@@ -103,7 +105,9 @@ pub async fn local_resource_identity(db: &mut PgConnection) -> Result<HostIdenti
 /// next [`observe_resources`].
 ///
 /// # Errors
-/// Returns an error if policy validation, local identity, or the database update fails.
+/// Returns an error if the policy is invalid, if one of its directories does not exist or
+/// is not given by its canonical path, if an acquisition reservation is still open, or if
+/// the database update fails.
 pub async fn configure_resource_policy(
 	db: &mut PgConnection,
 	policy: &ResourcePolicy,
@@ -300,6 +304,8 @@ pub async fn resource_admission(
 	tx.commit().await?;
 	Ok(value)
 }
+/// Asks for a reservation of up to `max_bytes` for some seconds.
+///
 /// # Errors
 /// Returns an error if the requested reservation exceeds bounds or the database cannot
 /// evaluate it.

@@ -16,17 +16,22 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+/// Reads the settings of a program from its arguments and the configuration file.
+///
+/// It exits the process for invalid arguments and for requests like `--help`.
+///
 /// # Errors
 ///
-/// Returns an error if the input is unsupported or cannot be decoded.
+/// Returns an error if the configuration file cannot be read or is invalid.
 pub fn parse<T: Parser>(application: &str) -> Result<T> {
 	parse_or_exit(try_parse_from(application, std::env::args_os()))
 }
 
+/// Like [`parse`], for the given arguments.
+///
 /// # Errors
 ///
-/// Returns an error if command-line or TOML configuration is invalid, or the configuration
-/// file cannot be read.
+/// Returns an error if the configuration file cannot be read or is invalid.
 pub fn parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
@@ -34,6 +39,8 @@ pub fn parse_from<T: Parser>(
 	parse_or_exit(try_parse_from(application, input))
 }
 
+/// Exits the process for an error of the command-line parser, and returns any other result.
+///
 /// # Errors
 /// Returns errors other than command-line parser errors, which exit the process.
 pub fn parse_or_exit<T>(parsed: Result<T>) -> Result<T> {
@@ -170,6 +177,8 @@ pub struct Bindings<'a> {
 	pub subcommand: Option<SubcommandBindings<'a>>,
 }
 
+/// Reads settings with the connections of a profile, and never exits the process.
+///
 /// # Errors
 /// Returns an error for invalid arguments, configuration, or profile settings.
 pub fn try_parse_profile_from<T: Parser>(

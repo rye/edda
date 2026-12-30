@@ -120,7 +120,7 @@ elsewhere in the crate leaves its SQL as it was.
 ```sh
 cargo run -p edd-api-review
 cargo run -p edd-api-review -- -p edd-commander-state
-# Only the documentation rules, which do not run by default:
+# Only the documentation rules that do not run by default:
 cargo run -p edd-api-review -- --rule missing-docs --rule missing-examples
 # Undocumented items, including private ones:
 cargo run -p edd-api-review -- -p edd-commander-state --internal --rule missing-docs
@@ -129,15 +129,17 @@ cargo run -p edd-api-review -- -p edd-commander-state --internal --rule missing-
 The report reads the compiler's description of every library crate's public
 API. The [README](../edd-api-review/README.md) describes the selectors, the JSON
 report, severities and exit codes. The report lists each match with its source
-line, under three design rules from the
+line. The README lists all rules, which are mostly from the
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html)
-and two documentation rules:
+and the [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/).
+These are some of them:
 
 | Rule | Reports | Often fine when |
 |---|---|---|
 | `private-fields` | A struct with public fields and public `&mut self` methods, so callers can bypass the methods | The struct is plain data with a convenience method |
 | `untyped-json` | A public function that returns `serde_json`'s `Value` or `Map`, or a returned type with one in a public field | The caller only forwards the JSON |
 | `swappable-arguments` | Neighboring arguments of the same primitive or string type | Their order is conventional, as in `min, max` |
+| `missing-summaries` | Documentation that does not start with a short text | A crate's documentation starts with the title of its README |
 | `missing-docs` | An item without documentation text | The name and type say everything |
 | `missing-examples` | A crate, function, method, type, trait or macro without a Rust example | An example nearby shows how to use it |
 
@@ -149,7 +151,7 @@ only what a crate exports, on this platform with default features, except that
 a returned type of another crate.
 
 [`edd-api-review`](../edd-api-review/src/main.rs) has one module for each design
-rule, and one for both documentation rules. Its
+rule, and one for the documentation rules. Its
 tests run with the workspace tests, against a small sample crate.
 
 The compiler's format is unstable. The report sets `RUSTC_BOOTSTRAP=1` for that

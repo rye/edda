@@ -330,9 +330,10 @@ impl Outage {
 		self.last = Some((describe(what, error), Utc::now()));
 	}
 
-	/// Count a failed attempt. Returns the pause before the next one, or
-	/// `None` if the failure will not pass or has lasted too long. A refusal
-	/// after this process lost its executable gets only a few more attempts.
+	/// Counts a failed attempt, and returns the pause before the next one.
+	///
+	/// It is `None` if the failure will not pass or has lasted too long. A refusal after
+	/// this process lost its executable gets only a few more attempts.
 	pub fn failed(&mut self, what: &str, error: &Error) -> Option<Duration> {
 		self.note(what, error);
 		if !(self.transient)(error) {

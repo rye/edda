@@ -38,6 +38,8 @@ pub struct ArchiveIdentity {
 	pub lock_inode: u64,
 }
 impl ArchiveIdentity {
+	/// Reads the device and inode numbers of an archive's directory and held lock file.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the authority evidence is invalid, unreadable, or unavailable on this
@@ -74,6 +76,8 @@ impl ArchiveIdentity {
 	}
 }
 impl ApiAuthority {
+	/// Checks that an archive is the one that this authority was given for.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the archive identity differs from the configured physical authority or
@@ -238,6 +242,8 @@ async fn write_port(
 		}
 	}
 }
+/// Reads the metadata of up to 256 received records by their sequences.
+///
 /// # Errors
 ///
 /// Returns an error if the receipt read fails or the requested receipt scope is outside
@@ -384,6 +390,8 @@ impl std::fmt::Debug for TickOutput {
 }
 
 impl OnlineArchive {
+	/// Opens and locks the archive that belongs to an API authority.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the required directory, lock, profile, or persisted state cannot be
@@ -583,10 +591,12 @@ impl OnlineArchive {
 		}
 		Ok(json!({"status":"clean"}))
 	}
+	/// Adds up to 256 records to the archive, and commits their receipt.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the records or receipt intent are invalid, an earlier receipt needs
-	/// recovery, or persistence or the hook fails.
+	/// Returns an error if the records or receipt intent are invalid, an earlier receipt
+	/// needs recovery, or persistence fails.
 	pub async fn append(&self, db: &mut PgConnection, records: &[StoredRecord]) -> Result<Value> {
 		self.append_with_hook(db, records, |_| Ok(())).await
 	}
@@ -683,6 +693,8 @@ impl OnlineArchive {
 		self.verify_local()?;
 		Ok((through, records))
 	}
+	/// Applies the next received records to the active checkpoint, and returns them.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the active checkpoint or raw locators are invalid, or a bounded replay

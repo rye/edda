@@ -82,12 +82,16 @@ impl std::fmt::Debug for Queue {
 }
 
 impl Queue {
+	/// Locks the spool for capture, and opens its queue.
+	///
 	/// # Errors
 	/// Returns an error if the capture lock or queue database cannot be opened.
 	pub fn open(root: &Path, limits: Limits) -> Result<Self> {
 		Self::open_locked(&CaptureLock::acquire(root)?, limits)
 	}
 
+	/// Opens the queue of a spool that is already locked for capture.
+	///
 	/// # Errors
 	/// Returns an error if the queue database cannot be opened for this capture lock.
 	pub fn open_locked(lock: &CaptureLock, limits: Limits) -> Result<Self> {

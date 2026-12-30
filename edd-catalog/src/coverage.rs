@@ -80,6 +80,8 @@ impl ImportScope<'_> {
 	}
 }
 
+/// Reads the current generation of the catalog.
+///
 /// # Errors
 ///
 /// Returns an error if the catalog state row cannot be read.

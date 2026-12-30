@@ -38,6 +38,8 @@ pub struct BindOptions {
 	/// their default: Windows REUSEADDR has different exclusivity semantics.
 	pub reuse_address_on_unix: bool,
 }
+/// Opens a socket that listens on an address.
+///
 /// # Errors
 /// Returns an error for an invalid backlog or if socket setup, binding, or listening fails.
 pub fn bind(address: SocketAddr, options: BindOptions) -> Result<TcpListener> {
@@ -77,6 +79,8 @@ pub struct Limits {
 	pub shutdown: Shutdown,
 }
 impl Limits {
+	/// Checks the limits against the supported ranges.
+	///
 	/// # Errors
 	/// Returns an error if connection, header, lifetime, or shutdown limits are invalid.
 	pub fn validate(&self) -> Result<()> {

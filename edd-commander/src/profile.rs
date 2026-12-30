@@ -17,6 +17,8 @@ pub struct CommanderProfile {
 	pub checkpoint: CheckpointBounds,
 }
 impl CommanderProfile {
+	/// Checks the stream ID and the limits against the supported ranges.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the profile or its resource limits violate the supported bounds.
@@ -85,9 +87,11 @@ impl CommanderRoles {
 	pub fn names(&self) -> [&str; 4] {
 		[&self.owner, &self.ingest, &self.reader, &self.interest]
 	}
+	/// Checks that the four roles have valid and different names.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the profile or its resource limits violate the supported bounds.
+	/// Returns an error if two roles have the same name, or a name is invalid.
 	pub fn validate(&self) -> Result<()> {
 		let names = self.names();
 		ensure!(

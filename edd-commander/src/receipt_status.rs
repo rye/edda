@@ -37,6 +37,8 @@ pub struct ReceiptStatus {
 	pub authority_upgrade_pending: Option<bool>,
 }
 
+/// Reads how far the records are received and applied, and what is pending.
+///
 /// # Errors
 ///
 /// Returns an error if the status cannot be read or does not have the expected keys and types.

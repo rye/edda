@@ -19,6 +19,9 @@ async fn authorize(db: &mut PgConnection) -> Result<()> {
 	crate::audit_commander_profile(db).await?;
 	Ok(())
 }
+/// Like [`edd_commander::setup_generation_lifecycle`], after an audit of the commander's
+/// roles.
+///
 /// # Errors
 /// Returns an error if the lifecycle session checks or schema setup fail.
 pub async fn commander_setup_generation_lifecycle(
@@ -29,6 +32,9 @@ pub async fn commander_setup_generation_lifecycle(
 	authorize(db).await?;
 	edd_commander::setup_generation_lifecycle(db, path, limits).await
 }
+/// Like [`edd_commander::generation_lifecycle_status`], after an audit of the commander's
+/// roles.
+///
 /// # Errors
 /// Returns an error if session checks fail or lifecycle status cannot be read.
 pub async fn commander_generation_lifecycle_status(
@@ -39,6 +45,9 @@ pub async fn commander_generation_lifecycle_status(
 	authorize(db).await?;
 	edd_commander::generation_lifecycle_status(db, path, limits).await
 }
+/// Like [`edd_commander::configure_generation_policy`], after an audit of the commander's
+/// roles.
+///
 /// # Errors
 /// Returns an error if session checks fail or the generation policy is rejected.
 pub async fn commander_configure_generation_policy(
@@ -50,6 +59,9 @@ pub async fn commander_configure_generation_policy(
 	authorize(db).await?;
 	edd_commander::configure_generation_policy(db, path, limits, request).await
 }
+/// Like [`edd_commander::plan_generation_reclaim`], after an audit of the commander's
+/// roles.
+///
 /// # Errors
 /// Returns an error if session checks fail or a checkpoint reclaim plan cannot be saved.
 pub async fn commander_plan_generation_reclaim(
@@ -61,6 +73,9 @@ pub async fn commander_plan_generation_reclaim(
 	authorize(db).await?;
 	edd_commander::plan_generation_reclaim(db, path, limits, ids).await
 }
+/// Like [`edd_commander::reclaim_generation_checkpoints`], after an audit of the
+/// commander's roles.
+///
 /// # Errors
 /// Returns an error if session checks fail or a reclaim plan fails its execution checks.
 pub async fn commander_reclaim_generation_checkpoints(
@@ -72,6 +87,8 @@ pub async fn commander_reclaim_generation_checkpoints(
 	authorize(db).await?;
 	edd_commander::reclaim_generation_checkpoints(db, path, limits, plan).await
 }
+/// Like [`edd_commander::setup_generation_abort`], after an audit of the commander's roles.
+///
 /// # Errors
 /// Returns an error if session checks or generation abort setup fail.
 pub async fn commander_setup_generation_abort(
@@ -82,6 +99,8 @@ pub async fn commander_setup_generation_abort(
 	authorize(db).await?;
 	edd_commander::setup_generation_abort(db, path, limits).await
 }
+/// Like [`edd_commander::plan_generation_abort`], after an audit of the commander's roles.
+///
 /// # Errors
 /// Returns an error if session checks fail or an abort plan cannot be saved.
 pub async fn commander_plan_generation_abort(
@@ -93,6 +112,9 @@ pub async fn commander_plan_generation_abort(
 	authorize(db).await?;
 	edd_commander::plan_generation_abort(db, path, limits, ids).await
 }
+/// Like [`edd_commander::abort_building_generations`], after an audit of the commander's
+/// roles.
+///
 /// # Errors
 /// Returns an error if session checks fail or the abort plan fails execution checks.
 pub async fn commander_abort_building_generations(
@@ -174,6 +196,8 @@ fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
 	);
 	Ok(serde_json::from_slice(&bytes)?)
 }
+/// Runs a command for the lifecycle of generations, and returns its report.
+///
 /// # Errors
 /// Returns an error if the selected lifecycle operation rejects its arguments or fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {

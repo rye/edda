@@ -62,6 +62,8 @@ impl IsolatedDatabase {
 	pub fn options(&self) -> PgConnectOptions {
 		self.options.clone()
 	}
+	/// Connects to the database.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the database connection fails or times out.
@@ -106,8 +108,7 @@ impl IsolatedPostgres {
 	///
 	/// # Panics
 	///
-	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
-	/// option, or the fixture child is absent after launch.
+	/// Panics if the path of the scratch directory is not valid UTF-8.
 	pub async fn start() -> Result<Self> {
 		Self::start_fixture(Duration::from_secs(90), false, &[]).await
 	}
@@ -117,13 +118,13 @@ impl IsolatedPostgres {
 	///
 	/// # Errors
 	///
-	/// Returns an error if postgreSQL binaries or fixture resources are unavailable, or cluster
-	/// initialization or startup fails within `init_timeout`.
+	/// Returns an error if the PostgreSQL binaries or fixture resources are unavailable, if
+	/// the cluster is not initialized within `init_timeout`, or if the server does not
+	/// start.
 	///
 	/// # Panics
 	///
-	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
-	/// option, or the fixture child is absent after launch.
+	/// Panics if the path of the scratch directory is not valid UTF-8.
 	pub async fn start_loopback(init_timeout: Duration) -> Result<Self> {
 		Self::start_fixture(init_timeout, true, &[]).await
 	}
@@ -139,8 +140,7 @@ impl IsolatedPostgres {
 	///
 	/// # Panics
 	///
-	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
-	/// option, or the fixture child is absent after launch.
+	/// Panics if the path of the scratch directory is not valid UTF-8.
 	pub async fn start_with_settings(settings: &'static [&'static str]) -> Result<Self> {
 		Self::start_fixture(Duration::from_secs(90), false, settings).await
 	}
@@ -252,6 +252,8 @@ impl IsolatedPostgres {
 	pub fn options(&self) -> PgConnectOptions {
 		self.options.clone()
 	}
+	/// Connects to the default database of the server.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the database connection fails or times out.
@@ -263,9 +265,11 @@ impl IsolatedPostgres {
 		.await
 		.context("owned PostgreSQL connect timeout")??)
 	}
+	/// Creates an empty database with a name of its own.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the fixture database cannot be created or verified.
+	/// Returns an error if the server cannot be reached or the database cannot be created.
 	pub async fn create_database(&self) -> Result<IsolatedDatabase> {
 		let name = format!("edd_test_{}", uuid::Uuid::new_v4().simple());
 		let mut db = self.connect().await?;
@@ -284,7 +288,8 @@ impl IsolatedPostgres {
 	///
 	/// # Errors
 	///
-	/// Returns an error if the requested tool or its fixture environment cannot be prepared.
+	/// Returns an error if the fixture does not support the tool, or if its binary is not
+	/// installed.
 	pub fn command(&self, tool: &str) -> Result<Command> {
 		ensure!(
 			matches!(
@@ -446,8 +451,8 @@ impl IsolatedPostgres {
 	///
 	/// # Errors
 	///
-	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
-	/// operation.
+	/// Returns an error if the files cannot be measured or exceed the storage limit, or too
+	/// little of the disk is free.
 	#[expect(
 		clippy::unused_async,
 		clippy::unused_async_trait_impl,
@@ -460,6 +465,8 @@ impl IsolatedPostgres {
 		self.assert_storage_bound()?;
 		Ok(())
 	}
+	/// Stops the server, and starts it again with the same data.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
@@ -468,6 +475,8 @@ impl IsolatedPostgres {
 		self.stop().await?;
 		self.start_child().await
 	}
+	/// Starts the server again after it was stopped.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
@@ -475,6 +484,8 @@ impl IsolatedPostgres {
 	pub async fn start_stopped(&mut self) -> Result<()> {
 		self.start_child().await
 	}
+	/// The size of the server's files.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the fixture inventory cannot be read or contains unsupported entries.
@@ -490,9 +501,13 @@ impl IsolatedPostgres {
 	pub fn allocated_footprint_bytes(&self) -> Result<u64> {
 		bounded_tree_bytes(&self.root, true)
 	}
+	/// Checks that the files are within the storage limit, and that the disk has room for
+	/// more.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the fixture inventory cannot be measured or exceeds the storage limit.
+	/// Returns an error if the files cannot be measured or exceed the storage limit, or too
+	/// little of the disk is free.
 	pub fn assert_storage_bound(&self) -> Result<()> {
 		ensure!(
 			self.footprint_bytes()?

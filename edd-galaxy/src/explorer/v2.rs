@@ -109,6 +109,8 @@ impl CellSum {
 		Ok(Self { base, heights })
 	}
 
+	/// Adds a system at height `y` to the sums and to the height profile.
+	///
 	/// # Errors
 	/// Rejects nonfinite heights, invalid age buckets and overflowing counts.
 	pub fn add(&mut self, y: f32, populated: bool, bucket: usize) -> Result<()> {
@@ -123,6 +125,8 @@ impl CellSum {
 		Ok(())
 	}
 
+	/// Adds the sums and the height profile of another part of the cell.
+	///
 	/// # Errors
 	/// Rejects a combined count above the u32 cell limit before changing either summary.
 	pub fn merge(&mut self, other: &Self) -> Result<()> {
@@ -137,6 +141,8 @@ impl CellSum {
 		Ok(())
 	}
 
+	/// The stored form of the sums, for the cell with this index.
+	///
 	/// # Errors
 	/// Returns an error if the counts cannot be represented.
 	pub fn cell(&self, index: u16) -> Result<Cell> {
@@ -161,6 +167,8 @@ pub fn coarsen(summary: &Summary) -> Result<Summary> {
 	Ok(out)
 }
 
+/// Encodes a leaf tile like [`super::encode_leaf`], marked as format 2.
+///
 /// # Errors
 /// Returns the same validation errors as [`super::encode_leaf`].
 pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u8>> {
@@ -169,6 +177,8 @@ pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u
 	Ok(out)
 }
 
+/// Encodes an aggregate tile of format 2, with a height profile for each cell.
+///
 /// # Errors
 /// Rejects invalid format-1 columns and inconsistent height counts.
 pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Vec<u8>> {
@@ -241,6 +251,8 @@ pub(super) fn read_cell(base: super::Cell, extra: &mut &[u8]) -> Result<Cell> {
 	Ok(Cell { base, heights })
 }
 
+/// Decodes a tile of format 2, and checks it.
+///
 /// # Errors
 /// Rejects other versions, invalid columns and noncanonical or inconsistent runs.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {

@@ -90,6 +90,8 @@ pub struct ShutdownSignals {
 }
 
 impl ShutdownSignals {
+	/// Listens for interrupts, and on Unix also for the signal to terminate.
+	///
 	/// # Errors
 	/// Returns an error if the signal handlers cannot be registered.
 	pub fn new() -> std::io::Result<Self> {
@@ -103,6 +105,8 @@ impl ShutdownSignals {
 		})
 	}
 
+	/// Waits for the next signal to shut down.
+	///
 	/// # Errors
 	/// Returns an error if the platform cannot receive the shutdown signal.
 	pub async fn recv(&mut self) -> std::io::Result<()> {

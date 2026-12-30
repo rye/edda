@@ -250,6 +250,9 @@ async fn point_coverage(db: &mut PgConnection, system: i64) -> Result<Value> {
 		json!({"status":if scopes.is_empty(){"unhydrated"}else{"partial"},"source_tiers":scopes,"has_more":has_more,"scope":"explicit public system only; no complete regional/game coverage claim"}),
 	)
 }
+/// Reads what the catalog knows about a system, with at most `limit` of its bodies, as
+/// JSON.
+///
 /// # Errors
 ///
 /// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
@@ -282,9 +285,11 @@ pub async fn read_system(
 	tx.commit().await?;
 	Ok(outcome.into_response(selector, generation, details))
 }
+/// Reads what the catalog knows about one body of a system, as JSON.
+///
 /// # Errors
 ///
-/// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
+/// Returns an error if the selector or the body ID is invalid, or the catalog lookup fails.
 ///
 /// # Panics
 ///

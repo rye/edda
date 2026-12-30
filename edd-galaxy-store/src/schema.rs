@@ -72,8 +72,9 @@ const INSTALL_PATIENCE: Duration = Duration::from_secs(30);
 /// Creates what is missing of the schema and adds the model's new terms.
 ///
 /// # Errors
-/// Returns an error if a statement fails, if the database was set up by a newer
-/// program, or if the store is being loaded. Nothing is changed then.
+/// Returns an error if a statement fails, if the database was set up by a newer program, or
+/// if the store is being loaded or finished. Tables and indexes that were already committed
+/// are kept.
 pub async fn install(db: &mut PgConnection) -> Result<()> {
 	set_up(db, true).await
 }
@@ -220,7 +221,8 @@ async fn create_locked(
 /// that a first load builds at its end.
 ///
 /// # Errors
-/// As for [`install`].
+/// Returns an error if a statement fails, or if the database was set up by a newer program.
+/// Nothing is changed then.
 pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -282,7 +284,8 @@ pub(crate) async fn check_tables(db: &mut PgConnection) -> Result<()> {
 /// interrupted, the next time goes on with the first one that is missing.
 ///
 /// # Errors
-/// As for [`install`].
+/// Returns an error if a statement fails, or if the store is being loaded, installed or
+/// finished. The indexes that were already built are kept.
 pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 	set_up(db, false).await
 }

@@ -50,10 +50,11 @@ macro_rules! internal_id {
         #[serde(try_from="i64", into="i64")]
         pub struct $name(i64);
         impl $name {
+            /// Takes an ID of the database, which is positive.
+            ///
             /// # Errors
             ///
-            /// Returns an error if the serialized delta falls outside the supported inventory count range
-            /// or cannot be decoded.
+            /// Returns an error if the value is zero or negative.
             pub fn new(value:i64) -> Result<Self> { ensure!(value>0,"internal ID must be positive"); Ok(Self(value)) }
             pub const fn get(self) -> i64 { self.0 }
         }
@@ -73,9 +74,11 @@ macro_rules! bounded_value {
 		#[serde(try_from = "f64", into = "f64")]
 		pub struct $name(f64);
 		impl $name {
+			/// Takes a finite number that is not negative and not too large for this type.
+			///
 			/// # Errors
 			///
-			/// Returns an error if the supplied identifier or measurement falls outside its valid range.
+			/// Returns an error if the value is outside that range.
 			pub fn new(value: f64) -> Result<Self> {
 				ensure!(
 					value.is_finite() && (0.0..=$max).contains(&value),
@@ -118,6 +121,8 @@ impl MaterialCount {
 	pub const fn get(self) -> u64 {
 		self.0
 	}
+	/// Adds a change to the count, or subtracts it if it is negative.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the delta would underflow or overflow the supported inventory count.
@@ -135,9 +140,11 @@ macro_rules! opaque_id {
         #[serde(try_from="String", into="String")]
         pub struct $name(String);
         impl $name {
+            /// Takes an ID of up to 128 ASCII letters, digits, `-`, `_`, `.` and `:`.
+            ///
             /// # Errors
             ///
-            /// Returns an error if the delta would underflow or overflow the supported inventory count.
+            /// Returns an error if the text is empty, too long, or has another character.
             pub fn new(value:impl Into<String>)->Result<Self> {
                 let value=value.into();
                 ensure!(!value.is_empty() && value.len()<=128 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)),"invalid opaque ID");
@@ -163,9 +170,12 @@ opaque_id!(
 #[serde(try_from = "String", into = "String")]
 pub struct MaterialKey(String);
 impl MaterialKey {
+	/// Takes the symbol of a material, and makes it lowercase.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the supplied identifier or measurement falls outside its valid range.
+	/// Returns an error if the text is empty, longer than 64 characters, or has other characters
+	/// than ASCII letters, digits and `_`.
 	pub fn new(value: &str) -> Result<Self> {
 		ensure!(
 			!value.is_empty()
@@ -201,11 +211,13 @@ impl From<MaterialKey> for String {
 	}
 }
 
+/// The version of [`RAW_MATERIALS`].
+pub const RAW_MATERIAL_REGISTRY_VERSION: &str = "edcd-raw-2026-10-25-v1";
 /// Raw-material definitions from EDCD/FDevIDs material.csv, checked 2026-10-25.
 ///
-/// <https://github.com/EDCD/FDevIDs/blob/master/material.csv> Versioned facts only;
-/// trading-family semantics are intentionally absent.
-pub const RAW_MATERIAL_REGISTRY_VERSION: &str = "edcd-raw-2026-10-25-v1";
+/// Source: <https://github.com/EDCD/FDevIDs/blob/master/material.csv>.
+///
+/// Versioned facts only; trading-family semantics are intentionally absent.
 pub const RAW_MATERIALS: &[(&str, u8)] = &[
 	("antimony", 4),
 	("arsenic", 2),
@@ -261,9 +273,12 @@ pub struct ObservationRef {
 	pub raw_record_sha256: Option<String>,
 }
 impl ObservationRef {
+	/// Checks the version, the required texts and the form of the checksum.
+	///
 	/// # Errors
 	///
-	/// Returns an error if a measurement is non-finite or outside the supported range.
+	/// Returns an error if the version is unknown, a text is empty or too long, or the
+	/// checksum is malformed.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.schema_version == 1,

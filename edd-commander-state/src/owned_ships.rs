@@ -664,9 +664,11 @@ impl OwnedShips {
 		self.settled.is_none() || self.missed >= self.settled
 	}
 
-	/// Whether a ship may be missing, gone or elsewhere: there is no full list,
-	/// nothing says which ship is flown or where another one is, or something may
-	/// have been missed since the list, the last boarding or a place.
+	/// Whether a ship may be missing, gone or elsewhere.
+	///
+	/// That is so if there is no full list, nothing says which ship is flown or where
+	/// another one is, or something may have been missed since the list, the last boarding
+	/// or a place.
 	#[must_use]
 	pub fn ships_may_be_outdated(&self) -> bool {
 		let here = self.here.as_ref().filter(|_| self.active.is_some());

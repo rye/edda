@@ -105,6 +105,9 @@ impl CellSum {
 		Ok(Self { known, unscanned })
 	}
 
+	/// Adds a system to the sums, and to the second profile if nobody's scan of it is on
+	/// file.
+	///
 	/// # Errors
 	/// As for [`v2::CellSum::add`].
 	pub fn add(&mut self, system: &System, bucket: usize) -> Result<()> {
@@ -115,6 +118,8 @@ impl CellSum {
 		Ok(())
 	}
 
+	/// Adds the sums and both height profiles of another part of the cell.
+	///
 	/// # Errors
 	/// As for [`v2::CellSum::merge`], before changing either count.
 	pub fn merge(&mut self, other: &Self) -> Result<()> {
@@ -126,6 +131,8 @@ impl CellSum {
 		Ok(())
 	}
 
+	/// The stored form of the sums, for the cell with this index.
+	///
 	/// # Errors
 	/// Returns an error if the counts cannot be represented.
 	pub fn cell(&self, index: u16) -> Result<Cell> {
@@ -150,6 +157,8 @@ pub fn coarsen(summary: &Summary) -> Result<Summary> {
 	Ok(out)
 }
 
+/// Encodes a leaf tile like [`super::encode_leaf`], marked as format 3.
+///
 /// # Errors
 /// Returns the same validation errors as [`super::encode_leaf`], but allows [`UNSCANNED`].
 pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u8>> {
@@ -177,6 +186,8 @@ pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Ve
 	Ok(out)
 }
 
+/// Decodes a tile of format 3, and checks it.
+///
 /// # Errors
 /// Rejects other versions, invalid columns and noncanonical or inconsistent runs.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {

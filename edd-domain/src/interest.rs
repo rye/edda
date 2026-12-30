@@ -16,10 +16,12 @@ pub struct CoarseInterest {
 	pub transport_gap: bool,
 }
 impl CoarseInterest {
+	/// Checks the generation, the position and the times of the interest.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the interest coordinates, radius, or evidence fall outside the
-	/// supported bounds.
+	/// Returns an error if the version, the generation, the position or a time is invalid,
+	/// or they do not fit together.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(self.schema_version == 1, "unsupported interest schema");
 		ensure!(

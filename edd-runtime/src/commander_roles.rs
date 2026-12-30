@@ -297,6 +297,8 @@ pub async fn configure_commander_profile(
 		}
 	}
 }
+/// Checks the roles of the commander schema and what they may do.
+///
 /// # Errors
 /// Returns an error if the binding, role graph, or required privileges cannot be verified.
 pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<CommanderStatus> {
@@ -531,6 +533,9 @@ pub async fn authorize_commander_login(
 		}
 	}
 }
+/// Checks that a login has this capability and that the commander is ready, before a
+/// service starts.
+///
 /// # Errors
 /// Returns an error if the configured service identity, scope, or privileges cannot be
 /// verified.

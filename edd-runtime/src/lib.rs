@@ -83,6 +83,8 @@ impl RoleSet {
 			self.public_reader.clone(),
 		]
 	}
+	/// Checks that the roles have valid and different names.
+	///
 	/// # Errors
 	/// Returns an error if role identifiers are invalid or alias one another.
 	pub fn validate(&self) -> Result<()> {
@@ -116,6 +118,8 @@ fn quote(name: &str) -> Result<String> {
 	identifier(name)?;
 	Ok(format!("\"{name}\""))
 }
+/// Brings the schema of the runtime roles up to date, after the cache schema that it needs.
+///
 /// # Errors
 /// Returns an error if schema migration or migration preflight fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
@@ -147,6 +151,8 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	tx.commit().await?;
 	Ok(())
 }
+/// Reads which roles the database is set up with.
+///
 /// # Errors
 /// Returns an error if the database cannot report the current role configuration.
 pub async fn role_status(db: &mut PgConnection) -> Result<Value> {

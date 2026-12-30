@@ -88,6 +88,10 @@ diagnostic is a lead, not a verdict. Work through these questions:
   diagrams or links for complex relationships. Private docs should explain why
   rather than paraphrase code. A coverage report does not establish readable
   docs, and a code fence does not establish a passing doctest.
+- Is each sentence true for the code below it? No tool checks this. Read the body and
+  what it calls, also before you write a sentence: a name often promises more than the
+  code does. `# Errors` and `# Panics` sections are often copied, and then name a hook, a
+  limit or a panic that this function does not have, or leave out what it refuses.
 
 ## 4. Triage the leads
 

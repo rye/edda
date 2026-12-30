@@ -163,8 +163,8 @@ impl PreparedSource {
 	///
 	/// # Errors
 	///
-	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or checksum
-	/// validation, exceeds a budget, or the check callback fails.
+	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or
+	/// checksum validation, or exceeds a budget.
 	pub fn inspect(directory: &Path) -> Result<Self> {
 		Self::inspect_with_check(directory, || Ok(()))
 	}
@@ -175,10 +175,6 @@ impl PreparedSource {
 	///
 	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or checksum
 	/// validation, exceeds a budget, or the check callback fails.
-	///
-	/// # Panics
-	///
-	/// Panics if the validated manifest unexpectedly lacks its string output checksum.
 	pub fn inspect_with_check(directory: &Path, check: impl Fn() -> Result<()>) -> Result<Self> {
 		check()?;
 		let directory = directory.canonicalize()?;

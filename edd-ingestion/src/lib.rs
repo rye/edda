@@ -47,6 +47,8 @@ const BROAD_RESTORE_MIGRATION: &str =
 const RENEWAL_MIGRATION: &str = include_str!("../../migrations/0029_acquisition_renewal.sql");
 const QUARANTINE_MIGRATION: &str =
 	include_str!("../../migrations/0034_source_record_quarantine.sql");
+/// Brings the schemas of the catalog and of the ingestion up to date.
+///
 /// # Errors
 /// Returns an error if the ingestion schema migrations cannot be applied.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {

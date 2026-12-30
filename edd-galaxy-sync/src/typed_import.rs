@@ -40,6 +40,8 @@ use tokio::runtime::Handle;
 /// Records in one merge, which is how long a live message waits at most.
 const RECORDS: usize = 1_000;
 const BYTES: usize = 16 * 1024 * 1024;
+/// A dump can have millions of records with the same fault.
+const SHOWN_DUMP_REASONS: u64 = 10;
 /// So many waiting messages are more than the worker publishes at once.
 const BEHIND: i64 = 4_000;
 const POLL: Duration = Duration::from_secs(2);
@@ -210,10 +212,10 @@ impl Import<'_> {
 			}
 			return Err(error);
 		}
-		if archive && progress.implausible > 0 {
+		if progress.implausible > 0 {
 			eprintln!(
-				"{} has {} records that cannot be stored, which were skipped",
-				self.artifact.url, progress.implausible
+				"{} has {} records that cannot be stored, of {}, which were skipped",
+				self.artifact.url, progress.implausible, progress.ordinal
 			);
 		}
 		progress.complete = true;
@@ -304,7 +306,7 @@ impl Import<'_> {
 				}
 				Classification::Deferred => progress.deferred += 1,
 				Classification::Rejected => {
-					if archive {
+					if archive || progress.implausible < SHOWN_DUMP_REASONS {
 						eprintln!("skipped record {n}: {}", reason.unwrap_or_default());
 					}
 					progress.implausible += 1;

@@ -7,7 +7,7 @@ mod common;
 mod resources;
 use anyhow::{Result, ensure};
 use common::{Extract, body};
-use edd_cache::AuthScope;
+use edd_cache::{AuthScope, ReceiptStatus};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
 use edd_runtime::{
 	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_cache_service,
@@ -173,7 +173,7 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 		&cache_fixture::request(300.0, 0.0, "role-proof-key-0001"),
 	)
 	.await?;
-	ensure!(receipt.status == "accepted");
+	ensure!(receipt.status == ReceiptStatus::Accepted);
 	sqlx::raw_sql("CREATE TEMP TABLE pin(system_id bigint);CREATE TEMP TABLE system_positions(system_id bigint,x_ly float8,y_ly float8,z_ly float8);SET search_path=pg_temp,public;").execute(&mut cache).await?;
 	ensure!(
 		edd_cache::refresh_protection(&mut cache)

@@ -102,6 +102,17 @@ impl Default for Progress {
 		}
 	}
 }
+/// What became of a [`Run`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum RunState {
+	Running,
+	/// It can be resumed.
+	Failed,
+	/// The source was read and verified to its end.
+	Complete,
+}
 #[derive(Debug, Clone)]
 pub struct Run {
 	pub id: Uuid,
@@ -115,7 +126,7 @@ pub struct Run {
 	/// Every resume and restore of the run raises this number, so an older process
 	/// can no longer commit chunks.
 	pub fence: i64,
-	pub state: String,
+	pub state: RunState,
 	pub progress: Progress,
 }
 fn from_row(row: &sqlx::postgres::PgRow) -> Result<Run> {
@@ -135,7 +146,7 @@ fn from_row(row: &sqlx::postgres::PgRow) -> Result<Run> {
 		resume_resource_policy_revision: row.try_get("resume_resource_policy_revision")?,
 		execution_token: row.get::<String, _>("execution_text").parse()?,
 		fence: row.get("fence"),
-		state: row.get("state"),
+		state: row.try_get("state")?,
 		progress: Progress {
 			committed_records: u64::try_from(row.get::<i64, _>("committed_records"))?,
 			committed_chunks: u64::try_from(row.get::<i64, _>("committed_chunks"))?,
@@ -193,7 +204,7 @@ pub async fn begin(
 			"resume resource policy differs from frozen scan budget"
 		);
 		ensure!(
-			previous.state != "complete"
+			previous.state != RunState::Complete
 				&& previous.artifact_sha256 == artifact
 				&& previous.revision == revision,
 			"resume requires the same unfinished artifact/parser generation"
@@ -290,7 +301,7 @@ fn broad_progress_rejects_overflowing_deferred_count() {
 		resume_resource_policy_revision: None,
 		execution_token: Uuid::nil(),
 		fence: 1,
-		state: "running".into(),
+		state: RunState::Running,
 		progress: Progress::default(),
 	};
 	let mut next = Progress {
@@ -331,7 +342,7 @@ pub async fn commit_chunk(
 			.await?,
 	)?;
 	ensure!(
-		current.state == "running"
+		current.state == RunState::Running
 			&& current.execution_token == guard.id()
 			&& current.fence == run.fence
 			&& current.progress == run.progress,
@@ -384,7 +395,7 @@ pub async fn complete(
 	ensure!(changed == 1, "broad completion lost its execution fence");
 	crate::validate_acquisition(&mut tx, guard).await?;
 	tx.commit().await?;
-	run.state = "complete".into();
+	run.state = RunState::Complete;
 	Ok(())
 }
 /// # Errors
@@ -396,7 +407,7 @@ pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> 
 }
 #[must_use]
 pub fn report(run: &Run) -> Value {
-	json!({"run_id":run.id.to_string(),"state":run.state,"verified_eof":run.state=="complete","fence":run.fence,"artifact_sha256":run.artifact_sha256,"normalizer_revision":run.revision,"plan_sha256":run.plan_sha256,"restore_review_required":run.restore_review_required,"progress":run.progress,"limits":run.plan.limits,"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),"original_resource_policy_revision":run.plan.resource_policy_revision,"coverage":"partial","frozen_policy_revision":run.plan.selection["policy_revision"],"frozen_interest_revision":run.plan.selection["interest_revision"],"source_resume":"replay_from_zero_verified_prefix","retained_source_copy":false})
+	json!({"run_id":run.id.to_string(),"state":run.state,"verified_eof":run.state==RunState::Complete,"fence":run.fence,"artifact_sha256":run.artifact_sha256,"normalizer_revision":run.revision,"plan_sha256":run.plan_sha256,"restore_review_required":run.restore_review_required,"progress":run.progress,"limits":run.plan.limits,"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),"original_resource_policy_revision":run.plan.resource_policy_revision,"coverage":"partial","frozen_policy_revision":run.plan.selection["policy_revision"],"frozen_interest_revision":run.plan.selection["interest_revision"],"source_resume":"replay_from_zero_verified_prefix","retained_source_copy":false})
 }
 /// Legacy empty-state predicate. Stateful backups use `broad_restore`'s bounded
 /// snapshot, quarantine and explicit target review instead.

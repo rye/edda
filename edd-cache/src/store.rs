@@ -10,10 +10,15 @@ use edd_catalog::{
 };
 use edd_domain::{CoarseInterest, SystemAddress, SystemId};
 use edd_ingestion::DetailTier;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 use std::collections::BTreeMap;
+
+/// Reads a column with the serialized name of an enum's variant.
+pub(crate) fn named<T: DeserializeOwned>(row: &sqlx::postgres::PgRow, column: &str) -> Result<T> {
+	Ok(serde_json::from_value(Value::String(row.try_get(column)?))?)
+}
 
 mod controller;
 mod demand;

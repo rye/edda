@@ -1,7 +1,7 @@
 //! Read-only receipt progress. Principal/commander scope comes from server auth.
-use crate::AuthScope;
+use crate::{AuthScope, store::named};
 use anyhow::{Result, ensure};
-use edd_cache_client::DemandStatus;
+use edd_cache_client::{Availability, DemandStatus};
 use sqlx::{Connection, PgConnection, Row};
 
 /// # Errors
@@ -43,14 +43,14 @@ pub async fn demand_status(
 	ensure!(jobs.len() <= 64, "demand status work exceeds scope");
 	let states = edd_ingestion::work_states(&mut tx, &jobs).await?;
 	let mut counts = std::collections::BTreeMap::new();
-	for (_, state) in states {
+	for state in states {
 		*counts.entry(state).or_insert(0) += 1;
 	}
 	let result = DemandStatus {
-		status: "available".into(),
+		status: Availability::Available,
 		demand_id: Some(row.get("id")),
-		state: Some(row.get("state")),
-		phase: Some(row.get("phase")),
+		state: Some(named(&row, "state")?),
+		phase: Some(named(&row, "phase")?),
 		expires_at: Some(row.get("expires_at")),
 		checked_at: Some(row.get("checked_at")),
 		snapshot_at: Some(row.get("snapshot_at")),

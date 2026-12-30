@@ -661,7 +661,7 @@ async fn direct_demand_constructor_bypasses_an_effective_hostile_proxy() -> Resu
 		)?;
 		let status = client.status("00000000-0000-0000-0000-000000000001").await;
 		ensure!(
-			status.status == "not_found",
+			status.status == edd_cache_client::Availability::NotFound,
 			"direct constructor failed to reach fixed endpoint"
 		);
 		return Ok(());

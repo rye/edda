@@ -5,10 +5,15 @@ use super::{
 };
 /// Hands a new interest of the commander to the cache.
 ///
-/// An interest of another generation has to be adopted with [`reconcile_interest`].
+/// The JSON answer says whether something changed. An interest that is older than the stored one
+/// is ignored. An interest of another generation is only noted, and the answer has the status
+/// `reconciliation_required`. The old one stays in use until [`reconcile_interest`] accepts a
+/// new one.
 ///
 /// # Errors
-/// Returns an error if interest validation or the database update fails.
+/// Returns an error if interest validation or the database update fails. This includes an
+/// interest of the same generation that has no position although the stored one has, or that
+/// has the same revision as the stored one but another position or other times.
 pub async fn update_interest(db: &mut PgConnection, interest: &CoarseInterest) -> Result<Value> {
 	interest.validate()?;
 	Ok(sqlx::query_scalar("SELECT edda_cache.accept_interest($1)")
@@ -17,16 +22,27 @@ pub async fn update_interest(db: &mut PgConnection, interest: &CoarseInterest) -
 		.await?)
 }
 
-/// Explicit operator intent; polling never constructs or executes this request.
+/// An operator's decision to accept an interest of another generation.
+///
+/// The operator reads the new interest and the current revisions first and names them here. If
+/// one of them has changed in the meantime, the request is refused.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterestReconciliation {
+	/// The new interest, as the API server reported it. A known position cannot become unknown.
 	pub projection: CoarseInterest,
+	/// The revision of the policy, as [`status`](crate::status) shows it.
 	pub expected_policy_revision: i64,
+	/// The controller's revision of the stored interest, as [`status`](crate::status) shows it.
 	pub expected_interest_revision: i64,
+	/// The generation that is stored now: 64 hex digits.
 	pub previous_generation: String,
+	/// The generation to accept. It is the `source_generation` of
+	/// [`projection`](Self::projection).
 	pub adopted_generation: String,
+	/// Who decided this: a code of 1 to 128 ASCII letters, digits and characters of `_.-`.
 	pub actor: String,
+	/// Why: a code of 1 to 64 characters from the same set.
 	pub reason: String,
 }
 impl InterestReconciliation {
@@ -61,7 +77,10 @@ impl InterestReconciliation {
 		Ok(())
 	}
 }
-/// Adopts an interest of another generation, after an operator has reviewed it.
+/// Accepts an interest of another generation, after an operator has reviewed it.
+///
+/// The decision goes into a history together with the old and the new interest. Background work
+/// and eviction are possible again afterwards.
 ///
 /// # Errors
 /// Returns an error for an invalid reconciliation request or if the database refuses the
@@ -87,7 +106,9 @@ pub async fn reconcile_interest(
 	tx.commit().await?;
 	Ok(result)
 }
-/// Operator-only audit metadata, excluding the privately retained projections.
+/// Lists the last decisions about generations as JSON, newest first, without positions.
+///
+/// `limit` is 1 to 100.
 ///
 /// # Errors
 /// Returns an error if the history limit is invalid or the history query fails.

@@ -1,3 +1,13 @@
+//! The commands of `eddington catalog runtime`, for the person who looks after the
+//! database.
+//!
+//! [`Command`] is a set of subcommands for [`clap`]. A program includes it in its own
+//! command line, connects to the database as the operator, and calls [`execute`]. That
+//! returns a report as JSON, for the program to print. `edd-catalog-cli` does this.
+//!
+//! Each command calls a function of this crate or of `edd-ingestion`. The options are
+//! file names and IDs. No command takes a password. The comments on the commands and
+//! their fields are also the text that `--help` shows.
 use crate::backup::{CommanderArchive, CommanderServiceConnect};
 use crate::{RoleSet, ServiceCapability, authorize_login, configure_roles, role_status};
 use anyhow::{Context, Result, ensure};
@@ -11,15 +21,24 @@ use std::{fs::File, io::Read, path::PathBuf};
 mod import_readiness;
 pub use import_readiness::ImportGrowth;
 
+/// How a backup or a restore reaches PostgreSQL, and its limits.
+///
+/// The options are `--pg-bin-dir`, `--pg-socket-dir`, `--same-host-untunneled-unix-socket` and
+/// `--limits-file`.
 #[derive(Debug, clap::Args)]
 pub struct BackupConnection {
+	/// The folder with `pg_dump` and `pg_restore`, of the same major version as the server.
 	#[arg(long)]
 	pg_bin_dir: PathBuf,
+	/// The folder of the Unix socket on which the PostgreSQL server listens.
 	#[arg(long)]
 	pg_socket_dir: PathBuf,
+	/// Confirms that the socket belongs to a PostgreSQL server on this computer, and is not
+	/// forwarded from another one. The program can't detect that.
 	#[arg(long, required = true)]
 	same_host_untunneled_unix_socket: bool,
-	/// Optional finite size/time bounds; no SQL credentials are accepted here.
+	/// JSON file with all limits for size and time, at most 16 KiB. Without it, the default
+	/// limits apply, which suit a small database.
 	#[arg(long)]
 	limits_file: Option<PathBuf>,
 }
@@ -43,14 +62,17 @@ impl BackupConnection {
 		))
 	}
 }
-/// The raw archives of a backup or a restore.
+/// The archives of a backup or a restore.
+///
+/// Use either `--archive-dir`, or `--commander-archive` once for each commander.
 #[derive(Debug, clap::Args)]
 #[group(required = true, multiple = false)]
 pub struct Archives {
-	/// The archive, if the database holds one commander or none.
+	/// The archive folder, if the database holds one commander or none. A backup reads it.
+	/// A restore creates it, so it must not exist yet.
 	#[arg(long)]
 	archive_dir: Option<PathBuf>,
-	/// The archive of one commander, as ID=DIRECTORY. Repeat it for each of several.
+	/// The archive folder of one commander, as ID=DIRECTORY. Repeat it for each commander.
 	#[arg(long, value_parser = commander_archive)]
 	commander_archive: Vec<CommanderArchive>,
 }
@@ -92,77 +114,114 @@ impl Archives {
 		Ok((further.remove(position).archive_dir, further))
 	}
 }
+/// A command for setting up, checking or backing up the database.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-	/// Optional private checkpoint profile; explicit offline actions only.
+	/// Set up and maintain the index of a commander's journal.
 	Commander {
 		/// The commander ID. Needed once the database holds several commanders.
 		#[arg(long, global = true)]
 		commander: Option<String>,
+		/// What to do for the commander.
 		#[command(subcommand)]
 		command: crate::commander_operator::Command,
 	},
+	/// Create the tables of the material catalog, or bring them up to date.
 	Migrate,
-	/// Create NOLOGIN capability/owner roles and bind protected SQL ports.
+	/// Set up the tables and the database roles of the services. Repeat it after an update.
+	///
+	/// The roles can't log in. Use authorize-login for that. Their names can't be changed
+	/// later.
 	ConfigureRoles {
+		/// JSON file with the names of all six roles, at most 64 KiB. Without it, the roles get
+		/// the standard names.
 		#[arg(long)]
 		role_file: Option<PathBuf>,
 	},
+	/// Show the database roles that configure-roles has set up.
 	RoleStatus,
-	/// Quiesced trusted local backup; refuses active raw stores and leases.
+	/// Back up the database and the archives of all commanders to a new folder.
+	///
+	/// Stop the services first. The backup is refused if another program is connected to the
+	/// database or uses an archive. It contains no passwords and no settings.
 	Backup {
+		/// How to reach PostgreSQL, and the limits.
 		#[command(flatten)]
 		connection: BackupConnection,
+		/// The archives to include.
 		#[command(flatten)]
 		archives: Archives,
+		/// The folder to create for the backup. It must not exist yet, and other users must
+		/// not have access to the folder that contains it.
 		#[arg(long)]
 		output_dir: PathBuf,
-		/// Explicit version1 commander login/profile authorization; source CONNECT only, never restored access.
-		/// Repeat it for each commander that needs one.
+		/// JSON file that names the logins of one commander's services which may connect to
+		/// this database. Without it, such logins make the backup fail. A restored database
+		/// doesn't get their access. Repeat the option for each commander that needs one.
 		#[arg(long)]
 		commander_service_connect_file: Vec<PathBuf>,
 	},
-	/// Restore a trusted bundle into an empty generated target; never activates it.
+	/// Restore a backup into an empty database and new archive folders.
+	///
+	/// Use it only for a backup that you trust, since PostgreSQL runs the SQL in it. No
+	/// service is started, and no login gets access. With a commander, "commander
+	/// rebind-physical" must follow.
 	Restore {
+		/// How to reach PostgreSQL, and the limits.
 		#[command(flatten)]
 		connection: BackupConnection,
+		/// The folder that the backup command has created.
 		#[arg(long)]
 		bundle_dir: PathBuf,
+		/// The archives to create.
 		#[command(flatten)]
 		archives: Archives,
 	},
-	/// Measure retained PostgreSQL heap/index costs; never downloads or deletes data.
+	/// Show how much space the database and its tables take.
 	Storage {
+		/// Also count the entries of the catalog. In a large catalog this can exceed the time
+		/// limit of 5 seconds, and the command fails.
 		#[arg(long)]
 		exact_catalog_counts: bool,
 	},
-	/// Display operator-only local PG host metadata for explicit attestation.
+	/// Show the facts about the PostgreSQL server that a resource policy must contain.
 	ResourceHost,
-	/// Install explicit finite resource budgets. No automatic policy defaults.
+	/// Store the resource policy: how much space imports may use. There is no default.
 	ResourceConfigure {
+		/// JSON file with the whole policy, at most 16 KiB.
 		#[arg(long)]
 		policy_file: PathBuf,
 	},
-	/// Measure attested local disk headroom and commit pressure hysteresis.
+	/// Measure the free and the used space, and store the result for later decisions.
 	ResourceObserve,
-	/// Aggregate admission status. Does not measure disk or delete anything.
+	/// Show whether an import may start now, from the last measurement. It measures nothing.
 	ResourceStatus,
-	/// Report advisory storage readiness for a proposed import as JSON.
+	/// Estimate whether an import of a certain size would fit. It reserves nothing.
 	ImportReadiness {
+		/// How much the import is expected to add.
 		#[command(flatten)]
 		growth: ImportGrowth,
 	},
-	/// List at most two outstanding acquisition commitments for crash recovery.
+	/// List the space that is reserved for downloads, for example after a crash.
 	ResourceReservations,
-	/// Release a known acquisition commitment; does not remove any files.
+	/// Give up a reservation of space. It deletes no files.
+	///
+	/// First check the files of the interrupted download, and delete them if necessary. Then
+	/// run resource-observe, since the next download needs a new measurement.
 	ResourceRelease {
+		/// The ID of the reservation, as resource-reservations shows it.
 		#[arg(long)]
 		reservation_id: String,
 	},
-	/// Explicitly authorize a distinct restricted login; no password is handled.
+	/// Give a login the rights of one service, and create the login if it is missing.
+	///
+	/// It gets no password. Set up its authentication and its right to connect in PostgreSQL.
 	AuthorizeLogin {
+		/// The name of the login. It must begin with `edda_` or `edd_`, and have only lowercase
+		/// letters, digits and underscores.
 		#[arg(long)]
 		login: String,
+		/// What the login is for.
 		#[arg(long, value_enum)]
 		capability: ServiceCapability,
 	},
@@ -211,10 +270,16 @@ async fn restore(
 	)
 	.await
 }
-/// Runs an operator command, and returns its report.
+/// Runs a command, and returns its report.
+///
+/// `db` must be connected to Eddington's database as an operator, without an open
+/// transaction. The database is not chosen by the command. The report is JSON to print
+/// for the operator, and its fields depend on the command.
 ///
 /// # Errors
-/// Returns an error if the selected operator command rejects its arguments or fails.
+///
+/// Returns an error if a file in the command cannot be read, is too large or has the wrong
+/// content, or if the function behind the command fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
 		Command::Commander { commander, command } => {

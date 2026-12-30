@@ -34,13 +34,20 @@ pub(super) fn category(schema: &str, error: Option<&str>) -> Option<&'static str
 	})
 }
 
-/// A message still kept for replay. Time is ledger recording time, in Unix seconds.
+/// A rejected message that is still held, for a report about what goes wrong.
+///
+/// It never has the text of the error, which can contain anything from a message.
 #[derive(Debug)]
 pub struct Rejection {
+	/// The number of the message in the queue.
 	pub sequence: u64,
+	/// When the outcome was recorded, in Unix seconds by the clock of the worker.
 	pub recorded_at: i64,
+	/// The schema of the message, as in [`Entry::schema`](super::Entry::schema).
 	pub schema: Option<String>,
+	/// The event of the message, as in [`Entry::event`](super::Entry::event).
 	pub event: Option<String>,
+	/// A fixed code for the error, for example `missing_time`. `None` if the error has no code.
 	pub reason: Option<&'static str>,
 }
 
@@ -48,8 +55,10 @@ pub struct Rejection {
 const LIMIT: usize = 12;
 const PAGE: i64 = 1024;
 
-/// Per-worker cursor. The version-one ledger indexes held messages by sequence
-/// only. Walk sparse history across heartbeats instead of scanning it on each one.
+/// Finds the newest rejected messages in a [`Ledger`], a part at a time.
+///
+/// A long ledger is not searched in one go, so keep one `RejectionSample` and call
+/// [`read`](Self::read) again from time to time. The sample can grow with each call.
 #[derive(Debug, Default)]
 pub struct RejectionSample {
 	before: Option<i64>,
@@ -57,8 +66,8 @@ pub struct RejectionSample {
 }
 
 impl RejectionSample {
-	/// Return up to twelve retained rejections, highest sequences first.
-	/// The count covers every held rejection, even those outside the sample.
+	/// Returns the number of all held rejections, and up to twelve of them with the highest
+	/// sequence first.
 	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be read.

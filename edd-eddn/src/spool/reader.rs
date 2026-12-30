@@ -13,8 +13,14 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+/// The reading side of a spool, for the worker and for reports.
+///
+/// It can be used while a listener writes. Each call reads the current state. If a spool has a
+/// queue in the earlier format, most methods work, and the others return an error.
 pub enum Reader {
+	/// The current format. The value is the connection to `queue.sqlite`.
 	Sqlite(Connection),
+	/// The earlier format, with a file for each message. The value is the directory of the spool.
 	Legacy(PathBuf),
 }
 
@@ -27,20 +33,32 @@ impl std::fmt::Debug for Reader {
 	}
 }
 
+/// How many messages a queue holds, from [`Reader::summary`].
+///
+/// In JSON the field `format` says which format the queue has.
 #[derive(Debug, Serialize)]
 #[serde(tag = "format")]
 pub enum QueueSummary {
+	/// A queue in the current format.
 	#[serde(rename = "sqlite-wal-v2")]
 	Sqlite {
+		/// The number of messages in the queue, including handled ones.
 		queue_records: i64,
+		/// How many bytes these messages take.
 		queue_bytes: i64,
+		/// How many of them are not acknowledged yet.
 		pending: i64,
+		/// How many messages have a copy made by [`Quarantine`](crate::Quarantine).
 		quarantine_records: i64,
 	},
+	/// A queue in the earlier format. The fields mean the same.
 	#[serde(rename = "legacy-files")]
 	Legacy {
+		/// The number of messages in the queue, including handled ones.
 		queue_records: usize,
+		/// How many bytes these messages take.
 		queue_bytes: u64,
+		/// How many of them are not acknowledged yet.
 		pending: usize,
 	},
 }
@@ -84,8 +102,11 @@ impl Reader {
 	}
 	/// The sequence of the newest message in the queue, or 0 if it is empty.
 	///
+	/// It can be lower than the acknowledgment, because retention deletes handled messages. For the
+	/// number of waiting messages use [`summary`](Self::summary).
+	///
 	/// # Errors
-	/// Returns an error if the queue watermark cannot be read.
+	/// Returns an error if the queue cannot be read.
 	pub fn latest(&self) -> Result<u64> {
 		match self {
 			Self::Sqlite(db) => Ok(u64::try_from(db.query_row(
@@ -98,7 +119,7 @@ impl Reader {
 	}
 	/// Reads a message as it was stored, after checking its checksum.
 	///
-	/// A legacy queue has no checksums to check.
+	/// A queue in the [earlier format](crate::spool) has no checksums to check.
 	///
 	/// # Errors
 	/// Returns an error if the sequence is absent, unreadable, or corrupted.
@@ -260,12 +281,13 @@ impl Reader {
 	}
 	/// Reads up to `limit` retained messages in `range`, in order.
 	///
-	/// It stops after about `bytes` of payload. Payload checksums are not verified here.
-	/// Each call is its own read transaction, so a long scan never pins the WAL that
-	/// capture is appending to.
+	/// It stops after about `bytes` of messages, but returns at least one if there is one. It does
+	/// not check the checksums, so call [`Message::verify`] for each message. Read a long range in
+	/// several calls, because the files of the queue can grow during a long read.
 	///
 	/// # Errors
-	/// Returns an error for a legacy queue, or if the queue cannot be read.
+	/// Returns an error for a queue in the [earlier format](crate::spool), or if the queue cannot
+	/// be read.
 	pub fn page(
 		&self,
 		range: RangeInclusive<u64>,
@@ -321,7 +343,8 @@ impl Reader {
 	/// What the spool holds, from counters, an index and file sizes.
 	///
 	/// # Errors
-	/// Returns an error for a legacy queue, or if the queue cannot be read.
+	/// Returns an error for a queue in the [earlier format](crate::spool), or if the queue cannot
+	/// be read.
 	pub fn usage(&self) -> Result<SpoolUsage> {
 		let Self::Sqlite(db) = self else {
 			anyhow::bail!("usage requires a SQLite queue");
@@ -342,7 +365,8 @@ impl Reader {
 	/// Which of the sequences in `range` have a quarantine copy.
 	///
 	/// # Errors
-	/// Returns an error for a legacy queue, or if the queue cannot be read.
+	/// Returns an error for a queue in the [earlier format](crate::spool), or if the queue cannot
+	/// be read.
 	pub fn quarantined(&self, range: RangeInclusive<u64>) -> Result<HashSet<u64>> {
 		match self {
 			Self::Sqlite(db) => Ok(db
@@ -357,20 +381,23 @@ impl Reader {
 	}
 }
 
+/// How much the queue holds, from [`Reader::usage`].
 #[derive(Debug)]
 pub struct SpoolUsage {
 	/// Payload bytes, which the capture quota limits.
 	pub bytes: u64,
 	/// Size of the database and its WAL on disk.
 	pub file_bytes: u64,
+	/// The oldest message in the queue, or `None` if the queue is empty.
 	pub oldest: Option<Retained>,
 }
 
 /// Which message the spool still has, without what is in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Retained {
+	/// The number of the message in the queue.
 	pub sequence: u64,
-	/// In Unix seconds.
+	/// When it was received, in Unix seconds by the clock of the listener.
 	pub captured_at: i64,
 }
 

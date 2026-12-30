@@ -1,4 +1,135 @@
-//! Explicit quiesced backups. This never stops services or activates a restore.
+//! Backs up the material catalog together with the commanders' archives, and restores them.
+//!
+//! [`backup`] writes a *bundle*, a new folder, and [`restore`] fills an empty database and
+//! new archive folders from it. The commands `runtime backup` and `runtime restore` of
+//! [`operator`](crate::operator) call them. Both must run on the computer of the PostgreSQL
+//! server, and the archive folders must be there too.
+//!
+//! The database and an archive belong together: the database knows which journal record is
+//! in which file of the archive. So they are only saved together, while nothing writes to
+//! either.
+//!
+//! # What it can save
+//!
+//! Only a database that has no other schemas than those in the
+//! [crate documentation](crate#which-data). A database that also has the galaxy data or the
+//! accounts is refused as a whole. This crate has no backup for such a database. Other tools
+//! save the other schemas:
+//!
+//! - `scripts/galaxy-backup.py` saves and restores the galaxy data, the schemas `galaxy` and
+//!   `edda_galaxy`.
+//! - `pg_dump --format=custom --schema=edd_account` saves the accounts, with the paired
+//!   collectors, bookmarks and colony plans.
+//!
+//! It is also only for a small database: `pg_dump` and `pg_restore` may take at most 60
+//! seconds each.
+//!
+//! An archive without an index in PostgreSQL does not need this module. Copy its folder
+//! while the server is stopped. Commanders that were added by paired collectors have such
+//! archives, in the folder `commanders_dir` of the server's settings.
+//!
+//! # What a bundle contains
+//!
+//! - `manifest.json`: what was saved, with sizes and SHA-256 digests. It also has the
+//!   `backup_id` and the authority of each commander, which a restore needs.
+//! - `database.dump`: the database, as `pg_dump` writes it in its custom format.
+//! - `archive`: a copy of the archive folder. If there are several commanders, this is that
+//!   of the one who was enrolled first, and each other one has a folder
+//!   `archive-PROFILE_ID`.
+//!
+//! It does not contain the following. Keep what you need of it in another place:
+//!
+//! - the settings of Eddington, and the files that they name, such as tokens,
+//! - the logins of the services, with their passwords and their right to connect. A
+//!   restore creates only the roles that cannot log in,
+//! - the settings of the PostgreSQL server,
+//! - the source files that were downloaded for imports,
+//! - journal lines that a collector has not sent yet.
+//!
+//! # Making a backup
+//!
+//! Connect as the user who owns the database. A superuser who does not own it is refused. A
+//! backup and a restore also read settings of the PostgreSQL server that only superusers and
+//! members of the role `pg_read_all_settings` can see.
+//!
+//! 1. Stop every program that uses the database or an archive. The backup is refused
+//!    while another client is connected, an archive is locked, or an import is running. The
+//!    journal of each commander must have arrived without a gap and be processed to its
+//!    end.
+//! 2. Choose [`BackupLimits`] that are large enough, but not much larger, since the space
+//!    for them must be free.
+//! 3. If logins of a commander have the right to connect by name, list them in
+//!    [`BackupOptions::service_connect`].
+//! 4. Call [`backup`].
+//!
+//! # Restoring
+//!
+//! These are all steps up to a running server. The commands are those of
+//! `eddington catalog --database NAME runtime`.
+//!
+//! 1. Create an empty database whose name is `edda_restore_` or `edd_restore_` and 32
+//!    hexadecimal digits. Its owner must have the same name as the user who made the backup,
+//!    and the PostgreSQL server the same major version. Nobody else may have been granted
+//!    rights to it.
+//! 2. Call [`restore`]. It creates the archive folders, and the roles that are missing. The
+//!    logins of the services do not have to exist yet.
+//! 3. If the bundle has commanders, each archive now contains the file
+//!    `.restore-incomplete`, and the server refuses to use it. For each commander, call
+//!    [`rebind_commander_physical`](crate::commander_operator::rebind_commander_physical),
+//!    or `commander rebind-physical`. It gives the copy an authority of its own and removes
+//!    the file. The old authority is the file `.commander-authority` in the commander's
+//!    folder of the bundle. Keep the new one, which is in the report.
+//! 4. Grant the [right to connect](crate#the-right-to-connect) again. The restore has taken it
+//!    away from everybody but the owner of the database.
+//! 5. Call [`authorize_login`](crate::authorize_login) and
+//!    [`authorize_commander_login`](crate::authorize_commander_login) for each login. They
+//!    create those that are missing. Then set up how the logins authenticate.
+//! 6. If there are imports, call `resource-observe`, since the old measurement does not
+//!    count any more. If the computer, the PostgreSQL server or the folders are others than
+//!    before, call `resource-configure` first. The files that were registered for imports count
+//!    as missing until each is registered again with `eddington import-work register`. A scan by
+//!    `eddington broad-scan` that was not finished needs its command `review-restored`.
+//! 7. Change the settings of the server: `data_dir` of each commander is the restored
+//!    folder, and the file of `commander_sql_config` needs the new authority and the new
+//!    database. Change the database in the settings of the other services too. Then start
+//!    them. The database can keep its name. You can also rename it before, but the name must
+//!    still begin with `edda` or `edd` and then `-` or `_`.
+//!
+//! Neither function starts or stops a service, and neither changes the original database.
+//!
+//! A collector does not send lines again that the server confirmed after the backup. If
+//! there are such lines, the restored archive has a gap. The server still stores later
+//! lines, up to 100,000 numbers after the last line before the gap, but the state of the
+//! commander no longer changes. To go on, the collector must begin a new stream, for a new
+//! archive. The crate `edd-collector` describes this.
+//!
+//! # Trust
+//!
+//! Restore only bundles that you trust. PostgreSQL runs the SQL in them with the rights of
+//! the operator. The digests show damage, but anybody who can change a bundle can also
+//! change the digests.
+//!
+//! # Example
+//!
+//! The limits are often read from a file. All of them are required there:
+//!
+//! ```
+//! use edd_runtime::backup::BackupLimits;
+//!
+//! let limits: BackupLimits = serde_json::from_str(r#"{
+//!     "max_database_bytes": 2147483648,
+//!     "max_dump_bytes": 1073741824,
+//!     "max_archive_bytes": 268435456,
+//!     "max_file_bytes": 16777216,
+//!     "max_files": 4096,
+//!     "max_records": 100000,
+//!     "tool_seconds": 60,
+//!     "min_free_bytes": 1073741824,
+//!     "restore_growth_factor": 4
+//! }"#)?;
+//! assert_eq!(limits.max_files, BackupLimits::default().max_files);
+//! # Ok::<(), serde_json::Error>(())
+//! ```
 use crate::RoleSet;
 use anyhow::{Context, Result, ensure};
 use edd_commander::{BackupSnapshot, CommanderRoles, EnrolledCommander, RebindLimits};
@@ -50,17 +181,54 @@ async fn metadata_scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, s
 	Ok(tx)
 }
 
+/// How large a backup or a restore may become, and how long its steps may take.
+///
+/// They keep a backup from filling the disk. If something exceeds a limit, the function
+/// fails. It leaves nothing out to stay within them. As JSON, all fields are required.
+///
+/// The [default](Self::default) suits a small database.
+///
+/// # Free space
+///
+/// Both functions check the free space, and refuse to write if it is less than:
+///
+/// - For a backup, on the disk of [`BackupOptions::output_dir`]: `max_dump_bytes`, plus
+///   `max_archive_bytes` for each commander, plus `min_free_bytes` and 9 MiB. Without a
+///   commander, the one archive counts.
+/// - For a restore, on the disk of each new archive folder: `max_dump_bytes`, plus
+///   `max_archive_bytes`, plus `min_free_bytes` and 9 MiB.
+/// - For a restore, on the disk of PostgreSQL: the size of the original database, times
+///   `restore_growth_factor`, plus `min_free_bytes`. If the first archive folder is on the
+///   same disk, both amounts are added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackupLimits {
+	/// The most bytes of the original database, with its indexes: 1 MiB to 128 GiB. By default
+	/// 256 MiB.
 	pub max_database_bytes: u64,
+	/// The most bytes of `database.dump`: 1 MiB to 128 GiB. By default 128 MiB.
 	pub max_dump_bytes: u64,
+	/// The most bytes of one commander's archive: 1 byte to 128 GiB. By default 64 MiB.
 	pub max_archive_bytes: u64,
+	/// The most bytes of one file in an archive: 1 byte to 64 MiB. By default 16 MiB.
 	pub max_file_bytes: u64,
+	/// The most files in one commander's archive: 1 to 32,768. By default 4,096.
 	pub max_files: u32,
+	/// The most journal records in one commander's archive: 1 to 1,000,000. By default
+	/// 100,000.
 	pub max_records: u32,
+	/// How long `pg_dump` or `pg_restore` may take, in seconds: 1 to 60. By default 60.
+	///
+	/// A database that needs longer cannot be saved with this module. Comparing a commander's
+	/// archive with the database has the same limit.
 	pub tool_seconds: u32,
+	/// The bytes that must stay free on a disk beside what is needed: 1 byte to 1 TiB. By
+	/// default 64 MiB.
 	pub min_free_bytes: u64,
+	/// How much larger than the original database the restored one may be while it is written:
+	/// 1 to 16 times. By default 4.
+	///
+	/// A restore needs that much free space on the disk of PostgreSQL. A backup ignores it.
 	pub restore_growth_factor: u32,
 }
 impl Default for BackupLimits {
@@ -98,33 +266,74 @@ impl BackupLimits {
 		Ok(())
 	}
 }
+/// Where the tools of PostgreSQL are, and how they reach the server.
+///
+/// `pg_dump` and `pg_restore` connect through the Unix socket as the operator, without a
+/// password, so the server must allow this. The connection that is passed to [`backup`]
+/// or [`restore`] must also use a Unix socket of this server. The environment variable
+/// `PGOPTIONS` must not be set.
 #[derive(Debug, Clone)]
 pub struct LocalTools {
+	/// The folder with `pg_dump` and `pg_restore`, of the same major version as the server.
+	///
+	/// A symbolic link inside the folder is accepted only if it leads to a file in this folder.
 	pub bin_dir: PathBuf,
+	/// The folder of the Unix socket on which the server listens.
 	pub socket_dir: PathBuf,
+	/// The operator's assurance that the server runs on this computer.
+	///
+	/// A socket can be forwarded from another computer, and the program cannot detect that. It
+	/// would then check the free space of the wrong disk. `false` is refused.
 	pub same_host_untunneled_unix_socket: bool,
 }
+/// What [`backup`] saves, and where it writes the bundle.
 #[derive(Debug)]
 pub struct BackupOptions {
+	/// The tools of PostgreSQL, and how to reach the server.
 	pub local: LocalTools,
-	/// The archive of the only commander, or of the one that was enrolled first.
+	/// The archive folder of the only commander, or of the one that was enrolled first: the
+	/// `data_dir` of the server's settings.
+	///
+	/// It is needed even if the database has no commander. Then it is the archive of a server
+	/// that works without an index, and it is copied too. Other users must not have access to
+	/// the folder.
 	pub archive_dir: PathBuf,
-	/// The archives of all other commanders.
+	/// The archive folders of all other commanders, at most 15. None may be missing.
 	pub further: Vec<CommanderArchive>,
+	/// The folder to create for the bundle.
+	///
+	/// It must not exist yet. Other users must not have access to the folder that contains it.
 	pub output_dir: PathBuf,
+	/// The limits, such as for the size of the bundle.
 	pub limits: BackupLimits,
-	/// Commander service logins that may keep CONNECT on the source database.
-	/// The backup leaves those grants out, and a restore does not recreate them.
-	/// Without this, such a grant makes the backup fail. One for each commander.
+	/// The logins of the commanders' services that were granted the right to connect to this
+	/// database by name, at most one entry for each commander.
+	///
+	/// The backup fails if any login has this right by name and is not listed. Those for the
+	/// public data cannot be listed: grant the right to their
+	/// [capability role](crate#the-right-to-connect) instead. A right that comes from a role
+	/// or from `PUBLIC` is no problem. The bundle does not contain this right, so the listed
+	/// logins cannot connect to a restored database.
 	pub service_connect: Vec<CommanderServiceConnect>,
 }
+/// What [`restore`] reads, and where it puts the archives.
+///
+/// The database is not named here. It is the one of the connection.
 #[derive(Debug)]
 pub struct RestoreOptions {
+	/// The tools of PostgreSQL, and how to reach the server.
 	pub local: LocalTools,
+	/// The folder that [`backup`] has created. It is only read.
 	pub bundle_dir: PathBuf,
+	/// The archive folder to create, for the only commander or the one that was enrolled
+	/// first.
+	///
+	/// It must not exist yet. Other users must not have access to the folder that contains
+	/// it.
 	pub archive_dir: PathBuf,
-	/// Where to put the archives of all commanders but the first.
+	/// The archive folders to create for all other commanders in the bundle.
 	pub further: Vec<CommanderArchive>,
+	/// The limits. The bundle must fit into them, whichever were used to make it.
 	pub limits: BackupLimits,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -367,11 +576,31 @@ fn further_sources<'a>(
 		.collect()
 }
 
-/// Writes a bundle of the quiesced database and raw archive to a new directory.
+/// Saves the database and the archives in a new folder.
+///
+/// See the [module documentation](self#making-a-backup) for what to do before. `db` is a
+/// connection of the operator without an open transaction. It must be the only connection
+/// to the database.
+///
+/// The bundle appears under its name only when it is complete. Before that it has a
+/// temporary name in the same folder. The archives are compared with the database, so a
+/// damaged archive makes the backup fail. The result is a report. Its `backup_id` is also in
+/// the bundle.
 ///
 /// # Errors
-/// Returns an error if the service-CONNECT authorization is invalid, or if backup
-/// preflight, snapshot reads, tool execution, or artifact publication fails.
+///
+/// Returns an error, for example, if
+///
+/// - another client is connected to the database, an archive is in use, or an import or a
+///   download is not finished,
+/// - the output folder exists already, or there is not enough free space,
+/// - an archive is missing, belongs to another commander, or differs from the database,
+/// - an archive has unexpected files, or other users have access to it,
+/// - the database has other schemas than those of this crate, or its roles have other
+///   rights than they should,
+/// - a login has the right to connect by name and is not in
+///   [`BackupOptions::service_connect`],
+/// - something exceeds [`BackupOptions::limits`].
 #[expect(
 	clippy::too_many_lines,
 	reason = "locks, one exported snapshot, artifact checks, and durable publication share a single backup workflow"
@@ -892,11 +1121,33 @@ fn validate_entries(entries: &[Entry], companion: bool, limits: &BackupLimits) -
 	Ok(())
 }
 
-/// Restores a backup into an empty database and new archive directories.
+/// Restores a bundle into an empty database and new archive folders.
+///
+/// See the module documentation for [what to do before and after](self#restoring), and for
+/// [which bundles to trust](self#trust). `db` is a connection of the operator to the empty
+/// database, without an open transaction. It must be the only one.
+///
+/// Afterwards, the function compares the archives, the commanders, the applied migrations
+/// and the roles with the bundle. The rows of the catalog are not compared one by one. The
+/// result is a report.
+/// Its `status` is `restored_commander_quarantined` if the bundle has commanders, who all
+/// need a rebind, and otherwise `restored_offline`.
+///
+/// If it fails after it has begun to write, the new folders and the content of the
+/// database can stay, for the operator to look at. Delete both before you try again.
 ///
 /// # Errors
-/// Returns an error if verification, restore preflight, tool execution, or post-restore
-/// checks fail.
+///
+/// Returns an error, for example, if
+///
+/// - the database is not empty, has the wrong name or owner, or other clients are
+///   connected,
+/// - the PostgreSQL server has another major version than that of the original,
+/// - an archive folder exists already, or there is not enough free space,
+/// - the bundle is damaged, or something in it exceeds [`RestoreOptions::limits`],
+/// - a role of the bundle exists already and can log in, has a special right such as
+///   creating databases, or belongs to another role,
+/// - the result differs from the bundle.
 #[expect(
 	clippy::too_many_lines,
 	reason = "the restore quarantine stays in force across preflight, database restore, and durable postflight"

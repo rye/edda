@@ -43,7 +43,14 @@ impl Stats {
 	}
 }
 
-/// Read capture telemetry without accessing the spool or blocking on its writer.
+/// A handle to read how a [`Listener`](crate::Listener) is doing, at any time and without waiting
+/// for it.
+///
+/// Get it from [`Listener::status`](crate::Listener::status). It keeps working after the listener
+/// has ended. A program that starts listeners again and again can use one handle for all of them
+/// with [`Listener::with_status`](crate::Listener::with_status). It then tells the handle about
+/// its plans with [`retry_scheduled`](Self::retry_scheduled) and
+/// [`retry_started`](Self::retry_started). A clone refers to the same status.
 #[derive(Clone, Default)]
 pub struct CaptureStatus(pub(super) Arc<Stats>);
 
@@ -62,19 +69,39 @@ pub(super) struct RetryStatus {
 	pub(super) storage_retrying_since: Option<Timestamp>,
 }
 
+/// The state of capture at one moment, from [`CaptureStatus::snapshot`].
+///
+/// The numbers count from the creation of the status handle, across all listeners that use it.
 #[derive(Debug, serde::Serialize)]
 pub struct Snapshot {
+	/// Whether the thread of a listener is running.
 	pub running: bool,
+	/// Whether the listener is connected to EDDN and has subscribed to its messages.
 	pub connected: bool,
+	/// When the last message arrived, by the clock of this computer.
+	///
+	/// `None` if none has arrived yet.
 	pub last_frame_at: Option<Timestamp>,
+	/// How many bytes have been received and are not processed yet. They are only in memory.
 	pub channel_depth_bytes: usize,
+	/// How many received messages were lost, for example because the buffer was full or capture gave
+	/// up on storage.
 	pub dropped_messages: usize,
+	/// How often messages may have been lost.
+	///
+	/// This counts lost connections and unreadable messages too, so it is not a number of messages.
 	pub loss_events: usize,
+	/// Whether the last attempt failed and no new one has started since.
 	pub failed: bool,
+	/// Why the last failed attempt ended. It stays when a new attempt starts.
 	pub last_error: Option<String>,
+	/// How often a new attempt was started after a failure.
 	pub restarts: usize,
+	/// When the next attempt is planned, or `None` if none is planned.
 	pub next_retry_at: Option<Timestamp>,
-	/// Start of the storage failure that running capture is waiting out.
+	/// Since when storage has refused to write. The listener is trying again.
+	///
+	/// `None` if storage works.
 	pub storage_retrying_since: Option<Timestamp>,
 }
 
@@ -104,7 +131,9 @@ impl CaptureStatus {
 			storage_retrying_since: retry.storage_retrying_since,
 		}
 	}
-	/// Publish failure information for a host that supervises capture.
+	/// Records that an attempt has failed and when the next one is planned.
+	///
+	/// The program that runs the listeners calls this. A listener does not do it itself.
 	///
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.

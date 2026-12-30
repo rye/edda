@@ -1,11 +1,16 @@
 use anyhow::{Context, Result, ensure};
 
-/// Sends a signal to a child process of the test. Pass what `Child::id` returns;
-/// Tokio returns nothing once the child has been waited for, and its PID can then
-/// belong to another process.
+/// Sends a signal, for example `libc::SIGTERM`, to a child process of the test.
+///
+/// Pass what `Child::id` of Tokio returns. That is `None` once the child has been waited
+/// for, because its process ID can then belong to another process. With a child of the
+/// standard library, pass `Some(child.id())`, and only before you wait for it.
+///
+/// The signal goes to this process alone, not to those that it started. The function does
+/// not wait for an effect.
 ///
 /// # Errors
-/// Returns an error if the child has ended or the signal can't be sent.
+/// Returns an error if `child` is `None` or zero, or the system refuses to send the signal.
 pub fn signal(child: Option<u32>, signal: i32) -> Result<()> {
 	let pid = i32::try_from(child.context("the child has already exited")?)?;
 	ensure!(pid > 0, "a child has a positive PID");

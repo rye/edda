@@ -10,6 +10,23 @@ use tokio::{
 	task::JoinHandle,
 };
 
+/// A mail server for one test, which keeps what it receives instead of delivering it.
+///
+/// It listens on 127.0.0.1 and speaks plain SMTP, without encryption. It accepts any
+/// sender and recipient, unless told to [`refuse`](Self::refuse). Each message goes into an
+/// inbox in memory, from which [`next`](Self::next) and [`take`](Self::take) remove it.
+///
+/// It accepts no more connections after it was dropped.
+///
+/// ```
+/// use edd_test_support::Mail;
+///
+/// let mail = Mail {
+///     to: "player@example.com".into(),
+///     text: "Subject: Sign in\n\nOpen https://example.com/#synthetic today.\n".into(),
+/// };
+/// assert_eq!(mail.word("https://"), Some("https://example.com/#synthetic"));
+/// ```
 #[derive(Debug)]
 pub struct MailServer {
 	port: u16,
@@ -18,16 +35,21 @@ pub struct MailServer {
 	server: JoinHandle<()>,
 }
 
+/// A message that a [`MailServer`] received.
 #[derive(Clone, Debug, Default)]
 pub struct Mail {
-	/// The address in angle brackets.
+	/// The address of the recipient, without angle brackets or a name. It comes from the
+	/// SMTP command, not from the `To` header. If there were several, it is the last one.
 	pub to: String,
-	/// Headers and text, with plain line ends.
+	/// The headers, an empty line and the text, as they were sent. Lines end with `\n`.
+	/// Encoded parts are not decoded.
 	pub text: String,
 }
 
 impl Mail {
-	/// The first word that starts with `prefix`, such as a link.
+	/// The first word that starts with `prefix`, for example a link.
+	///
+	/// Words are separated by whitespace, and the headers are searched too.
 	#[must_use]
 	pub fn word(&self, prefix: &str) -> Option<&str> {
 		self.text
@@ -37,10 +59,12 @@ impl Mail {
 }
 
 impl MailServer {
-	/// Starts a mail server on a free port of this computer.
+	/// Starts a mail server on a free port of 127.0.0.1.
+	///
+	/// It runs as a task of the current Tokio runtime.
 	///
 	/// # Errors
-	/// Returns an error if no port is free.
+	/// Returns an error if no port can be opened.
 	pub async fn start() -> Result<Self> {
 		let listener = TcpListener::bind("127.0.0.1:0").await?;
 		let port = listener.local_addr()?.port();
@@ -64,20 +88,23 @@ impl MailServer {
 		})
 	}
 
+	/// The port that it listens on, for the settings of the code under test.
 	#[must_use]
 	pub fn port(&self) -> u16 {
 		self.port
 	}
 
-	/// Whether to refuse every recipient from now on.
+	/// Sets whether the server refuses every recipient from now on, with status 550.
+	///
+	/// It does not at first. Use it to test what happens when a message can't be delivered.
 	pub fn refuse(&self, refuses: bool) {
 		self.refuses.store(refuses, Ordering::Relaxed);
 	}
 
-	/// Waits for the next message, and takes it out of the inbox.
+	/// Takes the oldest message out of the inbox, and waits for one if it is empty.
 	///
 	/// # Errors
-	/// Returns an error if none arrives within a few seconds.
+	/// Returns an error if none arrives within about 5 seconds.
 	pub async fn next(&self) -> Result<Mail> {
 		for _ in 0..200 {
 			if let Some(mail) = self.take() {
@@ -88,7 +115,7 @@ impl MailServer {
 		anyhow::bail!("no message arrived")
 	}
 
-	/// The oldest message, if there is one.
+	/// Takes the oldest message out of the inbox, or returns `None` if it is empty now.
 	#[must_use]
 	pub fn take(&self) -> Option<Mail> {
 		let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);

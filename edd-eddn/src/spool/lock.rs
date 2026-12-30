@@ -7,7 +7,10 @@ use std::{
 	sync::Arc,
 };
 
-/// Exclusive ownership of one capture spool, shared with its writer.
+/// The right to write new messages and capture events to one spool.
+///
+/// One process at a time can have it. A clone shares the same lock, which ends when the last
+/// clone is dropped. A [`Queue`](super::Queue) keeps one.
 #[derive(Debug, Clone)]
 pub struct CaptureLock {
 	pub(super) root: PathBuf,

@@ -1,10 +1,22 @@
-//! Durable ledger of projection outcomes, kept apart from the capture spool so
-//! the capture process never waits for it.
+//! A ledger of what became of each message, so that handled messages can be deleted.
 //!
-//! The ledger answers one question for cleanup: may this acknowledged message
-//! be deleted? Only a sequence inside a recorded range and without a `held`
-//! row may. A sequence no ledger-aware worker processed is in no range, so it
-//! reads as untracked and is kept.
+//! The worker writes it, in the file [`FILE`] of the spool. The listener does not use it, so it
+//! never waits for it.
+//!
+//! The ledger answers one question for [`retention`](crate::retention): may this acknowledged
+//! message be deleted? It keeps the ranges of sequences that have an outcome, and a list of the
+//! messages that are **held**. A message in a range that is not held can go. A message outside
+//! the ranges is *untracked*: nothing is known about it, so it stays.
+//!
+//! For each kind of message and outcome the ledger also keeps a count. The counts remain when
+//! the messages are deleted.
+//!
+//! # Order of the calls
+//!
+//! The worker opens the ledger with [`Ledger::open`] and makes sure with
+//! [`Ledger::check_queue`] that it belongs to the queue. After each batch of work it calls
+//! [`Ledger::commit`], and only then writes the acknowledgment. A program that only reads uses
+//! [`Ledger::open_existing`].
 mod rejections;
 pub use rejections::{Rejection, RejectionSample};
 
@@ -26,6 +38,7 @@ use std::{
 	time::Duration,
 };
 
+/// The name of the ledger's file in the spool.
 pub const FILE: &str = "outcomes.sqlite";
 const UNFINISHED: &str = "outcomes.new";
 const APPLICATION_ID: i64 = 1_162_105_167;
@@ -36,27 +49,51 @@ const SCHEMA: &str = include_str!("outcomes.sql");
 /// Distinct kinds kept; further ones are counted under [`OTHER`], so hostile
 /// schema or event names cannot grow the ledger.
 const MAX_KINDS: i64 = 512;
+/// The schema name under which further kinds are counted when the ledger already has 512.
+///
+/// The names come from the messages of strangers, so their number has to have a limit.
 pub const OTHER: &str = "(other)";
 const NAME_BYTES: usize = 96;
 const REASON_BYTES: usize = 256;
 
-/// The outcome of one processed message.
+/// What the worker decided about a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Classification {
+	/// The message was used, or its data waits in the worker's database until it can be used.
 	Applied,
+	/// The same message was already used before.
+	///
+	/// The worker in `edd-galaxy-sync` does not use this outcome at present.
 	Duplicate,
+	/// The message has nothing that the worker stores. The reason says why.
 	Ignored,
-	/// The reported location contradicts the system address or stored identity.
+	/// The name or position of the system does not fit its address, or its name is not the one that
+	/// is stored for this address.
 	IdentityConflict,
+	/// The message was only a test of a sender.
+	///
+	/// This is rare, because the listener drops messages with a test schema before the queue.
 	TestMessage,
+	/// This version of the worker does not know the schema of the message.
 	UnsupportedSchema,
+	/// This version of the worker does not know the event in the message.
 	UnsupportedEvent,
+	/// The message is about a system or a station that the worker does not know, and its data could
+	/// not wait in the worker's database either.
 	Deferred,
+	/// The message is about something that the worker was not asked to collect.
+	///
+	/// The worker in `edd-galaxy-sync` does not use this outcome at present.
 	OutsideScope,
+	/// The worker could not use the content of the message, or the database refused its data.
+	///
+	/// The message itself is valid JSON. One that the listener cannot read never gets a sequence
+	/// or an outcome.
 	Rejected,
 }
 
 impl Classification {
+	/// All outcomes.
 	pub const ALL: [Self; 10] = [
 		Self::Applied,
 		Self::Duplicate,
@@ -70,6 +107,7 @@ impl Classification {
 		Self::Rejected,
 	];
 
+	/// The name of the outcome in the ledger and in reports.
 	#[must_use]
 	pub fn as_str(self) -> &'static str {
 		match self {
@@ -86,13 +124,20 @@ impl Classification {
 		}
 	}
 
+	/// The outcome with this name, or `None` if there is no such outcome.
 	#[must_use]
 	pub fn parse(text: &str) -> Option<Self> {
 		Self::ALL.into_iter().find(|value| value.as_str() == text)
 	}
 
-	/// The message still carries information the projection lacks, so it is
-	/// kept until it is replayed or explicitly discarded.
+	/// Whether a message with this outcome stays in the queue.
+	///
+	/// This is so for [`UnsupportedSchema`](Self::UnsupportedSchema),
+	/// [`UnsupportedEvent`](Self::UnsupportedEvent), [`Deferred`](Self::Deferred) and
+	/// [`Rejected`](Self::Rejected).
+	///
+	/// Such a message still has information that was not used. It is kept until it is replayed with
+	/// another outcome, or until somebody discards it.
 	#[must_use]
 	pub fn held(self) -> bool {
 		matches!(
@@ -108,61 +153,96 @@ impl FromSql for Classification {
 	}
 }
 
-/// One message's outcome. `reason` is a short fixed word for an ignored
-/// message and an error text for a rejected one.
+/// The outcome of one message, as the worker records it with [`Ledger::commit`].
+///
+/// The names and the reason are shortened when they are stored.
 #[derive(Clone, Debug)]
 pub struct Entry {
+	/// The number of the message in the queue.
 	pub sequence: u64,
+	/// The address of the EDDN schema that the message names, or `None` if that is not known.
 	pub schema: Option<String>,
+	/// The name of the event in the message, for example `Docked`. `None` if it has none or it is not
+	/// known.
 	pub event: Option<String>,
+	/// What was decided.
 	pub classification: Classification,
+	/// Why: a short fixed text for an ignored message, and an error text for a rejected one.
 	pub reason: Option<String>,
+	/// The size of the message in the queue, in bytes.
 	pub bytes: u64,
-	/// Capture time in Unix seconds.
+	/// When the message was received, in Unix seconds by the clock of the listener.
 	pub captured_at: i64,
 	/// The payload's SHA-256, which ties the ledger to its queue.
 	pub checksum: [u8; 32],
 }
 
+/// A message that stays in the queue although it is acknowledged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
+	/// The number of the message in the queue.
 	pub sequence: u64,
+	/// The schema of the message, as in [`Entry::schema`].
 	pub schema: Option<String>,
+	/// The event of the message, as in [`Entry::event`].
 	pub event: Option<String>,
+	/// Why it is held. [`Classification::held`] is `true` for this value.
 	pub classification: Classification,
+	/// The text from [`Entry::reason`]. It can contain parts of the message.
 	pub reason: Option<String>,
 }
 
+/// How many messages there were of one schema and event with one outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kind {
+	/// The schema, or [`OTHER`] for the kinds that have no count of their own.
 	pub schema: Option<String>,
+	/// The event of these messages, as in [`Entry::event`].
 	pub event: Option<String>,
+	/// What was decided about them.
 	pub classification: Classification,
+	/// Why, if the outcome has a reason. For rejected messages it is a short code, or `None` if the
+	/// error has no code.
 	pub reason: Option<String>,
+	/// How many messages were counted, including deleted ones.
 	pub messages: u64,
+	/// How many of them are still held.
 	pub held: u64,
+	/// The highest sequence among them.
 	pub last_sequence: u64,
+	/// When that message was received, in Unix seconds by the clock of the listener.
 	pub last_at: i64,
 }
 
+/// The sums over all kinds, from [`Ledger::totals`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
-	/// Messages by classification; each tracked message is counted once.
+	/// How many messages had each outcome, by its [name](Classification::as_str).
+	///
+	/// Each recorded message is counted once, and deleted ones stay in the count.
 	pub counts: BTreeMap<String, u64>,
+	/// How many messages are held now.
 	pub held: u64,
+	/// How many bytes the held messages take in the queue.
 	pub held_bytes: u64,
+	/// The lowest sequence with an outcome, or `None` if the ledger is empty.
 	pub tracked_from: Option<u64>,
 }
 
+/// What the ledger says about deleting one message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
-	/// Recorded and not held: cleanup may delete it once acknowledged and old.
+	/// It has an outcome and is not held. Retention can delete it when it is acknowledged and old
+	/// enough.
 	Disposable,
+	/// It is held and stays.
 	Held,
+	/// It has no outcome, so nobody knows whether it was used. It stays.
 	Untracked,
 }
 
-/// Ledger evidence for one span of sequences, read in one snapshot.
+/// What the ledger says about one range of sequences, read at one moment by
+/// [`Ledger::window`].
 #[derive(Debug)]
 pub struct Window {
 	recorded: Vec<(u64, u64)>,
@@ -170,6 +250,10 @@ pub struct Window {
 }
 
 impl Window {
+	/// What the ledger says about one message.
+	///
+	/// Ask only for sequences in the range that the window was read for. Others can look untracked
+	/// although they are not.
 	#[must_use]
 	pub fn standing(&self, sequence: u64) -> Standing {
 		if self.held.contains(&sequence) {
@@ -184,6 +268,9 @@ impl Window {
 	}
 }
 
+/// An open ledger of outcomes.
+///
+/// One process at a time should write to it. Others can read it meanwhile.
 pub struct Ledger {
 	db: Connection,
 }
@@ -232,7 +319,7 @@ fn remove_unfinished(root: &Path) -> Result<()> {
 }
 
 impl Ledger {
-	/// Open the ledger, creating it if absent.
+	/// Opens the ledger of a spool, or creates an empty one.
 	///
 	/// # Errors
 	/// Returns an error if the file is a symlink, has another format, or cannot be opened.
@@ -264,7 +351,7 @@ impl Ledger {
 		Self::open_existing(root)?.context("new outcome ledger is missing")
 	}
 
-	/// Open the ledger if one exists, without creating it.
+	/// Opens the ledger of a spool, or returns `None` if there is none.
 	///
 	/// # Errors
 	/// Returns an error if the ledger exists but is unreadable.
@@ -310,9 +397,12 @@ impl Ledger {
 		Ok(Self { db })
 	}
 
-	/// Make everything in the ledger durable, including an earlier commit that
-	/// took effect although it reported an error. Repeating that batch finds
-	/// nothing to write, so it would not sync anything itself.
+	/// Makes sure that everything in the ledger is on the disk.
+	///
+	/// Call it before you write the acknowledgment if an earlier [`commit`](Self::commit) reported
+	/// an error, or if the program has just opened the ledger again after a crash. The earlier
+	/// batch can be in the ledger although it is not safely on the disk, and repeating it would
+	/// find nothing to write.
 	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be synced.
@@ -320,9 +410,11 @@ impl Ledger {
 		spool::confirm(&self.db)
 	}
 
-	/// Commit a batch durably. Repeating a sequence never counts it twice: a
-	/// held message moves to its new outcome, and any other recorded message
-	/// keeps its first one.
+	/// Records the outcomes of a batch of messages and writes them to the disk.
+	///
+	/// A sequence can be repeated and is never counted twice. A held message gets its new outcome.
+	/// Any other recorded message keeps its first one, but it becomes held if the new outcome is
+	/// one that [holds](Classification::held) messages.
 	///
 	/// # Errors
 	/// Returns an error if the batch cannot be committed; none of it is then recorded.
@@ -355,7 +447,7 @@ impl Ledger {
 	/// That can be an older copy restored beside them. Capture numbers such a copy's new
 	/// messages with sequences that are already acknowledged and recorded.
 	///
-	/// A legacy queue is not checked.
+	/// A queue in the [earlier format](crate::spool) is not checked.
 	///
 	/// # Errors
 	/// Returns an error if the queue is another one or cannot be read.
@@ -507,7 +599,7 @@ impl Ledger {
 			.collect::<rusqlite::Result<_>>()?)
 	}
 
-	/// Totals over at most `MAX_KINDS` counter rows; never counts messages.
+	/// The sums over all kinds. This is quick, because the ledger keeps counters.
 	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be read.

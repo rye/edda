@@ -216,9 +216,11 @@ impl Writer {
 	}
 }
 
-/// Copies of messages whose projection failed, kept for diagnosis. The message
-/// itself stays in the queue, held by the outcome ledger, so a copy that
-/// cannot be written without delaying capture is skipped.
+/// Keeps copies of messages that the worker could not use, with the error, so that people can
+/// look at them.
+///
+/// The message itself stays in the queue, because its outcome is held. The copy is only an
+/// extra: if it cannot be written without delaying the listener, it is left out.
 pub struct Quarantine(Connections);
 
 impl std::fmt::Debug for Quarantine {
@@ -230,20 +232,22 @@ impl std::fmt::Debug for Quarantine {
 impl Quarantine {
 	const PATIENCE: Duration = Duration::from_secs(2);
 
+	/// For a program that uses the queue in no other way.
 	#[must_use]
 	pub fn new(root: &Path) -> Self {
 		Self::sharing(&Connections::new(root))
 	}
 
-	/// Close this connection together with the others of the process.
+	/// For a worker, so that this connection closes together with the others of the process.
 	#[must_use]
 	pub fn sharing(connections: &Connections) -> Self {
 		Self(connections.clone())
 	}
 
-	/// Store a copy and its error report. Returns whether it was stored.
-	/// Storing the same payload again replaces its report, so a failed call may
-	/// be repeated.
+	/// Stores a copy of a message and a report of its error. Returns whether it was stored.
+	///
+	/// `raw` is the payload from the queue. Storing the same payload again replaces its report, so a
+	/// failed call may be repeated.
 	///
 	/// # Errors
 	/// Returns an error if the write fails or a different payload is stored

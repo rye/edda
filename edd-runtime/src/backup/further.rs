@@ -11,10 +11,15 @@ use edd_commander::EnrolledCommander;
 use edd_domain::CommanderId;
 use uuid::Uuid;
 
-/// Where the archive of a further commander is, or will be after a restore.
+/// The archive folder of one commander, for a database with several.
+///
+/// It is for every commander but the one that was enrolled first. See
+/// [`BackupOptions::further`](super::BackupOptions::further).
 #[derive(Debug, Clone)]
 pub struct CommanderArchive {
+	/// The commander.
 	pub commander_id: CommanderId,
+	/// The folder. A backup reads it. A restore creates it, so it must not exist then.
 	pub archive_dir: PathBuf,
 }
 

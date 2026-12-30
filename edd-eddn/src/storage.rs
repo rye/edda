@@ -1,3 +1,15 @@
+//! Small helpers for the files of a spool: safe replacement, locks and the acknowledgment.
+//!
+//! A worker needs [`ack`] and [`atomic`] for its acknowledgment. The other functions serve the
+//! rest of this crate and its command-line tools.
+//!
+//! A file that another program can read at any time is never changed in place. [`atomic`] writes
+//! a new file beside it and then renames it, so a reader finds either the old or the new
+//! content, also after a crash.
+//!
+//! The locks are locks of the operating system on files that are otherwise empty. They end with
+//! the process that holds them. The file stays, so its existence says nothing.
+
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
@@ -48,12 +60,16 @@ pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
 }
 /// Reads a value from a JSON file.
 ///
+/// A file written with [`atomic`] is always complete.
+///
 /// # Errors
 /// Returns an error if the file cannot be opened or decoded.
 pub fn load<T: DeserializeOwned>(p: &Path) -> Result<T> {
 	Ok(serde_json::from_reader(File::open(p)?).map_err(std::io::Error::from)?)
 }
 /// Locks a file of the spool, or fails at once if another process holds the lock.
+///
+/// The file is created if it does not exist. The lock lasts until the returned file is dropped.
 ///
 /// # Errors
 /// Returns an error if the lock file cannot be opened or is already locked.
@@ -75,7 +91,7 @@ pub fn contended(error: &anyhow::Error) -> bool {
 			|| error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 	})
 }
-/// [`lock`], retried for up to `patience` while another holder has it.
+/// Like [`lock`], but tries again for up to `patience` while another holder has the lock.
 ///
 /// # Errors
 /// Returns an error if the lock file cannot be opened or stays locked.
@@ -125,10 +141,12 @@ fn record_sequence(name: &OsStr) -> Result<Option<u64>> {
 	clippy::unnecessary_debug_formatting,
 	reason = "quoted and escaped paths are part of the existing operator-facing diagnostic"
 )]
-/// Lists the messages of a queue in the earlier format, in order.
+/// Lists the messages of a queue in the earlier format, in the order of their sequences.
+///
+/// That format had one file per message in the folder `queue`.
 ///
 /// # Errors
-/// Returns an error if the legacy records or their filenames are invalid.
+/// Returns an error if the folder cannot be read or a file has an invalid name.
 pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	let mut out = Vec::new();
 	for entry in fs::read_dir(root.join("queue"))? {
@@ -147,7 +165,22 @@ pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	out.sort_by_key(|x| x.0);
 	Ok(out)
 }
-/// Reads the highest acknowledged sequence, or 0 if there is none.
+/// Reads the last sequence that the worker has acknowledged, or 0 if there is none.
+///
+/// It is the only content of `ack.json`: one JSON number, for example `41`. All messages up to it
+/// have been handled. The worker writes it with [`atomic`], after it has recorded the outcomes:
+///
+/// ```
+/// use edd_eddn::storage;
+///
+/// # let directory = tempfile::tempdir()?;
+/// # let root = directory.path();
+/// assert_eq!(storage::ack(root)?, 0);
+/// let last_finished: u64 = 41;
+/// storage::atomic(&root.join("ack.json"), &last_finished)?;
+/// assert_eq!(storage::ack(root)?, 41);
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 ///
 /// # Errors
 /// Returns an error if the acknowledgment exists and cannot be read.

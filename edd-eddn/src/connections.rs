@@ -26,8 +26,16 @@ use std::{
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Shared by everything in this process that opens the queue repeatedly. Each
-/// user locks only its own slot, and reopens what it finds closed.
+/// The connections to one queue that a worker process shares, so that they can close together.
+///
+/// A failed operation on the queue can leave a lock behind that lasts until the process has
+/// closed all its connections to it. The listener cannot write during that time. A worker
+/// therefore makes one `Connections`, uses it for [`read`](Self::read), and passes it to
+/// [`Quarantine::sharing`](crate::Quarantine::sharing) and
+/// [`Retention::sharing`](crate::retention::Retention::sharing). It runs
+/// [`watch`](Self::watch) beside its work and exits when that completes.
+///
+/// A clone refers to the same connections.
 #[derive(Clone)]
 pub struct Connections(Arc<Shared>);
 
@@ -74,6 +82,7 @@ fn close<T>(slot: &Mutex<Option<T>>, deadline: Instant) -> Option<MutexGuard<'_,
 }
 
 impl Connections {
+	/// Prepares the connections to the queue of a spool. They open when they are first used.
 	#[must_use]
 	pub fn new(root: &Path) -> Self {
 		executable::remember();
@@ -93,12 +102,15 @@ impl Connections {
 		}))
 	}
 
+	/// The directory of the spool.
 	#[must_use]
 	pub fn root(&self) -> &Path {
 		&self.0.root
 	}
 
-	/// Read from the queue. An error closes every connection.
+	/// Read from the queue. The reader stays open for the next call.
+	///
+	/// After an error all connections are closed, and the next use opens them again.
 	///
 	/// # Errors
 	/// Returns an error if the queue cannot be opened or `read` fails.
@@ -221,11 +233,15 @@ impl Connections {
 		Ok(())
 	}
 
-	/// Check once a second. Completes when a lock cannot be released or
-	/// `end_if_refused_for_good` found that only a restart helps, so that
-	/// the process can exit whatever its other threads are doing.
+	/// Checks once a second for a lock that was left behind, and completes when the process must
+	/// exit.
 	///
-	/// The caller must not be in the middle of [`Self::read`].
+	/// That is the case if a lock cannot be released, or if the system refuses access to the files
+	/// and only a restart can help. The returned error says why. The process should then exit
+	/// without waiting for its other threads.
+	///
+	/// Run it on the same task as the calls of [`Self::read`], for example with `tokio::select!`, so
+	/// that the two never overlap.
 	pub async fn watch(&self) -> anyhow::Error {
 		let mut failed = self.0.failed.subscribe();
 		loop {

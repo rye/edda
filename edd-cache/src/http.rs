@@ -1,4 +1,20 @@
-//! Independent authenticated intent endpoint and bounded clients. No SQL in MCP.
+//! The HTTP service that accepts demands and reports their progress.
+//!
+//! `edd-cache-client` has the client and describes the messages. The routes are:
+//!
+//! - `POST /internal/v1/hydration-demands` takes a `DemandRequest` and answers with a
+//!   `DemandReceipt`.
+//! - `GET /internal/v1/hydration-demands/{demand_id}` answers with a `DemandStatus`.
+//! - `GET /health/live` says that the service runs.
+//! - `GET /health/ready` says whether new work can be accepted: status 200, or 503 if resources
+//!   do not allow it or the database does not answer.
+//!
+//! The first two need the bearer token. The service answers 401 to a wrong token and 400 to
+//! values outside their ranges. A refused demand is not an HTTP error: the receipt says why it
+//! was refused.
+//!
+//! The service works on two of these requests at a time and gives each 2 seconds. If it cannot
+//! answer in that way, it sends a receipt or a status with the value `unavailable`.
 use crate::AuthScope;
 use anyhow::{Result, ensure};
 use axum::{
@@ -50,7 +66,9 @@ async fn auth(
 	}
 	Ok(next.run(request).await)
 }
-/// Creates the routes that accept demands and report their status.
+/// Creates the routes for one caller, who proves itself with a bearer token.
+///
+/// The token has 24 to 4096 bytes. A policy for the commander of `scope` must be stored already.
 ///
 /// # Errors
 /// Returns an error if the bearer token is invalid or the configured scope is refused by

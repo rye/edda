@@ -1,4 +1,36 @@
-//! The command that follows the live events of a commander and announces them.
+//! The command `eddington events`: prints a commander's live events and can speak them.
+//!
+//! It connects to the API server at `/v1/commander/events` and reads the stream that
+//! `edd-events` describes. `edd-announcements` decides which messages are worth a sentence and
+//! writes that sentence. The command prints it. With `--speak` it also reads it aloud, which
+//! works on macOS only. A program has one entry point here, [`run_cli`].
+//!
+//! # Options
+//!
+//! The server (`--server`), the file with the token (`--token-file`) and the commander
+//! (`--commander`) can come from the command line, the environment or `eddington.toml`. The
+//! server must use HTTPS unless `--allow-insecure-http` is given.
+//!
+//! # What it follows
+//!
+//! The command shows what happens while it is connected. It does not ask for events that it
+//! missed, neither after a start nor after a lost connection. The journal on the server has them.
+//!
+//! It drops the connection and makes a new one if
+//!
+//! - nothing arrives for 60 to 90 seconds, not even a sign of life from the server,
+//! - the server reports that messages were dropped, or
+//! - the stream does not begin as expected, for example with an unknown version.
+//!
+//! It waits 1 second before the next attempt, then longer each time, up to 30 seconds. It treats
+//! a refused token or too many subscribers in the same way: it prints the error and tries again
+//! until it is stopped.
+//!
+//! # What it stores
+//!
+//! The state directory has a lock file, so that one directory serves one client at a time. With
+//! `--speak` it also has `audio-ledger.json`. This file lists what was already spoken, so that a
+//! restart does not repeat it. Events are not stored.
 mod audio;
 mod sse;
 
@@ -34,13 +66,16 @@ const CONNECTION: edd_config::Bindings<'static> = edd_config::Bindings {
 	reason = "The established CLI exposes independent feature switches"
 )]
 struct Args {
+	/// Address of the API server, as a URL.
 	#[arg(long)]
 	server: String,
+	/// File with the token for reading the commander's private data.
 	#[arg(long)]
 	token_file: PathBuf,
 	/// ID of the commander to follow. Needed only if the server has several.
 	#[arg(long)]
 	commander: Option<String>,
+	/// Types of journal events to announce, separated by commas.
 	#[arg(
 		long,
 		default_value = edd_announcements::DEFAULT_EVENTS,
@@ -50,9 +85,10 @@ struct Args {
 	/// Starting cargo capacity until a live `Loadout` reports `CargoCapacity` (tonnes).
 	#[arg(long, default_value_t = edd_announcements::DEFAULT_CONSTRUCTION_LOAD_TONNES, value_parser = clap::value_parser!(u64).range(1..))]
 	construction_load_tonnes: u64,
-	/// Opt in to macOS speech. Without this flag, only terminal summaries are printed.
+	/// Also speak the announcements. This works on macOS only.
 	#[arg(long)]
 	speak: bool,
+	/// Leave out suggestions about bodies worth exploring.
 	#[arg(long)]
 	no_exploration: bool,
 	/// Silence first-footfall summaries and reminders while keeping other exploration alerts.
@@ -61,12 +97,16 @@ struct Args {
 	/// Print structured category scores and reasons alongside normal summaries.
 	#[arg(long)]
 	score_details: bool,
+	/// Directory for the lock and for the list of what was already spoken.
 	#[arg(long, default_value_os_t = PathBuf::from(edd_config::state_root(std::path::Path::new("."))).join("events-client"))]
 	state_dir: PathBuf,
+	/// Allow a server address without HTTPS. The token and the events then travel unencrypted.
 	#[arg(long)]
 	allow_insecure_http: bool,
+	/// Do not speak events that are older than this. They are still printed.
 	#[arg(long, default_value_t = edd_announcements::DEFAULT_MAX_AGE_SECONDS)]
 	max_age_seconds: u64,
+	/// Shortest pause between two spoken announcements.
 	#[arg(long, default_value_t = 0)]
 	min_speech_seconds: u64,
 	/// Speech rate in words per minute.
@@ -332,10 +372,16 @@ fn endpoint(args: &Args) -> Result<reqwest::Url> {
 	Ok(endpoint)
 }
 
-/// Follows the events of a commander and announces them, until it is interrupted.
+/// Follows the events of a commander and announces them, until Ctrl-C.
+///
+/// `input` is the command line, with the name of the program first. If the options are wrong or
+/// help was asked for, this prints the text and ends the process.
+///
+/// A lost connection is not an error: the command connects again.
 ///
 /// # Errors
-/// Returns configuration or operation errors from this command.
+/// Returns an error if the settings are invalid, the token file cannot be read, or another
+/// client uses the state directory.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args: Args = edd_config::parse_or_exit(edd_config::try_parse_profile_from(
 		"edd-events-client",

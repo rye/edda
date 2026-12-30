@@ -112,7 +112,7 @@ pub(crate) struct CommanderSettings {
 	pub(crate) collector_id: String,
 	/// The credential of its collector alone.
 	pub(crate) token_file: PathBuf,
-	/// Where its journal is kept. Nothing else may use this directory.
+	/// Where its journal is kept. Nothing else may write to this directory.
 	pub(crate) data_dir: PathBuf,
 	#[serde(default)]
 	pub(crate) interest_token_file: Option<PathBuf>,

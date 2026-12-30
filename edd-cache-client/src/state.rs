@@ -5,25 +5,40 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptStatus {
+	/// The controller took the demand on.
 	Accepted,
-	/// An earlier demand already covers it.
+	/// An earlier demand covers it: the same request was sent before, or the area lies inside an
+	/// area that the caller has already asked for.
+	///
+	/// The receipt names that earlier demand, whose end does not move. The earlier demand can have
+	/// ended already. The reason is then `intent_expired`.
 	Coalesced,
+	/// The caller asked too often, or repeated a request too soon after its demand ended.
 	RateLimited,
-	/// The policy has no room for it, or it contradicts an earlier demand.
+	/// The policy has no room for it, or the idempotency key belongs to a different request.
 	RejectedBudget,
-	/// Nobody could decide about it, or nobody asked.
+	/// There is no decision: the controller did not answer or could not decide, or was not asked.
 	Unavailable,
 }
 
-/// How far the controller was with a demand when it last looked.
+/// How far the work for a demand was when the controller last checked it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DemandPhase {
+	/// At least one job for the demand waits in the queue or is being worked on.
 	Queued,
+	/// No work is under way, and not everything is done.
+	///
+	/// A job may lack the data it reads from, which somebody has to provide, so it may wait until the
+	/// demand ends. It may also have failed, which
+	/// [`work_counts`](crate::DemandStatus::work_counts) shows. Or the controller knows no system in
+	/// the area yet.
 	WaitingForSource,
+	/// All jobs of the demand are done.
 	Processed,
+	/// Reserved for details that are kept. The controller does not report it at present.
 	Retained,
-	/// Resources or limits do not allow the work now.
+	/// Resources or limits do not allow the work now. The controller checks the demand again later.
 	BudgetDeferred,
 }
 impl DemandPhase {
@@ -44,7 +59,9 @@ impl DemandPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DemandState {
+	/// The demand still counts, and the controller works on it when it can.
 	Active,
+	/// The demand has reached its end. Details that were already loaded are not removed by this.
 	Expired,
 }
 
@@ -52,8 +69,13 @@ pub enum DemandState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
+	/// The progress is in the other fields.
 	Available,
+	/// The controller has no such demand for this caller.
+	///
+	/// It gives the same answer for a demand that belongs to someone else.
 	NotFound,
+	/// The controller did not answer or could not read the progress.
 	Unavailable,
 }
 

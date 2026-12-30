@@ -6,8 +6,11 @@ use edd_ingestion::ResourceAdmission;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 
-/// Safe aggregate readiness; includes conservative already admitted cache intent
-/// commitments and never installs policy or filesystem observations.
+/// Checks whether the database and the disks have room for new work.
+///
+/// What active demands and background work have reserved is counted as used, in addition to the
+/// jobs that wait. Some work can therefore count twice, so the answer is on the safe side. The
+/// report has totals only and names no system.
 ///
 /// # Errors
 /// Returns an error if resource admission cannot be measured or the reservation totals are
@@ -65,7 +68,15 @@ pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Resou
 	Ok(receipt)
 }
 
-/// Explicit bounded candidate set; saves a guarded dry-run, never executes it.
+/// Plans the eviction of the given systems if the database is too large.
+///
+/// It is too large if it has reached the upper mark of the
+/// [resource policy](edd_ingestion::ResourcePolicy), or if it reached it earlier and has not come
+/// down to the lower mark since. Then this makes a plan like
+/// [`plan_eviction`](crate::plan_eviction). It never carries the plan out.
+///
+/// Takes 1 to 100 systems and at most 250000 rows. Returns JSON whose `status` is `planned` or
+/// `no_database_reclaim_target`.
 ///
 /// # Errors
 /// Returns an error for invalid candidate bounds or if resource admission or plan creation

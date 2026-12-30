@@ -2,11 +2,17 @@
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 
-/// One retained message.
+/// A message that was read from the queue.
 pub struct Message {
+	/// Its number in the queue.
 	pub sequence: u64,
+	/// The message as one line of JSON, with a line break at the end.
+	///
+	/// It has the values that EDDN sent. The text can differ in spaces and similar details.
 	pub payload: Vec<u8>,
-	/// Unix seconds.
+	/// When it was received, in Unix seconds by the clock of the listener.
+	///
+	/// The message has its own times, which come from the program that sent it.
 	pub captured_at: i64,
 	/// SHA-256 of the payload.
 	pub checksum: [u8; 32],

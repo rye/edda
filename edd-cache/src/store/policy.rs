@@ -18,7 +18,11 @@ pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
 }
 /// Stores a new policy, if the stored one still has the expected revision.
 ///
-/// This expires all active demands and invalidates the guards.
+/// Pass `None` for the first policy, and afterwards the revision that [`read_policy`] returns.
+/// The commander cannot be changed.
+///
+/// A new policy ends all active demands, whose senders have to ask again. The protection has to
+/// be renewed too, which the next [`tick`](crate::tick) does.
 ///
 /// # Errors
 /// Returns an error if the policy is invalid, its revision check fails, or the database

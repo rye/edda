@@ -7,18 +7,32 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
-/// The answer of `edda_commander.configuration_status()`.
+/// How a commander is set up in the database, as
+/// [`audit_commander_profile`](crate::audit_commander_profile) reports it.
+///
+/// As JSON it also has `version`, which is 1, and, in a database with these features,
+/// whether a rebind or a parser upgrade was started and not finished.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommanderStatus {
 	version: u32,
+	/// Identifies the commander in the database, as in their profile.
 	pub profile_id: Uuid,
+	/// The name of the commander in Eddington, as in their profile.
 	pub commander_id: CommanderId,
+	/// The database roles that belong to this commander.
 	pub roles: CommanderRoles,
+	/// How large a checkpoint may be, as in the profile.
 	pub checkpoint_bounds: CheckpointBounds,
-	/// None if the profile has no progress row.
+	/// Whether the archive was indexed completely, by
+	/// [`bootstrap_archive`](edd_commander::bootstrap_archive).
+	///
+	/// `None` if the database has no information about the progress of this commander.
 	pub bootstrap_complete: Option<bool>,
+	/// The generation that the server shows and continues. `None` if none is active yet.
 	pub active_generation: Option<Uuid>,
+	/// The parser version of the active generation. `None` if no generation is active.
 	pub active_parser_version: Option<u32>,
+	/// The reducer version of the active generation. `None` if no generation is active.
 	pub active_reducer_version: Option<u32>,
 	/// None before the migration that adds the change.
 	#[serde(skip_serializing_if = "Option::is_none")]

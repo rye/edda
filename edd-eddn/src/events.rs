@@ -21,21 +21,51 @@ const FILE: &str = "capture-events.jsonl";
 const MAX_PENDING: usize = 1_024;
 const LOG_INTERVAL: Duration = Duration::from_secs(30);
 
-/// What a line of the capture log records.
+/// What a line of the capture log `capture-events.jsonl` records.
+///
+/// Each line is a JSON object with these fields:
+///
+/// - `at`: the time of the event, as RFC 3339 text in UTC.
+/// - `kind`: one of the values below, in the form `capture_start`.
+/// - `detail` and `coverage`: text for people.
+/// - `last_durable_at`: only for a start, the time of the last message stored before it, if that
+///   is known.
+///
+/// The lines can be slightly out of order, so sort them by `at`. The last line can be incomplete
+/// while the listener writes it. After a crash, an incomplete line can also stay in the middle, so
+/// skip lines that are not valid JSON.
+///
+/// # Finding the gaps
+///
+/// The log shows where messages can be missing. A gap begins with a
+/// [start](Self::CaptureStart), a [stop](Self::CaptureStop), a [failure](Self::CaptureFailed),
+/// a [loss](Self::CaptureLoss) or a [lost connection](Self::Reconnect). It ends with the next
+/// [`CaptureReceipt`](Self::CaptureReceipt), and other lines before that do not change it. If a
+/// start opens the gap, the gap reaches back to `last_durable_at` or to the last receipt,
+/// whichever is later.
+///
+/// The times are not exact. After two minutes without a message, for example, `at` is the time
+/// when the listener noticed the silence. Add a few minutes on both sides of a gap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureEventKind {
 	/// A message was stored after an interruption, so capture works again.
 	CaptureReceipt,
+	/// A listener has started. Messages between the last stored one and this start can be missing.
 	CaptureStart,
+	/// A listener has ended because it was told to.
 	CaptureStop,
+	/// A listener has ended with an error.
 	CaptureFailed,
 	/// Messages arrived but were not stored.
 	CaptureLoss,
+	/// The connection to EDDN was lost or could not be made, or nothing arrived for two minutes.
+	///
+	/// One line can stand for several attempts.
 	Reconnect,
-	/// One message could not be read.
+	/// The listener could not read one message, or it was too large. This opens no gap.
 	Rejected,
-	/// Earlier events are missing, because the log could not be written.
+	/// Some earlier lines are missing, because the log could not be written. This opens no gap.
 	EventsOmitted,
 	/// For readers: later versions may record more.
 	#[serde(other)]

@@ -7,24 +7,44 @@ use super::{
 use crate::CommanderCapability;
 use std::collections::BTreeSet;
 
+/// The logins of one commander's services that may connect to the original database.
+///
+/// In PostgreSQL, the right to connect is a property of the database. A backup refuses a
+/// database where a login was granted it by name, unless the operator lists the login here. See
+/// [`BackupOptions::service_connect`](super::BackupOptions::service_connect).
+///
+/// The operator writes it as a JSON file, which [`read`](Self::read) opens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderServiceConnect {
+	/// The version of this format. It must be 1.
 	pub version: u32,
+	/// The commander: [`CommanderStatus::profile_id`](crate::CommanderStatus::profile_id).
 	pub profile_id: uuid::Uuid,
+	/// The logins: 1 to 16, all different.
 	pub logins: Vec<ServiceConnectLogin>,
 }
+/// A login that may connect to the original database, in a [`CommanderServiceConnect`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConnectLogin {
+	/// The name of the login. It must have the right to connect, given to it by name.
 	pub login: String,
+	/// The capability that the login has. The backup checks it.
 	pub capability: CommanderCapability,
 }
 impl CommanderServiceConnect {
-	/// Reads the authorization from a small file that only its owner can access.
+	/// Reads the logins from a JSON file, and checks them as [`validate`](Self::validate)
+	/// does.
+	///
+	/// Check first that the user may do this at all, for example with
+	/// [`audit_commander_profile`](crate::audit_commander_profile).
 	///
 	/// # Errors
-	/// Returns an error if the file is unsafe to use or its content is invalid.
+	///
+	/// Returns an error if the file cannot be read, is larger than 16 KiB or has the wrong
+	/// content. On Unix, it also refuses a file that others than its owner can access, or
+	/// that is a link or has a second name.
 	pub fn read(path: &Path) -> Result<Self> {
 		let before = fs::symlink_metadata(path)?;
 		ensure!(
@@ -69,10 +89,14 @@ impl CommanderServiceConnect {
 		authorization.validate()?;
 		Ok(authorization)
 	}
-	/// Checks that the logins are valid and different.
+	/// Checks the version, the profile ID, and the number and names of the logins.
+	///
+	/// It does not ask the database whether the logins exist.
 	///
 	/// # Errors
-	/// Returns an error if the restore service connection metadata is invalid.
+	///
+	/// Returns an error if one of them does not follow the rules that its field describes,
+	/// or if a name breaks those of [`RoleSet::validate`](crate::RoleSet::validate).
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1 && !self.profile_id.is_nil() && (1..=16).contains(&self.logins.len()),

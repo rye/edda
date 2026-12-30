@@ -13,7 +13,7 @@ use std::{
 	time::Duration,
 };
 
-/// Held for as long as a replay runs.
+/// The file whose lock is held for as long as a replay runs.
 pub const LOCK: &str = "replay.lock";
 const FILE: &str = "replay.json";
 

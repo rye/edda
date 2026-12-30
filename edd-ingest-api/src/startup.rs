@@ -20,7 +20,10 @@ use std::{
 	time::Duration,
 };
 use tokio::{sync::watch, task::JoinHandle};
-/// Validated API arguments and optional embedded services, before opening any storage.
+/// The settings of the server, read and checked, before it is started.
+///
+/// The [crate documentation](crate#settings) describes the settings. They can contain
+/// private values, so the [`Debug`](std::fmt::Debug) output shows none of them.
 pub struct Settings(config::Args, config::Services);
 
 impl std::fmt::Debug for Settings {
@@ -30,24 +33,46 @@ impl std::fmt::Debug for Settings {
 }
 
 impl Settings {
-	/// Reads the settings of the API from arguments and the configuration file.
+	/// Reads the settings from the command line and the configuration file.
 	///
-	/// It opens no storage yet.
+	/// `input` begins with the name of the program, as [`std::env::args_os`] does. The
+	/// function reads neither the token files nor any stored data.
 	///
 	/// # Errors
-	/// Returns configuration errors or the original Clap help/error.
+	///
+	/// Returns an error if the configuration file cannot be read, or if a setting is
+	/// missing, unknown or invalid. For `--help` and for a wrong command line, the error
+	/// contains a [`clap::Error`], which can print itself. Some settings are only checked by
+	/// [`run`](Self::run).
 	pub fn parse_from(input: Vec<std::ffi::OsString>) -> Result<Self> {
 		config::parse_from(input).map(|(args, services)| Self(args, services))
 	}
 
+	/// The address on which the server will listen, from the setting `bind`.
+	///
+	/// The default is `127.0.0.1:8733`. Port 0 lets the operating system choose a free port, and
+	/// is still 0 here.
 	#[must_use]
 	pub fn bind(&self) -> std::net::SocketAddr {
 		self.0.bind
 	}
 
-	/// The private stream is reachable only through the listener this role owns.
+	/// Tells a program on the same computer how to follow the events of the commander: the
+	/// address of the server, and the file with the token of the readers.
+	///
+	/// This is for `eddington run`, if it also starts a *tunnel*: a program through which an
+	/// outside service reaches Eddington's MCP server. If the server listens on all
+	/// addresses of the computer, the result has the loopback address, such as `127.0.0.1`.
+	/// The server does not have to run yet, and the file is not opened.
+	///
 	/// # Errors
-	/// Returns an error if no separate private reader or local HTTP listener is configured.
+	///
+	/// Returns an error if the server
+	///
+	/// - listens on only one address and this is not a loopback address,
+	/// - uses port 0 or HTTPS,
+	/// - uses one token for collectors and readers, which only an option for development
+	///   allows.
 	pub fn local_event_feed(&self) -> Result<(std::net::SocketAddr, &std::path::Path)> {
 		let mut address = self.bind();
 		if address.ip().is_unspecified() {
@@ -69,9 +94,23 @@ impl Settings {
 		Ok((address, reader))
 	}
 
-	/// Check credential separation before starting any external process.
+	/// Checks the two secrets of a tunnel, before it is started.
+	///
+	/// `reader` is the file with which the tunnel reads from this server. `runtime` is the
+	/// file with the tunnel's key for its own service. That key must not be one of this
+	/// server's tokens, since it leaves the computer.
+	///
+	/// It reads both files and the token files of the settings. The server does not have to
+	/// run.
+	///
 	/// # Errors
-	/// Rejects an unreadable file, a non-reader or reuse of an API credential.
+	///
+	/// Returns an error if
+	///
+	/// - a file cannot be read or does not contain a valid token,
+	/// - `reader` is not the token of the readers, but for example that of the collector,
+	/// - `runtime` contains the token of a reader, a collector or the cache controller from
+	///   the settings.
 	pub fn check_event_credentials(
 		&self,
 		reader: &std::path::Path,
@@ -112,10 +151,27 @@ impl Settings {
 		Ok(())
 	}
 
-	/// Runs the API with its embedded services, until it is told to stop.
+	/// Runs the server until it is told to stop.
+	///
+	/// It opens the stored data first, which can take a while for a long journal. Then it
+	/// opens the port and sends a message to `ready`. If the start fails, `ready` is dropped
+	/// without a message.
+	///
+	/// `stop` counts how often the user asked the program to stop, beginning at 0. With any
+	/// other number, the server accepts no new requests, gives those that run about 5
+	/// seconds, and ends the services that it has embedded. With 2 or more, the recording of
+	/// the EDDN feed stops without finishing its work.
 	///
 	/// # Errors
-	/// Returns startup or serving failures after shutting down embedded services.
+	///
+	/// Returns an error, for example, if
+	///
+	/// - a setting is invalid or does not fit the others,
+	/// - a token file cannot be read, or two tokens that must differ are equal,
+	/// - no commander can be opened. If only some fail, the server starts without them and
+	///   prints why,
+	/// - the port is in use or not allowed,
+	/// - the accounts or a database that the settings require cannot be opened.
 	pub async fn run(
 		self,
 		stop: watch::Receiver<u64>,

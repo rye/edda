@@ -166,10 +166,21 @@ impl MaterialAudit {
 	}
 }
 
-/// Compares calculated materials with later snapshots in copied journals.
+/// Runs the command `eddington journal-audit`, and prints a report as JSON.
+///
+/// The game sometimes writes a complete list of the engineering materials into the
+/// journal. Between two lists, Eddington computes the numbers from what happens. This
+/// command compares its result with each list, to find mistakes in the rules. It works
+/// with a folder of journal files, needs no server, and changes nothing. Differences are
+/// in the report, and are not an error.
+///
+/// `input` begins with the name of the program. For `--help` or a wrong command line, the
+/// function prints the text and ends the process.
 ///
 /// # Errors
-/// Returns configuration or operation errors from this command.
+///
+/// Returns an error if the folder has no journal files, if a file cannot be read, or if
+/// the files exceed one of the limits on the command line.
 pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	let files = journal_files(&args.journal_dir)?;

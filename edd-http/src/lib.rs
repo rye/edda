@@ -1,5 +1,55 @@
-//! Bounded HTTP/1 listener and connection ownership. Applications provide their
-//! router, authentication, body policy and durable work/permit lifetimes.
+//! Serves an [`axum`] router over HTTP/1, with limits on what clients can use up.
+//!
+//! A server that accepts every connection can be brought down by clients that open many
+//! of them, or that send a request very slowly. This crate accepts connections for the
+//! Eddington servers (the API, the dashboard and the MCP server), closes those that go
+//! beyond the [`Limits`], and ends them in order when the server stops.
+//!
+//! It handles connections only. The router that you pass in still has to:
+//!
+//! - check who is asking,
+//! - limit the size of a request body and the time that a request may take,
+//! - protect work that must be finished. When a connection ends early, the handler of its
+//!   request is dropped where it is. Work that must go on belongs in a task of its own.
+//!
+//! HTTP/2 is not supported. An upgrade of a connection, for example to a WebSocket, is.
+//!
+//! # Use
+//!
+//! 1. Open the socket with [`bind`].
+//! 2. Make a [`tokio::sync::watch`] channel for the signal to stop.
+//! 3. Call [`serve`], or [`serve_transport`] with a [`TlsConfig`] for HTTPS. It returns
+//!    when the server has stopped.
+//! 4. To stop, send `true`, or drop the sender. [`Shutdown`] says what happens to the
+//!    connections that are open then.
+//!
+//! ```
+//! use axum::{Router, routing::get};
+//! use edd_http::{BindOptions, Limits, Shutdown};
+//! use std::time::Duration;
+//! use tokio::sync::watch;
+//!
+//! const LIMITS: Limits = Limits {
+//!     connections: 32,
+//!     header_timeout: Duration::from_secs(3),
+//!     header_buffer_bytes: 32 * 1024,
+//!     max_headers: Some(64),
+//!     keep_alive: false,
+//!     connection_lifetime: None,
+//!     overload_backoff: Duration::from_millis(25),
+//!     shutdown: Shutdown::Graceful(Duration::from_secs(5)),
+//! };
+//!
+//! async fn run(shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
+//!     let options = BindOptions { backlog: 16, reuse_address_on_unix: true };
+//!     let listener = edd_http::bind("127.0.0.1:8080".parse()?, options)?;
+//!     let app = Router::new().route("/health", get(|| async { "ok" }));
+//!     edd_http::serve(listener, app, LIMITS, shutdown).await
+//! }
+//!
+//! LIMITS.validate()?;
+//! # Ok::<(), anyhow::Error>(())
+//! ```
 use anyhow::{Result, ensure};
 use axum::{
 	Router,
@@ -31,17 +81,32 @@ use tokio::{
 mod tls;
 pub use tls::TlsConfig;
 
+/// How [`bind`] opens the listening socket.
 #[derive(Clone, Copy, Debug)]
 pub struct BindOptions {
+	/// How many new connections may wait until the server accepts them: 1 to 65535.
+	///
+	/// The operating system keeps this queue, and can use a lower limit. These connections
+	/// are not counted in [`Limits::connections`] yet.
 	pub backlog: u32,
-	/// Unix supports the existing restart behavior. Other platforms retain
-	/// their default: Windows REUSEADDR has different exclusivity semantics.
+	/// Whether a restarted server can take its address back at once (`SO_REUSEADDR`).
+	///
+	/// If false, binding can fail for a while after the previous server stopped, because
+	/// the system still remembers that server's connections. This has an effect on Unix
+	/// only. On Windows, the option of the same name would let two servers share an address.
 	pub reuse_address_on_unix: bool,
 }
-/// Opens a socket that listens on an address.
+/// Opens a socket that listens on an address, for [`serve`] or [`serve_transport`].
+///
+/// With port 0 the system chooses a free port. `local_addr` of the listener tells which.
+/// Clients can connect from now on, but nobody answers them until the listener is served.
 ///
 /// # Errors
-/// Returns an error for an invalid backlog or if socket setup, binding, or listening fails.
+/// Returns an error if the backlog is not in its range, or if the system refuses the
+/// address, for example because another program uses the port.
+///
+/// # Panics
+/// Panics outside of a Tokio runtime with I/O enabled.
 pub fn bind(address: SocketAddr, options: BindOptions) -> Result<TcpListener> {
 	ensure!(
 		(1..=65535).contains(&options.backlog),
@@ -58,31 +123,84 @@ pub fn bind(address: SocketAddr, options: BindOptions) -> Result<TcpListener> {
 	Ok(socket.listen(options.backlog)?)
 }
 
+/// What happens to open connections when the server is told to stop.
+///
+/// Either way the server accepts no new connections from then on, and drops those that are
+/// still in the TLS handshake.
 #[derive(Clone, Copy, Debug)]
 pub enum Shutdown {
+	/// Closes all connections at once, also in the middle of a response.
+	///
+	/// A connection that was upgraded is not closed. It belongs to the task that the
+	/// handler started for it.
 	Abort,
+	/// Lets each connection finish the request that it is working on, but no longer than
+	/// this time: more than zero and at most 60 seconds.
+	///
+	/// Idle connections close at once. After the time, unfinished ones are closed. An
+	/// upgraded connection is waited for just as long, but then left to its own task. An
+	/// endless response, such as an event stream, uses up the whole time unless its handler
+	/// ends it.
 	Graceful(Duration),
 }
+/// How much the clients of a server can use at the same time, and for how long.
+///
+/// [`serve`] refuses to start with values outside of the ranges given here. Check them
+/// earlier with [`Limits::validate`].
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-	/// Includes sockets waiting for headers and open streaming responses.
+	/// The most connections that can be open at the same time: 1 to 1024.
+	///
+	/// Each open connection counts, whether it is in the TLS handshake, has not sent a
+	/// request yet, receives a long response, or was upgraded. When all are in use, the
+	/// server closes a new one without an answer.
 	pub connections: usize,
+	/// How long a client may take to send the headers of a request: more than zero and at
+	/// most 60 seconds.
+	///
+	/// The time runs from when the server is ready for a request, so it also limits how
+	/// long a kept-alive connection can be idle. After it, the server closes the
+	/// connection. It does not limit the body or the response.
 	pub header_timeout: Duration,
+	/// The size of the buffer that a connection reads into: 8 KiB to 1 MiB.
+	///
+	/// The request line and all headers must fit in it. Otherwise the client gets status
+	/// 431. A body can be larger, because it is read in parts.
 	pub header_buffer_bytes: usize,
-	/// None preserves Hyper's bounded default (100 in the pinned version),
-	/// including its stack-based parser allocation. Some sets an exact limit.
+	/// The most headers of a request, 1 to 1024, or `None` for Hyper's default of 100.
+	///
+	/// A client that sends more gets status 431. `None` is a little faster, because Hyper
+	/// then needs no heap memory for the headers.
 	pub max_headers: Option<usize>,
+	/// Whether a client can send another request on the same connection.
+	///
+	/// If false, every response says `Connection: close`, and the connection ends after it.
+	/// A response that upgrades the connection is the exception.
 	pub keep_alive: bool,
-	/// None permits long-lived responses until the caller's shutdown signal.
+	/// The longest that a connection can stay open, counted from when it was accepted, or
+	/// `None` for no limit. More than zero and at most 24 hours.
+	///
+	/// The connection is then closed, even in the middle of a response, so use `None` for a
+	/// server with event streams. It does not end a connection that was upgraded.
 	pub connection_lifetime: Option<Duration>,
+	/// How long the server waits after it closed a connection because all
+	/// [`connections`](Self::connections) were in use: at most 1 second, and zero for no
+	/// wait.
+	///
+	/// This keeps a flood of clients from using up the processor. In this time the server
+	/// goes on with the open connections, but accepts no new ones and does not notice the
+	/// signal to stop.
 	pub overload_backoff: Duration,
+	/// What happens to open connections when the server is told to stop.
 	pub shutdown: Shutdown,
 }
 impl Limits {
-	/// Checks the limits against the supported ranges.
+	/// Checks that each limit is in the range that its field describes.
+	///
+	/// [`serve`] does this too. Call it to find a mistake before the socket is open.
 	///
 	/// # Errors
-	/// Returns an error if connection, header, lifetime, or shutdown limits are invalid.
+	/// Returns an error if one is not. The message does not say which.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(1..=1024).contains(&self.connections)
@@ -110,15 +228,23 @@ async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 		}
 	}
 }
-/// Serves a router over HTTP until the shutdown signal, within limits on connections.
+/// Serves a router over HTTP until it is told to stop, within limits on connections.
 ///
-/// One owner accepts sockets and reaps completed tasks before each next accept.
-/// Saturation closes the newly accepted socket. The supplied router retains
-/// responsibility for request limits and workers surviving HTTP cancellation. Each
-/// request has the address of its connection as [`ConnectInfo<SocketAddr>`].
+/// It stops when `shutdown` is `true` or its sender is dropped. Then it closes the listener
+/// and treats the open connections as [`Limits::shutdown`] says. It returns when they have
+/// ended. If `shutdown` is `true` from the beginning, it serves nothing.
+///
+/// Each request has the address at the other end of its connection as
+/// [`ConnectInfo<SocketAddr>`]. Behind a proxy that is the address of the proxy.
+///
+/// Dropping the future closes the listener and the connections at once, apart from those
+/// that were upgraded.
 ///
 /// # Errors
-/// Returns an error for invalid limits or if the listener cannot accept a connection.
+/// Returns an error for invalid limits, before it accepts anything. It also returns one if
+/// the system can't accept a connection, for example because too many files are open. The
+/// connections that are open then are closed. A mistake of one client is no error: it only
+/// ends the connection of that client.
 pub async fn serve(
 	listener: TcpListener,
 	app: Router,
@@ -127,11 +253,14 @@ pub async fn serve(
 ) -> Result<()> {
 	serve_transport(listener, app, limits, shutdown, None).await
 }
-/// Optional TLS shares physical slots with HTTP, including incomplete handshakes.
-/// Application authentication and durable worker ownership stay in the router.
+/// Like [`serve`], but over HTTPS if `tls` is given.
+///
+/// The listener then answers HTTPS only. A client whose handshake fails or takes too long
+/// is disconnected, without an error or a log entry. An unfinished handshake counts as one
+/// of the [`Limits::connections`].
 ///
 /// # Errors
-/// Returns an error for invalid limits or if the listener cannot accept a connection.
+/// Returns the same errors as [`serve`].
 pub async fn serve_transport(
 	listener: TcpListener,
 	app: Router,

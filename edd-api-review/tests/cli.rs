@@ -408,6 +408,38 @@ fn a_use_through_another_package_counts() -> Result<()> {
 	Ok(())
 }
 
+/// Only the tests of `alpha` use an item of `beta`.
+#[test]
+fn a_package_for_tests_is_used_by_tests() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path();
+	fixture(root)?;
+	let beta = root.join("beta/Cargo.toml");
+	fs::write(&beta, fs::read_to_string(&beta)? + "publish = false\n")?;
+	write(root, "alpha/src/lib.rs", "")?;
+	write(
+		root,
+		"alpha/tests/a.rs",
+		"fn f() { beta::external(1, 2); }\n",
+	)?;
+	let manifest = root.join("alpha/Cargo.toml");
+	let needed = fs::read_to_string(&manifest)?;
+	let for_tests = needed.replace("[dependencies]", "[dev-dependencies]");
+	let arguments = ["-p", "beta", "--rule", "unused-items"];
+	for (manifest_text, expected) in [
+		(needed, &["beta::external (only in tests)"][..]),
+		(for_tests, &[]),
+	] {
+		fs::write(&manifest, manifest_text)?;
+		let (_, report) = run(root, &arguments)?;
+		let findings = report["findings"].as_array().expect("findings");
+		let subjects: Vec<_> = findings.iter().map(|f| f["subject"].as_str()).collect();
+		let expected: Vec<_> = expected.iter().map(|subject| Some(*subject)).collect();
+		assert_eq!(subjects, expected);
+	}
+	Ok(())
+}
+
 /// `Open` and its method are in different files.
 #[test]
 fn findings_show_declarations_and_select_the_parts_of_a_type() -> Result<()> {

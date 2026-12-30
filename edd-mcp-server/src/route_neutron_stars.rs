@@ -95,7 +95,9 @@ impl RoutePage {
 enum ScanStatus {
 	Scanned,
 	NotObservedInImportedJournals,
+	/// Also a status that a newer server adds.
 	#[default]
+	#[serde(other)]
 	Unknown,
 }
 
@@ -383,6 +385,12 @@ mod tests {
 			sub_type: Some(sub_type.into()),
 			observed_at: None,
 		}
+	}
+
+	#[test]
+	fn a_status_of_a_newer_server_is_unknown() {
+		let status: ScanStatus = serde_json::from_value(json!("new_status")).unwrap();
+		assert_eq!(serde_json::to_value(status).unwrap(), "unknown");
 	}
 
 	#[test]

@@ -10,7 +10,6 @@ use anyhow::{Context, Result};
 use std::{
 	collections::BTreeSet,
 	fs,
-	ops::Range,
 	path::{Path, PathBuf},
 };
 
@@ -82,7 +81,7 @@ impl Source {
 			text: String::new(),
 			lines: Vec::new(),
 		};
-		let tests = test_module(text);
+		let tests = test_lines(text);
 		for (number, line) in code(text) {
 			if tests.contains(&number) {
 				continue;
@@ -111,14 +110,19 @@ impl Source {
 	}
 }
 
-/// The numbers of the lines of the module with the unit tests.
-pub(crate) fn test_module(text: &str) -> Range<usize> {
-	let Some((before, tests)) = text.split_once("#[cfg(test)]\nmod tests {\n") else {
-		return 0..0;
-	};
-	let start = before.lines().count() + 1;
-	let length = tests.lines().take_while(|line| *line != "}").count();
-	start..start + length + 3
+/// The numbers of the lines of the modules that are compiled only for tests.
+pub(crate) fn test_lines(text: &str) -> BTreeSet<usize> {
+	let mut found = BTreeSet::new();
+	let mut lines = (1..).zip(text.lines()).peekable();
+	while let Some((_, line)) = lines.next() {
+		let next = lines.peek().map_or("", |(_, next)| next);
+		let is_module = next.contains("mod ") && next.ends_with('{');
+		if line.starts_with("#[cfg(test)]") && is_module {
+			let module = lines.by_ref().take_while(|(_, line)| *line != "}");
+			found.extend(module.map(|(number, _)| number));
+		}
+	}
+	found
 }
 
 /// Whether the code after a field compares it with literal text.
@@ -239,6 +243,7 @@ mod tests {
 			"match job.state.as_str() {\n\tother => {\n\t\t\"done\"\n\t}\n}\nif x {\n\"done\"",
 			"// job.state == \"done\"",
 			"#[cfg(test)]\nmod tests {\n\tjob.state == \"done\"\n}",
+			"#[cfg(test)]\npub(crate) mod fixtures {\n\tjob.state == \"done\"\n}",
 		] {
 			assert_eq!(lines(code), Vec::<usize>::new(), "{code}");
 		}

@@ -71,12 +71,14 @@ an error, and those with `#[serde(from)]` or `#[serde(try_from)]`, where another
 of other crates.
 
 `unused-items` finds what the compiler does not, because it takes every public item for used.
-It runs only for packages with `publish = false`, which code elsewhere cannot use.
-It looks for the name anywhere in the package and in those that depend on it, also
-through others, except in imports, in declarations and after `impl`. So it misses an
-unused item that shares its name with a used one, and reports one that only a macro
-uses. An item that only tests name says so in its subject, except in a package that
-others need only for their tests. The rule leaves out traits and macros.
+It runs only for packages with `publish = false`, whose users are normally all in the
+workspace. It looks for the name anywhere in the package and in those that depend on it,
+also through others, except in imports, in declarations and after `impl`. So it misses an
+unused item that shares its name with a used one, and reports one that is used only by a
+macro, under another name (`use a::Item as Other`) or in another repository. An item that
+only tests name says so in its subject, except in a package that others need only for
+their tests. Tests are known by the path of their file, or by `#[cfg(test)]` directly
+before their module. The rule leaves out traits and macros.
 
 The default human-readable report groups findings by rule, marks disabled
 rules as `off`, and ends with the status and the number of errors.

@@ -8,7 +8,7 @@ mod fixture;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
-use edd_cache::{ReceiptStatus, http::DemandClient};
+use edd_cache_client::{DemandClient, ReceiptStatus};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy};
 use edd_test_support::TestDatabase;
 use std::{path::PathBuf, process::Stdio, time::Duration};

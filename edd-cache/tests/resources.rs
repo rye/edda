@@ -6,9 +6,8 @@ mod resources;
 #[path = "support/mod.rs"]
 mod support;
 use anyhow::{Result, ensure};
-use edd_cache::{
-	AuthScope, Pause, ReceiptStatus, admit, configure, plan_watermark, tick, update_interest,
-};
+use edd_cache::{AuthScope, Pause, admit, configure, plan_watermark, tick, update_interest};
+use edd_cache_client::ReceiptStatus;
 use edd_catalog::{
 	read::{SystemSelector, read_body},
 	retention::EvictionTier,

@@ -1,5 +1,5 @@
-use crate::CheckpointBounds;
 use anyhow::{Result, ensure};
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
 use serde::{Deserialize, Serialize};
 

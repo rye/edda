@@ -3,8 +3,8 @@
 use crate::read_models::Position;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::DateTime;
-use edd_commander::construction::{Construction, Observation, Resource, Site, commodity_key};
-pub use edd_domain::query::ConstructionQuery as Query;
+use edd_commander_state::construction::{Construction, Observation, Resource, Site, commodity_key};
+use edd_domain::query::ConstructionQuery as Query;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -253,8 +253,8 @@ fn render(observation: &Observation, query: &Query, resources: bool) -> Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use edd_commander::construction::LIMITS;
-	use edd_commander::{Journal, StoredRecord};
+	use edd_commander_state::{Journal, construction::LIMITS};
+	use edd_journal_archive::StoredRecord;
 	use edd_journal_protocol::{JournalBatch, JournalRecord, event_id};
 	fn stored(seq: u64, value: &Value) -> StoredRecord {
 		let raw_line = format!("{value}\n");

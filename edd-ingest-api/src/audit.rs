@@ -2,10 +2,11 @@
 //! SQL connection, archive writes, receipt claims or checkpoint changes.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use edd_commander::{
+use edd_commander_state::{
 	Checkpoint, CheckpointBounds, Disposition, MATERIAL_NEUTRAL_PARSER_VERSION, MaterialCategory,
-	MaterialEventKind, Materials, ReconciliationStatus, StoredRecord,
+	MaterialEventKind, Materials, ReconciliationStatus,
 };
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, MAX_RECORD_BYTES};
 use serde_json::{Value, json};
 use std::{

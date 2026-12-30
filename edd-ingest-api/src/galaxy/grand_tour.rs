@@ -18,7 +18,7 @@ use axum::{
 	response::{IntoResponse, Response},
 	routing::post,
 };
-use edd_commander::body_scans::BodyScans;
+use edd_commander_state::body_scans::BodyScans;
 use edd_galaxy_search::{Done, MapSample, PaceSamples, TOUR_TIME, TourSearch, Traveler, plan_tour};
 use serde_json::json;
 use std::{collections::HashSet, time::Duration};

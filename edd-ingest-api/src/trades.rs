@@ -1,7 +1,7 @@
 //! The private read of what the commander traded, and what the cargo aboard cost.
 use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
-use edd_commander::trades::{LIMITS, Range, Trades};
+use edd_commander_state::trades::{LIMITS, Range, Trades};
 use edd_domain::query::{TradesQuery as Query, TradesView as View};
 use serde::Serialize;
 use serde_json::{Value, json};

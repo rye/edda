@@ -2,7 +2,9 @@
 
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;
+use edd_commander_state::{CheckpointBounds, LEGACY_PARSER_VERSION, REDUCER_VERSION};
 use edd_domain::{CollectorId, CommanderId};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::JournalRecord;
 use edd_test_support::IsolatedPostgres;
 use serde_json::json;

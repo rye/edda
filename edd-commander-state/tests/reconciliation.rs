@@ -1,6 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
-use edd_commander_state::MaterialCategory::Raw;
-use edd_commander_state::{Checkpoint, ReconciliationStatus as Status, StoredRecord};
+use edd_commander_state::{Checkpoint, MaterialCategory::Raw, ReconciliationStatus as Status};
+use edd_journal_archive::StoredRecord;
 use serde_json::{Value, json};
 fn advance(checkpoint: &mut Checkpoint, event: &Value) {
 	let sequence = checkpoint.processed_through() + 1;

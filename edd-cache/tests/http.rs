@@ -5,10 +5,8 @@ use axum::{
 	body::{Body, to_bytes},
 	http::{Request, StatusCode},
 };
-use edd_cache::{
-	AuthScope, ReceiptStatus,
-	http::{self, DemandClient},
-};
+use edd_cache::{AuthScope, http};
+use edd_cache_client::{DemandClient, ReceiptStatus};
 use edd_domain::CommanderId;
 use edd_test_support::TestDatabase;
 use tower::ServiceExt;
@@ -72,7 +70,7 @@ async fn authenticated_demand_scope_is_server_bound_and_failure_is_a_receipt() -
 		.body(Body::from(body.clone()))?;
 	let response = router.clone().oneshot(request).await?;
 	ensure!(response.status() == StatusCode::OK);
-	let receipt: edd_cache::DemandReceipt =
+	let receipt: edd_cache_client::DemandReceipt =
 		serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
 	ensure!(receipt.status == ReceiptStatus::Accepted);
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton")
@@ -109,7 +107,7 @@ async fn authenticated_demand_scope_is_server_bound_and_failure_is_a_receipt() -
 		.header("authorization", format!("Bearer {TOKEN}"))
 		.body(Body::from(body))?;
 	let response = router.oneshot(request).await?;
-	let receipt: edd_cache::DemandReceipt =
+	let receipt: edd_cache_client::DemandReceipt =
 		serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
 	ensure!(
 		receipt.status == ReceiptStatus::Unavailable

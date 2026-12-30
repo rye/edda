@@ -1,7 +1,8 @@
 //! Independent actual-login scope checks in an entirely owned PostgreSQL cluster.
 #![cfg(unix)]
 use anyhow::{Result, ensure};
-use edd_commander::{CheckpointBounds, CommanderProfile, CommanderRoles};
+use edd_commander::{CommanderProfile, CommanderRoles};
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{CommanderCapability, configure_commander_profile, verify_commander_service};
 use edd_test_support::IsolatedPostgres;

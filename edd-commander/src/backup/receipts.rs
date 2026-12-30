@@ -2,10 +2,12 @@
 //! functions add the rows they read to the snapshot's metadata digest, so their
 //! order and the order of their rows are part of the backup format.
 use super::{absorb, budget};
-use crate::archive::OfflineArchive;
-use crate::repository::sha;
-use crate::{ArtifactDescriptor, ArtifactKind, RebindLimits, RecordMetadata, record_metadata};
+use crate::{
+	ArtifactDescriptor, RebindLimits, RecordMetadata, archive::OfflineArchive, record_metadata,
+	repository::sha,
+};
 use anyhow::{Context, Result, ensure};
+use edd_journal_archive::ArtifactKind;
 use serde_json::Value;
 use sha2::Sha256;
 use sqlx::{PgConnection, Row};

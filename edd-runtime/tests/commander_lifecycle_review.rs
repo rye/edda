@@ -3,7 +3,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Result, ensure};
 use edd_commander::*;
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};
+use edd_journal_archive::StoredRecord;
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;
 use edd_journal_protocol::{JournalRecord, event_id};

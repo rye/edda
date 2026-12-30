@@ -32,7 +32,7 @@ async fn measurements_count_heap_indexes_and_registered_sources_without_payloads
 		)]),
 		"storage-sample",
 	)?;
-	let source = edd_ingestion::PreparedSource::inspect(&public.0)?;
+	let source = edd_prepared_source::PreparedSource::inspect(&public.0)?;
 	edd_ingestion::register_prepared_source(&mut db, &source).await?;
 	edd_catalog::load_extract(&mut db, &public.0).await?;
 	let report = edd_runtime::storage(&mut db, true).await?;

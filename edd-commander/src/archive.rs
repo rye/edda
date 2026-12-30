@@ -1,13 +1,12 @@
 //! Explicit offline bootstrap/replay with one bounded artifact cache. No raw
 //! file is written, removed, renamed or imported into SQL by this workflow.
-use crate::repository::sha;
 use crate::{
-	ArtifactDescriptor, ArtifactKind, Checkpoint, CommanderProfile, GenerationState, StoredRecord,
-	advance_receipt, index_artifact, raw_page, read_generation, read_profile, record_metadata,
-	save_checkpoint,
+	ArtifactDescriptor, CommanderProfile, GenerationState, advance_receipt, index_artifact,
+	raw_page, read_generation, read_profile, record_metadata, repository::sha, save_checkpoint,
 };
 use anyhow::{Context, Result, ensure};
-use edd_journal_archive::{DecodeMode, MAX_ARTIFACT_BYTES};
+use edd_commander_state::Checkpoint;
+use edd_journal_archive::{ArtifactKind, DecodeMode, MAX_ARTIFACT_BYTES, StoredRecord};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
@@ -223,7 +222,8 @@ async fn replay_parser_version(db: &mut PgConnection, generation: uuid::Uuid) ->
 	);
 	let parser_version = u32::try_from(metadata.get::<i32, _>("parser_version"))?;
 	ensure!(
-		u32::try_from(metadata.get::<i32, _>("reducer_version"))? == crate::REDUCER_VERSION,
+		u32::try_from(metadata.get::<i32, _>("reducer_version"))?
+			== edd_commander_state::REDUCER_VERSION,
 		"trusted parser callback cannot supply unknown reducer semantics"
 	);
 	Ok(parser_version)
@@ -340,7 +340,7 @@ pub async fn replay_generation(
 	max_seconds: u32,
 ) -> Result<Value> {
 	let version=sqlx::query("SELECT parser_version,reducer_version FROM edda_commander.generation WHERE id=$1::pg_catalog.text::pg_catalog.uuid").bind(generation.to_string()).fetch_one(&mut *db).await?;
-	crate::require_supported_versions(
+	edd_commander_state::require_supported_versions(
 		u32::try_from(version.get::<i32, _>("parser_version"))?,
 		u32::try_from(version.get::<i32, _>("reducer_version"))?,
 	)?;

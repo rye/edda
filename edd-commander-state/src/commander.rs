@@ -1,21 +1,12 @@
-use crate::analyzed_organics::AnalyzedOrganics;
-use crate::body_scans::BodyScans;
-use crate::commander_profile::Profile;
-use crate::community_goals::CommunityGoals;
-use crate::construction::Construction;
-use crate::crime_debts::CrimeDebts;
-use crate::engineers::Engineers;
-use crate::faction_reputation::FactionReputation;
-use crate::missions::Missions;
-use crate::owned_ships::OwnedShips;
-use crate::powerplay::Powerplay;
-use crate::ranks::Ranks;
-use crate::route_journal::RouteJournal;
-use crate::technology_brokers::TechnologyBrokers;
-use crate::trades::Trades;
-use crate::unsold_data::UnsoldData;
-use crate::vouchers::Vouchers;
-use crate::{Disposition, Progress, Situation, StoredRecord};
+use crate::{
+	Disposition, Progress, Situation, analyzed_organics::AnalyzedOrganics, body_scans::BodyScans,
+	commander_profile::Profile, community_goals::CommunityGoals, construction::Construction,
+	crime_debts::CrimeDebts, engineers::Engineers, faction_reputation::FactionReputation,
+	missions::Missions, owned_ships::OwnedShips, powerplay::Powerplay, ranks::Ranks,
+	route_journal::RouteJournal, technology_brokers::TechnologyBrokers, trades::Trades,
+	unsold_data::UnsoldData, vouchers::Vouchers,
+};
+use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 
 /// Everything that journal events say of one commander.

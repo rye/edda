@@ -4,7 +4,8 @@
 //! journal stream. A changed hash means an existing generation would replay to
 //! different state; add a new parser version instead of changing these values.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
-use edd_commander_state::{Checkpoint, CheckpointBounds, StoredRecord};
+use edd_commander_state::{Checkpoint, CheckpointBounds};
+use edd_journal_archive::StoredRecord;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

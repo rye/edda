@@ -1,7 +1,8 @@
 //! Pure live-feed presentation. Callers retain replay cutoffs and commit ordering.
 use crate::{decimal_address, timestamp};
-use edd_commander::{Journal, Situation, StoredRecord};
+use edd_commander_state::{Journal, Situation};
 use edd_events::{JournalEvent, StateSnapshot};
+use edd_journal_archive::StoredRecord;
 use serde_json::{Value, json};
 pub(crate) fn snapshot(journal: &Journal, incomplete: Option<bool>) -> StateSnapshot {
 	let situation = journal.commander().situation();

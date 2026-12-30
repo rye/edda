@@ -1,7 +1,7 @@
 //! The private read of the fines and bounties that the commander owes.
 use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
-use edd_commander::crime_debts::{CrimeDebts, DebtKind, LIMITS, Standing};
+use edd_commander_state::crime_debts::{CrimeDebts, DebtKind, LIMITS, Standing};
 use edd_domain::query::{CrimeDebtsQuery as Query, CrimeDebtsView as View};
 use serde_json::{Value, json};
 

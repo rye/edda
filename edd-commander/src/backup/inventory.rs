@@ -1,7 +1,8 @@
 //! The files in the archive directory, without their content.
 use super::{AuditMode, budget, private_entry};
-use crate::{ArtifactKind, RebindLimits};
+use crate::RebindLimits;
 use anyhow::{Context, Result, ensure};
+use edd_journal_archive::ArtifactKind;
 use std::{fs, path::Path, time::Instant};
 
 /// Checks that the archive holds only expected files within the limits, and

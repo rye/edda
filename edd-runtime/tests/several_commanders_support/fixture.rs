@@ -3,6 +3,7 @@
 use super::{cache_fixture, private};
 use anyhow::{Context, Result};
 use edd_commander::*;
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{
 	RoleSet,

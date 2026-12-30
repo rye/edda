@@ -7,8 +7,9 @@ mod private;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
-use edd_domain::SystemAddress;
-use edd_ingestion::{DetailTier, PreparedSource, Request};
+use edd_domain::{DetailTier, SystemAddress};
+use edd_ingestion::Request;
+use edd_prepared_source::PreparedSource;
 use edd_private_journal::ArchiveIndex;
 use edd_runtime::{
 	RoleSet,

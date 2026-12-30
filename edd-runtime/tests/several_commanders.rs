@@ -8,8 +8,9 @@ mod private;
 #[path = "several_commanders_support/fixture.rs"]
 mod support;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
+use edd_commander_state::MaterialCategory::Raw;
+use edd_journal_archive::StoredRecord;
 use edd_runtime::{
 	CommanderCapability,
 	backup::{

@@ -8,9 +8,9 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use common::{Extract, body};
 use edd_cache::{
-	AuthScope, DemandPhase, ReceiptStatus, admit, configure, refresh_protection, set_pin, status,
-	tick, update_interest,
+	AuthScope, admit, configure, refresh_protection, set_pin, status, tick, update_interest,
 };
+use edd_cache_client::{DemandPhase, ReceiptStatus};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
 use edd_ingestion::WorkOutcome;
 use edd_test_support::TestDatabase;
@@ -247,11 +247,11 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	);
 	let protected = refresh_protection(&mut db).await?;
 	ensure!(protected.pinned_systems == Some(1) && protected.guarded_systems == Some(3));
-	let source = edd_ingestion::PreparedSource::inspect(&fixture.0)?;
+	let source = edd_prepared_source::PreparedSource::inspect(&fixture.0)?;
 	edd_ingestion::register_prepared_source(&mut db, &source).await?;
 	let request = edd_ingestion::Request {
 		systems: [edd_domain::SystemAddress::new(45)].into_iter().collect(),
-		tier: edd_ingestion::DetailTier::BodyMaterials,
+		tier: edd_domain::DetailTier::BodyMaterials,
 		priority: 50,
 		reasons: ["operator".into()].into_iter().collect(),
 		policy_version: p.version.clone(),
@@ -383,7 +383,7 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 		)?;
 		edd_ingestion::register_prepared_source(
 			&mut db,
-			&edd_ingestion::PreparedSource::inspect(&full.0)?,
+			&edd_prepared_source::PreparedSource::inspect(&full.0)?,
 		)
 		.await?;
 		complete_work(&mut db, "pipeline-worker").await?;
@@ -423,7 +423,7 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 	let updated = Extract::from_system(newer, "updated-source-42")?;
 	edd_ingestion::register_prepared_source(
 		&mut db,
-		&edd_ingestion::PreparedSource::inspect(&updated.0)?,
+		&edd_prepared_source::PreparedSource::inspect(&updated.0)?,
 	)
 	.await?;
 	complete_work(&mut db, "pipeline-worker")

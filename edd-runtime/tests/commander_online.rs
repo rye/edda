@@ -1,7 +1,9 @@
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{CommanderCapability, configure_commander_profile, verify_commander_service};
 use edd_test_support::IsolatedPostgres;

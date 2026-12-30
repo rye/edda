@@ -6,12 +6,13 @@ mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::Raw;
 use edd_commander::{
-	BackupSnapshot, CheckpointBounds, CommanderProfile, CommanderRoles, GenerationPolicyRequest,
-	OnlineArchive, RebindLimits, StoredRecord,
+	BackupSnapshot, CommanderProfile, CommanderRoles, GenerationPolicyRequest, OnlineArchive,
+	RebindLimits,
 };
+use edd_commander_state::{CheckpointBounds, MaterialCategory::Raw};
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
 	RoleSet,

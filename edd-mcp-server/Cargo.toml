@@ -38,6 +38,7 @@ chrono = { workspace = true, features = ["std"] }
 sqlx = { workspace = true, features = ["json"] }
 
 [dev-dependencies]
+edd-journal-archive.workspace = true
 tempfile.workspace = true
 tower.workspace = true
 edd-test-support.workspace = true

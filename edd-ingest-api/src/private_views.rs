@@ -4,7 +4,7 @@ use crate::read_models::{
 	Body, BodyContext, BodyIdentity, CommanderContext, ConfirmedLocation, Dossier, Evidence,
 	NotGiven, Observation, PrivateState,
 };
-use edd_commander::Location;
+use edd_commander_state::Location;
 use serde_json::{Value, json};
 
 /// A journal event, as evidence of a fact.
@@ -173,7 +173,8 @@ pub(super) fn body_context(state: &PrivateState<'_>) -> Value {
 mod tests {
 	use super::*;
 	use crate::freshness::SourceAgePolicy;
-	use edd_commander::{Checkpoint, StoredRecord};
+	use edd_commander_state::Checkpoint;
+	use edd_journal_archive::StoredRecord;
 
 	/// A checkpoint after these events, each with its receipt time. A receipt
 	/// time of 0 means that it is not known.

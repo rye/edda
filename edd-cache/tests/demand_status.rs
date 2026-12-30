@@ -11,8 +11,8 @@ use axum::{
 	body::Body,
 	http::{Request, StatusCode},
 };
-use edd_cache::{AuthScope, http::DemandClient};
-use edd_cache_client::{Availability, DemandPhase, DemandState, DemandStatus};
+use edd_cache::AuthScope;
+use edd_cache_client::{Availability, DemandClient, DemandPhase, DemandState, DemandStatus};
 use edd_domain::WorkState;
 use edd_test_support::TestDatabase;
 use serde_json::Value;

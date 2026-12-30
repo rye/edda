@@ -18,7 +18,7 @@ pub use evidence::Evidence;
 pub use site::{Observation, Site, Station};
 pub use status::{Resource, Status};
 
-use crate::StoredRecord;
+use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 

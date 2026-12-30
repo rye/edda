@@ -1,7 +1,7 @@
 //! The private read of bounty vouchers and combat bonds that are not redeemed.
 use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
-use edd_commander::vouchers::{LIMITS, VoucherKind, Vouchers};
+use edd_commander_state::vouchers::{LIMITS, VoucherKind, Vouchers};
 use edd_domain::query::{VouchersQuery as Query, VouchersView as View};
 use serde_json::{Value, json};
 

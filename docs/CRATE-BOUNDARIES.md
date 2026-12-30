@@ -1,7 +1,7 @@
 # Extracted crate boundaries
 
-Shared seams are implemented in separate workspace crates. Existing component
-entry points retain compatibility reexports where callers already use them.
+Shared seams are implemented in separate workspace crates. Callers take each
+item from the crate that owns it; no crate reexports the items of another one.
 Each component continues to own its SQL, authorization and operational policy.
 
 | Crate | Owns | Principal consumers |
@@ -12,7 +12,7 @@ Each component continues to own its SQL, authorization and operational policy.
 | [edd-accounts](../edd-accounts/Cargo.toml) | People who sign in to the dashboard: their passkeys, sessions and enrollment links, and the `/v1/account` routes | Ingest API; its own command; see [accounts](ACCOUNTS.md) |
 | [edd-pg-session](../edd-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition; error descriptions without private text | Commander, runtime, ingestion, catalog, cache, search, ingest API, cache controller |
 | [edd-prepared-source](../edd-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
-| [edd-commander-state](../edd-commander-state/Cargo.toml) | One `Commander` that journal events update, the `Journal` that owns the position it was read to, parser/reducer versions and the bounded checkpoint codec | Commander; existing API imports through commander |
+| [edd-commander-state](../edd-commander-state/Cargo.toml) | One `Commander` that journal events update, the `Journal` that owns the position it was read to, parser/reducer versions and the bounded checkpoint codec | Commander, runtime, ingest API |
 | [edd-journal-archive](../edd-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
 | [edd-controller](../edd-controller/Cargo.toml) | Generic bounded command mailbox, waiting or fail-fast admission, and individually typed replies | EDDN capture controller and SQL commander writer |
 | [edd-http](../edd-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
@@ -37,6 +37,8 @@ flowchart TD
   Capture[EDDN capture] --> Control[Bounded controller transport]
   API --> Control
   API --> HTTP[HTTP serving]
+  API --> State
+  Runtime --> State
   MCP[MCP server] --> HTTP
 ```
 
@@ -122,7 +124,7 @@ extension fields, 256-record decoding and limit-plus-one reads. State proofs
 cover legacy checkpoint bytes/hashes, unknown-field refusal, inventory counts
 and encoder/decoder bounds. Existing archive, receipt/retry, process-crash,
 backup/rebind and five-cycle lifecycle recovery tests run through the extracted
-types and existing public reexports.
+types.
 
 ```sh
 cargo test --workspace --offline

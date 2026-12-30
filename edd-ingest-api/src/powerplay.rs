@@ -1,6 +1,6 @@
 //! The private read of the commander's Powerplay pledge and merit gains.
 use crate::read_models::Position;
-use edd_commander::powerplay::Powerplay;
+use edd_commander_state::powerplay::Powerplay;
 use serde_json::{Value, json};
 
 pub(crate) fn view(data: &Powerplay, position: Position) -> Value {

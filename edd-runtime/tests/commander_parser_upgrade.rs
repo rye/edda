@@ -6,8 +6,12 @@ mod independent_review;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::{Encoded, Manufactured, Raw};
 use edd_commander::*;
+use edd_commander_state::MaterialCategory::{Encoded, Manufactured, Raw};
+use edd_commander_state::{
+	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION,
+	MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION,
+};
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{
 	RoleSet,

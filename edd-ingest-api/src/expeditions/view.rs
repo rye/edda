@@ -5,7 +5,7 @@ use super::{
 };
 use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
-use edd_commander::{
+use edd_commander_state::{
 	body_scans::{BodyScans, LegStart, MARGIN_SECONDS, SystemTrip, Trail, Trip},
 	unsold_data::UnsoldData,
 };

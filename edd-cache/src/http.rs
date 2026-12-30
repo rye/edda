@@ -1,5 +1,5 @@
 //! Independent authenticated intent endpoint and bounded clients. No SQL in MCP.
-use crate::{AuthScope, DemandReceipt, DemandRequest};
+use crate::AuthScope;
 use anyhow::{Result, ensure};
 use axum::{
 	Json, Router,
@@ -9,7 +9,7 @@ use axum::{
 	response::Response,
 	routing::{get, post},
 };
-pub use edd_cache_client::{DemandClient, InterestClient};
+use edd_cache_client::{DemandReceipt, DemandRequest};
 use serde_json::json;
 use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};

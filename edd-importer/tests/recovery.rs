@@ -7,8 +7,9 @@ mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Result, ensure};
-use edd_domain::{PositionLy, SystemAddress};
-use edd_ingestion::{DetailTier, PreparedSource, Request};
+use edd_domain::{DetailTier, PositionLy, SystemAddress};
+use edd_ingestion::Request;
+use edd_prepared_source::PreparedSource;
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};

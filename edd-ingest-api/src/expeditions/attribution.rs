@@ -10,7 +10,7 @@
 //!
 //! A match cannot identify the sender. A plotted route alone never proves a visit.
 use super::evidence::NOT_IN_CATALOG;
-use edd_commander::body_scans::{BodySeen, SystemTrip};
+use edd_commander_state::body_scans::{BodySeen, SystemTrip};
 use edd_journal_protocol::expeditions::{BodyEvidence, SystemEvidence};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

@@ -207,7 +207,7 @@ struct Supply {
 
 async fn gather_supply(
 	(app, files, galaxy): HaulState,
-	selector: crate::construction::Query,
+	selector: edd_domain::query::ConstructionQuery,
 	limits: construction_haul::Limits,
 	public: Option<construction_haul::PublicOptions>,
 	commodity: Option<&str>,
@@ -294,7 +294,7 @@ async fn suggest_haul(
 			construction_haul::HAUL_ROWS,
 		)
 	});
-	let selector = crate::construction::Query {
+	let selector = edd_domain::query::ConstructionQuery {
 		market_id: query.market_id,
 		station_name: query.station_name,
 		..Default::default()
@@ -334,7 +334,7 @@ async fn construction_sources(
 		query.max_arrival_ls,
 		construction_haul::HAUL_ROWS,
 	);
-	let selector = crate::construction::Query {
+	let selector = edd_domain::query::ConstructionQuery {
 		market_id: query.market_id,
 		station_name: query.station_name,
 		..Default::default()
@@ -587,7 +587,7 @@ async fn read_routes<Q: Send + 'static>(
 	view: impl FnOnce(
 		&StoredRoutes<'_>,
 		Q,
-		&edd_commander::route_journal::RouteJournal,
+		&edd_commander_state::route_journal::RouteJournal,
 		crate::read_models::Position,
 	) -> Result<Value, Failure>
 	+ Send

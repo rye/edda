@@ -361,7 +361,7 @@ async fn powerplay_replays_a_late_torn_record_like_incremental_ingest() {
 
 #[test]
 fn powerplay_marks_processing_lag_even_without_a_transport_gap() {
-	let mut powerplay = edd_commander::powerplay::Powerplay::default();
+	let mut powerplay = edd_commander_state::powerplay::Powerplay::default();
 	powerplay.apply(&json!({"event":"PowerplayJoin","Power":"Synthetic"}), 1);
 	for (received, pending) in [(2, true), (1, false)] {
 		let view = crate::powerplay::view(

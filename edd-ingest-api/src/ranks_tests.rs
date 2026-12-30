@@ -282,7 +282,7 @@ async fn ranks_replay_a_late_torn_record_like_incremental_ingest() {
 
 #[test]
 fn ranks_mark_processing_lag_even_without_a_transport_gap() {
-	let mut ranks = edd_commander::ranks::Ranks::default();
+	let mut ranks = edd_commander_state::ranks::Ranks::default();
 	for (event, sequence) in [
 		(json!({"event":"Rank","Combat":1}), 1),
 		(json!({"event":"Progress","Combat":2}), 2),

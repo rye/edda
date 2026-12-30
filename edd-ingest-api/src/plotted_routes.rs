@@ -2,7 +2,7 @@
 //! independent provenance and can arrive in either order.
 use crate::read_models::Position;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
-use edd_commander::route_journal::{RouteJournal, RouteSignal, RouteSignalKind};
+use edd_commander_state::route_journal::{RouteJournal, RouteSignal, RouteSignalKind};
 use edd_journal_protocol::{
 	CompanionSnapshot,
 	route_history::{
@@ -439,7 +439,7 @@ mod tests {
 		assert_eq!(history.observations.len(), MAX_ROUTE_SNAPSHOTS);
 		assert_eq!(
 			journal.signals().count(),
-			edd_commander::route_journal::ROUTE_SIGNAL_LIMIT
+			edd_commander_state::route_journal::ROUTE_SIGNAL_LIMIT
 		);
 		let report = view(&journal, &history, None, at(130));
 		assert_eq!(report["routes"].as_array().unwrap().len(), HISTORY_LIMIT);

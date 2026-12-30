@@ -1,5 +1,6 @@
-use crate::{ArtifactKind, CommanderProfile, StoredRecord};
+use crate::CommanderProfile;
 use anyhow::{Result, ensure};
+use edd_journal_archive::{ArtifactKind, StoredRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

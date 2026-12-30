@@ -1,7 +1,7 @@
 //! The private read of the community goals the commander joined.
 use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
-use edd_commander::community_goals::CommunityGoals;
+use edd_commander_state::community_goals::CommunityGoals;
 use serde_json::{Value, json};
 
 pub(crate) fn view(data: &CommunityGoals, now: DateTime<Utc>, position: Position) -> Value {

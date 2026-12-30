@@ -2,8 +2,7 @@
 
 Status: verified operator foundation with an explicitly selected SQL API branch.
 The default ingestion API still uses its filesystem Store. Pure reduction and
-checkpoint encoding now live in `edd-commander-state`, reexported through
-`edd-commander`; archive codecs live in `edd-journal-archive`. The optional SQL
+checkpoint encoding now live in `edd-commander-state`; archive codecs live in `edd-journal-archive`. The optional SQL
 branch passes real HTTP/audience/recovery proofs. No live migration, role,
 credential, raw archive or server setting was changed by these proofs.
 

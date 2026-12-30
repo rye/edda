@@ -440,7 +440,7 @@ async fn registration_expiry_rolls_back_and_keeps_recovery_commitment() -> Resul
 		10,
 	)
 	.await?;
-	let wrong = edd_ingestion::PreparedSource::inspect(&source.0)?;
+	let wrong = edd_prepared_source::PreparedSource::inspect(&source.0)?;
 	ensure!(
 		edd_ingestion::register_prepared_source_guarded(&mut admin, &wrong, &guard)
 			.await
@@ -478,13 +478,13 @@ fn inspect_deadline_callback_is_checked_inside_bounded_source_reads() -> Result<
 		"inspect-control",
 	)?;
 	let checks = std::cell::Cell::new(0usize);
-	let result = edd_ingestion::PreparedSource::inspect_with_check(&source.0, || {
+	let result = edd_prepared_source::PreparedSource::inspect_with_check(&source.0, || {
 		checks.set(checks.get() + 1);
 		ensure!(checks.get() < 4, "synthetic deadline");
 		Ok(())
 	});
 	ensure!(result.is_err() && checks.get() == 4);
-	ensure!(edd_ingestion::PreparedSource::inspect(&source.0).is_ok());
+	ensure!(edd_prepared_source::PreparedSource::inspect(&source.0).is_ok());
 	#[cfg(unix)]
 	{
 		let elsewhere = Temp::new()?;
@@ -497,7 +497,7 @@ fn inspect_deadline_callback_is_checked_inside_bounded_source_reads() -> Result<
 			source.0.join("manifest.json"),
 		)?;
 		ensure!(
-			edd_ingestion::PreparedSource::inspect(&source.0).is_err(),
+			edd_prepared_source::PreparedSource::inspect(&source.0).is_err(),
 			"source inspection followed a file symlink outside its measured directory"
 		);
 	}

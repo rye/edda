@@ -1,6 +1,6 @@
 //! The dashboard's fixtures of a trip: what the read answers for a synthetic one.
 use super::*;
-use edd_commander::unsold_data::UnsoldData;
+use edd_commander_state::unsold_data::UnsoldData;
 use std::fmt::Write as _;
 
 const FILE: &str = concat!(

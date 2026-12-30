@@ -1,8 +1,7 @@
 //! Optional, private raw-fact mirror of the durable ingestion archive.
 //! No SSE dependency, audio, public-catalog mutation, or second game-state reducer.
 use anyhow::{Context, Result, ensure};
-use edd_journal_archive::ArchiveBatch as StoredBatch;
-pub use edd_journal_archive::StoredRecord;
+use edd_journal_archive::{ArchiveBatch as StoredBatch, StoredRecord};
 use edd_journal_protocol::{JournalRecord, MAX_BATCH_BYTES, MAX_BATCH_RECORDS, MAX_RECORD_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

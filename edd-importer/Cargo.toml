@@ -28,6 +28,7 @@ tokio.workspace = true
 chrono = { workspace = true, features = ["std", "clock"] }
 
 [dev-dependencies]
+edd-cache-client.workspace = true
 edd-test-support.workspace = true
 edd-catalog.workspace = true
 

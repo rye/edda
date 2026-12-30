@@ -1,7 +1,8 @@
 //! Independent private SQL enrollment review; isolated cluster identities only.
 #![cfg(unix)]
 use anyhow::{Result, ensure};
-use edd_commander::{CheckpointBounds, CommanderProfile, CommanderRoles};
+use edd_commander::{CommanderProfile, CommanderRoles};
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{CommanderCapability, RoleSet, authorize_commander_login};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};

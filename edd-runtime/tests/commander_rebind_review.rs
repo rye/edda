@@ -6,10 +6,11 @@ mod cache_fixture;
 mod private;
 use anyhow::{Result, bail, ensure};
 use edd_commander::{
-	ApiAuthority, CheckpointBounds, CommanderProfile, CommanderRoles, OnlineArchive, RebindLimits,
-	RebindStage, StoredRecord,
+	ApiAuthority, CommanderProfile, CommanderRoles, OnlineArchive, RebindLimits, RebindStage,
 };
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
 	RoleSet,

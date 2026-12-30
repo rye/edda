@@ -51,7 +51,7 @@ pub(crate) async fn context(
 pub(crate) async fn construction(
 	State(app): State<App>,
 	headers: HeaderMap,
-	Query(query): Query<crate::construction::Query>,
+	Query(query): Query<edd_domain::query::ConstructionQuery>,
 ) -> std::result::Result<Json<Value>, HttpError> {
 	if !authorized(&headers, &app.credentials.reader) {
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));

@@ -2,6 +2,7 @@
 use anyhow::{Result, ensure};
 use clap::Subcommand;
 use edd_commander::{CommanderProfile, CommanderRoles};
+use edd_commander_state::REDUCER_VERSION;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -82,7 +83,7 @@ pub enum Command {
 	},
 	/// Record the current binary's supported versions in a new inactive generation.
 	NewGeneration {
-		#[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..=i64::from(edd_commander::MATERIAL_SPEND_PARSER_VERSION)))]
+		#[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..=i64::from(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION)))]
 		parser_version: u32,
 	},
 	Rebuild {
@@ -255,9 +256,7 @@ pub async fn execute(
 			max_seconds,
 		} => edd_commander::bootstrap_archive(db, &archive_dir, max_seconds).await,
 		Command::NewGeneration { parser_version } => {
-			let id =
-				edd_commander::new_generation(db, parser_version, edd_commander::REDUCER_VERSION)
-					.await?;
+			let id = edd_commander::new_generation(db, parser_version, REDUCER_VERSION).await?;
 			Ok(json!({"generation_id":id,"state":"building","default_api_activated":false}))
 		}
 		Command::Rebuild {

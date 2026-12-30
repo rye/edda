@@ -4,8 +4,9 @@ mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
-use edd_domain::{GameBodyId, SystemAddress};
-use edd_ingestion::{DetailTier, PreparedSource, Request};
+use edd_domain::{DetailTier, GameBodyId, SystemAddress};
+use edd_ingestion::Request;
+use edd_prepared_source::PreparedSource;
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};

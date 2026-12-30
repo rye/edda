@@ -214,7 +214,7 @@ async fn system_survey_replays_a_late_torn_record_like_incremental_ingest() {
 
 #[test]
 fn system_survey_marks_processing_lag_even_without_a_transport_gap() {
-	let mut scans = edd_commander::body_scans::BodyScans::default();
+	let mut scans = edd_commander_state::body_scans::BodyScans::default();
 	scans.apply(&json!({"event":"Location","SystemAddress":7}), 1);
 	for (received, pending) in [(2, true), (1, false)] {
 		let view = crate::system_survey::view(

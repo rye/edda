@@ -89,19 +89,22 @@ impl ParserUpgradePlan {
 	///
 	/// Returns an error if the requested parser upgrade is outside the supported scope or bounds.
 	pub fn validate(&self) -> Result<()> {
-		crate::require_supported_versions(self.previous_parser, self.previous_reducer)?;
+		edd_commander_state::require_supported_versions(
+			self.previous_parser,
+			self.previous_reducer,
+		)?;
 		ensure!(
 			self.version == 1
 				&& !self.operation_id.is_nil()
 				&& matches!(
 					self.target_parser,
-					crate::CORRECTED_PARSER_VERSION
-						| crate::EXPANDED_PARSER_VERSION
-						| crate::MATERIAL_NEUTRAL_PARSER_VERSION
-						| crate::MATERIAL_SPEND_PARSER_VERSION
+					edd_commander_state::CORRECTED_PARSER_VERSION
+						| edd_commander_state::EXPANDED_PARSER_VERSION
+						| edd_commander_state::MATERIAL_NEUTRAL_PARSER_VERSION
+						| edd_commander_state::MATERIAL_SPEND_PARSER_VERSION
 				)
 				&& self.target_parser >= self.previous_parser
-				&& self.target_reducer == crate::REDUCER_VERSION
+				&& self.target_reducer == edd_commander_state::REDUCER_VERSION
 				&& self.previous.version == 1
 				&& self.next.version == 1
 				&& self.previous.profile_id == self.next.profile_id

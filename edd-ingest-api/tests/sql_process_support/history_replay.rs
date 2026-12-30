@@ -1,7 +1,7 @@
 //! Explicit copied-history acceptance. The ordinary opt-in database lane uses
 //! synthetic input; private source paths are selected only by an explicit env var.
 use super::*;
-use edd_commander::MaterialCategory::Raw;
+use edd_commander_state::MaterialCategory::Raw;
 #[path = "history_collector.rs"]
 mod collector;
 #[path = "history_recovery.rs"]

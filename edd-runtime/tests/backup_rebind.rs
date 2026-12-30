@@ -3,12 +3,12 @@
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::Raw;
 use edd_commander::{
-	BackupSnapshot, CheckpointBounds, CommanderProfile, CommanderRoles, OnlineArchive,
-	RebindLimits, StoredRecord,
+	BackupSnapshot, CommanderProfile, CommanderRoles, OnlineArchive, RebindLimits,
 };
+use edd_commander_state::{CheckpointBounds, MaterialCategory::Raw};
 use edd_domain::{CollectorId, CommanderId};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
 	RoleSet,

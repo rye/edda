@@ -53,9 +53,10 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			Ok(json!({"migrations":edd_catalog::migration_versions(db).await?,"status":"applied"}))
 		}
 		Command::Register { extract_dir } => {
-			let source =
-				tokio::task::spawn_blocking(move || crate::PreparedSource::inspect(&extract_dir))
-					.await??;
+			let source = tokio::task::spawn_blocking(move || {
+				edd_prepared_source::PreparedSource::inspect(&extract_dir)
+			})
+			.await??;
 			let registration = crate::register_prepared_source(db, &source).await?;
 			Ok(serde_json::to_value(registration)?)
 		}

@@ -1,7 +1,7 @@
 //! Realized credits from the commander's own retained sales over a window.
 use crate::read_models::Position;
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
-use edd_commander::unsold_data::{Sale, SaleDetail, UnsoldData};
+use edd_commander_state::unsold_data::{Sale, SaleDetail, UnsoldData};
 use edd_domain::query::EarningsWindow;
 use serde_json::{Value, json};
 

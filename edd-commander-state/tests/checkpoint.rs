@@ -1,6 +1,7 @@
 use anyhow::{Result, ensure};
 use edd_commander_state::MaterialCategory::Raw;
 use edd_commander_state::*;
+use edd_journal_archive::StoredRecord;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 fn bounds() -> CheckpointBounds {

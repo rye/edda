@@ -1,5 +1,5 @@
 use super::*;
-use edd_commander::MaterialCategory::Raw;
+use edd_commander_state::MaterialCategory::Raw;
 #[tokio::test]
 #[ignore = "explicit owned API parser2 rebuild/restart preserves raw and corrects category/source-time evidence"]
 #[expect(

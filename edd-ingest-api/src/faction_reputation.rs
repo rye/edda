@@ -1,7 +1,7 @@
 //! The private read of the commander's reputation with minor factions.
 use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
-use edd_commander::faction_reputation::FactionReputation;
+use edd_commander_state::faction_reputation::FactionReputation;
 use edd_domain::query::FactionReputationQuery as Query;
 use serde_json::{Value, json};
 

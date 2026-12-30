@@ -59,10 +59,10 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			edd_ingestion::require_measured_source(&mut db, &extract_dir).await?;
 			let guard = crate::acquisition::begin(&mut db, &args.resources, &extract_dir).await?;
 			edd_ingestion::validate_acquisition(&mut db, &guard).await?;
-			let source =
-				edd_ingestion::PreparedSource::inspect_with_check(guard.source_target(), || {
-					guard.check_live()
-				})?;
+			let source = edd_prepared_source::PreparedSource::inspect_with_check(
+				guard.source_target(),
+				|| guard.check_live(),
+			)?;
 			edd_ingestion::validate_acquisition(&mut db, &guard).await?;
 			let result =
 				edd_ingestion::register_prepared_source_guarded(&mut db, &source, &guard).await?;

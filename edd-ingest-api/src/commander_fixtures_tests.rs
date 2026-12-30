@@ -4,11 +4,12 @@ use crate::plotted_routes;
 use crate::read_models::{Position, PrivateState};
 use crate::tests::rec;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
-use edd_commander::{Commander, Journal, StoredRecord};
+use edd_commander_state::{Commander, Journal};
 use edd_domain::query::{
 	FactionReputationQuery, MissionsQuery, MissionsView, OwnedShipsQuery, OwnedShipsView,
 	UnsoldDataQuery, WealthQuery,
 };
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::route_history::{RouteBaselines, RouteSnapshotHistory};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -36,7 +37,7 @@ fn now() -> DateTime<Utc> {
 
 /// `null` stands for a line that is not JSON.
 fn journal(events: Vec<Value>) -> Journal {
-	let mut journal = Journal::new(edd_commander::MATERIAL_SPEND_PARSER_VERSION);
+	let mut journal = Journal::new(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION);
 	for (mut event, sequence) in events.into_iter().zip(1_u32..) {
 		let at = start() + TimeDelta::minutes(sequence.into());
 		let line = if event.is_null() {

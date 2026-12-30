@@ -5,8 +5,9 @@ mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
-use edd_domain::{PositionLy, RegionalSystem, SystemAddress};
-use edd_ingestion::{DetailTier, Lease, PreparedSource, Request};
+use edd_domain::{DetailTier, PositionLy, RegionalSystem, SystemAddress};
+use edd_ingestion::{Lease, Request};
+use edd_prepared_source::PreparedSource;
 use edd_runtime::{
 	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
 };

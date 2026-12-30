@@ -292,7 +292,7 @@ async fn missing_records_mark_the_answer_until_something_settles_it_and_replay_a
 
 #[test]
 fn records_that_wait_leave_no_known_zero() {
-	let mut trades = edd_commander::trades::Trades::default();
+	let mut trades = edd_commander_state::trades::Trades::default();
 	trades.apply(&json!({"event":"NewCommander"}), 1);
 	for (received, zero, reasons) in [
 		(1, json!(0), json!([])),

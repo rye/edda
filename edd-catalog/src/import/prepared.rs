@@ -3,7 +3,7 @@ use super::ExtractSelection;
 use crate::projection;
 use anyhow::{Context, Result, ensure};
 use edd_prepared_source::{QuarantineSummary, read_manifest};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// The manifest and the values that identify its artifact in the catalog. The
@@ -73,8 +73,8 @@ impl PreparedExtract {
 		}
 		Ok(Self {
 			quarantine,
-			revision: projection::revision(&manifest)?,
-			families: projection::families(&manifest)?,
+			revision: edd_prepared_source::normalizer_revision(&manifest)?,
+			families: json!(edd_prepared_source::projection_families(&manifest)?),
 			snapshot: projection::snapshot_key(&source, &manifest)?,
 			provider,
 			source,

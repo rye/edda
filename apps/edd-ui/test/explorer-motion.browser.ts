@@ -80,6 +80,14 @@ for (let ms = 0; ms <= 72_000; ms += 500) {
 	const pixels = new Uint8Array(viewport.width * viewport.height * 4);
 	gl.readPixels(0, 0, viewport.width, viewport.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 	if (ms === 0) {
+		// A tile fade uses both history textures. After releasing them,
+		// the next draw must still be able to upload the disc outline.
+		const history = gpu.tileImages();
+		if (!history) throw new Error("Missing disc fade textures");
+		history.save(0);
+		history.save(1);
+		history.mix(0.5);
+		history.dispose();
 		// Both haze resolutions must already be complete before the first
 		// turn. A status check here can block on the preceding full draw.
 		const check = gl.checkFramebufferStatus;

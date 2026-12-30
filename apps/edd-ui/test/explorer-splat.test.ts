@@ -81,11 +81,64 @@ describe("stars", () => {
 	// Crowding cells of 20 ly at 1 px per ly: a lone system is far from the next, so it is drawn as a star.
 	const edgeLy = 20 * leafGrid;
 
-	test("3D disk pixels match the foundation renderer", () => {
+	test("3D disk sky, spikes and halos stay stable at a fixed pose", () => {
 		const frame = buildFrame(createFrame(), [points(leaf(systems), edgeLy)], { layer: "realistic", threshold: null });
 		const pixels = renderFrame(createSplatState(), frame, { ...flat, mode: "3d", distance: 150, yaw: 33 }, { width: 64, height: 64 }).image;
 		// All RGBA bytes, including the near sky and star halos.
-		expect(Bun.hash.crc32(pixels)).toBe(1024176020);
+		expect(Bun.hash.crc32(pixels)).toBe(2687795629);
+	});
+
+	test("the far disc follows the camera beyond the draw range without becoming pickable", () => {
+		const view = { width: 321, height: 181 };
+		const camera: Camera = { ...flat, mode: "3d", distance: 60, pitch: 5 };
+		const root = aggregate({ level: 0, x: 0, z: 0 }, 2, [
+			{ index: 32 + 28 * 64, systems: 1000, ages: ages(0, 1000), populated: 0, meanY: 0, stdY: 250 },
+		]).layer;
+		const state = createSplatState();
+		const frame = buildFrame(createFrame(), [], { layer: "realistic", threshold: null });
+		const sample = (yaw: number, layer?: CellLayer) => {
+			renderFrame(state, frame, { ...camera, yaw }, view, 1, layer);
+			return state.image.slice();
+		};
+		const empty = sample(0);
+		const ahead = sample(0, root);
+		expect(ahead.some((v, i) => v > empty[i] + 20)).toBe(true);
+		expect(state.starCount).toBe(0);
+		expect(pickSystem(frame, camera, view, { x: 160, y: 90 })).toBeUndefined();
+		expect(sample(180, root)).toEqual(empty);
+		expect(sample(0, root)).toEqual(ahead);
+		expect(sample(0)).toEqual(empty);
+		buildFrame(frame, [], density);
+		expect(sample(0, root)).toEqual(sample(0));
+	});
+
+	test("wide Realistic views taper the disc perimeter without dimming its center", () => {
+		const view = { width: 640, height: 360 };
+		const source = aggregate({ level: 0, x: 0, z: 0 }, 15, Array.from({ length: 32 * 32 }, (_, i) => ({
+			index: 16 + i % 32 + Math.floor(i / 32) * 64, systems: 2000, ages: ages(0, 2000),
+			populated: 0, meanY: 0, stdY: 450,
+		})));
+		const frame = buildFrame(createFrame(), [source], { layer: "realistic", threshold: null });
+		const state = createSplatState();
+		const camera: Camera = { ...flat, mode: "3d", pitch: 89.9, distance: 97_000 };
+		const row = (pose: Camera, root?: CellLayer) => {
+			renderFrame(state, frame, pose, view, 1, root);
+			const center = view.width * view.height / 2 + view.width / 2;
+			return Array.from(state.pixels.slice(center, center + 160), pixel => apart(pixel, nightPixel));
+		};
+		const original = row(camera);
+		const soft = row(camera, source.layer);
+		expect(soft[0]).toBe(original[0]);
+		// The last cells are still lit but get progressively fainter.
+		expect(soft[110]).toBeGreaterThan(soft[120]);
+		expect(soft[120]).toBeGreaterThan(soft[128]);
+		expect(soft[120]).toBeLessThan(original[120] * 0.8);
+		expect(soft[128]).toBeGreaterThan(0);
+		expect(soft[159]).toBe(0);
+		expect(row({ ...camera, pitch: 5, distance: 400_000 }, source.layer)[0]).toBeGreaterThan(10);
+		const close = { ...camera, distance: 7000 };
+		expect(row(close, source.layer)).toEqual(row(close));
+		expect(row(camera, source.layer)).toEqual(soft);
 	});
 
 	test("nearby main stars keep exact identity in both renderers and don't recolor analytical layers", () => {
@@ -175,7 +228,7 @@ describe("stars", () => {
 		expect(renderFrame(createSplatState(), buildFrame(createFrame(), [points(leaf(thin), 3200)], density), far, view).lift).toBe(0);
 	});
 
-	test("Realistic 3D keeps separated stars visible in a thick neighborhood at low pitch", () => {
+	test("3D readings keep separated stars visible in a thick neighborhood at low pitch", () => {
 		expect(starShare(10)).toBe(1);
 		expect(starShare(10, true)).toBeLessThan(0.8);
 		expect(starShare(14, true)).toBe(1);
@@ -189,7 +242,7 @@ describe("stars", () => {
 			renderFrame(createSplatState(), buildFrame(createFrame(), [source], style), { ...camera, pitch }, view).starCount;
 		expect(visible(thin, 89.9)).toBe(2);
 		expect(visible(thin, 5)).toBe(0);
-		expect(visible(thick, 5, density)).toBe(0);
+		for (const layer of ["density", "age", "potential"] as const) expect(visible(thick, 5, { layer, threshold: null })).toBe(2);
 		for (const pitch of [89.9, 60, 30, 15, 5, -5]) expect(visible(thick, pitch)).toBe(2);
 	});
 

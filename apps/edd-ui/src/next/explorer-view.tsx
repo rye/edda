@@ -735,7 +735,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				canvas.width = size.width;
 				canvas.height = size.height;
 			}
-			const state = renderFrame(splat, frame, camera, viewport, dpr);
+			const state = renderFrame(splat, frame, camera, viewport, dpr, scene.dust);
 			ctx.putImageData(new ImageData(state.image, state.width, state.height), 0, 0);
 		}
 		const createImages = () => accelerated ? gpu.current?.tileImages() : ctx ? canvasTileImages(ctx) : undefined;
@@ -1220,7 +1220,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
-	const specks = !cpuOnly && !glUnavailable && !!scene.dust && !scene.dust.heights && camera.distance > 3000
+	const specks = !cpuOnly && !glUnavailable && !!scene.dust && (!scene.dust.heights || camera.mode === "3d") && camera.distance > 3000
 		&& (camera.mode === "3d" || scene.dust.cellLy * projection(camera, viewport).scale < 60);
 	const reading: Reading = { specks, camera, points: frame.count > frame.cells, classified: frame.lights.size, mode: colorMode, scans: knowsScans(manifest), step, steps };
 	const trouble = source.kind === "tiles" ? source.cache.trouble(scene.requests) : undefined;

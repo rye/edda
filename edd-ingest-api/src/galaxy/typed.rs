@@ -19,9 +19,9 @@ use axum::{
 use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
-	DEFAULT_RADIUS, DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch,
-	MaterialSearch, Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchError,
-	SearchOrigin, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, WHOLE_GALAXY,
+	DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch,
+	Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchError, SearchFilter, SearchOrigin,
+	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -421,7 +421,7 @@ async fn answer(
 		}};
 	}
 	match kind {
-		"systems" => answer_systems(asked, body, execution).await,
+		"systems" => around!(search::find_systems_with_execution, execution),
 		"bodies" => answer_bodies(asked, body, execution).await,
 		"stations" => around!(
 			search::find_stations_with_execution,
@@ -480,27 +480,6 @@ async fn answer(
 		}
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
 	}
-}
-
-/// Find systems, including the default all-galaxy radius for a name search.
-async fn answer_systems(
-	asked: Asked<'_>,
-	body: &[u8],
-	execution: &mut Execution,
-) -> Result<Json<Value>, Error> {
-	let mut start = Start::<'_, SystemSearch>::new(asked, body).await?;
-	if start.filter.name_prefix.is_some() && !start.has_radius {
-		start.near = start.near.with_radius(WHOLE_GALAXY).map_err(failure)?;
-	}
-	let found = search::find_systems_with_execution(
-		&mut start.db,
-		&start.filter,
-		&start.near,
-		start.time,
-		execution,
-	);
-	let found = Box::pin(found).await;
-	start.answer(found, None, execution).await
 }
 
 /// Find bodies with any requested private analysis evidence resolved first.
@@ -703,15 +682,13 @@ fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
 struct Start<'a, T> {
 	db: Db<'a>,
 	near: Near,
-	/// Whether the request says how far to look.
-	has_radius: bool,
 	context: Value,
 	filter: T,
 	time: Duration,
 	step: Option<Step>,
 }
 
-impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
+impl<'a, T: DeserializeOwned + Serialize + Default + SearchFilter> Start<'a, T> {
 	/// Finds the place that the request names.
 	async fn new(asked: Asked<'a>, body: &[u8]) -> Result<Self, Error> {
 		let request: Around<T> = read(body)?;
@@ -732,7 +709,6 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 			return Ok(Self {
 				db,
 				near,
-				has_radius: true,
 				context,
 				filter: request.filter,
 				time: asked.time,
@@ -755,13 +731,7 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 		};
 		Ok(Self {
 			db,
-			near: Near::new(
-				center,
-				request.radius_ly.unwrap_or(DEFAULT_RADIUS),
-				request.limit,
-			)
-			.map_err(failure)?,
-			has_radius: request.radius_ly.is_some(),
+			near: request.near(center).map_err(failure)?,
 			context,
 			filter: request.filter,
 			time: asked.time,

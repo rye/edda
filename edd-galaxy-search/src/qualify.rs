@@ -8,11 +8,11 @@
 //! Counts of [`crate::measure::Shape`]s are no evidence here. A shape leaves out the
 //! values of the filters and the place, and those decide what a search costs.
 use crate::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_RADIUS,
-	DEFAULT_TIME, HotspotSearch, MarketSearch, MaterialSearch, Near, OpportunitySearch,
-	SearchError, StationSearch, SystemSearch, TradeSearch, WHOLE_GALAXY, find_bodies,
-	find_carrier_materials, find_changes, find_colonies, find_markets, find_opportunities,
-	find_stations, find_systems, find_trades, measure, search_hotspots, search_materials,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_TIME,
+	HotspotSearch, MarketSearch, MaterialSearch, Near, OpportunitySearch, SearchError,
+	SearchFilter, StationSearch, SystemSearch, TradeSearch, find_bodies, find_carrier_materials,
+	find_changes, find_colonies, find_markets, find_opportunities, find_stations, find_systems,
+	find_trades, measure, search_hotspots, search_materials,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -83,7 +83,7 @@ impl Candidate {
 	/// # Errors
 	/// Returns why there can't be evidence about it.
 	pub fn read(kind: &str, body: &[u8]) -> Result<Self, Reason> {
-		let request = match kind {
+		let (request, radius_ly) = match kind {
 			"systems" => normalize::<SystemSearch>(body),
 			"bodies" => normalize::<BodySearch>(body),
 			"stations" => normalize::<StationSearch>(body),
@@ -109,14 +109,6 @@ impl Candidate {
 			crate::SearchOrigin::NamedSystem(_) => return Err(Reason::PlaceNotResolved),
 			crate::SearchOrigin::Commander => return Err(Reason::NeedsPrivateData),
 		};
-		// As the API does, a search by name without a radius looks everywhere.
-		let radius_ly = request
-			.radius_ly
-			.unwrap_or(if request.filter["name_prefix"].is_string() {
-				WHOLE_GALAXY
-			} else {
-				DEFAULT_RADIUS
-			});
 		Near::new(center, radius_ly, request.limit).map_err(|_invalid| Reason::InvalidRequest)?;
 		Ok(Self {
 			question: Question {
@@ -197,16 +189,21 @@ impl Candidate {
 	}
 }
 
-/// Reads a filter as its own type and writes all of its fields.
-fn normalize<T: DeserializeOwned + Serialize + Default>(body: &[u8]) -> Option<Around<Value>> {
+/// Reads a filter as its own type and writes all of its fields. Also says how far the
+/// request looks, which only the type of the filter knows.
+fn normalize<T: DeserializeOwned + Serialize + Default + SearchFilter>(
+	body: &[u8],
+) -> Option<(Around<Value>, f64)> {
 	let request: Around<T> = serde_json::from_slice(body).ok()?;
-	Some(Around {
+	let radius_ly = request.effective_radius_ly();
+	let request = Around {
 		center: request.center,
 		near_system: request.near_system,
 		radius_ly: request.radius_ly,
 		limit: request.limit,
 		filter: serde_json::to_value(request.filter).ok()?,
-	})
+	};
+	Some((request, radius_ly))
 }
 
 /// Whether a filter, or one inside it, reads a commander's journal.

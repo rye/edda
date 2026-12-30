@@ -1,5 +1,8 @@
 use super::*;
-use crate::measure::{KINDS, Meter, Shape};
+use crate::{
+	DEFAULT_RADIUS, WHOLE_GALAXY,
+	measure::{KINDS, Meter, Shape},
+};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 

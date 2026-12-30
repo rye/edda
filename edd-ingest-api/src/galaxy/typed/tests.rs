@@ -1122,3 +1122,32 @@ fn shadow_pilot_only_accepts_explicit_bounded_systems_walks() {
 	drop(metrics.systems_observer(account, || true).unwrap());
 	assert_eq!(shadow.report().operations, 0);
 }
+
+#[test]
+fn a_confirmed_center_has_the_system_and_its_evidence() {
+	use crate::galaxy::center_of;
+	let location =
+		json!({"star_pos_ly": [1.5, -2, 3], "system_address": "10477373803", "system": "Sol"});
+	let context = json!({"confirmed_location": location, "transport_gap": false});
+	let center = center_of(&context).unwrap();
+	assert_eq!(center.position_ly, [1.5, -2.0, 3.0]);
+	assert_eq!(center.address.unwrap().to_string(), "10477373803");
+	assert_eq!(
+		center.evidence,
+		json!({"kind": "last_confirmed_commander", "location": location, "transport_gap": false})
+	);
+	// A search needs only the position, but a route begins in a system.
+	let nameless = json!({"confirmed_location": {"star_pos_ly": [0, 0, 0]}});
+	assert_eq!(center_of(&nameless).unwrap().address, None);
+	for context in [
+		json!({}),
+		json!({"confirmed_location": null}),
+		json!({"confirmed_location": {"system_address": "10477373803"}}),
+		json!({"confirmed_location": {"star_pos_ly": [0, 0]}}),
+	] {
+		let (status, Json(body)) = center_of(&context).unwrap_err();
+		assert_eq!(status, StatusCode::CONFLICT, "{context}");
+		let error = body["error"].as_str().unwrap();
+		assert!(error.starts_with("center_unavailable"), "{error}");
+	}
+}

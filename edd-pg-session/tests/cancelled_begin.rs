@@ -2,10 +2,15 @@
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use sqlx::{Connection, postgres::PgPoolOptions};
-use std::{
-	pin::pin,
-	task::{self, Poll},
-};
+use std::{pin::pin, process::Command, task};
+
+fn signal(name: &str, process: i32) -> Result<()> {
+	let status = Command::new("kill")
+		.args(["-s", name, &process.to_string()])
+		.status()?;
+	ensure!(status.success(), "kill -s {name} {process}: {status}");
+	Ok(())
+}
 
 /// A caller can give up on `begin()` at any time, for example at a timeout. The
 /// pool must not hand out the connection with that transaction still open: its
@@ -23,25 +28,20 @@ async fn a_cancelled_begin_leaves_no_transaction_open() -> Result<()> {
 	let backend: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
 		.fetch_one(&mut *connection)
 		.await?;
-	// Now and then the server answers within the one poll. Nothing was cancelled
-	// then, so that transaction is rolled back and the next BEGIN gets a try.
-	let mut cancelled = false;
-	for _ in 0..50 {
+	{
 		let mut begin = pin!(connection.begin());
-		// One poll sends BEGIN and then waits for the answer.
-		let mut context = task::Context::from_waker(task::Waker::noop());
-		match begin.as_mut().poll(&mut context) {
-			Poll::Pending => {
-				cancelled = true;
-				break;
-			}
-			Poll::Ready(transaction) => transaction?.rollback().await?,
-		}
+		// One poll sends BEGIN and then waits for the answer, which a stopped
+		// server cannot give yet.
+		signal("STOP", backend)?;
+		let answer = begin
+			.as_mut()
+			.poll(&mut task::Context::from_waker(task::Waker::noop()));
+		signal("CONT", backend)?;
+		ensure!(
+			answer.is_pending(),
+			"BEGIN finished before it could be cancelled"
+		);
 	}
-	ensure!(
-		cancelled,
-		"BEGIN always finished before it could be cancelled"
-	);
 	drop(connection);
 
 	let mut connection = pool.acquire().await?;

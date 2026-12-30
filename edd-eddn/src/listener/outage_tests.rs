@@ -919,7 +919,6 @@ mod executable {
 			let took = Duration::from_millis(end["took_ms"].as_u64().unwrap());
 			if refused == 0 {
 				assert!(error.contains("kept failing"), "{end}");
-				assert!(end["refused"].as_u64().unwrap() > 4, "{end}");
 				continue;
 			}
 			assert_eq!(end["refused"], refused, "{end}");

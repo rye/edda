@@ -3,7 +3,7 @@
 //! The game names a star by its sector, such as "Synthuea AB-C d1-2". Nearly every star
 //! that lacks a scan has such a name. The others have one that somebody typed: they are
 //! locked, renamed, or not in the game at all, and most are close to Sol. So a system
-//! without a scan and with a typed name is left out. docs/GRAND-TOUR.md
+//! without a scan and with a typed name is left out. See `docs/GRAND-TOUR.md`.
 use crate::{
 	Near,
 	near::{CELL, Shell, cell_at, run},
@@ -41,7 +41,7 @@ pub(super) async fn sample(
 	let (mut places, mut cells) = (Vec::new(), Vec::new());
 	for (place, point) in points.iter().enumerate() {
 		for corner in [0b000, 0b011, 0b101, 0b110] {
-			let side = |axis: usize| f64::from(corner >> axis & 1) - 0.5;
+			let side = |axis: usize| f64::from((corner >> axis) & 1) - 0.5;
 			places.push(i32::try_from(place)?);
 			cells.push(cell_at(
 				[0, 1, 2].map(|axis| point[axis] + side(axis) * CELL),

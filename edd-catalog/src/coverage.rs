@@ -276,7 +276,7 @@ mod tests {
 		}])
 	}
 	fn summary(
-		scope: &ImportScope,
+		scope: &ImportScope<'_>,
 		system: &SystemObservation,
 		unresolved_bodies: bool,
 	) -> Vec<(DetailTier, Coverage, Vec<&'static str>)> {

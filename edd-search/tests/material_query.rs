@@ -184,7 +184,7 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 			ensure!(value.next_cursor.is_none());
 			break;
 		}
-		page_query.cursor = value.next_cursor.clone();
+		page_query.cursor = value.next_cursor;
 		// Case and signed zero are semantically equivalent across pages.
 		page_query.material = "POLONIUM".into();
 		page_query.center.x = -0.0;

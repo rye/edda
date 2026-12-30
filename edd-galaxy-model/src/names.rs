@@ -162,7 +162,7 @@ impl Designation {
 			+ letter(three)? * 26_u32.pow(2)
 			+ letter(two)? * 26
 			+ letter(one)?;
-		let at = |shift: u32| u16::try_from(cell >> shift & 127).ok();
+		let at = |shift: u32| u16::try_from((cell >> shift) & 127).ok();
 		(cell < 1 << 21).then_some(())?;
 		Some((
 			region,
@@ -186,7 +186,7 @@ impl Designation {
 impl fmt::Display for Designation {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let [x, y, z] = self.cell.map(u32::from);
-		let cell = x | y << 7 | z << 14;
+		let cell = x | (y << 7) | (z << 14);
 		let letter = |power: u32| {
 			char::from(b'A' + u8::try_from(cell / 26_u32.pow(power) % 26).unwrap_or_default())
 		};

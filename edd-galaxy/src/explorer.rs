@@ -979,7 +979,7 @@ impl Pyramid {
 			.iter()
 			.enumerate()
 			.filter(|(_, c)| !c.is_empty())
-			.fold(0u8, |mask, (i, _)| mask | 1 << i);
+			.fold(0u8, |mask, (i, _)| mask | (1 << i));
 		emit(encode(id, systems, Some(mask))?)?;
 		for (i, child) in (0u8..).zip(&children) {
 			self.subtree_with(id.child(i), child, emit, encode)?;

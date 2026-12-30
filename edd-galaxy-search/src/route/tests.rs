@@ -341,7 +341,7 @@ fn the_straight_line_gives_the_fewest_jumps() {
 	assert_eq!(leg(1000.0, 20.0).fewest(&plain), 21);
 	let boosted = RouteRules {
 		neutron_boost: true,
-		..plain.clone()
+		..plain
 	};
 	assert_eq!(leg(1000.0, 50.0).fewest(&boosted), 5);
 	// 3, 4 and 5: twenty jumps of 50 reach 600 off the middle of 1,600.

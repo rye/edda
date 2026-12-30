@@ -1,6 +1,9 @@
 //! Runs a Cargo command against a private PostgreSQL server, which the tests that
 //! use `TestDatabase` connect to.
-//! Usage: `cargo run -p edd-test-support --example verify-postgres -- test -p edd-search -- --ignored`
+//!
+//! ```sh
+//! cargo run -p edd-test-support --example verify-postgres -- test -p edd-search -- --ignored
+//! ```
 #[cfg(unix)]
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

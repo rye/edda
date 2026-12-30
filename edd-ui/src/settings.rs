@@ -18,38 +18,38 @@ const UNTRUSTED: &str = "--no-dashboard-trusted-devices";
 	reason = "each switch is one command-line flag"
 )]
 struct Args {
-	/// IP address and port to listen on
+	/// IP address and port to listen on.
 	#[arg(long, default_value = "127.0.0.1:8740")]
 	bind: SocketAddr,
-	/// HTTP(S) origin of the Rust API; defaults to the shared reader server
+	/// HTTP(S) origin of the Rust API; defaults to the shared reader server.
 	#[arg(long)]
 	upstream: Option<String>,
-	/// Allow plain HTTP to an upstream that is not on this machine
+	/// Allow plain HTTP to an upstream that is not on this machine.
 	#[arg(long)]
 	allow_insecure_http: bool,
-	/// File with the API's reader token
+	/// File with the API's reader token.
 	#[arg(long)]
 	reader_token_file: Option<PathBuf>,
-	/// Allow every dashboard action without a token; the default on a loopback address
+	/// Allow every dashboard action without a token; the default on a loopback address.
 	#[arg(long, overrides_with = "no_dashboard_trusted_devices")]
 	dashboard_trusted_devices: bool,
 	/// Let people sign in with a passkey; the default when `[edd-ingest-api.accounts]`
-	/// is in the same configuration
+	/// is in the same configuration.
 	#[arg(long)]
 	accounts: bool,
-	/// Require the reader token, also on a loopback address
+	/// Require the reader token, also on a loopback address.
 	#[arg(long, overrides_with = "dashboard_trusted_devices")]
 	no_dashboard_trusted_devices: bool,
-	/// Serve the legacy dashboard from this directory instead of the built-in copy
+	/// Serve the legacy dashboard from this directory instead of the built-in copy.
 	#[arg(long)]
 	dashboard_dir: Option<PathBuf>,
-	/// Accepted for older configurations; the API scans its own directory
+	/// Accepted for older configurations; the API scans its own directory.
 	#[arg(long, hide = true)]
 	dashboard_sync_dir: Option<PathBuf>,
-	/// Galaxy database for the explorer and EDDN status feeds
+	/// Galaxy database for the explorer and EDDN status feeds.
 	#[arg(long)]
 	dashboard_database: Option<String>,
-	/// Existing PostgreSQL login for that database
+	/// Existing PostgreSQL login for that database.
 	#[arg(long)]
 	dashboard_maintenance_user: Option<String>,
 	#[arg(long)]

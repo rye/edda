@@ -239,7 +239,7 @@ impl Selection<'_> {
 			.collect();
 		let mut page = Vec::new();
 		for message in messages {
-			let header = serde_json::from_slice::<Header>(&message.payload).ok();
+			let header = serde_json::from_slice::<Header<'_>>(&message.payload).ok();
 			let schema = header
 				.as_ref()
 				.and_then(|header| header.schema.as_deref())

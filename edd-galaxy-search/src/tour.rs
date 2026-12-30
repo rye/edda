@@ -4,7 +4,7 @@
 //! It looks for things to do near the start or along the way, estimates what each takes
 //! at the commander's own pace, and puts the best of them into the time. Then it plots
 //! the jumps between them and corrects the plan with what they really take. The answer is
-//! a good tour, not proof of the best one. docs/GRAND-TOUR.md
+//! a good tour, not proof of the best one. See `docs/GRAND-TOUR.md`.
 use crate::{
 	Measurement, Near, ObservationTime, Pad, Place, Refused, RouteRules, RouteStop, SearchError,
 	StationFacts, StationId, StationSearch, find_stations, refuse, refuse_unless,

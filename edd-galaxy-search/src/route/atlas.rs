@@ -324,7 +324,7 @@ impl Cells {
 			let known = self.columns.get(&[x, z]).copied().unwrap_or_default();
 			for y in heights {
 				let bit = usize::try_from(y - HEIGHTS.start()).unwrap_or_default();
-				column[bit / 64] |= 1 << (bit % 64) & !known[bit / 64];
+				column[bit / 64] |= (1 << (bit % 64)) & !known[bit / 64];
 			}
 			let more: u32 = column.iter().map(|part: &u64| part.count_ones()).sum();
 			if more > 0 {

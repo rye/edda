@@ -62,7 +62,7 @@ fn list(goals: &[Value]) -> Value {
 }
 
 fn goal(goals: &CommunityGoals, cgid: u64) -> &Goal {
-	goals.goals.get(&cgid).unwrap()
+	&goals.goals[&cgid]
 }
 
 fn ids(rows: &[Row<'_>]) -> Vec<u64> {

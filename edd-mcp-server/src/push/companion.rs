@@ -20,10 +20,10 @@ pub(crate) struct ObjectiveArgs {
 	#[schemars(length(min = 1, max = 200))]
 	pub(crate) target_system: Option<String>,
 	/// Decimal string. Supply it together with `target_market_id`.
-	#[schemars(regex(pattern = r"^(0|[1-9][0-9]{0,19})$"))]
+	#[schemars(regex(pattern = "^(0|[1-9][0-9]{0,19})$"))]
 	pub(crate) target_system_address: Option<String>,
 	/// Decimal string. Supply it together with `target_system_address`.
-	#[schemars(regex(pattern = r"^(0|[1-9][0-9]{0,19})$"))]
+	#[schemars(regex(pattern = "^(0|[1-9][0-9]{0,19})$"))]
 	pub(crate) target_market_id: Option<String>,
 }
 

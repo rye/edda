@@ -389,7 +389,7 @@ fn is_continued(line: &[u8]) -> bool {
 	struct Event<'a> {
 		event: &'a str,
 	}
-	serde_json::from_slice::<Event>(line).is_ok_and(|line| line.event == "Continued")
+	serde_json::from_slice::<Event<'_>>(line).is_ok_and(|line| line.event == "Continued")
 }
 
 /// A complete line, or nothing at the end of the file.

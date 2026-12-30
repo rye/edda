@@ -1,4 +1,4 @@
-//! Plans a Grand Tour for the time that a player has. docs/GRAND-TOUR.md
+//! Plans a Grand Tour for the time that a player has. See `docs/GRAND-TOUR.md`.
 //!
 //! A plan takes longer than a search, so it has a route and a place of its own: one at a
 //! time, with one connection that no search waits for. When the client hangs up, the plan

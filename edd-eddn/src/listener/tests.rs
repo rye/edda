@@ -200,7 +200,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 	fixture_result?;
 	let latest = spool::Reader::open(root)?.latest()?;
 	let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
-	if let Exit::Interrupt = exit {
+	if matches!(exit, Exit::Interrupt) {
 		result?;
 		assert_eq!(latest, 300);
 		assert!(events.contains("capture_stop"));

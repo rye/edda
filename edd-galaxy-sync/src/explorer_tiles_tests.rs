@@ -3,7 +3,7 @@ use super::{
 	estimate,
 	format::Format,
 	nodes::NodeCounts,
-	options::{Action, Args, BuildOptions, check_name},
+	options::{Action, Args, BuildOptions},
 	publication, publish_command, removal, run,
 	scan::{Read, place_row},
 	scratch::{self, dedupe, partition_file, read_records, read_summary},
@@ -1497,7 +1497,7 @@ async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
 		let report = fixture_build(&url, dir, &staged).await?;
 		ensure!(!report.complete && report.report["phase"] == "publish");
 		let found = expected[usize::from(check == UnscannedCheck::Totals)].len();
-		ensure!(report.report["unscanned_check"] == check_name(check));
+		ensure!(report.report["unscanned_check"] == check.as_str());
 		ensure!(report.report["unscanned"] == json!(found));
 		ensure!(
 			report.report["unscanned_percent"]
@@ -1518,7 +1518,7 @@ async fn explorer_unscanned_build_publish_and_rollback() -> Result<()> {
 		};
 		let error = refused(&url, dir, &publish(other)).await?;
 		ensure!(
-			error.contains(&format!("--unscanned-check {}, and", check_name(check))),
+			error.contains(&format!("--unscanned-check {}, and", check.as_str())),
 			"{error}"
 		);
 		let format_1 = refused(&url, dir, &options()).await?;

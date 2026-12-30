@@ -27,6 +27,17 @@ pub enum UnscannedCheck {
 	Totals,
 }
 
+impl UnscannedCheck {
+	/// The name in the manifest, the database and requests.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Bodies => "bodies",
+			Self::Totals => "totals",
+		}
+	}
+}
+
 /// The manifest JSON for a generation with outer `format = 3`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {

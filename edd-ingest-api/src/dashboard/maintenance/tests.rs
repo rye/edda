@@ -4,6 +4,7 @@ use axum::{
 	body::{Body, to_bytes},
 	http::Request,
 };
+use edd_galaxy::explorer::v3::UnscannedCheck::Bodies;
 use tower::ServiceExt;
 
 async fn assert_maintenance_response(app: &Router, body: String, accepted: bool) {
@@ -506,7 +507,7 @@ async fn every_dump_is_requested_and_reported_by_itself() -> anyhow::Result<()> 
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn map_tiles_are_requested_once_and_only_with_the_grant() -> anyhow::Result<()> {
 	use Requested::{Pending, Queued, Unavailable};
-	const BUILD: TileCommand<'_> = TileCommand::Build { check: "bodies" };
+	const BUILD: TileCommand = TileCommand::Build { check: Bodies };
 	let mut pg = edd_test_support::IsolatedPostgres::start().await?;
 	let cluster_database = pg.create_database().await?;
 	let mut db = cluster_database.connect().await?;

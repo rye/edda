@@ -14,7 +14,9 @@ pub enum EvictionTier {
 	BodyMaterials,
 }
 impl EvictionTier {
-	fn as_str(self) -> &'static str {
+	/// The name in the database.
+	#[must_use]
+	pub fn as_str(self) -> &'static str {
 		match self {
 			Self::BodyDetails => "body_details",
 			Self::BodyMaterials => "body_materials",

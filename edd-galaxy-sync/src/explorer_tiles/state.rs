@@ -1,5 +1,5 @@
 //! The checkpoint of one build, stored in the scratch directory.
-use super::{format::Format, nodes::NodeCounts, options::check_name, stop::Stop};
+use super::{format::Format, nodes::NodeCounts, stop::Stop};
 use crate::database::tiles as stored;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
@@ -208,7 +208,7 @@ impl State {
 			"tiles": self.tiles(), "payload_bytes": self.payload_bytes(),
 		});
 		if let Some(check) = self.codec.unscanned_check() {
-			report["unscanned_check"] = json!(check_name(check));
+			report["unscanned_check"] = json!(check.as_str());
 			// Counted with the systems, in the summarize phase.
 			if self.phase > Phase::Summarize {
 				let (unscanned, systems) = (self.unscanned(), self.systems());

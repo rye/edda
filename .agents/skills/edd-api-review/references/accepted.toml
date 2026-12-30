@@ -471,6 +471,65 @@ subjects = [
 ]
 
 [[accepted]]
+rule = "repeated-enums"
+why = "One type is for the choices of a caller or for a part of the states, so that a value which makes no sense there can't be given."
+reopen = "Both have the same values, and one crate can use the type of the other."
+subjects = [
+	"edd_domain::DetailTier (like edd_cache::operator::Tier)",
+	"edd_domain::DetailTier (like edd_catalog::retention::EvictionTier)",
+	"edd_ingest_api::dashboard::maintenance::Tier (like edd_galaxy_sync::artifact_kind::ArtifactKind)",
+	"edd_ingestion::StoppedState (like edd_domain::WorkState)",
+]
+
+[[accepted]]
+rule = "repeated-enums"
+why = "One is what a request or an answer of the search can have, with its names there. The other belongs to a crate that should not depend on the search. Where a value goes from one to the other, a single function converts it."
+reopen = "A third type for the same values."
+subjects = [
+	"edd_galaxy_search::BrokerType (like edd_commander_state::technology_brokers::BrokerKind)",
+	"edd_galaxy_search::Pad (like edd_domain::query::LandingPad)",
+	"edd_galaxy_search::Trader (like edd_commander_state::MaterialCategory)",
+	"edd_journal_protocol::expeditions::Aim (like edd_galaxy_search::TourAim)",
+]
+
+[[accepted]]
+rule = "repeated-enums"
+why = "A command line needs a type with `ValueEnum`, and `edd-catalog` does not depend on `clap`. One `From` converts it."
+reopen = "`edd-catalog` gets a command line."
+subjects = [
+	"edd_catalog::retention::EvictionTier (like edd_cache::operator::Tier)",
+]
+
+[[accepted]]
+rule = "repeated-enums"
+why = "One is what the database records of a change. The other also has the steps between, which only the hook of the procedure sees."
+reopen = "The database records those steps too."
+subjects = [
+	"edd_commander::states::ChangeState (like edd_commander::ParserUpgradeStage)",
+]
+
+[[accepted]]
+rule = "repeated-enums"
+why = "The programs are deployed separately, and each has what it understands."
+subjects = [
+	"edd_ingest_api::dashboard::maintenance::tiles::Action (like edd_galaxy_sync::maintenance::tiles::rules::Asked)",
+	"edd_mcp_server::eddn_events::Scope (like edd_ingest_api::dashboard::Scope)",
+]
+
+[[accepted]]
+rule = "repeated-enums"
+why = "The same words for different things, which change for different reasons: steps of two procedures, doubts about two kinds of record, the ends of two loops, whom a debt or a stance is about, or two things that concern a system or a body."
+reopen = "Code treats both in the same way."
+subjects = [
+	"edd_commander::RebindStage (like edd_commander::ParserUpgradeStage)",
+	"edd_commander_state::crime_debts::JurisdictionKind (like edd_accounts::stances::Kind)",
+	"edd_commander_state::trades::TradeDoubt (like edd_commander_state::trades::CargoDoubt)",
+	"edd_commander_state::vouchers::Doubt (like edd_commander_state::trades::TradeDoubt)",
+	"edd_galaxy_sync::worker::Merge (like edd_collector::sending::Delivery)",
+	"edd_prepared_source::ProjectionFamily (like edd_ingest_api::expeditions::attribution::What)",
+]
+
+[[accepted]]
 rule = "closed-values"
 why = "The client takes an answer that it cannot check in full for an unavailable service, and the search goes on without it."
 reopen = "A client has to tell a new state from an outage."
@@ -493,7 +552,6 @@ subjects = [
 	"edd_ingest_api::dashboard::Scope",
 	"edd_ingest_api::dashboard::maintenance::Tier",
 	"edd_ingest_api::dashboard::maintenance::tiles::Action",
-	"edd_ingest_api::dashboard::maintenance::tiles::Check",
 	"edd_ingest_api::database::dashboard::storage::Command",
 	"edd_ingest_api::expeditions::Kind",
 	"edd_ingest_api::galaxy::batch::Include",
@@ -516,7 +574,6 @@ subjects = [
 	"edd_accounts::colony_plans::Reserve",
 	"edd_commander_state::MaterialCategory",
 	"edd_commander_state::MaterialEventKind",
-	"edd_domain::MaterialCategory",
 ]
 
 [[accepted]]

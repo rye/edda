@@ -5,6 +5,7 @@ use crate::{
 	rule::{
 		Finding, Library, Rule,
 		docs::{Inventory, coverage},
+		repeated_enums::Enums,
 		source,
 	},
 	uses::Uses,
@@ -62,7 +63,10 @@ fn compared() -> Comparisons {
 }
 
 fn check<'a>(rule: Rule, api: &'a Api, inventory: &Inventory<'a>) -> Vec<Finding<'a>> {
+	let mut enums = Enums::default();
+	enums.add(inventory);
 	rule.check(&Library {
+		enums: &enums,
 		api,
 		inventory,
 		comparisons: &compared(),

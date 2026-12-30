@@ -1083,3 +1083,51 @@ fn a_root_package_with_the_first_resolver_can_have_features() -> Result<()> {
 	assert_eq!(subjects(&report), ["old::swap (first, second: u64)"]);
 	Ok(())
 }
+
+#[test]
+fn enums_with_the_same_names_are_found_in_several_libraries() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	write(
+		&root,
+		"alpha/src/lib.rs",
+		"pub enum Tier { Body, System }\npub enum Data { Body(u8), System }\n",
+	)?;
+	write(
+		&root,
+		"beta/src/lib.rs",
+		"pub enum Level { System, Body, Galaxy }\npub enum Other { System, Station }\nenum Kept { Body, System }\n",
+	)?;
+	let rule = ["--rule", "repeated-enums"];
+	let (output, report) = run(&root, &rule)?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["beta::Level (like alpha::Tier)"]);
+	let (_, report) = run(&root, &[&rule[..], &["--internal"]].concat())?;
+	assert_eq!(
+		subjects(&report),
+		[
+			"beta::Level (like alpha::Tier)",
+			"beta::Level (like beta::Kept)",
+			"beta::Kept (like alpha::Tier)",
+		]
+	);
+	// Alone, a library has less to be compared with, which does not make an entry stale.
+	let file = root.join("accepted.toml");
+	fs::write(
+		&file,
+		"[[accepted]]\nrule = 'repeated-enums'\nwhy = 'Checked.'\nsubjects = ['beta::Level (like alpha::Tier)', 'beta::Gone (like alpha::Tier)']\n",
+	)?;
+	let accepted = ["--internal", "--accepted", file.to_str().expect("path")];
+	let review = |more: &[&str]| run(&root, &[&rule[..], &accepted, more].concat());
+	let (_, report) = review(&["-p", "beta"])?;
+	assert_eq!(subjects(&report), ["beta::Level (like beta::Kept)"]);
+	assert_eq!(report["unmatched"], serde_json::json!([]));
+	let (_, report) = review(&[])?;
+	assert_eq!(
+		report["unmatched"][0]["subject"],
+		"beta::Gone (like alpha::Tier)"
+	);
+	assert_eq!(report["unmatched"][1], Value::Null);
+	Ok(())
+}

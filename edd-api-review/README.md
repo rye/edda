@@ -38,6 +38,7 @@ These design rules run by default:
 | `switch-arguments` | `bool` arguments, unless the function's name says what the value is, as in `set_paused(paused)` |
 | `text-values` | Text arguments and fields that may stand for one of a few values |
 | `closed-values` | Enums of plain names that refuse any other name when they are read |
+| `repeated-enums` | Enums of plain names with the names of another one |
 | `plain-durations` | Number arguments with a unit of time in their name, such as `timeout_ms` |
 | `weak-errors` | Functions whose error is text, `()`, or a type of the crate that does not implement `Error` |
 | `glob-reexports` | `pub use module::*` of a module of the crate |
@@ -62,7 +63,8 @@ subjects = ["meter::Reading (kind)", "meter::Scan (state)"]
 A subject has to be exactly that of the finding. The text report only counts accepted
 findings, and an accepted one is no error, whatever its severity. The report also lists the
 entries that match nothing, if the review covers them: their library was reviewed, or all of them, without
-`--module` or `--file`, their rule was on, and `--internal` was set for the rules that need it.
+`--module` or `--file`, their rule was on, and `--internal` was set for the rules that need it. Entries of
+`repeated-enums` need a review of all libraries.
 An unknown rule or key, an empty reason and a repeated subject are errors.
 
 `untyped-json` reports each function that returns JSON, and each type with JSON in
@@ -83,6 +85,14 @@ them marked `#[serde(other)]`. When another program adds a value, reading fails 
 record. That is right for values that the program itself defines and reads back. The rule leaves
 out enums that implement `JsonSchema` or `ValueEnum`, because an unknown choice of a caller is
 an error, and those with `#[serde(from)]` or `#[serde(try_from)]`, where another type decides.
+
+`repeated-enums` compares all reviewed libraries, so it needs a review of the whole workspace
+or several `-p`. Two enums match if none of their variants has data and one has all names of
+the other, at least two, and at most twice as many. Each pair has one finding, at the enum with
+the later path. A review of only the module or file of the other enum does not show the pair.
+Two types can be right, for example in programs that are deployed separately, or if one is a
+choice of fewer values. Otherwise they need code between them, and a value that is added to
+one can be missing in the other.
 
 `weak-errors` does not look into aliases such as `anyhow::Result`, or at error types
 of other crates.
@@ -169,7 +179,7 @@ of trait implementations, which inherit the documentation of the trait.
 selected, it reports missing documentation, not examples, of items that callers cannot
 reach. `text-values` also reports private fields and the fields of private types, because
 a type for the values helps the code of the crate as much as its callers. `closed-values`
-also reports private enums. These findings have the scope `internal`, come after the
+and `repeated-enums` also have private enums. These findings have the scope `internal`, come after the
 public ones, and have as their path the place where the item is written. All other
 findings have the scope `public`. The other design rules never report internal items.
 

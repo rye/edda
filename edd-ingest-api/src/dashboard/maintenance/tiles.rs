@@ -1,5 +1,6 @@
 //! Requests for the map's tiles, in the body of `POST /v1/dashboard/maintenance`.
 use crate::database::TileCommand;
+use edd_galaxy::explorer::v3::UnscannedCheck;
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -15,20 +16,13 @@ enum Action {
 	Schedule,
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Check {
-	Bodies,
-	Totals,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TileRequest {
 	tiles: Action,
 	/// Decimal, as in the feed.
 	generation: Option<String>,
-	unscanned_check: Option<Check>,
+	unscanned_check: Option<UnscannedCheck>,
 	/// 0 is never.
 	every_days: Option<i16>,
 	pub(super) apply: bool,
@@ -36,17 +30,14 @@ pub(super) struct TileRequest {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Request {
-	Command(TileCommand<'static>),
+	Command(TileCommand),
 	Schedule(Option<i16>),
 }
 
 impl TileRequest {
 	/// None if a field is missing, or is there for another action.
 	pub(super) fn request(self) -> Option<Request> {
-		let check = self.unscanned_check.map(|check| match check {
-			Check::Bodies => "bodies",
-			Check::Totals => "totals",
-		});
+		let check = self.unscanned_check;
 		let generation = match self.generation {
 			Some(text) => Some(
 				text.parse()

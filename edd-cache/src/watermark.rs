@@ -44,13 +44,9 @@ pub async fn select_watermark_plan(
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
-	let tier = match tier {
-		EvictionTier::BodyDetails => "body_details",
-		EvictionTier::BodyMaterials => "body_materials",
-	};
 	let result =
 		sqlx::query_scalar("SELECT edda_cache.select_watermark_plan($1,$2,$3,$4,$5,$6,$7,$8)")
-			.bind(tier)
+			.bind(tier.as_str())
 			.bind(selection.after_system_id)
 			.bind(i32::try_from(selection.max_examined_systems)?)
 			.bind(i32::try_from(selection.max_selected_systems)?)

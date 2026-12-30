@@ -30,7 +30,7 @@ use anyhow::{Result, bail, ensure};
 use builder::{build, preflight};
 use edd_galaxy::explorer::{FORMAT, v3};
 pub(crate) use options::Args;
-use options::{Action, BuildOptions, check_name};
+use options::{Action, BuildOptions};
 use serde_json::{Value, json};
 pub(crate) use state::Phase;
 use state::{STATE, STATE_VERSION, current_state, stored_state};
@@ -90,7 +90,7 @@ fn publish_command(
 		guard.reserve, options.format
 	));
 	if options.format == v3::FORMAT {
-		let check = check_name(options.unscanned_check);
+		let check = options.unscanned_check.as_str();
 		words.push(format!("--unscanned-check {check}"));
 	}
 	if options.allow_lower_format {

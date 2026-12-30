@@ -1082,7 +1082,14 @@ fn a_package_alone_has_the_features_that_the_workspace_gives_it() -> Result<()> 
 	write(
 		&root,
 		"beta/Cargo.toml",
-		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n[features]\nextra=[]\ntested=[]\nunused=[]\n",
+		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n[features]\nextra=[]\ntested=[]\nunused=[]\n[dependencies]\ngamma={path='../gamma'}\n",
+	)?;
+	// Cargo shows a package with dependencies only once, and marks it from then on.
+	package(&root.join("gamma"), "gamma", "")?;
+	write(
+		&root,
+		"Cargo.toml",
+		"[workspace]\nresolver='3'\nmembers=['alpha','beta','gamma']\n",
 	)?;
 	write(
 		&root,
@@ -1091,9 +1098,13 @@ fn a_package_alone_has_the_features_that_the_workspace_gives_it() -> Result<()> 
 #[cfg(feature = \"unused\")]\npub fn unused(first: u64, second: u64) { let _ = (first, second); }
 #[cfg(feature = \"tested\")]\npub fn tested(first: u64, second: u64) { let _ = (first, second); }\n",
 	)?;
-	let (output, report) = run(&root, &["-p", "beta", "--rule", "swappable-arguments"])?;
-	assert!(output.status.success(), "{report}");
-	assert_eq!(subjects(&report), ["beta::external (first, second: u64)"]);
+	let flags = ["-p", "beta", "--rule", "swappable-arguments"];
+	// Continuous integration often asks for colors, also in text that a program reads.
+	for color in ["never", "always"] {
+		let (output, report) = run_with_env(&root, &flags, &[("CARGO_TERM_COLOR", color)])?;
+		assert!(output.status.success(), "{report}");
+		assert_eq!(subjects(&report), ["beta::external (first, second: u64)"]);
+	}
 	Ok(())
 }
 

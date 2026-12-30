@@ -625,8 +625,9 @@ const ATMOSPHERES: &[&[&str]] = &[
 	&["earth_like", "suitable_for_water_based_life"],
 ];
 
-/// The atmosphere of a planet. The code is `8 * gas`, plus 4 if it is hot, plus
-/// 1 if it is thin or 2 if it is thick.
+/// The atmosphere of a planet: the gas that names it, and whether it is hot, thin or thick.
+/// [`Vocabulary::name_of`] gives it as one name.
+// The code is `8 * gas`, plus 4 if it is hot, plus 1 if it is thin or 2 if it is thick.
 pub static ATMOSPHERE: Vocabulary = Vocabulary::new("atmosphere", &[], || {
 	let mut terms = vec![Term {
 		code: 0,
@@ -670,8 +671,10 @@ const ERUPTIONS: &[&[&str]] = &[
 	&["rocky"],
 ];
 
-/// The volcanism of a planet. The code is `8 * substance`, plus 4 for geysers
-/// instead of magma, plus 1 if it is minor or 2 if it is major.
+/// The volcanism of a planet: what erupts, whether from geysers or as magma, and whether
+/// it is minor or major. [`Vocabulary::name_of`] gives it as one name.
+// The code is `8 * substance`, plus 4 for geysers instead of magma, plus 1 if it is minor
+// or 2 if it is major.
 pub static VOLCANISM: Vocabulary = Vocabulary::new("volcanism", &[], || {
 	let mut terms = vec![Term {
 		code: 0,

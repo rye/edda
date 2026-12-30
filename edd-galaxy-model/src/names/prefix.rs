@@ -17,27 +17,37 @@ const CELLS: u32 = 1 << 21;
 pub struct Candidates {
 	/// The name of the sector or region.
 	pub name: &'static str,
+	/// Whether the name is that of a sector or of a region, and which one.
 	pub place: NamedPlace,
-	/// The cubes that the text allows, if it has the first two letters of a cube
-	/// or more. Without them it can be any cube of the place.
+	/// The cubes that the text allows. `None` if it doesn't have both of the letters that
+	/// follow the place's name, such as the `AA` of `Wregoe AA-Z d13-12`. Then there would
+	/// be too many to list.
 	pub cubes: Option<Vec<Numbered>>,
 }
 
+/// A part of the galaxy whose name starts the names of its systems.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NamedPlace {
+	/// A sector of the grid.
 	Sector(Sector),
+	/// A hand-placed region: see [`names::regions`](super::regions).
 	Region(RegionId),
 }
 
 /// A cube, and the first digits of the numbers of the systems in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Numbered {
+	/// The cube that contains the systems.
 	pub cube: Cube,
 	digits: Box<str>,
 }
 
 impl Numbered {
-	/// The addresses in the cube, the lowest numbers first.
+	/// The addresses in the cube that fit the text, the lowest numbers first.
+	///
+	/// There can be very many, so take only as many as you need. The names were not
+	/// looked up anywhere: no system has to exist at such an address, and one that does
+	/// can have a name of its own.
 	pub fn addresses(&self) -> impl Iterator<Item = SystemAddress> {
 		let cube = self.cube;
 		let first: Option<u64> =
@@ -167,6 +177,9 @@ impl<'a> Partial<'a> {
 
 /// The sectors and regions with systems whose generated names can start with a
 /// text in any letter case, in the order of their names.
+///
+/// An empty text gives all of them. This doesn't find a system with a name of its own,
+/// such as `Sol`: look among the stored names for that.
 #[must_use]
 pub fn starting_with(text: &str) -> Vec<Candidates> {
 	let text = text.to_ascii_lowercase();

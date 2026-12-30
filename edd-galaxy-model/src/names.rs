@@ -6,7 +6,13 @@
 //! region is the sector of the address. A few hundred hand-placed regions, such
 //! as `Col 285 Sector`, count their cubes from a corner of their own.
 //!
-//! Only names that this scheme does not reproduce have to be stored.
+//! So a store can leave out most names. [`naming`] tells what it has to keep:
+//!
+//! | [`Naming`] | To keep | To get the name back |
+//! | --- | --- | --- |
+//! | [`Sector`](Naming::Sector) | nothing | `generated_name(address, None)` |
+//! | [`Region`](Naming::Region) | the [`RegionId`] | `generated_name(address, Some(id))` |
+//! | [`Own`](Naming::Own) | the name | |
 use crate::address::{Cube, Sector, SystemAddress};
 use std::{collections::HashMap, fmt, sync::LazyLock};
 
@@ -21,7 +27,11 @@ const REGIONS: &str = include_str!("../data/regions.tsv");
 
 static NAMES: LazyLock<Names> = LazyLock::new(Names::parse);
 
-/// A hand-placed region that names its own cubes.
+/// The number of a hand-placed region, as [`regions`] lists them. Databases store it.
+///
+/// A hand-placed region is a part of the galaxy whose systems have names that start with
+/// the region's own name instead of the sector's. [`Region`] says from where it counts
+/// its cubes. How far it reaches is not known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RegionId(pub i16);
 
@@ -36,12 +46,17 @@ pub enum Naming {
 	Own,
 }
 
-/// The name and the place of a hand-placed region.
+/// The name and the place of a hand-placed region, such as `Col 285 Sector`.
+///
+/// It counts cubes from a corner of its own, which can be in the middle of a sector.
 #[derive(Debug)]
 pub struct Region {
+	/// The number by which [`Naming::Region`] refers to it.
 	pub id: RegionId,
+	/// The name with which the names of its systems start.
 	pub name: &'static str,
-	/// The size class of its smallest cubes that have a named system.
+	/// The size class in which `corner` is given, that of its smallest cubes with a named
+	/// system. Names in smaller cubes can't be computed.
 	pub size: u8,
 	/// The number of the first cube of that size, from which the region counts its cubes.
 	pub corner: [u16; 3],
@@ -205,9 +220,14 @@ impl fmt::Display for Designation {
 	}
 }
 
-/// The generated name of a system, or `None` if its sector has no known name.
+/// The generated name of a system in its sector, or in this hand-placed region.
 ///
-/// This is the system's actual name only where [`naming`] says so.
+/// This is the system's actual name only where [`naming`] says so. `None` if there is no
+/// such name:
+///
+/// - the sector has no known name, or no region has this ID
+/// - the system's cube is smaller than [`Region::size`], or is not within 128 cubes from
+///   the corner of the region
 #[must_use]
 pub fn generated_name(address: SystemAddress, region: Option<RegionId>) -> Option<String> {
 	let (cube, number) = address.parts();
@@ -226,6 +246,9 @@ pub fn generated_name(address: SystemAddress, region: Option<RegionId>) -> Optio
 }
 
 /// How a reported name relates to the system's address.
+///
+/// A generated name in another letter case or spacing is [`Naming::Own`], because the
+/// address wouldn't give it back as it is.
 #[must_use]
 pub fn naming(address: SystemAddress, name: &str) -> Naming {
 	let naming = match Designation::parse(name)
@@ -279,12 +302,12 @@ pub fn cube_of(name: &str) -> Option<Cube> {
 	address_of(&format!("{name}0")).map(SystemAddress::cube)
 }
 
-/// Every known sector with its name.
+/// Every known sector with its name, in no particular order.
 pub fn sectors() -> impl Iterator<Item = (Sector, &'static str)> {
 	NAMES.sectors.iter().map(|(&sector, &name)| (sector, name))
 }
 
-/// Every hand-placed region.
+/// Every hand-placed region, in the order of the IDs.
 #[must_use]
 pub fn regions() -> &'static [Region] {
 	&NAMES.regions

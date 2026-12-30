@@ -12,6 +12,8 @@ use std::{
 };
 mod inspect;
 pub use inspect::PreparedSource;
+mod manifest;
+pub use manifest::{ProjectionFamily, normalizer_revision, projection_families};
 mod quarantine;
 pub use quarantine::{
 	MAX_QUARANTINE_BYTES, MAX_QUARANTINE_RECORDS, QuarantineReason, QuarantineRecord,

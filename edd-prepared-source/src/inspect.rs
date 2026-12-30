@@ -1,10 +1,10 @@
 use crate::{
-	JsonlReader, MAX_PREPARED_BYTES, MAX_RECORD_BYTES, read_manifest_with_check,
+	JsonlReader, MAX_PREPARED_BYTES, MAX_RECORD_BYTES, ProjectionFamily, read_manifest_with_check,
 	sha256_hex as digest,
 };
 use anyhow::{Context, Result, ensure};
 use edd_domain::{RegionalSystem, SystemAddress};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
 	collections::BTreeSet,
 	fs::File,
@@ -60,7 +60,7 @@ fn validate_inputs(directory: &Path) -> Result<()> {
 	Ok(())
 }
 
-fn prepared_capabilities(manifest: &Value) -> Result<(i32, Value)> {
+fn validate_disposition(manifest: &Value) -> Result<()> {
 	ensure!(
 		manifest["coverage"]["status"] == "partial",
 		"prepared source must declare partial public coverage"
@@ -72,29 +72,7 @@ fn prepared_capabilities(manifest: &Value) -> Result<(i32, Value)> {
 			"invalid source digest"
 		);
 	}
-	let revision = manifest
-		.get("normalizer_revision")
-		.unwrap_or(&manifest["format_version"])
-		.as_i64()
-		.context("normalizer revision missing")?;
-	ensure!(
-		(1..=65535).contains(&revision),
-		"invalid normalizer revision"
-	);
-	let capability_value = manifest
-		.get("projection_families")
-		.cloned()
-		.unwrap_or_else(|| json!(["system", "body"]));
-	let families = capability_value
-		.as_array()
-		.context("invalid source capabilities")?;
-	ensure!(
-		!families.is_empty()
-			&& families.len() <= 2
-			&& families.iter().all(|v| v == "system" || v == "body"),
-		"unsupported source capability"
-	);
-	Ok((i32::try_from(revision)?, capability_value))
+	Ok(())
 }
 
 type Scope = (SystemAddress, &'static str, Option<String>, i64);
@@ -200,8 +178,9 @@ impl PreparedSource {
 		if let Some(summary) = &quarantine {
 			crate::verify_quarantine(&directory, summary, &check)?;
 		}
-		let (revision, families) = prepared_capabilities(&manifest)?;
-		let families = families.as_array().context("invalid source capabilities")?;
+		validate_disposition(&manifest)?;
+		let revision = crate::normalizer_revision(&manifest)?;
+		let families = crate::projection_families(&manifest)?;
 		let mut reader = JsonlReader::with_check(
 			File::open(directory.join("systems.jsonl"))?,
 			MAX_RECORD_BYTES,
@@ -227,7 +206,7 @@ impl PreparedSource {
 			if let Some(p) = s.position_ly {
 				p.validate()?;
 			}
-			if families.iter().any(|f| f == "system") {
+			if families.contains(&ProjectionFamily::System) {
 				let time = if s.position_ly.is_some() {
 					source_time(s.observed_at.as_deref(), &s.provider)?
 				} else {
@@ -247,7 +226,7 @@ impl PreparedSource {
 				&s,
 				address,
 				count,
-				families.iter().any(|f| f == "body"),
+				families.contains(&ProjectionFamily::Body),
 				&mut scopes,
 				&check,
 			)?;

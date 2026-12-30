@@ -1,38 +1,7 @@
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgConnection, Row};
 
-pub(crate) fn revision(manifest: &Value) -> Result<i32> {
-	let n = manifest
-		.get("normalizer_revision")
-		.unwrap_or(&manifest["format_version"])
-		.as_i64()
-		.ok_or_else(|| anyhow::anyhow!("invalid normalizer revision"))?;
-	ensure!(
-		(1..=65535).contains(&n),
-		"normalizer revision must be 1..65535"
-	);
-	Ok(i32::try_from(n)?)
-}
-pub(crate) fn families(manifest: &Value) -> Result<Value> {
-	let value = manifest
-		.get("projection_families")
-		.cloned()
-		.unwrap_or_else(|| json!(["system", "body"]));
-	let values = value
-		.as_array()
-		.ok_or_else(|| anyhow::anyhow!("invalid projection families"))?;
-	ensure!(
-		!values.is_empty()
-			&& values.len() <= 2
-			&& values.iter().all(|v| v == "system" || v == "body"),
-		"unsupported projection families"
-	);
-	let mut names = values.iter().filter_map(Value::as_str).collect::<Vec<_>>();
-	names.sort_unstable();
-	names.dedup();
-	Ok(json!(names))
-}
 pub(crate) fn snapshot_key(source: &str, manifest: &Value) -> Result<String> {
 	let companion = manifest
 		.get("public_system_sha256")

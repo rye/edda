@@ -654,6 +654,10 @@ mod tests {
 				!invalid.checkpoint_within_bounds(),
 				"unsupported receipt version at {pointer}"
 			);
+			if pointer == "/system/evidence" {
+				let system = invalid.snapshot().system.unwrap();
+				assert_eq!(system.evidence.received_at_unix(), None);
+			}
 		}
 	}
 

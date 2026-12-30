@@ -370,10 +370,9 @@ mod tests {
 			is_stale(&format!("{dossier}/signal_reports/0/evidence")),
 			false
 		);
-		assert_eq!(
-			view["last_scanned_body"]["evidence"]["observation"]["receipt_age_status"],
-			"future_timestamp"
-		);
+		let received_later = &view["last_scanned_body"]["evidence"]["observation"];
+		assert_eq!(received_later["receipt_age_status"], "future_timestamp");
+		assert!(received_later["receipt_age_seconds"].is_null());
 		assert!(view["stale"].is_null());
 		let policy = json!({"version":1,"basis":"source_observation_age","max_age_seconds":60});
 		assert_eq!(view["freshness_policy"], policy);

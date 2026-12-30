@@ -27,6 +27,9 @@ use edd_eddn::{
 	storage::{atomic, lock},
 };
 use futures_util::FutureExt;
+pub(crate) use requests::Outcome;
+#[cfg(test)]
+pub(crate) use requests::Reason;
 use requests::{Change, Requests};
 use serde::Deserialize;
 use serde_json::Value;

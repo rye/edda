@@ -1,6 +1,6 @@
 //! What scheduled maintenance shows about itself. Only the holder of the lease writes.
 use super::{Connection, Fence};
-use crate::{artifact_kind::ArtifactKind, download::Artifact};
+use crate::{artifact_kind::ArtifactKind, download::Artifact, maintenance::Outcome};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -243,13 +243,12 @@ pub(crate) async fn finish_request(
 	db: &mut Connection,
 	fence: &Fence,
 	tier: ArtifactKind,
-	outcome: &str,
-	reason: Option<&str>,
+	outcome: Outcome,
 ) -> Result<()> {
 	let mut tx = db.begin().await?;
 	fence.check(&mut tx).await?;
 	let keeps_queue = keeps_queue(&mut tx).await?;
-	if outcome == "interrupted" {
+	if outcome == Outcome::Interrupted {
 		interrupt_running(&mut tx, keeps_queue).await?;
 	} else if keeps_queue {
 		sqlx::query(
@@ -257,8 +256,8 @@ pub(crate) async fn finish_request(
 				finished_at = clock_timestamp() WHERE tier = $1 AND outcome = 'running'",
 		)
 		.bind(tier.as_str())
-		.bind(outcome)
-		.bind(reason)
+		.bind(outcome.name())
+		.bind(outcome.reason())
 		.execute(&mut *tx)
 		.await?;
 	} else {
@@ -266,7 +265,7 @@ pub(crate) async fn finish_request(
 			"UPDATE edda_galaxy.spansh_request SET outcome=$2 WHERE tier=$1 AND outcome='running'",
 		)
 		.bind(tier.as_str())
-		.bind(outcome)
+		.bind(outcome.name())
 		.execute(&mut *tx)
 		.await?;
 	}

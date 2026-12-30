@@ -54,11 +54,18 @@ pub struct PaceSamples {
 	pub jumps: Vec<f64>,
 	/// For each body, to find all bodies of a system.
 	pub finds: Vec<f64>,
-	/// The distance of a planet from the arrival star in light-seconds, and the time to
-	/// fly there and map it.
-	pub maps: Vec<(f64, f64)>,
+	/// For the first planet that the commander mapped in each stay in a system.
+	pub maps: Vec<MapSample>,
 	/// From the map of a planet to the first step on it.
 	pub landings: Vec<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapSample {
+	/// From the arrival star to the planet.
+	pub distance_ls: f64,
+	/// To fly there and map it.
+	pub seconds: f64,
 }
 
 /// One number of the pace, and where it comes from.
@@ -118,7 +125,7 @@ fn cruise(distance_ls: f64) -> f64 {
 impl Pace {
 	pub(super) fn new(samples: PaceSamples) -> Self {
 		let map = samples.maps.into_iter();
-		let map = map.map(|(distance, seconds)| seconds / (cruise(distance) + PROBES));
+		let map = map.map(|map| map.seconds / (cruise(map.distance_ls) + PROBES));
 		Self {
 			jump: Rate::new(samples.jumps, seconds(45.0, 60.0, 90.0), (20.0, 300.0)),
 			find: Rate::new(samples.finds, seconds(4.0, 7.0, 12.0), (0.5, 60.0)),
@@ -190,7 +197,13 @@ mod tests {
 	fn a_flight_never_takes_less_than_nothing() {
 		let hurried = Pace::new(PaceSamples {
 			// Mapped at once, as if there were no way at all.
-			maps: vec![(50_000.0, 1.0); 20],
+			maps: vec![
+				MapSample {
+					distance_ls: 50_000.0,
+					seconds: 1.0
+				};
+				20
+			],
 			..PaceSamples::default()
 		});
 		let usual = Pace::new(PaceSamples::default());

@@ -95,9 +95,9 @@ async fn register_source(
 	};
 	sqlx::query("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) VALUES($1,$2,$3,$4,$5,$6,$7,$8,($9::text[])::numeric[],$10) ON CONFLICT DO NOTHING")
         .bind(source.id()).bind(field("source")?).bind(source.manifest_hash()).bind(field("output_sha256")?).bind(field("source_sha256")?).bind(source.normalizer_revision()).bind(source.manifest()).bind(bytes).bind(systems).bind(i64::try_from(source.bodies())?).execute(&mut *tx).await?;
-	for (address, tier, time, unknown) in source.scopes() {
+	for scope in source.scopes() {
 		sqlx::query("INSERT INTO edda_ingestion.source_scope VALUES($1,($2::text)::numeric,$3,($4::text)::timestamptz,$5) ON CONFLICT DO NOTHING")
-            .bind(source.id()).bind(address.to_string()).bind(tier).bind(time).bind(unknown).execute(&mut *tx).await?;
+            .bind(source.id()).bind(scope.address.to_string()).bind(scope.tier).bind(&scope.observed_at).bind(scope.unknown).execute(&mut *tx).await?;
 	}
 	sqlx::query("INSERT INTO edda_ingestion.source_access(source_id,directory,state) VALUES($1,$2,'available') ON CONFLICT(source_id) DO UPDATE SET directory=EXCLUDED.directory,state='available',checked_at=clock_timestamp()")
         .bind(source.id()).bind(source.directory().to_str().context("prepared source path is not UTF-8")?).execute(&mut *tx).await?;

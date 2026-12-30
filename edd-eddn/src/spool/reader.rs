@@ -285,16 +285,21 @@ impl Reader {
 		}
 		Ok(page)
 	}
-	/// The oldest retained sequence and its capture time.
+	/// The oldest retained message.
 	///
 	/// # Errors
 	/// Returns an error if the queue cannot be read.
-	pub fn oldest(&self) -> Result<Option<(u64, i64)>> {
+	pub fn oldest(&self) -> Result<Option<Retained>> {
 		match self {
 			Self::Sqlite(db) => edge(db, "ASC"),
 			Self::Legacy(root) => storage::records(root)?
 				.first()
-				.map(|(sequence, path)| Ok((*sequence, modified(path)?)))
+				.map(|(sequence, path)| {
+					Ok(Retained {
+						sequence: *sequence,
+						captured_at: modified(path)?,
+					})
+				})
 				.transpose(),
 		}
 	}
@@ -343,8 +348,15 @@ pub struct SpoolUsage {
 	pub bytes: u64,
 	/// Size of the database and its WAL on disk.
 	pub file_bytes: u64,
-	/// The oldest retained sequence and its capture time.
-	pub oldest: Option<(u64, i64)>,
+	pub oldest: Option<Retained>,
+}
+
+/// Which message the spool still has, without what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retained {
+	pub sequence: u64,
+	/// In Unix seconds.
+	pub captured_at: i64,
 }
 
 fn modified(path: &Path) -> Result<i64> {

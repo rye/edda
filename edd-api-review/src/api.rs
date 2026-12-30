@@ -172,6 +172,21 @@ impl Api {
 			})
 	}
 
+	/// The methods that a trait declares. None for other items.
+	pub(crate) fn trait_methods(&self, item: &Item) -> impl Iterator<Item = (&Item, &Function)> {
+		let items: &[Id] = match &item.inner {
+			ItemEnum::Trait(declared) => &declared.items,
+			_ => &[],
+		};
+		items.iter().filter_map(|id| {
+			let method = self.description.index.get(id)?;
+			match &method.inner {
+				ItemEnum::Function(function) => Some((method, function)),
+				_ => None,
+			}
+		})
+	}
+
 	/// The fields of a type that its callers can read, by name, such as `rows` or
 	/// `Variant::0`. An alias has one without a name: the type that it stands for.
 	pub(crate) fn public_fields<'a>(&'a self, item: &'a Item) -> Vec<(String, &'a Type)> {
@@ -218,9 +233,22 @@ impl Api {
 			mentions::Test {
 				path: &path,
 				own: false,
+				tuple: &|_| false,
 			},
 		)
 	}
+}
+
+/// Whether a type is a tuple with such parts, or has one in its arguments.
+pub(crate) fn has_tuple(kind: &Type, wanted: &dyn Fn(&[Type]) -> bool) -> bool {
+	mentions::in_type(
+		kind,
+		mentions::Test {
+			path: &|_| false,
+			own: false,
+			tuple: wanted,
+		},
+	)
 }
 
 /// The traits that a type of this description implements: the name of each, and whether a
@@ -288,6 +316,7 @@ pub(crate) fn mentions_item(kind: &Type, owner: Option<Id>, items: &HashSet<Id>)
 		mentions::Test {
 			path: &|path| items.contains(&path.id),
 			own: owner.is_some_and(|owner| items.contains(&owner)),
+			tuple: &|_| false,
 		},
 	)
 }

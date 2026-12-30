@@ -42,15 +42,15 @@ impl ScanQuery {
 pub(crate) fn view(data: &BodyScans, keys: &[BodyKey], position: Position) -> Value {
 	let bodies: Vec<_> = keys
 		.iter()
-		.map(|key| {
-			let status = if data.scanned(*key) {
+		.map(|&(address, body)| {
+			let status = if data.scanned((address, body)) {
 				"scanned"
 			} else if position.transport_gap || data.scans_truncated() {
 				"unknown"
 			} else {
 				"not_observed_in_imported_journals"
 			};
-			json!({"system_address": key.0.to_string(), "body_id": key.1.to_string(), "status": status})
+			json!({"system_address": address.to_string(), "body_id": body.to_string(), "status": status})
 		})
 		.collect();
 	json!({

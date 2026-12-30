@@ -21,7 +21,7 @@ pub struct PreparedSource {
 	revision: i32,
 	manifest: Value,
 	manifest_hash: String,
-	scopes: Vec<(SystemAddress, &'static str, Option<String>, i64)>,
+	scopes: Vec<Scope>,
 }
 fn source_time(
 	value: Option<&str>,
@@ -75,7 +75,17 @@ fn validate_disposition(manifest: &Value) -> Result<()> {
 	Ok(())
 }
 
-type Scope = (SystemAddress, &'static str, Option<String>, i64);
+/// What the source has of one system for one tier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+	pub address: SystemAddress,
+	pub tier: &'static str,
+	/// The oldest of the times that its facts were observed, if any of them has one.
+	pub observed_at: Option<String>,
+	/// How many of the facts are missing or have no time, and at least 1 if the source
+	/// has records in quarantine.
+	pub unknown: i64,
+}
 
 fn append_body_scopes(
 	s: &edd_domain::SystemObservation,
@@ -99,7 +109,12 @@ fn append_body_scopes(
 	}
 	if include_bodies {
 		for tier in ["body_details", "body_materials"] {
-			scopes.push((address, tier, earliest.map(|t| t.to_rfc3339()), unknown));
+			scopes.push(Scope {
+				address,
+				tier,
+				observed_at: earliest.map(|t| t.to_rfc3339()),
+				unknown,
+			});
 		}
 	}
 	Ok(())
@@ -140,7 +155,7 @@ impl PreparedSource {
 		&self.manifest_hash
 	}
 	#[must_use]
-	pub fn scopes(&self) -> &[(SystemAddress, &'static str, Option<String>, i64)] {
+	pub fn scopes(&self) -> &[Scope] {
 		&self.scopes
 	}
 	/// Verify EOF, checksums, counts and finite budgets before registering bytes.
@@ -212,12 +227,12 @@ impl PreparedSource {
 				} else {
 					None
 				};
-				scopes.push((
+				scopes.push(Scope {
 					address,
-					"system_coordinates",
-					time.map(|t| t.to_rfc3339()),
-					i64::from(s.position_ly.is_none() || s.observed_at.is_none()),
-				));
+					tier: "system_coordinates",
+					observed_at: time.map(|t| t.to_rfc3339()),
+					unknown: i64::from(s.position_ly.is_none() || s.observed_at.is_none()),
+				});
 			}
 			let count = s.bodies.as_ref().map_or(0, Vec::len);
 			bodies += count as u64;
@@ -239,8 +254,8 @@ impl PreparedSource {
 		);
 		let stream = reader.finish()?;
 		if quarantine.is_some() {
-			for (_, _, _, unknown) in &mut scopes {
-				*unknown = (*unknown).max(1);
+			for scope in &mut scopes {
+				scope.unknown = scope.unknown.max(1);
 			}
 		}
 		ensure!(

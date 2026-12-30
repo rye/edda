@@ -229,6 +229,23 @@ fn plain_durations_have_a_unit_in_their_name() -> Result<()> {
 }
 
 #[test]
+fn unnamed_parts_are_numbers_or_alike_or_many() -> Result<()> {
+	assert_eq!(
+		found(Rule::UnnamedParts)?,
+		[
+			"sample.rs:300  sample::tuples::Cell",
+			"sample.rs:302  sample::tuples::Reach::reach (returns)",
+			"sample.rs:295  sample::tuples::Seen (first)",
+			"sample.rs:305  sample::tuples::lifetimes (pair)",
+			"sample.rs:291  sample::tuples::numbers (ends)",
+			"sample.rs:285  sample::tuples::range (returns)",
+			"sample.rs:288  sample::tuples::three (returns)"
+		]
+	);
+	Ok(())
+}
+
+#[test]
 fn weak_errors_do_not_implement_error() -> Result<()> {
 	assert_eq!(
 		found(Rule::WeakErrors)?,

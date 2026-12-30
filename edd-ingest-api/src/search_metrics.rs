@@ -246,11 +246,12 @@ impl Group {
 		self.shells.add(work.shells);
 		self.searches.add(work.searches);
 		// An answer that nobody got does not count.
-		if let Some((rows, share)) = work.answer
+		if let Some(answer) = work.answer
 			&& !matches!(sample.outcome, Outcome::Failed | Outcome::Abandoned)
 		{
-			self.rows.add(u32::try_from(rows).unwrap_or(u32::MAX));
-			let band = &mut self.shares[share_band(share)];
+			self.rows
+				.add(u32::try_from(answer.rows).unwrap_or(u32::MAX));
+			let band = &mut self.shares[share_band(answer.radius_share)];
 			*band = band.saturating_add(1);
 		}
 	}
@@ -382,7 +383,7 @@ fn judge(status: Option<StatusCode>, work: &Work) -> (Outcome, Stop) {
 	if status.is_success() {
 		let outcome = match work.answer {
 			_ if work.is_complete() => Outcome::Complete,
-			Some((rows, _)) if rows > 0 => Outcome::PartialWithRows,
+			Some(answer) if answer.rows > 0 => Outcome::PartialWithRows,
 			_ => Outcome::PartialWithoutRows,
 		};
 		return (outcome, work.stop().unwrap_or(Stop::UnexpectedError));

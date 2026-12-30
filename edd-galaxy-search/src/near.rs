@@ -510,7 +510,11 @@ impl Reader for Statement<'_> {
 					Best::Nearest => 0.0,
 					Best::Ranked => row.try_get::<f64, _>("rank")?,
 				};
-				Ok((rank, row.try_get("distance")?, row.try_get("row")?))
+				Ok(resume::Ranked {
+					rank,
+					distance_ly: row.try_get("distance")?,
+					row: row.try_get("row")?,
+				})
 			});
 			Ok(Some(Part {
 				rows: ranked.collect::<Result<_>>()?,
@@ -620,7 +624,10 @@ async fn walk_shells_limited(
 			break;
 		};
 		rows.extend(part.rows);
-		rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+		rows.sort_by(|a, b| {
+			let by_rank = b.rank.total_cmp(&a.rank);
+			by_rank.then(a.distance_ly.total_cmp(&b.distance_ly))
+		});
 		rows.truncate(work_limit);
 		searched = part.reached;
 		complete =
@@ -636,7 +643,7 @@ async fn walk_shells_limited(
 		execution.stopped(near, searched, &rows);
 	}
 	Ok(Found {
-		rows: rows.into_iter().map(|(.., row)| row).collect(),
+		rows: rows.into_iter().map(|found| found.row).collect(),
 		search_complete: complete,
 		searched_radius_ly: searched,
 	})

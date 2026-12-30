@@ -18,11 +18,18 @@ pub struct PaceSamples {
 	pub jumps: VecDeque<f64>,
 	/// Seconds for each body, from the discovery scan until all bodies were found.
 	pub finds: VecDeque<f64>,
-	/// The first planet that was mapped in a stay: its distance from the arrival star in
-	/// light-seconds, and the time to fly there and map it.
-	pub maps: VecDeque<(f64, f64)>,
+	/// The first planet that was mapped in a stay.
+	pub maps: VecDeque<MapSample>,
 	/// From the map of a planet to the first step on it.
 	pub landings: VecDeque<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapSample {
+	/// From the arrival star to the planet.
+	pub distance_ls: f64,
+	/// To fly there and map it.
+	pub seconds: f64,
 }
 
 /// What is not new to the commander. Another commander of the same journal has done
@@ -131,7 +138,12 @@ impl PaceSamples {
 					.zip(between(stay.looked, at, BREAK))
 					.filter(|_| !stay.has_mapped && class != Some(Class::Ring))
 				{
-					keep(&mut self.maps, (distance.into(), seconds));
+					let distance_ls = distance.into();
+					let sample = MapSample {
+						distance_ls,
+						seconds,
+					};
+					keep(&mut self.maps, sample);
 				}
 				stay.passing = None;
 				stay.honked = None;
@@ -238,7 +250,11 @@ mod tests {
 		let pace = scans.pace();
 		assert_eq!(pace.jumps, [50.0, 40.0]);
 		assert_eq!(pace.finds, [6.0]);
-		assert_eq!(pace.maps, [(90.0, 300.0)]);
+		let map = MapSample {
+			distance_ls: 90.0,
+			seconds: 300.0,
+		};
+		assert_eq!(pace.maps, [map]);
 		assert_eq!(pace.landings, [210.0]);
 	}
 

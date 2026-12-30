@@ -277,3 +277,30 @@ pub mod read {
 	}
 	impl Deserialize for Written {}
 }
+
+/// Tuples in signatures and fields.
+pub mod tuples {
+	use std::collections::HashMap;
+
+	pub fn range() -> Option<(String, String)> {
+		None
+	}
+	pub fn three() -> Vec<(bool, String, u8)> {
+		Vec::new()
+	}
+	pub fn numbers(ends: &[(u8, i64)], name: (&str, u8)) {}
+	pub fn clear() -> (Vec<u8>, bool) {
+		(Vec::new(), true)
+	}
+	pub struct Seen {
+		pub first: Option<(u64, u64)>,
+		pub by_name: HashMap<String, (String, u8)>,
+		hidden: (u8, u8),
+	}
+	pub type Cell = (u32, u32);
+	pub trait Reach {
+		fn reach(&self) -> (usize, f64);
+		fn name(&self) -> (&str, bool);
+	}
+	pub fn lifetimes<'a, 'b>(pair: (&'a str, &'b str)) {}
+}

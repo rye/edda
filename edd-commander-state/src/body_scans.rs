@@ -22,9 +22,9 @@ mod tour;
 mod trail;
 mod trip;
 
-pub use tour::{Done, PaceSamples};
+pub use tour::{Done, MapSample, PaceSamples};
 pub use trail::{Findings, Flown, LegStart, Sample, Step, Trail};
-pub use trip::{BodySeen, MARGIN_SECONDS, Span, SystemTrip, Trip};
+pub use trip::{BodySeen, MARGIN_SECONDS, Span, SpanEnd, SystemTrip, Trip};
 
 use crate::event::starts_over;
 use crate::fields::{decimal, label};
@@ -714,10 +714,10 @@ impl BodyScans {
 
 	/// Whether any `Scan` in the journal named this body.
 	#[must_use]
-	pub fn scanned(&self, key: BodyKey) -> bool {
+	pub fn scanned(&self, (address, body): BodyKey) -> bool {
 		self.systems
-			.get(&key.0)
-			.and_then(|system| system.bodies.get(&key.1))
+			.get(&address)
+			.and_then(|system| system.bodies.get(&body))
 			.is_some_and(|body| body.scanned)
 	}
 

@@ -431,12 +431,14 @@ async fn fill_names(db: &mut PgConnection) -> Result<()> {
 	}
 	send(db, "galaxy.sector (x, y, z, name)", &mut rows).await?;
 	let mut rows = Rows::new(6);
-	for (id, name, size, cube) in regions() {
-		let [x, y, z] = cube.map(|at| i16::try_from(at).unwrap_or(i16::MAX));
+	for region in regions() {
+		let [x, y, z] = region
+			.corner
+			.map(|at| i16::try_from(at).unwrap_or(i16::MAX));
 		rows.row()
-			.put(id.0)
-			.put(name)
-			.put(i16::from(size))
+			.put(region.id.0)
+			.put(region.name)
+			.put(i16::from(region.size))
 			.put(x)
 			.put(y)
 			.put(z);

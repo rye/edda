@@ -10,7 +10,7 @@ use anyhow::{Result, ensure};
 use axum::{body::Bytes, http::StatusCode};
 use edd_galaxy_search::{
 	DEFAULT_TIME, SearchKind,
-	measure::{self, Difference, Origin, Outline, Stop, Winner, Work},
+	measure::{self, Both, Difference, Origin, Outline, Stop, Winner, Work},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -268,7 +268,7 @@ struct Tallies {
 	missing_matches: Tally,
 	not_farther: u64,
 	/// Sums for the first and the later answers.
-	shares: (f64, f64),
+	shares: Both<f64>,
 	first: Costs,
 	whole: Costs,
 	beyond: Costs,
@@ -283,7 +283,7 @@ impl Tallies {
 		self.new_rows.add(tally(found.new_rows));
 		self.gone_rows.add(tally(found.gone_rows));
 		self.other_details.add(tally(found.other_details));
-		let more = tally(found.rows.1.saturating_sub(found.rows.0));
+		let more = tally(found.rows.later.saturating_sub(found.rows.first));
 		self.more_rows.add(more);
 		self.full += u64::from(found.is_full);
 		if has_every_match {
@@ -291,8 +291,8 @@ impl Tallies {
 			self.missing_matches.add(more);
 		}
 		self.not_farther += u64::from(!found.looked_farther);
-		self.shares.0 += found.shares.0;
-		self.shares.1 += found.shares.1;
+		self.shares.first += found.shares.first;
+		self.shares.later += found.shares.later;
 		self.first.add(first);
 		self.whole.add(whole);
 		self.beyond.add(whole.beyond(first));
@@ -320,7 +320,7 @@ impl Tallies {
 				"counted": self.counted,
 				"missing_from_the_first": self.missing_matches.report(self.counted),
 			},
-			"searched_radius_share": {"first": share(self.shares.0), "again": share(self.shares.1)},
+			"searched_radius_share": {"first": share(self.shares.first), "again": share(self.shares.later)},
 			"not_farther": self.not_farther,
 			"cost": {
 				"first": self.first.report(self.count),

@@ -87,7 +87,7 @@ fn original_manifest_bytes_and_source_ids_remain_exact_across_supported_revision
 			source
 				.scopes()
 				.iter()
-				.all(|(_, _, time, unknown)| time.is_none() && *unknown == 1)
+				.all(|scope| scope.observed_at.is_none() && scope.unknown == 1)
 		);
 		assert_eq!(
 			read_manifest(&t.0)?.bytes(),

@@ -103,7 +103,7 @@ impl Outcomes {
 		let usage = queue.read(Reader::usage)?;
 		let untracked = usage
 			.oldest
-			.map_or(Ok(0), |(oldest, _)| ledger.unrecorded(oldest..=ack))?;
+			.map_or(Ok(0), |oldest| ledger.unrecorded(oldest.sequence..=ack))?;
 		Ok(json!({
 			"version":1,"tracked_from":totals.tracked_from,"untracked":untracked,
 			"held":totals.held,"held_bytes":totals.held_bytes,"counts":counts,"kinds":kinds,"rejections":rejections,
@@ -111,8 +111,8 @@ impl Outcomes {
 				"bytes":usage.bytes,
 				"quota_bytes":self.quota.map(|quota| retention::effective_quota(&self.root, quota).0),
 				"file_bytes":usage.file_bytes,
-				"oldest_sequence":usage.oldest.map(|oldest| oldest.0),
-				"oldest_at":usage.oldest.and_then(|oldest| time(oldest.1))
+				"oldest_sequence":usage.oldest.map(|oldest| oldest.sequence),
+				"oldest_at":usage.oldest.and_then(|oldest| time(oldest.captured_at))
 			}
 		}))
 	}

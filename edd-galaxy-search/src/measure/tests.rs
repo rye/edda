@@ -54,6 +54,10 @@ fn strategies(work: &Work) -> Vec<Strategy> {
 	work.strategies.iter().copied().collect()
 }
 
+fn extent(rows: usize, radius_share: f64) -> Extent {
+	Extent { rows, radius_share }
+}
+
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn complete_searches_say_how_they_ended() -> Result<()> {
@@ -67,7 +71,7 @@ async fn complete_searches_say_how_they_ended() -> Result<()> {
 	assert_eq!((work.shells, work.statements, work.searches), (1, 1, 1));
 	assert_eq!(
 		work.answer,
-		Some((1, 0.16)),
+		Some(extent(1, 0.16)),
 		"complete, and it saw 16 of 100"
 	);
 	assert_eq!(strategies(&work), [Strategy::Walk]);
@@ -78,7 +82,7 @@ async fn complete_searches_say_how_they_ended() -> Result<()> {
 	assert_eq!(work.stop(), Some(Stop::RadiusCovered));
 	assert!(work.shells > 1, "a ranked search sees every shell");
 	assert_eq!(work.shells, work.statements);
-	assert_eq!(work.answer, Some((1, 1.0)));
+	assert_eq!(work.answer, Some(extent(1, 1.0)));
 	server.stop().await
 }
 
@@ -100,7 +104,7 @@ async fn fast_statements_can_still_leave_a_search_unfinished() -> Result<()> {
 		assert_eq!(work.stop(), Some(Stop::BudgetExhausted));
 		assert!(!work.is_complete());
 		assert_eq!((work.shells, work.statements), (1, 1));
-		assert_eq!(work.answer, Some((rows, 0.16)));
+		assert_eq!(work.answer, Some(extent(rows, 0.16)));
 		assert!(
 			work.statement_time < time,
 			"no statement took as long as the search"
@@ -111,7 +115,7 @@ async fn fast_statements_can_still_leave_a_search_unfinished() -> Result<()> {
 	let work = measured(walk(db, &wide, Best::Nearest, Duration::ZERO, row), 100.0).await?;
 	assert_eq!(work.stop(), Some(Stop::BudgetExhausted));
 	assert_eq!((work.shells, work.statements), (0, 0));
-	assert_eq!(work.answer, Some((0, 0.0)));
+	assert_eq!(work.answer, Some(extent(0, 0.0)));
 	server.stop().await
 }
 
@@ -148,7 +152,7 @@ async fn another_strategy_can_save_a_search() -> Result<()> {
 		assert_eq!(strategies(&work), [Strategy::Walk, strategy]);
 		assert_eq!((work.shells, work.statements), (1, statements));
 		assert_eq!(work.searches, 1, "one search, whatever it tried");
-		assert_eq!(work.answer, Some((1, 1.0)));
+		assert_eq!(work.answer, Some(extent(1, 1.0)));
 	}
 
 	let search = walk_or(db, &wide, Best::Ranked, LONG, Some(whole()), row);
@@ -216,7 +220,7 @@ async fn a_cancellation_is_not_a_timeout() -> Result<()> {
 	assert_eq!(work.stop(), Some(Stop::StatementCanceled));
 	assert_eq!(
 		work.answer,
-		Some((0, 0.0)),
+		Some(extent(0, 0.0)),
 		"the search answers as it always did"
 	);
 

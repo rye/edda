@@ -1,5 +1,6 @@
 use super::DashboardDatabase;
 use anyhow::Result;
+use edd_domain::query::QueryPerformanceBounds;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -138,7 +139,7 @@ impl DashboardDatabase {
 	/// The stored query performance report.
 	pub(crate) async fn query_performance(
 		&self,
-		(hours, limit, query_id): (i32, i64, Option<i64>),
+		bounds: QueryPerformanceBounds,
 		rule: Option<&str>,
 	) -> Result<Value> {
 		let mut db = self.0.acquire().await?;
@@ -152,10 +153,10 @@ impl DashboardDatabase {
 			return Ok(json!({"status":"migration_required"}));
 		}
 		let report: Value = sqlx::query_scalar(edd_galaxy_sync::PERFORMANCE_REPORT_SQL)
-			.bind(hours)
-			.bind(limit)
+			.bind(bounds.hours)
+			.bind(bounds.limit)
 			.bind(rule)
-			.bind(query_id)
+			.bind(bounds.query_id)
 			.fetch_one(&mut *tx)
 			.await?;
 		tx.commit().await?;

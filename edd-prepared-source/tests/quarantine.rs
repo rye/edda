@@ -39,12 +39,7 @@ fn manifest(t: &Temp) -> Result<Value> {
 fn partial_dispositions_verify_exact_bytes_and_taint_all_source_scopes() -> Result<()> {
 	let t = fixture()?;
 	let source = PreparedSource::inspect(&t.0)?;
-	assert!(
-		source
-			.scopes()
-			.iter()
-			.all(|(_, _, _, unknown)| *unknown >= 1)
-	);
+	assert!(source.scopes().iter().all(|scope| scope.unknown >= 1));
 	let before = source.id().to_owned();
 	let mut bytes = fs::read(t.0.join("quarantine.jsonl"))?;
 	bytes.push(b' ');

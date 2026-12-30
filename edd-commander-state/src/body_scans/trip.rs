@@ -25,7 +25,13 @@ pub struct Span {
 	/// The last journal record that the server had then.
 	pub after_sequence: u64,
 	/// The same for its end. `None` while the trip goes on.
-	pub ended: Option<(i64, u64)>,
+	pub ended: Option<SpanEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpanEnd {
+	pub at: i64,
+	pub sequence: u64,
 }
 
 impl Span {
@@ -39,10 +45,10 @@ impl Span {
 		match (at, self.ended) {
 			(Some(at), _) if at < self.started_at - MARGIN_SECONDS => false,
 			(_, None) => true,
-			(Some(at), Some((ended_at, last))) => {
-				at <= ended_at || sequence <= last && at <= ended_at + MARGIN_SECONDS
+			(Some(at), Some(end)) => {
+				at <= end.at || sequence <= end.sequence && at <= end.at + MARGIN_SECONDS
 			}
-			(None, Some((_, last))) => sequence <= last,
+			(None, Some(end)) => sequence <= end.sequence,
 		}
 	}
 

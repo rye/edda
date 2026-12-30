@@ -618,3 +618,39 @@ subjects = [
 	"edd_journal_protocol::expeditions::StopKind",
 	"edd_prepared_source::QuarantineReason",
 ]
+
+[[accepted]]
+rule = "unnamed-parts"
+why = "The key of a body: the address of its system and its body ID, in this order everywhere. The few places that build it or take it apart name both parts."
+reopen = "A place has them in the wrong order, or the key gets a third part."
+subjects = [
+	"edd_commander_state::analyzed_organics::GeneraByBody",
+	"edd_commander_state::body_scans::BodyKey",
+	"edd_galaxy_search::AnalyzedGenera (bodies)",
+	"edd_galaxy_search::Done (bodies, walked)",
+]
+
+[[accepted]]
+rule = "unnamed-parts"
+why = "A cell of the map by its x and z, as in the rest of the module."
+subjects = [
+	"edd_galaxy::explorer::CellSum::from_bytes (returns)",
+	"edd_galaxy::explorer::Fine::cell (returns)",
+	"edd_galaxy::explorer::Summary",
+	"edd_galaxy::explorer::v2::Summary",
+	"edd_galaxy::explorer::v3::Summary",
+]
+
+[[accepted]]
+rule = "unnamed-parts"
+why = "The start and the end of a range, in the usual order. The only caller takes them apart at once."
+subjects = [
+	"edd_domain::query::TradesQuery::range (returns)",
+]
+
+[[accepted]]
+rule = "unnamed-parts"
+why = "Each part has a type of its own that says what it is, and callers take them apart at once."
+subjects = [
+	"edd_galaxy_store::Writer::each_measured (returns)",
+]

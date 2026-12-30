@@ -541,7 +541,11 @@ impl Ranking<'_> {
 			"supply_hub": place(self.around.hub),
 			"power_support": place(self.around.support),
 		});
-		(self.total, self.system.distance, row)
+		Ranked {
+			rank: self.total,
+			distance_ly: self.system.distance,
+			row,
+		}
 	}
 }
 

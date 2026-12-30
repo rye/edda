@@ -8,6 +8,7 @@ pub(crate) mod repeated_enums;
 mod swappable_arguments;
 mod switch_arguments;
 mod text_values;
+mod unnamed_parts;
 mod untyped_json;
 mod unused_items;
 mod weak_errors;
@@ -15,7 +16,7 @@ mod weak_errors;
 use crate::{api::Api, callers::Caller, comparisons::Comparisons, uses::Uses};
 use docs::Inventory;
 use repeated_enums::Enums;
-use rustdoc_types::Item;
+use rustdoc_types::{Item, Type};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,6 +29,7 @@ pub(crate) enum Rule {
 	ClosedValues,
 	RepeatedEnums,
 	PlainDurations,
+	UnnamedParts,
 	WeakErrors,
 	GlobReexports,
 	UnusedItems,
@@ -36,7 +38,7 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 13] = [
+	pub(crate) const ALL: [Self; 14] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
@@ -45,6 +47,7 @@ impl Rule {
 		Self::ClosedValues,
 		Self::RepeatedEnums,
 		Self::PlainDurations,
+		Self::UnnamedParts,
 		Self::WeakErrors,
 		Self::GlobReexports,
 		Self::UnusedItems,
@@ -72,6 +75,7 @@ impl Rule {
 			Self::ClosedValues => "closed-values",
 			Self::RepeatedEnums => "repeated-enums",
 			Self::PlainDurations => "plain-durations",
+			Self::UnnamedParts => "unnamed-parts",
 			Self::WeakErrors => "weak-errors",
 			Self::GlobReexports => "glob-reexports",
 			Self::UnusedItems => "unused-items",
@@ -107,6 +111,10 @@ impl Rule {
 			Self::RepeatedEnums => "Enum with the same names as another one",
 			Self::PlainDurations => {
 				"Number argument with a unit of time in its name (C-NEWTYPE, M-STRONG-TYPES)"
+			}
+			Self::UnnamedParts => {
+				"Tuple of numbers, of two equal types or of more than two parts in a signature or \
+				 public field (C-CUSTOM-TYPE)"
 			}
 			Self::WeakErrors => {
 				"Public function whose error does not implement `Error` (C-GOOD-ERR)"
@@ -152,6 +160,7 @@ impl Rule {
 			Self::ClosedValues => closed_values::check(inventory),
 			Self::RepeatedEnums => repeated_enums::check(inventory, enums),
 			Self::PlainDurations => plain_durations::check(api),
+			Self::UnnamedParts => unnamed_parts::check(api),
 			Self::WeakErrors => weak_errors::check(api),
 			Self::GlobReexports => glob_reexports::check(api),
 			Self::UnusedItems => unused_items::check(api, uses),
@@ -209,6 +218,15 @@ impl<'a> Finding<'a> {
 			items: Vec::new(),
 		}
 	}
+}
+
+/// Whether a type is one of the language for numbers.
+fn is_number(kind: &Type) -> bool {
+	const NUMBERS: [&str; 14] = [
+		"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+		"f32", "f64",
+	];
+	matches!(kind, Type::Primitive(name) if NUMBERS.contains(&name.as_str()))
 }
 
 /// Where an item is, for a report.

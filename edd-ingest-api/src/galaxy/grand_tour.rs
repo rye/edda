@@ -19,7 +19,7 @@ use axum::{
 	routing::post,
 };
 use edd_commander::body_scans::BodyScans;
-use edd_galaxy_search::{Done, PaceSamples, TOUR_TIME, TourSearch, Traveler, plan_tour};
+use edd_galaxy_search::{Done, MapSample, PaceSamples, TOUR_TIME, TourSearch, Traveler, plan_tour};
 use serde_json::json;
 use std::{collections::HashSet, time::Duration};
 
@@ -117,11 +117,15 @@ fn known(scans: &BodyScans) -> Traveler {
 		keys.filter_map(|(address, body)| system(address).zip(system(body)))
 			.collect()
 	};
+	let maps = pace.maps.into_iter().map(|map| MapSample {
+		distance_ls: map.distance_ls,
+		seconds: map.seconds,
+	});
 	Traveler {
 		pace: PaceSamples {
 			jumps: pace.jumps.into(),
 			finds: pace.finds.into(),
-			maps: pace.maps.into(),
+			maps: maps.collect(),
 			landings: pace.landings.into(),
 		},
 		done: Done {

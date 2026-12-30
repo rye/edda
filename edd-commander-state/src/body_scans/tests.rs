@@ -503,7 +503,10 @@ fn a_trip_counts_each_system_and_body_once() {
 fn a_finished_trip_keeps_its_end_and_a_resumed_one_skips_the_pause() {
 	let mut events = synthetic_trip();
 	let finished = Span {
-		ended: Some((START + 170, 13)),
+		ended: Some(SpanEnd {
+			at: START + 170,
+			sequence: 13,
+		}),
 		..ongoing(2)
 	};
 	let before = journal(&events).trip(&[finished]);
@@ -550,7 +553,10 @@ fn records_of_a_trip_are_told_by_their_time_too() {
 	let mut records = vec![at(-900, jump(HOME)), star(HOME, 0, "AutoScan")];
 	records[1]["timestamp"] = Value::Null;
 	let over = Span {
-		ended: Some((START + 10, 1)),
+		ended: Some(SpanEnd {
+			at: START + 10,
+			sequence: 1,
+		}),
 		..ongoing(1)
 	};
 	assert!(
@@ -608,7 +614,10 @@ fn lost_records_and_a_new_commander_leave_the_trip_uncertain() {
 	assert!(!own.commander_reset);
 	assert_eq!(own.systems.keys().copied().collect::<Vec<_>>(), [HOME]);
 	let over = Span {
-		ended: Some((START + 45, 8)),
+		ended: Some(SpanEnd {
+			at: START + 45,
+			sequence: 8,
+		}),
 		..ongoing(2)
 	};
 	assert!(!index.trip(&[over]).commander_reset);

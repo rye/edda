@@ -474,18 +474,31 @@ pub struct QueryPerformanceQuery {
 }
 
 impl QueryPerformanceQuery {
-	/// Hours, row limit and statement id, or `None` when one is out of range.
+	/// What it asks for, or `None` when a part is out of range.
 	#[must_use]
-	pub fn bounds(&self) -> Option<(i32, i64, Option<i64>)> {
+	pub fn bounds(&self) -> Option<QueryPerformanceBounds> {
 		let hours = self.hours.unwrap_or(24);
 		let limit = self.limit.unwrap_or(30);
 		let query_id = match &self.query_id {
 			Some(id) => Some(id.parse().ok()?),
 			None => None,
 		};
-		((1..=336).contains(&hours) && (1..=50).contains(&limit))
-			.then_some((hours, limit, query_id))
+		((1..=336).contains(&hours) && (1..=50).contains(&limit)).then_some(
+			QueryPerformanceBounds {
+				hours,
+				limit,
+				query_id,
+			},
+		)
 	}
+}
+
+/// A [`QueryPerformanceQuery`] that was checked, with its defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryPerformanceBounds {
+	pub hours: i32,
+	pub limit: i64,
+	pub query_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -19,7 +19,7 @@ use edd_eddn::{
 	spool,
 	storage::{self, atomic},
 };
-use edd_galaxy::write_timing::{Phase, observe};
+use edd_galaxy::write_timing::{Phase, Timing, observe};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -878,9 +878,12 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 	// The time of each merge counts as that of applying messages.
 	fixture.push(&jump(12, "2026-12-10T12:00:00Z", 4_000))?;
 	let (send, receive) = std::sync::mpsc::channel();
-	let observer = Box::new(move |sample| {
-		if let Some((Phase::Apply, _, rows, false)) = sample {
-			let _ = send.send(rows);
+	let observer = Box::new(move |timing: Option<Timing>| {
+		if let Some(timing) = timing
+			&& matches!(timing.phase, Phase::Apply)
+			&& !timing.has_failed
+		{
+			let _ = send.send(timing.rows);
 		}
 	});
 	observe(observer, fixture.drain()).await?;

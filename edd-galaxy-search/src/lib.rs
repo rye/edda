@@ -84,7 +84,7 @@ pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_station_facts,
 	read_system, read_systems,
 };
-pub use resume::{Checkpoint, DataVersion, Execution, Obstacle, data_version, obstacle};
+pub use resume::{Checkpoint, DataVersion, Execution, Obstacle, Ranked, data_version, obstacle};
 pub use rings::SellCoverage;
 pub use route::{
 	FailedRoute, FoundRoute, Itinerary, JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached,
@@ -101,8 +101,8 @@ pub use system::{
 };
 pub use terms::list_terms;
 pub use tour::{
-	AskedStop, Done, Find, Gap, GrandTour, Market, Pace, PaceSamples, Rate, Seconds, Sight,
-	StopRole, TOUR_TIME, Task, TaskBody, TourAim, TourEnd, TourSearch, TourStart, TourStop,
+	AskedStop, Done, Find, Gap, GrandTour, MapSample, Market, Pace, PaceSamples, Rate, Seconds,
+	Sight, StopRole, TOUR_TIME, Task, TaskBody, TourAim, TourEnd, TourSearch, TourStart, TourStop,
 	Traveler, Worth, plan_tour,
 };
 

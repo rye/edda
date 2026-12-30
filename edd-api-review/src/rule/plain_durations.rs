@@ -1,7 +1,6 @@
 //! A number of seconds is easy to confuse with one of milliseconds, or with a time.
-use super::Finding;
+use super::{Finding, is_number};
 use crate::api::Api;
-use rustdoc_types::Type;
 
 const UNITS: [&str; 13] = [
 	"days",
@@ -17,9 +16,6 @@ const UNITS: [&str; 13] = [
 	"micros",
 	"nanoseconds",
 	"nanos",
-];
-const NUMBERS: [&str; 12] = [
-	"u16", "u32", "u64", "u128", "usize", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
 ];
 
 pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
@@ -37,8 +33,4 @@ pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
 			(!names.is_empty()).then(|| Finding::new(subject, public.item))
 		})
 		.collect()
-}
-
-fn is_number(kind: &Type) -> bool {
-	matches!(kind, Type::Primitive(name) if NUMBERS.contains(&name.as_str()))
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::body_scans::SpanEnd;
 use crate::unsold_data::UnsoldData;
 use chrono::{DateTime, SecondsFormat};
 use serde_json::{Value, json};
@@ -86,12 +87,16 @@ const fn since(started_at: i64, after_sequence: u64) -> LegStart {
 	}
 }
 
-const fn part(started_at: i64, after_sequence: u64, ended: Option<(i64, u64)>) -> Span {
+const fn part(started_at: i64, after_sequence: u64, ended: Option<SpanEnd>) -> Span {
 	Span {
 		started_at,
 		after_sequence,
 		ended,
 	}
+}
+
+const fn end(at: i64, sequence: u64) -> SpanEnd {
+	SpanEnd { at, sequence }
 }
 
 fn systems(trail: &Trail) -> Vec<(u64, usize, bool)> {
@@ -208,7 +213,7 @@ fn a_new_aim_splits_a_stay_and_a_pause_leaves_a_gap() {
 		jump(4100, FAR, 30.0),
 		jump(5000, REACH, 70.0),
 	];
-	let parts = [part(1900, 1, Some((3200, 5))), part(4500, 7, None)];
+	let parts = [part(1900, 1, Some(end(3200, 5))), part(4500, 7, None)];
 	let legs = [since(1900, 1), since(2900, 3)];
 	let scans = journal(&events);
 	let trail = scans.trail(&parts, &legs);
@@ -242,7 +247,7 @@ fn a_new_aim_splits_a_stay_and_a_pause_leaves_a_gap() {
 	let new = [since(1900, 1), since(5100, 8)];
 	let trail = scans.trail(&[part(1900, 1, None)], &new);
 	assert_eq!(systems(&trail).last(), Some(&(REACH, 1, false)));
-	let resumed = [part(1900, 1, Some((2100, 3))), part(5100, 8, None)];
+	let resumed = [part(1900, 1, Some(end(2100, 3))), part(5100, 8, None)];
 	let trail = scans.trail(&resumed, &legs[..1]);
 	assert_eq!(systems(&trail).last(), Some(&(REACH, 0, false)));
 	assert_eq!(scans.trail(&[], &[]).steps, []);
@@ -303,7 +308,7 @@ fn a_map_of_what_was_scanned_before_the_trip_adds_what_the_map_is_worth() {
 	assert_eq!((found.footfalls, found.untrodden), (1, 1));
 
 	// The scan was made while the trip was paused.
-	let paused = [part(900, 0, Some((1005, 1))), part(1900, 3, None)];
+	let paused = [part(900, 0, Some(end(1005, 1))), part(1900, 3, None)];
 	let trail = journal(&events).trail(&paused, &[since(900, 0)]);
 	let credits = trail.steps.iter().filter_map(|step| step.found.credits);
 	assert_eq!(credits.sum::<u64>(), rise);

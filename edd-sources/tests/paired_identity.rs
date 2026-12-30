@@ -66,10 +66,10 @@ fn every_supplied_identity_field_reports_its_wrapper_without_exposing_values() {
 				let body = serde_json::to_vec(&body).unwrap();
 				let context = EdsmPairContext {
 					public_system: ArtifactContext {
-						sha256: Some(SourceDigest::parse(&"a".repeat(64)).unwrap()),
+						sha256: Some("a".repeat(64).parse().unwrap()),
 					},
 					bodies: ArtifactContext {
-						sha256: Some(SourceDigest::parse(&"b".repeat(64)).unwrap()),
+						sha256: Some("b".repeat(64).parse().unwrap()),
 					},
 				};
 				let error = read_edsm_pair(

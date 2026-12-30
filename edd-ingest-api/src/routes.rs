@@ -3,6 +3,7 @@ use crate::{
 	App, Credential,
 	commanders::{self, Commanders},
 	credentials::Authorization,
+	failure::{FailureKind, fail},
 	http_boundary, store_reads, valid_event_type,
 };
 use anyhow::Result;
@@ -14,7 +15,7 @@ use axum::{
 	routing::get,
 };
 use edd_domain::CoarseInterest;
-use edd_events::{DEFAULT_QUEUE_CAPACITY, StreamMessage, Subscription};
+use edd_events::{DEFAULT_QUEUE_CAPACITY, HubError, StreamMessage, Subscription};
 use edd_journal_protocol::{BatchReceipt, JournalBatch, MAX_BATCH_BYTES};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -390,7 +391,7 @@ pub(crate) struct EventQuery {
 	pub(crate) types: Option<String>,
 }
 
-pub(crate) fn event_filter(types: Option<&str>) -> Result<Vec<String>, &'static str> {
+pub(crate) fn event_filter(types: Option<&str>) -> Result<Vec<String>, HubError> {
 	let Some(types) = types.filter(|types| !types.is_empty()) else {
 		return Ok(Vec::new());
 	};
@@ -399,7 +400,7 @@ pub(crate) fn event_filter(types: Option<&str>) -> Result<Vec<String>, &'static 
 	for kind in types.split(',') {
 		count += 1;
 		if count > 64 || !valid_event_type(kind) {
-			return Err("invalid_event_types");
+			return Err(HubError::InvalidEventTypes);
 		}
 		output.insert(kind.to_owned());
 	}
@@ -428,19 +429,21 @@ pub(crate) async fn subscribe_events(
 		return Err(error(StatusCode::BAD_REQUEST, "replay_not_supported"));
 	}
 	let types = event_filter(query.types.as_deref())
-		.map_err(|code| error(StatusCode::BAD_REQUEST, code))?;
+		.map_err(|refusal| error(StatusCode::BAD_REQUEST, refusal.as_str()))?;
 	let hub = app.hub.clone();
 	let subscription = store_reads::offload(&app.read_slots, move || {
 		hub.subscribe(types, DEFAULT_QUEUE_CAPACITY)
-			.map_err(|code| {
-				let status = match code {
-					"invalid_event_types" | "invalid_queue_capacity" => {
-						crate::failure::FailureKind::Invalid
+			.map_err(|refusal| {
+				let kind = match refusal {
+					HubError::InvalidEventTypes | HubError::InvalidQueueCapacity => {
+						FailureKind::Invalid
 					}
-					"too_many_subscribers" => crate::failure::FailureKind::Busy,
-					_ => crate::failure::FailureKind::Unavailable,
+					HubError::TooManySubscribers => FailureKind::Busy,
+					HubError::SubscriptionUnavailable | HubError::Unavailable => {
+						FailureKind::Unavailable
+					}
 				};
-				crate::failure::fail(status, code)
+				fail(kind, refusal.as_str())
 			})
 	})
 	.await?;
@@ -566,7 +569,6 @@ pub(crate) fn private_router(app: App) -> Router {
 
 impl From<crate::failure::Failure> for HttpError {
 	fn from(value: crate::failure::Failure) -> Self {
-		use crate::failure::FailureKind;
 		let status = match value.kind {
 			FailureKind::Invalid => StatusCode::BAD_REQUEST,
 			FailureKind::Forbidden => StatusCode::FORBIDDEN,

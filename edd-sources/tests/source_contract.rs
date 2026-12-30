@@ -236,14 +236,14 @@ fn malformed_known_fields_fail_and_safe_diagnostics_have_only_bounded_context() 
 			SourceFailureCode::InvalidRecord
 		);
 	}
-	SourceDigest::parse(secret).unwrap_err();
+	secret.parse::<SourceDigest>().unwrap_err();
 	assert_eq!(
 		SourceDigest::of(b"abc").as_str(),
 		"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	);
-	SourceDigest::parse(&"a".repeat(65)).unwrap_err();
+	"a".repeat(65).parse::<SourceDigest>().unwrap_err();
 	assert_eq!(
-		SourceDigest::parse(&"A".repeat(64)).unwrap().as_str(),
+		"A".repeat(64).parse::<SourceDigest>().unwrap().as_str(),
 		"a".repeat(64)
 	);
 }

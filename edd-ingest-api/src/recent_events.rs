@@ -58,12 +58,12 @@ async fn page(
 	}
 	let types = match event_filter(query.types.as_deref()) {
 		Ok(types) => types,
-		Err(code) => return error(StatusCode::BAD_REQUEST, code),
+		Err(refusal) => return error(StatusCode::BAD_REQUEST, refusal.as_str()),
 	};
 	let hub = app.hub.clone();
 	match store_reads::offload(&app.read_slots, move || {
 		hub.recent_page(after, &types, limit)
-			.map_err(|code| failure::fail(failure::FailureKind::Unavailable, code))
+			.map_err(|refusal| failure::fail(failure::FailureKind::Unavailable, refusal.as_str()))
 	})
 	.await
 	{

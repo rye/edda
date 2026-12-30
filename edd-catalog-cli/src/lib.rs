@@ -159,7 +159,7 @@ fn now() -> u64 {
 		.as_secs()
 }
 
-fn confirmed_center_error(error: &DecodeError) -> anyhow::Error {
+fn confirmed_center_error(error: DecodeError) -> anyhow::Error {
 	match error {
 		DecodeError::MissingLocation => {
 			anyhow::anyhow!("commander response has no confirmed location")
@@ -167,9 +167,9 @@ fn confirmed_center_error(error: &DecodeError) -> anyhow::Error {
 		DecodeError::InvalidLocation | DecodeError::MissingCoordinates => anyhow::anyhow!(
 			"confirmed commander location unavailable; no default or target location substituted"
 		),
-		DecodeError::WrongCoordinateCount => anyhow::anyhow!("invalid confirmed position"),
-		DecodeError::InvalidCoordinate(axis) => anyhow::anyhow!("invalid {axis}"),
-		DecodeError::NonFiniteCoordinates => anyhow::anyhow!("non-finite coordinates"),
+		DecodeError::WrongCoordinateCount
+		| DecodeError::InvalidCoordinate(_)
+		| DecodeError::NonFiniteCoordinates => error.into(),
 	}
 }
 
@@ -206,13 +206,12 @@ fn center_file_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
 					.validate()?;
 			Ok((center, context_metadata(v, "center_file", None)))
 		}
-		Err(error) => Err(confirmed_center_error(&error)),
+		Err(error) => Err(confirmed_center_error(error)),
 	}
 }
 
 fn commander_center_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
-	let location =
-		confirmed_location::decode(v, current).map_err(|error| confirmed_center_error(&error))?;
+	let location = confirmed_location::decode(v, current).map_err(confirmed_center_error)?;
 	Ok((
 		location.position,
 		context_metadata(v, "commander_api", Some(&location)),

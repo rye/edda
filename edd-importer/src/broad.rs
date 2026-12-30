@@ -169,7 +169,7 @@ fn produce(
 	let mut prefix = Sha256::new();
 	let mut ordinal = 0;
 	let context = ArtifactContext {
-		sha256: Some(SourceDigest::parse(artifact).map_err(anyhow::Error::msg)?),
+		sha256: Some(artifact.parse()?),
 	};
 	let result = stream_spansh_checked(
 		&mut decoded,
@@ -537,7 +537,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		!args.resources.allow_unmeasured_resources_for_development,
 		"broad scans require measured resources; isolated extraction has a separate development path"
 	);
-	let artifact = SourceDigest::parse(&args.artifact_sha256).map_err(anyhow::Error::msg)?;
+	let artifact: SourceDigest = args.artifact_sha256.parse()?;
 	let artifact = artifact.as_str();
 	let required = limits.chunk_bytes
 		+ limits.max_input_bytes.div_ceil(witness::BLOCK as u64) * 32

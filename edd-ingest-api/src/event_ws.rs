@@ -15,7 +15,7 @@ use axum::{
 	http::{HeaderMap, header},
 	response::{IntoResponse, Response},
 };
-use edd_events::{Hub, Subscription};
+use edd_events::{Hub, HubError, Subscription};
 use futures_util::SinkExt;
 use serde::Deserialize;
 use std::time::Duration;
@@ -134,7 +134,7 @@ async fn forward(
 					};
 					match hub.replace_subscription(subscription, types) {
 						Ok(()) => Message::Text(encode_event(&subscription.recv().await?)?.into()),
-						Err("invalid_event_types") => return Some(close_frame(close_code::POLICY, "invalid event types")),
+						Err(HubError::InvalidEventTypes) => return Some(close_frame(close_code::POLICY, "invalid event types")),
 						Err(_) => return Some(close_frame(close_code::ERROR, "event hub unavailable")),
 					}
 				}

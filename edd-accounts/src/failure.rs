@@ -5,7 +5,9 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use serde_json::json;
+use std::fmt;
 
+/// Why a request about accounts failed. Its text is the code that clients receive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Failure {
@@ -81,6 +83,14 @@ impl Failure {
 		}
 	}
 }
+
+impl fmt::Display for Failure {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.parts().1)
+	}
+}
+
+impl std::error::Error for Failure {}
 
 impl IntoResponse for Failure {
 	fn into_response(self) -> Response {

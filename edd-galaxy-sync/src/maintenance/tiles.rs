@@ -17,6 +17,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use edd_galaxy::storage_limit::ResourceStop;
 pub(crate) use rules::{Command, Kept};
 use rules::{Job, Live, Measured, Next, Reason, Seen, problems};
 use serde_json::{Value, json};
@@ -184,10 +185,7 @@ fn blocked(root: &Path) -> Option<&'static str> {
 }
 
 fn no_space(error: &anyhow::Error) -> bool {
-	error
-		.chain()
-		.any(|cause| cause.to_string().starts_with("RESOURCE STOP:"))
-		|| Cause::of(error) == Some(Cause::OutOfResources)
+	error.is::<ResourceStop>() || Cause::of(error) == Some(Cause::OutOfResources)
 }
 
 impl Worker {

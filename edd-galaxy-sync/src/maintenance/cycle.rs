@@ -31,7 +31,7 @@ pub(crate) struct MaintenancePolicy {
 
 impl MaintenancePolicy {
 	/// Names the step that failed, for the answer to a request. Interrupts and resource
-	/// stops keep their text for callers that match on it.
+	/// stops are no failure of a step.
 	fn because(self, reason: Reason) -> impl Fn(anyhow::Error) -> anyhow::Error {
 		move |error| {
 			if self.is_requested && !is_clean_import_stop(&error) {
@@ -96,7 +96,7 @@ pub(crate) async fn maintain_snapshot(
 	// Fetch here, not in prepare, so a signal during verification reaches the
 	// hash worker instead of waiting for the hash to finish.
 	let pinned = |error: anyhow::Error| match month_mode.pin_file() {
-		// Interrupts and resource stops keep their text for callers that match on it.
+		// Interrupts and resource stops say nothing about the artifact.
 		Some(file) if !is_clean_import_stop(&error) => error.context(format!(
 			"pinned month artifact {} from {file} did not import; the pin stays until it \
 			 completes. If its local bytes are missing or corrupt, restore them or clear the \

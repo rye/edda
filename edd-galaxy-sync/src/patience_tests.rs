@@ -14,7 +14,7 @@ use edd_eddn::{
 	spool,
 	storage::{self, atomic, lock},
 };
-use edd_galaxy::storage_limit::CONFIG_FILE;
+use edd_galaxy::storage_limit::{CONFIG_FILE, ResourceStop};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use std::{
@@ -57,7 +57,7 @@ fn budget_inputs_fail_for_now_and_refusals_are_final() {
 		assert!(budget::unreadable_for_now(&error), "{error:#}");
 	}
 	for error in [
-		anyhow::anyhow!("RESOURCE STOP: combined storage budget refused"),
+		ResourceStop::new("combined storage budget refused").into(),
 		sqlx::Error::RowNotFound.into(),
 		std::io::Error::from(std::io::ErrorKind::NotFound).into(),
 	] {

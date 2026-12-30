@@ -1,4 +1,5 @@
 use super::*;
+use edd_galaxy::storage_limit::ResourceStop;
 use sqlx::PgConnection;
 use std::{
 	collections::HashSet,
@@ -720,7 +721,7 @@ fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
 	assert!(!blamed(database::Fenced.into()));
 	assert!(!blamed(download::NoRoom("disk reserve reached").into()));
 	assert!(!blamed(
-		anyhow::anyhow!("no room").context("RESOURCE STOP: storage budget")
+		anyhow::anyhow!("no room").context(ResourceStop::new("storage budget"))
 	));
 	assert!(!blamed(std::io::Error::from_raw_os_error(28).into()));
 	let refused = std::io::Error::from(ErrorKind::ConnectionRefused);

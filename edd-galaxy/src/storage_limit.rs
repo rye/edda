@@ -10,6 +10,26 @@ pub const CONFIG_FILE: &str = "storage-budget.json";
 /// number, so another number would change what stored files mean.
 pub const OVERALL_CEILING_BYTES: u64 = 236_990_713_146;
 
+/// There is no room for more data. What is stored so far stays, so the work can go on
+/// once there is room again.
+///
+/// Look for it with [`anyhow::Error::is`], which also finds it below added context.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("RESOURCE STOP: {detail}")]
+pub struct ResourceStop {
+	detail: String,
+}
+
+impl ResourceStop {
+	/// `detail` says what is full, for a log.
+	#[must_use]
+	pub fn new(detail: impl Into<String>) -> Self {
+		Self {
+			detail: detail.into(),
+		}
+	}
+}
+
 #[expect(
 	clippy::unnecessary_wraps,
 	reason = "Serde requires a default matching the optional ceiling field"
@@ -87,12 +107,12 @@ impl StorageLimit {
 	}
 
 	/// # Errors
-	/// Returns an error if a required volume cannot be measured or lacks free space.
+	/// Returns [`ResourceStop`] if a required volume lacks free space or cannot be measured.
 	pub fn check_floor(&self, root: &Path) -> Result<()> {
 		if let Some(floor) = &self.disk_floor {
 			for path in [root, &floor.database_volume] {
 				check_space(path, floor.reserve_bytes)
-					.context("RESOURCE STOP: disk-floor-only mode (no byte ceiling)")?;
+					.context(ResourceStop::new("disk-floor-only mode (no byte ceiling)"))?;
 			}
 		}
 		Ok(())
@@ -106,14 +126,17 @@ pub struct DiskFloor {
 }
 
 /// # Errors
-/// Returns an error if free space cannot be measured or is below the reserve.
+/// Returns [`ResourceStop`] if free space is below the reserve, and another error if it
+/// cannot be measured.
 pub fn check_space(path: &Path, reserve: u64) -> Result<()> {
 	let free = fs2::available_space(path)
 		.with_context(|| format!("measure storage {}", path.display()))?;
 	ensure!(
 		free >= reserve,
-		"RESOURCE STOP: {} has {free} free bytes below reserve {reserve}; durable progress retained",
-		path.display()
+		ResourceStop::new(format!(
+			"{} has {free} free bytes below reserve {reserve}; durable progress retained",
+			path.display()
+		))
 	);
 	Ok(())
 }

@@ -27,8 +27,7 @@ use std::{
 };
 
 mod turn;
-use turn::ArchiveFailure;
-pub(crate) use turn::Turn;
+pub(crate) use turn::{ArchiveFailure, Turn};
 
 #[derive(Deserialize)]
 pub(crate) struct CaptureEvent {

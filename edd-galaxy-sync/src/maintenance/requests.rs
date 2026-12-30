@@ -11,6 +11,7 @@ use super::{
 use crate::{database::Cause, download::NoRoom, interrupt::is_clean_import_stop, spansh_chain};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use edd_galaxy::storage_limit::ResourceStop;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -50,10 +51,10 @@ impl Reason {
 	}
 
 	fn of(error: &anyhow::Error) -> Self {
-		let no_space = |cause: &(dyn std::error::Error + 'static)| {
-			cause.is::<NoRoom>() || cause.to_string().starts_with("RESOURCE STOP:")
-		};
-		if error.chain().any(no_space) || Cause::of(error) == Some(Cause::OutOfResources) {
+		if error.is::<ResourceStop>()
+			|| error.is::<NoRoom>()
+			|| Cause::of(error) == Some(Cause::OutOfResources)
+		{
 			return Self::NoSpace;
 		}
 		error.downcast_ref().copied().unwrap_or(Self::ImportFailed)
@@ -365,7 +366,6 @@ pub(super) fn failed_pass(
 	error: anyhow::Error,
 ) -> anyhow::Error {
 	let independent = ended == Some(Ended::Failed) || lease_lost(&error);
-	// Callers recognize a clean stop by its text.
 	if manual && !independent && !is_clean_import_stop(&error) {
 		error.context(ManualPass)
 	} else {

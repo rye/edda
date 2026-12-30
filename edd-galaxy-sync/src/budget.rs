@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use edd_eddn::storage;
 #[cfg(test)]
 use edd_galaxy::storage_limit::OVERALL_CEILING_BYTES;
-use edd_galaxy::storage_limit::{CONFIG_FILE, StorageLimit};
+use edd_galaxy::storage_limit::{CONFIG_FILE, ResourceStop, StorageLimit};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -424,7 +424,7 @@ pub(crate) async fn background_check(root: &Path, url: Option<&str>) -> Result<V
 	.context("combined budget check timed out")???;
 	ensure!(
 		r["admitted"] == true,
-		"RESOURCE STOP: combined storage budget refused: {r}"
+		ResourceStop::new(format!("combined storage budget refused: {r}"))
 	);
 	Ok(r)
 }
@@ -555,7 +555,7 @@ impl Monitor {
 		);
 		ensure!(
 			r["admitted"] == true,
-			"RESOURCE STOP: overall galaxy storage budget exceeded: {r}"
+			ResourceStop::new(format!("overall galaxy storage budget exceeded: {r}"))
 		);
 		#[cfg(not(test))]
 		let sample_interval = SAMPLE_INTERVAL;

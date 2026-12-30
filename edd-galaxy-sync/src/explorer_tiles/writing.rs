@@ -123,7 +123,7 @@ impl Builder<'_> {
 		)?;
 		if counts.get(TileId::ROOT) == 0 {
 			// An empty store publishes an empty root leaf, so readers find a root.
-			tiles.push(state.codec.leaf(pyramid, TileId::ROOT, &[])?);
+			tiles.push(state.codec.leaf(TileId::ROOT, &[])?);
 		}
 		if !self.write_tiles(state.generation, &tiles).await? {
 			return Ok(());

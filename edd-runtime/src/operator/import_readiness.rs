@@ -8,10 +8,6 @@ use sqlx::{Connection, PgConnection};
 const MAX_GROWTH_BYTES: u64 = 1 << 40;
 
 #[derive(Debug, clap::Args, Serialize)]
-#[expect(
-	clippy::struct_field_names,
-	reason = "CLI flags and report fields include their byte units"
-)]
 pub struct ImportGrowth {
 	/// Projected additional database bytes, including estimated index growth.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(..=MAX_GROWTH_BYTES))]

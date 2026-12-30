@@ -1112,7 +1112,7 @@ fn height_scratch_matches_shared_fixtures_and_rejects_other_bindings() -> Result
 		let mut cells = codec.restore(0, &bytes)?;
 		let mut tiles = Vec::new();
 		for level in (0..PARTITION_LEVEL).rev() {
-			cells = cells.aggregate(&pyramid, TileId { level, x: 0, z: 0 }, 1, &mut tiles)?;
+			cells = cells.aggregate(TileId { level, x: 0, z: 0 }, 1, &mut tiles)?;
 		}
 		assert_eq!(
 			decompress(&tiles.last().context("root")?.payload)?,

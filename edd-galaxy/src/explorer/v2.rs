@@ -253,6 +253,46 @@ pub fn decode(bytes: &[u8]) -> Result<Tile> {
 	)
 }
 
+/// Encodes an aggregate from a summary at `id`'s cell size.
+///
+/// # Errors
+/// Rejects invalid summaries and cells outside this tile.
+pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<Encoded> {
+	super::validate_aggregate(id, child_mask, summary.len())?;
+	let mut cells = Vec::with_capacity(summary.len());
+	let mut systems = 0u64;
+	for (&(gx, gz), sum) in summary {
+		ensure!(
+			gx / GRID == id.x && gz / GRID == id.z,
+			"cell outside tile {id:?}"
+		);
+		let cell = sum.cell(u16::try_from((gz % GRID) * GRID + gx % GRID)?)?;
+		systems += u64::from(cell.base.systems);
+		cells.push(cell);
+	}
+	cells.sort_unstable_by_key(|cell| cell.base.index);
+	Ok(Encoded {
+		id,
+		kind: Kind::Aggregate,
+		systems,
+		payload: compress(&encode_aggregate(id, child_mask, &cells)?)?,
+	})
+}
+
+/// As [`super::leaf_tile`], in this format.
+///
+/// # Errors
+/// Returns an error if the retained records cannot be encoded.
+pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
+	let kept = &systems[..systems.len().min(MAX_LEAF_RECORDS)];
+	Ok(Encoded {
+		id,
+		kind: Kind::Leaf,
+		systems: systems.len() as u64,
+		payload: compress(&encode_leaf(id, systems.len() as u64, kept)?)?,
+	})
+}
+
 impl Pyramid {
 	/// Summarize deduplicated rows before limiting leaf records.
 	///
@@ -272,42 +312,6 @@ impl Pyramid {
 		Ok(out)
 	}
 
-	/// # Errors
-	/// Rejects invalid summaries and cells outside this tile.
-	pub fn aggregate_v2(&self, id: TileId, summary: &Summary, child_mask: u8) -> Result<Encoded> {
-		super::validate_aggregate(id, child_mask, summary.len())?;
-		let mut cells = Vec::with_capacity(summary.len());
-		let mut systems = 0u64;
-		for (&(gx, gz), sum) in summary {
-			ensure!(
-				gx / GRID == id.x && gz / GRID == id.z,
-				"cell outside tile {id:?}"
-			);
-			let cell = sum.cell(u16::try_from((gz % GRID) * GRID + gx % GRID)?)?;
-			systems += u64::from(cell.base.systems);
-			cells.push(cell);
-		}
-		cells.sort_unstable_by_key(|cell| cell.base.index);
-		Ok(Encoded {
-			id,
-			kind: Kind::Aggregate,
-			systems,
-			payload: compress(&encode_aggregate(id, child_mask, &cells)?)?,
-		})
-	}
-
-	/// # Errors
-	/// Returns an error if the retained records cannot be encoded.
-	pub fn leaf_v2(&self, id: TileId, systems: &[System]) -> Result<Encoded> {
-		let kept = &systems[..systems.len().min(MAX_LEAF_RECORDS)];
-		Ok(Encoded {
-			id,
-			kind: Kind::Leaf,
-			systems: systems.len() as u64,
-			payload: compress(&encode_leaf(id, systems.len() as u64, kept)?)?,
-		})
-	}
-
 	/// Like [`Pyramid::subtree`], for sorted, unique rows of a format-2 generation.
 	///
 	/// # Errors
@@ -323,8 +327,8 @@ impl Pyramid {
 			"invalid pyramid level"
 		);
 		self.subtree_with(id, systems, emit, &|id, rows, mask| match mask {
-			None => self.leaf_v2(id, rows),
-			Some(mask) => self.aggregate_v2(id, &self.summarize_v2(rows, id.level)?, mask),
+			None => leaf_tile(id, rows),
+			Some(mask) => aggregate_tile(id, &self.summarize_v2(rows, id.level)?, mask),
 		})
 	}
 }

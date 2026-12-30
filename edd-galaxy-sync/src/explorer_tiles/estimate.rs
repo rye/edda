@@ -55,7 +55,7 @@ impl Sample {
 			Ok(())
 		};
 		if systems.is_empty() {
-			count(codec.leaf(pyramid, TileId::ROOT, systems)?)?;
+			count(codec.leaf(TileId::ROOT, systems)?)?;
 		} else {
 			codec.subtree(pyramid, TileId::ROOT, systems, &mut count)?;
 		}

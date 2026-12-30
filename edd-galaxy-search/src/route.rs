@@ -489,7 +489,7 @@ pub async fn plot_legs(
 ) -> Result<RouteLegs, SearchError> {
 	let atlas = Atlas::new(MOST_SYSTEMS, true);
 	let (mut plotter, stops) = Plotter::new(db, stops, rules, atlas, time).await?;
-	let mut legs: Vec<Leg> = stops
+	let legs: Vec<Leg> = stops
 		.windows(2)
 		.enumerate()
 		.map(|(number, leg)| Leg {
@@ -510,7 +510,7 @@ pub async fn plot_legs(
 	let mut used = 0;
 	for (rest, mut leg) in (1..=u32::try_from(legs.len()).context("the legs")?)
 		.rev()
-		.zip(legs.drain(..))
+		.zip(legs)
 	{
 		leg.used = used;
 		// This is for a better route than the first, so that every leg gets the same.

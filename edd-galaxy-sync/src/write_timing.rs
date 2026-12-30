@@ -20,10 +20,6 @@ const BUCKETS: usize = 32;
 const QUEUED_WINDOWS: usize = 12;
 
 #[derive(Clone, Copy, Default, Serialize)]
-#[expect(
-	clippy::struct_field_names,
-	reason = "the serialized key matches the write timing SQL column"
-)]
 struct Histogram {
 	count: i64,
 	rows: i64,

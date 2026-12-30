@@ -33,10 +33,6 @@ const BUSY: Duration = Duration::from_secs(2);
 /// The `[edd-ingest-api.public_search.limits]` table.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-#[expect(
-	clippy::struct_field_names,
-	reason = "the settings say what time the limits are for"
-)]
 pub(super) struct Limits {
 	/// Every request counts, refused ones too.
 	caller_requests_per_minute: u32,

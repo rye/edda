@@ -1076,7 +1076,7 @@ fn deep_columns_stop_at_the_maximum_level_and_truncate() -> Result<()> {
 	let big: Vec<System> = (1..=u64::try_from(MAX_LEAF_RECORDS)? + 2)
 		.map(|i| system(i, 0.125, 0., 0.125, 0, 0))
 		.collect();
-	let tile = pyramid.leaf(TileId::ROOT, &big)?;
+	let tile = leaf_tile(TileId::ROOT, &big)?;
 	let Tile::Leaf {
 		truncated, records, ..
 	} = decode(&decompress(&tile.payload)?)?

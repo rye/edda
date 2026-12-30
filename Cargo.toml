@@ -43,6 +43,8 @@ unnecessary_safety_doc = "warn"
 unneeded_field_pattern = "warn"
 unused_result_ok = "warn"
 unwrap_used = "warn"
+# The fields of a record have the names that its format gives them.
+struct_field_names = "allow"
 
 [workspace.dependencies]
 anyhow = "1"

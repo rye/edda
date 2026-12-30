@@ -186,7 +186,7 @@ impl System {
 
 	/// Row-wise scratch encoding, `LEAF_RECORD_BYTES` long.
 	#[must_use]
-	pub fn to_bytes(&self) -> [u8; LEAF_RECORD_BYTES] {
+	pub fn to_bytes(self) -> [u8; LEAF_RECORD_BYTES] {
 		let mut out = [0; LEAF_RECORD_BYTES];
 		out[..8].copy_from_slice(&self.address.to_le_bytes());
 		out[8..12].copy_from_slice(&self.x.to_le_bytes());
@@ -313,7 +313,7 @@ impl CellSum {
 	}
 
 	#[must_use]
-	pub fn to_bytes(&self, gx: u32, gz: u32) -> [u8; SUMMARY_RECORD_BYTES] {
+	pub fn to_bytes(self, gx: u32, gz: u32) -> [u8; SUMMARY_RECORD_BYTES] {
 		let mut out = [0; SUMMARY_RECORD_BYTES];
 		out[..4].copy_from_slice(&gx.to_le_bytes());
 		out[4..8].copy_from_slice(&gz.to_le_bytes());
@@ -854,6 +854,46 @@ pub struct Encoded {
 	pub payload: Vec<u8>,
 }
 
+/// Encodes an aggregate from a summary at `id`'s cell size.
+///
+/// # Errors
+/// Returns an error if a summary cell lies outside `id` or encoding fails.
+pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<Encoded> {
+	let mut cells = Vec::with_capacity(summary.len());
+	let mut systems = 0;
+	for (&(gx, gz), sum) in summary {
+		ensure!(
+			gx >> 6 == id.x && gz >> 6 == id.z,
+			"cell outside tile {id:?}"
+		);
+		let index = u16::try_from((gz & 63) * GRID + (gx & 63))?;
+		cells.push(sum.cell(index)?);
+		systems += sum.systems;
+	}
+	cells.sort_unstable_by_key(|cell| cell.index);
+	Ok(Encoded {
+		id,
+		kind: Kind::Aggregate,
+		systems,
+		payload: compress(&encode_aggregate(id, child_mask, &cells)?)?,
+	})
+}
+
+/// Encodes a leaf. `systems` must be sorted by ascending unique address;
+/// at most `MAX_LEAF_RECORDS` of the lowest addresses are kept.
+///
+/// # Errors
+/// Returns an error if encoding fails.
+pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
+	let kept = &systems[..systems.len().min(MAX_LEAF_RECORDS)];
+	Ok(Encoded {
+		id,
+		kind: Kind::Leaf,
+		systems: systems.len() as u64,
+		payload: compress(&encode_leaf(id, systems.len() as u64, kept)?)?,
+	})
+}
+
 /// Builds tiles from systems. Leaf and aggregate decisions follow the design:
 /// a node with at most `leaf_cap` systems, or at `max_level`, is a leaf.
 #[derive(Clone, Debug)]
@@ -888,46 +928,6 @@ impl Pyramid {
 		out
 	}
 
-	/// Encodes an aggregate from a summary at `id`'s cell size.
-	///
-	/// # Errors
-	/// Returns an error if a summary cell lies outside `id` or encoding fails.
-	pub fn aggregate(&self, id: TileId, summary: &Summary, child_mask: u8) -> Result<Encoded> {
-		let mut cells = Vec::with_capacity(summary.len());
-		let mut systems = 0;
-		for (&(gx, gz), sum) in summary {
-			ensure!(
-				gx >> 6 == id.x && gz >> 6 == id.z,
-				"cell outside tile {id:?}"
-			);
-			let index = u16::try_from((gz & 63) * GRID + (gx & 63))?;
-			cells.push(sum.cell(index)?);
-			systems += sum.systems;
-		}
-		cells.sort_unstable_by_key(|cell| cell.index);
-		Ok(Encoded {
-			id,
-			kind: Kind::Aggregate,
-			systems,
-			payload: compress(&encode_aggregate(id, child_mask, &cells)?)?,
-		})
-	}
-
-	/// Encodes a leaf. `systems` must be sorted by ascending unique address;
-	/// at most `MAX_LEAF_RECORDS` of the lowest addresses are kept.
-	///
-	/// # Errors
-	/// Returns an error if encoding fails.
-	pub fn leaf(&self, id: TileId, systems: &[System]) -> Result<Encoded> {
-		let kept = &systems[..systems.len().min(MAX_LEAF_RECORDS)];
-		Ok(Encoded {
-			id,
-			kind: Kind::Leaf,
-			systems: systems.len() as u64,
-			payload: compress(&encode_leaf(id, systems.len() as u64, kept)?)?,
-		})
-	}
-
 	/// Encodes `id` and every descendant over `systems`, which must lie inside
 	/// `id` and be sorted by ascending unique address.
 	///
@@ -940,8 +940,8 @@ impl Pyramid {
 		emit: &mut dyn FnMut(Encoded) -> Result<()>,
 	) -> Result<()> {
 		self.subtree_with(id, systems, emit, &|id, rows, mask| match mask {
-			None => self.leaf(id, rows),
-			Some(mask) => self.aggregate(id, &self.summarize(rows, id.level), mask),
+			None => leaf_tile(id, rows),
+			Some(mask) => aggregate_tile(id, &self.summarize(rows, id.level), mask),
 		})
 	}
 

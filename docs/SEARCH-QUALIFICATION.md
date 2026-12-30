@@ -152,8 +152,8 @@ ones as the API's reader.
 
   `scope` is `"everything"`, `{"kind": …}` or `{"question": …}` with a question from the book.
 - Measure again. The newest run of a question counts, so a slow one ends an older proof.
-- Whoever changes how a kind of search finds its rows raises its number in `REVISIONS` in
-  [`qualify.rs`](../edd-galaxy-search/src/qualify.rs). The test
+- Whoever changes how a kind of search finds its rows raises its number in
+  `SearchKind::strategy_revision` in [`kind.rs`](../edd-galaxy-search/src/kind.rs). The test
   `measurements_tell_quick_searches_from_expensive_ones` fails if the statements of a
   measured question change, as a reminder.
 

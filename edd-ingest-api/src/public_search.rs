@@ -25,7 +25,7 @@ use axum::{
 	routing::{get, post},
 };
 use edd_galaxy_search::{
-	DEFAULT_TIME, SearchError,
+	DEFAULT_TIME, SearchError, SearchKind,
 	measure::{self, Origin},
 	qualify::{Candidate, Environment, Reason},
 };
@@ -331,7 +331,10 @@ impl PublicSearch {
 			// No parameter means anything here, least of all a commander.
 			return Err(Refusal::InvalidRequest.into());
 		}
-		let candidate = Candidate::read(kind, body).map_err(Refusal::from)?;
+		let kind = kind.parse::<SearchKind>().map_err(Reason::from);
+		let candidate = kind
+			.and_then(|kind| Candidate::read(kind, body))
+			.map_err(Refusal::from)?;
 		let current = self.current().ok_or(Refusal::Unavailable)?;
 		let policy = current
 			.policy
@@ -368,7 +371,10 @@ impl PublicSearch {
 			.map(|offer| (offer, asked.map(|asked| offer.differences(asked))))
 			.collect();
 		offers.sort_by_key(|(offer, differs)| {
-			(offer.kind() != kind, differs.as_ref().map_or(0, Vec::len))
+			(
+				offer.kind().name() != kind,
+				differs.as_ref().map_or(0, Vec::len),
+			)
 		});
 		let offers = offers.into_iter().take(ALTERNATIVES);
 		let offers = offers.map(|(offer, differs)| {
@@ -459,7 +465,7 @@ impl PublicSearch {
 		visit: &Visit,
 	) -> Result<Response, Refusal> {
 		let body = candidate.request().to_string();
-		let kind = &candidate.question.kind;
+		let kind = candidate.question.kind;
 		let request = self
 			.0
 			.metrics

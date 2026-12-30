@@ -171,7 +171,14 @@ impl Fixture {
 		let app = query_test_app(&Temp::new());
 		let body = request.to_string();
 		let time = Duration::from_secs(30);
-		let part = galaxy::part(&mut db, Ok(&app), "markets", body.as_bytes(), None, time);
+		let part = galaxy::part(
+			&mut db,
+			Ok(&app),
+			SearchKind::Markets,
+			body.as_bytes(),
+			None,
+			time,
+		);
 		let (answer, left) = part.await;
 		assert!(left.is_none());
 		answer.expect("a whole answer")
@@ -292,7 +299,15 @@ async fn a_late_winner_is_found_while_others_write() -> Result<()> {
 	let others = async {
 		let body = br#"{"center": [8, 0, 0], "radius_ly": 5, "limit": 1}"#;
 		let time = Duration::from_secs(4);
-		let one = || galaxy::repeat(&fixture.foreground, "systems", body, [8.0, 0.0, 0.0], time);
+		let one = || {
+			galaxy::repeat(
+				&fixture.foreground,
+				SearchKind::Systems,
+				body,
+				[8.0, 0.0, 0.0],
+				time,
+			)
+		};
 		let found = tokio::join!(one(), one());
 		assert_eq!(found, (StatusCode::OK, StatusCode::OK));
 		let now = fixture.read(&deep, &search).await;

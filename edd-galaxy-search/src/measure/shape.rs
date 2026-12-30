@@ -1,70 +1,21 @@
 //! What kind of question a request is, without what it asks for.
-use crate::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, HotspotSearch,
-	MarketSearch, MaterialSearch, OpportunitySearch, SearchFilter, StationSearch, SystemSearch,
-	TradeSearch, WHOLE_GALAXY,
-};
+use crate::{Around, SearchFilter, SearchKind, WHOLE_GALAXY, kind::by_kind};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The searches near a point, as they are named in requests.
-pub const KINDS: [&str; 11] = [
-	"systems",
-	"bodies",
-	"stations",
-	"markets",
-	"trades",
-	"hotspots",
-	"materials",
-	"carrier-materials",
-	"changes",
-	"colonies",
-	"opportunities",
-];
-
-/// The name in [`KINDS`] that is this text.
-#[must_use]
-pub fn kind(name: &str) -> Option<&'static str> {
-	KINDS.into_iter().find(|kind| *kind == name)
-}
-
-/// Does something with the type of the filter of a kind of search.
-macro_rules! by_kind {
-	($kind:expr, $Filter:ident => $then:expr, $otherwise:expr) => {
-		match $kind {
-			"systems" => by_kind!(@ $Filter = SystemSearch, $then),
-			"bodies" => by_kind!(@ $Filter = BodySearch, $then),
-			"stations" => by_kind!(@ $Filter = StationSearch, $then),
-			"markets" => by_kind!(@ $Filter = MarketSearch, $then),
-			"trades" => by_kind!(@ $Filter = TradeSearch, $then),
-			"hotspots" => by_kind!(@ $Filter = HotspotSearch, $then),
-			"materials" => by_kind!(@ $Filter = MaterialSearch, $then),
-			"carrier-materials" => by_kind!(@ $Filter = CarrierMaterialSearch, $then),
-			"changes" => by_kind!(@ $Filter = ChangeSearch, $then),
-			"colonies" => by_kind!(@ $Filter = ColonySearch, $then),
-			"opportunities" => by_kind!(@ $Filter = OpportunitySearch, $then),
-			_ => $otherwise,
-		}
-	};
-	(@ $Filter:ident = $type:ty, $then:expr) => {{
-		type $Filter = $type;
-		$then
-	}};
-}
-
-/// Whether a request for a search in [`KINDS`] can be answered without a commander's
+/// Whether a request for a search can be answered without a commander's
 /// journal. This is only for comparisons that omit private enrichment. It grants
 /// no access to the original handler or its response.
 #[must_use]
-pub fn can_compare(kind: &str, body: &[u8]) -> bool {
+pub fn can_compare(kind: SearchKind, body: &[u8]) -> bool {
 	fn of<T: DeserializeOwned + Serialize + Default>(body: &[u8]) -> Option<bool> {
 		let request: Around<T> = serde_json::from_slice(body).ok()?;
 		let has_place = request.center.is_some() != request.near_system.is_some();
 		let filter = serde_json::to_value(&request.filter).ok()?;
 		Some(has_place && !has_private(&filter))
 	}
-	by_kind!(kind, Filter => of::<Filter>(body), None).unwrap_or(false)
+	by_kind!(kind, Filter => of::<Filter>(body)).unwrap_or(false)
 }
 
 fn has_private(filter: &Value) -> bool {
@@ -102,15 +53,15 @@ pub struct Shape {
 }
 
 impl Shape {
-	/// Reads a request for a search in [`KINDS`]. Returns nothing if it cannot be
+	/// Reads a request for a search. Returns nothing if it cannot be
 	/// read, and then the search refuses it too.
 	#[must_use]
-	pub fn read(kind: &str, body: &[u8]) -> Option<Self> {
-		by_kind!(kind, Filter => Self::of::<Filter>(kind, body), None)
+	pub fn read(kind: SearchKind, body: &[u8]) -> Option<Self> {
+		by_kind!(kind, Filter => Self::of::<Filter>(kind, body))
 	}
 
 	fn of<T: DeserializeOwned + Serialize + Default + SearchFilter>(
-		kind: &str,
+		kind: SearchKind,
 		body: &[u8],
 	) -> Option<Self> {
 		let request: Around<T> = serde_json::from_slice(body).ok()?;
@@ -210,18 +161,18 @@ pub(crate) fn category(field: &str) -> Option<&'static str> {
 	})
 }
 
-fn order(kind: &str, filter: &Value) -> &'static str {
+fn order(kind: SearchKind, filter: &Value) -> &'static str {
 	let is = |field: &str, wanted: &str| filter[field] == wanted;
 	match kind {
-		"systems" | "stations" | "changes" => "distance",
-		"trades" => "profit",
-		"colonies" | "opportunities" => "score",
-		"hotspots" if filter["sell_radius_ly"].is_null() => "distance_and_price",
-		"hotspots" => "hotspots",
-		"materials" if is("farming_order", "distance") => "distance",
-		"materials" if filter["farming"] == true => "farming",
-		"materials" => "material",
-		_ => [
+		SearchKind::Systems | SearchKind::Stations | SearchKind::Changes => "distance",
+		SearchKind::Trades => "profit",
+		SearchKind::Colonies | SearchKind::Opportunities => "score",
+		SearchKind::Hotspots if filter["sell_radius_ly"].is_null() => "distance_and_price",
+		SearchKind::Hotspots => "hotspots",
+		SearchKind::Materials if is("farming_order", "distance") => "distance",
+		SearchKind::Materials if filter["farming"] == true => "farming",
+		SearchKind::Materials => "material",
+		SearchKind::Bodies | SearchKind::CarrierMaterials | SearchKind::Markets => [
 			"distance", "price", "material", "signal", "gravity", "value",
 		]
 		.into_iter()
@@ -257,13 +208,14 @@ fn limit_band(limit: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use SearchKind::{Bodies, Hotspots, Markets, Materials, Stations, Systems, Trades};
 	use serde_json::json;
 
-	fn shape(kind: &str, request: &Value) -> Shape {
+	fn shape(kind: SearchKind, request: &Value) -> Shape {
 		Shape::read(kind, request.to_string().as_bytes()).expect("a request")
 	}
 
-	fn filters(kind: &str, filter: &Value) -> Vec<&'static str> {
+	fn filters(kind: SearchKind, filter: &Value) -> Vec<&'static str> {
 		let shape = shape(kind, &json!({"filter": filter}));
 		shape.filters.into_iter().collect()
 	}
@@ -275,7 +227,7 @@ mod tests {
 			"filter": {"name_prefix": "Secretname", "faction": "Private Pilots", "min_population": 987_654,
 				"bodies": [{"like": {"classes": ["earthlike_world"]}}]}
 		});
-		let shape = shape("systems", &request);
+		let shape = shape(Systems, &request);
 		let text = serde_json::to_string(&shape).expect("json");
 		assert_eq!(
 			text,
@@ -284,7 +236,7 @@ mod tests {
 		let elsewhere = json!({"near_system": "Secretplace", "radius_ly": 60, "limit": 20,
 			"filter": {"name_prefix": "X", "faction": "Y", "max_population": 1, "bodies": [{"like": {}}]}});
 		assert_eq!(
-			Shape::read("systems", elsewhere.to_string().as_bytes()),
+			Shape::read(Systems, elsewhere.to_string().as_bytes()),
 			Some(shape),
 			"the place and the values don't matter"
 		);
@@ -293,19 +245,16 @@ mod tests {
 	#[test]
 	fn catalog_coverage_is_grouped_without_its_values() {
 		for state in ["undated", "no_total"] {
-			assert_eq!(
-				filters("systems", &json!({"catalog": [state]})),
-				["catalog"]
-			);
+			assert_eq!(filters(Systems, &json!({"catalog": [state]})), ["catalog"]);
 		}
 	}
 
 	#[test]
 	fn defaults_and_private_filters_are_left_out() {
-		assert_eq!(filters("markets", &json!({})), [] as [&str; 0]);
+		assert_eq!(filters(Markets, &json!({})), [] as [&str; 0]);
 		assert_eq!(
 			filters(
-				"markets",
+				Markets,
 				&json!({"commodity": "gold", "side": "buy", "rare": false, "order": "distance",
 					"station": {"services": [], "min_pad": "large", "technology_broker_type": "guardian",
 						"max_broker_evidence_age_hours": 3}})
@@ -313,52 +262,49 @@ mod tests {
 			["commodity", "station_type"]
 		);
 		let private = json!({"hide_completed": true, "signals": [{"name": "stratum"}]});
-		assert_eq!(filters("bodies", &private), ["signals"]);
+		assert_eq!(filters(Bodies, &private), ["signals"]);
 	}
 
 	#[test]
 	fn only_requests_without_a_journal_can_be_compared() {
-		let public = |kind: &str, request: Value| can_compare(kind, request.to_string().as_bytes());
-		for name in KINDS {
+		let public = |kind, request: Value| can_compare(kind, request.to_string().as_bytes());
+		for name in SearchKind::ALL {
 			assert!(public(name, json!({"center": [0, 0, 0]})), "{name}");
 			assert!(public(name, json!({"near_system": "Sol"})), "{name}");
 			assert!(!public(name, json!({})), "{name} starts at the commander");
 		}
 		let near = |filter: Value| json!({"center": [0, 0, 0], "filter": filter});
-		assert!(public("bodies", near(json!({"hide_completed": false}))));
-		assert!(!public("bodies", near(json!({"hide_completed": true}))));
+		assert!(public(Bodies, near(json!({"hide_completed": false}))));
+		assert!(!public(Bodies, near(json!({"hide_completed": true}))));
 		for filter in [
 			json!({"technology_broker_type": "human"}),
 			json!({"max_broker_evidence_age_hours": 5}),
 		] {
-			assert!(!public("stations", near(filter.clone())), "{filter}");
-			for name in ["markets", "trades", "hotspots", "materials"] {
+			assert!(!public(Stations, near(filter.clone())), "{filter}");
+			for name in [Markets, Trades, Hotspots, Materials] {
 				let nested = near(json!({"station": filter}));
 				assert!(!public(name, nested), "{name} {filter}");
 			}
 		}
 		let inside = json!({"bodies": [{"like": {"hide_completed": true}}]});
-		assert!(!public("systems", near(inside)));
+		assert!(!public(Systems, near(inside)));
 		let ordinary = json!({"bodies": [{"like": {"landable": true}}]});
-		assert!(public("systems", near(ordinary)));
+		assert!(public(Systems, near(ordinary)));
 		assert!(!public(
-			"systems",
+			Systems,
 			json!({"center": [1, 2, 3], "near_system": "Sol"})
 		));
-		assert!(!public("terms", json!({"center": [0, 0, 0]})));
-		assert!(!can_compare("systems", b"not json"));
+		assert!(!can_compare(Systems, b"not json"));
 	}
 
 	#[test]
 	fn every_search_has_an_order_and_bands() {
-		for name in KINDS {
-			assert_eq!(kind(name), Some(name));
+		for name in SearchKind::ALL {
 			let request = shape(name, &json!({"radius_ly": 1e9, "limit": 0}));
 			assert_ne!(request.order, "other", "{name}");
 			assert_eq!((request.radius_ly, request.limit), ("invalid", "invalid"));
 		}
-		assert_eq!(kind("terms"), None);
-		assert_eq!(Shape::read("systems", b"{\"center\": 5}"), None);
+		assert_eq!(Shape::read(Systems, b"{\"center\": 5}"), None);
 		for (request, band) in [
 			(json!({}), "50-100"),
 			(json!({"radius_ly": 0}), "0-10"),
@@ -366,18 +312,18 @@ mod tests {
 			(json!({"radius_ly": 100_000}), "whole galaxy"),
 			(json!({"filter": {"name_prefix": "a"}}), "whole galaxy"),
 		] {
-			assert_eq!(shape("systems", &request).radius_ly, band, "{request}");
+			assert_eq!(shape(Systems, &request).radius_ly, band, "{request}");
 		}
 		for (kind, filter, expected) in [
-			("bodies", json!({"order": "value"}), "value"),
-			("markets", json!({}), "price"),
-			("materials", json!({"farming": true}), "farming"),
+			(Bodies, json!({"order": "value"}), "value"),
+			(Markets, json!({}), "price"),
+			(Materials, json!({"farming": true}), "farming"),
 			(
-				"materials",
+				Materials,
 				json!({"farming": true, "farming_order": "distance"}),
 				"distance",
 			),
-			("hotspots", json!({"sell_radius_ly": 5}), "hotspots"),
+			(Hotspots, json!({"sell_radius_ly": 5}), "hotspots"),
 		] {
 			assert_eq!(shape(kind, &json!({"filter": filter})).order, expected);
 		}

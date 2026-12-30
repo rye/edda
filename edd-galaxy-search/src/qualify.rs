@@ -8,11 +8,10 @@
 //! Counts of [`crate::measure::Shape`]s are no evidence here. A shape leaves out the
 //! values of the filters and the place, and those decide what a search costs.
 use crate::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_TIME,
-	HotspotSearch, MarketSearch, MaterialSearch, Near, OpportunitySearch, SearchError,
-	SearchFilter, StationSearch, SystemSearch, TradeSearch, find_bodies, find_carrier_materials,
-	find_changes, find_colonies, find_markets, find_opportunities, find_stations, find_systems,
-	find_trades, measure, search_hotspots, search_materials,
+	Around, BodySearch, DEFAULT_TIME, Near, SearchError, SearchFilter, SearchKind,
+	UnknownSearchKind, find_bodies, find_carrier_materials, find_changes, find_colonies,
+	find_markets, find_opportunities, find_stations, find_systems, find_trades, kind::by_kind,
+	measure, search_hotspots, search_materials,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -30,39 +29,11 @@ pub use evidence::{
 };
 use evidence::{Breach, Judged};
 
-/// How each kind of search looks for its rows, as a number that evidence is tied to.
-///
-/// Raise the number of a kind when a change can alter what its requests cost: other
-/// statements, steps, strategies, limits or a new index. All evidence for the kind is
-/// void from then on, until somebody measures again.
-const REVISIONS: [(&str, u32); 11] = [
-	("systems", 2), // Distance ties now sort by system address before the limit.
-	("bodies", 2),  // Wide value rankings can probe for and use body_value_best.
-	("stations", 1),
-	("markets", 1),
-	("trades", 1),
-	("hotspots", 1),
-	("materials", 1),
-	("carrier-materials", 1),
-	("changes", 1),
-	("colonies", 1),
-	("opportunities", 1),
-];
-
-/// The current revision of a kind of search, or nothing if there is no such kind.
-#[must_use]
-pub fn strategy_revision(kind: &str) -> Option<u32> {
-	REVISIONS
-		.into_iter()
-		.find_map(|(name, revision)| (name == kind).then_some(revision))
-}
-
 /// A request without its place, with every default filled in.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
-	/// One of [`crate::measure::KINDS`].
-	pub kind: String,
+	pub kind: SearchKind,
 	/// All fields of the filter, the order of the rows and nested filters included.
 	pub filter: Value,
 	pub radius_ly: f64,
@@ -82,22 +53,9 @@ impl Candidate {
 	///
 	/// # Errors
 	/// Returns why there can't be evidence about it.
-	pub fn read(kind: &str, body: &[u8]) -> Result<Self, Reason> {
-		let (request, radius_ly) = match kind {
-			"systems" => normalize::<SystemSearch>(body),
-			"bodies" => normalize::<BodySearch>(body),
-			"stations" => normalize::<StationSearch>(body),
-			"markets" => normalize::<MarketSearch>(body),
-			"trades" => normalize::<TradeSearch>(body),
-			"hotspots" => normalize::<HotspotSearch>(body),
-			"materials" => normalize::<MaterialSearch>(body),
-			"carrier-materials" => normalize::<CarrierMaterialSearch>(body),
-			"changes" => normalize::<ChangeSearch>(body),
-			"colonies" => normalize::<ColonySearch>(body),
-			"opportunities" => normalize::<OpportunitySearch>(body),
-			_ => return Err(Reason::UnknownSearch),
-		}
-		.ok_or(Reason::InvalidRequest)?;
+	pub fn read(kind: SearchKind, body: &[u8]) -> Result<Self, Reason> {
+		let (request, radius_ly) =
+			by_kind!(kind, Filter => normalize::<Filter>(body)).ok_or(Reason::InvalidRequest)?;
 		if asks_commander(&request.filter) {
 			return Err(Reason::NeedsPrivateData);
 		}
@@ -112,7 +70,7 @@ impl Candidate {
 		Near::new(center, radius_ly, request.limit).map_err(|_invalid| Reason::InvalidRequest)?;
 		Ok(Self {
 			question: Question {
-				kind: kind.to_owned(),
+				kind,
 				filter: request.filter,
 				radius_ly,
 				limit: request.limit,
@@ -154,16 +112,16 @@ impl Candidate {
 				serde_json::to_value(found)?
 			}};
 		}
-		Ok(match &*self.question.kind {
-			"systems" => find!(find_systems),
-			"bodies" => {
+		Ok(match self.question.kind {
+			SearchKind::Systems => find!(find_systems),
+			SearchKind::Bodies => {
 				let filter: BodySearch = serde_json::from_value(self.question.filter.clone())?;
 				let public = crate::ResolvedBodySearch::include_all(&filter)?;
 				let found = find_bodies(db, &public, near, time).await?;
 				measure::answered(&found, near.radius_ly);
 				serde_json::to_value(found)?
 			}
-			"stations" => {
+			SearchKind::Stations => {
 				let mut found = find!(find_stations);
 				let rows = found["rows"].as_array_mut().into_iter().flatten();
 				for row in rows.filter_map(Value::as_object_mut) {
@@ -171,20 +129,19 @@ impl Candidate {
 				}
 				found
 			}
-			"markets" => find!(find_markets),
-			"trades" => find!(find_trades),
-			"hotspots" => find!(search_hotspots),
-			"materials" => find!(search_materials),
-			"carrier-materials" => find!(find_carrier_materials),
-			"changes" => {
+			SearchKind::Markets => find!(find_markets),
+			SearchKind::Trades => find!(find_trades),
+			SearchKind::Hotspots => find!(search_hotspots),
+			SearchKind::Materials => find!(search_materials),
+			SearchKind::CarrierMaterials => find!(find_carrier_materials),
+			SearchKind::Changes => {
 				let filter = serde_json::from_value(self.question.filter.clone())?;
 				let found = find_changes(db, &filter, near, time).await?;
 				measure::answered(&found, near.radius_ly());
 				serde_json::to_value(found)?
 			}
-			"colonies" => find!(find_colonies),
-			"opportunities" => find!(find_opportunities),
-			kind => anyhow::bail!("no search {kind}"),
+			SearchKind::Colonies => find!(find_colonies),
+			SearchKind::Opportunities => find!(find_opportunities),
 		})
 	}
 }
@@ -320,6 +277,12 @@ pub struct Decision {
 	pub measured: Vec<Summary>,
 }
 
+impl From<UnknownSearchKind> for Reason {
+	fn from(_: UnknownSearchKind) -> Self {
+		Self::UnknownSearch
+	}
+}
+
 impl From<Reason> for Decision {
 	fn from(reason: Reason) -> Self {
 		Self {
@@ -348,7 +311,8 @@ pub fn classify(
 	criteria: &Criteria,
 	present: Present<'_>,
 ) -> Decision {
-	match Candidate::read(kind, body) {
+	let kind = kind.parse::<SearchKind>().map_err(Reason::from);
+	match kind.and_then(|kind| Candidate::read(kind, body)) {
 		Ok(candidate) => decide(&candidate, book, criteria, present),
 		Err(reason) => reason.into(),
 	}
@@ -445,7 +409,7 @@ fn judge(
 	) {
 		return Reason::EvidenceOutOfDate;
 	}
-	if strategy_revision(&candidate.question.kind) != Some(record.strategy_revision) {
+	if candidate.question.kind.strategy_revision() != record.strategy_revision {
 		return Reason::StrategyChanged;
 	}
 	if u128::from(run.search_time_ms) != DEFAULT_TIME.as_millis() {

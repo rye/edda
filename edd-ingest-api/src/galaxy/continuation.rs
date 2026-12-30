@@ -12,7 +12,9 @@ use axum::{
 };
 use edd_accounts::Guard;
 use edd_domain::CommanderId;
-use edd_galaxy_search::{Checkpoint, DataVersion, Execution, Near, data_version, obstacle};
+use edd_galaxy_search::{
+	Checkpoint, DataVersion, Execution, Near, SearchKind, data_version, obstacle,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -80,7 +82,7 @@ impl Caller {
 struct Search {
 	caller: Caller,
 	commander: Option<CommanderId>,
-	kind: &'static str,
+	kind: SearchKind,
 	/// The first request as it came.
 	body: Bytes,
 	/// How its center was found.
@@ -242,7 +244,7 @@ pub(super) struct Lease {
 }
 
 impl Lease {
-	pub(super) fn kind(&self) -> &'static str {
+	pub(super) fn kind(&self) -> SearchKind {
 		self.search.kind
 	}
 
@@ -269,7 +271,7 @@ pub(super) struct Step {
 	store: Continuations,
 	caller: Caller,
 	commander: Option<CommanderId>,
-	kind: &'static str,
+	kind: SearchKind,
 	body: Bytes,
 	started: Instant,
 	/// What it goes on with, after the first request.
@@ -284,7 +286,7 @@ impl Step {
 		store: &Continuations,
 		caller: Caller,
 		commander: Option<CommanderId>,
-		kind: &'static str,
+		kind: SearchKind,
 		body: Bytes,
 	) -> Self {
 		Self {

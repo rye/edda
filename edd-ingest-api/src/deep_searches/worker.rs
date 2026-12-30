@@ -122,7 +122,7 @@ async fn work(deep: &DeepSearches, run: &Run, worked: &mut Duration) -> Result<(
 		let part = galaxy::part(
 			snapshot.session(),
 			commander,
-			&run.kind,
+			run.kind,
 			body.as_bytes(),
 			from.clone(),
 			time,

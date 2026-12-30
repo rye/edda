@@ -28,7 +28,7 @@ use axum::{
 };
 use chrono::TimeDelta;
 use edd_accounts::{Accounts, Operation, Resource, Session};
-use edd_galaxy_search::{Obstacle, qualify::Candidate};
+use edd_galaxy_search::{Obstacle, SearchKind, qualify::Candidate};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -225,8 +225,9 @@ impl DeepSearches {
 		{
 			return Err(error(StatusCode::BAD_REQUEST, "invalid_deep_search"));
 		}
-		let kind = asked.kind;
-		if let Some(obstacle) = galaxy::obstacle(&kind, request.as_bytes())? {
+		let kind = asked.kind.parse::<SearchKind>();
+		let kind = kind.map_err(|_unknown| error(StatusCode::NOT_FOUND, "no_such_search"))?;
+		if let Some(obstacle) = galaxy::obstacle(kind, request.as_bytes())? {
 			return Err(unsupported(obstacle));
 		}
 		self.with(move |book| book.has_room(account)).await??;
@@ -240,14 +241,14 @@ impl DeepSearches {
 			Err(refused) => Err(*refused),
 		};
 		let (center, center_context) =
-			galaxy::check(Some(&sources.foreground), app, &kind, request.as_bytes()).await?;
+			galaxy::check(Some(&sources.foreground), app, kind, request.as_bytes()).await?;
 		let mut request = asked.request;
 		if let Some(fields) = request.as_object_mut() {
 			fields.remove("near_system");
 			fields.insert("center".into(), json!(center));
 		}
 		// The place is known now, and stays the same also if the commander moves.
-		let request = Candidate::read(&kind, request.to_string().as_bytes())
+		let request = Candidate::read(kind, request.to_string().as_bytes())
 			.map_err(|_reason| error(StatusCode::BAD_REQUEST, "invalid_deep_search"))?
 			.request();
 		let new = New {
@@ -313,6 +314,7 @@ fn unsupported(obstacle: Obstacle) -> Error {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Submission {
+	/// A [`SearchKind`]. Another name is answered as in the route below.
 	kind: String,
 	/// As for `/v1/dashboard/search/galaxy/{kind}`.
 	request: Value,

@@ -115,7 +115,14 @@ impl Fixture {
 	}
 
 	/// Somebody searches around a place, and may do so for this long.
-	async fn ask(&self, metrics: &SearchMetrics, x: f64, kind: &str, more: Value, time: Duration) {
+	async fn ask(
+		&self,
+		metrics: &SearchMetrics,
+		x: f64,
+		kind: SearchKind,
+		more: Value,
+		time: Duration,
+	) {
 		let mut query = json!({"center": [x, HEIGHT, 0.0], "radius_ly": 60, "limit": 5});
 		query
 			.as_object_mut()
@@ -161,10 +168,10 @@ async fn more_time_keeps_replaces_or_finds_a_winner_or_is_not_enough() -> anyhow
 	let metrics = fixture.compare(LIMITS);
 	let gold = json!({"filter": {"commodity": "gold", "side": "sell"}});
 	for (x, kind, more) in [
-		(0.0, "systems", json!({})),
-		(1000.0, "markets", gold),
-		(2000.0, "systems", json!({})),
-		(3000.0, "systems", json!({})),
+		(0.0, SearchKind::Systems, json!({})),
+		(1000.0, SearchKind::Markets, gold),
+		(2000.0, SearchKind::Systems, json!({})),
+		(3000.0, SearchKind::Systems, json!({})),
 	] {
 		fixture.ask(&metrics, x, kind, more, FIRST).await;
 	}
@@ -235,7 +242,7 @@ async fn too_many_searches_are_left_out_and_counted() -> anyhow::Result<()> {
 	let ask = async |metrics: &SearchMetrics, more: Value| {
 		// Without any time every search is incomplete.
 		fixture
-			.ask(metrics, 0.0, "stations", more, Duration::ZERO)
+			.ask(metrics, 0.0, SearchKind::Stations, more, Duration::ZERO)
 			.await;
 	};
 	// Somebody searches all the time, so nothing can be compared.
@@ -250,7 +257,11 @@ async fn too_many_searches_are_left_out_and_counted() -> anyhow::Result<()> {
 		json!({"center": [0, 0, 0], "filter": {"hide_completed": true}}),
 	] {
 		let private = metrics
-			.start(Origin::Foreground, "bodies", request.to_string().as_bytes())
+			.start(
+				Origin::Foreground,
+				SearchKind::Bodies,
+				request.to_string().as_bytes(),
+			)
 			.unwrap();
 		assert!(
 			!private.meter().keeps_outline(),
@@ -338,7 +349,7 @@ async fn a_comparison_gives_way_and_leaves_nothing_behind() -> anyhow::Result<()
 	};
 	// A search of somebody ends the comparison at once.
 	fixture
-		.ask(&metrics, 3000.0, "systems", json!({}), FIRST)
+		.ask(&metrics, 3000.0, SearchKind::Systems, json!({}), FIRST)
 		.await;
 	tokio::time::timeout(Duration::from_secs(20), running()).await?;
 	let other = fixture.pool.acquire().await?;
@@ -352,7 +363,7 @@ async fn a_comparison_gives_way_and_leaves_nothing_behind() -> anyhow::Result<()
 
 	// Facts that change before a search runs again make the answers incomparable.
 	fixture
-		.ask(&metrics, 0.0, "systems", json!({}), FIRST)
+		.ask(&metrics, 0.0, SearchKind::Systems, json!({}), FIRST)
 		.await;
 	sqlx::raw_sql("UPDATE galaxy.system SET population = 77 WHERE address = 1")
 		.execute(&mut fixture.database.connect().await?)
@@ -364,10 +375,16 @@ async fn a_comparison_gives_way_and_leaves_nothing_behind() -> anyhow::Result<()
 
 	// The API stops while one runs and another waits.
 	fixture
-		.ask(&metrics, 3000.0, "systems", json!({}), FIRST)
+		.ask(&metrics, 3000.0, SearchKind::Systems, json!({}), FIRST)
 		.await;
 	fixture
-		.ask(&metrics, 0.0, "systems", json!({}), Duration::ZERO)
+		.ask(
+			&metrics,
+			0.0,
+			SearchKind::Systems,
+			json!({}),
+			Duration::ZERO,
+		)
 		.await;
 	tokio::time::timeout(Duration::from_secs(20), running()).await?;
 	fixture.stop.send_replace(true);
@@ -375,7 +392,13 @@ async fn a_comparison_gives_way_and_leaves_nothing_behind() -> anyhow::Result<()
 	assert_eq!(report["comparisons"]["ended"]["canceled"], 2);
 	fixture.database.wait_until_gone(COMPARISON).await?;
 	fixture
-		.ask(&metrics, 0.0, "systems", json!({}), Duration::ZERO)
+		.ask(
+			&metrics,
+			0.0,
+			SearchKind::Systems,
+			json!({}),
+			Duration::ZERO,
+		)
 		.await;
 	let report = metrics.report(24, 50);
 	assert_eq!(report["comparisons"]["status"], "stopped");

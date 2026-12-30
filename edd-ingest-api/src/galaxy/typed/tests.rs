@@ -384,7 +384,15 @@ async fn request_context_keeps_the_commander_selected_at_extraction() {
 	assert!(Arc::ptr_eq(context.entry.as_ref().unwrap(), &original));
 	context.require_explicit_choice().unwrap();
 	let hide = json!({"center": [0, 0, 0], "filter": {"hide_completed": true}}).to_string();
-	let refused = search_for(&galaxy, "bodies", &context, hide.as_bytes(), None, None).await;
+	let refused = search_for(
+		&galaxy,
+		Wanted::Near(SearchKind::Bodies),
+		&context,
+		hide.as_bytes(),
+		None,
+		None,
+	)
+	.await;
 	assert_eq!(
 		refused.unwrap_err().1.0["error"],
 		"typed_galaxy_unavailable",

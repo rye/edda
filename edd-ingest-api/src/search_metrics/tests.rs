@@ -14,8 +14,8 @@ fn store() -> Store {
 fn key(stop: Stop) -> Key {
 	Key {
 		origin: Origin::Foreground,
-		kind: "systems",
-		shape: Shaped::Known(Shape::read("systems", b"{}").unwrap()),
+		kind: SearchKind::Systems,
+		shape: Shaped::Known(Shape::read(SearchKind::Systems, b"{}").unwrap()),
 		strategies: BTreeSet::from([Strategy::Walk]),
 		stop,
 	}
@@ -185,7 +185,11 @@ fn an_hour_keeps_a_bounded_number_of_groups() {
 fn a_sample_that_would_wait_is_dropped_and_counted() {
 	let metrics = SearchMetrics::new();
 	let store = metrics.store.clone().unwrap();
-	let start = |body: &[u8]| metrics.start(Origin::Foreground, "systems", body).unwrap();
+	let start = |body: &[u8]| {
+		metrics
+			.start(Origin::Foreground, SearchKind::Systems, body)
+			.unwrap()
+	};
 	let busy = store.hours.lock().unwrap();
 	drop(start(b"{}"));
 	drop(busy);
@@ -209,7 +213,11 @@ fn a_sample_that_would_wait_is_dropped_and_counted() {
 #[test]
 fn a_request_counts_once_whatever_becomes_of_it() {
 	let metrics = SearchMetrics::new();
-	let start = |body: &[u8]| metrics.start(Origin::Foreground, "bodies", body).unwrap();
+	let start = |body: &[u8]| {
+		metrics
+			.start(Origin::Foreground, SearchKind::Bodies, body)
+			.unwrap()
+	};
 	drop(start(b"{}"));
 	for (status, body) in [
 		(StatusCode::BAD_REQUEST, &b"not json"[..]),
@@ -231,9 +239,11 @@ fn a_request_counts_once_whatever_becomes_of_it() {
 	);
 	assert!(report.to_string().contains("\"shape\":\"unreadable\""));
 
-	assert!(metrics.start(Origin::Foreground, "terms", b"{}").is_none());
 	let off = SearchMetrics::default();
-	assert!(off.start(Origin::Foreground, "systems", b"{}").is_none());
+	assert!(
+		off.start(Origin::Foreground, SearchKind::Systems, b"{}")
+			.is_none()
+	);
 	assert_eq!(off.report(24, 50), json!({"status": "disabled"}));
 }
 

@@ -2,9 +2,12 @@
 use super::{Config, Refusal, budgets::Limits};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use edd_galaxy_search::qualify::{
-	Book, Candidate, Criteria, Decision, Environment, Phase, Present, Reason, Region, Verdict,
-	decide,
+use edd_galaxy_search::{
+	SearchKind,
+	qualify::{
+		Book, Candidate, Criteria, Decision, Environment, Phase, Present, Reason, Region, Verdict,
+		decide,
+	},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -22,6 +25,7 @@ const MOST_EVIDENCE_BYTES: u64 = 64 << 20;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Approval {
+	/// A [`SearchKind`]. Another name only makes this approval useless, not all of them.
 	kind: String,
 	/// As clients send it, with the middle of the region as its center.
 	request: Value,
@@ -42,7 +46,9 @@ impl Approved {
 			written.within_ly.is_finite() && written.within_ly >= 0.0,
 			"within_ly must be 0 or more"
 		);
-		let candidate = Candidate::read(&written.kind, written.request.to_string().as_bytes());
+		let kind = written.kind.parse::<SearchKind>().map_err(Reason::from);
+		let candidate =
+			kind.and_then(|kind| Candidate::read(kind, written.request.to_string().as_bytes()));
 		Ok(Self { written, candidate })
 	}
 
@@ -77,8 +83,8 @@ pub(super) struct Offer {
 }
 
 impl Offer {
-	pub(super) fn kind(&self) -> &str {
-		&self.candidate.question.kind
+	pub(super) fn kind(&self) -> SearchKind {
+		self.candidate.question.kind
 	}
 
 	pub(super) fn describe(&self) -> Value {

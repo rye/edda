@@ -6,7 +6,7 @@ use super::{Limits, files::Files};
 use crate::failure::log_cause;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use edd_galaxy_search::{Checkpoint, DataVersion};
+use edd_galaxy_search::{Checkpoint, DataVersion, SearchKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -75,7 +75,7 @@ pub(super) struct Kept {
 	pub(super) account: Uuid,
 	/// Whose journal its rows are described with.
 	pub(super) commander: Option<String>,
-	pub(super) kind: String,
+	pub(super) kind: SearchKind,
 	/// The request with its center and every default written out.
 	pub(super) request: Value,
 	/// How its center was found.
@@ -139,7 +139,7 @@ impl Kept {
 pub(super) struct New {
 	pub(super) account: Uuid,
 	pub(super) commander: Option<String>,
-	pub(super) kind: String,
+	pub(super) kind: SearchKind,
 	pub(super) request: Value,
 	pub(super) center_context: Value,
 	pub(super) view: Value,
@@ -178,7 +178,7 @@ pub(super) struct Run {
 	id: String,
 	pub(super) account: Uuid,
 	pub(super) commander: Option<String>,
-	pub(super) kind: String,
+	pub(super) kind: SearchKind,
 	pub(super) request: Value,
 	pub(super) center_context: Value,
 	pub(super) paused: Option<Paused>,
@@ -383,7 +383,7 @@ impl Book {
 		let new = New {
 			account,
 			commander: kept.commander.clone(),
-			kind: kept.kind.clone(),
+			kind: kept.kind,
 			request: kept.request.clone(),
 			center_context: kept.center_context.clone(),
 			view: kept.view.clone(),
@@ -445,7 +445,7 @@ impl Book {
 			id: id.clone(),
 			account: job.kept.account,
 			commander: job.kept.commander.clone(),
-			kind: job.kept.kind.clone(),
+			kind: job.kept.kind,
 			request: job.kept.request.clone(),
 			center_context: job.kept.center_context.clone(),
 			paused: job.paused.clone(),

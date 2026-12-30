@@ -22,7 +22,7 @@ mod outline;
 mod shape;
 pub use outline::{Difference, Outline, Winner};
 pub(crate) use shape::category;
-pub use shape::{KINDS, Shape, can_compare, kind};
+pub use shape::{Shape, can_compare};
 
 tokio::task_local! {
 	static METER: Meter;

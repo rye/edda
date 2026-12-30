@@ -206,7 +206,7 @@ async fn partial_searches_of_fast_statements(
 		let filter: SystemSearch = serde_json::from_value(filter)?;
 		let request = fixture
 			.metrics
-			.start(Origin::Foreground, "systems", body.as_bytes())
+			.start(Origin::Foreground, SearchKind::Systems, body.as_bytes())
 			.unwrap();
 		let search = async {
 			// The time is up when the names in the filter have been looked up.

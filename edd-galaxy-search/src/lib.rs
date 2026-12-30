@@ -21,6 +21,7 @@ mod directory;
 pub mod farming;
 pub mod governor;
 mod history;
+mod kind;
 mod market;
 pub mod measure;
 mod mining;
@@ -63,6 +64,7 @@ pub use colony::{
 };
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
+pub use kind::{SearchKind, UnknownSearchKind};
 pub use market::{
 	MarketFound, MarketRow, MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets,
 	find_markets_with_execution, find_trades,
@@ -82,9 +84,7 @@ pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_station_facts,
 	read_system, read_systems,
 };
-pub use resume::{
-	Checkpoint, DataVersion, Execution, Obstacle, RESUMABLE_KINDS, data_version, obstacle,
-};
+pub use resume::{Checkpoint, DataVersion, Execution, Obstacle, data_version, obstacle};
 pub use rings::SellCoverage;
 pub use route::{
 	FailedRoute, FoundRoute, Itinerary, JumpTable, MOST_LEG_LY, MOST_ROUTE_STOPS, NearestReached,
@@ -455,13 +455,13 @@ mod search_bounds_tests {
 	#[test]
 	fn qualification_fills_radius_without_losing_explicit_value() {
 		let named = qualify::Candidate::read(
-			"systems",
+			SearchKind::Systems,
 			br#"{"center":[0,0,0],"filter":{"name_prefix":"Sol"}}"#,
 		)
 		.unwrap();
 		assert_eq!(named.question.radius_ly, WHOLE_GALAXY);
 		let bounded = qualify::Candidate::read(
-			"systems",
+			SearchKind::Systems,
 			br#"{"center":[0,0,0],"radius_ly":100,"filter":{"name_prefix":"Sol"}}"#,
 		)
 		.unwrap();

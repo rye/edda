@@ -6,7 +6,7 @@ use rustdoc_types::{Abi, Function, Type};
 /// Clippy's default `max-fn-params-bools`.
 const CLIPPY_BOOLS: usize = 3;
 
-pub(super) fn check(api: &Api) -> Vec<Finding> {
+pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
 	api.functions()
 		.filter_map(|public| {
 			let inputs = &public.function.sig.inputs;

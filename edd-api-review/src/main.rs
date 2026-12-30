@@ -1,5 +1,6 @@
 //! Deterministic public Rust API review with configurable rule severity.
 mod api;
+mod declaration;
 mod rule;
 #[cfg(test)]
 mod tests;
@@ -9,10 +10,11 @@ use anyhow::{Context, Result, ensure};
 use api::Api;
 use clap::{Parser, ValueEnum};
 use rule::{
-	Rule,
+	Finding, Rule,
 	docs::{self, Inventory},
+	source,
 };
-use rustdoc_types::Crate;
+use rustdoc_types::{Crate, Item};
 use serde::Serialize;
 use std::{
 	collections::BTreeMap,
@@ -36,6 +38,9 @@ enum Format {
 	Json,
 }
 
+/// The format of the JSON report.
+const VERSION: u32 = 2;
+
 /// Report public Rust API design findings.
 #[derive(Parser)]
 struct Cli {
@@ -55,13 +60,13 @@ struct Cli {
 	/// Output format.
 	#[arg(long, value_enum, default_value = "text")]
 	format: Format,
-	/// Select only these rules. May be repeated.
+	/// Select only these rules, instead of the design rules. May be repeated.
 	#[arg(long)]
 	rule: Vec<String>,
 	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
-	/// Include authored internal missing-documentation findings.
+	/// Include authored internal items in `missing-docs`, if that rule runs.
 	#[arg(long)]
 	internal: bool,
 }
@@ -102,9 +107,25 @@ struct Diagnostic {
 	file: Option<PathBuf>,
 	line: Option<usize>,
 	subject: String,
+	/// The type, or the function without its body, as the source has it.
+	declaration: Option<String>,
 	explanation: &'static str,
 	kind: Option<&'static str>,
 	scope: &'static str,
+	/// For a type with JSON in it, the public functions that return it.
+	returned_by: Vec<String>,
+	/// For a documentation rule, what lacks it.
+	items: Vec<Part>,
+}
+
+/// An item without documentation: the subject of its finding, or a part of it.
+#[derive(Serialize)]
+struct Part {
+	kind: &'static str,
+	/// Its path below the subject. Null for the subject itself.
+	name: Option<String>,
+	file: Option<PathBuf>,
+	line: Option<usize>,
 }
 
 fn rule_policy(cli: &Cli) -> Result<BTreeMap<String, Severity>> {
@@ -114,7 +135,9 @@ fn rule_policy(cli: &Cli) -> Result<BTreeMap<String, Severity>> {
 			let name = rule.name();
 			(
 				name.to_owned(),
-				if cli.rule.is_empty() || cli.rule.iter().any(|r| r == name) {
+				if (cli.rule.is_empty() && rule.runs_by_default())
+					|| cli.rule.iter().any(|r| r == name)
+				{
 					Severity::Info
 				} else {
 					Severity::Off
@@ -136,10 +159,8 @@ fn rule_policy(cli: &Cli) -> Result<BTreeMap<String, Severity>> {
 }
 
 /// Normalize compiler locations to workspace-relative paths where possible.
-fn location(root: &Path, package: &Description, file: &Path) -> Option<PathBuf> {
-	if file == Path::new("(generated)") {
-		return None;
-	}
+fn location(root: &Path, package: &Description, item: &Item) -> Option<PathBuf> {
+	let (file, _) = source(item)?;
 	let resolved = if file.is_absolute() {
 		file.to_owned()
 	} else if root.join(file).exists() {
@@ -201,9 +222,7 @@ fn mark_files(
 	files_seen: &mut [bool],
 ) {
 	for item in api.source_items().chain(inventory.internal_items()) {
-		if let Some(span) = &item.span
-			&& let Some(file) = location(&workspace.root, description, &span.filename)
-		{
+		if let Some(file) = location(&workspace.root, description, item) {
 			for (i, selected) in cli.file.iter().enumerate() {
 				if *selected == file {
 					files_seen[i] = true;
@@ -222,49 +241,87 @@ fn diagnostics(
 	modules: &[String],
 	policy: &BTreeMap<String, Severity>,
 ) -> Vec<Diagnostic> {
-	let selected = |path: &str| modules.iter().any(|module| in_module(path, module));
+	let in_modules = |path: &str| modules.iter().any(|module| in_module(path, module));
+	let selected = |item: &Item, paths: &[String], scope: &str| {
+		// An internal review of a module includes what is written in it and
+		// only public elsewhere.
+		let written_there = cli.internal
+			&& scope == "public"
+			&& inventory.definition(item.id).is_some_and(in_modules);
+		let file = || location(&workspace.root, description, item);
+		(cli.module.is_empty() || written_there || paths.iter().any(|path| in_modules(path)))
+			&& (cli.file.is_empty() || file().is_some_and(|file| cli.file.contains(&file)))
+	};
 	let mut findings = Vec::new();
 	for rule in Rule::ALL {
 		let severity = policy[rule.name()];
 		if severity == Severity::Off {
 			continue;
 		}
-		for finding in rule.check(api, inventory) {
-			let mut paths = if finding.paths.is_empty() {
-				api.paths(finding.item).to_vec()
+		for mut finding in rule.check(api, inventory) {
+			if finding.paths.is_empty() {
+				finding.paths = api.paths(finding.item.id).to_vec();
+			}
+			finding.paths.sort();
+			finding.paths.dedup();
+			let scope = finding.scope;
+			// Select parts and not their type, which can be in another file.
+			let keep = if finding.items.is_empty() {
+				selected(finding.item, &finding.paths, scope)
 			} else {
-				finding.paths
+				finding
+					.items
+					.retain(|part| selected(part.item, &part.paths, scope));
+				!finding.items.is_empty()
 			};
-			paths.sort();
-			paths.dedup();
-			let file = location(&workspace.root, description, Path::new(&finding.file));
-			// An internal review of a module includes what is written in it and
-			// only public elsewhere.
-			let written_there = cli.internal
-				&& finding.scope == "public"
-				&& inventory.definition(finding.item).is_some_and(selected);
-			if !cli.module.is_empty() && !written_there && !paths.iter().any(|p| selected(p)) {
-				continue;
+			if keep {
+				findings.push(diagnostic(finding, rule, severity, workspace, description));
 			}
-			if !cli.file.is_empty() && !file.as_ref().is_some_and(|f| cli.file.contains(f)) {
-				continue;
-			}
-			findings.push(Diagnostic {
-				package: description.package.clone(),
-				rule: rule.name(),
-				backend: "custom",
-				severity,
-				paths,
-				file,
-				line: (finding.line != 0).then_some(finding.line),
-				subject: finding.subject,
-				explanation: rule.summary(),
-				kind: finding.kind,
-				scope: finding.scope,
-			});
 		}
 	}
 	findings
+}
+
+fn diagnostic(
+	finding: Finding<'_>,
+	rule: Rule,
+	severity: Severity,
+	workspace: &Workspace,
+	description: &Description,
+) -> Diagnostic {
+	let place = |item: &Item| {
+		let file = location(&workspace.root, description, item);
+		(file, source(item).map(|(_, line)| line))
+	};
+	let (file, line) = place(finding.item);
+	let declaration = file
+		.as_ref()
+		.and_then(|file| declaration::read(&workspace.root.join(file), finding.item));
+	let items = finding.items.into_iter().map(|part| {
+		let (file, line) = place(part.item);
+		Part {
+			kind: part.kind,
+			name: part.name,
+			file,
+			line,
+		}
+	});
+	Diagnostic {
+		package: description.package.clone(),
+		rule: rule.name(),
+		backend: "custom",
+		severity,
+		paths: finding.paths,
+		file,
+		line,
+		subject: finding.subject,
+		declaration,
+		explanation: rule.summary(),
+		kind: finding.kind,
+		scope: finding.scope,
+		returned_by: finding.returned_by,
+		items: items.collect(),
+	}
 }
 
 fn check_files(files: &[PathBuf]) -> Result<()> {
@@ -365,7 +422,7 @@ fn review(cli: &Cli) -> Result<Report> {
 		"complete"
 	};
 	Ok(Report {
-		version: 1,
+		version: VERSION,
 		status,
 		toolchain: workspace.toolchain,
 		packages,
@@ -414,18 +471,34 @@ fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
 		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
 		for f in findings {
 			println!(
-				"  [{:?}] {}:{}  {}",
+				"  [{:?}] {}:{}  {}{}",
 				f.severity,
 				f.file
 					.as_deref()
 					.unwrap_or(Path::new("(generated)"))
 					.display(),
 				f.line.unwrap_or(0),
-				f.subject
+				f.subject,
+				parts(&f.items)
 			);
+			if !f.returned_by.is_empty() {
+				println!("    returned by {}", f.returned_by.join(", "));
+			}
 		}
 		println!();
 	}
+}
+
+/// What lacks documentation, unless it is only the subject itself.
+fn parts(items: &[Part]) -> String {
+	if items.iter().all(|part| part.name.is_none()) {
+		return String::new();
+	}
+	let names: Vec<_> = items
+		.iter()
+		.map(|part| part.name.as_deref().unwrap_or("itself"))
+		.collect();
+	format!(" ({})", names.join(", "))
 }
 
 fn main() -> ExitCode {
@@ -449,7 +522,7 @@ fn main() -> ExitCode {
 			if matches!(cli.format, Format::Json) {
 				println!(
 					"{}",
-					serde_json::json!({"version":1,"status":"failed","error":format!("{error:#}")})
+					serde_json::json!({"version":VERSION,"status":"failed","error":format!("{error:#}")})
 				);
 			}
 			eprintln!("{error:#}");

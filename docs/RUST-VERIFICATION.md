@@ -120,8 +120,8 @@ elsewhere in the crate leaves its SQL as it was.
 ```sh
 cargo run -p edd-api-review
 cargo run -p edd-api-review -- -p edd-commander-state
-# Only the design rules:
-cargo run -p edd-api-review -- --rule private-fields --rule untyped-json --rule swappable-arguments
+# Only the documentation rules, which do not run by default:
+cargo run -p edd-api-review -- --rule missing-docs --rule missing-examples
 # Undocumented items, including private ones:
 cargo run -p edd-api-review -- -p edd-commander-state --internal --rule missing-docs
 ```
@@ -136,7 +136,7 @@ and two documentation rules:
 | Rule | Reports | Often fine when |
 |---|---|---|
 | `private-fields` | A struct with public fields and public `&mut self` methods, so callers can bypass the methods | The struct is plain data with a convenience method |
-| `untyped-json` | A public function that returns `serde_json`'s `Value` or `Map` | The caller only forwards the JSON |
+| `untyped-json` | A public function that returns `serde_json`'s `Value` or `Map`, or a returned type with one in a public field | The caller only forwards the JSON |
 | `swappable-arguments` | Neighboring arguments of the same primitive or string type | Their order is conventional, as in `min, max` |
 | `missing-docs` | An item without documentation text | The name and type say everything |
 | `missing-examples` | A crate, function, method, type, trait or macro without a Rust example | An example nearby shows how to use it |
@@ -146,7 +146,7 @@ command unless `--severity RULE=error` asks for it, and CI does not run it. The 
 only what a crate exports, on this platform with default features, except that
 `missing-docs` also sees private items with `--internal`. None sees
 `#[doc(hidden)]` items. The design rules do not see trait methods, or JSON inside
-a returned struct.
+a returned type of another crate.
 
 [`edd-api-review`](../edd-api-review/src/main.rs) has one module for each design
 rule, and one for both documentation rules. Its

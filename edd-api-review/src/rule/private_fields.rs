@@ -3,13 +3,14 @@ use super::Finding;
 use crate::api::Api;
 use rustdoc_types::{Function, ItemEnum, Type};
 
-pub(super) fn check(api: &Api) -> Vec<Finding> {
+pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
 	api.items()
 		.filter_map(|(path, item)| {
-			let ItemEnum::Struct(kind) = &item.inner else {
+			if !matches!(item.inner, ItemEnum::Struct(_)) {
 				return None;
-			};
-			let fields = api.public_fields(kind);
+			}
+			let fields = api.public_fields(item);
+			let fields: Vec<_> = fields.into_iter().map(|(name, _)| name).collect();
 			let changes = api.methods(item).any(|(_, method)| changes_self(method));
 			(changes && !fields.is_empty())
 				.then(|| Finding::new(format!("{path} ({})", fields.join(", ")), item))

@@ -4,7 +4,12 @@ use rustdoc_types::{
 	Type,
 };
 
-type Test<'a> = &'a dyn Fn(&Path) -> bool;
+#[derive(Clone, Copy)]
+pub(super) struct Test<'a> {
+	pub(super) path: &'a dyn Fn(&Path) -> bool,
+	/// Whether `Self` is one of the types. It has no path.
+	pub(super) own: bool,
+}
 
 pub(super) fn in_type(kind: &Type, test: Test<'_>) -> bool {
 	match kind {
@@ -28,12 +33,13 @@ pub(super) fn in_type(kind: &Type, test: Test<'_>) -> bool {
 				|| trait_.as_ref().is_some_and(|path| in_path(path, test))
 				|| args.as_ref().is_some_and(|args| in_arguments(args, test))
 		}
-		Type::Generic(_) | Type::Primitive(_) | Type::Infer => false,
+		Type::Generic(name) => test.own && name == "Self",
+		Type::Primitive(_) | Type::Infer => false,
 	}
 }
 
 fn in_path(path: &Path, test: Test<'_>) -> bool {
-	test(path)
+	(test.path)(path)
 		|| path
 			.args
 			.as_ref()

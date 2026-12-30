@@ -7,7 +7,7 @@ mod untyped_json;
 use crate::api::Api;
 use docs::Inventory;
 use rustdoc_types::Item;
-use std::fmt;
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
@@ -27,6 +27,12 @@ impl Rule {
 		Self::MissingExamples,
 	];
 
+	/// Whether it runs when no rule is selected. The documentation rules report
+	/// most of a crate, which would bury the few design leads.
+	pub(crate) fn runs_by_default(self) -> bool {
+		!matches!(self, Self::MissingDocs | Self::MissingExamples)
+	}
+
 	pub(crate) fn name(self) -> &'static str {
 		match self {
 			Self::PrivateFields => "private-fields",
@@ -44,7 +50,8 @@ impl Rule {
 				"Public fields on a type with public `&mut self` methods (C-STRUCT-PRIVATE)"
 			}
 			Self::UntypedJson => {
-				"Public function that returns serde_json's `Value` or `Map` (C-CUSTOM-TYPE)"
+				"Public function that returns serde_json's `Value` or `Map`, or a type with one in a \
+				 public field (C-CUSTOM-TYPE)"
 			}
 			Self::SwappableArguments => {
 				"Neighboring arguments of the same primitive or string type (C-NEWTYPE)"
@@ -54,7 +61,7 @@ impl Rule {
 		}
 	}
 
-	pub(crate) fn check(self, api: &Api, inventory: &Inventory<'_>) -> Vec<Finding> {
+	pub(crate) fn check<'a>(self, api: &'a Api, inventory: &Inventory<'a>) -> Vec<Finding<'a>> {
 		match self {
 			Self::PrivateFields => private_fields::check(api),
 			Self::UntypedJson => untyped_json::check(api),
@@ -64,39 +71,46 @@ impl Rule {
 	}
 }
 
-/// One match, in the order in which a report lists them.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Finding {
+/// One match.
+pub(crate) struct Finding<'a> {
 	/// The path of the item, with what the rule saw there.
 	pub(crate) subject: String,
-	pub(crate) file: String,
-	pub(crate) line: usize,
-	pub(crate) item: rustdoc_types::Id,
+	pub(crate) item: &'a Item,
+	/// Empty for the public paths of the item.
 	pub(crate) paths: Vec<String>,
 	pub(crate) kind: Option<&'static str>,
 	pub(crate) scope: &'static str,
+	/// Public functions that return the type, if that is why it matches.
+	pub(crate) returned_by: Vec<String>,
+	/// What lacks documentation: the item itself, or parts of it. Empty for the
+	/// design rules.
+	pub(crate) items: Vec<Undocumented<'a>>,
 }
 
-impl Finding {
-	fn new(subject: String, item: &Item) -> Self {
-		let (file, line) = item.span.as_ref().map_or_else(
-			|| ("(generated)".to_owned(), 0),
-			|span| (span.filename.display().to_string(), span.begin.0),
-		);
+pub(crate) struct Undocumented<'a> {
+	pub(crate) item: &'a Item,
+	pub(crate) kind: &'static str,
+	/// Its path below the subject. `None` for the subject itself.
+	pub(crate) name: Option<String>,
+	pub(crate) paths: Vec<String>,
+}
+
+impl<'a> Finding<'a> {
+	fn new(subject: String, item: &'a Item) -> Self {
 		Self {
 			subject,
-			file,
-			line,
-			item: item.id,
+			item,
 			paths: Vec::new(),
-			kind: None,
+			kind: docs::kind(item, false),
 			scope: "public",
+			returned_by: Vec::new(),
+			items: Vec::new(),
 		}
 	}
 }
 
-impl fmt::Display for Finding {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "{}:{}  {}", self.file, self.line, self.subject)
-	}
+/// Where an item is, for a report.
+pub(crate) fn source(item: &Item) -> Option<(&Path, usize)> {
+	let span = item.span.as_ref()?;
+	Some((&span.filename, span.begin.0))
 }

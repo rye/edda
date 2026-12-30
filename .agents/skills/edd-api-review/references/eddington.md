@@ -26,9 +26,21 @@ current supported rules and coverage. For example:
 cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --format json
 cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --module edd-galaxy-search::boxel_estimate --format json
 cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --file edd-galaxy-search/src/lib.rs --format json
+# Documentation reviews only:
 cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --internal --rule missing-docs --rule missing-examples --format json
 cargo clippy --locked -p edd-galaxy-search --lib --message-format=json
 ```
+
+In the JSON report, `declaration` shows the item, and `returned_by` the
+functions that return a type with JSON in it. Types that callers only pass in are
+not reported. Find callers and earlier changes with:
+
+```sh
+git grep -n edd_galaxy_search -- '*.rs' ':!edd-galaxy-search' ':!*tests*'
+git log --oneline -20 -- edd-galaxy-search/src
+```
+
+Follow HTTP and MCP answers to the dashboard in `apps/edd-ui`.
 
 Keep `-p` with `--module` and `--file`. Without it, the reviewer compiles every
 library, including `edd-ui`, whose build needs Bun and the installed dashboard
@@ -40,10 +52,9 @@ cargo run --locked -p edd-api-review -- --workspace . --format json
 ```
 
 `--module` takes a public module, or also a private one with `--internal`.
-Select only supplemental rules for which native checks do not cover the
-requested evidence. Use repeated `--rule` and `--severity RULE=LEVEL` to tune
-supplemental policy per run; don't modify workspace lint settings during
-review. The pinned reviewer currently uses host targets/default features;
+For a design review, use the default rules. Use repeated `--rule` and
+`--severity RULE=LEVEL` to tune supplemental policy per run; don't modify
+workspace lint settings during review. The pinned reviewer currently uses host targets/default features;
 check the output status (0 completed, 1 policy errors, 2 failed) and report
 uncovered configurations, rather than claiming all feature combinations.
 Clippy has no lint for swappable arguments, so use the supplemental findings.
@@ -55,3 +66,13 @@ missing-example inventory.
 Review is read-only with respect to maintained source; Cargo creates build
 artifacts. Do not start a server, use a live database, import, deploy, merge
 or modify tracked code without separate authorization.
+
+## Accepted designs
+
+APIs that stay as they are despite a finding. A review proposes an entry; add it
+only when that is authorized:
+
+| Item | Rule | Why it stays | What would reopen it |
+|---|---|---|---|
+
+None are recorded yet.

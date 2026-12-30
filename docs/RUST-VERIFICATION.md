@@ -71,7 +71,7 @@ tests without executing them, run `cargo nextest list --workspace --locked --off
 
 Run `python3 scripts/verify.py boundaries` for the checks of the crates' manifests:
 which crates may depend on which, and that each crate takes its version, lints and
-dependencies from the workspace. A new dependency goes into `[workspace.dependencies]`
+dependencies from the workspace and uses every dependency it lists. A new dependency goes into `[workspace.dependencies]`
 of the root [`Cargo.toml`](../Cargo.toml) first; crates then name it with
 `workspace = true` and add the features and `optional` they need.
 

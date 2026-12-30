@@ -29,9 +29,7 @@ edd-journal-protocol.workspace = true
 
 [dev-dependencies]
 edd-collector.workspace = true
-tokio.workspace = true
 edd-test-support.workspace = true
-uuid.workspace = true
 edd-search.workspace = true
 reqwest.workspace = true
 

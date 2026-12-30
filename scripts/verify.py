@@ -46,6 +46,19 @@ def boundaries():
     for crate in DATABASE_MODULES:
         database_module(crate)
 
+def crate_code(crate):
+    # Tests may include files of another crate, which then use the dependencies of this one.
+    texts, waiting = {}, list(crate.rglob('*.rs'))
+    while waiting:
+        path = waiting.pop().resolve()
+        if path in texts or not path.is_file():
+            continue
+        texts[path] = path.read_text(encoding='utf-8')
+        for included in re.findall(r'#\[path = "(.+?)"\]', texts[path]):
+            included = path.parent / included
+            waiting += included.parent.rglob('*.rs') if included.name == 'mod.rs' else [included]
+    return '\n'.join(texts.values())
+
 def workspace_manifests(manifests):
     # One place holds each version, so two crates cannot ask for different ones.
     shared = set(tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['dependencies'])
@@ -58,16 +71,21 @@ def workspace_manifests(manifests):
         for key in ('version', 'edition', 'publish'):
             if manifest['package'].get(key) != {'workspace': True}:
                 problems.append(f'{name}: `{key}` must be `{key}.workspace = true`')
+        code = crate_code(path.parent)
         for table in [manifest, *manifest.get('target', {}).values()]:
             for kind in ('dependencies', 'dev-dependencies', 'build-dependencies'):
                 for dependency, entry in table.get(kind, {}).items():
                     used.add(dependency)
                     if not (isinstance(entry, dict) and entry.get('workspace')):
                         problems.append(f'{name}: `{dependency}` must come from [workspace.dependencies]')
+                    if not re.search(rf'\b{dependency.replace("-", "_")}\b', code):
+                        problems.append(f'{name}: no source file names `{dependency}`')
+                    if kind == 'dev-dependencies' and entry == manifest.get('dependencies', {}).get(dependency):
+                        problems.append(f'{name}: tests already have `{dependency}` from [dependencies]')
     problems += [f'Cargo.toml: no crate uses the workspace dependency `{name}`' for name in sorted(shared - used)]
     if problems:
-        raise SystemExit('Crates must take shared settings from the workspace:\n' + '\n'.join(problems))
-    print('Every crate takes its versions, dependencies and lints from the workspace.', flush=True)
+        raise SystemExit('Problems in the manifests of crates:\n' + '\n'.join(problems))
+    print('Every crate takes its version, lints and dependencies from the workspace and uses them.', flush=True)
 
 def database_module(crate):
     source = ROOT / crate / 'src'

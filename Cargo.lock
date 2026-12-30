@@ -986,7 +986,6 @@ dependencies = [
  "edd-ingestion",
  "edd-pg-session",
  "edd-test-support",
- "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",

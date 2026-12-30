@@ -17,7 +17,6 @@ uuid.workspace = true
 tokio.workspace = true
 axum.workspace = true
 clap.workspace = true
-reqwest.workspace = true
 chrono = { workspace = true, default-features = true }
 sqlx = { workspace = true, features = ["json"] }
 edd-domain.workspace = true

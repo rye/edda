@@ -22,4 +22,3 @@ tokio.workspace = true
 [dev-dependencies]
 edd-test-support.workspace = true
 edd-search.workspace = true
-tokio.workspace = true

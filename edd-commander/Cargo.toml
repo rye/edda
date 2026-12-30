@@ -13,7 +13,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
-tokio.workspace = true
 edd-journal-protocol.workspace = true
 edd-domain.workspace = true
 edd-commander-state.workspace = true
@@ -25,4 +24,4 @@ sqlx = { workspace = true, features = ["json", "derive"] }
 
 [dev-dependencies]
 edd-test-support.workspace = true
-
+tokio.workspace = true

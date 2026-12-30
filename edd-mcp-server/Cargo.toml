@@ -47,7 +47,6 @@ edd-galaxy-store.workspace = true
 edd-ingestion.workspace = true
 edd-runtime.workspace = true
 edd-private-journal.workspace = true
-edd-journal-protocol.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true

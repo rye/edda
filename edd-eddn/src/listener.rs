@@ -1,7 +1,7 @@
 //! Captures EDDN messages into a sink until it is told to stop.
 use crate::{
 	Config,
-	events::EventLog,
+	events::{CaptureEventKind, EventLog},
 	retry::{self, ExecutableGone},
 	spool::CaptureLock,
 };
@@ -303,8 +303,8 @@ where
 	receiver.shutdown().await;
 	report_receive_losses(&events, &shared.stats);
 	match &outcome {
-		Ok(()) => events.record("capture_stop", "operator interrupt"),
-		Err(error) => events.record("capture_failed", &format!("{error:#}")),
+		Ok(()) => events.record(CaptureEventKind::CaptureStop, "operator interrupt"),
+		Err(error) => events.record(CaptureEventKind::CaptureFailed, &format!("{error:#}")),
 	}
 	events.finish(FINAL_EVENTS);
 	drop(capture_lock);
@@ -323,7 +323,7 @@ async fn wait_admission<B: Future<Output = Result<()>>>(
 		biased;
 		result = budget => {
 			if let Err(error) = &result {
-				events.record("capture_failed", &format!("{error:#}"));
+				events.record(CaptureEventKind::CaptureFailed, &format!("{error:#}"));
 				events.finish(FINAL_EVENTS);
 			}
 			result.map(|()| false)
@@ -408,7 +408,7 @@ fn report_receive_losses(events: &EventLog, stats: &Stats) {
 		if dropped > 0 {
 			stats.loss_events.fetch_add(1, Relaxed);
 			events.record(
-				"capture_loss",
+				CaptureEventKind::CaptureLoss,
 				&format!("{reason}: dropped_messages={dropped}"),
 			);
 		}

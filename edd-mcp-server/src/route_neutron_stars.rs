@@ -33,6 +33,7 @@ struct Waypoint {
 }
 
 struct RoutePage {
+	/// Passed on. Only an `active` route has waypoints.
 	status: String,
 	timestamp: Option<String>,
 	snapshot_sha256: Option<String>,
@@ -50,13 +51,6 @@ fn label(value: &Value, max: usize) -> Option<String> {
 impl RoutePage {
 	fn parse(source: &Value, offset: usize, limit: usize) -> Result<Self> {
 		let status = source["status"].as_str().context("missing route status")?;
-		ensure!(
-			matches!(
-				status,
-				"active" | "cleared" | "unobserved" | "never_captured"
-			),
-			"invalid route status"
-		);
 		let route = &source["route"];
 		let (waypoints, total) = if status == "active" {
 			let total = usize::try_from(
@@ -388,9 +382,11 @@ mod tests {
 	}
 
 	#[test]
-	fn a_status_of_a_newer_server_is_unknown() {
+	fn a_status_of_a_newer_server_is_no_error() {
 		let status: ScanStatus = serde_json::from_value(json!("new_status")).unwrap();
 		assert_eq!(serde_json::to_value(status).unwrap(), "unknown");
+		let page = RoutePage::parse(&json!({"status":"new_status"}), 0, 8).unwrap();
+		assert_eq!((page.status.as_str(), page.total), ("new_status", 0));
 	}
 
 	#[test]

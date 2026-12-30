@@ -388,7 +388,7 @@ async fn lock_contender_leaves_owner_events_unchanged() -> Result<()> {
 	let root = dir.path();
 	spool::initialize(root)?;
 	let _owner = Queue::open(root, Limits::quota(1_000_000))?;
-	EventLog::new(root, Gate::default()).record("capture_start", "fixture owner");
+	EventLog::new(root, Gate::default()).record(CaptureEventKind::CaptureStart, "fixture owner");
 	let path = root.join("capture-events.jsonl");
 	let before = std::fs::read(&path)?;
 	let error = capture(

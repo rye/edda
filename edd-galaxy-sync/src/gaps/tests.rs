@@ -1,4 +1,7 @@
 use super::*;
+use CaptureEventKind::{
+	CaptureFailed, CaptureLoss, CaptureReceipt, CaptureStart, CaptureStop, Reconnect,
+};
 use edd_galaxy::storage_limit::ResourceStop;
 use sqlx::PgConnection;
 use std::{
@@ -14,11 +17,11 @@ fn day(value: &str) -> NaiveDate {
 	value.parse().unwrap()
 }
 
-fn capture(root: &Path, kind: &str, at: &str) -> Result<()> {
+fn capture(root: &Path, kind: CaptureEventKind, at: &str) -> Result<()> {
 	capture_at(root, kind, instant(at))
 }
 
-fn capture_at(root: &Path, kind: &str, at: DateTime<Utc>) -> Result<()> {
+fn capture_at(root: &Path, kind: CaptureEventKind, at: DateTime<Utc>) -> Result<()> {
 	edd_eddn::spool::CaptureLock::acquire(root)?.record_event(kind, "fixture", at, None)
 }
 
@@ -56,14 +59,14 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 	let root = root.path();
 	let now = instant("2024-05-07T03:00:00Z");
 	for (kind, at) in [
-		("capture_receipt", "2024-05-01T12:00:00Z"),
-		("capture_stop", "2024-05-01T23:59:00Z"),
-		("capture_start", "2024-05-02T00:00:00Z"),
-		("capture_receipt", "2024-05-02T00:00:00Z"),
-		("capture_loss", "2024-05-06T23:59:00Z"),
-		("capture_failed", "2024-05-07T00:01:00Z"),
-		("reconnect", "2024-05-07T00:00:00Z"),
-		("capture_receipt", "2024-05-07T00:02:00Z"),
+		(CaptureReceipt, "2024-05-01T12:00:00Z"),
+		(CaptureStop, "2024-05-01T23:59:00Z"),
+		(CaptureStart, "2024-05-02T00:00:00Z"),
+		(CaptureReceipt, "2024-05-02T00:00:00Z"),
+		(CaptureLoss, "2024-05-06T23:59:00Z"),
+		(CaptureFailed, "2024-05-07T00:01:00Z"),
+		(Reconnect, "2024-05-07T00:00:00Z"),
+		(CaptureReceipt, "2024-05-07T00:02:00Z"),
 	] {
 		capture(root, kind, at)?;
 	}
@@ -117,8 +120,8 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 	.await?;
 	assert_eq!(work.probed, 0);
 
-	capture(root, "reconnect", "2024-05-08T01:00:00Z")?;
-	capture(root, "capture_receipt", "2024-05-08T02:00:00Z")?;
+	capture(root, Reconnect, "2024-05-08T01:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-08T02:00:00Z")?;
 	let early = instant("2024-05-09T01:59:59Z");
 	let ready = instant("2024-05-09T02:00:00Z");
 	let days = gap_days(&read_gaps(root, ready)?.unwrap().gaps, ready);
@@ -158,18 +161,18 @@ fn messages_abandoned_before_midnight_keep_their_day() -> Result<()> {
 	let root = tempfile::tempdir()?;
 	let root = root.path();
 	let now = instant("2024-05-09T03:00:00Z");
-	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-01T12:00:00Z")?;
 	// Capture waits for storage from 23:56 on and gives up after midnight. The
 	// loss carries the receive time of the first abandoned message.
-	capture(root, "capture_loss", "2024-05-01T23:56:00Z")?;
-	capture(root, "capture_failed", "2024-05-02T00:04:00Z")?;
+	capture(root, CaptureLoss, "2024-05-01T23:56:00Z")?;
+	capture(root, CaptureFailed, "2024-05-02T00:04:00Z")?;
 	edd_eddn::spool::CaptureLock::acquire(root)?.record_event(
-		"capture_start",
+		CaptureStart,
 		"fixture",
 		instant("2024-05-02T00:05:00Z"),
 		Some(instant("2024-05-01T23:55:59Z")),
 	)?;
-	capture(root, "capture_receipt", "2024-05-02T00:05:10Z")?;
+	capture(root, CaptureReceipt, "2024-05-02T00:05:10Z")?;
 	let gaps = read_gaps(root, now)?.unwrap().gaps;
 	assert_eq!(gaps.len(), 1);
 	assert_eq!(gaps[0].from, instant("2024-05-01T23:56:00Z"));
@@ -188,18 +191,18 @@ fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> 
 	let restart = instant("2024-05-08T12:00:00Z");
 	let until = "2024-05-08T13:00:00Z";
 	let now = instant("2024-05-09T03:00:00Z");
-	capture(root, "capture_start", "2024-05-01T11:00:00Z")?;
-	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
-	capture(root, "capture_start", "2024-05-08T12:00:00Z")?;
-	capture(root, "capture_receipt", until)?;
+	capture(root, CaptureStart, "2024-05-01T11:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-01T12:00:00Z")?;
+	capture(root, CaptureStart, "2024-05-08T12:00:00Z")?;
+	capture(root, CaptureReceipt, until)?;
 	let history = read_gaps(root, now)?.unwrap();
 	assert_eq!(history.gaps[0].from, instant("2024-05-01T12:00:00Z"));
 	assert_eq!(gap_days(&history.gaps, now).len(), 8);
 
 	// Retain the exact spool evidence from when the first process was killed.
 	fs::remove_file(root.join("capture-events.jsonl"))?;
-	capture(root, "capture_start", "2024-05-01T11:00:00Z")?;
-	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
+	capture(root, CaptureStart, "2024-05-01T11:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-01T12:00:00Z")?;
 	let tail = instant("2024-05-05T12:00:00Z");
 	let mut queue = edd_eddn::spool::Queue::open(root, edd_eddn::spool::Limits::quota(10_000))?;
 	queue.push_batch(&[edd_eddn::spool::Record::encode(&json!({}), tail.into())?])?;
@@ -207,12 +210,12 @@ fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> 
 	assert_eq!(stamp, Some(tail));
 	drop(queue);
 	edd_eddn::spool::CaptureLock::acquire(root)?.record_event(
-		"capture_start",
+		CaptureStart,
 		"fixture",
 		restart,
 		stamp,
 	)?;
-	capture(root, "capture_receipt", until)?;
+	capture(root, CaptureReceipt, until)?;
 	let history = read_gaps(root, now)?.unwrap();
 	assert_eq!(
 		history.gaps,
@@ -234,18 +237,18 @@ fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> 
 async fn reports_bad_lines_and_ignores_legacy_history() -> Result<()> {
 	let root = tempfile::tempdir()?;
 	let root = root.path();
-	capture(root, "capture_start", "2024-01-01T01:00:00Z")?;
-	capture(root, "reconnect", "2024-02-01T01:00:00Z")?;
+	capture(root, CaptureStart, "2024-01-01T01:00:00Z")?;
+	capture(root, Reconnect, "2024-02-01T01:00:00Z")?;
 	let legacy = status(root, None).await?.unwrap();
 	assert_eq!(legacy["archive_gaps"]["has_receipt_history"], false);
 	assert_eq!(legacy["archive_gaps"]["pending_days"], json!([]));
-	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-01T12:00:00Z")?;
 	let mut log = fs::OpenOptions::new()
 		.append(true)
 		.open(root.join("capture-events.jsonl"))?;
 	writeln!(log, "malformed event")?;
 	let now = Utc::now();
-	capture_at(root, "capture_loss", now - Duration::days(1))?;
+	capture_at(root, CaptureLoss, now - Duration::days(1))?;
 	log.write_all(b"{\"kind\":\"capture_rece")?;
 	let report = status(root, None).await?.unwrap();
 	let gaps = &report["archive_gaps"];
@@ -258,7 +261,7 @@ async fn reports_bad_lines_and_ignores_legacy_history() -> Result<()> {
 		gaps["pending_days"].as_array().unwrap().last().unwrap()["state"],
 		"gap pending archive"
 	);
-	capture_at(root, "capture_receipt", now)?;
+	capture_at(root, CaptureReceipt, now)?;
 	let history = read_gaps(root, now)?.unwrap();
 	assert_eq!(history.invalid_lines, 2);
 	assert_eq!(history.gaps[0].until, Some(now));
@@ -470,13 +473,13 @@ async fn a_scheduled_pass_asks_for_nothing_until_a_gap_is_finalized() -> Result<
 	let (report, result) = recover_offline(root, ready, 0, std::future::pending()).await;
 	result?;
 	assert_eq!(report["pending_days"], json!([]), "no capture log");
-	capture(root, "capture_receipt", "2024-05-01T02:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-01T02:00:00Z")?;
 	let (report, result) = recover_offline(root, ready, 0, std::future::pending()).await;
 	result?;
 	assert_eq!(report["pending_days"], json!([]), "no interruption");
 
-	capture(root, "capture_stop", "2024-05-01T03:00:00Z")?;
-	capture(root, "capture_receipt", "2024-05-01T09:00:00Z")?;
+	capture(root, CaptureStop, "2024-05-01T03:00:00Z")?;
+	capture(root, CaptureReceipt, "2024-05-01T09:00:00Z")?;
 	let (report, result) = recover_offline(root, early, 0, std::future::pending()).await;
 	result?;
 	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
@@ -498,9 +501,9 @@ async fn a_scheduled_pass_honors_the_hold_the_storage_guard_and_shutdown() -> Re
 	crate::init(root)?;
 	crate::scope::configure_scope(root)?;
 	for (kind, at) in [
-		("capture_receipt", "2024-05-01T02:00:00Z"),
-		("capture_stop", "2024-05-01T03:00:00Z"),
-		("capture_receipt", "2024-05-01T09:00:00Z"),
+		(CaptureReceipt, "2024-05-01T02:00:00Z"),
+		(CaptureStop, "2024-05-01T03:00:00Z"),
+		(CaptureReceipt, "2024-05-01T09:00:00Z"),
 	] {
 		capture(root, kind, at)?;
 	}
@@ -867,9 +870,9 @@ mod postgres {
 		let root = galaxy.root().to_owned();
 		let first = day("2024-05-01");
 		for (event, at) in [
-			("capture_receipt", "2024-05-01T02:00:00Z"),
-			("capture_stop", "2024-05-01T03:00:00Z"),
-			("capture_receipt", "2024-05-01T09:00:00Z"),
+			(CaptureReceipt, "2024-05-01T02:00:00Z"),
+			(CaptureStop, "2024-05-01T03:00:00Z"),
+			(CaptureReceipt, "2024-05-01T09:00:00Z"),
 		] {
 			capture(&root, event, at)?;
 		}
@@ -959,9 +962,9 @@ mod postgres {
 		let root = galaxy.root().to_owned();
 		let (first, second) = (day("2024-05-01"), day("2024-05-02"));
 		for (event, at) in [
-			("capture_receipt", "2024-05-01T02:00:00Z"),
-			("capture_stop", "2024-05-01T03:00:00Z"),
-			("capture_receipt", "2024-05-02T09:00:00Z"),
+			(CaptureReceipt, "2024-05-01T02:00:00Z"),
+			(CaptureStop, "2024-05-01T03:00:00Z"),
+			(CaptureReceipt, "2024-05-02T09:00:00Z"),
 		] {
 			capture(&root, event, at)?;
 		}

@@ -5,10 +5,11 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
 	collections::VecDeque,
-	fs,
+	fmt, fs,
 	io::{Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	sync::{Mutex, MutexGuard, PoisonError},
@@ -20,8 +21,36 @@ const FILE: &str = "capture-events.jsonl";
 const MAX_PENDING: usize = 1_024;
 const LOG_INTERVAL: Duration = Duration::from_secs(30);
 
+/// What a line of the capture log records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureEventKind {
+	/// A message was stored after an interruption, so capture works again.
+	CaptureReceipt,
+	CaptureStart,
+	CaptureStop,
+	CaptureFailed,
+	/// Messages arrived but were not stored.
+	CaptureLoss,
+	Reconnect,
+	/// One message could not be read.
+	Rejected,
+	/// Earlier events are missing, because the log could not be written.
+	EventsOmitted,
+	/// For readers: later versions may record more.
+	#[serde(other)]
+	Other,
+}
+
+/// The name in the log.
+impl fmt::Display for CaptureEventKind {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.serialize(f)
+	}
+}
+
 struct Event {
-	kind: String,
+	kind: CaptureEventKind,
 	line: String,
 }
 
@@ -44,9 +73,9 @@ impl Pending {
 		if self.events.len() < MAX_PENDING {
 			return;
 		}
-		let first = |kind: &str| self.events.iter().position(|event| event.kind == kind);
-		let index = first("rejected")
-			.or_else(|| first("capture_receipt"))
+		let first = |kind| self.events.iter().position(|event| event.kind == kind);
+		let index = first(CaptureEventKind::Rejected)
+			.or_else(|| first(CaptureEventKind::CaptureReceipt))
 			.unwrap_or(1);
 		self.events.remove(index);
 		self.omitted += 1;
@@ -75,14 +104,14 @@ impl EventLog {
 		self.pending.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
-	pub(crate) fn record(&self, kind: &str, detail: &str) {
+	pub(crate) fn record(&self, kind: CaptureEventKind, detail: &str) {
 		self.record_at(kind, detail, Utc::now(), None);
 	}
 
 	/// Print an event and write it, or keep it for the next [`Self::flush`].
 	pub(crate) fn record_at(
 		&self,
-		kind: &str,
+		kind: CaptureEventKind,
 		detail: &str,
 		at: DateTime<Utc>,
 		last_durable_at: Option<DateTime<Utc>>,
@@ -91,7 +120,7 @@ impl EventLog {
 		let mut pending = self.pending();
 		pending.make_room();
 		pending.events.push_back(Event {
-			kind: kind.into(),
+			kind,
 			line: line(kind, detail, at, last_durable_at),
 		});
 		// While the log is failing, only the regular flushes try again.
@@ -177,11 +206,12 @@ impl EventLog {
 				"{} event records were dropped while the log could not be written; gaps may be reported longer than they were",
 				pending.omitted
 			);
-			eprintln!("events_omitted: {detail}");
+			eprintln!("{}: {detail}", CaptureEventKind::EventsOmitted);
 			pending.omitted = 0;
+			let kind = CaptureEventKind::EventsOmitted;
 			pending.events.push_back(Event {
-				kind: "events_omitted".into(),
-				line: line("events_omitted", &detail, Utc::now(), None),
+				kind,
+				line: line(kind, &detail, Utc::now(), None),
 			});
 		}
 		if pending.events.is_empty() {
@@ -209,7 +239,7 @@ impl EventLog {
 }
 
 fn line(
-	kind: &str,
+	kind: CaptureEventKind,
 	detail: &str,
 	at: DateTime<Utc>,
 	last_durable_at: Option<DateTime<Utc>>,
@@ -223,7 +253,7 @@ fn line(
 
 pub(crate) fn write_capture_event(
 	root: &Path,
-	kind: &str,
+	kind: CaptureEventKind,
 	detail: &str,
 	at: DateTime<Utc>,
 	last_durable_at: Option<DateTime<Utc>>,
@@ -324,6 +354,25 @@ mod tests {
 			.collect::<serde_json::Result<_>>()?)
 	}
 
+	#[test]
+	fn kinds_are_shown_and_stored_with_the_same_names() -> Result<()> {
+		for (kind, name) in [
+			(CaptureEventKind::CaptureReceipt, "capture_receipt"),
+			(CaptureEventKind::EventsOmitted, "events_omitted"),
+			(CaptureEventKind::Reconnect, "reconnect"),
+		] {
+			assert_eq!(kind.to_string(), name);
+			assert_eq!(serde_json::to_value(kind)?, name);
+			assert_eq!(
+				serde_json::from_value::<CaptureEventKind>(name.into())?,
+				kind
+			);
+		}
+		let newer: CaptureEventKind = serde_json::from_value("capture_paused".into())?;
+		assert_eq!(newer, CaptureEventKind::Other);
+		Ok(())
+	}
+
 	fn second(n: i64) -> DateTime<Utc> {
 		DateTime::from_timestamp(1_700_000_000 + n, 0).unwrap()
 	}
@@ -346,13 +395,23 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let (log, refuse) = failing(d.path(), Step::Events);
 		for n in 0..5 {
-			log.record_at("capture_loss", &format!("loss {n}"), second(n), None);
+			log.record_at(
+				CaptureEventKind::CaptureLoss,
+				&format!("loss {n}"),
+				second(n),
+				None,
+			);
 		}
 		assert!(log.flush().is_err());
 		assert!(!d.path().join(FILE).exists());
 		refuse.store(false, Relaxed);
 		log.flush()?;
-		log.record_at("capture_receipt", "later", second(9), Some(second(8)));
+		log.record_at(
+			CaptureEventKind::CaptureReceipt,
+			"later",
+			second(9),
+			Some(second(8)),
+		);
 		let events = events(d.path())?;
 		let times: Vec<_> = events.iter().map(|event| event["at"].clone()).collect();
 		assert_eq!(times, [0, 1, 2, 3, 4, 9].map(|n| json!(second(n))));
@@ -365,8 +424,8 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let (log, refuse) = failing(d.path(), Step::EventsWritten);
 		// The append succeeds, but its result is an error.
-		log.record_at("capture_loss", "first", second(1), None);
-		log.record_at("capture_loss", "second", second(2), None);
+		log.record_at(CaptureEventKind::CaptureLoss, "first", second(1), None);
+		log.record_at(CaptureEventKind::CaptureLoss, "second", second(2), None);
 		assert_eq!(events(d.path())?.len(), 1);
 		assert!(log.flush().is_err());
 		refuse.store(false, Relaxed);
@@ -381,7 +440,7 @@ mod tests {
 		// Only part of a line arrived.
 		refuse.store(true, Relaxed);
 		let length = fs::metadata(d.path().join(FILE))?.len();
-		log.record_at("capture_loss", "third", second(3), None);
+		log.record_at(CaptureEventKind::CaptureLoss, "third", second(3), None);
 		fs::OpenOptions::new()
 			.write(true)
 			.open(d.path().join(FILE))?
@@ -401,17 +460,17 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let (log, refuse) = failing(d.path(), Step::Events);
 		let mut at = 0;
-		let mut record = |kind: &str| {
+		let mut record = |kind| {
 			at += 1;
 			log.record_at(kind, "fixture", second(at), None);
 		};
-		record("capture_start");
+		record(CaptureEventKind::CaptureStart);
 		for _ in 0..MAX_PENDING {
-			record("rejected");
-			record("capture_receipt");
-			record("capture_loss");
+			record(CaptureEventKind::Rejected);
+			record(CaptureEventKind::CaptureReceipt);
+			record(CaptureEventKind::CaptureLoss);
 		}
-		record("capture_receipt");
+		record(CaptureEventKind::CaptureReceipt);
 		assert_eq!(log.pending().events.len(), MAX_PENDING);
 		refuse.store(false, Relaxed);
 		log.flush()?;

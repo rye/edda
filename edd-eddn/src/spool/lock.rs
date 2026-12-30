@@ -1,5 +1,5 @@
 //! The lock that makes one process the only writer of a spool.
-use crate::storage;
+use crate::{events::CaptureEventKind, storage};
 use anyhow::Result;
 use std::{
 	fs,
@@ -42,7 +42,7 @@ impl CaptureLock {
 	/// Returns an error if the event cannot be written and synchronized.
 	pub fn record_event(
 		&self,
-		kind: &str,
+		kind: CaptureEventKind,
 		detail: &str,
 		at: chrono::DateTime<chrono::Utc>,
 		last_durable_at: Option<chrono::DateTime<chrono::Utc>>,

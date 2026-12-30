@@ -393,6 +393,18 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawModule<'a> {
 	}
 }
 
+/// Whether the `gameversion` of a message names the live galaxy, which began with version 4.
+/// Later versions count too: a new one must not stop the reports before Eddington knows it.
+#[must_use]
+pub fn is_live(game_version: &str) -> bool {
+	game_version.starts_with("CAPI-Live-")
+		|| game_version
+			.split('.')
+			.next()
+			.and_then(|major| major.parse::<u32>().ok())
+			.is_some_and(|major| major >= 4)
+}
+
 /// Reads one message with its envelope.
 ///
 /// # Errors
@@ -414,7 +426,7 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 	}
 	// Legacy is another galaxy. Interfaces of the live game name themselves.
 	let version = envelope.header.game_version.as_deref().unwrap_or_default();
-	if !version.starts_with("4.") && !version.starts_with("CAPI-Live-") {
+	if !is_live(version) {
 		return Ok(Message::Nothing("not the live galaxy"));
 	}
 	let text = envelope.message.get();

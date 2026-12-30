@@ -39,11 +39,15 @@ fn other_galaxies_and_tests_are_left_out() {
 	for (schema, version) in [
 		(journal, "3.8.0.1"),
 		(journal, "CAPI-Legacy-market"),
+		(journal, "unknown"),
+		(journal, ""),
 		("https://eddn.edcd.io/schemas/journal/1/test", "4.0.0.1"),
 	] {
 		assert!(matches!(envelope(schema, version), Ok(Message::Nothing(_))));
 	}
-	envelope(journal, "4.0.0.1").unwrap_err();
+	for version in ["4.0.0.1", "5.0.0.0", "CAPI-Live-market"] {
+		envelope(journal, version).unwrap_err();
+	}
 	let new = envelope("https://eddn.edcd.io/schemas/journal/2", "4.0.0.1");
 	assert_eq!(new.unwrap(), Message::Nothing(UNKNOWN_SCHEMA));
 }

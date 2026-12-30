@@ -706,13 +706,7 @@ fn named_system(event: &Value) -> Option<(String, Option<SystemAddress>)> {
 	let version = event["envelope"]["header"]["gameversion"]
 		.as_str()
 		.unwrap_or("");
-	let live = version.starts_with("CAPI-Live-")
-		|| version
-			.split('.')
-			.next()
-			.and_then(|v| v.parse::<u32>().ok())
-			.is_some_and(|v| v >= 4);
-	if !live {
+	if !edd_galaxy_model::eddn::is_live(version) {
 		return None;
 	}
 	let address = match m.get("SystemAddress").filter(|v| !v.is_null()) {

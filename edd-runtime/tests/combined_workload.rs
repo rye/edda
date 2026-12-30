@@ -295,26 +295,20 @@ async fn sample(sql_authority: bool) -> Result<()> {
 			let query_started = Instant::now();
 			let result = edd_search::search_material(
 				&mut reader,
-				PositionLy {
-					x: 0.0,
-					y: 0.0,
-					z: 0.0,
-				},
-				150.0,
-				"polonium",
-				10,
-				false,
+				&edd_search::MaterialQuery::new(
+					PositionLy {
+						x: 0.0,
+						y: 0.0,
+						z: 0.0,
+					},
+					150.0,
+					"polonium",
+					10,
+				),
 			)
 			.await?;
 			query_ms.push(query_started.elapsed().as_secs_f64() * 1000.0);
-			ensure!(
-				result["coverage"]["status"] == "partial"
-					&& result["results"]
-						.as_array()
-						.context("bounded result missing")?
-						.len()
-						<= 10
-			);
+			ensure!(result.coverage.status == "partial" && result.results.len() <= 10);
 			let work = sqlx::query(
                 "SELECT count(*) FILTER (WHERE state='complete') AS complete,count(*) FILTER (WHERE state='leased') AS leased FROM edda_ingestion.work",
             )
@@ -462,18 +456,19 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	);
 	let final_query = edd_search::search_material(
 		&mut reader,
-		PositionLy {
-			x: 0.0,
-			y: 0.0,
-			z: 0.0,
-		},
-		150.0,
-		"polonium",
-		10,
-		false,
+		&edd_search::MaterialQuery::new(
+			PositionLy {
+				x: 0.0,
+				y: 0.0,
+				z: 0.0,
+			},
+			150.0,
+			"polonium",
+			10,
+		),
 	)
 	.await?;
-	ensure!(final_query["results"].as_array().unwrap().len() == 10);
+	ensure!(final_query.results.len() == 10);
 	samples
 		.sample(&mut admin, &cluster, children.pids(), false)
 		.await?;

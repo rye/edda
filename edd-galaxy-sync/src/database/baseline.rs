@@ -23,7 +23,7 @@ impl<'a> Creation<'a> {
 	}
 
 	pub(crate) async fn bind(&mut self, identity: &str) -> Result<()> {
-		edd_galaxy_store::baseline::bind(&mut self.tx, identity, true).await
+		edd_galaxy_store::baseline::claim(&mut self.tx, identity).await
 	}
 
 	pub(crate) async fn commit(self) -> Result<()> {

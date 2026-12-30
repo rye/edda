@@ -3,7 +3,7 @@ use crate::{
 	MaterialBody, MaterialCoverage, MaterialPage, MaterialQuery, QueryError, query::Cursor,
 };
 use anyhow::{Result, ensure};
-use edd_domain::{DetailTier, HydrationSuggestion, PositionLy};
+use edd_domain::{DetailTier, HydrationSuggestion};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 pub const MATERIAL_SEARCH_SQL: &str = r"
@@ -43,69 +43,93 @@ ORDER BY n.distance_ly,m.percent DESC,sc.system_address,b.game_body_id
 LIMIT $6
 ";
 
+/// Bodies near a place with a material, nearest first.
+///
 /// # Errors
 ///
 /// Returns an error if the query or continuation cursor is invalid, the catalog generation
 /// differs from the cursor, or the database read fails.
-pub async fn search_material(
-	db: &mut PgConnection,
-	center: PositionLy,
-	radius: f64,
-	material: &str,
-	limit: u32,
-	explain: bool,
-) -> Result<Value> {
-	search_material_query(
-		db,
-		&MaterialQuery::new(center, radius, material, limit),
-		explain,
-	)
-	.await
+pub async fn search_material(db: &mut PgConnection, query: &MaterialQuery) -> Result<MaterialPage> {
+	let prepared = Prepared::new(query)?;
+	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = begin_read(db).await?;
+	let page = read_page(&mut tx, &prepared).await?;
+	tx.commit().await?;
+	Ok(page)
 }
 
-/// Compatibility JSON adapter for existing CLI consumers.
+/// The same page with PostgreSQL's plan and timing of the search, which runs once more for
+/// it.
 ///
 /// # Errors
 ///
-/// Returns an error if the query or continuation cursor is invalid, the catalog generation
-/// differs from the cursor, or the database read fails.
-pub async fn search_material_query(
+/// Returns the errors of [`search_material`].
+pub async fn explain_material(
 	db: &mut PgConnection,
-	request: &MaterialQuery,
-	explain: bool,
-) -> Result<Value> {
-	Ok(serde_json::to_value(
-		search_material_page(db, request, explain).await?,
-	)?)
-}
-/// # Errors
-///
-/// Returns an error if the query or continuation cursor is invalid, the catalog generation
-/// differs from the cursor, or the database read fails.
-pub async fn search_material_page(
-	db: &mut PgConnection,
-	request: &MaterialQuery,
-	explain: bool,
+	query: &MaterialQuery,
 ) -> Result<MaterialPage> {
-	let request = request.normalized()?;
+	let prepared = Prepared::new(query)?;
+	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = begin_read(db).await?;
+	let mut page = read_page(&mut tx, &prepared).await?;
+	page.query_plan = Some(query_plan(&mut tx, &prepared).await?);
+	tx.commit().await?;
+	Ok(page)
+}
+
+/// A valid query, with what a page needs of it before the database is read.
+struct Prepared {
+	request: MaterialQuery,
+	fingerprint: String,
+	cursor: Option<Cursor>,
+}
+
+impl Prepared {
+	fn new(query: &MaterialQuery) -> Result<Self> {
+		let request = query.normalized()?;
+		let fingerprint = request.fingerprint()?;
+		let cursor = request
+			.cursor
+			.as_deref()
+			.map(|cursor| Cursor::decode(cursor, &request, &fingerprint))
+			.transpose()?;
+		Ok(Self {
+			request,
+			fingerprint,
+			cursor,
+		})
+	}
+}
+
+async fn query_plan(db: &mut PgConnection, prepared: &Prepared) -> Result<Value> {
+	let explain = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {MATERIAL_SEARCH_SQL}");
+	let row = bind_material_query(
+		sqlx::AssertSqlSafe(explain),
+		&prepared.request,
+		prepared.cursor.as_ref(),
+	)
+	.fetch_one(db)
+	.await?;
+	let plan: sqlx::types::Json<Value> = row.get(0);
+	Ok(plan.0)
+}
+
+async fn read_page(db: &mut PgConnection, prepared: &Prepared) -> Result<MaterialPage> {
+	let Prepared {
+		request,
+		fingerprint,
+		cursor,
+	} = prepared;
 	let limit = request.limit as usize;
-	let fingerprint = request.fingerprint()?;
-	let cursor = request
-		.cursor
-		.as_deref()
-		.map(|c| Cursor::decode(c, &request, &fingerprint))
-		.transpose()?;
 	let suggestion = HydrationSuggestion {
 		center: request.center,
 		radius_ly: request.radius_ly,
 		tier: DetailTier::BodyMaterials,
 		query_fingerprint: fingerprint.clone(),
 	};
-	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
-	let mut tx = begin_read(db).await?;
 	let generation: i64 =
 		sqlx::query_scalar("SELECT generation FROM edda_catalog.catalog_state WHERE singleton")
-			.fetch_one(&mut *tx)
+			.fetch_one(&mut *db)
 			.await?;
 	ensure!(
 		cursor
@@ -119,8 +143,8 @@ pub async fn search_material_page(
 			.is_none_or(|expected| expected == generation),
 		QueryError::CenterResolutionStale
 	);
-	let rows = bind_material_query(MATERIAL_SEARCH_SQL, &request, cursor.as_ref())
-		.fetch_all(&mut *tx)
+	let rows = bind_material_query(MATERIAL_SEARCH_SQL, request, cursor.as_ref())
+		.fetch_all(&mut *db)
 		.await?;
 	let mut results = rows
 		.into_iter()
@@ -144,13 +168,13 @@ pub async fn search_material_page(
 	let next_cursor = if has_more {
 		results
 			.last()
-			.map(|body| Cursor::new(fingerprint, generation, body).encode())
+			.map(|body| Cursor::new(fingerprint.clone(), generation, body).encode())
 			.transpose()?
 	} else {
 		None
 	};
-	let coverage = coverage(&mut tx, &request, results.is_empty()).await?;
-	let mut output = MaterialPage {
+	let coverage = coverage(db, request, results.is_empty()).await?;
+	Ok(MaterialPage {
 		center_ly: request.center,
 		radius_ly: request.radius_ly,
 		material: request.material.clone(),
@@ -173,17 +197,7 @@ pub async fn search_material_page(
 		interpretation:
 			"planetary composition candidates; no confirmed farming-site or yield claim".into(),
 		query_plan: None,
-	};
-	if explain {
-		let explain_sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {MATERIAL_SEARCH_SQL}");
-		let row = bind_material_query(sqlx::AssertSqlSafe(explain_sql), &request, cursor.as_ref())
-			.fetch_one(&mut *tx)
-			.await?;
-		let plan: sqlx::types::Json<Value> = row.get(0);
-		output.query_plan = Some(plan.0);
-	}
-	tx.commit().await?;
-	Ok(output)
+	})
 }
 
 /// Every read of a page sees the same catalog.

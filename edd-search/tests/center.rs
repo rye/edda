@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use edd_domain::{PositionLy, SystemAddress};
 use edd_search::{
 	MaterialQuery, PublicCenterResolution, PublicCenterSelector, resolve_public_center,
-	search_material_query,
+	search_material,
 };
 use edd_test_support::TestDatabase;
 use serde_json::json;
@@ -52,8 +52,8 @@ async fn resolved_public_center_generation_cannot_cross_a_catalog_change() -> Re
 	ensure!(metadata["system_address"] == "18446744073709551615");
 	let mut query = MaterialQuery::new(position, 0.0, "polonium", 1);
 	query.resolved_center_generation = Some(catalog_generation);
-	let first = search_material_query(&mut db, &query, false).await?;
-	ensure!(first["results"].as_array().unwrap().len() == 1 && first["has_more"] == true);
+	let first = search_material(&mut db, &query).await?;
+	ensure!(first.results.len() == 1 && first.has_more);
 	let changed = common::Extract::for_system(
 		42,
 		"Later Public",
@@ -67,16 +67,16 @@ async fn resolved_public_center_generation_cannot_cross_a_catalog_change() -> Re
 	)?;
 	edd_catalog::load_extract(&mut db, &changed.0).await?;
 	ensure!(
-		search_material_query(&mut db, &query, false)
+		search_material(&mut db, &query)
 			.await
 			.unwrap_err()
 			.to_string()
 			.starts_with("center_resolution_stale:"),
 		"resolved coordinates were used in a different catalog snapshot"
 	);
-	query.cursor = first["next_cursor"].as_str().map(str::to_owned);
+	query.cursor = first.next_cursor.clone();
 	ensure!(
-		search_material_query(&mut db, &query, false)
+		search_material(&mut db, &query)
 			.await
 			.unwrap_err()
 			.to_string()

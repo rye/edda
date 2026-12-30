@@ -27,7 +27,7 @@ mod policy;
 #[path = "store/retention.rs"]
 mod retention_work;
 pub use controller::{Pause, Tick, status, tick};
-pub use demand::{admit, prune_demands};
+pub use demand::{admit, prunable_demands, prune_demands};
 use demand::{expire, reconcile_demand};
 pub use interest::{
 	InterestReconciliation, interest_reconciliations, reconcile_interest, update_interest,

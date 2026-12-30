@@ -69,25 +69,20 @@ pub(super) async fn read_while_advancing(
 			children.check()?;
 			let query = edd_search::search_material(
 				reader,
-				PositionLy {
-					x: 0.0,
-					y: 0.0,
-					z: 0.0,
-				},
-				150.0,
-				"polonium",
-				10,
-				false,
+				&edd_search::MaterialQuery::new(
+					PositionLy {
+						x: 0.0,
+						y: 0.0,
+						z: 0.0,
+					},
+					150.0,
+					"polonium",
+					10,
+				),
 			)
 			.await?;
-			ensure!(query["coverage"]["status"] == "partial");
-			ensure!(
-				query["results"]
-					.as_array()
-					.context("missing results")?
-					.is_empty(),
-				"uncommitted import became public"
-			);
+			ensure!(query.coverage.status == "partial");
+			ensure!(query.results.is_empty(), "uncommitted import became public");
 			searches += 1;
 			let context: Value = http
 				.get(format!("{base}/v1/commander/context"))
@@ -360,18 +355,19 @@ async fn run(fault: Fault) -> Result<()> {
 			);
 			let query = edd_search::search_material(
 				&mut reader,
-				PositionLy {
-					x: 0.0,
-					y: 0.0,
-					z: 0.0,
-				},
-				150.0,
-				"polonium",
-				10,
-				false,
+				&edd_search::MaterialQuery::new(
+					PositionLy {
+						x: 0.0,
+						y: 0.0,
+						z: 0.0,
+					},
+					150.0,
+					"polonium",
+					10,
+				),
 			)
 			.await?;
-			ensure!(query["coverage"]["status"] == "partial");
+			ensure!(query.coverage.status == "partial");
 			recovery_searches += 1;
 			let ready = http.get(format!("{base}/health/ready")).send().await?;
 			ensure!(
@@ -420,23 +416,20 @@ async fn run(fault: Fault) -> Result<()> {
 	ensure!(counts.systems == 4 && counts.body_observations == i64::try_from(4 * BODIES)?);
 	let final_query = edd_search::search_material(
 		&mut reader,
-		PositionLy {
-			x: 0.0,
-			y: 0.0,
-			z: 0.0,
-		},
-		150.0,
-		"polonium",
-		10,
-		false,
+		&edd_search::MaterialQuery::new(
+			PositionLy {
+				x: 0.0,
+				y: 0.0,
+				z: 0.0,
+			},
+			150.0,
+			"polonium",
+			10,
+		),
 	)
 	.await?;
 	ensure!(
-		final_query["results"]
-			.as_array()
-			.context("missing results")?
-			.len()
-			== 10,
+		final_query.results.len() == 10,
 		"completed recovered import is unavailable to the restricted reader"
 	);
 	let inventory: Value = http

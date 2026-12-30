@@ -228,15 +228,12 @@ pub(crate) async fn public_reader(database: &str, user: &str) -> Result<PgConnec
 pub(crate) async fn read_check(database: &str, user: &str, expected: &Expected) -> Result<Value> {
 	let mut db = public_reader(database, user).await?;
 	let before = counts(&mut db).await?;
-	let result = edd_search::search_material(
+	let page = edd_search::explain_material(
 		&mut db,
-		expected.center,
-		expected.radius,
-		&expected.material,
-		100,
-		true,
+		&edd_search::MaterialQuery::new(expected.center, expected.radius, &expected.material, 100),
 	)
 	.await?;
+	let result = serde_json::to_value(page)?;
 	compare(expected, &result)?;
 	ensure!(
 		counts(&mut db).await? == before,

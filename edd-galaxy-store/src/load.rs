@@ -106,7 +106,7 @@ fn fingerprint(lines: &[u8]) -> String {
 
 async fn replay(db: &mut PgConnection, identity: Option<&str>) -> Result<HashMap<i64, String>> {
 	if let Some(identity) = identity {
-		crate::baseline::bind(&mut *db, identity, false).await?;
+		crate::baseline::verify(&mut *db, identity).await?;
 		let rows: Vec<(i64, String)> = sqlx::query_as(
 			"SELECT step, task FROM galaxy.progress WHERE task LIKE 'stream-batch %'",
 		)

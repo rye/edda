@@ -1,7 +1,7 @@
 //! Bounded synthetic plan/cost sample. Never reads or changes a live catalog.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use edd_domain::PositionLy;
-use edd_search::{MaterialQuery, search_material_query};
+use edd_search::{MaterialQuery, explain_material, search_material};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -200,19 +200,21 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 				query.filters.min_material_percent = Some(99.0);
 			}
 			let mut elapsed = vec![];
-			let mut response = Value::Null;
+			let mut response = None;
 			for _ in 0..3 {
 				let started = Instant::now();
-				response = search_material_query(&mut db, &query, false).await?;
+				response = Some(search_material(&mut db, &query).await?);
 				elapsed.push(started.elapsed().as_secs_f64() * 1000.0);
 			}
-			let explained = search_material_query(&mut db, &query, true).await?;
+			let explained = explain_material(&mut db, &query).await?;
+			let response = response.context("no search ran")?;
+			let returned = &response.results;
 			ensure!(
-				explained["results"] == response["results"]
-					&& explained["coverage"]["status"] == "partial"
+				json!(explained.results) == json!(returned)
+					&& explained.coverage.status == "partial"
 			);
-			let returned = response["results"].as_array().unwrap();
-			let metrics = plan_metrics(&explained["query_plan"], returned.len());
+			let plan = explained.query_plan.context("no plan")?;
+			let metrics = plan_metrics(&plan, returned.len());
 			ensure!(
 				metrics["position_index_used"] == true,
 				"natural {name} plan omitted narrow spatial GiST: {metrics}"
@@ -225,11 +227,10 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 			);
 			// An indexed position lookup alone is insufficient if projection
 			// still scans every body. This fixture has at most seven per system.
-			let nearby = response["coverage"]["nearby_retained_systems"]
-				.as_f64()
-				.unwrap();
+			let nearby = response.coverage.nearby_retained_systems;
 			ensure!(
-				metrics["body_observation_row_visits"].as_f64().unwrap() <= nearby * 7.0,
+				metrics["body_observation_row_visits"].as_f64().unwrap()
+					<= f64::from(i32::try_from(nearby)?) * 7.0,
 				"selective {name} search scanned unrelated body observations: {metrics}"
 			);
 			ensure!(
@@ -238,26 +239,26 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 				"selective {name} sphere inspected an unexpected share of positions"
 			);
 			ensure!(
-				returned[0]["system_address"] == first_address
-					&& returned[0]["game_body_id"] == 1
-					&& returned[1]["system_address"] == first_address
-					&& returned[1]["game_body_id"] == 2,
+				returned[0].system_address == first_address
+					&& returned[0].game_body_id == 1
+					&& returned[1].system_address == first_address
+					&& returned[1].game_body_id == 2,
 				"tied body identity ordering drifted"
 			);
 			if selective_material {
 				ensure!(
-					returned.len() == 4 && response["has_more"] == false,
+					returned.len() == 4 && !response.has_more,
 					"cube corner leaked into high-percentage exact sphere results"
 				);
 				ensure!(
-					returned[3]["system_address"] == boundary_address
-						&& returned[3]["distance_ly"] == radius,
+					returned[3].system_address == boundary_address
+						&& returned[3].distance_ly.total_cmp(&radius).is_eq(),
 					"exact boundary body was excluded"
 				);
 			}
 			let mut sorted = elapsed.clone();
 			sorted.sort_by(f64::total_cmp);
-			cases.push(json!({"distribution":name,"min_material_percent":query.filters.min_material_percent,"radius_ly":radius,"returned_bodies":returned.len(),"has_more":response["has_more"],"nearby_systems":response["coverage"]["nearby_retained_systems"],"ordinary_full_search_elapsed_ms":elapsed,"ordinary_full_search_median_ms":sorted[1],"plan_metrics":metrics,"plan":explained["query_plan"]}));
+			cases.push(json!({"distribution":name,"min_material_percent":query.filters.min_material_percent,"radius_ly":radius,"returned_bodies":returned.len(),"has_more":response.has_more,"nearby_systems":response.coverage.nearby_retained_systems,"ordinary_full_search_elapsed_ms":elapsed,"ordinary_full_search_median_ms":sorted[1],"plan_metrics":metrics,"plan":plan}));
 		}
 	}
 	let report = json!({"format_version":1,"fixture":"deterministic_shuffled_synthetic_dense_sparse_v1","scope":"disposable test database only; no upstream or galaxy-scale claim","fixture_relation_budget_bytes":512*1024*1024,"counts":counts,"seed_elapsed_ms":seed_elapsed_ms,"settings":settings,"catalog_heap_and_index_total_bytes":total_bytes,"catalog_bytes_per_system_including_representative_detail_and_provenance":f64::from(i32::try_from(total_bytes)?)/f64::from(i32::try_from(SYSTEMS)?),"relations":sizes,"cases":cases,"measurement_limits":["warm/cache-influenced samples; no cold-cache or load-concurrency claim","full-search timing includes coverage/provenance reads; EXPLAIN execution timing covers the fixed material SQL only","logical buffer accesses count repeated accesses, not distinct disk bytes","relation row visits derive from rounded EXPLAIN per-loop averages","node memory is reported plan-node memory, not aggregate PostgreSQL/application peak RSS","direct fixture seeding is not importer throughput or WAL attribution","coverage totals and per-source observation-age aggregates still read retained catalogue data; larger-history cost remains unmeasured"]});

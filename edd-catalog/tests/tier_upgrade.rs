@@ -8,7 +8,7 @@ use edd_catalog::{
 	retention,
 };
 use edd_domain::{GameBodyId, PositionLy, SystemAddress, SystemId};
-use edd_search::{MaterialQuery, search_material, search_material_query};
+use edd_search::{MaterialQuery, search_material};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -93,21 +93,21 @@ async fn upgrade_fences_old_queries_and_guards_without_guessing_legacy_equivalen
 	);
 	let page = search_material(
 		&mut db,
-		PositionLy {
-			x: 0.0,
-			y: 0.0,
-			z: 0.0,
-		},
-		10.0,
-		"polonium",
-		1,
-		false,
+		&MaterialQuery::new(
+			PositionLy {
+				x: 0.0,
+				y: 0.0,
+				z: 0.0,
+			},
+			10.0,
+			"polonium",
+			1,
+		),
 	)
 	.await?;
-	let cursor = page["next_cursor"]
-		.as_str()
-		.context("fixture did not create a page cursor")?
-		.to_owned();
+	let cursor = page
+		.next_cursor
+		.context("fixture did not create a page cursor")?;
 	let generation = edd_catalog::catalog_generation(&mut db).await?;
 	let revision = retention::protection_revision(&mut db).await?;
 	retention::replace_guards(&mut db, generation, revision, "upgrade-proof-v1", 60, &[]).await?;
@@ -153,7 +153,7 @@ async fn upgrade_fences_old_queries_and_guards_without_guessing_legacy_equivalen
 	);
 	request.cursor = Some(cursor);
 	ensure!(
-		search_material_query(&mut db, &request, false)
+		search_material(&mut db, &request)
 			.await
 			.err()
 			.context("old cursor survived migration")?

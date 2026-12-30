@@ -44,25 +44,48 @@ pub async fn check_stdin(db: &mut PgConnection, batches: i64) -> Result<()> {
 	Ok(())
 }
 
-/// Check the database half of a pinned bootstrap. An existing pin always wins.
+/// Binds this database to a pinned bootstrap, unless it is bound already. An existing pin
+/// always wins.
 ///
 /// # Errors
-/// Returns an error if this database is associated with another pin.
-pub async fn bind(db: &mut PgConnection, identity: &str, claim: bool) -> Result<()> {
-	let task = format!("full-sync {identity}");
-	let pins: Vec<String> = sqlx::query_scalar(
-		"SELECT task FROM galaxy.progress WHERE task LIKE 'full-sync %' AND step = 0 LIMIT 2",
-	)
-	.fetch_all(&mut *db)
-	.await?;
-	if pins.is_empty() && claim {
+/// Returns an error if this database is bound to another pin.
+pub async fn claim(db: &mut PgConnection, identity: &str) -> Result<()> {
+	let pins = pins(db).await?;
+	if pins.is_empty() {
 		sqlx::query("INSERT INTO galaxy.progress (task, step) VALUES ($1, 0)")
-			.bind(task)
+			.bind(pin_task(identity))
 			.execute(db)
 			.await?;
-	} else {
-		ensure!(pins == [task], "full sync pin does not match this database");
+		return Ok(());
 	}
+	check_pins(&pins, identity)
+}
+
+/// Checks that this database is bound to a pinned bootstrap.
+///
+/// # Errors
+/// Returns an error if it is bound to another pin, or to none.
+pub async fn verify(db: &mut PgConnection, identity: &str) -> Result<()> {
+	check_pins(&pins(db).await?, identity)
+}
+
+fn pin_task(identity: &str) -> String {
+	format!("full-sync {identity}")
+}
+
+async fn pins(db: &mut PgConnection) -> Result<Vec<String>> {
+	Ok(sqlx::query_scalar(
+		"SELECT task FROM galaxy.progress WHERE task LIKE 'full-sync %' AND step = 0 LIMIT 2",
+	)
+	.fetch_all(db)
+	.await?)
+}
+
+fn check_pins(pins: &[String], identity: &str) -> Result<()> {
+	ensure!(
+		pins == [pin_task(identity)],
+		"full sync pin does not match this database"
+	);
 	Ok(())
 }
 

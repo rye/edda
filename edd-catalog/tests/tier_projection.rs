@@ -214,15 +214,16 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 		ensure!(retained == 1, "test did not retain the source composition");
 		let result = edd_search::search_material(
 			&mut db,
-			PositionLy {
-				x: 0.0,
-				y: 0.0,
-				z: 0.0,
-			},
-			10.0,
-			"polonium",
-			10,
-			false,
+			&edd_search::MaterialQuery::new(
+				PositionLy {
+					x: 0.0,
+					y: 0.0,
+					z: 0.0,
+				},
+				10.0,
+				"polonium",
+				10,
+			),
 		)
 		.await?;
 		let body = read_body(
@@ -234,12 +235,7 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 		)
 		.await?;
 		ensure!(
-			result["results"]
-				.as_array()
-				.context("search results missing")?
-				.len()
-				== 1
-				&& body["body"]["material_status"] == "complete",
+			result.results.len() == 1 && body["body"]["material_status"] == "complete",
 			"retained same-source composition hidden by wrapper tie: reverse={reverse}, retained_material_rows={retained}, projected_material_status={}",
 			body["body"]["material_status"]
 		);

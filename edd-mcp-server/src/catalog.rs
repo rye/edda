@@ -165,7 +165,7 @@ impl Catalog {
 		query.filters = args.filters();
 		query.cursor = args.cursor.clone();
 		query.resolved_center_generation = center_generation;
-		let page = edd_search::search_material_page(&mut db, &query, false)
+		let page = edd_search::search_material(&mut db, &query)
 			.await
 			.map_err(|error| {
 				if let Some(error) = error.downcast_ref::<edd_search::QueryError>() {

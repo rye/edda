@@ -1,10 +1,15 @@
 //! The design rules, each in its own module, and the documentation rules.
 pub(crate) mod docs;
+mod glob_reexports;
+mod plain_durations;
 mod private_fields;
 mod swappable_arguments;
+mod switch_arguments;
+mod text_values;
 mod untyped_json;
+mod weak_errors;
 
-use crate::api::Api;
+use crate::{api::Api, callers::Caller, comparisons::Comparisons};
 use docs::Inventory;
 use rustdoc_types::Item;
 use std::path::Path;
@@ -14,15 +19,25 @@ pub(crate) enum Rule {
 	PrivateFields,
 	UntypedJson,
 	SwappableArguments,
+	SwitchArguments,
+	TextValues,
+	PlainDurations,
+	WeakErrors,
+	GlobReexports,
 	MissingDocs,
 	MissingExamples,
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 5] = [
+	pub(crate) const ALL: [Self; 10] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
+		Self::SwitchArguments,
+		Self::TextValues,
+		Self::PlainDurations,
+		Self::WeakErrors,
+		Self::GlobReexports,
 		Self::MissingDocs,
 		Self::MissingExamples,
 	];
@@ -38,6 +53,11 @@ impl Rule {
 			Self::PrivateFields => "private-fields",
 			Self::UntypedJson => "untyped-json",
 			Self::SwappableArguments => "swappable-arguments",
+			Self::SwitchArguments => "switch-arguments",
+			Self::TextValues => "text-values",
+			Self::PlainDurations => "plain-durations",
+			Self::WeakErrors => "weak-errors",
+			Self::GlobReexports => "glob-reexports",
 			Self::MissingDocs => "missing-docs",
 			Self::MissingExamples => "missing-examples",
 		}
@@ -56,16 +76,43 @@ impl Rule {
 			Self::SwappableArguments => {
 				"Neighboring arguments of the same primitive or string type (C-NEWTYPE)"
 			}
+			Self::SwitchArguments => {
+				"`bool` argument of a public function, which may choose between two functions \
+				 (C-CUSTOM-TYPE)"
+			}
+			Self::TextValues => {
+				"Text that may stand for one of a few values, by its name or by comparisons with \
+				 literals (C-CUSTOM-TYPE)"
+			}
+			Self::PlainDurations => {
+				"Number argument with a unit of time in its name (C-NEWTYPE, M-STRONG-TYPES)"
+			}
+			Self::WeakErrors => {
+				"Public function whose error does not implement `Error` (C-GOOD-ERR)"
+			}
+			Self::GlobReexports => {
+				"Reexport of everything in a module of the crate (M-NO-GLOB-REEXPORTS)"
+			}
 			Self::MissingDocs => "Authored item has no documentation prose outside fences",
 			Self::MissingExamples => "Public item has no nonempty Rust doctest fence",
 		}
 	}
 
-	pub(crate) fn check<'a>(self, api: &'a Api, inventory: &Inventory<'a>) -> Vec<Finding<'a>> {
+	pub(crate) fn check<'a>(
+		self,
+		api: &'a Api,
+		inventory: &Inventory<'a>,
+		comparisons: &Comparisons,
+	) -> Vec<Finding<'a>> {
 		match self {
 			Self::PrivateFields => private_fields::check(api),
 			Self::UntypedJson => untyped_json::check(api),
 			Self::SwappableArguments => swappable_arguments::check(api),
+			Self::SwitchArguments => switch_arguments::check(api),
+			Self::TextValues => text_values::check(api, inventory, comparisons),
+			Self::PlainDurations => plain_durations::check(api),
+			Self::WeakErrors => weak_errors::check(api),
+			Self::GlobReexports => glob_reexports::check(api),
 			Self::MissingDocs | Self::MissingExamples => inventory.check(self),
 		}
 	}
@@ -82,6 +129,8 @@ pub(crate) struct Finding<'a> {
 	pub(crate) scope: &'static str,
 	/// Public functions that return the type, if that is why it matches.
 	pub(crate) returned_by: Vec<String>,
+	/// Where code compares the text with literals, if that is why it matches.
+	pub(crate) compared_in: Vec<Caller>,
 	/// What lacks documentation: the item itself, or parts of it. Empty for the
 	/// design rules.
 	pub(crate) items: Vec<Undocumented<'a>>,
@@ -104,6 +153,7 @@ impl<'a> Finding<'a> {
 			kind: docs::kind(item, false),
 			scope: "public",
 			returned_by: Vec::new(),
+			compared_in: Vec::new(),
 			items: Vec::new(),
 		}
 	}

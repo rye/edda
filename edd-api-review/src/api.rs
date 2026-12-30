@@ -152,13 +152,7 @@ impl Api {
 
 	/// The public methods of a type outside of traits. None for other items.
 	pub(crate) fn methods(&self, item: &Item) -> impl Iterator<Item = (&Item, &Function)> {
-		let blocks: &[Id] = match &item.inner {
-			ItemEnum::Struct(kind) => &kind.impls,
-			ItemEnum::Enum(kind) => &kind.impls,
-			ItemEnum::Union(kind) => &kind.impls,
-			_ => &[],
-		};
-		blocks
+		impls(item)
 			.iter()
 			.filter_map(|id| match &self.description.index.get(id)?.inner {
 				ItemEnum::Impl(block) if block.trait_.is_none() => Some(&block.items),
@@ -184,10 +178,34 @@ impl Api {
 
 	/// Where a type is defined, such as `alloc::string::String`.
 	pub(crate) fn definition(&self, path: &Path) -> String {
-		self.description
-			.paths
-			.get(&path.id)
-			.map_or_else(|| path.path.clone(), |summary| summary.path.join("::"))
+		definition(&self.description, path)
+	}
+
+	/// Whether a type is text of any owner, or an `Option` of it.
+	pub(crate) fn is_text(&self, kind: &Type) -> bool {
+		is_text(&self.description, kind)
+	}
+
+	/// The type inside of an `Option`, or the type itself.
+	pub(crate) fn some<'t>(&self, kind: &'t Type) -> &'t Type {
+		match kind {
+			Type::ResolvedPath(path) if self.definition(path) == "core::option::Option" => {
+				mentions::arguments(path).next().unwrap_or(kind)
+			}
+			_ => kind,
+		}
+	}
+
+	/// Whether a type of this crate implements a trait, by where the trait is defined.
+	pub(crate) fn implements(&self, item: &Item, wanted: &str) -> bool {
+		impls(item).iter().any(|id| {
+			let block = self.description.index.get(id).map(|item| &item.inner);
+			let Some(ItemEnum::Impl(block)) = block else {
+				return false;
+			};
+			let implemented = block.trait_.as_ref();
+			implemented.is_some_and(|path| self.definition(path) == wanted)
+		})
 	}
 
 	/// Whether a type is one of `definitions`, or has one in its arguments.
@@ -200,6 +218,43 @@ impl Api {
 				own: false,
 			},
 		)
+	}
+}
+
+/// The `impl` blocks of a type. None for other items.
+fn impls(item: &Item) -> &[Id] {
+	match &item.inner {
+		ItemEnum::Struct(kind) => &kind.impls,
+		ItemEnum::Enum(kind) => &kind.impls,
+		ItemEnum::Union(kind) => &kind.impls,
+		_ => &[],
+	}
+}
+
+fn definition(description: &Crate, path: &Path) -> String {
+	let summary = description.paths.get(&path.id);
+	summary.map_or_else(|| path.path.clone(), |summary| summary.path.join("::"))
+}
+
+/// See [`Api::is_text`]. The type has to be from this description.
+pub(crate) fn is_text(description: &Crate, kind: &Type) -> bool {
+	const OWNERS: [&str; 5] = [
+		"alloc::borrow::Cow",
+		"alloc::boxed::Box",
+		"alloc::rc::Rc",
+		"alloc::sync::Arc",
+		"core::option::Option",
+	];
+	match kind {
+		Type::Primitive(name) => name == "str",
+		Type::BorrowedRef { type_, .. } => is_text(description, type_),
+		Type::ResolvedPath(path) => {
+			let definition = definition(description, path);
+			definition == "alloc::string::String"
+				|| (OWNERS.contains(&definition.as_str())
+					&& mentions::arguments(path).any(|kind| is_text(description, kind)))
+		}
+		_ => false,
 	}
 }
 

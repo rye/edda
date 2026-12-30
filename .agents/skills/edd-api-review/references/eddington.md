@@ -31,6 +31,12 @@ cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --int
 cargo clippy --locked -p edd-galaxy-search --lib --message-format=json
 ```
 
+Text with a few values is often private in the applications, so add `--internal`
+for a design review of `edd-ingest-api`, `edd-galaxy-sync` or `edd-mcp-server`. Give
+such values an enum whose names are the stored or sent ones: `sqlx::Type` with
+`type_name = "text"` for a column, read with `try_get` so that an unknown value is
+an error, and `Serialize` for an answer. Test that the text stays the same.
+
 In the JSON report, `declaration` shows the item, and `returned_by` the
 functions that return a type with JSON in it. Types that callers only pass in are
 not reported. `callers` lists the files of other packages that seem to use an item.
@@ -78,3 +84,10 @@ only when that is authorized:
 | `edd_galaxy_search::AnalyzedGenera` (`coverage`) | `untyped-json` | The caller writes it, and the search never reads it. The HTTP API copies it into the answer as it is. | A search or another Rust caller decides something from it. |
 | `edd_galaxy_search::qualify::Question` and `Candidate` (`filter`) | `untyped-json` | One type holds the filter of every kind of search. `Candidate::read` checks it against the type of its kind and writes out every default. Callers store it, or compare it field by field in the same way for all kinds. | A caller reads a named field of one kind of filter. |
 | `edd_galaxy_search::Found` (`rows`) | `untyped-json` | Callers outside the crate pass the rows on to clients. A type for each search would repeat its SQL answer without a reader. | Rust code reads the rows of a search by key. Then give that one search typed rows, as `find_carrier_materials` has. |
+| `edd_events::JournalEvent`, `edd_commander_state::event_support::JournalEvent`, `edd_event_narration::Narration` (`kind`) | `text-values` | The game decides the names of journal events and adds new ones. | None; an unknown event has to pass through. |
+| Mission, passenger and rank `kind` in `edd_commander_state` | `text-values` | The words of the journal, shown as they are. | Code decides something from one of them. |
+| `pending: bool` in `edd_commander_state` totals and ledgers | `switch-arguments` | It selects rows by a property that they have, and callers pass it on from a request. | A caller passes a literal. |
+| `DemandClient::new`, `InterestClient::new` (`allow_loopback_http`), `edd_reader_client::server_url` (`allow_insecure_http`) | `switch-arguments` | They carry a setting with the same name. | A second setting next to it. |
+| `edd_runtime::storage` (`exact_catalog_counts`), `Accounts::link_commander` (`is_added`), `CellSum::add` (`populated`) | `switch-arguments` | They carry a command-line option, a check box, and a property of a system. | A caller passes a literal. |
+| `edd_galaxy_model::vocabulary` (`lists::*`) | `glob-reexports` | The module has nothing but the vocabularies and the list of all of them. | Anything else in that module. |
+| `edd_collector` answers of the server (`status`) | `text-values` | A collector has to understand a newer server, so an unknown status is no error. | Versioned answers. |

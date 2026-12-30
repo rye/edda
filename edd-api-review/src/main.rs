@@ -1,6 +1,7 @@
 //! Deterministic public Rust API review with configurable rule severity.
 mod api;
 mod callers;
+mod comparisons;
 mod declaration;
 mod rule;
 #[cfg(test)]
@@ -11,6 +12,7 @@ use anyhow::{Context, Result, ensure};
 use api::Api;
 use callers::{Caller, Dependents};
 use clap::{Parser, ValueEnum};
+use comparisons::Comparisons;
 use rule::{
 	Finding, Rule,
 	docs::{self, Inventory},
@@ -68,7 +70,7 @@ struct Cli {
 	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
-	/// Include authored internal items in `missing-docs`, if that rule runs.
+	/// Include authored internal items in `text-values` and `missing-docs`.
 	#[arg(long)]
 	internal: bool,
 }
@@ -116,6 +118,8 @@ struct Diagnostic {
 	scope: &'static str,
 	/// For a type with JSON in it, the public functions that return it.
 	returned_by: Vec<String>,
+	/// For text that code compares with literals, where it does.
+	compared_in: Vec<Caller>,
 	/// For a design rule, where other packages of the workspace seem to use it.
 	callers: Vec<Caller>,
 	/// For a documentation rule, what lacks it.
@@ -257,13 +261,14 @@ fn diagnostics(
 			&& (cli.file.is_empty() || file().is_some_and(|file| cli.file.contains(&file)))
 	};
 	let dependents = Dependents::read(workspace, description)?;
+	let comparisons = Comparisons::read(workspace, description)?;
 	let mut findings = Vec::new();
 	for rule in Rule::ALL {
 		let severity = policy[rule.name()];
 		if severity == Severity::Off {
 			continue;
 		}
-		for mut finding in rule.check(api, inventory) {
+		for mut finding in rule.check(api, inventory, &comparisons) {
 			if finding.paths.is_empty() {
 				finding.paths = api.paths(finding.item.id).to_vec();
 			}
@@ -280,7 +285,8 @@ fn diagnostics(
 				!finding.items.is_empty()
 			};
 			if keep {
-				let callers = if finding.items.is_empty() {
+				// Item IDs of private items are from another description.
+				let callers = if finding.items.is_empty() && scope == "public" {
 					dependents.of(api, &finding)
 				} else {
 					Vec::new()
@@ -333,6 +339,7 @@ fn diagnostic(
 		kind: finding.kind,
 		scope: finding.scope,
 		returned_by: finding.returned_by,
+		compared_in: finding.compared_in,
 		callers: Vec::new(),
 		items: items.collect(),
 	}
@@ -455,8 +462,8 @@ fn review(cli: &Cli) -> Result<Report> {
 fn print_text(report: &Report) {
 	print_findings(report, &Rule::ALL, "public");
 	if report.scope.internal {
-		println!("Internal documentation inventory:");
-		print_findings(report, &[Rule::MissingDocs], "internal");
+		println!("Internal items:");
+		print_findings(report, &[Rule::TextValues, Rule::MissingDocs], "internal");
 	}
 	let errors = report
 		.findings
@@ -497,6 +504,9 @@ fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
 			);
 			if !f.returned_by.is_empty() {
 				println!("    returned by {}", f.returned_by.join(", "));
+			}
+			for place in &f.compared_in {
+				println!("    compared in {place}");
 			}
 			for caller in &f.callers {
 				println!("    used in {caller}");

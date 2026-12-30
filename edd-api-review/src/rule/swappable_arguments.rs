@@ -34,7 +34,7 @@ pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
 
 /// Whether `clippy::fn_params_excessive_bools` covers the `bool` arguments, so
 /// that reporting them here too would repeat it. It skips other ABIs.
-fn clippy_reports_bools(function: &Function) -> bool {
+pub(super) fn clippy_reports_bools(function: &Function) -> bool {
 	let inputs = function.sig.inputs.iter();
 	let bools = inputs.filter(|(_, kind)| matches!(kind, Type::Primitive(name) if name == "bool"));
 	matches!(function.header.abi, Abi::Rust) && bools.count() > CLIPPY_BOOLS

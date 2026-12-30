@@ -70,7 +70,7 @@ pub(super) async fn pin_source(
 			schema,
 			"pinned database is missing; restore its database and state directory together"
 		);
-		store::bind(db, &pin.identity()?, false).await?;
+		store::verify(db, &pin.identity()?).await?;
 		if !committed {
 			fs::rename(pending, path)?;
 			storage::sync_dir(root)?;

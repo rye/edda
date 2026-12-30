@@ -10,11 +10,10 @@ use std::time::Duration;
 async fn call(db: &mut PgConnection, operation: u8) -> Result<Value> {
 	match operation {
 		0 => Ok(serde_json::to_value(
-			edd_catalog::retention::prune_plan_history(db, Duration::from_hours(1), 1, false)
-				.await?,
+			edd_catalog::retention::prune_plan_history(db, Duration::from_hours(1), 1).await?,
 		)?),
 		1 => Ok(serde_json::to_value(
-			edd_cache::prune_demands(db, Duration::from_hours(1), 1, false).await?,
+			edd_cache::prune_demands(db, Duration::from_hours(1), 1).await?,
 		)?),
 		2 => {
 			edd_catalog::read::read_system(
@@ -28,19 +27,21 @@ async fn call(db: &mut PgConnection, operation: u8) -> Result<Value> {
 		}
 		3 => edd_cache::status(db).await,
 		4 => {
-			edd_search::search_material(
+			let page = edd_search::search_material(
 				db,
-				PositionLy {
-					x: 0.0,
-					y: 0.0,
-					z: 0.0,
-				},
-				1.0,
-				"polonium",
-				1,
-				false,
+				&edd_search::MaterialQuery::new(
+					PositionLy {
+						x: 0.0,
+						y: 0.0,
+						z: 0.0,
+					},
+					1.0,
+					"polonium",
+					1,
+				),
 			)
-			.await
+			.await?;
+			Ok(serde_json::to_value(page)?)
 		}
 		5 => {
 			edd_catalog::migrate(db).await?;

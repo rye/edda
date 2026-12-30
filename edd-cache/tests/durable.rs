@@ -171,10 +171,10 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 		"admission launched public merges or source preparation"
 	);
 	sqlx::query("UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '2 hours' WHERE state='expired'").execute(&mut db).await?;
-	let dry = edd_cache::prune_demands(&mut db, Duration::from_hours(1), 100, true).await?;
+	let dry = edd_cache::prunable_demands(&mut db, Duration::from_hours(1), 100).await?;
 	ensure!(dry.len() == 1);
 	let history = count(&mut db, "SELECT count(*) FROM edda_ingestion.work").await?;
-	ensure!(edd_cache::prune_demands(&mut db, Duration::from_hours(1), 100, false).await? == dry);
+	ensure!(edd_cache::prune_demands(&mut db, Duration::from_hours(1), 100).await? == dry);
 	ensure!(
 		count(&mut db, "SELECT count(*) FROM edda_ingestion.work").await? == history
 			&& status(&mut db).await?["active_demands"] == 1,

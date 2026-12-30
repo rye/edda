@@ -216,6 +216,28 @@ pub async fn execute_eviction(
 	tx.commit().await?;
 	Ok(eviction)
 }
+/// What [`prune_plan_history`] would remove.
+///
+/// # Errors
+///
+/// Returns an error if the age or row limit is out of range, or the database query fails.
+pub async fn prunable_plan_history(
+	db: &mut PgConnection,
+	min_age: Duration,
+	limit: u32,
+) -> Result<PlanPrune> {
+	check_prune_bounds(min_age, limit)?;
+	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
+		.execute(&mut *tx)
+		.await?;
+	let prune = prune_history(&mut tx, min_age, limit, true).await?;
+	tx.commit().await?;
+	Ok(prune)
+}
+/// Removes the history of eviction plans that are this old.
+///
 /// # Errors
 ///
 /// Returns an error if the age or row limit is out of range, or the database query fails.
@@ -223,27 +245,34 @@ pub async fn prune_plan_history(
 	db: &mut PgConnection,
 	min_age: Duration,
 	limit: u32,
-	dry_run: bool,
 ) -> Result<PlanPrune> {
+	check_prune_bounds(min_age, limit)?;
+	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	let prune = prune_history(&mut tx, min_age, limit, false).await?;
+	tx.commit().await?;
+	Ok(prune)
+}
+fn check_prune_bounds(min_age: Duration, limit: u32) -> Result<()> {
 	ensure!(
 		(Duration::from_hours(1)..=Duration::from_hours(30 * 24)).contains(&min_age)
 			&& (1..=256).contains(&limit),
 		"invalid bounded plan-history prune"
 	);
-	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
-	let mut tx = db.begin().await?;
-	if dry_run {
-		sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
-			.execute(&mut *tx)
-			.await?;
-	}
-	bounded(&mut tx).await?;
+	Ok(())
+}
+async fn prune_history(
+	db: &mut PgConnection,
+	min_age: Duration,
+	limit: u32,
+	dry_run: bool,
+) -> Result<PlanPrune> {
+	bounded(db).await?;
 	let Json(prune) = sqlx::query_scalar("SELECT edda_retention.prune_plan_history($1,$2,$3)")
 		.bind(i32::try_from(min_age.as_secs())?)
 		.bind(i32::try_from(limit)?)
 		.bind(dry_run)
-		.fetch_one(&mut *tx)
+		.fetch_one(db)
 		.await?;
-	tx.commit().await?;
 	Ok(prune)
 }

@@ -697,18 +697,19 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	ensure!(empty == 0, "committed import left transient private state");
 	let result = edd_search::search_material(
 		&mut importer,
-		PositionLy {
-			x: 42.0,
-			y: 0.0,
-			z: 0.0,
-		},
-		0.0,
-		"polonium",
-		10,
-		false,
+		&edd_search::MaterialQuery::new(
+			PositionLy {
+				x: 42.0,
+				y: 0.0,
+				z: 0.0,
+			},
+			0.0,
+			"polonium",
+			10,
+		),
 	)
 	.await?;
-	ensure!(result["results"].as_array().unwrap().len() == 2 && result["catalog_generation"] == 1);
+	ensure!(result.results.len() == 2 && result.catalog_generation == 1);
 	let unresolved: i64 =
 		sqlx::query_scalar("SELECT count(*) FROM edda_catalog.unresolved_material_observation")
 			.fetch_one(&mut admin)

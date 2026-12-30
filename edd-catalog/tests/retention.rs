@@ -249,21 +249,22 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	let generation = receipt.catalog_generation;
 	let empty = edd_search::search_material(
 		&mut db,
-		PositionLy {
-			x: 4.0,
-			y: 0.0,
-			z: 0.0,
-		},
-		0.0,
-		"polonium",
-		20,
-		false,
+		&edd_search::MaterialQuery::new(
+			PositionLy {
+				x: 4.0,
+				y: 0.0,
+				z: 0.0,
+			},
+			0.0,
+			"polonium",
+			20,
+		),
 	)
 	.await?;
 	ensure!(
-		empty["results"].as_array().unwrap().is_empty()
-			&& empty["coverage"]["empty_result_reason"]
-				== "no_retained_match_with_evicted_material_detail",
+		empty.results.is_empty()
+			&& empty.coverage.empty_result_reason.as_deref()
+				== Some("no_retained_match_with_evicted_material_detail"),
 		"read model hid material eviction or returned evicted facts"
 	);
 	let statuses = coverage_for_system(&mut db, SystemAddress::new(4), 100).await?;
@@ -420,12 +421,12 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	);
 	sqlx::query("UPDATE edda_retention.eviction_plan SET created_at=clock_timestamp()-interval '2 hours' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
 	let history_generation = catalog_generation(&mut db).await?;
-	let dry = retention::prune_plan_history(&mut db, Duration::from_hours(1), 1, true).await?;
+	let dry = retention::prunable_plan_history(&mut db, Duration::from_hours(1), 1).await?;
 	ensure!(
 		dry.removed_plans == 0 && dry.candidate_plan_ids.len() == 1,
 		"history dry run changed state or missed old expired plan"
 	);
-	let cleaned = retention::prune_plan_history(&mut db, Duration::from_hours(1), 1, false).await?;
+	let cleaned = retention::prune_plan_history(&mut db, Duration::from_hours(1), 1).await?;
 	ensure!(
 		cleaned.removed_plans == 1 && catalog_generation(&mut db).await? == history_generation,
 		"history cleanup modified catalog generation or exceeded bound"

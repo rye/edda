@@ -124,20 +124,20 @@ async fn restricted_importer_and_owner_compute_the_same_pre_tier_proofs() -> Res
 				PgConnection::connect_with(&database.options().username(&reader_login)).await?;
 			let search = edd_search::search_material(
 				&mut reader,
-				PositionLy {
-					x: 0.0,
-					y: 0.0,
-					z: 0.0,
-				},
-				10.0,
-				"polonium",
-				10,
-				false,
+				&edd_search::MaterialQuery::new(
+					PositionLy {
+						x: 0.0,
+						y: 0.0,
+						z: 0.0,
+					},
+					10.0,
+					"polonium",
+					10,
+				),
 			)
 			.await?;
 			ensure!(
-				search["results"].as_array().unwrap().len()
-					== usize::from(composition.get("polonium").is_some()),
+				search.results.len() == usize::from(composition.get("polonium").is_some()),
 				"real-reader material search conflated retained equivalent composition missingness"
 			);
 			let body = edd_catalog::read::read_body(

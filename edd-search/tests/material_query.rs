@@ -1,10 +1,9 @@
-#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 use anyhow::{Result, ensure};
 use common::{Extract, body};
 use edd_domain::PositionLy;
-use edd_search::{MaterialFilters, MaterialQuery, search_material_query};
+use edd_search::{MaterialFilters, MaterialPage, MaterialQuery, explain_material, search_material};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 
@@ -41,18 +40,10 @@ fn query() -> MaterialQuery {
 		100,
 	)
 }
-fn identities(value: &Value) -> Vec<String> {
-	value["results"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.map(|v| {
-			format!(
-				"{}:{}",
-				v["system_address"].as_str().unwrap(),
-				v["game_body_id"]
-			)
-		})
+fn identities(page: &MaterialPage) -> Vec<String> {
+	let bodies = page.results.iter();
+	bodies
+		.map(|body| format!("{}:{}", body.system_address, body.game_body_id))
 		.collect()
 }
 
@@ -126,15 +117,12 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 		"42:7",
 		"44:1",
 	];
-	let base = search_material_query(&mut db, &query(), true).await?;
+	let base = explain_material(&mut db, &query()).await?;
+	ensure!(identities(&base) == expected && !base.has_more && base.next_cursor.is_none());
 	ensure!(
-		identities(&base) == expected && base["has_more"] == false && base["next_cursor"].is_null()
+		base.results[6].distance_ly.total_cmp(&5.0).is_eq() && base.coverage.status == "partial"
 	);
-	ensure!(base["results"][6]["distance_ly"] == 5.0 && base["coverage"]["status"] == "partial");
-	ensure!(
-		!base["query_plan"].is_null(),
-		"fixed-query explanation missing"
-	);
+	ensure!(base.query_plan.is_some(), "fixed-query explanation missing");
 	let mut filtered = query();
 	filtered.filters = MaterialFilters {
 		min_material_percent: Some(1.0),
@@ -144,34 +132,33 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 		max_arrival_distance_ls: Some(1.5),
 		..Default::default()
 	};
-	let result = search_material_query(&mut db, &filtered, false).await?;
+	let result = search_material(&mut db, &filtered).await?;
 	ensure!(
 		identities(&result) == vec!["42:1", "43:1", "18446744073709551615:1", "44:1"],
 		"numeric inclusive bounds were not applied"
 	);
 	ensure!(
-		result["hydration_suggestion"]["query_fingerprint"]
-			!= base["hydration_suggestion"]["query_fingerprint"],
+		result.hydration_suggestion.query_fingerprint
+			!= base.hydration_suggestion.query_fingerprint,
 		"different filters share intent fingerprint"
 	);
 	filtered.filters = MaterialFilters {
 		landable: Some(false),
 		..Default::default()
 	};
-	let result = search_material_query(&mut db, &filtered, false).await?;
-	ensure!(identities(&result) == vec!["42:4"] && result["results"][0]["landable"] == false);
+	let result = search_material(&mut db, &filtered).await?;
+	ensure!(identities(&result) == vec!["42:4"] && result.results[0].landable == Some(false));
 	filtered.filters.landable = None;
-	let result = search_material_query(&mut db, &filtered, false).await?;
+	let result = search_material(&mut db, &filtered).await?;
 	ensure!(
-		result["results"].as_array().unwrap().len() == 9
-			&& result["results"][0]["landable"].is_null(),
+		result.results.len() == 9 && result.results[0].landable.is_none(),
 		"unknown landability became known or was dropped from any filter"
 	);
 	filtered.filters = MaterialFilters {
 		min_temperature_k: Some(0.0),
 		..Default::default()
 	};
-	let result = search_material_query(&mut db, &filtered, false).await?;
+	let result = search_material(&mut db, &filtered).await?;
 	ensure!(
 		!identities(&result).contains(&"42:7".into()),
 		"unknown temperature matched a numeric bound"
@@ -183,21 +170,21 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	let mut first_cursor = None;
 	let mut fingerprint = None;
 	for page in 0..4 {
-		let value = search_material_query(&mut db, &page_query, false).await?;
+		let value = search_material(&mut db, &page_query).await?;
 		got.extend(identities(&value));
 		if page == 0 {
-			first_cursor = value["next_cursor"].as_str().map(str::to_owned);
-			fingerprint = Some(value["hydration_suggestion"]["query_fingerprint"].clone());
+			first_cursor = value.next_cursor.clone();
+			fingerprint = Some(value.hydration_suggestion.query_fingerprint.clone());
 		}
 		ensure!(
-			Some(value["hydration_suggestion"]["query_fingerprint"].clone()) == fingerprint,
+			Some(value.hydration_suggestion.query_fingerprint.clone()) == fingerprint,
 			"pagination generated independent hydration intent"
 		);
-		if !value["has_more"].as_bool().unwrap() {
-			ensure!(value["next_cursor"].is_null());
+		if !value.has_more {
+			ensure!(value.next_cursor.is_none());
 			break;
 		}
-		page_query.cursor = value["next_cursor"].as_str().map(str::to_owned);
+		page_query.cursor = value.next_cursor.clone();
 		// Case and signed zero are semantically equivalent across pages.
 		page_query.material = "POLONIUM".into();
 		page_query.center.x = -0.0;
@@ -210,7 +197,7 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	invalid.cursor = first_cursor.clone();
 	invalid.center.x = 1.0;
 	ensure!(
-		search_material_query(&mut db, &invalid, false)
+		search_material(&mut db, &invalid)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -219,19 +206,11 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	invalid = page_query.clone();
 	invalid.cursor = first_cursor.clone();
 	invalid.filters.min_material_percent = Some(0.1);
-	ensure!(
-		search_material_query(&mut db, &invalid, false)
-			.await
-			.is_err()
-	);
+	ensure!(search_material(&mut db, &invalid).await.is_err());
 	invalid = page_query.clone();
 	invalid.cursor = first_cursor.clone();
 	invalid.limit = 3;
-	ensure!(
-		search_material_query(&mut db, &invalid, false)
-			.await
-			.is_err()
-	);
+	ensure!(search_material(&mut db, &invalid).await.is_err());
 	for cursor in [
 		"malformed".into(),
 		"edda1.1".into(),
@@ -240,11 +219,7 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	] {
 		invalid = page_query.clone();
 		invalid.cursor = Some(cursor);
-		ensure!(
-			search_material_query(&mut db, &invalid, false)
-				.await
-				.is_err()
-		);
+		ensure!(search_material(&mut db, &invalid).await.is_err());
 	}
 	// A public catalog change invalidates the continuation even when outside
 	// this sphere; no cross-import snapshot stability is implied.
@@ -255,7 +230,7 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	edd_catalog::load_extract(&mut db, &changed.0).await?;
 	page_query.cursor = first_cursor;
 	ensure!(
-		search_material_query(&mut db, &page_query, false)
+		search_material(&mut db, &page_query)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -273,7 +248,7 @@ async fn malformed_bounds_never_become_unknown_or_unbounded_filters() -> Result<
 	let mut invalid = query();
 	invalid.filters.min_material_percent = Some(101.0);
 	ensure!(
-		search_material_query(&mut db, &invalid, false)
+		search_material(&mut db, &invalid)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -288,7 +263,7 @@ async fn malformed_bounds_never_become_unknown_or_unbounded_filters() -> Result<
 		invalid.filters.min_temperature_k = lo;
 		invalid.filters.max_temperature_k = hi;
 		ensure!(
-			search_material_query(&mut db, &invalid, false)
+			search_material(&mut db, &invalid)
 				.await
 				.unwrap_err()
 				.to_string()
@@ -298,7 +273,7 @@ async fn malformed_bounds_never_become_unknown_or_unbounded_filters() -> Result<
 		invalid.filters.min_arrival_distance_ls = lo;
 		invalid.filters.max_arrival_distance_ls = hi;
 		ensure!(
-			search_material_query(&mut db, &invalid, false)
+			search_material(&mut db, &invalid)
 				.await
 				.unwrap_err()
 				.to_string()
@@ -308,7 +283,7 @@ async fn malformed_bounds_never_become_unknown_or_unbounded_filters() -> Result<
 	invalid = query();
 	invalid.filters.min_material_percent = Some(f64::NAN);
 	ensure!(
-		search_material_query(&mut db, &invalid, false)
+		search_material(&mut db, &invalid)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -317,7 +292,7 @@ async fn malformed_bounds_never_become_unknown_or_unbounded_filters() -> Result<
 	invalid = query();
 	invalid.material = "p".repeat(65);
 	ensure!(
-		search_material_query(&mut db, &invalid, false)
+		search_material(&mut db, &invalid)
 			.await
 			.unwrap_err()
 			.to_string()

@@ -123,7 +123,11 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			execute,
 		} => {
 			let older_than = Duration::from_secs(older_than_seconds.into());
-			let ids = crate::prune_demands(db, older_than, limit, !execute).await?;
+			let ids = if execute {
+				crate::prune_demands(db, older_than, limit).await?
+			} else {
+				crate::prunable_demands(db, older_than, limit).await?
+			};
 			Ok(json!({
 				"dry_run": !execute,
 				"candidate_demand_ids": ids,

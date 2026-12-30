@@ -7,9 +7,7 @@ pub use center::{
 	MAX_CENTER_ALTERNATIVES, PublicCenterAlternative, PublicCenterLookup, PublicCenterResolution,
 	PublicCenterSelector, resolve_center_evidence, resolve_public_center,
 };
-pub use postgres::{
-	MATERIAL_SEARCH_SQL, search_material, search_material_page, search_material_query,
-};
+pub use postgres::{MATERIAL_SEARCH_SQL, explain_material, search_material};
 pub use query::{MAX_CURSOR_BYTES, MaterialFilters, MaterialQuery};
 pub use result::{MaterialCoverage, MaterialPage, QueryError};
 use serde::{Deserialize, Serialize};

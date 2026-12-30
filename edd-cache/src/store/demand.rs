@@ -293,8 +293,29 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 		.await?;
 	Ok(())
 }
-/// Removes demands that expired this long ago, and returns their IDs. A dry run only
-/// returns them.
+/// The IDs of demands that expired this long ago, which [`prune_demands`] would remove.
+///
+/// # Errors
+/// Returns an error for invalid pruning bounds or if the database read fails.
+pub async fn prunable_demands(
+	db: &mut PgConnection,
+	older_than: Duration,
+	limit: u32,
+) -> Result<Vec<String>> {
+	check_prune_bounds(older_than, limit)?;
+	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("SET LOCAL statement_timeout='5s'")
+		.execute(&mut *tx)
+		.await?;
+	let ids = long_expired(&mut tx, older_than, limit).await?;
+	tx.commit().await?;
+	Ok(ids)
+}
+/// Removes demands that expired this long ago, and returns their IDs.
 ///
 /// # Errors
 /// Returns an error for invalid pruning bounds or if pruning fails in the database.
@@ -302,41 +323,40 @@ pub async fn prune_demands(
 	db: &mut PgConnection,
 	older_than: Duration,
 	limit: u32,
-	dry_run: bool,
 ) -> Result<Vec<String>> {
+	check_prune_bounds(older_than, limit)?;
+	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	lock(&mut tx).await?;
+	let ids = long_expired(&mut tx, older_than, limit).await?;
+	withdraw_demand_interests(&mut tx, &ids).await?;
+	sqlx::query("DELETE FROM edda_cache.demand_key WHERE demand_id=ANY($1)")
+		.bind(&ids)
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("DELETE FROM edda_cache.demand_work WHERE demand_id=ANY($1)")
+		.bind(&ids)
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("DELETE FROM edda_cache.demand WHERE id=ANY($1)")
+		.bind(&ids)
+		.execute(&mut *tx)
+		.await?;
+	tx.commit().await?;
+	Ok(ids)
+}
+fn check_prune_bounds(older_than: Duration, limit: u32) -> Result<()> {
 	ensure!(
 		(Duration::from_hours(1)..=Duration::from_hours(30 * 24)).contains(&older_than)
 			&& (1..=256).contains(&limit),
 		"invalid finite demand-history prune bounds"
 	);
-	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
-	let mut tx = db.begin().await?;
-	if dry_run {
-		sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query("SET LOCAL statement_timeout='5s'")
-			.execute(&mut *tx)
-			.await?;
-	} else {
-		lock(&mut tx).await?;
-	}
-	let ids:Vec<String>=sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='expired' AND expires_at<clock_timestamp()-($1::double precision*interval '1 second') ORDER BY expires_at,id LIMIT $2").bind(older_than.as_secs_f64()).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
-	if !dry_run {
-		withdraw_demand_interests(&mut tx, &ids).await?;
-		sqlx::query("DELETE FROM edda_cache.demand_key WHERE demand_id=ANY($1)")
-			.bind(&ids)
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query("DELETE FROM edda_cache.demand_work WHERE demand_id=ANY($1)")
-			.bind(&ids)
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query("DELETE FROM edda_cache.demand WHERE id=ANY($1)")
-			.bind(&ids)
-			.execute(&mut *tx)
-			.await?;
-	}
-	tx.commit().await?;
-	Ok(ids)
+	Ok(())
+}
+async fn long_expired(
+	db: &mut PgConnection,
+	older_than: Duration,
+	limit: u32,
+) -> Result<Vec<String>> {
+	Ok(sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='expired' AND expires_at<clock_timestamp()-($1::double precision*interval '1 second') ORDER BY expires_at,id LIMIT $2").bind(older_than.as_secs_f64()).bind(i64::from(limit)).fetch_all(db).await?)
 }

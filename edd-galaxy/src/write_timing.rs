@@ -59,7 +59,7 @@ pub fn record<T, E>(
 	);
 }
 
-pub fn record_elapsed(phase: Phase, elapsed: Duration, rows: u64, error: bool) {
+fn record_elapsed(phase: Phase, elapsed: Duration, rows: u64, error: bool) {
 	let _ = OBSERVER.try_with(|observer| {
 		observer.borrow_mut()(Some((phase, elapsed, rows, error)));
 	});

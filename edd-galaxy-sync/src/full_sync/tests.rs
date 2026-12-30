@@ -366,7 +366,7 @@ async fn a_replayed_download_must_match_every_saved_batch() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edd_galaxy_store::create_tables(&mut db).await?;
-	baseline::bind(&mut db, "fixture", true).await?;
+	baseline::claim(&mut db, "fixture").await?;
 	let dir = tempfile::tempdir()?;
 	let disk = Disk::new(dir.path().to_owned(), 1);
 	let options = database.options();

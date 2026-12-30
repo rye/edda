@@ -472,8 +472,11 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			execute,
 		} => {
 			let min_age = Duration::from_secs(older_than_seconds.into());
-			let pruned =
-				edd_catalog::retention::prune_plan_history(db, min_age, limit, !execute).await?;
+			let pruned = if execute {
+				edd_catalog::retention::prune_plan_history(db, min_age, limit).await?
+			} else {
+				edd_catalog::retention::prunable_plan_history(db, min_age, limit).await?
+			};
 			serde_json::to_value(pruned)?
 		}
 		Command::Coverage {
@@ -510,9 +513,13 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				allow_insecure_http,
 			)
 			.await?;
-			let mut result =
-				edd_search::search_material(db, center, radius_ly, &material, limit, explain)
-					.await?;
+			let query = edd_search::MaterialQuery::new(center, radius_ly, &material, limit);
+			let page = if explain {
+				edd_search::explain_material(db, &query).await?
+			} else {
+				edd_search::search_material(db, &query).await?
+			};
+			let mut result = serde_json::to_value(page)?;
 			result["center_context"] = context;
 			result
 		}

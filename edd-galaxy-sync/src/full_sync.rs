@@ -150,7 +150,12 @@ async fn prepare_stdin(
 		baseline::check_stdin(db, batches).await?;
 		atomic(&path, &pin)?;
 	}
-	baseline::bind(db, &pin.identity()?, !claimed).await?;
+	let identity = pin.identity()?;
+	if claimed {
+		baseline::verify(db, &identity).await?;
+	} else {
+		baseline::claim(db, &identity).await?;
+	}
 	Ok(pin)
 }
 

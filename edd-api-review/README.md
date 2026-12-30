@@ -9,8 +9,9 @@ documentation tests.
 The tool supports Rust 1.100.0 and its matching rustdoc JSON format (0.61.0
 rustdoc-types); the target workspace needs an up-to-date `Cargo.lock`, because
 Cargo runs with `--locked`. Incompatible formats fail rather than silently
-producing empty reports. Each library has the features that packages of the workspace
-switch on, also in a review of that library alone. Analysis uses the host library
+producing empty reports. Each library has the features that a build of the whole
+workspace gives it, also in a review of that library alone. Features that only tests or other
+platforms switch on are left out. Analysis uses the host library
 targets, even if the workspace configures a different build target. It uses its own required Rustdoc JSON flags and per-review output
 directory; a missing description is a failure, not a cached result. It does
 not cover inactive configurations.

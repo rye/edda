@@ -18,27 +18,11 @@ pub(crate) const ALLOW_UNSTABLE: (&str, &str) = ("RUSTC_BOOTSTRAP", "1");
 #[derive(Deserialize)]
 struct Metadata {
 	workspace_root: PathBuf,
-	/// Also those from outside of the workspace.
 	packages: Vec<Package>,
-	workspace_members: BTreeSet<String>,
-	resolve: Resolve,
-}
-
-#[derive(Deserialize)]
-struct Resolve {
-	nodes: Vec<Resolved>,
-}
-
-/// A package as the workspace builds it.
-#[derive(Deserialize)]
-struct Resolved {
-	id: String,
-	features: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct Package {
-	id: String,
 	name: String,
 	manifest_path: PathBuf,
 	targets: Vec<Target>,
@@ -73,8 +57,8 @@ pub(crate) struct Workspace {
 	needed: BTreeSet<String>,
 	/// The packages that never leave this workspace.
 	unpublished: BTreeSet<String>,
-	/// The features that some package here switches on, by package.
-	features: BTreeMap<String, Vec<String>>,
+	/// The features that a build of the whole workspace gives a package.
+	features: BTreeMap<String, BTreeSet<String>>,
 	pub(crate) toolchain: String,
 	host: String,
 	artifacts: tempfile::TempDir,
@@ -108,8 +92,7 @@ impl Workspace {
 			.to_owned();
 		let output = Command::new("cargo")
 			.current_dir(directory)
-			.args(["metadata", "--locked", "--format-version=1"])
-			.args(["--filter-platform", &host])
+			.args(["metadata", "--offline", "--no-deps", "--format-version=1"])
 			.stderr(Stdio::inherit())
 			.output()?;
 		ensure!(output.status.success(), "could not read the workspace");
@@ -118,14 +101,8 @@ impl Workspace {
 		let mut packages = BTreeMap::new();
 		let mut needed = BTreeSet::new();
 		let mut unpublished = BTreeSet::new();
-		let resolved = metadata.resolve.nodes.into_iter();
-		let mut resolved: BTreeMap<_, _> = resolved.map(|node| (node.id, node.features)).collect();
-		let mut features = BTreeMap::new();
-		let members = metadata.packages.into_iter();
-		for package in members.filter(|one| metadata.workspace_members.contains(&one.id)) {
-			if let Some(chosen) = resolved.remove(&package.id) {
-				features.insert(package.name.clone(), chosen);
-			}
+		let features = features(&metadata, &host)?;
+		for package in metadata.packages {
 			let directory = package
 				.manifest_path
 				.parent()
@@ -253,7 +230,11 @@ impl Workspace {
 			flags.push("--document-private-items");
 		}
 		// Otherwise a package has other features alone than together with those that use it.
-		let features = selected.keys().flat_map(|package| {
+		// One that no other uses has its default features anyway.
+		let used = selected
+			.keys()
+			.filter(|package| self.dependents(package).next().is_some());
+		let features = used.flat_map(|package| {
 			let features = self.features.get(*package).into_iter().flatten();
 			features.map(move |feature| format!("{package}/{feature}"))
 		});
@@ -289,4 +270,38 @@ impl Workspace {
 			})
 			.collect())
 	}
+}
+
+/// The features of each package in a build of the whole workspace, without its tests.
+/// The metadata has more: also those for tests and for other platforms.
+fn features(metadata: &Metadata, host: &str) -> Result<BTreeMap<String, BTreeSet<String>>> {
+	let output = Command::new("cargo")
+		.current_dir(&metadata.workspace_root)
+		.args(["tree", "--workspace", "--locked", "--edges", "no-dev"])
+		.args(["--target", host, "--prefix", "none", "--format", "{p}|{f}"])
+		.stderr(Stdio::inherit())
+		.output()?;
+	ensure!(
+		output.status.success(),
+		"could not read the features of the packages"
+	);
+	let mut features: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+	for line in String::from_utf8(output.stdout)?.lines() {
+		let Some((package, chosen)) = line.split_once('|') else {
+			continue;
+		};
+		let member = metadata.packages.iter().find(|member| {
+			let directory = member.manifest_path.parent().unwrap_or(Path::new(""));
+			package.split(' ').next() == Some(&member.name)
+				&& package.contains(&format!("({})", directory.display()))
+		});
+		if let Some(member) = member {
+			// A package that the tree has already shown ends with a star.
+			let chosen = chosen.trim_end_matches(" (*)").split(',');
+			let chosen = chosen.filter(|feature| !feature.is_empty());
+			let known = features.entry(member.name.clone()).or_default();
+			known.extend(chosen.map(str::to_owned));
+		}
+	}
+	Ok(features)
 }

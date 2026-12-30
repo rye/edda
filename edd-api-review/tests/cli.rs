@@ -1046,21 +1046,40 @@ fn a_package_alone_has_the_features_that_the_workspace_gives_it() -> Result<()> 
 	write(
 		&root,
 		"alpha/Cargo.toml",
-		"[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nbeta={path='../beta',features=['extra']}\n",
+		"[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nbeta={path='../beta',features=['extra']}
+[dev-dependencies]\nbeta={path='../beta',features=['tested']}\n",
 	)?;
 	write(
 		&root,
 		"beta/Cargo.toml",
-		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n[features]\nextra=[]\nunused=[]\n",
+		"[package]\nname='beta'\nversion='0.1.0'\nedition='2024'\n[features]\nextra=[]\ntested=[]\nunused=[]\n",
 	)?;
 	write(
 		&root,
 		"beta/src/lib.rs",
 		"#[cfg(feature = \"extra\")]\npub fn external(first: u64, second: u64) { let _ = (first, second); }
-#[cfg(feature = \"unused\")]\npub fn unused(first: u64, second: u64) { let _ = (first, second); }\n",
+#[cfg(feature = \"unused\")]\npub fn unused(first: u64, second: u64) { let _ = (first, second); }
+#[cfg(feature = \"tested\")]\npub fn tested(first: u64, second: u64) { let _ = (first, second); }\n",
 	)?;
 	let (output, report) = run(&root, &["-p", "beta", "--rule", "swappable-arguments"])?;
 	assert!(output.status.success(), "{report}");
 	assert_eq!(subjects(&report), ["beta::external (first, second: u64)"]);
+	Ok(())
+}
+
+/// The first resolver of Cargo can't name the features of the root package.
+#[test]
+fn a_root_package_with_the_first_resolver_can_have_features() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let source = "#[cfg(feature = \"extra\")]\npub fn swap(first: u64, second: u64) { let _ = (first, second); }\n";
+	package(temp.path(), "old", source)?;
+	write(
+		temp.path(),
+		"Cargo.toml",
+		"[package]\nname='old'\nversion='0.1.0'\nedition='2018'\n[features]\ndefault=['extra']\nextra=[]\n",
+	)?;
+	let (output, report) = run(temp.path(), &["--rule", "swappable-arguments"])?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["old::swap (first, second: u64)"]);
 	Ok(())
 }

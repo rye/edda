@@ -68,7 +68,7 @@ subjects = [
 
 [[accepted]]
 rule = "untyped-json"
-why = "Two adapters copy the name, the address and the sequence into their answers, one of them only if the type is right and the other one as they are. Everything that they calculate with is a typed field or `system_address()`."
+why = "Adapters copy it into their answers: the name, the address and the sequence, or the whole object. Everything that they calculate with is a typed field or `system_address()`."
 reopen = "A caller decides something from one of the fields."
 subjects = [
 	"edd_domain::confirmed_location::ConfirmedLocation (fields)",
@@ -219,8 +219,8 @@ subjects = [
 
 [[accepted]]
 rule = "text-values"
-why = "A function of the database decides the reason, and its receipt has to be printed unchanged. The places that compare it treat an unknown one as a refusal that they cannot name."
-reopen = "A caller has to act differently for a certain reason."
+why = "A function of the database decides the reason, and its receipt has to be printed unchanged. An unknown reason is never taken for an admission: a claim and the readiness report have a general word for it, and `growth_factor` fails if there is no factor."
+reopen = "Another place decides something from the reason."
 subjects = [
 	"edd_ingestion::ResourceAdmission (reason, measurement_scope)",
 	"edd_ingestion::work::ClaimAdmission (reason)",
@@ -329,7 +329,7 @@ subjects = [
 [[accepted]]
 rule = "switch-arguments"
 why = "It carries a command-line option, or a property of the thing."
-reopen = "A caller passes a literal."
+reopen = "A caller outside of the tests passes a literal."
 subjects = [
 	"edd_cache::interest_score (stale)",
 	"edd_galaxy::explorer::CellSum::add (populated)",
@@ -483,7 +483,7 @@ subjects = [
 
 [[accepted]]
 rule = "closed-values"
-why = "The API writes the request into the database, and the maintenance service reads it. The database allows only the names that both know, and the service takes an unknown one for none."
+why = "The API writes the request into the database, and the maintenance service reads it. The database allows only the names that both know, and the service takes an unknown one for none. Only tests read `v3::Manifest`, which would refuse it."
 reopen = "A new name is allowed before the service knows it, and it must not be ignored."
 subjects = [
 	"edd_galaxy::explorer::v3::UnscannedCheck",

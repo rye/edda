@@ -21,30 +21,54 @@ use std::{
 use uuid::Uuid;
 pub(crate) const AUTHORITY_MARKER: &str = ".commander-authority";
 const INTENT: &str = ".commander-receipt-intent";
+/// Ties a database, an archive folder and the active generation together.
+///
+/// It exists twice: in the database, and as the file `.commander-authority` in the
+/// archive. The server also gets it in its settings. It writes only if all three are
+/// equal and the folder is still the same one on the disk. So it cannot write to a copy
+/// of the database or of the archive by mistake.
+///
+/// [`prepare_api`] creates it. A rebind or a parser upgrade replaces it, and the server
+/// then needs the new one in its settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiAuthority {
+	/// The version of this format. Always 1.
 	pub version: u32,
+	/// The commander: [`CommanderProfile::profile_id`].
 	pub profile_id: Uuid,
+	/// A random ID. Every new authority gets another one.
 	pub authority_id: Uuid,
+	/// The active generation.
 	pub generation_id: Uuid,
+	/// Which folder the archive is.
 	pub filesystem: ArchiveIdentity,
 }
+/// Tells an archive folder from every copy of it, by numbers of the file system.
+///
+/// On Unix, each file and folder has an *inode number* that is unique on its *device*,
+/// which is usually a disk or a part of it. A copy gets other numbers. The path plays no
+/// role, so renaming the folder on the same device changes nothing. Other systems are not
+/// supported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArchiveIdentity {
+	/// The device number of the folder.
 	pub root_device: u64,
+	/// The inode number of the folder.
 	pub root_inode: u64,
+	/// The device number of the file `store.lock` in the folder.
 	pub lock_device: u64,
+	/// The inode number of the file `store.lock` in the folder.
 	pub lock_inode: u64,
 }
 impl ArchiveIdentity {
-	/// Reads the device and inode numbers of an archive's directory and held lock file.
+	/// Reads the numbers of the archive in `root`. `lock` is its open file `store.lock`.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the authority evidence is invalid, unreadable, or unavailable on this
-	/// platform.
+	/// Returns an error if `lock` is not the file `store.lock` of this archive, if one of
+	/// them cannot be read or is not of the expected kind, or if the system is not Unix.
 	pub fn read(root: &Path, lock: &File) -> Result<Self> {
 		#[cfg(unix)]
 		{
@@ -77,12 +101,13 @@ impl ArchiveIdentity {
 	}
 }
 impl ApiAuthority {
-	/// Checks that an archive is the one that this authority was given for.
+	/// Checks that the archive in `root` is the one that this authority was made for.
+	/// `lock` is its open file `store.lock`.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the archive identity differs from the configured physical authority or
-	/// cannot be read.
+	/// Returns an error if it is another folder, or for the same reasons as
+	/// [`ArchiveIdentity::read`].
 	pub fn verify_archive(&self, root: &Path, lock: &File) -> Result<()> {
 		ensure!(
 			self.filesystem == ArchiveIdentity::read(root, lock)?,
@@ -91,13 +116,18 @@ impl ApiAuthority {
 		Ok(())
 	}
 }
-/// One batch that is about to be received. It is recorded in SQL and beside the
-/// archive before the batch is written, so that a restart can finish or undo it.
+/// A batch that [`OnlineArchive::append`] is about to store.
+///
+/// It is written to the database and beside the archive before the batch itself. So after
+/// a crash [`OnlineArchive::recover`] can finish the work or undo it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptIntent {
+	/// A random ID for this batch. It appears in the reports of `append` and `recover`.
 	pub token: Uuid,
+	/// The archive file that the batch will be.
 	pub artifact: ArtifactDescriptor,
+	/// The records in it, in the order of the file.
 	pub records: Vec<RecordMetadata>,
 }
 impl ReceiptIntent {
@@ -190,16 +220,16 @@ async fn durable(db: &mut PgConnection) -> Result<()> {
 	);
 	Ok(())
 }
-/// Makes this database session the only one that may write for the commander.
+/// Makes this database connection the only one that may write for the commander.
 ///
-/// An additional database-session fence prevents two archive copies from accepting
-/// against one SQL authority. One dedicated connection owns it; do not return that
-/// connection to a shared pool or hand it to other work.
+/// The methods of [`OnlineArchive`] do this themselves. On the connection that has the
+/// right already, it changes nothing. The connection keeps it until
+/// [`OnlineArchive::close`], or until it ends. So use a connection of its own for this,
+/// and do not return it to a pool that others take connections from.
 ///
 /// # Errors
 ///
-/// Returns an error if the database session cannot be attached to the required writer
-/// authority.
+/// Returns an error if another connection has the right, or if the query fails.
 pub async fn attach_writer_session(db: &mut PgConnection) -> Result<()> {
 	if !writer_lock_held(&mut *db, false).await? {
 		ensure!(
@@ -243,12 +273,21 @@ async fn write_port(
 		}
 	}
 }
-/// Reads the metadata of up to 256 received records by their sequences.
+/// Looks up which of these records are in the index, and returns what it knows about
+/// them.
+///
+/// `sequences` has 1 to 256 record numbers. The result is in the order of the stream, and
+/// unknown records are left out.
+///
+/// To tell whether a record that arrives now is one of them, compare only the number and
+/// the `event_id`, which covers the journal file, the place in it and the text. If both
+/// are the same, the record was sent again. If only the number is the same, it is a
+/// different record. Do not compare the whole [`RecordMetadata`]: a record that was sent
+/// again arrives at another time, so its digest differs too.
 ///
 /// # Errors
 ///
-/// Returns an error if the receipt read fails or the requested receipt scope is outside
-/// allowed bounds.
+/// Returns an error if there are no or too many numbers, or if the query fails.
 pub async fn lookup_receipts(
 	db: &mut PgConnection,
 	sequences: &[u64],
@@ -265,13 +304,28 @@ pub async fn lookup_receipts(
 		.await?;
 	Ok(serde_json::from_value(value)?)
 }
-/// Full explicit offline validation. The private marker is published before
-/// SQL binding; any failure after publication leaves legacy writes refused.
+/// Creates the authority with which the server can add records, and returns it.
+///
+/// It is the last step of [setting up a commander](crate#setting-up-a-commander), while
+/// no program uses the archive in `path`. It indexes the archive once more, for at most
+/// `max_seconds`, 1 to 60. If it was interrupted or is repeated, it returns the same
+/// authority.
 ///
 /// # Errors
 ///
-/// Returns an error if the authority, active checkpoint, or receipt prefix is incompatible,
-/// or the preparation cannot be persisted.
+/// Returns an error, for example, if
+///
+/// - the time runs out, or the archive cannot be used, as for
+///   [`bootstrap_archive`](crate::bootstrap_archive),
+/// - there is no active generation, or it does not reach the last record of the archive,
+/// - the active generation has another parser version than 1, and
+///   [`setup_parser_upgrade`](crate::setup_parser_upgrade) was not done,
+/// - records are missing before the last one,
+/// - a server still writes for this commander, or its last batch needs
+///   [`OnlineArchive::recover`],
+/// - PostgreSQL is set up in a way that can lose confirmed data, such as with `fsync`
+///   off,
+/// - the archive or the database has another authority already.
 pub async fn prepare_api(
 	db: &mut PgConnection,
 	path: &Path,
@@ -352,8 +406,13 @@ pub async fn prepare_api(
 	write_port(db,"SELECT edda_commander.bind_api_authority($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid,$3)", &[expected.authority_id.to_string(),generation.to_string()], &[serde_json::to_value(&expected.filesystem)?]).await?;
 	Ok(expected)
 }
-/// One process holds the archive lock for its lifetime. Startup reads only the
-/// fixed marker, enrollment and single bounded intent; it never maps history.
+/// The archive of a commander while the server adds records to it.
+///
+/// It keeps the archive locked until it is dropped, so no other program can use it. It
+/// stays small in memory however long the journal is.
+///
+/// All methods take the database connection of the server's only writer. See [the
+/// steps](crate#receiving-records) in the crate documentation.
 pub struct OnlineArchive {
 	archive: OfflineArchive,
 	profile: CommanderProfile,
@@ -366,18 +425,29 @@ impl std::fmt::Debug for OnlineArchive {
 	}
 }
 
+/// What [`OnlineArchive::append`] has done so far, in this order.
+///
+/// A crash can happen between any two of these. If the new archive file is there
+/// afterwards, [`OnlineArchive::recover`] finishes the batch. Otherwise it undoes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptStage {
+	/// The [`ReceiptIntent`] is in the database.
 	Prepared,
+	/// The intent is also on the disk, beside the archive.
 	IntentSynced,
+	/// The records are on the disk, as a new file of the archive.
 	RawSynced,
+	/// The records are in the index, and count as received.
 	SqlCommitted,
+	/// The intent is deleted from the disk. Nothing is left to do.
 	IntentCleared,
 }
+/// What one step of [`OnlineArchive::tick_with_records`] processed.
 pub struct TickOutput {
-	/// The records that this step committed as processed. At most 256 records or
-	/// 4 MiB.
+	/// The records of this step, in the order of the stream: at most 256, with at most 4
+	/// MiB of lines. Empty if there was nothing to do.
 	pub records: Vec<StoredRecord>,
+	/// The last record that the active checkpoint now contains, or 0 if there is none.
 	pub processed_through: u64,
 }
 
@@ -391,12 +461,23 @@ impl std::fmt::Debug for TickOutput {
 }
 
 impl OnlineArchive {
-	/// Opens and locks the archive that belongs to an API authority.
+	/// Opens and locks the archive in `path` for the server.
+	///
+	/// `expected` is the authority from the server's settings. The connection also
+	/// becomes the commander's only writer. Call [`recover`](Self::recover) next, since
+	/// this does not look for an interrupted batch.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the required directory, lock, profile, or persisted state cannot be
-	/// opened or validated.
+	/// Returns an error, for example, if
+	///
+	/// - `expected` differs from the authority in the archive or the database, or the
+	///   folder is a copy,
+	/// - another program uses the archive, or another connection writes for this
+	///   commander,
+	/// - this program does not support the parser version of the active generation,
+	/// - PostgreSQL is set up in a way that can lose confirmed data, such as with `fsync`
+	///   off.
 	pub async fn open(db: &mut PgConnection, path: &Path, expected: &ApiAuthority) -> Result<Self> {
 		ensure!(
 			expected.version == 1 && !expected.authority_id.is_nil(),
@@ -445,10 +526,12 @@ impl OnlineArchive {
 			authority: marker,
 		})
 	}
+	/// The authority that the archive was opened with.
 	#[must_use]
 	pub fn authority(&self) -> &ApiAuthority {
 		&self.authority
 	}
+	/// The profile of the commander.
 	#[must_use]
 	pub fn profile(&self) -> &CommanderProfile {
 		&self.profile
@@ -474,12 +557,14 @@ impl OnlineArchive {
 		}
 		Ok(())
 	}
-	/// Release both authority fences explicitly. Dropping without this call
-	/// deliberately leaves the SQL session fenced until its connection ends.
+	/// Unlocks the archive, and lets another connection write for the commander.
+	///
+	/// If this is dropped without `close`, the archive is unlocked, but the database
+	/// connection stays the only writer until it ends.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the session or its lock cannot be released cleanly.
+	/// Returns an error if `db` is not the connection that writes, or if the query fails.
 	pub async fn close(self, db: &mut PgConnection) -> Result<()> {
 		let key = lock_key(&mut *db, WRITER_LOCK).await?;
 		let released: bool = sqlx::query_scalar("SELECT pg_catalog.pg_advisory_unlock($1)")
@@ -532,13 +617,22 @@ impl OnlineArchive {
 		);
 		Ok(())
 	}
-	/// A refused/cancelled append retains its uncertainty. Recovery completes a
-	/// present verified raw artifact, or aborts only a preparation with no raw.
+	/// Finishes or undoes a batch that [`append`](Self::append) did not complete.
+	///
+	/// Call it after opening the archive, and after an error of `append`. The result is
+	/// JSON, and its `status` is one of these:
+	///
+	/// - `clean`: there was nothing to do.
+	/// - `recovered_committed` or `confirmed_committed`: the batch is stored. Treat both
+	///   the same. They only tell whether this call had to finish it.
+	/// - `aborted_unpublished`: the batch is not stored and is forgotten. The collector
+	///   still has the records and must send them again.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the receipt intent and immutable archive evidence disagree, or receipt
-	/// recovery cannot finish.
+	/// Returns an error if the database or the archive cannot be used, or if the traces
+	/// of the batch contradict each other or were cut off while they were written. In the
+	/// last case it changes nothing, and a person has to look at the archive.
 	pub async fn recover(&self, db: &mut PgConnection) -> Result<Value> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
@@ -592,35 +686,54 @@ impl OnlineArchive {
 		}
 		Ok(json!({"status":"clean"}))
 	}
-	/// Adds up to 256 records to the archive, and commits their receipt.
+	/// Stores 1 to 256 new records in the archive and in the index.
+	///
+	/// When it returns, the records are safe and can be confirmed to the collector. Leave
+	/// out records that [`lookup_receipts`] finds, since one that is known already makes
+	/// the whole call fail. The records may leave gaps, and their lines may have up to 4
+	/// MiB together.
+	///
+	/// The result is a JSON report, with the `token` of the [`ReceiptIntent`].
 	///
 	/// # Errors
 	///
-	/// Returns an error if the records or receipt intent are invalid, an earlier receipt
-	/// needs recovery, or persistence fails.
+	/// Returns an error, for example, if there are no or too many records, if one is
+	/// invalid or known already, if a limit of the profile would be exceeded, or if an
+	/// earlier batch needs [`recover`](Self::recover).
+	///
+	/// If the disk or the database fails on the way, it is not certain whether the
+	/// records are stored. Do not confirm any of them. Call `recover`, and look them up
+	/// when the collector sends them again.
 	pub async fn append(&self, db: &mut PgConnection, records: &[StoredRecord]) -> Result<Value> {
 		self.append_with_hook(db, records, |_| Ok(())).await
 	}
-	/// One bounded derived-state step. Receipt acknowledgement uses the exact
-	/// extent, independently of this <=256-record/4MiB hash/reducer work unit.
+	/// Like [`tick_with_records`](Self::tick_with_records), but returns a JSON report.
+	///
+	/// It has the number of records in this step as `processed`, `processed_through`, and
+	/// the [`ReceiptStatus`](crate::ReceiptStatus) afterwards as `receipt`. Call it again
+	/// until `processed` is 0.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the active checkpoint or raw locators are invalid, or a bounded replay
-	/// or checkpoint write fails.
+	/// Returns an error for the same reasons as `tick_with_records`.
 	pub async fn tick(&self, db: &mut PgConnection) -> Result<Value> {
 		let tick = self.tick_with_records(db).await?;
 		Ok(
 			json!({"processed":tick.records.len(),"processed_through":tick.processed_through.to_string(),"receipt":receipt_status(db).await?}),
 		)
 	}
-	/// Read one bounded, verified page for a disposable secondary read model.
-	/// Receipt beyond the active processed checkpoint is never exposed here.
+	/// Reads the next records after number `after` that the active checkpoint contains
+	/// already.
+	///
+	/// This is for a copy of the journal that is kept elsewhere, such as a search index,
+	/// and has fallen behind. The first value of the result is the last processed record.
+	/// The second has at most 256 records, with at most 4 MiB of lines, and is empty if
+	/// `after` is the last processed record.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the bounded processed range or immutable archive evidence is invalid,
-	/// or the read fails.
+	/// Returns an error, for example, if `after` is above the last processed record, if a
+	/// file of the archive differs from the index, or if the authority changed.
 	pub async fn read_processed_records(
 		&self,
 		db: &mut PgConnection,
@@ -694,16 +807,20 @@ impl OnlineArchive {
 		self.verify_local()?;
 		Ok((through, records))
 	}
-	/// Applies the next received records to the active checkpoint, and returns them.
+	/// Moves the active checkpoint over the next records, and returns them.
+	///
+	/// One call takes at most 256 records and saves one checkpoint. If there is nothing
+	/// new, it changes nothing. Records behind a gap have to wait.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the active checkpoint or raw locators are invalid, or a bounded replay
-	/// or checkpoint write fails.
+	/// Returns an error, for example, if a file of the archive differs from the index, if
+	/// the checkpoint would exceed the limits of the profile, or if the database fails.
+	/// The records then stay unprocessed.
 	///
 	/// # Panics
 	///
-	/// Panics if the database returns a row that does not match the expected checkpoint schema.
+	/// Panics if the database returns a row with other types than expected.
 	pub async fn tick_with_records(&self, db: &mut PgConnection) -> Result<TickOutput> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
@@ -764,13 +881,14 @@ impl OnlineArchive {
 			processed_through: checkpoint.processed_through(),
 		})
 	}
-	/// Hooks report durable boundaries and may stop work. A stopped operation
-	/// must recover before another append; used by owned crash-window proofs.
+	/// Like [`append`](Self::append), but calls `hook` after each [`ReceiptStage`].
+	///
+	/// This is for tests of a crash. If `hook` returns an error, the call stops there,
+	/// and [`recover`](Self::recover) is needed.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the records or receipt intent are invalid, an earlier receipt needs
-	/// recovery, or persistence or the hook fails.
+	/// Returns an error if `hook` does, or for the same reasons as `append`.
 	pub async fn append_with_hook<F>(
 		&self,
 		db: &mut PgConnection,

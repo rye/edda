@@ -1,4 +1,103 @@
-//! Opaque journal capture and durable delivery bookkeeping; no game-event parsing.
+//! The collector: the program on the gaming PC that sends the journal to the Eddington
+//! server.
+//!
+//! Elite Dangerous writes what happens to a commander into files on the gaming PC. The
+//! collector reads the new lines, keeps them on its own disk until the server has them,
+//! and sends them. It does not look at what the lines mean. The crate
+//! `edd-journal-protocol` defines the messages, and explains the terms *stream*,
+//! *record*, *receipt* and *companion file*.
+//!
+//! The program is part of the `eddington` command:
+//!
+//! - `eddington collector` ([`run_cli`]) reads and sends until it is stopped.
+//! - `eddington collector-admin` ([`run_admin`]) looks at a stopped collector, pauses it,
+//!   or lets it go on after the server refused a record.
+//!
+//! # The state directory
+//!
+//! The collector remembers everything in its *state directory*: its ID, how far it has
+//! read each journal file, and the records that the server has not confirmed. These
+//! records are the *spool*. A [`Store`] is one such directory. A lock makes sure that
+//! only one program uses it at a time.
+//!
+//! Every change is written as a new file before the call returns, together with how far
+//! the journal files were read. So after a crash no line is lost or numbered twice. The
+//! server may get a record twice, which does no harm.
+//!
+//! If several commanders play on the PC and the collector is paired, [`run_cli`] keeps
+//! one of them in the state directory itself. Each other one has a state directory in the
+//! folder `commanders` inside it, named after their Frontier ID.
+//!
+//! Do not delete the directory or bring back an old copy of it. An old copy would give
+//! numbers to new lines that the server already knows from others. A new directory begins
+//! a new stream, which the server does not accept as a continuation of the old one. If
+//! the directory is lost anyway:
+//!
+//! - A paired collector has lost its credential too. Pair it again, and accept the
+//!   commander again on the server. The server then keeps the new stream as the journal
+//!   of an additional commander.
+//! - The server of an unpaired collector refuses the new stream. Its operator has to give
+//!   it a new, empty archive folder for the stream.
+//!
+//! The journal files that are still on the PC are read again from the start. What was
+//! sent before stays in the old archive.
+//!
+//! # Order of the calls
+//!
+//! 1. [`Store::open`] opens or creates the state directory, and [`Store::enroll`] sets
+//!    the ID under which the server knows the collector.
+//! 2. [`Store::capture`] reads new lines from the journal files into the spool. It takes
+//!    the lines of everybody who plays. If that is more than one commander, their
+//!    journals are mixed for good.
+//! 3. [`Store::next_batch`] puts the oldest records of the spool into a message for the
+//!    server.
+//! 4. [`Store::acknowledge`] takes the server's receipt and drops the records that it
+//!    confirms. Then repeat from step 2.
+//!
+//! The HTTP requests between steps 3 and 4 are not part of the public interface. Neither
+//! are the *pairing*, by which a user of the server lets this collector in, the reading
+//! of companion files, and the choice of lines if several commanders play on one PC.
+//! [`run_cli`] does all of these.
+//!
+//! ```
+//! use edd_collector::Store;
+//! use edd_journal_protocol::{BatchReceipt, SCHEMA_VERSION};
+//!
+//! let folder = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+//! let journals = folder.join("journals");
+//! std::fs::create_dir_all(&journals)?;
+//! let lines = "{\"event\":\"Fileheader\"}\r\n{\"event\":\"Music\"}\r\n{\"event\":\"unfini";
+//! std::fs::write(journals.join("Journal.3311-02-03T040506.01.log"), lines)?;
+//!
+//! let mut store = Store::open(&folder.join("state"))?;
+//! store.enroll("synthetic-collector")?;
+//! // The game is still writing the last line, so it stays for the next time.
+//! assert_eq!(store.capture(&journals, 2 * 1024 * 1024)?, 2);
+//!
+//! let batch = store.next_batch()?.expect("two records wait");
+//! // Here the batch goes to the server, which answers with a receipt.
+//! let receipt = BatchReceipt {
+//!     schema_version: SCHEMA_VERSION,
+//!     batch_id: batch.batch_id.clone(),
+//!     accepted: batch.records.iter().map(|record| record.event_id.clone()).collect(),
+//!     duplicates: vec![],
+//!     rejected: vec![],
+//!     received_through: 2,
+//!     processed_through: 2,
+//! };
+//! store.acknowledge(&batch, &receipt)?;
+//! assert!(store.next_batch()?.is_none());
+//! # drop(store);
+//! # std::fs::remove_dir_all(folder)?;
+//! # Ok::<(), anyhow::Error>(())
+//! ```
+//!
+//! # Where a record is safe
+//!
+//! A record is on the disk of the gaming PC from `capture` until the receipt. The server
+//! confirms it only after it has written it to its own disk, in the format of the crate
+//! `edd-journal-archive`. The crates `edd-commander` and `edd-private-journal` work with
+//! these files. They belong to the server's side, and the collector does not use them.
 use anyhow::{Context, Result, bail, ensure};
 use edd_journal_protocol::{
 	BatchReceipt, JournalBatch, JournalRecord, MAX_BATCH_BYTES, MAX_BATCH_RECORDS,
@@ -15,13 +114,19 @@ use std::{
 use uuid::Uuid;
 mod companion;
 
+/// The highest limit that [`Store::capture`] accepts for the size of the spool: 64 MiB.
+///
+/// The lowest is 2 MiB, and [`run_cli`] uses 16 MiB unless it is told otherwise.
 pub const MAX_SPOOL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = MAX_SPOOL_BYTES + 64 * 1024;
 const MAX_DIRECTORY_ENTRIES: usize = 100_000;
 const MAX_SNAPSHOT_FILES: usize = 256;
 
-/// A matching, otherwise valid receipt classified no sent records. Retrying is
-/// safe because no acknowledgement, cursor or rejection state was changed.
+/// The error of [`Store::acknowledge`] for a receipt that is valid but mentions none of
+/// the records.
+///
+/// Nothing changed, so the same records can be sent again. Use [`anyhow::Error::is`] to
+/// tell it from other errors.
 #[derive(Debug)]
 pub struct NoProgressReceipt;
 impl std::fmt::Display for NoProgressReceipt {
@@ -110,17 +215,32 @@ impl Checkpoint {
 	}
 }
 
+/// What a [`Store`] remembers. Get it with [`Store::state`].
+///
+/// It contains private journal lines, so do not write it to a log.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct State {
+	/// The ID under which the server knows the collector. It is a random UUID until
+	/// [`Store::enroll`] sets it.
 	pub collector_id: String,
+	/// Identifies the stream that the records of this store belong to. It is a random
+	/// UUID that is made up with the state directory and never changes.
 	pub stream_id: String,
-	/// The Frontier ID of the only commander whose lines belong here. A store from
-	/// before the collector was paired has none, and takes every line.
+	/// The Frontier ID of the commander that this store is for. [`run_cli`] puts only
+	/// their lines into it.
+	///
+	/// `None` if the collector was never paired, so that every line belongs here, or if
+	/// no journal file has named a commander yet.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub commander: Option<String>,
 	next_sequence: u64,
 	files: BTreeMap<String, Checkpoint>,
+	/// The spool: records that the server has not confirmed yet, in the order of their
+	/// numbers.
 	pub pending: Vec<JournalRecord>,
+	/// Companion files that the server has not confirmed yet, by file name. There is at
+	/// most one version of each. Only [`run_cli`] reads such files, so otherwise this
+	/// stays empty.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub companion_pending: BTreeMap<String, edd_journal_protocol::CompanionSnapshot>,
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -199,6 +319,14 @@ impl Default for State {
 	}
 }
 
+/// An open state directory of a collector. See the [crate documentation](crate) for how
+/// to use it.
+///
+/// No other `Store` can open the directory until this one is dropped.
+///
+/// A store can be *paused*, by [`set_paused`](Self::set_paused), or *blocked*, after the
+/// server refused a record. In both cases capturing, making a batch and acknowledging a
+/// receipt return an error.
 pub struct Store {
 	directory: PathBuf,
 	generation: u64,

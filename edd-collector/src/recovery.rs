@@ -1,17 +1,25 @@
 //! Explicit rejected-record recovery.
 use super::{Context, HashSet, MAX_BATCH_RECORDS, Result, Store, Uuid, ensure};
 impl Store {
+	/// Whether somebody paused this store with [`set_paused`](Self::set_paused).
 	#[must_use]
 	pub fn is_paused(&self) -> bool {
 		self.state.paused
 	}
 
-	/// Explicit offline control under the existing exclusive state lock.
-	/// Retains enrollment, raw records, cursors and rejection diagnostics.
+	/// Stops this store from capturing and sending, or lets it go on.
+	///
+	/// This is remembered in the state directory, so it also holds after a restart.
+	/// Nothing in the spool is lost. A store that is blocked because the server refused a
+	/// record stays blocked when it is resumed.
+	///
+	/// The result is a JSON report. For example, `changed` is false if the store was
+	/// already paused or running as asked, and `pending_records` is the number of records
+	/// in the spool.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the pause state cannot be persisted.
+	/// Returns an error if the state cannot be written.
 	pub fn set_paused(&mut self, paused: bool) -> Result<serde_json::Value> {
 		let changed = self.state.paused != paused;
 		if changed {
@@ -53,7 +61,12 @@ impl Store {
 		Ok(())
 	}
 
-	/// Transport diagnostics deliberately omit raw lines, file paths and server text.
+	/// Describes the store as JSON, for a person who looks for a problem.
+	///
+	/// For example, it has the number of unsent records, whether the store is paused or
+	/// blocked, and which records the server refused and why. It has no journal lines and
+	/// no paths. `source_health` counts journal files that were read before and then went
+	/// missing or were replaced.
 	#[must_use]
 	pub fn status(&self) -> serde_json::Value {
 		serde_json::json!({
@@ -75,12 +88,22 @@ impl Store {
 		})
 	}
 
-	/// Clear only a matching diagnostic block; no raw record/cursor is removed or changed.
+	/// Lets the store send records again that the server refused.
+	///
+	/// `expected` is the `id` of the `rejection` in [`status`](Self::status), so that
+	/// only a refusal that somebody has looked at is cleared. Solve its cause first,
+	/// otherwise the server refuses the records again. They stay in the spool, unchanged.
+	///
+	/// A record cannot be skipped. Of the
+	/// [reasons](edd_journal_protocol::RecordRejection::reason), only
+	/// `sequence_gap_too_large` can go away by itself.
+	///
+	/// The result is a JSON report.
 	///
 	/// # Errors
 	///
-	/// Returns an error if rejection evidence does not match the pending blocked delivery, or the
-	/// recovery state cannot be persisted.
+	/// Returns an error if the store is not blocked, if `expected` is another ID, or if
+	/// the state cannot be written.
 	pub fn retry_rejections(&mut self, expected: Uuid) -> Result<serde_json::Value> {
 		let report = self
 			.state

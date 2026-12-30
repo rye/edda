@@ -10,37 +10,56 @@ use std::path::Path;
 use uuid::Uuid;
 const MIGRATION: &str = include_str!("../../migrations/0031_commander_abandoned_builds.sql");
 
+/// How far a generation had come when an operator planned to give it up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationAbortCheckpoint {
+	/// The last record in its checkpoint, as a decimal number.
 	pub processed_through: String,
+	/// The [prefix hash](crate::Locator::prefix_sha256) of that record.
 	pub prefix_sha256: String,
+	/// The SHA-256 of the checkpoint, in lowercase hexadecimal.
 	pub state_sha256: String,
+	/// The size of the checkpoint in bytes.
 	pub payload_bytes: u32,
 }
+/// A generation that a plan gives up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationAbortCandidate {
+	/// The ID of the generation.
 	pub generation_id: Uuid,
+	/// The version of the parser that it was created for.
 	pub parser_version: u32,
+	/// The version of the reducer that it was created for.
 	pub reducer_version: u32,
+	/// Its checkpoint, or `None` if it was never saved.
 	pub checkpoint: Option<GenerationAbortCheckpoint>,
 }
+/// Which generations to give up, as [`plan_generation_abort`] found them.
+///
+/// Look at its `candidates`, then give it to [`abort_building_generations`] unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationAbortPlan {
+	/// The version of this format. Always 1.
 	pub version: u32,
+	/// The situation in which the plan was made.
 	pub fence: GenerationFence,
+	/// One to three generations.
 	pub candidates: Vec<GenerationAbortCandidate>,
+	/// A digest of the plan, in lowercase hexadecimal. The database computes it, and
+	/// refuses a plan that was changed.
 	pub sha256: String,
 }
 impl GenerationAbortPlan {
-	/// Checks the fence and the candidates of the plan.
+	/// Checks that the fields have valid values. It does not ask the database whether
+	/// they are still true, and does not compute the digest again.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the abort intent has invalid identifiers, bounds, or authorization
-	/// evidence.
+	/// Returns an error if a field is not valid, if there are no or more than three
+	/// generations, or if one is named twice.
 	pub fn validate(&self) -> Result<()> {
 		self.fence.validate()?;
 		candidate_ids(
@@ -117,12 +136,18 @@ pub(crate) async fn install(db: &mut PgConnection) -> Result<()> {
 		}
 	}
 }
-/// Installs what the database needs to abort unfinished generations, and returns the usage.
+/// Prepares the database for giving up unfinished generations, and returns how many there
+/// are.
+///
+/// It is needed once, after
+/// [`setup_generation_lifecycle`](crate::setup_generation_lifecycle). Repeating it
+/// changes nothing. It is an [audited operation](crate#audited-operations) on the archive
+/// in `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the limits are invalid, another writer session is active, the
-/// archive or the database fails its audit, or what aborts generations cannot be installed.
+/// Returns an error if a requirement of an audited operation is not met, if the earlier
+/// setup is missing, or if the database cannot be changed.
 pub async fn setup_generation_abort(
 	db: &mut PgConnection,
 	path: &Path,
@@ -132,12 +157,15 @@ pub async fn setup_generation_abort(
 		lifecycle(db, path, limits, Action::SetupAbort).await?,
 	)?)
 }
-/// Plans to abort some unfinished generations, without changing them.
+/// Plans to give up some generations that are still being built. It changes nothing yet.
+///
+/// `ids` has one to three of them. It is an [audited operation](crate#audited-operations)
+/// on the archive in `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the supplied generation or expected state is invalid, or the database
-/// cannot create the plan.
+/// Returns an error if a generation is not being built, if [`setup_generation_abort`] was
+/// not done, or if a requirement of an audited operation is not met.
 pub async fn plan_generation_abort(
 	db: &mut PgConnection,
 	path: &Path,
@@ -151,12 +179,18 @@ pub async fn plan_generation_abort(
 	plan.validate()?;
 	Ok(plan)
 }
-/// Aborts the unfinished generations of a plan.
+/// Gives up the generations of a plan, and deletes their checkpoints.
+///
+/// They cannot be continued, but stay on record. It is an [audited
+/// operation](crate#audited-operations) on the archive in `path`.
+///
+/// The result is a JSON report. Its `status` is `aborted`, or `coalesced` if the same
+/// plan was carried out before.
 ///
 /// # Errors
 ///
-/// Returns an error if the operation or its fence is invalid, or the database refuses the
-/// requested generation change.
+/// Returns an error if the plan is invalid or the situation is no longer the one in its
+/// fence, or if a requirement of an audited operation is not met.
 pub async fn abort_building_generations(
 	db: &mut PgConnection,
 	path: &Path,

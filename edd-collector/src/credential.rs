@@ -1,13 +1,17 @@
 //! Bounded credential input without following the final path component.
 use super::{Context, OpenOptions, Path, Read, Result, ensure, fs};
 
-/// Read a stable regular credential file; never include its path or value in errors.
-/// Existing permission policy is unchanged; deployment must protect the parent directory.
+/// Reads the secret with which a collector that is not paired signs in to the server.
+///
+/// Spaces and line breaks around it are removed. The rest must be 24 to 4,096 visible
+/// ASCII characters. Errors contain neither the secret nor the path. The permissions of
+/// the file are not checked.
 ///
 /// # Errors
 ///
-/// Returns an error if the credential cannot be read as a stable bounded regular file, or its
-/// encoding is invalid.
+/// Returns an error if the file cannot be read, is not a regular file (for example a
+/// symbolic link), is larger than 4,096 bytes, changes while it is read, or has other
+/// content.
 pub fn read_credential_file(path: &Path) -> Result<String> {
 	let before = fs::symlink_metadata(path).context("cannot inspect collector credential file")?;
 	ensure!(

@@ -30,11 +30,15 @@ async fn bound(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
-/// Brings the base of the commander schema up to date.
+/// Creates the tables, or adds what an older version of them lacks.
+///
+/// They are in the schema `edda_commander`. This is only the base: functions such as
+/// [`setup_generation_lifecycle`](crate::setup_generation_lifecycle) add more.
 ///
 /// # Errors
 ///
-/// Returns an error if a schema migration or database operation fails.
+/// Returns an error if the tables were created by a version of Eddington that defines
+/// them differently, or if a database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	bound(&mut tx).await?;
@@ -69,12 +73,16 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	tx.commit().await?;
 	Ok(())
 }
-/// Explicit operator bootstrap configuration. Never called by default Store.
+/// Adds a commander to the database, and makes the connection work with that commander.
+///
+/// The same profile again changes nothing. A database holds one commander, unless
+/// [`setup_several_commanders`](crate::setup_several_commanders) was done.
 ///
 /// # Errors
 ///
-/// Returns an error if the profile is invalid, conflicts with the immutable authority, or
-/// cannot be written.
+/// Returns an error if the profile is invalid, if it differs from the one that is stored
+/// under its ID, if the database has no room for another commander, or if a database
+/// operation fails.
 pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile) -> Result<Value> {
 	profile.validate()?;
 	let raw = serde_json::to_value(profile)?;
@@ -116,11 +124,15 @@ pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile
 	tx.commit().await?;
 	Ok(json!({"configured":true,"default_api_activated":false,"raw_content_copied":false}))
 }
-/// Reads the profile of the commander.
+/// Reads the profile of the commander that the connection works with.
+///
+/// Only an operator can do this. The server gets the profile from
+/// [`OnlineArchive::profile`](crate::OnlineArchive::profile).
 ///
 /// # Errors
 ///
-/// Returns an error if the profile is missing, malformed, or cannot be queried.
+/// Returns an error if there is no commander, if none of several was chosen, if the
+/// database user is not an operator, or if the query fails.
 pub async fn read_profile(db: &mut PgConnection) -> Result<CommanderProfile> {
 	let raw: Value =
 		sqlx::query_scalar("SELECT configuration FROM edda_commander.profile WHERE singleton")
@@ -131,25 +143,49 @@ pub async fn read_profile(db: &mut PgConnection) -> Result<CommanderProfile> {
 	Ok(profile)
 }
 
+/// An archive file, as the index knows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactDescriptor {
+	/// Which kind of file it is. This also tells its folder.
 	pub kind: ArtifactKind,
+	/// The name of the file, without the folder.
 	pub key: String,
+	/// The SHA-256 of the whole file, in lowercase hexadecimal.
 	pub sha256: String,
+	/// The size of the file in bytes.
 	pub bytes: u64,
+	/// How many records are in the file: 1 to 256, and 1 for a legacy file.
 	pub records: u32,
 }
+/// What the index knows about a record. The journal line itself is not part of it.
+///
+/// The fields that are numbers in a
+/// [`JournalRecord`](edd_journal_protocol::JournalRecord) are decimal text here, because
+/// they can be too large for a JSON number.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordMetadata {
+	/// The number of the record in its stream, in decimal.
 	pub sequence: String,
+	/// Identifies the record:
+	/// [`JournalRecord::event_id`](edd_journal_protocol::JournalRecord::event_id).
 	pub event_id: String,
+	/// Identifies the journal file: the bytes of
+	/// [`JournalRecord::file_id`](edd_journal_protocol::JournalRecord::file_id) in
+	/// lowercase hexadecimal. The original can have characters that PostgreSQL does not
+	/// store in text.
 	pub file_id_hex: String,
+	/// How many bytes of the journal file come before the line, in decimal.
 	pub byte_offset: String,
+	/// When the server received the record, in Unix seconds by its own clock, in decimal.
 	pub received_at_unix: String,
+	/// The length of the journal line in bytes, with its line ending.
 	pub raw_bytes: u32,
+	/// The SHA-256 of the [`StoredRecord`] as JSON, in lowercase hexadecimal. So it also
+	/// covers when the record was received.
 	pub record_sha256: String,
+	/// The place of the record in its archive file. The first is 0.
 	pub record_index: u32,
 }
 pub(crate) fn sha(bytes: impl AsRef<[u8]>) -> String {
@@ -163,12 +199,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 	}
 	output
 }
-/// Describes a record of an archive file, for the index in the database.
+/// Checks a record and describes it for the index. `index` is its place in the archive
+/// file, from 0 to 255.
 ///
 /// # Errors
 ///
-/// Returns an error if the stored record identity, sequence, offset, or raw bytes are
-/// invalid.
+/// Returns an error if `index` is too large, or if the record is not valid: for example,
+/// if its number is 0, the line is too long or has no line ending, or the `event_id` does
+/// not fit the content.
 pub fn record_metadata(record: &StoredRecord, index: u32) -> Result<RecordMetadata> {
 	let r = &record.record;
 	ensure!(
@@ -197,16 +235,25 @@ pub fn record_metadata(record: &StoredRecord, index: u32) -> Result<RecordMetada
 /// What [`index_artifact`] did with the records of an artifact.
 #[derive(Debug, Deserialize)]
 pub struct IndexedArtifact {
+	/// Records that are new in the index.
 	pub indexed: u64,
 	/// Records that the index had already.
 	pub duplicates: u64,
 }
-/// Adds an archive file and its records to the index in the database.
+/// Adds an archive file and its records to the index.
+///
+/// It takes 1 to 256 records, and all of them must be in the file. The file itself is not
+/// read, so compare it with `artifact` before.
+/// [`bootstrap_archive`](crate::bootstrap_archive) does this for a whole archive.
+///
+/// After [`prepare_api`](crate::prepare_api) only an operator can use it. The server adds
+/// records with [`OnlineArchive::append`](crate::OnlineArchive::append).
 ///
 /// # Errors
 ///
-/// Returns an error if the artifact or metadata is invalid, or the database rejects the index
-/// operation.
+/// Returns an error, for example, if there are too many records, if a known record or
+/// file differs from what the index has, if a limit of the profile would be exceeded, or
+/// if a database operation fails.
 pub async fn index_artifact(
 	db: &mut PgConnection,
 	artifact: &ArtifactDescriptor,
@@ -239,19 +286,28 @@ pub async fn index_artifact(
 		}
 	}
 }
-/// How far the records run without a gap, after [`advance_receipt`].
+/// How far the chain of prefix hashes goes, after a call of [`advance_receipt`].
 #[derive(Debug, Deserialize)]
 pub struct ReceiptProgress {
-	/// Records added to the run by this call. None are left to add once it is 0.
+	/// How many records this call added to the chain. If it is 0, there is none left to
+	/// add.
 	pub advanced: u32,
+	/// The last record in the chain, as a decimal number, or `0` if it is empty. This is
+	/// what [`ReceiptStatus`](crate::ReceiptStatus) calls `hashed_through`.
 	pub received_through: String,
+	/// Whether the index has records after the end of the chain. If `advanced` is 0, a
+	/// record before them is missing. Otherwise more calls may reach them.
 	pub transport_gap: bool,
 }
-/// Extends the received range by up to `max_records` records that follow it without a gap.
+/// Extends the chain of prefix hashes by up to `max_records` records, 1 to 256.
+///
+/// A checkpoint can only move over records that are in the chain, so [`raw_page`] returns
+/// no others. The [crate documentation](crate#how-far-the-journal-has-come) explains the
+/// chain.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested bound is invalid or the database operation fails.
+/// Returns an error if `max_records` is out of range or the database operation fails.
 pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<ReceiptProgress> {
 	ensure!(
 		(1..=256).contains(&max_records),
@@ -274,27 +330,49 @@ pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<
 		}
 	}
 }
-/// Where one record is stored, with the digests that prove its content and its
-/// place in the received sequence. A row of `edda_commander.raw_page`.
+/// Where a record is stored, with the digests that prove its content and its place in the
+/// stream.
+///
+/// [`raw_page`] returns it. It has the fields of the record's [`RecordMetadata`], those
+/// of the [`ArtifactDescriptor`] of its file, and the prefix hash.
 #[derive(Debug, Deserialize)]
 pub struct Locator {
+	/// As [`RecordMetadata::sequence`].
 	pub sequence: String,
+	/// As [`RecordMetadata::event_id`].
 	pub event_id: String,
+	/// As [`RecordMetadata::file_id_hex`].
 	pub file_id_hex: String,
+	/// As [`RecordMetadata::byte_offset`].
 	pub byte_offset: String,
+	/// As [`RecordMetadata::received_at_unix`].
 	pub received_at_unix: String,
+	/// As [`RecordMetadata::raw_bytes`].
 	pub raw_bytes: u32,
+	/// As [`RecordMetadata::record_sha256`].
 	pub record_sha256: String,
+	/// As [`RecordMetadata::record_index`].
 	pub record_index: u32,
+	/// The kind of the file: [`ArtifactDescriptor::kind`].
 	pub artifact_kind: ArtifactKind,
+	/// The name of the file: [`ArtifactDescriptor::key`].
 	pub artifact_key: String,
+	/// The prefix hash of this record, in lowercase hexadecimal. It covers all records
+	/// from the first to this one. [`save_checkpoint`](crate::save_checkpoint) asks for
+	/// it.
 	pub prefix_sha256: String,
+	/// The digest of the file: [`ArtifactDescriptor::sha256`].
 	pub artifact_sha256: String,
+	/// The size of the file: [`ArtifactDescriptor::bytes`].
 	pub artifact_bytes: u64,
+	/// How many records the file has: [`ArtifactDescriptor::records`].
 	pub artifact_records: u32,
 }
 impl Locator {
-	/// Whether `record` is the record this locator was indexed for.
+	/// Whether `record` describes the same record as this locator.
+	///
+	/// It compares all fields of the metadata, but not the file. So it can tell whether
+	/// an archive file still has what was indexed.
 	#[must_use]
 	pub fn matches(&self, record: &RecordMetadata) -> bool {
 		// Naming every field makes a new one a compile error here.
@@ -318,12 +396,15 @@ impl Locator {
 			&& self.record_index == *record_index
 	}
 }
-/// Locators of the records that follow `after`, in sequence order.
+/// Finds the records after number `after`, in the order of the stream. Use 0 to begin at
+/// the first.
+///
+/// It returns at most `max_records`, 1 to 256, and fewer if their lines have more than 4
+/// MiB together. The list is empty if the chain of [`advance_receipt`] ends at `after`.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested bound is invalid, the database operation fails, or a row
-/// does not have the expected keys and types.
+/// Returns an error if `max_records` is out of range, or if the database query fails.
 pub async fn raw_page(db: &mut PgConnection, after: u64, max_records: u32) -> Result<Vec<Locator>> {
 	ensure!(
 		(1..=256).contains(&max_records),

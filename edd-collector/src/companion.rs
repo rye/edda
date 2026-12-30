@@ -129,12 +129,15 @@ impl Store {
 		Ok(captured)
 	}
 
-	/// Removes a companion file from the spool after the server has stored it.
+	/// Drops a companion file from the spool after the server has stored it.
+	///
+	/// `name` and `sha256` come from the server's answer. The same content is not
+	/// captured again as long as the file does not change.
 	///
 	/// # Errors
 	///
-	/// Returns an error if receipt evidence differs from pending input or the updated spool
-	/// cannot be persisted.
+	/// Returns an error if the store is paused or blocked, if no version of the file
+	/// waits or it has another digest, or if the state cannot be written.
 	pub fn acknowledge_companion(&mut self, name: &str, sha256: &str) -> Result<()> {
 		self.ensure_unblocked()?;
 		let snapshot = self

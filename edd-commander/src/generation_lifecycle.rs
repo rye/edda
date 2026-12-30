@@ -9,28 +9,48 @@ use sqlx::{Connection, PgConnection};
 use std::{collections::BTreeSet, path::Path};
 use uuid::Uuid;
 const MIGRATION: &str = include_str!("../../migrations/0030_commander_checkpoint_lifecycle.sql");
+/// How many generations of a commander there may be.
+///
+/// [`configure_generation_policy`] changes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationPolicy {
+	/// The version of this format. Always 1.
 	pub version: u32,
+	/// How often the policy was changed. 0 for the default one.
 	pub revision: u64,
+	/// Whether an operator has set the limits. Otherwise both are 4.
 	pub configured: bool,
+	/// How many generations may have a checkpoint in the database: 1 to 4. Those that are
+	/// being built count from the start.
 	pub resident_limit: u32,
+	/// How many generations there may be in total: 1 to 128. Retired and aborted ones
+	/// count too, since a generation is never forgotten, even if its checkpoint was
+	/// deleted.
+	///
+	/// Each parser upgrade and each rebind needs one more. If the limit is reached, raise
+	/// it. After 128 generations neither is possible any longer.
 	pub metadata_limit: u32,
+	/// A digest of the other fields, in lowercase hexadecimal. The database computes it.
 	pub sha256: String,
 }
+/// Names one exact version of a [`GenerationPolicy`], to notice if it changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationPolicyFence {
+	/// As [`GenerationPolicy::revision`].
 	pub revision: u64,
+	/// As [`GenerationPolicy::sha256`].
 	pub sha256: String,
 }
 impl GenerationPolicy {
-	/// Checks the limits of the policy, and that its checksum is well-formed.
+	/// Checks the limits and the form of the digest. It does not compute the digest
+	/// again.
 	///
 	/// # Errors
 	///
-	/// Returns an error if a limit, the revision or the form of the checksum is invalid.
+	/// Returns an error if a field is outside its range or the fields contradict each
+	/// other.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1
@@ -51,6 +71,7 @@ impl GenerationPolicy {
 		);
 		Ok(())
 	}
+	/// The revision and the digest of this policy.
 	#[must_use]
 	pub fn fence(&self) -> GenerationPolicyFence {
 		GenerationPolicyFence {
@@ -59,56 +80,100 @@ impl GenerationPolicy {
 		}
 	}
 }
+/// How many generations a commander has, and how much space their checkpoints take.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationUsage {
+	/// All generations. The policy limits this by [`GenerationPolicy::metadata_limit`].
 	pub total_metadata: u32,
+	/// Those that are neither aborted nor have lost their checkpoint. The policy limits
+	/// this by [`GenerationPolicy::resident_limit`].
 	pub resident_generations: u32,
+	/// Retired ones whose checkpoint was deleted by [`reclaim_generation_checkpoints`].
 	pub pruned_checkpoints: u32,
+	/// The size of all checkpoints in the database, in bytes.
 	pub resident_payload_bytes: u64,
+	/// Those that an operator gave up. `None` if
+	/// [`setup_generation_abort`](crate::setup_generation_abort) was not done, so that
+	/// there can be none.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub aborted_generations: Option<u32>,
 }
+/// The situation in which a change of the generations was planned.
+///
+/// A plan contains it. The database compares it when the plan is carried out, and refuses
+/// if anything is different. So get a new plan if records were processed in the meantime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationFence {
+	/// The authority, with the active generation.
 	pub authority: ApiAuthority,
+	/// The policy that applied.
 	pub policy: GenerationPolicy,
+	/// The last record in the active checkpoint, as a decimal number.
 	pub active_through: String,
+	/// The [prefix hash](crate::Locator::prefix_sha256) of that record.
 	pub active_prefix_sha256: String,
+	/// The SHA-256 of the active checkpoint, in lowercase hexadecimal.
 	pub active_state_sha256: String,
 }
+/// What [`generation_lifecycle_status`] returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationLifecycleStatus {
+	/// The present situation, for a [`GenerationPolicyRequest`].
 	pub fence: GenerationFence,
+	/// How many generations there are.
 	pub usage: GenerationUsage,
 }
+/// New limits for the generations, for [`configure_generation_policy`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationPolicyRequest {
+	/// The version of this format. It must be 1.
 	pub version: u32,
+	/// The situation for which the limits were chosen. It comes from
+	/// [`generation_lifecycle_status`].
 	pub fence: GenerationFence,
+	/// The new [`GenerationPolicy::resident_limit`].
 	pub resident_limit: u32,
+	/// The new [`GenerationPolicy::metadata_limit`].
 	pub metadata_limit: u32,
 }
+/// A retired generation whose checkpoint a plan deletes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationReclaimCandidate {
+	/// The ID of the generation.
 	pub generation_id: Uuid,
+	/// The version of the parser that it was created for.
 	pub parser_version: u32,
+	/// The version of the reducer that it was created for.
 	pub reducer_version: u32,
+	/// The last record in its checkpoint, as a decimal number.
 	pub processed_through: String,
+	/// The [prefix hash](crate::Locator::prefix_sha256) of that record.
 	pub prefix_sha256: String,
+	/// The SHA-256 of the checkpoint, in lowercase hexadecimal.
 	pub state_sha256: String,
+	/// The size of the checkpoint in bytes, which is what deleting it frees.
 	pub payload_bytes: u32,
 }
+/// Which checkpoints to delete, as [`plan_generation_reclaim`] found them.
+///
+/// Look at its `candidates`, then give it to [`reclaim_generation_checkpoints`]
+/// unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationReclaimPlan {
+	/// The version of this format. Always 1.
 	pub version: u32,
+	/// The situation in which the plan was made.
 	pub fence: GenerationFence,
+	/// One to three generations.
 	pub candidates: Vec<GenerationReclaimCandidate>,
+	/// A digest of the plan, in lowercase hexadecimal. The database computes it, and
+	/// refuses a plan that was changed.
 	pub sha256: String,
 }
 pub(crate) fn digest(value: &str) -> bool {
@@ -118,11 +183,12 @@ pub(crate) fn digest(value: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl GenerationFence {
-	/// Checks the policy, the authority and the checkpoint that the fence names.
+	/// Checks that the fields have valid values. It does not ask the database whether
+	/// they are still true.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the policy, the authority or the checkpoint is invalid.
+	/// Returns an error if a field is not valid.
 	pub fn validate(&self) -> Result<()> {
 		self.policy.validate()?;
 		ensure!(
@@ -139,11 +205,13 @@ impl GenerationFence {
 	}
 }
 impl GenerationReclaimPlan {
-	/// Checks the fence and the candidates of the plan.
+	/// Checks that the fields have valid values. It does not ask the database whether
+	/// they are still true, and does not compute the digest again.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the fence, a candidate or the checksum is invalid.
+	/// Returns an error if a field is not valid, if there are no or more than three
+	/// generations, or if one is named twice.
 	pub fn validate(&self) -> Result<()> {
 		self.fence.validate()?;
 		let ids = self
@@ -187,12 +255,14 @@ pub(crate) async fn installed(db: &mut PgConnection) -> Result<bool> {
 	.fetch_one(db)
 	.await?)
 }
-/// Reads the policy for generations, or the default one before the setup.
+/// Reads the policy for generations.
+///
+/// Before [`setup_generation_lifecycle`] this is the default one.
 ///
 /// # Errors
 ///
-/// Returns an error if the database cannot supply valid generation policy or inventory
-/// evidence.
+/// Returns an error if the connection has a transaction open that `SQLx` did not begin,
+/// or if the policy cannot be read.
 pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -213,12 +283,12 @@ pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy
 		}
 	}
 }
-/// Counts the generations and what their checkpoints take.
+/// Counts the generations and the size of their checkpoints.
 ///
 /// # Errors
 ///
-/// Returns an error if the database cannot supply valid generation policy or inventory
-/// evidence.
+/// Returns an error if the connection has a transaction open that `SQLx` did not begin,
+/// or if the counts cannot be read or are beyond what any policy allows.
 pub async fn generation_usage(db: &mut PgConnection) -> Result<GenerationUsage> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -346,13 +416,18 @@ pub(crate) async fn lifecycle(
     }.await;
 	lock.release(db, result).await
 }
-/// Data-owning ports. Runtime wrappers perform the required role/ACL preaudit.
+/// Prepares the database for limits on generations and for deleting checkpoints, and
+/// returns the policy that applies.
+///
+/// Call it once, before [`generation_lifecycle_status`], [`configure_generation_policy`],
+/// [`plan_generation_reclaim`] and [`reclaim_generation_checkpoints`]. Repeating it
+/// changes nothing. It is an [audited operation](crate#audited-operations) on the archive
+/// in `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the limits are invalid, another writer session is active, the
-/// archive or the database fails its audit, or the lifecycle of generations cannot be
-/// installed.
+/// Returns an error if a requirement of an audited operation is not met, or if the
+/// database cannot be changed.
 pub async fn setup_generation_lifecycle(
 	db: &mut PgConnection,
 	path: &Path,
@@ -363,12 +438,16 @@ pub async fn setup_generation_lifecycle(
 	policy.validate()?;
 	Ok(policy)
 }
-/// Reads the fence for a change of the generations, and how much is in use.
+/// Reads how many generations there are, and the [`GenerationFence`] for a change of the
+/// policy.
+///
+/// It is an [audited operation](crate#audited-operations) on the archive in `path`. To
+/// read only the numbers, [`generation_usage`] is enough.
 ///
 /// # Errors
 ///
-/// Returns an error if the database cannot supply valid generation policy or inventory
-/// evidence.
+/// Returns an error if a requirement of an audited operation is not met, or if
+/// [`setup_generation_lifecycle`] was not done.
 pub async fn generation_lifecycle_status(
 	db: &mut PgConnection,
 	path: &Path,
@@ -379,12 +458,19 @@ pub async fn generation_lifecycle_status(
 	status.fence.validate()?;
 	Ok(status)
 }
-/// Changes how many generations, and how many with a saved state, may exist.
+/// Changes how many generations there may be, and returns the new policy.
+///
+/// The limits cannot be lower than what is in use already. It is an [audited
+/// operation](crate#audited-operations) on the archive in `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the policy is invalid or the database rejects its revision or
-/// configuration.
+/// Returns an error, for example, if
+///
+/// - a requirement of an audited operation is not met, or [`setup_generation_lifecycle`]
+///   was not done,
+/// - a limit is out of range or below the present number,
+/// - the situation is no longer the one in `request.fence`.
 pub async fn configure_generation_policy(
 	db: &mut PgConnection,
 	path: &Path,
@@ -404,12 +490,17 @@ pub async fn configure_generation_policy(
 	policy.validate()?;
 	Ok(policy)
 }
-/// Plans to delete the saved checkpoint states of some generations, without changing them.
+/// Plans to delete the checkpoints of some retired generations. It deletes nothing yet.
+///
+/// `ids` has one to three generations. They must be retired and still have a checkpoint,
+/// and must not be part of the rebind or parser upgrade that led to the present
+/// authority. It is an [audited operation](crate#audited-operations) on the archive in
+/// `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the supplied generation or expected state is invalid, or the database
-/// cannot create the plan.
+/// Returns an error if a generation does not qualify, if [`setup_generation_lifecycle`]
+/// was not done, or if a requirement of an audited operation is not met.
 pub async fn plan_generation_reclaim(
 	db: &mut PgConnection,
 	path: &Path,
@@ -422,12 +513,19 @@ pub async fn plan_generation_reclaim(
 	plan.validate()?;
 	Ok(plan)
 }
-/// Deletes the saved states of a plan's checkpoints, but keeps their checksums on record.
+/// Deletes the checkpoints of a plan.
+///
+/// The generations themselves stay on record with their digests. The state could be
+/// computed again from the archive, in a new generation. It is an [audited
+/// operation](crate#audited-operations) on the archive in `path`.
+///
+/// The result is a JSON report. Its `status` is `reclaimed`, or `coalesced` if the same
+/// plan was carried out before.
 ///
 /// # Errors
 ///
-/// Returns an error if the operation or its fence is invalid, or the database refuses the
-/// requested generation change.
+/// Returns an error if the plan is invalid or the situation is no longer the one in its
+/// fence, or if a requirement of an audited operation is not met.
 pub async fn reclaim_generation_checkpoints(
 	db: &mut PgConnection,
 	path: &Path,

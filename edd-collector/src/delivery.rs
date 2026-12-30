@@ -5,11 +5,17 @@ use super::{
 	Store, Uuid, ensure,
 };
 impl Store {
-	/// Builds the next batch from the pending records, or returns `None` if there are none.
+	/// Puts the oldest records of the spool into a batch, or returns `None` if the spool
+	/// is empty.
+	///
+	/// The batch has as many records as the protocol allows. The spool does not change.
+	/// So a second call returns the same records again, with another
+	/// [`JournalBatch::batch_id`].
 	///
 	/// # Errors
 	///
-	/// Returns an error if the pending records cannot be represented as a valid delivery batch.
+	/// Returns an error if the store is paused or blocked, or if a single record is too
+	/// large for a batch.
 	pub fn next_batch(&self) -> Result<Option<JournalBatch>> {
 		self.ensure_unblocked()?;
 		if self.state.pending.is_empty() {
@@ -36,12 +42,22 @@ impl Store {
 		Ok(Some(batch))
 	}
 
-	/// Removes the pending records of a batch that the receipt confirms.
+	/// Drops the records that the server confirms from the spool.
+	///
+	/// `batch` is what was sent, and `receipt` is the answer to it. Records that the
+	/// receipt does not mention stay in the spool and are part of the next batch.
+	///
+	/// If the server refused a record, the confirmed ones are still dropped. The refused
+	/// ones stay, the store is blocked, and this returns an error. It goes on after
+	/// [`retry_rejections`](Self::retry_rejections).
 	///
 	/// # Errors
 	///
-	/// Returns an error if receipt evidence differs from pending input or the updated spool
-	/// cannot be persisted.
+	/// Returns [`NoProgressReceipt`] if the receipt mentions no record.
+	///
+	/// Returns another error, for example, if the store is paused or blocked, if the
+	/// server refused a record, if the receipt does not fit the batch or the batch does
+	/// not fit the spool, or if the state cannot be written.
 	pub fn acknowledge(&mut self, batch: &JournalBatch, receipt: &BatchReceipt) -> Result<()> {
 		self.ensure_unblocked()?;
 		ensure!(

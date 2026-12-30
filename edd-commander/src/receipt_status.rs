@@ -5,43 +5,59 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-/// The answer of `edda_commander.receipt_status()`.
+/// How far a commander's journal has come, and what is going on with it.
 ///
-/// A null value is `None`, but an absent key is an error. Otherwise a renamed
-/// key would read as "nothing pending" or "not bound yet".
+/// The [crate documentation](crate#how-far-the-journal-has-come) explains the numbers. In
+/// JSON they are decimal text. When this is read from JSON, a missing field is an error,
+/// except for `authority_upgrade_pending`. A field without a value is `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptStatus {
+	/// The ID of the [`ApiAuthority`](crate::ApiAuthority), or `None` before
+	/// [`prepare_api`](crate::prepare_api).
 	#[serde(deserialize_with = "nullable")]
 	pub authority_id: Option<Uuid>,
+	/// The commander:
+	/// [`CommanderProfile::profile_id`](crate::CommanderProfile::profile_id).
 	pub profile_id: Uuid,
+	/// The active generation, or `None` if there is none.
 	#[serde(deserialize_with = "nullable")]
 	pub generation_id: Option<Uuid>,
+	/// Which folder the archive is, or `None` before [`prepare_api`](crate::prepare_api).
 	#[serde(deserialize_with = "nullable")]
 	pub filesystem: Option<ArchiveIdentity>,
-	/// End of the received range that starts at sequence 1.
+	/// The last *received* record: all from 1 to this one are in the index.
 	#[serde(with = "decimal")]
 	pub receipt_through: u64,
-	/// End of the range covered by the chained prefix hash.
+	/// The last *hashed* record: all from 1 to this one are in the chain of prefix
+	/// hashes.
 	#[serde(with = "decimal")]
 	pub hashed_through: u64,
-	/// Highest received sequence, including those after a gap.
+	/// The highest record in the index, even if records before it are missing.
 	#[serde(with = "decimal")]
 	pub highest_sequence: u64,
-	/// End of the range applied to the active checkpoint.
+	/// The last *processed* record: all from 1 to this one are in the active checkpoint.
 	#[serde(with = "decimal")]
 	pub processed_through: u64,
+	/// The batch that [`OnlineArchive::append`](crate::OnlineArchive::append) has begun
+	/// but not finished. `None` if there is none.
 	#[serde(deserialize_with = "nullable")]
 	pub pending: Option<ReceiptIntent>,
-	/// Absent until the parser upgrade migration is installed.
+	/// Whether a parser upgrade was begun and not finished, or a rebind has changed the
+	/// authority and was not finished. `None` if
+	/// [`setup_parser_upgrade`](crate::setup_parser_upgrade) was not done.
+	///
+	/// While it is true, the server cannot store records. Repeat the upgrade with the
+	/// same plan, or the rebind with the same arguments.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub authority_upgrade_pending: Option<bool>,
 }
 
-/// Reads how far the records are received and applied, and what is pending.
+/// Reads how far the journal of the connection's commander has come.
 ///
 /// # Errors
 ///
-/// Returns an error if the status cannot be read or does not have the expected keys and types.
+/// Returns an error if there is no commander, or if the query fails or returns something
+/// unexpected.
 pub async fn receipt_status(db: &mut PgConnection) -> Result<ReceiptStatus> {
 	let value: Value = sqlx::query_scalar("SELECT edda_commander.receipt_status()")
 		.fetch_one(db)

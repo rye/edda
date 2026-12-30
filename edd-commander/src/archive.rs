@@ -229,13 +229,29 @@ async fn replay_parser_version(db: &mut PgConnection, generation: uuid::Uuid) ->
 	Ok(parser_version)
 }
 
-/// Restart resumes idempotently from the archive's beginning. Memory is one
-/// artifact and one locator page; no history-sized map/Vec is constructed.
+/// Indexes all files of an archive that exists already.
+///
+/// `path` is the archive folder. This runs while no program uses the archive, and locks
+/// it. It only reads the files. Records that are in the index already count once, so it
+/// can be repeated.
+///
+/// It works for at most `max_seconds`, 1 to 60, and then stops with an error. What it
+/// indexed so far stays. The next call reads all files from the start again, but has less
+/// to write. So if 60 seconds are not enough to read the whole archive, it cannot be
+/// indexed.
+///
+/// The result is a JSON report, with the number of files and of new records.
 ///
 /// # Errors
 ///
-/// Returns an error if archive inventory, file integrity, or resource bounds fail validation,
-/// or indexing fails.
+/// Returns an error, for example, if
+///
+/// - the time runs out, or a limit of the profile is reached,
+/// - the archive is in use, belongs to another collector or stream, or is a restored
+///   backup that was not rebound,
+/// - other users of the computer have access to the archive, or it contains an unexpected
+///   file,
+/// - a record is invalid or conflicts with one in the index.
 pub async fn bootstrap_archive(
 	db: &mut PgConnection,
 	path: &Path,
@@ -326,13 +342,29 @@ pub(crate) async fn bootstrap_locked(
 		json!({"status":"indexed_offline","artifacts":files,"archive_bytes":bytes,"new_indexed_records":indexed,"raw_content_copied":false,"default_api_activated":false}),
 	)
 }
-/// Builds an inactive generation from the archive, or goes on with one, without a change to
-/// the active state or the raw facts.
+/// Moves a generation that is being built through the archive, to the end of the received
+/// records.
+///
+/// It begins at the generation's checkpoint, or at the first record if there is none. The
+/// archive is locked meanwhile, but not changed, and neither is the active generation. A
+/// line that is not JSON counts as processed, but changes nothing in the commander's
+/// state.
+///
+/// It works for at most `max_seconds`, 1 to 60, and then stops with an error. It saves a
+/// checkpoint at least every 256 records, so repeated calls get to the end.
+///
+/// The result is a JSON report, with `replayed_records` and `processed_through`.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested generation or archive evidence is invalid, the replay
-/// exceeds a configured bound, or a database operation fails.
+/// Returns an error, for example, if
+///
+/// - the time runs out,
+/// - the generation does not exist or is not being built, or this program does not
+///   support its versions,
+/// - the archive cannot be used, as for [`bootstrap_archive`],
+/// - a file of the archive differs from the index,
+/// - the checkpoint exceeds the limits of the profile.
 pub async fn replay_generation(
 	db: &mut PgConnection,
 	path: &Path,
@@ -349,16 +381,22 @@ pub async fn replay_generation(
 	})
 	.await
 }
-/// Replays the archive into an inactive generation, with `parse` to read each record.
+/// Like [`replay_generation`], but `parse` turns each record into the event that changes
+/// the state.
+///
+/// `parse` returns the journal line as JSON, or `None` if it cannot be read. If it
+/// returns an error, the replay stops at the last saved checkpoint. The parser version of
+/// the generation is not checked. So this can also build a generation for a parser that
+/// this program does not have.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested generation or archive evidence is invalid, the replay
-/// exceeds a configured bound, or database or callback work fails.
+/// Returns an error if `parse` does, if this program does not support the reducer
+/// version, or for the other reasons of `replay_generation`.
 ///
 /// # Panics
 ///
-/// Panics if the database returns a row that does not match the expected replay schema.
+/// Panics if the database returns a row with other types than expected.
 pub async fn replay_generation_with<F>(
 	db: &mut PgConnection,
 	path: &Path,

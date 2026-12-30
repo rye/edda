@@ -37,57 +37,107 @@ const MIGRATIONS: [(i32, &str); 4] = [
 ];
 const INTENT: &str = ".commander-upgrade-intent";
 const SCRATCH: &str = ".commander-upgrade-authority.pending";
+/// A change to another active generation, usually one with a newer parser, as
+/// [`plan_parser_upgrade`] prepared it.
+///
+/// Look above all at the versions and at `through`, then give it to
+/// [`perform_parser_upgrade`] unchanged. It describes the situation in which it was made.
+/// If anything is different when it is carried out, for example because records were
+/// processed, it is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParserUpgradePlan {
+	/// The version of this format. Always 1.
 	pub version: u32,
+	/// A random ID of this upgrade.
 	pub operation_id: Uuid,
+	/// The authority that applies now, with the generation that is active now.
 	pub previous: ApiAuthority,
+	/// The authority that will apply, with the generation that will be active.
 	pub next: ApiAuthority,
+	/// The last record of the journal, as a decimal number. Both generations end there.
 	pub through: String,
+	/// The [prefix hash](crate::Locator::prefix_sha256) of that record.
 	pub prefix_sha256: String,
+	/// The SHA-256 of the present checkpoint, in lowercase hexadecimal.
 	pub previous_state_sha256: String,
+	/// The SHA-256 of the next generation's checkpoint, in lowercase hexadecimal.
 	pub target_state_sha256: String,
+	/// The parser version of the generation that is active now.
 	pub previous_parser: u32,
+	/// The reducer version of the generation that is active now.
 	pub previous_reducer: u32,
+	/// The parser version of the next generation. It is not lower than `previous_parser`.
 	pub target_parser: u32,
+	/// The reducer version of the next generation. An upgrade cannot change it.
 	pub target_reducer: u32,
+	/// How many generations there are, including both of these.
 	pub generation_count: u32,
+	/// A digest of the stored profile, in lowercase hexadecimal.
 	pub profile_sha256: String,
+	/// A digest of the stored role names, in lowercase hexadecimal.
 	pub roles_sha256: String,
+	/// Which [policy](crate::GenerationPolicy) applied.
 	pub policy_fence: GenerationPolicyFence,
+	/// How many records the index has.
 	pub indexed_records: u64,
+	/// The size of all journal lines together, in bytes.
 	pub raw_bytes: u64,
+	/// How many archive files the index has.
 	pub artifacts: u64,
+	/// The size of these files together, in bytes.
 	pub archive_bytes: u64,
+	/// A digest of the plan, in lowercase hexadecimal. The database computes it, and
+	/// refuses a plan that was changed.
 	pub sha256: String,
 }
+/// What [`perform_parser_upgrade`] has done so far, in this order.
+///
+/// It can be interrupted after any of these. Until `IntentCleared` the archive cannot be
+/// used, and the same plan has to be carried out again to finish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParserUpgradeStage {
+	/// The plan is written to a file in the archive.
 	IntentSynced,
+	/// The plan is also in the database. The old authority still applies.
 	Prepared,
+	/// The database has the new authority, and the next generation is active.
 	Applied,
+	/// The archive has the new authority too.
 	AuthoritySynced,
+	/// The archive and the database were compared once more, and fit together.
 	Verified,
+	/// The file from the first stage is deleted, so that the archive can be used.
 	IntentCleared,
 }
+/// What a finished parser upgrade changed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParserUpgradeOutcome {
+	/// The ID from the plan.
 	pub operation_id: Uuid,
+	/// The new authority. The server needs it in its settings.
 	pub authority: ApiAuthority,
+	/// The name of the new generation in the database's views, as
+	/// [`RebindOutcome::source_generation`](crate::RebindOutcome::source_generation)
+	/// describes.
 	pub source_generation: String,
+	/// The last record in its checkpoint, as a decimal number.
 	pub processed_through: String,
+	/// Whether a server was started. Always `false`: that is up to the operator.
 	pub services_activated: bool,
+	/// Whether the same plan was already finished before, so that this call changed
+	/// nothing.
 	pub coalesced: bool,
 }
 impl ParserUpgradePlan {
-	/// Checks that the plan is consistent in itself and leads to a supported parser
-	/// version.
+	/// Checks that the fields fit together, and that this program supports the versions.
+	/// It does not ask the database whether the plan is still true, and does not compute
+	/// the digest again.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the requested parser upgrade is outside the supported scope or bounds.
+	/// Returns an error if a field is not valid, or if a version is not supported.
 	pub fn validate(&self) -> Result<()> {
 		edd_commander_state::require_supported_versions(
 			self.previous_parser,
@@ -240,12 +290,20 @@ async fn audit(
 	};
 	crate::backup::verify_archive(db, root, held, &limits, mode).await
 }
-/// Installs what the database needs to upgrade the parser.
+/// Prepares the database for changes of the parser.
+///
+/// It is needed once, after [`setup_generation_abort`](crate::setup_generation_abort),
+/// and again when a new version of Eddington has a new parser. If nothing is missing, it
+/// changes nothing. It is an [audited operation](crate#audited-operations) on the archive
+/// in `path`.
+///
+/// The result is a JSON report, with the supported parser versions. The authority stays
+/// the same.
 ///
 /// # Errors
 ///
-/// Returns an error if the limits are invalid, the archive or the database fails its audit,
-/// the lifecycle of generations is not set up, or a database operation fails.
+/// Returns an error if a requirement of an audited operation is not met, if the earlier
+/// setup is missing, or if the database cannot be changed.
 pub async fn setup_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -269,13 +327,18 @@ pub async fn setup_parser_upgrade(
  }.await;
 	lock.release(db, result).await
 }
-/// Plans the change to a replayed generation, whose parser is not older than the current
-/// one.
+/// Plans to make `generation` the active one. It changes nothing yet.
+///
+/// Create the generation with [`new_generation`](crate::new_generation) and move it to
+/// the end of the journal with [`replay_generation`](crate::replay_generation) before.
+/// Its parser must be version 2 or later, and not older than the present one. It can be
+/// the same version. This is an [audited operation](crate#audited-operations) on the
+/// archive in `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the supplied generation or expected state is invalid, or the database
-/// cannot create the plan.
+/// Returns an error if the generation does not qualify, if [`setup_parser_upgrade`] was
+/// not done, or if a requirement of an audited operation is not met.
 pub async fn plan_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -306,12 +369,21 @@ pub async fn plan_parser_upgrade(
 	.await;
 	lock.release(db, result).await
 }
-/// Upgrades the parser as planned, or finishes an upgrade that was interrupted.
+/// Changes to the next generation of a plan, and creates a new authority.
+///
+/// If it is interrupted or fails, call it again with the same plan, and it goes on. After
+/// it is finished, the server needs the new authority in its settings. The old generation
+/// is retired.
+///
+/// It is an [audited operation](crate#audited-operations) on the archive in `path`.
 ///
 /// # Errors
 ///
-/// Returns an error if the plan does not match the archive or the database, or an I/O or
-/// database operation fails.
+/// Returns an error, for example, if
+///
+/// - the plan is invalid, or something has changed since it was made,
+/// - another parser upgrade is not finished,
+/// - a requirement of an audited operation is not met.
 pub async fn perform_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -320,12 +392,13 @@ pub async fn perform_parser_upgrade(
 ) -> Result<ParserUpgradeOutcome> {
 	perform_parser_upgrade_with_hook(db, path, limits, plan, |_| Ok(())).await
 }
-/// Like [`perform_parser_upgrade`], with a hook after each stage.
+/// Like [`perform_parser_upgrade`], but calls `hook` after each [`ParserUpgradeStage`].
+///
+/// This is for tests of a crash. If `hook` returns an error, the call stops there.
 ///
 /// # Errors
 ///
-/// Returns an error if the plan does not match the archive or the database, or an I/O,
-/// database or hook operation fails.
+/// Returns an error if `hook` does, or for the same reasons as `perform_parser_upgrade`.
 #[expect(
 	clippy::too_many_lines,
 	reason = "The upgrade fence, inactive replay and activation have an explicit recovery order"

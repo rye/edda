@@ -4,7 +4,8 @@
 //! A program that writes a file slowly can be interrupted, and two programs can write the
 //! same file at the same time. The safe way is to write under a temporary name first, and
 //! to rename when all is written. An ordinary rename replaces a file that is already
-//! there. [`publish_new`] fails instead.
+//! there. [`publish_new`] fails instead. The collector, the archives, the extracts and the
+//! backups use it.
 //!
 //! 1. Write the content under a temporary name in the directory where it is to be, or at
 //!    least on the same file system.

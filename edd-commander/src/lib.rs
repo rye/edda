@@ -8,8 +8,11 @@
 //! of the commander after each step. It never copies the lines themselves into the
 //! database.
 //!
-//! This is optional. For a commander without it, the server has only the archive, and
-//! works out the state again at each start.
+//! This is optional, and most installations do not need it. For a commander without it, the
+//! server has only the archive. In both cases the server reads the whole archive at each
+//! start, because the state in the database is only a part of all that it knows. That part
+//! goes on where it stopped. The index is useful to check that nothing in the archive is
+//! missing or damaged, for example before a backup.
 //!
 //! # Terms
 //!
@@ -19,21 +22,24 @@
 //! - *Artifact*: a file of the archive. It holds one or more records.
 //! - *Profile*: whose journal this is, and how large it may become. See
 //!   [`CommanderProfile`].
-//! - *Checkpoint*: the state of the commander after a certain record, such as the
-//!   location and the materials. See [`Checkpoint`](edd_commander_state::Checkpoint). To
-//!   go on, only the records after it are needed.
+//! - *Checkpoint*: a part of the commander's state after a certain record: the location,
+//!   the materials, and what they know about bodies. See
+//!   [`Checkpoint`](edd_commander_state::Checkpoint). To go on with this part, only the
+//!   records after it are needed.
 //! - *Parser* and *reducer*: the code that understands a journal line, and the code that
 //!   changes the state accordingly. Both have a version number.
-//! - *Generation*: a checkpoint that moves through the journal with one version of the
-//!   parser and the reducer. See [`GenerationState`]. A new version needs a new
-//!   generation, which starts from record 1 while the old one stays in use. At most one
-//!   generation of a commander is *active*: the one that the server shows and continues.
-//! - *Authority*: a small record with a random ID, which ties a database, an archive
-//!   folder and the active generation together. See [`ApiAuthority`].
-//! - *Rebind*: giving a restored copy an authority of its own. See
-//!   [`perform_physical_rebind_with_hook`].
-//! - *Receipt*: in names such as [`receipt_status`], what concerns the storing of
-//!   records. The message with which the server confirms them is a
+//! - *Generation*, in full *parser generation*: a checkpoint that moves through the journal
+//!   with one version of the parser and the reducer. See [`GenerationState`].
+//!   A new version needs a new generation, which starts from record 1 while the old one
+//!   stays in use. At most one generation of a commander is *active*: the one that the
+//!   server shows and continues.
+//! - *Authority*: a small record with a random ID that is in the database, in the archive
+//!   folder and in the settings of the server. The server writes only if all three are
+//!   equal, so it can't use a database with the wrong archive. See [`ApiAuthority`].
+//! - *Rebind*: giving a restored copy an authority of its own, so that nobody confuses it
+//!   with the original. See [`perform_physical_rebind_with_hook`].
+//! - *Receipt*: in names such as [`receipt_status`], that a record has arrived and is
+//!   stored. It is not the message with which the server confirms records, the
 //!   [`BatchReceipt`](edd_journal_protocol::BatchReceipt).
 //! - *Operator*: a database user who may change everything here: a superuser, or a member
 //!   of the role that owns the database. The server is not one. The role
@@ -41,8 +47,8 @@
 //!
 //! # How far the journal has come
 //!
-//! Three numbers matter. Each names the last record of a run that begins at 1 and has no
-//! gaps, or is 0.
+//! Three numbers matter. Each is the number of a record: every record from 1 up to it has
+//! come this far. 0 means that none has.
 //!
 //! - *Received*: the records that are in the archive and the index.
 //! - *Hashed*: the received records that a chain of digests covers. Each link of this
@@ -69,15 +75,19 @@
 //! commands `eddington catalog runtime commander`. The crate `edd-runtime` has them.
 //!
 //! The archive folder must exist already, with its lock file and the name of the stream.
-//! Only the server creates it. So let the collector send its first records to a server
-//! without PostgreSQL.
+//! Only the server creates it. So let the collector send its first records while this
+//! commander has no index yet. The database needs a name that begins with `edda` or `edd`
+//! and then `_` or `-`. It does not need the tables of the material catalog.
 //!
 //! 1. [`migrate`] creates the tables, and [`configure_profile`] stores the profile.
 //!    `edd-runtime` calls both together, and also creates the database roles and stores
 //!    their names. The maintenance below needs these.
 //! 2. [`bootstrap_archive`] indexes the files that the archive has already.
 //! 3. [`new_generation`] begins a generation, and [`replay_generation`] moves it through
-//!    the archive to the end.
+//!    the archive to the end. The first commander in a database has to begin with parser
+//!    version 1,
+//!    [`LEGACY_PARSER_VERSION`](edd_commander_state::LEGACY_PARSER_VERSION). The change to
+//!    a newer parser, described below, can follow right after step 5.
 //! 4. [`activate_runtime_generation`] makes it the active one.
 //! 5. [`prepare_api`] creates the authority. From now on the server needs it to add
 //!    records.
@@ -115,17 +125,25 @@
 //! - *Change to a newer parser*: [`setup_parser_upgrade`] once for each new parser, then
 //!   a new generation as above, then [`plan_parser_upgrade`] and
 //!   [`perform_parser_upgrade`]. Install the new program before all this. It still
-//!   supports the older parsers, so the server can go on with the old generation.
+//!   supports the older parsers, so the server can run with the old generation between two
+//!   steps. If it does, call [`replay_generation`] again before the plan, because the new
+//!   generation must have processed everything.
 //! - *Have several commanders in one database*: [`setup_several_commanders`] once, then
 //!   the setup above for each new one, and [`use_commander`] on every connection.
 //! - *Back up*: [`verify_backup_archive`] checks that the archive and the database belong
 //!   together. After a restore, [`perform_physical_rebind_with_hook`] gives the copy an
 //!   authority of its own.
 //!
-//! The setups build on each other in the order of this list. Those with a plan work in
-//! two steps: a function returns the plan for a person to look at, and the second does
-//! exactly that or refuses. If it is repeated with the same plan, it finishes what was
-//! interrupted, or reports that everything is done.
+//! The four setups build on each other. Run them in this order, as far as you need them:
+//!
+//! 1. [`setup_generation_lifecycle`]
+//! 2. [`setup_generation_abort`]
+//! 3. [`setup_parser_upgrade`]
+//! 4. [`setup_several_commanders`]
+//!
+//! The operations with a plan work in two steps: a function returns the plan for a person
+//! to look at, and the second does exactly that or refuses. If it is repeated with the same
+//! plan, it finishes what was interrupted, or reports that everything is done.
 //!
 //! # Audited operations
 //!

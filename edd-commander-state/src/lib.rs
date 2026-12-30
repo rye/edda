@@ -106,8 +106,9 @@
 //! # What to ask before trusting a part
 //!
 //! After a missed record, a fact may have changed. Most parts say whether that can be so.
-//! The last column has what makes the answer good again. *Reset* is a [commander
-//! reset](crate#when-another-commander-begins).
+//! The last column has what makes the answer good again. *Reset* means that the player
+//! started a commander anew: see [When another commander
+//! begins](crate#when-another-commander-begins).
 //!
 //! | Part | Ask | Settled by |
 //! | --- | --- | --- |
@@ -197,19 +198,25 @@
 //! [`LEGACY_PARSER_VERSION`] on, stay as they are, so that a journal gives the same result
 //! as before. All other parts work the same with every version.
 //!
+//! There is one exception to that choice. If `edd-commander` keeps the state in a database,
+//! the first commander there has to begin with [`LEGACY_PARSER_VERSION`], and can change to
+//! the newest version right after that.
+//!
 //! # Checkpoints
 //!
 //! A [`Checkpoint`] holds the [`Progress`] and the [`Situation`], and nothing else of the
-//! commander. It can be saved as bytes and loaded, so the materials and the location need
-//! not be worked out from the first record again. The crate `edd-commander` keeps one in
-//! the database. A [`Journal`] can't start from a checkpoint, because the other parts are
-//! not in it.
+//! commander. The situation has the location, the materials, and what the crates
+//! `edd-body-context` and `edd-exploration` remember about bodies. A checkpoint can be
+//! saved as bytes and loaded, so these need not be worked out from the first record again.
+//! The crate `edd-commander` keeps one in the database. A [`Journal`] can't start from a
+//! checkpoint, because the other parts, such as the ranks and the ships, are not in it.
 //!
 //! # What this crate does not do
 //!
 //! It reads only the journal, and not the other files that the game writes, such as
 //! `Cargo.json`. It does not look anything up in the public galaxy data. And it does not
-//! decide who may see a result. All of it is private to the commander.
+//! decide who may see a result. The server does that, and whoever may see one of its
+//! commanders there can see all.
 
 /// The first [parser version](crate#parser-versions).
 ///

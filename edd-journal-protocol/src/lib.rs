@@ -94,9 +94,10 @@
 //!   catalog knew about the systems on them at that time.
 //! - [`expeditions`]: the commander's planned exploration trips.
 //!
-//! The *galaxy catalog* is the server's database of the known galaxy. It begins with a
-//! *dump*, a file with every system that players have reported, and is kept up to date with
-//! the reports that players publish. It is public, while the two files are private.
+//! The *galaxy catalog* is the server's database of the known galaxy, the PostgreSQL schema
+//! `galaxy`. It usually begins with a *dump*, a file with the systems that players have
+//! reported, and is kept up to date with the reports that players publish. It is public,
+//! while the two files are private.
 //!
 //! # What the messages contain
 //!

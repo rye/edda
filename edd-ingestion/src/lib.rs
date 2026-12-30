@@ -7,14 +7,9 @@
 //!
 //! # How data gets into the database
 //!
-//! There are two separate stores:
-//!
-//! | Schema | Content | The way there |
-//! | --- | --- | --- |
-//! | `edda_catalog` | A chosen part of the galaxy | One of the three ways below |
-//! | `galaxy` | All reported systems, as far as they were imported | `edd-galaxy-sync` follows the published dumps and live messages |
-//!
-//! These are the ways into `edda_catalog`:
+//! This is about the material catalog only. The schema `galaxy` is a separate store that other
+//! programs fill, and the documentation of the program `eddington` explains both. There are three
+//! ways into `edda_catalog`:
 //!
 //! - **The queue of this crate:** `edd-importer` writes an extract in the format of
 //!   `edd-prepared-source`. A job here says which of its systems are wanted, and `edd-catalog`
@@ -24,9 +19,9 @@
 //! - **`eddington catalog load`:** it merges a whole extract at once, and does not use this
 //!   crate.
 //!
-//! This crate does not write the schema `galaxy`, and downloads nothing. No program gets the
-//! data for a job by itself. If no registered extract has all that a job wants, the job waits
-//! until a person makes one with `eddington import` or `region-prepare` and registers it.
+//! This crate downloads nothing, and no program gets the data for a job by itself. If no
+//! registered extract has all that a job wants, the job waits until a person makes one with
+//! `eddington import` or `region-prepare` and registers it.
 //!
 //! # Terms
 //!
@@ -39,8 +34,7 @@
 //!   lease when that time is over, and another attempt can begin. At most two jobs of a
 //!   database are leased at a time, so more workers don't help.
 //! - A *fence* is a number that goes up each time a job or a run changes hands. Whoever comes
-//!   with an old number is refused, so a worker that was only slow can't publish late. For a
-//!   reservation it counts the renewals.
+//!   with an old number is refused, so a worker that was only slow can't publish late.
 //! - An *interest* is somebody who wants a job done until a certain time. See
 //!   [`enqueue_interest`].
 //! - *Admission* is the check of disk space and database size before new work. See

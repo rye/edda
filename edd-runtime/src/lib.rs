@@ -1,5 +1,5 @@
-//! Sets up Eddington's PostgreSQL database, decides which login may do what, and makes
-//! backups.
+//! Sets up the PostgreSQL database of the material catalog and of the commanders' indexes,
+//! decides which login may do what there, and makes backups of it.
 //!
 //! This crate is for the person who looks after the database. Its functions are also the
 //! commands of [`operator`], which `edd-catalog-cli` offers as

@@ -2,7 +2,9 @@
 //!
 //! The catalog has what players reported about systems, bodies, stations and markets of
 //! the game. `edd-galaxy-model` reads the reports from a dump or a message, and this
-//! crate stores them. The searches in the catalog are in `edd-galaxy-search`.
+//! crate stores them. The searches in the catalog are in `edd-galaxy-search`. The *material
+//! catalog*, the schema `edda_catalog`, is another store. The documentation of the program
+//! `eddington` explains both.
 //!
 //! # Setting up a store
 //!
@@ -21,8 +23,9 @@
 //!
 //! Call [`install`] once, also for a store that came from a dump. It applies the changes
 //! that the new version needs, adds the new terms of the model and builds the indexes that
-//! are missing. Then call [`fill_values`]. It has something to do only if the formula for
-//! the credits changed, or if the store is older than these values.
+//! are missing. Then call [`fill_values`]. It computes the stored estimates of what the scan
+//! and the map of a body sell for, with `edd-exploration-scoring`. Mostly they are up to date,
+//! and it has little to do. Only bodies worth more than 300,000 credits have one.
 //!
 //! A load has to be finished by the version that began it. [`finish_load`] refuses tables
 //! that lack a change.
@@ -43,7 +46,9 @@
 //!
 //! A message can be about a system or station that the store does not have yet. The
 //! methods that take text hold such a message for up to 7 days, and merge it once the
-//! place is stored. If more than 100,000 are held, the oldest ones are deleted.
+//! place is stored. If more than 100,000 are held, the oldest ones are deleted. The
+//! caller need not send a held message again: `edd-galaxy-sync` records it as applied. In
+//! `edd-eddn`, *held* means something else: a message that could not be used.
 //!
 //! ```no_run
 //! use edd_galaxy_model::eddn;

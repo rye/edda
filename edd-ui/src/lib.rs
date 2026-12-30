@@ -26,10 +26,10 @@
 //! - **Reader token**: the browser sends the API's reader token with each request. This
 //!   is the default for other addresses, and with `--no-dashboard-trusted-devices`.
 //!
-//! **Behind a proxy on the same machine, set up accounts or use
-//! `--no-dashboard-trusted-devices`.** The server then listens on `127.0.0.1`, so without
-//! accounts it trusts every device by default. It can't tell that the proxy passes on
-//! requests from elsewhere, and everybody who reaches the proxy may do everything.
+//! **Warning: behind a proxy on the same machine, everybody who reaches the proxy may do
+//! everything, unless you set up accounts or use `--no-dashboard-trusted-devices`.** The
+//! server then listens on `127.0.0.1`, so without accounts it trusts every device by default.
+//! It can't tell that the proxy passes on requests from elsewhere.
 //!
 //! Other requests below `/v1/` go on to the API with what the browser sent to identify
 //! itself. This server does not add its own token, and the API checks them.

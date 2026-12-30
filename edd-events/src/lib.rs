@@ -1,9 +1,9 @@
 //! Passes new journal events and state from the API server to programs that are listening now.
 //!
-//! The API server stores each journal record of a commander first. After that it gives the events
-//! of the record to a [`Hub`], which hands them to every subscriber. The hub keeps its data in
-//! memory only. The stored journal stays the authority. A client that missed something reads its
-//! state again through the API.
+//! The API server stores each journal record of a commander in the archive first. After that it
+//! gives the events of the record to a [`Hub`], which hands them to every subscriber. The hub keeps
+//! its data in memory only. The stored journal stays the authority. A client that missed something
+//! reads its state again through the API.
 //!
 //! There is one hub for each commander. It has only what comes from that commander's own journal,
 //! and no reports from EDDN. The events are private data of the commander, so the server checks
@@ -50,7 +50,8 @@
 //!
 //! Connecting first and reading second leaves no hole between the two.
 //!
-//! After [`StreamMessage::Lagged`] the client does steps 3 to 5 again, on the same connection. The
+//! After [`StreamMessage::Lagged`] the client does steps 3 to 5 again, on the same connection. A
+//! client that needs only the current state, such as a voice, can connect again instead. The
 //! same steps cover a restart of the server: the window is then empty, and the page has a gap if
 //! the client missed a record.
 //!
@@ -66,12 +67,14 @@
 //! - After `Lagged`, use the cursor from before the last event that arrived ahead of this message.
 //!   The dropped events can be older or newer than the events around the message, so a later
 //!   sequence could step over them.
-//! - Several events can share a sequence. If the client may have seen only some of them, use the
-//!   sequence before it. Otherwise the others are skipped, and the page does not show a gap.
+//! - Several events can share a sequence. If the connection broke in the middle of sequence 42,
+//!   ask for everything after 41. Some events then come twice, and the client skips them by their
+//!   `id`. With 42 the others would be missing, and the page would not show a gap.
 //!
 //! ## Parameters of the routes
 //!
-//! All routes need the reader's bearer token.
+//! All these routes need the reader's bearer token. The dashboard has routes of its own, such
+//! as `/v1/dashboard/events`, with the dashboard's rules for who may use them.
 //!
 //! - `types`: event types separated by commas, at most 64. Without it, all types arrive. Use the
 //!   same value for the stream and for the page.

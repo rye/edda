@@ -21,7 +21,8 @@
 //! - **First footfall** is what the game credits to the commander who walks on a body
 //!   before anybody else.
 //! - An **opportunity** is something that may be worth doing at a body, for example to map
-//!   it, or to be the first to walk there.
+//!   it, or to be the first to walk there. So the word covers more here than the type
+//!   [`edd_exploration::Opportunity`], which is only about mapping a body for its life.
 //! - A **snapshot** is a message with everything that holds at the moment, for example all
 //!   opportunities. A journal event says only what has just happened.
 //!
@@ -32,7 +33,8 @@
 //! 2. Make one [`Policy`] for the commander with [`Policy::with_seen`].
 //! 3. Pass every message of the stream to the policy, in order, beginning with
 //!    [`StreamMessage::Ready`]. Use one of the two functions below for all of them.
-//! 4. After [`StreamMessage::Lagged`] messages are missing. Connect again and go on with
+//! 4. After [`StreamMessage::Lagged`] messages are missing. The old connection would go on,
+//!    but only a new one begins with the current snapshot. So connect again and go on with
 //!    the same policy. It takes the new `Ready` message and does not repeat events it has
 //!    already seen. Events from between the two connections are never announced.
 //!

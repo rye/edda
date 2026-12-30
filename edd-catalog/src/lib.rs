@@ -10,16 +10,9 @@
 //! # Which crate to use
 //!
 //! **For questions about the galaxy, new code should use `edd-galaxy-search`, not this
-//! crate.** Eddington has two separate stores of public facts, and neither gets its data
-//! from the other:
-//!
-//! | Store | What it has | Crates |
-//! |---|---|---|
-//! | The galaxy, schema `galaxy` | Everything that was read from EDDN messages and Spansh dumps: systems, bodies, stations, markets | `edd-galaxy-model` reads the records, `edd-galaxy-store` writes the tables, `edd-galaxy-search` answers questions |
-//! | The material catalog, schema `edda_catalog` | Systems, bodies and raw materials of the imported systems only, with their sources | `edd-catalog` (this crate), and `edd-search` for the search by material |
-//!
-//! The crate `edd-galaxy` is neither of them. It has the state of the programs that fill
-//! the first store.
+//! crate.** That one searches the schema `galaxy`, a separate and much larger store. The
+//! documentation of the program `eddington` explains both. The search by material in this
+//! store is in `edd-search`.
 //!
 //! The material catalog is in use for these things:
 //!
@@ -38,8 +31,8 @@
 //! - The *catalog* is the material catalog, in this crate and in `edd-search`. Texts about
 //!   the schema `galaxy` sometimes use the word for that schema.
 //! - A *source* is the data of a provider, Spansh or EDSM: a file, or an answer of its
-//!   API. In `edd-ingestion` a source is an extract that was registered there.
-//! - A *prepared source*, or *extract*, is a directory with the normalized records of
+//!   API. The jobs of `edd-ingestion` use the word for an extract that was registered.
+//! - An *extract*, or *prepared source*, is a directory with the normalized records of
 //!   some systems from one source. `edd-importer` makes it, and `edd-prepared-source`
 //!   describes its files. The *normalizer revision* in it says which version of the rules
 //!   made it.

@@ -1,3 +1,5 @@
+//! Reports number arguments with a unit of time in their name, such as `timeout_ms`.
+//!
 //! A number of seconds is easy to confuse with one of milliseconds, or with a time.
 use super::{Finding, is_number};
 use crate::api::Api;

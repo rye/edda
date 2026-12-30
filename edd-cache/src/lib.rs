@@ -8,15 +8,19 @@
 //! # Terms
 //!
 //! - The **controller** is the program that runs this crate: `edd-cache-controller`.
-//! - The **policy** ([`Policy`]) has the limits that an operator has set. There is one, for one
-//!   commander.
+//! - The **policy** ([`Policy`]) has the limits that an operator has set. There is one, and its
+//!   [`commander_id`](Policy::commander_id) names the one commander that the controller follows.
 //! - A **demand** asks for details about the systems in a sphere. Programs send demands with
-//!   `edd-cache-client`. A demand is *active* until it reaches its end. Some names say
-//!   *hydration* for this loading of details.
+//!   `edd-cache-client`. A demand is *active* until it reaches its end. Loading details is also
+//!   called *hydration*, for example in
+//!   [`HydrationSuggestion`](edd_domain::HydrationSuggestion).
 //! - The **interest** ([`CoarseInterest`](edd_domain::CoarseInterest)) says roughly where the
-//!   commander is. The API server makes it from the journal.
-//! - The **generation** of the interest changes when the API server builds the commander's data
-//!   anew. The *catalog generation* is a different number, which changes with the catalog.
+//!   commander is. The API server makes it from the journal. An interest of another commander
+//!   than that of the policy is refused.
+//! - The **generation** of the interest is the ID of the data from which the API server made it.
+//!   It stays the same when the server starts again. It changes, for example, with a newer
+//!   parser of the journal. The controller then stops following until an operator agrees. The
+//!   *catalog generation* is something else: a number that changes with the catalog.
 //! - A **pin** marks a system that an operator wants to have and to keep.
 //! - **Background work** loads details without a demand: for pinned systems and for systems
 //!   around the commander.
@@ -46,7 +50,7 @@
 //!    data, which an operator makes with `edd-importer` and registers. Nothing here downloads it.
 //!    Without an extract the jobs wait until the demand ends.
 //! 4. [`demand_status`] tells the caller how far the jobs are.
-//! 5. When the demand ends, jobs that nobody else wants are canceled. A job that a worker has
+//! 5. When the demand ends, jobs that nobody else wants become `failed`. A job that a worker has
 //!    already started can still finish. Loaded details stay until an eviction.
 //!
 //! # Following the commander
@@ -68,8 +72,9 @@
 //! [`plan_watermark`] or [`select_watermark_plan`], and carries it out with
 //! [`execute_eviction`]. The policy has to allow it. A plan ends after a minute, or earlier if the
 //! protection it was made with ends. It is refused if the protection or the catalog has changed
-//! since. Each [`tick`] renews the protection, which counts as a change. While the controller runs,
-//! a plan is therefore only good until its next tick.
+//! since. Each [`tick`] renews the protection, which counts as a change. So a plan is only good
+//! until the next tick of a running controller, by default for less than 5 seconds. Stop the
+//! controller before you make the plan, or carry the plan out at once.
 //!
 //! # What is stored
 //!

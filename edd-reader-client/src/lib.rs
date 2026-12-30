@@ -13,7 +13,7 @@
 //!
 //! The rest is up to the caller. This crate does not send anything, sets no time limit,
 //! and does not check that the server accepts the token. Use a reader token, not that of
-//! a collector or an administrator.
+//! a collector or of the cache controller.
 //!
 //! This example builds a request with a made-up token, and does not send it.
 //!

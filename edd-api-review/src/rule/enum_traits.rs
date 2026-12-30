@@ -1,4 +1,4 @@
-//! A caller can only copy or compare a plain value if its type lets it.
+//! Reports enums of plain names that callers can't copy or compare.
 use super::{Finding, repeated_enums::names};
 use crate::api::Api;
 

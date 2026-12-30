@@ -20,13 +20,14 @@
 //!   [`WorkState`] how far a job is.
 //! - **Values with a unit or a format**, listed below.
 //!
-//! The *material catalog* is the part of the database that answers where a raw material
-//! is found. It holds only some systems, and more can be imported from public sources.
-//! Bringing in more detail about systems is called *hydration*. The *cache* is the
+//! The *material catalog* is the smaller of Eddington's two stores of public facts, which the
+//! documentation of the program `eddington` explains. It holds only some systems, with their
+//! raw materials, and more can be imported from public sources. Bringing in more detail
+//! about systems is called *hydration*. The *cache* is the
 //! Eddington program that decides which systems get it: it queues a job for each part, and
 //! other programs, the workers, carry the jobs out. Its code is in the crates `edd-cache`
-//! and `edd-cache-controller`. The much larger tables of the whole galaxy have types of
-//! their own, in the crate `edd-galaxy-model`.
+//! and `edd-cache-controller`. The other store, the whole galaxy, has types of its own in
+//! the crate `edd-galaxy-model`.
 //!
 //! # Values
 //!

@@ -1,4 +1,4 @@
-//! Authored documentation inventory, independent of design-rule traversal.
+//! Lists the items that the authors wrote, with and without documentation.
 use super::{Finding, Rule, Undocumented};
 use crate::api::Api;
 use rustdoc_types::{

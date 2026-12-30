@@ -1,11 +1,10 @@
 //! The command line `eddington catalog`, with which an operator looks after the material
 //! catalog.
 //!
-//! The *material catalog* is the PostgreSQL schema `edda_catalog`: some systems with
-//! their bodies and raw materials, imported from public sources. The crate `edd-catalog`
-//! explains it. It is not the much larger schema `galaxy` that the dashboard searches.
-//! For that one there are the crate `edd-galaxy-search` and the commands `eddington
-//! galaxy` and `eddington galaxy-store`.
+//! The *material catalog* is the PostgreSQL schema `edda_catalog`, which the crate
+//! `edd-catalog` explains. It is not the schema `galaxy` that the dashboard searches. The
+//! documentation of the program `eddington` explains both, and has the commands for the
+//! other one.
 //!
 //! [`run_cli`] is all that other crates can use. The program `eddington` calls it. To do
 //! the same from Rust, call the crate behind a command:

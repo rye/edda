@@ -10,8 +10,8 @@
 //! [`PreparedSource::inspect`] refuses any other. `eddington import` can write extracts that do
 //! not fit. Those can only be imported directly, for example with `eddington catalog load`.
 //!
-//! A prepared source has nothing to do with the schema `galaxy`. `edd-galaxy-sync` fills that
-//! one, directly from the published dumps and messages.
+//! A prepared source has nothing to do with the schema `galaxy`, the other store of public
+//! facts. The documentation of the program `eddington` explains both.
 //!
 //! # The files
 //!

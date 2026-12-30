@@ -1,5 +1,6 @@
-//! With two paths to an item, some code uses one and some the other, and a search for either
-//! misses half of it.
+//! Reports items of the crate that callers can name by more than one path.
+//!
+//! Some code then uses one path and some the other, and a search for either misses half of it.
 use super::Finding;
 use crate::api::Api;
 

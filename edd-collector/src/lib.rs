@@ -13,6 +13,30 @@
 //! - `eddington collector-admin` ([`run_admin`]) looks at a stopped collector, pauses it,
 //!   or lets it go on after the server refused a record.
 //!
+//! These options are required, on the command line or in the table `[edd-collector]` of
+//! `eddington.toml`:
+//!
+//! - `server`: the address of the API. That of the dashboard server, `eddington ui`, works
+//!   too, since it passes the journal on. It must begin with `https`, unless
+//!   `allow_insecure_http` is set.
+//! - `collector_id`: a name for this collector, which you choose and never change.
+//! - `journal_dir`: the folder where the game writes its journal.
+//! - `state_dir`: a folder for the collector itself, described below.
+//!
+//! # Token file or pairing
+//!
+//! There are two ways to get in:
+//!
+//! - **With a token file**, the option `token_file`. The server's settings have the same
+//!   token and the same `collector_id`. Everything goes to one commander there.
+//!   **If several commanders play on this PC, their journals are mixed for good.**
+//! - **By pairing**, if the server has accounts. Run `eddington collector --pair` once. It
+//!   shows a code, and somebody with an account enters it in the dashboard. The collector
+//!   then keeps the commanders apart, and somebody accepts each new one in the dashboard.
+//!   Prefer this if more than one commander may ever play on the PC.
+//!
+//! A collector with a token file can be paired later. What was mixed before stays so.
+//!
 //! # The state directory
 //!
 //! The collector remembers everything in its *state directory*: its ID, how far it has

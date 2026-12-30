@@ -1,4 +1,6 @@
-//! An error that is no `Error` can't be a source, and needs a conversion at each caller.
+//! Reports functions whose error type does not implement `Error`.
+//!
+//! Such an error can't be a source, and needs a conversion at each caller.
 use super::Finding;
 use crate::api::Api;
 use rustdoc_types::{GenericArg, GenericArgs, ItemEnum, Type};

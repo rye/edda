@@ -10,11 +10,17 @@
 //! The server is a bridge and keeps no game data itself. It answers a call from these
 //! sources:
 //!
-//! - the **Eddington API**, with a reader token. It is always needed.
-//! - the **catalog**, a PostgreSQL database with public game data, if
-//!   `--catalog-database` and `--catalog-user` are set.
-//! - the **demand server**, if `--demand-server` is set. It can be asked to fetch missing
-//!   data.
+//! - the **Eddington API**, with a reader token. It is always needed. It answers the tools
+//!   for the commander, and the searches in the large galaxy database, the schema `galaxy`.
+//!   This server does not read that database itself.
+//! - the **material catalog**, the PostgreSQL schema `edda_catalog`, if `--catalog-database`
+//!   and `--catalog-user` are set. It is a smaller store of imported systems. The tools
+//!   `search_bodies`, `get_system`, `get_body` and `get_cache_coverage` fail without it.
+//!   `find_route_neutron_stars` works without it, and says that it is missing.
+//! - the **cache controller**, if `--demand-server` is set. It takes requests for more
+//!   detail in the material catalog. A person still has to provide the data.
+//!
+//! The documentation of the program `eddington` explains the two stores.
 //!
 //! # Ways to connect
 //!

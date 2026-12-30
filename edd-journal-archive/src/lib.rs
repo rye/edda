@@ -20,8 +20,9 @@
 //! read a whole archive in order, sort the records by [`JournalRecord::sequence`].
 //!
 //! The server stores each record only once. If a number is there twice and both records are
-//! equal, with their time of arrival, one of them is enough. But a server that does not use
-//! PostgreSQL refuses to start then. If the records differ, the archive is damaged.
+//! equal, with their time of arrival, one of them is enough. But for a commander without an
+//! index in PostgreSQL, the server refuses to open the archive then. If the records differ,
+//! the archive is damaged.
 //!
 //! Beside the two folders there are other files, which this crate knows nothing about.
 //! The server, `edd-ingest-api`, writes most of them:
@@ -30,8 +31,8 @@
 //! - `store.lock` is locked by the server, and by most tools, while they use the archive.
 //! - `companion/` has the companion files, and what the server keeps from them, such as
 //!   old markets.
-//! - `processing.jsonl` is a log of how the server read each record, if it does not use
-//!   PostgreSQL.
+//! - `processing.jsonl` is a log of how the server read each record, if the commander has
+//!   no index in PostgreSQL.
 //! - `.commander-authority`, and others that begin with `.commander-`, belong to
 //!   `edd-commander`.
 //! - `.restore-incomplete` is only in a restored backup that must not be used yet.
@@ -43,14 +44,14 @@
 //! 1. `edd-collector`, the program on the gaming PC, reads the line from the journal file.
 //!    It keeps the record on its own disk until the server confirms it.
 //! 2. The server, `edd-ingest-api`, receives the record and writes it to the archive in
-//!    the format of this crate. Then it confirms the record. If the server uses
-//!    PostgreSQL, it leaves the writing to `edd-commander`, which also indexes the file
-//!    there before the server confirms anything.
-//! 3. `edd-commander-state` works out the state of the commander from the records.
-//!    Without PostgreSQL the server starts over with record 1 each time it starts. With
-//!    PostgreSQL, `edd-commander` saves the state there after each step. The operator's
-//!    tools in `edd-runtime` use `edd-commander` too: to set up a commander, to check a
-//!    backup, and to change to a newer parser.
+//!    the format of this crate. Then it confirms the record. If the commander
+//!    has an index in PostgreSQL, the server leaves the writing to `edd-commander`, which
+//!    also indexes the file before the server confirms anything.
+//! 3. `edd-commander-state` works out the state of the commander from the records. The
+//!    server starts over with record 1 each time it starts. With an index,
+//!    `edd-commander` also saves a part of the state there after each step, and that part
+//!    goes on where it stopped. The operator's tools in `edd-runtime` use `edd-commander`
+//!    too: to set up a commander, to check a backup, and to change to a newer parser.
 //! 4. `edd-private-journal` can copy the records of an archive into PostgreSQL for
 //!    queries. The command `eddington journal-projector` does this, and a backup checks
 //!    the copy.

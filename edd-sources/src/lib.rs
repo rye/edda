@@ -117,11 +117,10 @@
 //!
 //! # Other crates
 //!
-//! `edd-importer` uses the adapters to fill the material catalog, the database schema
-//! `edda_catalog`.
-//! `edd-eddn` and `edd-galaxy-sync` use only [`parse_public_json_record`] and its limits.
-//! The database of the whole galaxy is not filled from here: `edd-galaxy-model` reads the
-//! same dumps for it, with many more fields. It also keeps `distanceToArrival`, which
+//! `edd-importer` uses the adapters to fill the material catalog, one of the two stores that
+//! the documentation of the program `eddington` explains. `edd-eddn` and `edd-galaxy-sync` use
+//! only [`parse_public_json_record`] and its limits. For the other store, `edd-galaxy-model`
+//! reads the same dumps, with many more fields. It also keeps `distanceToArrival`, which
 //! this crate leaves out: see [`ArrivalUnitEvidence::SpanshUnitConflictValueOmitted`].
 //!
 //! [`SystemObservation`]: edd_domain::SystemObservation

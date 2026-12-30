@@ -11,10 +11,10 @@
 //!   bodies where the game said that nobody has walked. This is about the current stay in
 //!   a system, a *visit*.
 //!
-//! The answers are private, because they show where a commander is. They come from the
-//! journal alone: nothing is looked up in the public database, and nothing is written
-//! there. This crate opens no connection and speaks no message. Its caller gives it the
-//! events, and shows or reads aloud what it suggests.
+//! The answers show where a commander is, so they are only for people who may see the
+//! commanders of the server. They come from the journal alone: nothing is looked up in the
+//! public database, and nothing is written there. This crate opens no connection and speaks
+//! no message. Its caller gives it the events, and shows or reads aloud what it suggests.
 //!
 //! # Three crates that read the same journal
 //!
@@ -27,6 +27,11 @@
 //! | Another system begins with | An arrival with a position | An arrival | Any event it reads that names one |
 //! | Can be saved | Yes | Yes, but not the visit | No |
 //! | A scan says that nobody has walked there | Passes it on | Doubts it if the system is inhabited or that is unknown | Passes it on as unconfirmed |
+//!
+//! The server keeps the first two for each commander, as a part of the state that
+//! `edd-commander-state` works out. `edd-announcements` has its own state of the third. There
+//! is also a fourth reader of the same events: the module `body_scans` of
+//! `edd-commander-state` says how much of the current system is surveyed.
 //!
 //! The rules overlap: this crate suggests a landable body even if it has only one
 //! biological signal, and the scoring crate gives an alert only for a good reason. The

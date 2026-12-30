@@ -1,4 +1,6 @@
-//! A list of values that another program can extend turns its next release into an error.
+//! Reports enums of plain names that refuse any other name when they are read.
+//!
+//! If another program can extend the list, its next release turns into an error.
 use super::{Finding, docs::Inventory};
 use crate::api::traits;
 use rustdoc_types::{Attribute, Crate, Item, ItemEnum, VariantKind};

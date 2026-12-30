@@ -4,7 +4,8 @@
 //! Eddington has a better one, the state of the commander can be computed again with it.
 //! [`edd_commander`] explains the terms, and what each step does. The steps are:
 //!
-//! 1. Stop the server.
+//! 1. Stop the server. Steps 3 and 5 need the archive for themselves. If the server runs
+//!    again between two steps, repeat the second half of step 3 before the plan.
 //! 2. [`commander_setup_parser_upgrade`] prepares the database. The two setups of
 //!    [`commander_lifecycle`](crate::commander_lifecycle) must have been done before.
 //! 3. [`edd_commander::new_generation`] and [`edd_commander::replay_generation`] compute the

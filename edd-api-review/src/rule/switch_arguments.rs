@@ -1,4 +1,6 @@
-//! A `bool` argument that chooses what a function does says nothing where it is called.
+//! Reports `bool` arguments, unless the name of the function says what the value is.
+//!
+//! Such an argument chooses what the function does, but `true` says nothing where it is called.
 use super::{Finding, swappable_arguments::clippy_reports_bools};
 use crate::api::Api;
 use rustdoc_types::Type;

@@ -33,10 +33,11 @@
 //!
 //! # Which dump comes next
 //!
-//! An empty store can start with a full dump or with the dump of a month. After that, a
-//! rolling dump can be imported if it begins no later than the last one ended. `maintenance`
-//! picks the smallest one that does. If none does, there is a gap, and it reports an error.
-//! There are two ways to go on:
+//! An empty store can start with a full dump or with the dump of a month. After that, each
+//! rolling dump has to join what is there: the time that it covers has to begin before the
+//! last imported dump ended, or at most 15 minutes later. Otherwise changes in between would
+//! be missing. `maintenance` picks the smallest dump that joins. If none does, there is a gap,
+//! and it reports an error. There are two ways to go on:
 //!
 //! - **Accept the gap** with `eddington galaxy maintain --rebootstrap month --once`. It imports
 //!   the dump of a month. Changes from the time of the gap are missing until something
@@ -44,7 +45,8 @@
 //! - **Import a full dump.** Maintenance does it by itself if it is allowed to download one.
 //!
 //! The crates `edd-ingestion`, `edd-importer` and `edd-prepared-source` are not part of this.
-//! They are for imports into another schema, `edda_catalog`.
+//! They fill another store, the material catalog. The documentation of the program `eddington`
+//! explains both stores.
 //!
 //! # What can be resumed
 //!
@@ -67,13 +69,13 @@
 //! - A PostgreSQL database, and a login that may create schemas in it. `migrate` creates both
 //!   schemas. Imports do not change the structure of the tables.
 //! - A directory for the root on a disk that stays. `init` prepares it, and
-//!   `configure-scope --all` allows imports. A root always collects all systems. The command
-//!   only confirms it.
+//!   `configure-scope --all` confirms that you want the whole galaxy. Imports need this
+//!   confirmation, and there is no other choice.
 //! - Room on the disk for the compressed dumps and the spool, and for the database. A full
 //!   dump alone is more than 100 GB. Work stops before less than the configured reserve is
 //!   free.
-//! - A limit for the root and the tables together, if the default does not fit. Imports are
-//!   refused above about 237 GB, of which 20 GiB are a margin. `configure-budget` sets another
+//! - A limit for the root and the tables together, if the default does not fit. By default,
+//!   imports are refused when the two have about 215 GB. `configure-budget` sets another
 //!   limit, or only a reserve of free space, as `full-sync` does.
 //! - Access to the network, for Spansh, EDDN and the archives.
 //! - A program that captures live messages all the time: `listen`, or a service that has
@@ -92,7 +94,20 @@
 //! 4. `listen`, which keeps running
 //! 5. `maintain --bootstrap month`, which also keeps running
 //!
-//! `full-sync` does all of it in one command, but starts with the full dump.
+//! `full-sync` does all of it in one command, but starts with the full dump. It needs an
+//! empty database, and loads the dump much faster than `maintain` could merge it.
+//! `eddington galaxy-store` is needed for neither way.
+//!
+//! There is no galaxy map yet. It is built from what is stored, so build it after the first
+//! dump, in one of these ways. Both need the option `--database-volume`, with a folder on
+//! the disk of the database:
+//!
+//! - Run `explorer-tiles build --format 3`. It prints the command that publishes the map.
+//! - Start `maintain` with the option, and ask for a map in the dashboard. The maintenance
+//!   inside the API does not have this option and refuses such a request.
+//!
+//! The dashboard shows the map if it has a database login, as `edd-ingest-api` describes at
+//! `dashboard_database`.
 pub mod eddn_status;
 pub mod maintenance;
 

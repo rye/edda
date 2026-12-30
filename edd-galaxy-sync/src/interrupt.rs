@@ -1,5 +1,7 @@
 //! Stops long work after a signal without losing what is done.
+use crate::gaps::ArchiveFailure;
 use anyhow::Result;
+use edd_galaxy::storage_limit::ResourceStop;
 use std::{
 	sync::{
 		Arc,
@@ -114,6 +116,33 @@ pub(crate) fn import_interrupted(err: &anyhow::Error) -> bool {
 			.any(<dyn std::error::Error + Send + Sync>::is::<ImportInterrupted>)
 }
 
+/// Whether an import ended early without a failure to record: it was interrupted, or
+/// there is no room for more. An archive of a gap that ran out of room does count as a
+/// failure, which names its day.
 pub(crate) fn is_clean_import_stop(err: &anyhow::Error) -> bool {
-	import_interrupted(err) || err.to_string().starts_with("RESOURCE STOP:")
+	import_interrupted(err) || (err.is::<ResourceStop>() && !err.is::<ArchiveFailure>())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_resource_stop_is_clean_below_context_unless_it_cost_an_archive() {
+		let stop = || anyhow::Error::from(ResourceStop::new("disk"));
+		assert_eq!(stop().to_string(), "RESOURCE STOP: disk");
+		assert!(is_clean_import_stop(&stop()));
+		assert!(is_clean_import_stop(&stop().context("a step")));
+		assert!(is_clean_import_stop(&ImportInterrupted.into()));
+		let archive = || ArchiveFailure {
+			action: "import",
+			day: chrono::NaiveDate::default(),
+			family: "Commodity",
+		};
+		assert!(!is_clean_import_stop(&stop().context(archive())));
+		let interrupted = anyhow::Error::from(ImportInterrupted).context(archive());
+		assert!(is_clean_import_stop(&interrupted));
+		let text = anyhow::anyhow!("RESOURCE STOP: only the same words");
+		assert!(!is_clean_import_stop(&text));
+	}
 }

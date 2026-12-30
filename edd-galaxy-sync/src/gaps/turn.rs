@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::Result;
 use chrono::NaiveDate;
+use edd_galaxy::storage_limit::ResourceStop;
 use serde_json::{Value, json};
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -17,10 +18,10 @@ use std::{
 
 /// What went wrong with one archive, as opposed to the whole pass.
 #[derive(Debug)]
-pub(super) struct ArchiveFailure {
-	pub(super) action: &'static str,
-	pub(super) day: NaiveDate,
-	pub(super) family: &'static str,
+pub(crate) struct ArchiveFailure {
+	pub(crate) action: &'static str,
+	pub(crate) day: NaiveDate,
+	pub(crate) family: &'static str,
 }
 
 impl fmt::Display for ArchiveFailure {
@@ -52,18 +53,19 @@ pub(super) fn failed_day(error: &anyhow::Error) -> Option<NaiveDate> {
 
 /// Whether the lease, the disk or PostgreSQL refused more work.
 fn out_of_resources(error: &anyhow::Error) -> bool {
-	error.chain().any(|cause| {
-		cause.is::<Fenced>()
+	error.is::<ResourceStop>()
+		|| error.chain().any(|cause| {
+			cause.is::<Fenced>()
 			|| cause.is::<NoRoom>()
-			|| cause.to_string().starts_with("RESOURCE STOP:")
 			// The local disk. Contents that cannot be decoded have no OS error.
 			|| cause
 				.downcast_ref::<io::Error>()
 				.is_some_and(|error| error.raw_os_error().is_some())
-	}) || matches!(
-		Cause::of(error),
-		Some(Cause::OutOfResources | Cause::TooManyConnections)
-	)
+		})
+		|| matches!(
+			Cause::of(error),
+			Some(Cause::OutOfResources | Cause::TooManyConnections)
+		)
 }
 
 /// Kept by the maintenance loop from one pass to the next.

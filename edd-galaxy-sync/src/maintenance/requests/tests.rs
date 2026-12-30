@@ -133,7 +133,7 @@ fn a_failure_is_told_apart_by_a_code() {
 			"no_space",
 		),
 		(
-			anyhow::anyhow!("RESOURCE STOP: /private has 1 free bytes"),
+			ResourceStop::new("/private has 1 free bytes").into(),
 			"no_space",
 		),
 		(http(), "import_failed"),
@@ -410,7 +410,7 @@ fn only_a_real_failure_of_a_requested_dump_is_marked() {
 	}
 	for clean in [
 		crate::interrupt::ImportInterrupted.into(),
-		anyhow::anyhow!("RESOURCE STOP: disk"),
+		ResourceStop::new("disk").into(),
 	] {
 		assert!(is_clean_import_stop(&failed_pass(true, asked, clean)));
 	}

@@ -29,7 +29,7 @@ fn new(account: Uuid, radius: usize) -> New {
 	New {
 		account,
 		commander: Some("synthetic".into()),
-		kind: "markets".into(),
+		kind: SearchKind::Markets,
 		request: json!({"center": [1.5, 0.1, -3.0], "radius_ly": radius, "limit": 5,
 			"filter": {"commodity": "Secret Gold"}}),
 		center_context: json!({"kind": "explicit_coordinates"}),

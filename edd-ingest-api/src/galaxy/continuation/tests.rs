@@ -35,7 +35,7 @@ fn search(caller: Caller) -> Search {
 	Search {
 		caller,
 		commander: None,
-		kind: "systems",
+		kind: SearchKind::Systems,
 		body: Bytes::from_static(br#"{"center": [0, 0, 0]}"#),
 		context: json!({}),
 		checkpoint: Checkpoint::new(near, 16.0, Vec::new()),
@@ -81,7 +81,7 @@ async fn a_token_works_for_its_caller_alone() {
 	}
 
 	let lease = store.take(&token, &own, Some(&first)).unwrap();
-	assert_eq!((lease.kind(), lease.steps), ("systems", 2));
+	assert_eq!((lease.kind(), lease.steps), (SearchKind::Systems, 2));
 	let again = store.take(&token, &own, Some(&first));
 	assert_eq!(refusal(again), Refusal::Running);
 	// The request failed or was given up. It counts all the same.
@@ -106,7 +106,7 @@ async fn an_authorized_lease_builds_its_own_execution() {
 	let mut ordinary = execution(None);
 	assert!(!ordinary.is_resumed());
 	assert!(ordinary.take_checkpoint().is_none());
-	let first = Step::first(&store, own.clone(), None, "systems", Bytes::new());
+	let first = Step::first(&store, own.clone(), None, SearchKind::Systems, Bytes::new());
 	assert!(!execution(Some(&first)).is_resumed());
 	// Constructing or dropping an execution cannot rotate or consume a token.
 	// Without a completed walk there is no new checkpoint to offer.
@@ -243,17 +243,17 @@ async fn a_kind_that_cannot_go_on_does_not_begin_again() {
 	for (kind, status, code) in [
 		// Only a database is missing.
 		(
-			"systems",
+			SearchKind::Systems,
 			StatusCode::SERVICE_UNAVAILABLE,
 			"typed_galaxy_unavailable",
 		),
 		(
-			"trades",
+			SearchKind::Trades,
 			StatusCode::INTERNAL_SERVER_ERROR,
 			"search_cannot_go_on",
 		),
 		(
-			"changes",
+			SearchKind::Changes,
 			StatusCode::INTERNAL_SERVER_ERROR,
 			"search_cannot_go_on",
 		),
@@ -637,10 +637,13 @@ async fn every_kind_that_can_go_on_uses_its_checkpoint() -> anyhow::Result<()> {
 		json!({"center": [0, 0, 0], "radius_ly": 260, "limit": 5, "filter": filter}).to_string()
 	};
 	let carriers = json!({"material": "aerogel"});
-	for kind in edd_galaxy_search::RESUMABLE_KINDS {
+	for kind in SearchKind::ALL
+		.into_iter()
+		.filter(|kind| kind.is_resumable())
+	{
 		let filter = match kind {
-			"markets" => json!({"rare": true}),
-			"carrier-materials" => carriers.clone(),
+			SearchKind::Markets => json!({"rare": true}),
+			SearchKind::CarrierMaterials => carriers.clone(),
 			_ => json!({}),
 		};
 		let body = body(&filter);
@@ -655,7 +658,10 @@ async fn every_kind_that_can_go_on_uses_its_checkpoint() -> anyhow::Result<()> {
 				"{kind} read a finished shell again: {row}"
 			);
 		}
-		if ["systems", "stations", "carrier-materials"].contains(&kind) {
+		if matches!(
+			kind,
+			SearchKind::Systems | SearchKind::Stations | SearchKind::CarrierMaterials
+		) {
 			assert_eq!(rows.len(), 4, "{kind}");
 		}
 		// It does not begin again with the checkpoint of another search.
@@ -667,7 +673,7 @@ async fn every_kind_that_can_go_on_uses_its_checkpoint() -> anyhow::Result<()> {
 
 	// The same with a token. The rows found before stay.
 	let body = body(&carriers);
-	let kind = "carrier-materials";
+	let kind = SearchKind::CarrierMaterials;
 	let from = Checkpoint::new(area, 240.0, Vec::new());
 	let (answer, _) = part(&mut db, Ok(&app), kind, body.as_bytes(), Some(from), time).await;
 	let mut first = answer.unwrap()["rows"][0].clone();

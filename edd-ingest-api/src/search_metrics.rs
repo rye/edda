@@ -5,7 +5,10 @@
 //! search never waits for this: a sample that cannot be added at once is dropped
 //! and counted.
 use axum::{Router, body::Bytes, http::StatusCode, middleware, response::Response};
-use edd_galaxy_search::measure::{self, Meter, Origin, Shape, Stop, Strategy, Work};
+use edd_galaxy_search::{
+	SearchKind,
+	measure::{self, Meter, Origin, Shape, Stop, Strategy, Work},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -59,7 +62,7 @@ struct Hour {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Key {
 	origin: Origin,
-	kind: &'static str,
+	kind: SearchKind,
 	shape: Shaped,
 	strategies: BTreeSet<Strategy>,
 	stop: Stop,
@@ -325,7 +328,7 @@ pub(crate) struct Request {
 	store: Arc<Store>,
 	meter: Meter,
 	origin: Origin,
-	kind: &'static str,
+	kind: SearchKind,
 	shape: Option<Shape>,
 	start: Instant,
 	status: Option<StatusCode>,
@@ -448,11 +451,10 @@ impl SearchMetrics {
 		}
 	}
 
-	/// Begins to measure a request, if it is for a search near a point.
-	pub(crate) fn start(&self, origin: Origin, kind: &str, body: &[u8]) -> Option<Request> {
+	/// Begins to measure a request, unless that is disabled.
+	pub(crate) fn start(&self, origin: Origin, kind: SearchKind, body: &[u8]) -> Option<Request> {
 		let store = Arc::clone(self.store.as_ref()?);
 		let start = Instant::now();
-		let kind = measure::kind(kind)?;
 		Some(Request {
 			store,
 			meter: match origin {
@@ -595,7 +597,7 @@ impl Store {
 
 /// The requests of one origin.
 fn section(groups: &[(&Key, &Group)], limit: usize) -> Value {
-	let mut kinds: BTreeMap<&str, Vec<(&Key, &Group)>> = BTreeMap::new();
+	let mut kinds: BTreeMap<SearchKind, Vec<(&Key, &Group)>> = BTreeMap::new();
 	for (key, group) in groups {
 		kinds.entry(key.kind).or_default().push((key, group));
 	}
@@ -603,7 +605,7 @@ fn section(groups: &[(&Key, &Group)], limit: usize) -> Value {
 		.into_iter()
 		.map(|(kind, groups)| {
 			let mut summary = summary(&groups);
-			summary["kind"] = kind.into();
+			summary["kind"] = json!(kind);
 			summary
 		})
 		.collect();

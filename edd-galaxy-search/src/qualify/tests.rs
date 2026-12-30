@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
 	DEFAULT_RADIUS, WHOLE_GALAXY,
-	measure::{KINDS, Meter, Shape},
+	measure::{Meter, Shape},
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +46,7 @@ fn request() -> Value {
 }
 
 fn read(kind: &str, request: &Value) -> Result<Candidate, Reason> {
-	Candidate::read(kind, request.to_string().as_bytes())
+	Candidate::read(kind.parse()?, request.to_string().as_bytes())
 }
 
 fn sample(phase: Phase) -> Sample {
@@ -76,7 +76,7 @@ fn record(samples: Vec<Sample>) -> Record {
 			center: [0.0; 3],
 			within_ly: 20.0,
 		},
-		strategy_revision: strategy_revision("bodies").expect("a kind"),
+		strategy_revision: SearchKind::Bodies.strategy_revision(),
 		systems_nearby: Nearby {
 			fewest: 900,
 			most: 1100,
@@ -198,7 +198,7 @@ fn what_was_not_measured_stays_unqualified() {
 	// The report on requests can't tell these two apart, so it can't qualify either.
 	let mut rare = request();
 	rare["filter"]["classes"] = json!(["earthlike_world"]);
-	let shape = |request: &Value| Shape::read("bodies", request.to_string().as_bytes());
+	let shape = |request: &Value| Shape::read(SearchKind::Bodies, request.to_string().as_bytes());
 	assert_eq!(shape(&rare), shape(&request()));
 	assert_ne!(
 		reason_for("bodies", &rare, &proven()),
@@ -215,7 +215,7 @@ fn nested_filters_count_too() {
 	record.question = read("systems", &request("rocky_body"))
 		.expect("a request")
 		.question;
-	record.strategy_revision = strategy_revision("systems").expect("a kind");
+	record.strategy_revision = SearchKind::Systems.strategy_revision();
 	assert_eq!(
 		reason_for("systems", &request("rocky_body"), &book),
 		Reason::Measured
@@ -290,16 +290,16 @@ fn requests_that_nothing_can_be_known_about_are_told_apart() {
 		assert_eq!(expected.verdict(), Verdict::InsufficientEvidence);
 	}
 	assert_eq!(
-		Candidate::read("bodies", b"not json"),
+		Candidate::read(SearchKind::Bodies, b"not json"),
 		Err(Reason::InvalidRequest)
 	);
 }
 
 #[test]
-fn every_search_can_be_read_and_has_a_revision() {
-	assert_eq!(REVISIONS.map(|(kind, _)| kind), KINDS);
-	for kind in KINDS {
-		let candidate = read(kind, &json!({"center": [0, 0, 0]})).expect(kind);
+fn every_search_can_be_read() {
+	for kind in SearchKind::ALL {
+		let request = br#"{"center": [0, 0, 0]}"#;
+		let candidate = Candidate::read(kind, request).expect("a request");
 		assert_eq!(
 			(candidate.question.radius_ly, candidate.question.limit),
 			(DEFAULT_RADIUS, 20)
@@ -331,7 +331,7 @@ fn a_book_survives_being_written_to_a_file() {
 	book.runs[0].records[0].question = read("bodies", &request).expect("a request").question;
 	book.withdrawn.push(Withdrawal {
 		at: at(0) - TimeDelta::hours(1),
-		scope: Scope::Kind("bodies".into()),
+		scope: Scope::Kind(SearchKind::Bodies),
 		why: "an older index".into(),
 	});
 	let text = serde_json::to_string(&book).expect("json");
@@ -646,7 +646,7 @@ fn a_quick_question_can_lose_its_evidence() {
 
 	for scope in [
 		Scope::Everything,
-		Scope::Kind("bodies".into()),
+		Scope::Kind(SearchKind::Bodies),
 		Scope::Question(close.question),
 	] {
 		let mut book = proven();
@@ -663,7 +663,7 @@ fn a_quick_question_can_lose_its_evidence() {
 	let mut book = proven();
 	book.withdrawn.push(Withdrawal {
 		at: at(1),
-		scope: Scope::Kind("systems".into()),
+		scope: Scope::Kind(SearchKind::Systems),
 		why: "another search".into(),
 	});
 	assert_eq!(reason(&book), Reason::Measured);

@@ -19,14 +19,13 @@ use axum::{
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch,
-	Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchError, SearchFilter, SearchOrigin,
-	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch,
+	Near, Place, Refused, ResolvedBodySearch, RouteSearch, SearchError, SearchFilter, SearchKind,
+	SearchOrigin, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch,
 	measure::{self, Origin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-	borrow::Cow,
 	ops::{Deref, DerefMut},
 	sync::Arc,
 	time::Duration,
@@ -159,12 +158,15 @@ pub(super) async fn find(
 	body: Bytes,
 ) -> Response {
 	let continuing = kind == CONTINUE;
-	let (kind, body, step) = match begin(&state, &kind, &context, body) {
+	let (wanted, body, step) = match begin(&state, &kind, &context, body) {
 		Ok(begun) => begun,
 		Err(refused) => return refused.into_response(),
 	};
-	let request = state.metrics.start(Origin::Foreground, &kind, &body);
-	let observer = if kind == "systems" {
+	let request = match wanted {
+		Wanted::Near(kind) => state.metrics.start(Origin::Foreground, kind, &body),
+		Wanted::Other(_) => None,
+	};
+	let observer = if matches!(wanted, Wanted::Near(SearchKind::Systems)) {
 		context.account.and_then(|account| {
 			state
 				.metrics
@@ -173,7 +175,7 @@ pub(super) async fn find(
 	} else {
 		None
 	};
-	let search = Box::pin(search_for(&state, &kind, &context, &body, step, observer));
+	let search = Box::pin(search_for(&state, wanted, &context, &body, step, observer));
 	let Some(request) = request else {
 		return search.await.into_response();
 	};
@@ -200,6 +202,15 @@ fn eligible_for_shadow(body: &[u8]) -> bool {
 		&& request.filter.survey.is_none()
 }
 
+/// What the name in the path of a request stands for.
+#[derive(Clone, Copy)]
+enum Wanted<'a> {
+	/// A search near a point.
+	Near(SearchKind),
+	/// Another question, or a name that means nothing.
+	Other(&'a str),
+}
+
 /// The search that a request is for. One that goes on has the kind and the body of
 /// the first request, and is refused here before anything is read.
 fn begin<'a>(
@@ -207,7 +218,7 @@ fn begin<'a>(
 	kind: &'a str,
 	context: &RequestContext,
 	body: Bytes,
-) -> Result<(Cow<'a, str>, Bytes, Option<Step>), Error> {
+) -> Result<(Wanted<'a>, Bytes, Option<Step>), Error> {
 	let commander = context.entry.as_ref().ok().map(|entry| entry.id.clone());
 	if kind == CONTINUE {
 		context.require_explicit_choice()?;
@@ -217,23 +228,24 @@ fn begin<'a>(
 			.take(&token, &context.caller, commander.as_ref())?;
 		let (kind, body) = (lease.kind(), lease.body());
 		return Ok((
-			kind.into(),
+			Wanted::Near(kind),
 			body,
 			Some(Step::next(lease, context.caller.clone())),
 		));
 	}
-	let step = measure::kind(kind)
-		.filter(|_| context.choice.resumable)
-		.map(|kind| {
-			Step::first(
-				&state.continuations,
-				context.caller.clone(),
-				commander,
-				kind,
-				body.clone(),
-			)
-		});
-	Ok((kind.into(), body, step))
+	let Ok(kind) = kind.parse() else {
+		return Ok((Wanted::Other(kind), body, None));
+	};
+	let step = context.choice.resumable.then(|| {
+		Step::first(
+			&state.continuations,
+			context.caller.clone(),
+			commander,
+			kind,
+			body.clone(),
+		)
+	});
+	Ok((Wanted::Near(kind), body, step))
 }
 
 /// Answers a request for a search near a point again, from the center that it was
@@ -241,7 +253,7 @@ fn begin<'a>(
 /// another time, and no commander to ask: a request that needs one fails.
 pub(crate) async fn repeat(
 	reader: &GalaxyReader,
-	kind: &str,
+	kind: SearchKind,
 	body: &[u8],
 	center: [f64; 3],
 	time: Duration,
@@ -266,9 +278,9 @@ pub(crate) async fn repeat(
 }
 
 /// Why a search has to be answered by one request, or nothing if it can go on.
-pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacle>, Error> {
+pub(crate) fn obstacle(kind: SearchKind, body: &[u8]) -> Result<Option<search::Obstacle>, Error> {
 	fn of<T: DeserializeOwned + Serialize + Default>(
-		kind: &str,
+		kind: SearchKind,
 		body: &[u8],
 	) -> Result<Option<search::Obstacle>, Error> {
 		let request: Around<T> = read(body)?;
@@ -276,14 +288,17 @@ pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacl
 		search::obstacle(kind, &request.filter).map_err(failure)
 	}
 	match kind {
-		"systems" => of::<SystemSearch>(kind, body),
-		"bodies" => of::<BodySearch>(kind, body),
-		"stations" => of::<StationSearch>(kind, body),
-		"markets" => of::<MarketSearch>(kind, body),
-		"carrier-materials" => of::<CarrierMaterialSearch>(kind, body),
-		"colonies" => of::<ColonySearch>(kind, body),
-		_ if measure::kind(kind).is_some() => Ok(Some(search::Obstacle::UnsupportedSearch)),
-		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
+		SearchKind::Systems => of::<SystemSearch>(kind, body),
+		SearchKind::Bodies => of::<BodySearch>(kind, body),
+		SearchKind::Stations => of::<StationSearch>(kind, body),
+		SearchKind::Markets => of::<MarketSearch>(kind, body),
+		SearchKind::CarrierMaterials => of::<CarrierMaterialSearch>(kind, body),
+		SearchKind::Colonies => of::<ColonySearch>(kind, body),
+		SearchKind::Changes
+		| SearchKind::Hotspots
+		| SearchKind::Materials
+		| SearchKind::Opportunities
+		| SearchKind::Trades => Ok(Some(search::Obstacle::UnsupportedSearch)),
 	}
 }
 
@@ -292,7 +307,7 @@ pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacl
 pub(crate) async fn check(
 	reader: Option<&GalaxyReader>,
 	commander: Result<&App, Failure>,
-	kind: &str,
+	kind: SearchKind,
 	body: &[u8],
 ) -> Result<([f64; 3], Value), Error> {
 	let asked = Asked {
@@ -322,7 +337,7 @@ pub(crate) async fn check(
 pub(crate) async fn part(
 	db: &mut Session,
 	commander: Result<&App, Failure>,
-	kind: &str,
+	kind: SearchKind,
 	body: &[u8],
 	from: Option<Checkpoint>,
 	time: Duration,
@@ -342,7 +357,7 @@ pub(crate) async fn part(
 
 async fn search_for(
 	state: &Galaxy,
-	kind: &str,
+	wanted: Wanted<'_>,
 	context: &RequestContext,
 	body: &[u8],
 	step: Option<Step>,
@@ -364,15 +379,18 @@ async fn search_for(
 		time: state.time,
 		center: None,
 	};
-	let found = tokio::time::timeout(
-		DEADLINE,
-		Box::pin(answer(asked, kind, body, &mut execution)),
-	)
-	.await
-	.map_err(|_elapsed| {
-		measure::deadline();
-		error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout")
-	})?;
+	let found = async {
+		match wanted {
+			Wanted::Near(kind) => Box::pin(answer(asked, kind, body, &mut execution)).await,
+			Wanted::Other(name) => Box::pin(answer_other(asked, name, body)).await,
+		}
+	};
+	let found = tokio::time::timeout(DEADLINE, found)
+		.await
+		.map_err(|_elapsed| {
+			measure::deadline();
+			error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout")
+		})?;
 	let mut response = found?.into_response();
 	if let Ok(entry) = entry {
 		commanders::name(&mut response, &entry.id);
@@ -382,12 +400,12 @@ async fn search_for(
 
 async fn answer(
 	asked: Asked<'_>,
-	kind: &str,
+	kind: SearchKind,
 	body: &[u8],
 	execution: &mut Execution,
 ) -> Result<Json<Value>, Error> {
 	// These would begin again at the center without a word.
-	if execution.is_resumed() && !search::RESUMABLE_KINDS.contains(&kind) {
+	if execution.is_resumed() && !kind.is_resumable() {
 		return Err(error(
 			StatusCode::INTERNAL_SERVER_ERROR,
 			"search_cannot_go_on",
@@ -420,39 +438,47 @@ async fn answer(
 		}};
 	}
 	match kind {
-		"systems" => around!(search::find_systems_with_execution, execution),
-		"bodies" => answer_bodies(asked, body, execution).await,
-		"stations" => around!(
+		SearchKind::Systems => around!(search::find_systems_with_execution, execution),
+		SearchKind::Bodies => answer_bodies(asked, body, execution).await,
+		SearchKind::Stations => around!(
 			search::find_stations_with_execution,
 			StationSearch,
 			|f| f,
 			true,
 			execution
 		),
-		"markets" => around!(
+		SearchKind::Markets => around!(
 			search::find_markets_with_execution,
 			MarketSearch,
 			|f| &mut f.station,
 			false,
 			execution
 		),
-		"trades" => around!(search::find_trades, TradeSearch, |f| &mut f.station, false),
-		"hotspots" => around!(
+		SearchKind::Trades => around!(search::find_trades, TradeSearch, |f| &mut f.station, false),
+		SearchKind::Hotspots => around!(
 			search::search_hotspots,
 			HotspotSearch,
 			|f| &mut f.station,
 			false
 		),
-		"materials" => around!(
+		SearchKind::Materials => around!(
 			search::search_materials,
 			MaterialSearch,
 			|f| &mut f.station,
 			false
 		),
-		"carrier-materials" => around!(search::find_carrier_materials_with_execution, execution),
-		"changes" => around!(search::find_changes),
-		"colonies" => around!(search::find_colonies_with_execution, execution),
-		"opportunities" => around!(search::find_opportunities),
+		SearchKind::CarrierMaterials => {
+			around!(search::find_carrier_materials_with_execution, execution)
+		}
+		SearchKind::Changes => around!(search::find_changes),
+		SearchKind::Colonies => around!(search::find_colonies_with_execution, execution),
+		SearchKind::Opportunities => around!(search::find_opportunities),
+	}
+}
+
+/// Answers a question that is no search near a point.
+async fn answer_other(asked: Asked<'_>, name: &str, body: &[u8]) -> Result<Json<Value>, Error> {
+	match name {
 		"boxel-gaps" => boxel_gaps(asked, body).await,
 		"boxel-estimates" => boxel_estimates(asked, body).await,
 		"route" => route(asked, body).await,

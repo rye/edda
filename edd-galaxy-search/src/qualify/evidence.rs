@@ -1,6 +1,6 @@
 //! Measurements of searches, and what they prove.
 use super::{Environment, Question, Reason};
-use crate::measure::Work;
+use crate::{SearchKind, measure::Work};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
@@ -45,8 +45,7 @@ pub struct Withdrawal {
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
 	Everything,
-	/// One of [`crate::measure::KINDS`].
-	Kind(String),
+	Kind(SearchKind),
 	Question(Question),
 }
 
@@ -126,7 +125,7 @@ pub struct Nearby {
 pub struct Record {
 	pub question: Question,
 	pub region: Region,
-	/// [`super::strategy_revision`] of the program that measured it.
+	/// [`crate::SearchKind::strategy_revision`] of the program that measured it.
 	pub strategy_revision: u32,
 	pub systems_nearby: Nearby,
 	/// The ways it looked for rows, in the words of [`crate::measure::Strategy`].

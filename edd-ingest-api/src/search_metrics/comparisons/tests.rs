@@ -32,7 +32,9 @@ fn nothing_is_compared_unless_asked_for() {
 	assert!(!off.draw());
 	assert_eq!(off.report(50), json!({"status": "disabled"}));
 	let metrics = SearchMetrics::new();
-	let request = metrics.start(Origin::Foreground, "systems", b"{}").unwrap();
+	let request = metrics
+		.start(Origin::Foreground, SearchKind::Systems, b"{}")
+		.unwrap();
 	assert!(!request.meter.keeps_outline(), "nothing more is kept");
 	drop(request);
 	let report = metrics.report(1, 50);
@@ -149,7 +151,7 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 	let mut book = Book::default();
 	let again = Work::default();
 	let mut candidate = Candidate {
-		kind: "systems",
+		kind: SearchKind::Systems,
 		shape: Shaped::Unreadable,
 		body: Bytes::new(),
 		first: outline(),
@@ -157,7 +159,7 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 		at: Instant::now(),
 	};
 	for n in 0..MOST_GROUPS + 5 {
-		let mut shape = Shape::read("systems", b"{}").unwrap();
+		let mut shape = Shape::read(SearchKind::Systems, b"{}").unwrap();
 		shape.filters.insert(format!("synthetic-{n}").leak());
 		candidate.shape = Shaped::Known(shape);
 		let found = difference(Winner::Same, (1, 1), false);
@@ -165,7 +167,10 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 		assert_eq!(end, End::Completed);
 	}
 	assert_eq!(book.groups.len(), MOST_GROUPS + 1);
-	assert_eq!(book.groups[&("systems", Shaped::Folded)].count(), 5);
+	assert_eq!(
+		book.groups[&(SearchKind::Systems, Shaped::Folded)].count(),
+		5
+	);
 	assert_eq!(book.totals.count(), MOST_GROUPS as u64 + 5);
 
 	let mut changed = difference(Winner::Replaced, (1, 1), false);
@@ -174,10 +179,10 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 	assert_eq!(end, End::DataChanged);
 	assert_eq!(book.totals.completed.winners[Winner::Replaced as usize], 0);
 
-	candidate.kind = "trades";
+	candidate.kind = SearchKind::Trades;
 	let found = difference(Winner::Same, (1, 2), false);
 	book.add(&candidate, &found, &again, cost(5000, 1));
-	let trades = &book.groups[&("trades", Shaped::Folded)];
+	let trades = &book.groups[&(SearchKind::Trades, Shaped::Folded)];
 	assert_eq!(trades.completed.counted, 0, "there can be more pairs");
 }
 

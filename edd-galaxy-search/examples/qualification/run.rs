@@ -1,11 +1,11 @@
 //! Runs each case many times, one phase after the other, and keeps what it cost.
 use anyhow::{Context, Result, anyhow, ensure};
 use edd_galaxy_search::{
-	SearchError, is_ready,
+	SearchError, SearchKind, is_ready,
 	measure::{self, Meter, Work},
 	qualify::{
 		Candidate, Criteria, Data, Environment, Nearby, Phase, Question, Record, Region, Run,
-		Sample, strategy_revision,
+		Sample,
 	},
 };
 use serde::{Deserialize, Serialize};
@@ -48,7 +48,7 @@ pub(crate) struct Plan {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Case {
-	pub(crate) kind: String,
+	pub(crate) kind: SearchKind,
 	/// The request as clients send it, with the middle of the region as its center.
 	pub(crate) request: Value,
 	pub(crate) within_ly: f64,
@@ -73,7 +73,7 @@ pub(crate) async fn measure(
 		.iter()
 		.map(|case| {
 			let request = case.request.to_string();
-			let candidate = Candidate::read(&case.kind, request.as_bytes())
+			let candidate = Candidate::read(case.kind, request.as_bytes())
 				.map_err(|reason| anyhow::anyhow!("{} {request}: {reason:?}", case.kind))?;
 			Ok((candidate, case.within_ly))
 		})
@@ -170,7 +170,7 @@ impl Bench<'_> {
 		let mut record = Record {
 			question: question.clone(),
 			region,
-			strategy_revision: strategy_revision(&question.kind).context("no such search")?,
+			strategy_revision: question.kind.strategy_revision(),
 			systems_nearby: self.nearby(&places).await?,
 			strategies: BTreeSet::new(),
 			stops: BTreeSet::new(),

@@ -9,7 +9,7 @@
 //! so a caller compares [`data_version`] before and after. [`obstacle`] says which
 //! searches depend on more than the data.
 use crate::{
-	BodySearch, Near,
+	BodySearch, Near, SearchKind,
 	measure::{self, category},
 };
 use anyhow::{Result, ensure};
@@ -269,22 +269,12 @@ pub enum Obstacle {
 	PrivateEvidence,
 }
 
-/// The searches in [`measure::KINDS`] that are one walk from the inside out.
-pub const RESUMABLE_KINDS: [&str; 6] = [
-	"systems",
-	"bodies",
-	"stations",
-	"markets",
-	"carrier-materials",
-	"colonies",
-];
-
 /// Why a search of this kind with this filter can't go on, or nothing if it can.
 ///
 /// # Errors
 /// Returns an error if the filter cannot be written as JSON.
-pub fn obstacle<T: Serialize + Default>(kind: &str, filter: &T) -> Result<Option<Obstacle>> {
-	if !RESUMABLE_KINDS.contains(&kind) {
+pub fn obstacle<T: Serialize + Default>(kind: SearchKind, filter: &T) -> Result<Option<Obstacle>> {
+	if !kind.is_resumable() {
 		return Ok(Some(Obstacle::UnsupportedSearch));
 	}
 	check(
@@ -343,7 +333,7 @@ mod tests {
 	use serde_json::json;
 
 	fn of<T: DeserializeOwned + Serialize + Default>(
-		kind: &str,
+		kind: SearchKind,
 		filter: Value,
 	) -> Option<Obstacle> {
 		obstacle(kind, &serde_json::from_value::<T>(filter).unwrap()).unwrap()
@@ -376,7 +366,7 @@ mod tests {
 			),
 		] {
 			assert_eq!(
-				of::<SystemSearch>("systems", filter.clone()),
+				of::<SystemSearch>(SearchKind::Systems, filter.clone()),
 				expected,
 				"{filter}"
 			);
@@ -389,7 +379,7 @@ mod tests {
 			(json!({"hide_completed": true}), Some(PrivateEvidence)),
 		] {
 			assert_eq!(
-				of::<BodySearch>("bodies", filter.clone()),
+				of::<BodySearch>(SearchKind::Bodies, filter.clone()),
 				expected,
 				"{filter}"
 			);
@@ -402,16 +392,23 @@ mod tests {
 			),
 		] {
 			assert_eq!(
-				of::<StationSearch>("stations", filter.clone()),
+				of::<StationSearch>(SearchKind::Stations, filter.clone()),
 				expected,
 				"{filter}"
 			);
 			let nested = json!({"commodity": "gold", "station": filter});
-			assert_eq!(of::<MarketSearch>("markets", nested), expected, "{filter}");
+			assert_eq!(
+				of::<MarketSearch>(SearchKind::Markets, nested),
+				expected,
+				"{filter}"
+			);
 		}
 		let aged = json!({"commodity": "gold", "max_market_age_hours": 5});
-		assert_eq!(of::<MarketSearch>("markets", aged), Some(RelativeTime));
-		let carriers = |filter| of::<CarrierMaterialSearch>("carrier-materials", filter);
+		assert_eq!(
+			of::<MarketSearch>(SearchKind::Markets, aged),
+			Some(RelativeTime)
+		);
+		let carriers = |filter| of::<CarrierMaterialSearch>(SearchKind::CarrierMaterials, filter);
 		assert_eq!(
 			carriers(json!({"material": "aerogel", "price_limit": 3})),
 			None
@@ -419,7 +416,7 @@ mod tests {
 		assert_eq!(carriers(json!({"max_age_hours": 3})), Some(RelativeTime));
 		// Two lists, or a search around each row.
 		assert_eq!(
-			of::<HotspotSearch>("hotspots", json!({})),
+			of::<HotspotSearch>(SearchKind::Hotspots, json!({})),
 			Some(UnsupportedSearch)
 		);
 		assert_eq!(field_obstacle("a_later_filter"), Some(UnsupportedSearch));

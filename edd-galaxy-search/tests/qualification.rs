@@ -1,9 +1,12 @@
 #![cfg(unix)]
 //! Measures the made-up galaxy of `examples/qualification` with a few samples.
 use anyhow::Result;
-use edd_galaxy_search::qualify::{
-	Book, Criteria, Data, End, Environment, Phase, Present, Reason, Record, Run, Verdict, classify,
-	strategy_revision,
+use edd_galaxy_search::{
+	SearchKind,
+	qualify::{
+		Book, Criteria, Data, End, Environment, Phase, Present, Reason, Record, Run, Verdict,
+		classify,
+	},
 };
 use serde_json::json;
 use sqlx::{Connection, PgConnection};
@@ -37,7 +40,7 @@ fn criteria() -> Criteria {
 
 /// The revision of a kind, and what each of its cases costs: statements, shells and
 /// searches. If a change to a search alters these numbers, raise its number in
-/// `REVISIONS` in `src/qualify.rs` too, because evidence from before is void then.
+/// `SearchKind::strategy_revision` too, because evidence from before is void then.
 const COSTS: [(&str, u32, [u32; 3]); 20] = [
 	("systems", 2, [3, 1, 1]),
 	("systems", 2, [6, 4, 1]),
@@ -93,13 +96,13 @@ async fn measurements_tell_quick_searches_from_expensive_ones() -> Result<()> {
 		.records
 		.iter()
 		.map(|record| {
-			let kind = &*record.question.kind;
+			let kind = record.question.kind.name();
 			(kind, record.strategy_revision, costs(record))
 		})
 		.collect();
 	assert_eq!(found, COSTS);
 	for ((kind, revision, [statements, ..]), reason) in COSTS.into_iter().zip(shown(&run)) {
-		assert_eq!(strategy_revision(kind), Some(revision));
+		assert_eq!(kind.parse::<SearchKind>()?.strategy_revision(), revision);
 		let expected = if statements > 10 {
 			Reason::TooManyStatements
 		} else {

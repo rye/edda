@@ -15,9 +15,7 @@ use axum::{
 	http::{Request, header},
 };
 use chrono::{TimeDelta, Utc};
-use edd_galaxy_search::qualify::{
-	Book, Data, End, Nearby, Phase, Record, Region, Run, Sample, strategy_revision,
-};
+use edd_galaxy_search::qualify::{Book, Data, End, Nearby, Phase, Record, Region, Run, Sample};
 use edd_test_support::TestDatabase;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{
@@ -82,7 +80,7 @@ fn evidence(environment: &Environment) -> Book {
 	let samples: Vec<_> = samples.collect();
 	let approvals = approvals();
 	let records = approvals.as_array().unwrap()[..2].iter().map(|approval| {
-		let kind = approval["kind"].as_str().unwrap();
+		let kind: SearchKind = approval["kind"].as_str().unwrap().parse().unwrap();
 		let request = approval["request"].to_string();
 		Record {
 			question: Candidate::read(kind, request.as_bytes()).unwrap().question,
@@ -90,7 +88,7 @@ fn evidence(environment: &Environment) -> Book {
 				center: [0.0; 3],
 				within_ly: 5.0,
 			},
-			strategy_revision: strategy_revision(kind).unwrap(),
+			strategy_revision: kind.strategy_revision(),
 			systems_nearby: Nearby { fewest: 1, most: 1 },
 			strategies: BTreeSet::new(),
 			stops: BTreeSet::new(),

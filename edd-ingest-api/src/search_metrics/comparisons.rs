@@ -9,7 +9,7 @@ use crate::database::GalaxyReader;
 use anyhow::{Result, ensure};
 use axum::{body::Bytes, http::StatusCode};
 use edd_galaxy_search::{
-	DEFAULT_TIME,
+	DEFAULT_TIME, SearchKind,
 	measure::{self, Difference, Origin, Outline, Stop, Winner, Work},
 };
 use serde::{Deserialize, Serialize};
@@ -106,7 +106,7 @@ struct Sampler {
 
 /// An incomplete search that will run again.
 struct Candidate {
-	kind: &'static str,
+	kind: SearchKind,
 	shape: Shaped,
 	/// The request as it was sent.
 	body: Bytes,
@@ -179,7 +179,7 @@ struct Book {
 	choices: [u64; Choice::ALL.len()],
 	ends: [u64; End::ALL.len()],
 	totals: Results,
-	groups: BTreeMap<(&'static str, Shaped), Results>,
+	groups: BTreeMap<(SearchKind, Shaped), Results>,
 }
 
 #[derive(Clone, Default)]
@@ -417,7 +417,7 @@ impl Comparisons {
 			.into_iter()
 			.map(|((kind, shape), results)| {
 				let mut group = results.report();
-				group["kind"] = (*kind).into();
+				group["kind"] = json!(kind);
 				group["shape"] = shape.report();
 				group
 			})
@@ -521,8 +521,10 @@ impl Book {
 		}
 		let is_complete = again.is_complete();
 		// Trades compare only so many stations, so their number says nothing.
-		let has_every_match =
-			is_complete && found.is_whole_radius() && !found.is_full && candidate.kind != "trades";
+		let has_every_match = is_complete
+			&& found.is_whole_radius()
+			&& !found.is_full
+			&& candidate.kind != SearchKind::Trades;
 		let mut key = (candidate.kind, candidate.shape.clone());
 		if self.groups.len() >= MOST_GROUPS && !self.groups.contains_key(&key) {
 			key.1 = Shaped::Folded;

@@ -158,7 +158,7 @@ fn name(phase: Phase) -> &'static str {
 
 /// A question without the filters that have their defaults.
 fn brief(question: &Question) -> String {
-	let default = Candidate::read(&question.kind, br#"{"center": [0, 0, 0]}"#)
+	let default = Candidate::read(question.kind, br#"{"center": [0, 0, 0]}"#)
 		.map_or(Value::Null, |candidate| candidate.question.filter);
 	let filter: Value = question
 		.filter

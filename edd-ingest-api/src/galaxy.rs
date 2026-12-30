@@ -14,6 +14,8 @@ use axum::{
 	http::StatusCode,
 	routing::{get, post},
 };
+use edd_domain::{PositionLy, confirmed_location};
+use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::DEFAULT_TIME;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -178,33 +180,39 @@ pub(crate) fn query_failure(failure: &anyhow::Error) -> Error {
 	};
 	error(StatusCode::SERVICE_UNAVAILABLE, code)
 }
-async fn resolve_center(
-	commander: Result<&App, Failure>,
-	explicit: Option<[f64; 3]>,
-) -> Result<([f64; 3], Value), Error> {
-	let resolved = if let Some(center) = explicit {
-		(
-			center,
-			json!({"kind":"explicit_coordinates","center_ly":center}),
+
+/// Where a commander was last confirmed to be.
+#[derive(Debug, PartialEq)]
+struct ConfirmedCenter {
+	position_ly: [f64; 3],
+	/// Of the system, unless the journal had none that the galaxy can have.
+	address: Option<SystemAddress>,
+	/// What the answer says about how the place was found.
+	evidence: Value,
+}
+
+async fn confirmed_center(commander: Result<&App, Failure>) -> Result<ConfirmedCenter, Error> {
+	center_of(&commander?.context().await?)
+}
+
+/// Reads the place from a commander's context.
+fn center_of(context: &Value) -> Result<ConfirmedCenter, Error> {
+	let location = confirmed_location::decode(context, crate::now()).map_err(|_undecoded| {
+		error(
+			StatusCode::CONFLICT,
+			"center_unavailable: no confirmed commander coordinates; supply center",
 		)
-	} else {
-		let context = commander?.context().await?;
-		let center: [f64; 3] = serde_json::from_value(
-			context["confirmed_location"]["star_pos_ly"].clone(),
-		)
-		.map_err(|_missing| {
-			error(
-				StatusCode::CONFLICT,
-				"center_unavailable: no confirmed commander coordinates; supply center",
-			)
-		})?;
-		if !center.iter().all(|n| n.is_finite()) {
-			return Err(error(StatusCode::CONFLICT, "center_unavailable"));
-		}
-		(
-			center,
-			json!({"kind":"last_confirmed_commander","location":context["confirmed_location"],"transport_gap":context["transport_gap"]}),
-		)
-	};
-	Ok(resolved)
+	})?;
+	let PositionLy { x, y, z } = location.position;
+	Ok(ConfirmedCenter {
+		position_ly: [x, y, z],
+		address: location
+			.system_address()
+			.and_then(|address| SystemAddress::new(address.get())),
+		evidence: json!({"kind":"last_confirmed_commander","location":location.fields,"transport_gap":context["transport_gap"]}),
+	})
+}
+
+fn explicit_center(center: [f64; 3]) -> Value {
+	json!({"kind":"explicit_coordinates","center_ly":center})
 }

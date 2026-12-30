@@ -1,8 +1,8 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
 use super::{
-	DEADLINE, Error, Galaxy,
+	DEADLINE, Error, Galaxy, confirmed_center,
 	continuation::{self, CONTINUE, Caller, Continue, Step},
-	error, query_failure, resolve_center,
+	error, explicit_center, query_failure,
 };
 use crate::{
 	App, commanders,
@@ -16,7 +16,6 @@ use axum::{
 	http::{StatusCode, request::Parts},
 	response::{IntoResponse, Response},
 };
-use edd_galaxy_model::address::SystemAddress;
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch,
 	DEFAULT_TIME, Execution, GapSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch,
@@ -563,19 +562,12 @@ pub(super) fn no_start() -> Error {
 pub(super) async fn confirmed_system(
 	commander: Result<&App, Failure>,
 ) -> Result<(Place, Value), Error> {
-	let (position_ly, context) = resolve_center(commander, None).await?;
-	let address = context["location"]["system_address"]
-		.as_str()
-		.and_then(|address| address.parse().ok())
-		.and_then(SystemAddress::new)
-		.ok_or_else(no_start)?;
-	Ok((
-		Place {
-			address,
-			position_ly,
-		},
-		context,
-	))
+	let center = confirmed_center(commander).await?;
+	let place = Place {
+		address: center.address.ok_or_else(no_start)?,
+		position_ly: center.position_ly,
+	};
+	Ok((place, center.evidence))
 }
 
 pub(super) async fn named_place(db: &mut Session, name: &str) -> Result<Place, Error> {
@@ -723,10 +715,11 @@ impl<'a, T: DeserializeOwned + Serialize + Default + SearchFilter> Start<'a, T> 
 					let place = named_place(&mut db, name).await?;
 					(place.position_ly, system_context(place, name))
 				}
-				SearchOrigin::Coordinates(center) => {
-					resolve_center(asked.commander, Some(center)).await?
+				SearchOrigin::Coordinates(center) => (center, explicit_center(center)),
+				SearchOrigin::Commander => {
+					let center = confirmed_center(asked.commander).await?;
+					(center.position_ly, center.evidence)
 				}
-				SearchOrigin::Commander => resolve_center(asked.commander, None).await?,
 			}
 		};
 		Ok(Self {

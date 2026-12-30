@@ -598,7 +598,7 @@ async fn read_source(
 		_ => None,
 	};
 	let rows = match &latest {
-		Some(eddn_status::Latest::Found(rows)) => rows.as_slice(),
+		Some(eddn_status::Latest::Found(rows)) => rows.as_ref(),
 		_ => &[],
 	};
 	let Some((id, choice, _)) = eddn_status::choose(local.as_ref(), rows, requested) else {

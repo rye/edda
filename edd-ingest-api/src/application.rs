@@ -26,7 +26,7 @@ pub(crate) struct App {
 	pub(crate) freshness: Option<crate::freshness::SourceAgePolicy>,
 	pub(crate) credentials: Credentials,
 	pub(crate) commander_id: CommanderId,
-	pub(crate) collector_id: Arc<String>,
+	pub(crate) collector_id: Arc<str>,
 	pub(crate) hub: Hub,
 	pub(crate) shutdown: tokio::sync::watch::Receiver<bool>,
 }

@@ -64,7 +64,7 @@ async fn slow_store_reads_keep_tokio_live_and_capacity_owned_after_abort_and_tim
 			false,
 		)?,
 		commander_id: CommanderId::new("synthetic")?,
-		collector_id: Arc::new("synthetic".into()),
+		collector_id: "synthetic".into(),
 		hub: Hub::new(0),
 		shutdown,
 	};

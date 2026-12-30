@@ -41,7 +41,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
 	collections::VecDeque,
-	path::{Path, PathBuf},
+	path::Path,
 	sync::{Arc, Mutex},
 };
 use worker::Worker;
@@ -75,8 +75,8 @@ struct MadeChange {
 /// Where they are kept, under the lock of all writers of the companion files.
 #[derive(Clone)]
 pub(crate) struct Files {
-	pub(crate) root: Arc<PathBuf>,
-	pub(crate) collector: Arc<String>,
+	pub(crate) root: Arc<Path>,
+	pub(crate) collector: Arc<str>,
 	pub(crate) lock: Arc<Mutex<()>>,
 }
 

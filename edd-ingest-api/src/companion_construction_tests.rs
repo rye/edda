@@ -31,7 +31,7 @@ fn depot_router(temp: &Temp, galaxy: Option<crate::database::GalaxyReader>) -> R
 		freshness: None,
 		credentials: Credentials::new(COLLECTOR, READER, None, false).unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
-		collector_id: Arc::new("collector".into()),
+		collector_id: "collector".into(),
 		hub: Hub::new(2),
 		shutdown,
 	};

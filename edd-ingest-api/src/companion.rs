@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use std::{
 	fs::{self, OpenOptions},
 	io::{Read, Write},
-	path::PathBuf,
+	path::{self, PathBuf},
 	sync::{Arc, Mutex},
 };
 
@@ -56,10 +56,10 @@ impl Companion {
 
 #[derive(Clone)]
 struct Files {
-	root: Arc<PathBuf>,
+	root: Arc<path::Path>,
 	lock: Arc<Mutex<()>>,
 	credentials: Credentials,
-	collector: Arc<String>,
+	collector: Arc<str>,
 	reads: Arc<tokio::sync::Semaphore>,
 	history: Arc<Mutex<crate::market_history::History>>,
 	/// None without a galaxy database.
@@ -148,10 +148,10 @@ fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> any
 		plotted_routes::capture(&root, &collector, &load(&root.join("NavRoute.json"))?)?;
 	}
 	Ok(Files {
-		root: Arc::new(root),
+		root: root.into(),
 		lock: Arc::new(Mutex::new(())),
 		credentials,
-		collector: Arc::new(collector),
+		collector: collector.into(),
 		reads: Arc::new(tokio::sync::Semaphore::new(4)),
 		history: Arc::new(Mutex::new(history)),
 		baselines: None,
@@ -460,11 +460,7 @@ async fn upload(
 	Ok(stored)
 }
 
-pub(crate) fn publish(
-	root: &std::path::Path,
-	path: &std::path::Path,
-	bytes: &[u8],
-) -> std::io::Result<()> {
+pub(crate) fn publish(root: &path::Path, path: &path::Path, bytes: &[u8]) -> std::io::Result<()> {
 	// Both destinations share the same writer lock and atomic replacement.
 	let temp = root.join(".incoming");
 	let mut options = OpenOptions::new();
@@ -740,11 +736,11 @@ async fn read_market(
 	.await
 }
 
-fn load(path: &std::path::Path) -> anyhow::Result<Value> {
+fn load(path: &path::Path) -> anyhow::Result<Value> {
 	load_bounded(path, MAX_BATCH_BYTES)
 }
 
-pub(crate) fn load_bounded(path: &std::path::Path, maximum: usize) -> anyhow::Result<Value> {
+pub(crate) fn load_bounded(path: &path::Path, maximum: usize) -> anyhow::Result<Value> {
 	use anyhow::ensure;
 	let meta = fs::symlink_metadata(path)?;
 	ensure!(
@@ -910,7 +906,7 @@ mod tests {
 	}
 
 	/// Routes over three retained snapshots: two of market 1, one of market 2.
-	fn diff_fixture(root: &std::path::Path) -> (Router, Vec<String>) {
+	fn diff_fixture(root: &path::Path) -> (Router, Vec<String>) {
 		let credentials = Credentials::new(
 			"synthetic-collector-audience-token",
 			"synthetic-reader-audience-token",

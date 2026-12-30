@@ -24,7 +24,7 @@ const BACKOFF_AFTER_FAILURE: Duration = Duration::from_secs(5);
 #[derive(Clone)]
 pub(super) enum Latest {
 	/// Newest first, never empty.
-	Found(Arc<Vec<EddnWorker>>),
+	Found(Arc<[EddnWorker]>),
 	Empty,
 	MigrationRequired,
 	Unavailable,
@@ -67,14 +67,14 @@ impl Reader {
 		match latest {
 			Latest::Found(rows) => {
 				let elapsed = at.elapsed().as_secs_f64();
-				Latest::Found(Arc::new(
+				Latest::Found(
 					rows.iter()
 						.map(|row| EddnWorker {
 							age_seconds: row.age_seconds + elapsed,
 							..row.clone()
 						})
 						.collect(),
-				))
+				)
 			}
 			other => other.clone(),
 		}
@@ -85,7 +85,7 @@ async fn read(database: &DashboardDatabase) -> Latest {
 	match tokio::time::timeout(STATUS_DEADLINE, database.eddn_workers()).await {
 		Ok(Ok(None)) => Latest::MigrationRequired,
 		Ok(Ok(Some(rows))) if rows.is_empty() => Latest::Empty,
-		Ok(Ok(Some(rows))) => Latest::Found(Arc::new(rows)),
+		Ok(Ok(Some(rows))) => Latest::Found(rows.into()),
 		_ => Latest::Unavailable,
 	}
 }

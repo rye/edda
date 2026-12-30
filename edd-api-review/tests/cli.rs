@@ -408,6 +408,80 @@ impl Open {
 	Ok(())
 }
 
+/// `alpha` uses `beta`. Its tests do too, and one file only has the same names.
+#[test]
+fn findings_list_the_files_of_other_packages_that_use_them() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	write(
+		&root,
+		"beta/src/lib.rs",
+		"pub struct Limits;
+impl Limits {
+	pub fn between(low: u64, high: u64) -> Self { let _ = (low, high); Self }
+	pub fn move_by(&self, low: u64, high: u64) { let _ = (low, high); }
+}
+pub fn external(first: u64, second: u64) { let _ = (first, second); }
+fn inside() { external(1, 2); }
+",
+	)?;
+	write(
+		&root,
+		"alpha/src/lib.rs",
+		"mod other;
+use beta::{
+	Limits, external,
+};
+pub fn all() {
+	// external
+	external(1, 2);
+	let limits = Limits::between(1, 2);
+	limits.move_by(3, 4);
+	external(3, 4);
+}
+",
+	)?;
+	write(
+		&root,
+		"alpha/src/other.rs",
+		"fn external(only: u64) { let _ = only; }\n",
+	)?;
+	write(
+		&root,
+		"alpha/tests/uses.rs",
+		"#[test]\nfn works() { beta::external(1, 2); }\n",
+	)?;
+	let (output, report) = run(&root, &["-p", "beta"])?;
+	assert!(output.status.success(), "{report}");
+	let callers = |subject: &str| {
+		let mut findings = report["findings"].as_array().expect("findings").iter();
+		let finding = findings.find(|f| f["subject"].as_str().is_some_and(|s| s.contains(subject)));
+		finding.expect(subject)["callers"].clone()
+	};
+	let used = |file: &str, test: bool, lines: &[u32]| serde_json::json!({"package": "alpha", "file": file, "test": test, "lines": lines});
+	assert_eq!(
+		callers("external"),
+		serde_json::json!([
+			used("alpha/src/lib.rs", false, &[7, 10]),
+			used("alpha/tests/uses.rs", true, &[2]),
+		])
+	);
+	let library = |line| serde_json::json!([used("alpha/src/lib.rs", false, &[line])]);
+	assert_eq!(callers("between"), library(8));
+	assert_eq!(callers("move_by"), library(9));
+	// Nothing depends on this one.
+	let (_, report) = run(&root, &["-p", "alpha", "--severity", "missing-docs=info"])?;
+	let findings = report["findings"].as_array().expect("findings");
+	assert_ne!(findings, &[] as &[Value]);
+	assert!(
+		findings
+			.iter()
+			.all(|f| f["callers"] == serde_json::json!([]))
+	);
+	Ok(())
+}
+
 #[test]
 fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
 	let temp = tempfile::tempdir()?;

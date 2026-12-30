@@ -1,5 +1,6 @@
 //! Deterministic public Rust API review with configurable rule severity.
 mod api;
+mod callers;
 mod declaration;
 mod rule;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod workspace;
 
 use anyhow::{Context, Result, ensure};
 use api::Api;
+use callers::{Caller, Dependents};
 use clap::{Parser, ValueEnum};
 use rule::{
 	Finding, Rule,
@@ -114,6 +116,8 @@ struct Diagnostic {
 	scope: &'static str,
 	/// For a type with JSON in it, the public functions that return it.
 	returned_by: Vec<String>,
+	/// For a design rule, where other packages of the workspace seem to use it.
+	callers: Vec<Caller>,
 	/// For a documentation rule, what lacks it.
 	items: Vec<Part>,
 }
@@ -240,7 +244,7 @@ fn diagnostics(
 	description: &Description,
 	modules: &[String],
 	policy: &BTreeMap<String, Severity>,
-) -> Vec<Diagnostic> {
+) -> Result<Vec<Diagnostic>> {
 	let in_modules = |path: &str| modules.iter().any(|module| in_module(path, module));
 	let selected = |item: &Item, paths: &[String], scope: &str| {
 		// An internal review of a module includes what is written in it and
@@ -252,6 +256,7 @@ fn diagnostics(
 		(cli.module.is_empty() || written_there || paths.iter().any(|path| in_modules(path)))
 			&& (cli.file.is_empty() || file().is_some_and(|file| cli.file.contains(&file)))
 	};
+	let dependents = Dependents::read(workspace, description)?;
 	let mut findings = Vec::new();
 	for rule in Rule::ALL {
 		let severity = policy[rule.name()];
@@ -275,11 +280,19 @@ fn diagnostics(
 				!finding.items.is_empty()
 			};
 			if keep {
-				findings.push(diagnostic(finding, rule, severity, workspace, description));
+				let callers = if finding.items.is_empty() {
+					dependents.of(api, &finding)
+				} else {
+					Vec::new()
+				};
+				findings.push(Diagnostic {
+					callers,
+					..diagnostic(finding, rule, severity, workspace, description)
+				});
 			}
 		}
 	}
-	findings
+	Ok(findings)
 }
 
 fn diagnostic(
@@ -320,6 +333,7 @@ fn diagnostic(
 		kind: finding.kind,
 		scope: finding.scope,
 		returned_by: finding.returned_by,
+		callers: Vec::new(),
 		items: items.collect(),
 	}
 }
@@ -386,7 +400,7 @@ fn review(cli: &Cli) -> Result<Report> {
 			description,
 			&modules,
 			&policy,
-		));
+		)?);
 	}
 	for (i, seen) in modules_seen.into_iter().enumerate() {
 		ensure!(seen, "unknown module {}", cli.module[i]);
@@ -483,6 +497,9 @@ fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
 			);
 			if !f.returned_by.is_empty() {
 				println!("    returned by {}", f.returned_by.join(", "));
+			}
+			for caller in &f.callers {
+				println!("    used in {caller}");
 			}
 		}
 		println!();

@@ -177,7 +177,7 @@ test("option lists match the Rust lists", async () => {
 	const materials = report.match(/pub const MATERIALS: \[&str; 25\] = \[([^\]]*)\]/)![1];
 	expect([...materials.matchAll(/"([a-z]+)"/g)].map(match => match[1])).toEqual([...rawMaterials]);
 	const catalog = await Bun.file(`${import.meta.dir}/../../../edd-galaxy-search/src/system/catalog.rs`).text();
-	const states = catalog.match(/fn name\(self\)[^{]*\{([\s\S]*?)\n\t\}/)![1];
+	const states = catalog.match(/fn as_str\(self\)[^{]*\{([\s\S]*?)\n\t\}/)![1];
 	expect([...states.matchAll(/=> "([a-z_]+)"/g)].map(match => match[1]).sort()).toEqual(Object.keys(catalogStates).sort());
 });
 

@@ -91,7 +91,8 @@ the tool cannot tell. So decide what matters from the code.
    the history of the code for changes that already went in one direction; the
    next step of one of them is often better than a new design.
 2. **Read the callers.** For each group, find who uses it and what they do with
-   it, outside the crate and inside. Look for callers that parse, check, convert
+   it, outside the crate and inside. A report with `callers` says where to start;
+   it matches names, so check that a place uses this item and look for others. Look for callers that parse, check, convert
    or guess something that the library already knew, and for ones that got it
    wrong. Count the callers that read inside a value, not those that only pass it
    on: a change can be right for one function of a group and useless for the rest.

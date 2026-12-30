@@ -33,7 +33,8 @@ cargo clippy --locked -p edd-galaxy-search --lib --message-format=json
 
 In the JSON report, `declaration` shows the item, and `returned_by` the
 functions that return a type with JSON in it. Types that callers only pass in are
-not reported. Find callers and earlier changes with:
+not reported. `callers` lists the files of other packages that seem to use an item.
+Find the rest, and earlier changes, with:
 
 ```sh
 git grep -n edd_galaxy_search -- '*.rs' ':!edd-galaxy-search' ':!*tests*'

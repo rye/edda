@@ -53,6 +53,9 @@ has to judge it:
 - `declaration`: the source of the type or trait, or of the function without its
   body. Null for other items and for items that a macro wrote.
 - `returned_by`: for a type with JSON in it, the functions that return it.
+- `callers`: for a design rule, the files of other packages in the workspace that
+  use the item, or one of the functions in `returned_by`. Each has its package,
+  file, lines, and whether its path is one of tests, examples or benchmarks.
 - `items`: for a documentation rule, what lacks documentation. Each has a kind,
   a name below the subject (null for the subject itself), a file and a line.
 
@@ -64,6 +67,23 @@ exported. A failed analysis emits status `failed` and an error description
 rather than an empty report. Exit 0 means completed with no error-level
 violations, 1 means completed with configured errors, and 2 means invalid
 invocation or failed analysis. No LLM is required.
+
+### Callers
+
+`callers` comes from a search for names in the source, because rustdoc describes no
+calls. The search covers the packages that depend on the reviewed one, there only
+the files that name its library, and leaves out imports and comments. It looks for
+`name`, for a call of `.name` if a method has a receiver, and for `Type::name` if it
+has none.
+
+So it is a list of places to read, not a proof:
+
+- It can have another item with the same name, above all for a method with a common
+  name such as `find`.
+- It misses a use through an alias or a macro, and one in a file that gets the item
+  from another module, as with `use super::*`.
+- It does not cover the reviewed package itself, or other workspaces. An empty
+  list does not show that an item is unused.
 
 ## Documentation inventory
 

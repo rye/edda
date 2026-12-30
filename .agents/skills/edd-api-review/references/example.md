@@ -59,6 +59,21 @@ them. The first one has:
 "declaration": "pub fn set_limits(&mut self, lower: u64, upper: u64)"
 ```
 
+It also has the one place that calls it:
+
+```json
+"callers": [
+  {
+    "package": "consumer",
+    "file": "consumer/src/lib.rs",
+    "test": false,
+    "lines": [
+      6
+    ]
+  }
+]
+```
+
 The text report has the same findings, marks the rules that did not run, and
 ends with the status:
 
@@ -72,6 +87,7 @@ Public function that returns serde_json's `Value` or `Map`, or a type with one i
 swappable-arguments: 2
 Neighboring arguments of the same primitive or string type (C-NEWTYPE)
   [Info] meter/src/bounds.rs:17  meter::bounds::Interval::set_limits (lower, upper: u64)
+    used in consumer/src/lib.rs:6
   [Info] meter/src/bounds.rs:28  meter::bounds::add_counts (a, b: u64)
 
 missing-docs: off

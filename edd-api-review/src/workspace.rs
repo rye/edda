@@ -26,6 +26,15 @@ struct Package {
 	name: String,
 	manifest_path: PathBuf,
 	targets: Vec<Target>,
+	dependencies: Vec<Dependency>,
+}
+
+#[derive(Deserialize)]
+struct Dependency {
+	/// Of the package, also if the dependent package calls it something else.
+	name: String,
+	/// Only of a package on this computer.
+	path: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +47,8 @@ pub(crate) struct Workspace {
 	pub(crate) root: PathBuf,
 	/// Library target names by package.
 	libraries: BTreeMap<String, (String, PathBuf)>,
+	/// Every package, with its directory and the packages here that it depends on.
+	packages: BTreeMap<String, (PathBuf, BTreeSet<String>)>,
 	pub(crate) toolchain: String,
 	host: String,
 	artifacts: tempfile::TempDir,
@@ -61,7 +72,17 @@ impl Workspace {
 		ensure!(output.status.success(), "could not read the workspace");
 		let metadata: Metadata = serde_json::from_slice(&output.stdout)?;
 		let mut libraries = BTreeMap::new();
+		let mut packages = BTreeMap::new();
 		for package in metadata.packages {
+			let directory = package
+				.manifest_path
+				.parent()
+				.context("package has no directory")?
+				.to_owned();
+			let local = package.dependencies.into_iter();
+			let local = local.filter(|dependency| dependency.path.is_some());
+			let local = local.map(|dependency| dependency.name).collect();
+			packages.insert(package.name.clone(), (directory.clone(), local));
 			let library = package.targets.into_iter().find(|target| {
 				target
 					.kind
@@ -69,11 +90,6 @@ impl Workspace {
 					.any(|kind| kind == "lib" || kind == "rlib")
 			});
 			if let Some(library) = library {
-				let directory = package
-					.manifest_path
-					.parent()
-					.context("package has no directory")?
-					.to_owned();
 				libraries.insert(package.name, (library.name.replace('-', "_"), directory));
 			}
 		}
@@ -107,7 +123,19 @@ impl Workspace {
 			host,
 			root: metadata.workspace_root,
 			libraries,
+			packages,
 		})
+	}
+
+	/// The packages that depend on this one, with their directories.
+	pub(crate) fn dependents<'a>(
+		&'a self,
+		package: &'a str,
+	) -> impl Iterator<Item = (&'a str, &'a Path)> {
+		self.packages
+			.iter()
+			.filter(move |(_, (_, dependencies))| dependencies.contains(package))
+			.map(|(name, (directory, _))| (name.as_str(), directory.as_path()))
 	}
 
 	/// Describes the chosen packages, or every library when none is chosen, and

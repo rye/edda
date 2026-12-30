@@ -218,7 +218,7 @@ async fn replay_parser_version(db: &mut PgConnection, generation: uuid::Uuid) ->
     .fetch_one(&mut *db)
     .await?;
 	ensure!(
-		metadata.get::<GenerationState, _>("state") == GenerationState::Building,
+		metadata.try_get::<GenerationState, _>("state")? == GenerationState::Building,
 		"offline rebuild requires an inactive generation"
 	);
 	let parser_version = u32::try_from(metadata.get::<i32, _>("parser_version"))?;

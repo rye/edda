@@ -144,7 +144,7 @@ pub async fn read_generation(
 	let profile = read_profile(db).await?;
 	let row=sqlx::query("SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,c.processed_through::pg_catalog.text,c.prefix_sha256,CASE WHEN pg_catalog.octet_length(c.state_bytes)<=$2 THEN c.state_bytes END AS state_bytes,c.state_bytes IS NOT NULL AS has_bytes,CASE WHEN c.state_bytes IS NULL THEN pg_catalog.to_jsonb(c)->>'payload_state' ELSE 'resident' END AS payload_state,c.state_sha256 FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid").bind(generation.to_string()).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(db).await?;
 	let bytes: Option<Vec<u8>> = row.get("state_bytes");
-	let state: GenerationState = row.get("state");
+	let state: GenerationState = row.try_get("state")?;
 	ensure!(
 		state != GenerationState::Aborted,
 		"building generation was explicitly aborted; retained identity cannot be resumed"
@@ -155,7 +155,7 @@ pub async fn read_generation(
 			"checkpoint exceeds configured byte bound"
 		);
 		ensure!(
-			row.get::<Option<PayloadState>, _>("payload_state") != Some(PayloadState::Pruned),
+			row.try_get::<Option<PayloadState>, _>("payload_state")? != Some(PayloadState::Pruned),
 			"retired checkpoint payload was explicitly pruned; retained raw remains replay input"
 		);
 		ensure!(

@@ -197,7 +197,7 @@ pub(crate) async fn audit(
 		] {
 			crate::backup::budget(started, max_seconds)?;
 			let proof=sqlx::query("SELECT g.state,g.parser_version,g.reducer_version,c.processed_through::pg_catalog.text,c.prefix_sha256,c.state_sha256,c.state_bytes_length FROM edda_commander.generation g JOIN edda_commander.checkpoint c ON c.generation_id=g.id WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid").bind(id.to_string()).fetch_one(&mut *db).await?;
-			let state: GenerationState = proof.get("state");
+			let state: GenerationState = proof.try_get("state")?;
 			let through = proof.get::<String, _>("processed_through").parse::<u64>()?;
 			ensure!(
 				proof.get::<i32, _>("parser_version") == i32::try_from(parser)?

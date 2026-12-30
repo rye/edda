@@ -310,7 +310,7 @@ async fn sql_intent(db: &mut PgConnection) -> Result<Option<(RebindIntent, Chang
 		row.map(|r| {
 			Ok((
 				serde_json::from_value(r.get::<Value, _>("intent"))?,
-				r.get("state"),
+				r.try_get("state")?,
 			))
 		})
 		.transpose()

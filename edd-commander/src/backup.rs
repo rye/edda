@@ -764,7 +764,7 @@ async fn generations(
 	for row in &rows {
 		budget(started, max_seconds)?;
 		absorb(&mut hash, &row.get::<Value, _>("generation"))?;
-		let state: GenerationState = row.get("state");
+		let state: GenerationState = row.try_get("state")?;
 		if state == GenerationState::Aborted {
 			let referenced:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE r.intent->'previous'->>'generation_id'=$1 OR r.intent->'next'->>'generation_id'=$1) OR EXISTS(SELECT 1 FROM edda_commander.progress WHERE active_generation=$1::pg_catalog.uuid) OR EXISTS(SELECT 1 FROM edda_commander.api_authority WHERE generation_id=$1::pg_catalog.uuid)").bind(row.get::<String,_>("id")).fetch_one(&mut *db).await?;
 			ensure!(
@@ -818,7 +818,7 @@ async fn generations(
 				&& (position.is_some() || observed.is_none()),
 			"invalid generation checkpoint typed metadata"
 		);
-		let payload: PayloadState = row.get("payload_state");
+		let payload: PayloadState = row.try_get("payload_state")?;
 		if payload == PayloadState::Aborted {
 			ensure!(
 				aborts && state == GenerationState::Aborted,

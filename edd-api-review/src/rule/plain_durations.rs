@@ -3,11 +3,23 @@ use super::Finding;
 use crate::api::Api;
 use rustdoc_types::Type;
 
-const UNITS: [&str; 9] = [
-	"seconds", "secs", "sec", "millis", "ms", "micros", "nanos", "minutes", "hours",
+const UNITS: [&str; 13] = [
+	"days",
+	"hours",
+	"minutes",
+	"seconds",
+	"secs",
+	"sec",
+	"milliseconds",
+	"millis",
+	"ms",
+	"microseconds",
+	"micros",
+	"nanoseconds",
+	"nanos",
 ];
-const NUMBERS: [&str; 10] = [
-	"u16", "u32", "u64", "usize", "i16", "i32", "i64", "isize", "f32", "f64",
+const NUMBERS: [&str; 12] = [
+	"u16", "u32", "u64", "u128", "usize", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
 ];
 
 pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {

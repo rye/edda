@@ -285,7 +285,8 @@ fn diagnostics(
 				!finding.items.is_empty()
 			};
 			if keep {
-				let callers = if finding.items.is_empty() {
+				// Item IDs of private items are from another description.
+				let callers = if finding.items.is_empty() && scope == "public" {
 					dependents.of(api, &finding)
 				} else {
 					Vec::new()

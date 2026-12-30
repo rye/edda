@@ -4,7 +4,7 @@ use crate::api::Api;
 use rustdoc_types::{
 	Attribute, Crate, Id, Item, ItemEnum, Span, StructKind, VariantKind, Visibility,
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// An authored item, with the paths that a report gives for it.
 struct Entry<'a> {
@@ -215,7 +215,7 @@ pub(crate) struct Inventory<'a> {
 	/// Every item of a description that has private items, or empty.
 	all: BTreeMap<Id, Entry<'a>>,
 	/// Those of them that callers cannot reach.
-	internal: HashSet<Id>,
+	internal: BTreeSet<Id>,
 	description: &'a Crate,
 	/// The one that has private items.
 	private: Option<&'a Crate>,
@@ -234,7 +234,7 @@ impl<'a> Inventory<'a> {
 			walk(api.description(), position, false, &mut public);
 		}
 		let mut all = BTreeMap::new();
-		let mut internal = HashSet::new();
+		let mut internal = BTreeSet::new();
 		if let Some(krate) = private
 			&& let Some(root) = krate.index.get(&krate.root).and_then(|i| i.name.clone())
 		{

@@ -168,8 +168,9 @@ fn switches_are_bools_that_are_no_property() -> Result<()> {
 	assert_eq!(
 		found(Rule::SwitchArguments)?,
 		[
-			"sample.rs:199  sample::plain::Queue::run (dry_run)",
-			"sample.rs:201  sample::plain::check (strict)"
+			"sample.rs:200  sample::plain::Queue::run (dry_run)",
+			"sample.rs:199  sample::plain::Queue::set_limit (force)",
+			"sample.rs:202  sample::plain::check (strict)"
 		]
 	);
 	Ok(())
@@ -179,7 +180,7 @@ fn switches_are_bools_that_are_no_property() -> Result<()> {
 fn plain_durations_have_a_unit_in_their_name() -> Result<()> {
 	assert_eq!(
 		found(Rule::PlainDurations)?,
-		["sample.rs:206  sample::plain::wait (timeout_ms, max_seconds)"]
+		["sample.rs:207  sample::plain::wait (timeout_ms, max_seconds)"]
 	);
 	Ok(())
 }
@@ -191,8 +192,8 @@ fn weak_errors_do_not_implement_error() -> Result<()> {
 		[
 			"sample.rs:156  sample::carried::find (())",
 			"sample.rs:57  sample::nested (())",
-			"sample.rs:222  sample::plain::plain_error (Plain)",
-			"sample.rs:219  sample::plain::text_error (text)"
+			"sample.rs:223  sample::plain::plain_error (Plain)",
+			"sample.rs:220  sample::plain::text_error (text)"
 		]
 	);
 	Ok(())
@@ -200,6 +201,13 @@ fn weak_errors_do_not_implement_error() -> Result<()> {
 
 #[test]
 fn glob_reexports_are_of_modules() -> Result<()> {
+	let api = sample()?;
+	let inventory = Inventory::new(&api, None);
+	let findings = Rule::GlobReexports.check(&api, &inventory, &compared());
+	assert_eq!(
+		findings[0].paths,
+		["sample::glob", "sample::plain::other_glob"]
+	);
 	assert_eq!(
 		found(Rule::GlobReexports)?,
 		["sample.rs:30  sample::glob (inner::*)"]

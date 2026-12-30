@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use std::{
 	collections::BTreeSet,
 	fs,
+	ops::Range,
 	path::{Path, PathBuf},
 };
 
@@ -75,17 +76,17 @@ impl Comparisons {
 
 impl Source {
 	fn new(package: &str, file: &Path, text: &str) -> Self {
-		// By convention the tests are the last module of a file.
-		let text = text
-			.split_once("#[cfg(test)]\nmod tests {")
-			.map_or(text, |(before, _)| before);
 		let mut source = Self {
 			package: package.to_owned(),
 			file: file.to_owned(),
 			text: String::new(),
 			lines: Vec::new(),
 		};
+		let tests = test_module(text);
 		for (number, line) in code(text) {
+			if tests.contains(&number) {
+				continue;
+			}
 			source.lines.push((source.text.len(), number));
 			source.text.push_str(&line);
 			source.text.push('\n');
@@ -95,16 +96,29 @@ impl Source {
 
 	/// The lines of the file with a comparison.
 	fn comparisons(&self, field: &str) -> BTreeSet<usize> {
-		let access = format!(".{field}");
-		let found = self.text.match_indices(&access);
+		let accesses = [format!(".{field}"), format!(".r#{field}")];
+		let found = accesses.iter().flat_map(|access| {
+			let places = self.text.match_indices(access);
+			places.map(|(at, access)| (at, at + access.len()))
+		});
 		found
-			.filter(|(at, _)| is_compared(&self.text[..*at], &self.text[at + access.len()..]))
+			.filter(|(at, end)| is_compared(&self.text[..*at], &self.text[*end..]))
 			.filter_map(|(at, _)| {
 				let after = self.lines.partition_point(|(start, _)| *start <= at);
 				Some(self.lines[after.checked_sub(1)?].1)
 			})
 			.collect()
 	}
+}
+
+/// The numbers of the lines of the module with the unit tests.
+fn test_module(text: &str) -> Range<usize> {
+	let Some((before, tests)) = text.split_once("#[cfg(test)]\nmod tests {\n") else {
+		return 0..0;
+	};
+	let start = before.lines().count() + 1;
+	let length = tests.lines().take_while(|line| *line != "}").count();
+	start..start + length + 3
 }
 
 /// Whether the code after a field compares it with literal text.
@@ -123,7 +137,7 @@ fn is_compared(before: &str, after: &str) -> bool {
 		return starts_with_name(other);
 	}
 	if let Some(arms) = rest.strip_prefix('{') {
-		return is_matched(before) && starts_with_name(arms);
+		return is_matched(before) && has_arm_with_name(arms);
 	}
 	let pattern = rest.strip_prefix(',');
 	pattern.is_some_and(|pattern| in_matches(before) && starts_with_name(pattern))
@@ -131,21 +145,43 @@ fn is_compared(before: &str, after: &str) -> bool {
 
 /// Whether the expression that ends here is what a `match` looks at.
 fn is_matched(before: &str) -> bool {
-	let start = before.rfind(['{', '}', ';', '(', ',']);
-	let expression = &before[start.map_or(0, |start| start + 1)..];
+	let expression = &before[start(before)..];
 	expression.split_whitespace().any(|word| word == "match")
 }
 
 /// Whether the expression that ends here is the first argument of `matches!`.
 fn in_matches(before: &str) -> bool {
+	before[..start(before)].ends_with("matches!(")
+}
+
+/// Where the expression that ends here starts, with the words before it such as `match`.
+fn start(before: &str) -> usize {
 	let mut open = 0_usize;
 	for (at, character) in before.char_indices().rev() {
 		match character {
 			')' => open += 1,
-			'(' if open == 0 => return before[..at].ends_with("matches!"),
-			'(' => open -= 1,
-			';' | '{' | '}' => return false,
+			'(' if open > 0 => open -= 1,
+			'(' | ',' | ';' | '{' | '}' if open == 0 => return at + 1,
 			_ => {}
+		}
+	}
+	0
+}
+
+/// Whether one of the arms of a `match` starts with a literal that looks like a name.
+fn has_arm_with_name(arms: &str) -> bool {
+	let mut open = 0_usize;
+	for line in arms.lines() {
+		if open == 0 && starts_with_name(line.trim_start_matches('|')) {
+			return true;
+		}
+		for character in line.chars() {
+			match character {
+				'{' => open += 1,
+				'}' if open == 0 => return false,
+				'}' => open -= 1,
+				_ => {}
+			}
 		}
 	}
 	false
@@ -182,6 +218,8 @@ mod tests {
 			"matches!(find(1).state.as_str(), \"done\" | \"failed\")",
 			"matches!(\n\tjob.state.as_ref(),\n\t\"done\"\n)",
 			"let next = match job.state.as_str() {\n\t\"done\" => 1,",
+			"match find(&job).state.as_deref() {\n\tNone => {\n\t\t1\n\t}\n\tSome(\"done\") => 2,",
+			"#[cfg(test)]\nmod tests {\n\t1\n}\njob.state == \"done\"",
 		] {
 			assert_eq!(lines(code).len(), 1, "{code}");
 		}
@@ -198,11 +236,18 @@ mod tests {
 			"job.state == \"a sentence\"",
 			"find(job.state.as_str(), \"done\")",
 			"json!({\"state\": job.state, \"kind\": \"done\"})",
+			"match job.state.as_str() {\n\tother => {\n\t\t\"done\"\n\t}\n}\nif x {\n\"done\"",
 			"// job.state == \"done\"",
 			"#[cfg(test)]\nmod tests {\n\tjob.state == \"done\"\n}",
 		] {
 			assert_eq!(lines(code), Vec::<usize>::new(), "{code}");
 		}
+	}
+
+	#[test]
+	fn a_field_named_like_a_keyword_is_found() {
+		let found = Comparisons::of_text("a.rs", "job.r#type == \"done\"").of("type");
+		assert_eq!(found.len(), 1);
 	}
 
 	#[test]

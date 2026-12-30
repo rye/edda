@@ -55,7 +55,8 @@ types of other crates, and does not report a type that callers only pass in.
 `text-values` goes by the name: `kind`, `mode`, `outcome`, `phase`, `state` or
 `status`, alone or as the last word. It also reports a field of another name that
 code compares with a literal, as in `job.priority == "high"` or in a `match`. A type
-has one finding for all its fields. A set of values that another system decides, and
+has one finding for all its fields. Only a literal that looks like an identifier counts,
+and a field called `name` is never reported. A set of values that another system decides, and
 may extend, is a good reason for text.
 
 `weak-errors` does not look into aliases such as `anyhow::Result`, or at error types
@@ -129,7 +130,7 @@ of trait implementations, which inherit the documentation of the trait.
 
 `--internal` adds a second compiler pass with private items. With `missing-docs`
 selected, it reports missing documentation, not examples, of items that callers cannot
-reach. `text-values` reports the fields of private types too, because a type for the
+reach. `text-values` also reports private fields and the fields of private types, because a type for the
 values helps the code of the crate as much as its callers. These findings have the scope `internal`, come after the public ones, and have as their path
 the place where the item is written. All other findings have the scope `public`.
 The other design rules never report internal items.

@@ -196,6 +196,7 @@ pub mod plain {
 	impl Queue {
 		pub fn set_paused(&mut self, paused: bool) {}
 		pub fn strict(self, strict: bool) {}
+		pub fn set_limit(&mut self, limit: u32, force: bool) {}
 		pub fn run(&self, dry_run: bool) {}
 	}
 	pub fn check(strict: bool, name: &str) -> bool {
@@ -229,4 +230,5 @@ pub mod plain {
 		Ok(1)
 	}
 	pub use Event::*;
+	pub use super::glob as other_glob;
 }

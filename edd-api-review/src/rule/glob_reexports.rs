@@ -6,12 +6,15 @@ use rustdoc_types::ItemEnum;
 pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
 	let index = &api.description().index;
 	let modules = api.items().filter_map(|(path, item)| match &item.inner {
-		ItemEnum::Module(module) => Some((path, module)),
+		ItemEnum::Module(module) => Some((path, item.id, module)),
 		_ => None,
 	});
 	modules
-		.flat_map(|(path, module)| module.items.iter().map(move |id| (path, id)))
-		.filter_map(|(path, id)| {
+		.flat_map(|(path, exporter, module)| {
+			let items = module.items.iter();
+			items.map(move |id| (path, exporter, id))
+		})
+		.filter_map(|(path, exporter, id)| {
 			let item = index.get(id)?;
 			let ItemEnum::Use(reexport) = &item.inner else {
 				return None;
@@ -21,7 +24,7 @@ pub(super) fn check(api: &Api) -> Vec<Finding<'_>> {
 			let is_module = matches!(target.inner, ItemEnum::Module(_)) && target.crate_id == 0;
 			(reexport.is_glob && is_module).then(|| {
 				let mut finding = Finding::new(format!("{path} ({}::*)", reexport.source), item);
-				finding.paths = vec![path.to_owned()];
+				finding.paths = api.paths(exporter).to_vec();
 				finding
 			})
 		})

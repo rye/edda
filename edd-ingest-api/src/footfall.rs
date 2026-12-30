@@ -2,8 +2,10 @@
 //! public reads enter the journal queue, advance its cursor or delay uploads.
 use crate::database::GalaxyReader;
 use edd_events::{StateSnapshot, StreamMessage, Subscription};
+use edd_exploration::FootfallReport;
 use edd_galaxy_model::address::SystemAddress;
 use futures_util::future::BoxFuture;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{sync::watch, time::Instant};
@@ -135,16 +137,14 @@ impl Voice {
 				latest_sequence, ..
 			} => self.last_candidate = *latest_sequence,
 			StreamMessage::Snapshot { snapshot } if snapshot.topic == "exploration" => {
-				let report = &snapshot.payload["footfall"];
-				let visit = snapshot
-					.system_address
-					.clone()
-					.zip(report["visit"].as_u64());
+				let report = FootfallReport::deserialize(&snapshot.payload["footfall"]).ok();
+				let visit = report.as_ref().map(|report| report.visit);
+				let visit = snapshot.system_address.clone().zip(visit);
 				if self.visit != visit {
 					self.flush = None;
 					self.lookup = None;
 					self.visit.clone_from(&visit);
-					if report["uninhabited"] == true
+					if report.as_ref().is_some_and(|report| report.uninhabited)
 						&& let Some((system, seq)) = visit
 						&& let Some(galaxy) = self.sources.galaxy.clone()
 					{
@@ -154,11 +154,9 @@ impl Voice {
 				// A database tick can publish the Scan event before the
 				// corresponding projection. Re-arm if the timer already fired
 				// or a first snapshot for a new visit just reset it.
-				for body in report["candidates"].as_array().into_iter().flatten() {
-					if let Some(seq) = body["sequence"].as_u64()
-						&& seq > self.last_candidate
-					{
-						self.last_candidate = seq;
+				for body in report.into_iter().flat_map(|report| report.candidates) {
+					if body.sequence > self.last_candidate {
+						self.last_candidate = body.sequence;
 						if self.flush.is_none() {
 							self.schedule(false);
 						}

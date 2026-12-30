@@ -9,6 +9,7 @@ mod sqlite;
 #[cfg(test)]
 mod tests;
 
+pub use crate::events::CaptureEventKind;
 pub use lock::CaptureLock;
 pub use message::Message;
 pub use queue::{Limits, Queue, Usage};

@@ -51,9 +51,15 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	crate::init(root)?;
 	scope::configure_scope(root)?;
 	for (kind, at) in [
-		("capture_receipt", "2024-05-01T02:00:00Z"),
-		("capture_stop", "2024-05-01T03:00:00Z"),
-		("capture_receipt", "2024-05-01T09:00:00Z"),
+		(
+			spool::CaptureEventKind::CaptureReceipt,
+			"2024-05-01T02:00:00Z",
+		),
+		(spool::CaptureEventKind::CaptureStop, "2024-05-01T03:00:00Z"),
+		(
+			spool::CaptureEventKind::CaptureReceipt,
+			"2024-05-01T09:00:00Z",
+		),
 	] {
 		spool::CaptureLock::acquire(root)?.record_event(kind, "fixture", at.parse()?, None)?;
 	}
@@ -349,9 +355,15 @@ mod postgres {
 		let mut fixture = Fixture::start(&pg).await?;
 		let root = fixture.root().to_owned();
 		for (kind, at) in [
-			("capture_receipt", "2026-12-08T02:00:00Z"),
-			("capture_stop", "2026-12-08T03:00:00Z"),
-			("capture_receipt", "2026-12-09T09:00:00Z"),
+			(
+				spool::CaptureEventKind::CaptureReceipt,
+				"2026-12-08T02:00:00Z",
+			),
+			(spool::CaptureEventKind::CaptureStop, "2026-12-08T03:00:00Z"),
+			(
+				spool::CaptureEventKind::CaptureReceipt,
+				"2026-12-09T09:00:00Z",
+			),
 		] {
 			spool::CaptureLock::acquire(&root)?.record_event(kind, "fixture", at.parse()?, None)?;
 		}

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
 	decompress,
-	events::{EventLog, Rejected},
+	events::{CaptureEventKind, EventLog, Rejected},
 	executable,
 	retry::{self, Gate, Outage, Step},
 	spool::{CaptureLock, Record, Usage},
@@ -267,7 +267,7 @@ impl Processor {
 			drop(handoff);
 			shared.stats.loss_events.fetch_add(1, Relaxed);
 			self.events.record_at(
-				"capture_loss",
+				CaptureEventKind::CaptureLoss,
 				&format!(
 					"receive buffer overflow: dropped_messages={} total_dropped_messages={total}",
 					total - self.reported_drops,
@@ -377,7 +377,7 @@ impl Processor {
 		};
 		self.last_durable_at = retained.max(reported);
 		self.events.record_at(
-			"capture_start",
+			CaptureEventKind::CaptureStart,
 			"possible gap since prior capture; reconciliation required",
 			at,
 			self.last_durable_at,
@@ -392,7 +392,7 @@ impl Processor {
 			&& let Some(record) = batch.iter().find(|record| record.captured_at >= after)
 		{
 			self.events.record_at(
-				"capture_receipt",
+				CaptureEventKind::CaptureReceipt,
 				"first durable receipt after interruption",
 				record.captured_at,
 				None,
@@ -412,8 +412,10 @@ impl Processor {
 		let path = self.persist(shared, "retaining a rejected payload", |this| {
 			rejected.retain(&this.root, this.reserve, &this.gate)
 		})?;
-		self.events
-			.record("rejected", &format!("{error}; retained {}", path.display()));
+		self.events.record(
+			CaptureEventKind::Rejected,
+			&format!("{error}; retained {}", path.display()),
+		);
 		Ok(())
 	}
 
@@ -432,7 +434,7 @@ impl Processor {
 				)?;
 			}
 			self.events.record(
-				"rejected",
+				CaptureEventKind::Rejected,
 				"multipart/oversized compressed record; record lost",
 			);
 			return Ok(None);
@@ -457,7 +459,8 @@ impl Processor {
 				lifecycle.reconnects,
 				last.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 			);
-			self.events.record_at("reconnect", &detail, first, None);
+			self.events
+				.record_at(CaptureEventKind::Reconnect, &detail, first, None);
 			self.recovery_after = Some(self.recovery_after.map_or(last, |at| at.max(last)));
 		}
 		if let Some(at) = lifecycle.connected {
@@ -506,7 +509,7 @@ impl Processor {
 			// The loss began when the first of them arrived, which can be long
 			// before now. Gap fill starts at this time.
 			self.events.record_at(
-				"capture_loss",
+				CaptureEventKind::CaptureLoss,
 				&format!(
 					"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
 				),
@@ -528,7 +531,8 @@ impl Processor {
 			// No capture task remains to record the failure. The sink still
 			// holds the spool lock until this function returns.
 			if let Err(error) = &result {
-				self.events.record("capture_failed", &format!("{error:#}"));
+				self.events
+					.record(CaptureEventKind::CaptureFailed, &format!("{error:#}"));
 			}
 			self.events.finish(FINAL_EVENTS);
 		}

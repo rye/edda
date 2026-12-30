@@ -14,6 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use edd_eddn::spool::CaptureEventKind;
 use edd_galaxy::{ArchiveNeeds, archive_family_needs, storage_limit::StorageLimit};
 use edd_galaxy_model::eddn::{self, Message};
 use serde::{Deserialize, Serialize};
@@ -28,22 +29,6 @@ use std::{
 
 mod turn;
 pub(crate) use turn::{ArchiveFailure, Turn};
-
-/// What a line of the capture log records.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CaptureEventKind {
-	/// A message was stored, so capture works.
-	CaptureReceipt,
-	CaptureStart,
-	CaptureStop,
-	CaptureFailed,
-	CaptureLoss,
-	Reconnect,
-	/// Later versions may record more.
-	#[serde(other)]
-	Other,
-}
 
 #[derive(Deserialize)]
 pub(crate) struct CaptureEvent {
@@ -135,7 +120,10 @@ pub(crate) fn interruptions(
 			| CaptureEventKind::CaptureFailed
 			| CaptureEventKind::CaptureLoss
 			| CaptureEventKind::Reconnect => event.at,
-			CaptureEventKind::CaptureReceipt | CaptureEventKind::Other => continue,
+			CaptureEventKind::CaptureReceipt
+			| CaptureEventKind::Rejected
+			| CaptureEventKind::EventsOmitted
+			| CaptureEventKind::Other => continue,
 		};
 		open.get_or_insert((from, event.kind));
 	}

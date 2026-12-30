@@ -48,6 +48,16 @@ subjects = [
 
 [[accepted]]
 rule = "untyped-json"
+why = "Three versions of the format are accepted, and the exact bytes identify a source. Readers need few keys, and `edd-prepared-source` has the functions for those with a fallback. The SQL of `edd-catalog` repeats the one for the families."
+reopen = "Rust code of another crate needs a fallback of its own for a key."
+subjects = [
+	"edd_prepared_source::ManifestDocument::into_value",
+	"edd_prepared_source::ManifestDocument::value",
+	"edd_prepared_source::PreparedSource::manifest",
+]
+
+[[accepted]]
+rule = "untyped-json"
 why = "A backup stores the report, and a restore compares all of it."
 reopen = "A caller decides from more than `present`."
 subjects = [
@@ -64,6 +74,14 @@ subjects = [
 	"edd_events::JournalEvent (payload)",
 	"edd_galaxy_model::report::Unmapped (value)",
 	"edd_sources::parse_public_json_record",
+]
+
+[[accepted]]
+rule = "untyped-json"
+why = "Each topic has its own payload, and a client ignores topics that it does not know."
+reopen = "A client reads many fields of one topic. Then give that topic a type, as `FootfallReport` is."
+subjects = [
+	"edd_events::StateSnapshot (payload)",
 ]
 
 [[accepted]]
@@ -194,6 +212,7 @@ reopen = "The answers get a version."
 subjects = [
 	"edd_collector::sending::Answer (status)",
 	"edd_events::StateSnapshot (topic)",
+	"edd_mcp_server::route_neutron_stars::RoutePage (status)",
 ]
 
 [[accepted]]
@@ -284,7 +303,6 @@ subjects = [
 	"edd_commander_state::require_supported_versions (parser, reducer: u32)",
 	"edd_config::parse_private_toml (source, label: &str)",
 	"edd_config::shared_application_table (application, table: &str)",
-	"edd_eddn::spool::CaptureLock::record_event (kind, detail: &str)",
 	"edd_eddn::spool::Reader::page (limit, bytes: usize)",
 	"edd_exploration::ExplorationState::checkpoint_within_bounds (max_systems, max_bodies_per_system: usize)",
 	"edd_galaxy::explorer::CellSum::to_bytes (gx, gz: u32)",

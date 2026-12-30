@@ -76,6 +76,8 @@ pub enum FootfallStatus {
 	ReportedAbsent,
 	UnreliablePopulatedSystem,
 	UnknownPopulation,
+	/// Also a status that a newer server adds.
+	#[serde(other)]
 	Unknown,
 }
 
@@ -382,6 +384,12 @@ mod tests {
 	fn signals() -> Value {
 		json!({"event":"FSSBodySignals","timestamp":"2026-10-25T01:00:01Z","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
 	}
+	#[test]
+	fn a_status_of_a_newer_server_is_unknown() {
+		let status: FootfallStatus = serde_json::from_value("reported_twice".into()).unwrap();
+		assert_eq!(serde_json::to_value(status).unwrap(), "unknown");
+	}
+
 	#[test]
 	fn footfalls_need_explicit_scan_evidence_and_a_walk_survives_a_rescan() {
 		let mut s = ExplorationState::default();

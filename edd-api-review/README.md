@@ -44,6 +44,8 @@ These rules run by default:
 | `unnamed-parts` | Tuples in signatures and public fields whose parts are easy to confuse |
 | `weak-errors` | Functions whose error is text, `()`, or a type of the crate that does not implement `Error` |
 | `glob-reexports` | `pub use module::*` of a module of the crate |
+| `foreign-reexports` | `pub use` of an item that another crate defines |
+| `several-paths` | Items of the crate that callers can name by more than one path |
 | `unused-items` | Functions, types and constants that no code of the workspace names, or only tests |
 | `missing-summaries` | Documentation that starts with something else than text, such as a heading or a list, and functions whose first paragraph is over 200 characters |
 

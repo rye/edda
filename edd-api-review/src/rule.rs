@@ -2,10 +2,12 @@
 mod closed_values;
 pub(crate) mod docs;
 mod enum_traits;
+mod foreign_reexports;
 mod glob_reexports;
 mod plain_durations;
 mod private_fields;
 pub(crate) mod repeated_enums;
+mod several_paths;
 mod swappable_arguments;
 mod switch_arguments;
 mod text_values;
@@ -34,6 +36,8 @@ pub(crate) enum Rule {
 	UnnamedParts,
 	WeakErrors,
 	GlobReexports,
+	ForeignReexports,
+	SeveralPaths,
 	UnusedItems,
 	MissingSummaries,
 	MissingDocs,
@@ -41,7 +45,7 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 16] = [
+	pub(crate) const ALL: [Self; 18] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
@@ -54,6 +58,8 @@ impl Rule {
 		Self::UnnamedParts,
 		Self::WeakErrors,
 		Self::GlobReexports,
+		Self::ForeignReexports,
+		Self::SeveralPaths,
 		Self::UnusedItems,
 		Self::MissingSummaries,
 		Self::MissingDocs,
@@ -84,6 +90,8 @@ impl Rule {
 			Self::UnnamedParts => "unnamed-parts",
 			Self::WeakErrors => "weak-errors",
 			Self::GlobReexports => "glob-reexports",
+			Self::ForeignReexports => "foreign-reexports",
+			Self::SeveralPaths => "several-paths",
 			Self::UnusedItems => "unused-items",
 			Self::MissingSummaries => "missing-summaries",
 			Self::MissingDocs => "missing-docs",
@@ -132,6 +140,13 @@ impl Rule {
 			Self::GlobReexports => {
 				"Reexport of everything in a module of the crate (M-NO-GLOB-REEXPORTS)"
 			}
+			Self::ForeignReexports => {
+				"Public reexport of another crate's item (M-FOREIGN-REEXPORTS)"
+			}
+			Self::SeveralPaths => {
+				"Item of the crate that callers reach through several public paths \
+				 (M-SINGLE-ITEM-PATH)"
+			}
 			Self::UnusedItems => {
 				"Public item that no code in the workspace names, or only its tests"
 			}
@@ -178,6 +193,8 @@ impl Rule {
 			Self::UnnamedParts => unnamed_parts::check(api),
 			Self::WeakErrors => weak_errors::check(api),
 			Self::GlobReexports => glob_reexports::check(api),
+			Self::ForeignReexports => foreign_reexports::check(api),
+			Self::SeveralPaths => several_paths::check(api),
 			Self::UnusedItems => unused_items::check(api, uses),
 			Self::MissingSummaries | Self::MissingDocs | Self::MissingExamples => {
 				inventory.check(self)

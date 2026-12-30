@@ -362,6 +362,31 @@ fn glob_reexports_are_of_modules() -> Result<()> {
 }
 
 #[test]
+fn foreign_reexports_are_of_items_of_other_crates() -> Result<()> {
+	assert_eq!(
+		found(Rule::ForeignReexports)?,
+		[
+			"sample.rs:376  sample::foreign::Json (serde_json)",
+			"sample.rs:376  sample::foreign::Map (serde_json)"
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn several_paths_lead_to_an_item_of_the_crate() -> Result<()> {
+	// The items in `glob` are not reported again for the second path of the module.
+	assert_eq!(
+		found(Rule::SeveralPaths)?,
+		[
+			"sample.rs:100  sample::documentary::Record",
+			"sample.rs:24  sample::glob"
+		]
+	);
+	Ok(())
+}
+
+#[test]
 fn unused_items_are_named_nowhere_or_only_in_tests() -> Result<()> {
 	let found = found(Rule::UnusedItems)?;
 	let has = |name: &str| found.iter().any(|finding| finding.ends_with(name));

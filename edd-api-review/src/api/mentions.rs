@@ -1,4 +1,4 @@
-//! A search for named types at any depth of another type.
+//! A search for named types and tuples at any depth of another type.
 use rustdoc_types::{
 	AssocItemConstraintKind, FunctionSignature, GenericArg, GenericArgs, GenericBound, Path, Term,
 	Type,
@@ -9,6 +9,7 @@ pub(super) struct Test<'a> {
 	pub(super) path: &'a dyn Fn(&Path) -> bool,
 	/// Whether `Self` is one of the types. It has no path.
 	pub(super) own: bool,
+	pub(super) tuple: &'a dyn Fn(&[Type]) -> bool,
 }
 
 pub(super) fn in_type(kind: &Type, test: Test<'_>) -> bool {
@@ -17,7 +18,7 @@ pub(super) fn in_type(kind: &Type, test: Test<'_>) -> bool {
 		Type::DynTrait(object) => object.traits.iter().any(|part| in_path(&part.trait_, test)),
 		Type::ImplTrait(bounds) => in_bounds(bounds, test),
 		Type::FunctionPointer(pointer) => in_signature(&pointer.sig, test),
-		Type::Tuple(kinds) => kinds.iter().any(|kind| in_type(kind, test)),
+		Type::Tuple(kinds) => (test.tuple)(kinds) || kinds.iter().any(|kind| in_type(kind, test)),
 		Type::Slice(type_)
 		| Type::Array { type_, .. }
 		| Type::Pat { type_, .. }

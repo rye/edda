@@ -25,7 +25,7 @@ use edd_eddn::{
 	outcomes::{self, Classification, Entry, Held, Ledger, Standing},
 	reservation::Reservation,
 	retention,
-	spool::{Message, Reader},
+	spool::{Message, Reader, Retained},
 	storage,
 };
 use edd_galaxy::{eddn_short_schema, storage_limit::StorageLimit};
@@ -384,8 +384,8 @@ pub(crate) struct Summary {
 	totals: Totals,
 	/// The rejected messages, if they were asked for.
 	errors: Option<Vec<Value>>,
-	/// The oldest message in the spool, and when it was captured.
-	oldest: Option<(u64, i64)>,
+	/// The oldest message in the spool.
+	oldest: Option<Retained>,
 	through: u64,
 	/// Where another run continues, unless this one saw everything.
 	next: Option<u64>,
@@ -402,12 +402,12 @@ impl Summary {
 	pub(crate) fn report(&self) -> Value {
 		let oldest_at = self
 			.oldest
-			.and_then(|(_, at)| DateTime::<Utc>::from_timestamp(at, 0));
+			.and_then(|oldest| DateTime::<Utc>::from_timestamp(oldest.captured_at, 0));
 		let mut report = self.totals.report();
 		if let Some(errors) = &self.errors {
 			report["errors"] = json!(errors);
 		}
-		report["oldest_sequence"] = json!(self.oldest.map(|(sequence, _)| sequence));
+		report["oldest_sequence"] = json!(self.oldest.map(|oldest| oldest.sequence));
 		report["oldest_at"] = json!(oldest_at);
 		report["through"] = json!(self.through);
 		report["next_sequence"] = json!(self.next);
@@ -796,7 +796,7 @@ async fn run_on(
 		queue: &queue,
 		filter: Filter::new(options),
 		include_projected: options.include_projected,
-		next: from.max(oldest.map_or(1, |(sequence, _)| sequence)),
+		next: from.max(oldest.map_or(1, |oldest| oldest.sequence)),
 		through: options.through.unwrap_or(u64::MAX).min(ack),
 		left: usize::try_from(options.limit)?,
 		missing: Vec::new(),

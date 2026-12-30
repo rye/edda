@@ -267,7 +267,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 				}
 			}
 			match reader.oldest()? {
-				Some((oldest, _)) => ledger.unrecorded(oldest..=ack)?,
+				Some(oldest) => ledger.unrecorded(oldest.sequence..=ack)?,
 				None => 0,
 			}
 		}
@@ -706,8 +706,8 @@ impl Retention {
 	fn measure(&mut self, ledger: &Ledger, batches: &Deleter, ack: u64) -> Result<Pressure> {
 		let db = &batches.writer.db;
 		let (messages, bytes) = spool::counters(db)?;
-		let oldest = spool::edge(db, "ASC")?.map_or(0, |row| row.0);
-		let newest = spool::edge(db, "DESC")?.map_or(0, |row| row.0);
+		let oldest = spool::edge(db, "ASC")?.map_or(0, |edge| edge.sequence);
+		let newest = spool::edge(db, "DESC")?.map_or(0, |edge| edge.sequence);
 		let totals = ledger.totals()?;
 		// Sequences are assigned without holes and these are never deleted, so
 		// their number is exact. Their size is the average message's.

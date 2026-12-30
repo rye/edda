@@ -205,7 +205,7 @@ impl Sample {
 			statements: work.statements,
 			shells: work.shells,
 			searches: work.searches,
-			rows: work.answer.map_or(0, |(rows, _)| rows),
+			rows: work.answer.map_or(0, |answer| answer.rows),
 			blocks,
 		}
 	}

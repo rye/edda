@@ -40,6 +40,7 @@ These design rules run by default:
 | `closed-values` | Enums of plain names that refuse any other name when they are read |
 | `repeated-enums` | Enums of plain names with the names of another one |
 | `plain-durations` | Number arguments with a unit of time in their name, such as `timeout_ms` |
+| `unnamed-parts` | Tuples in signatures and public fields whose parts are easy to confuse |
 | `weak-errors` | Functions whose error is text, `()`, or a type of the crate that does not implement `Error` |
 | `glob-reexports` | `pub use module::*` of a module of the crate |
 | `unused-items` | Functions, types and constants that no code of the workspace names, or only tests |
@@ -93,6 +94,13 @@ the later path. A review of only the module or file of the other enum does not s
 Two types can be right, for example in programs that are deployed separately, or if one is a
 choice of fewer values. Otherwise they need code between them, and a value that is added to
 one can be missing in the other.
+
+`unnamed-parts` reports a tuple with more than two parts, or with two of the same type or two
+numbers, at any depth of an argument, a result, a public field or an alias, also in the methods
+that a public trait declares. A type has one finding for all its fields. The rule does not look
+at constants or at the bounds of generic parameters, and an alias of a number is no number to it. A name for each part belongs in a struct. A tuple is fine for a
+key whose order every user knows, for a point, or if each part has a type of its own and the
+caller takes them apart at once.
 
 `weak-errors` does not look into aliases such as `anyhow::Result`, or at error types
 of other crates.

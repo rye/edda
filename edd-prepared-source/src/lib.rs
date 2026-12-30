@@ -11,7 +11,7 @@ use std::{
 	path::Path,
 };
 mod inspect;
-pub use inspect::PreparedSource;
+pub use inspect::{PreparedSource, Scope};
 mod manifest;
 pub use manifest::{ProjectionFamily, normalizer_revision, projection_families};
 mod quarantine;

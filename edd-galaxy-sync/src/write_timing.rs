@@ -164,7 +164,7 @@ pub(crate) fn start(
 	let dropped = Arc::new(AtomicU64::new(0));
 	let task = tokio::spawn(publish(identity, address, recv, Arc::clone(&dropped)));
 	let mut recorder = Recorder::new(anchor, now.timestamp());
-	let observer = Box::new(move |sample| {
+	let observer: Observer = Box::new(move |timing| {
 		if send.is_closed() {
 			return;
 		}
@@ -175,8 +175,9 @@ pub(crate) fn start(
 			) {
 			dropped.fetch_add(1, Ordering::Relaxed);
 		}
-		if let Some((phase, elapsed, rows, error)) = sample {
-			recorder.active.phases[phase as usize].add(elapsed, rows, error);
+		if let Some(timing) = timing {
+			let phase = &mut recorder.active.phases[timing.phase as usize];
+			phase.add(timing.elapsed, timing.rows, timing.has_failed);
 		}
 	});
 	(observer, Publisher(Some(task)))

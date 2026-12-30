@@ -13,7 +13,7 @@ pub use crate::events::CaptureEventKind;
 pub use lock::CaptureLock;
 pub use message::Message;
 pub use queue::{Limits, Queue, Usage};
-pub use reader::{QueueSummary, Reader, SpoolUsage};
+pub use reader::{QueueSummary, Reader, Retained, SpoolUsage};
 pub use record::Record;
 pub(crate) use sqlite::{
 	LOCK_WAIT, confirm, connection, database, name_lock_refusal, name_refusal,
@@ -106,15 +106,20 @@ pub(crate) fn counters(db: &Connection) -> Result<(u64, u64)> {
 	)?)
 }
 
-/// The oldest (`ASC`) or newest (`DESC`) retained sequence and its capture time.
-pub(crate) fn edge(db: &Connection, order: &str) -> Result<Option<(u64, i64)>> {
+/// The oldest (`ASC`) or newest (`DESC`) retained message.
+pub(crate) fn edge(db: &Connection, order: &str) -> Result<Option<Retained>> {
 	Ok(db
 		.query_row(
 			&format!(
 				"SELECT sequence, captured_at FROM messages ORDER BY sequence {order} LIMIT 1"
 			),
 			[],
-			|r| Ok((r.get::<_, i64>(0)?.unsigned_abs(), r.get(1)?)),
+			|r| {
+				Ok(Retained {
+					sequence: r.get::<_, i64>(0)?.unsigned_abs(),
+					captured_at: r.get(1)?,
+				})
+			},
 		)
 		.optional()?)
 }

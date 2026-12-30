@@ -12,17 +12,24 @@ fn cost(time_ms: u64, statements: u32) -> Cost {
 	}
 }
 
-fn difference(winner: Winner, rows: (usize, usize), is_full: bool) -> Difference {
+fn both(first: usize, later: usize) -> Both<usize> {
+	Both { first, later }
+}
+
+fn difference(winner: Winner, rows: Both<usize>, is_full: bool) -> Difference {
 	Difference {
 		data_changed: false,
 		looked_farther: true,
 		winner,
-		new_rows: rows.1 - rows.0,
+		new_rows: rows.later - rows.first,
 		gone_rows: 0,
 		other_details: 0,
 		rows,
 		is_full,
-		shares: (0.25, 1.0),
+		shares: Both {
+			first: 0.25,
+			later: 1.0,
+		},
 	}
 }
 
@@ -87,13 +94,13 @@ fn a_full_list_and_a_second_cutoff_count_no_matches() {
 	let mut tallies = Tallies::default();
 	let first = cost(4000, 5);
 	tallies.add(
-		&difference(Winner::Same, (1, 3), false),
+		&difference(Winner::Same, both(1, 3), false),
 		true,
 		first,
 		cost(6000, 8),
 	);
 	tallies.add(
-		&difference(Winner::Replaced, (2, 20), true),
+		&difference(Winner::Replaced, both(2, 20), true),
 		false,
 		first,
 		cost(3000, 9),
@@ -162,7 +169,7 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 		let mut shape = Shape::read(SearchKind::Systems, b"{}").unwrap();
 		shape.filters.insert(format!("synthetic-{n}").leak());
 		candidate.shape = Shaped::Known(shape);
-		let found = difference(Winner::Same, (1, 1), false);
+		let found = difference(Winner::Same, both(1, 1), false);
 		let end = book.add(&candidate, &found, &again, cost(5000, 1));
 		assert_eq!(end, End::Completed);
 	}
@@ -173,14 +180,14 @@ fn a_book_keeps_a_bounded_number_of_shapes() {
 	);
 	assert_eq!(book.totals.count(), MOST_GROUPS as u64 + 5);
 
-	let mut changed = difference(Winner::Replaced, (1, 1), false);
+	let mut changed = difference(Winner::Replaced, both(1, 1), false);
 	changed.data_changed = true;
 	let end = book.add(&candidate, &changed, &again, cost(5000, 1));
 	assert_eq!(end, End::DataChanged);
 	assert_eq!(book.totals.completed.winners[Winner::Replaced as usize], 0);
 
 	candidate.kind = SearchKind::Trades;
-	let found = difference(Winner::Same, (1, 2), false);
+	let found = difference(Winner::Same, both(1, 2), false);
 	book.add(&candidate, &found, &again, cost(5000, 1));
 	let trades = &book.groups[&(SearchKind::Trades, Shaped::Folded)];
 	assert_eq!(trades.completed.counted, 0, "there can be more pairs");

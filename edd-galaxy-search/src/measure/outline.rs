@@ -83,20 +83,26 @@ pub struct Difference {
 	pub gone_rows: usize,
 	/// Rows of both answers with something else found near them.
 	pub other_details: usize,
-	/// Rows of the first and of the later answer.
-	pub rows: (usize, usize),
+	pub rows: Both<usize>,
 	/// Whether the later answer has as many rows as it may have, so that more
 	/// matches can exist than it shows.
 	pub is_full: bool,
 	/// The share of the radius that each answer covers.
-	pub shares: (f64, f64),
+	pub shares: Both<f64>,
+}
+
+/// A number of the first answer and the same one of the later answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Both<T> {
+	pub first: T,
+	pub later: T,
 }
 
 impl Difference {
 	/// Whether the later answer looked in the whole radius.
 	#[must_use]
 	pub fn is_whole_radius(&self) -> bool {
-		self.shares.1 >= 1.0
+		self.shares.later >= 1.0
 	}
 }
 
@@ -131,9 +137,15 @@ impl Outline {
 			new_rows: 0,
 			gone_rows: 0,
 			other_details: 0,
-			rows: (self.rows(), later.rows()),
+			rows: Both {
+				first: self.rows(),
+				later: later.rows(),
+			},
 			is_full: later.lists.iter().any(|list| list.rows.len() >= limit),
-			shares: (self.share(), later.share()),
+			shares: Both {
+				first: self.share(),
+				later: later.share(),
+			},
 		};
 		let mut nearer = false;
 		for (first, later) in self.lists.iter().zip(&later.lists) {
@@ -315,7 +327,8 @@ mod tests {
 		let same = first.compare(&answer(&[(1, 5.0), (2, 60.0)], 100.0));
 		assert!(!same.data_changed && same.looked_farther && same.is_whole_radius());
 		assert_eq!((same.winner, same.new_rows), (Winner::Same, 1));
-		assert_eq!((same.rows, same.shares), ((1, 2), (0.16, 1.0)));
+		assert_eq!(same.rows, Both { first: 1, later: 2 });
+		assert_eq!((same.shares.first, same.shares.later), (0.16, 1.0));
 		assert!(!same.is_full, "two rows are all there are");
 
 		let better = first.compare(&answer(&[(2, 60.0), (3, 70.0), (4, 80.0)], 100.0));

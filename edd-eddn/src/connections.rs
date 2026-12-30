@@ -326,7 +326,7 @@ mod tests {
 		assert!(error.is::<Leaked>());
 		insert(&mut capture)?;
 		retention.pass(&|| false)?;
-		assert_eq!(connections.read(Reader::oldest)?.unwrap().0, 11);
+		assert_eq!(connections.read(Reader::oldest)?.unwrap().sequence, 11);
 		Ok(())
 	}
 

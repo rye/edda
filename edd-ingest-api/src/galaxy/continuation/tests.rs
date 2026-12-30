@@ -10,6 +10,7 @@ use crate::{
 	tests::{Temp, query_test_app, typed_galaxy},
 };
 use axum::{Extension, Router, body::Body, http::Request};
+use edd_galaxy_search::Ranked;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
@@ -682,7 +683,12 @@ async fn every_kind_that_can_go_on_uses_its_checkpoint() -> anyhow::Result<()> {
 	kept.commander = Some(commander("synthetic"));
 	kept.kind = kind;
 	kept.body = body.into();
-	kept.checkpoint = Checkpoint::new(area, 240.0, vec![(0.0, 1.0, first.clone())]);
+	let found = Ranked {
+		rank: 0.0,
+		distance_ly: 1.0,
+		row: first.clone(),
+	};
+	kept.checkpoint = Checkpoint::new(area, 240.0, vec![found]);
 	kept.version = data_version(&mut db).await?;
 	drop(db);
 	let token = json!(fixture.galaxy.continuations.save(kept, 1).unwrap());

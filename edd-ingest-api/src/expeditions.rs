@@ -29,7 +29,7 @@ use axum::{
 };
 use edd_commander::{
 	Commander,
-	body_scans::{BodyScans, MARGIN_SECONDS, Span},
+	body_scans::{BodyScans, MARGIN_SECONDS, Span, SpanEnd},
 };
 use edd_journal_protocol::expeditions::{
 	Aim, EXPEDITIONS_FILE, Expedition, ExpeditionEnd, ExpeditionLeg, ExpeditionPart,
@@ -796,7 +796,10 @@ fn span(part: &ExpeditionPart) -> Span {
 	Span {
 		started_at: part.started_at,
 		after_sequence: part.after_sequence,
-		ended: part.ended.map(|end| (end.at, end.sequence)),
+		ended: part.ended.map(|end| SpanEnd {
+			at: end.at,
+			sequence: end.sequence,
+		}),
 	}
 }
 

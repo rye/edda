@@ -31,7 +31,7 @@ mod spots;
 mod tests;
 mod ways;
 
-pub use pace::{Pace, PaceSamples, Rate, Seconds};
+pub use pace::{MapSample, Pace, PaceSamples, Rate, Seconds};
 pub use sights::Sight;
 pub use spots::{Gap, Task, TaskBody};
 

@@ -176,16 +176,20 @@ fn every_cell_of_a_sector_round_trips() {
 fn tables_are_complete_and_unambiguous() {
 	let names: HashSet<_> = sectors()
 		.map(|(_, name)| name)
-		.chain(regions().map(|(_, name, ..)| name))
+		.chain(regions().iter().map(|region| region.name))
 		.map(str::to_ascii_lowercase)
 		.collect();
 	let lines = |table: &str| table.lines().skip(1).count();
 	assert_eq!(sectors().count(), lines(SECTORS));
-	assert_eq!(regions().count(), lines(REGIONS));
+	assert_eq!(regions().len(), lines(REGIONS));
 	assert_eq!(names.len(), lines(SECTORS) + lines(REGIONS));
-	for (index, (id, name, size, corner)) in regions().enumerate() {
-		assert_eq!(usize::try_from(id.0).unwrap(), index + 1, "{name}");
-		assert!(Cube::new(size, corner).is_some(), "{name}");
+	for (index, region) in regions().iter().enumerate() {
+		let id = usize::try_from(region.id.0).unwrap();
+		assert_eq!(id, index + 1, "{region:?}");
+		assert!(
+			Cube::new(region.size, region.corner).is_some(),
+			"{region:?}"
+		);
 	}
 }
 

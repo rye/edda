@@ -1,5 +1,6 @@
 //! Counting without a database. `galaxy/typed/measure_tests.rs` has real searches.
 use super::*;
+use edd_galaxy_search::measure::Extent;
 
 const NOW: u64 = 1_000_000 * HOUR + 60;
 
@@ -21,6 +22,10 @@ fn key(stop: Stop) -> Key {
 	}
 }
 
+fn extent(rows: usize, radius_share: f64) -> Extent {
+	Extent { rows, radius_share }
+}
+
 fn sample(outcome: Outcome, latency_ms: u64) -> Sample {
 	let mut work = Work::default();
 	work.statements = 3;
@@ -28,9 +33,9 @@ fn sample(outcome: Outcome, latency_ms: u64) -> Sample {
 	work.searches = 1;
 	work.statement_time = Duration::from_millis(latency_ms / 2);
 	work.answer = match outcome {
-		Outcome::Complete => Some((5, 1.0)),
-		Outcome::PartialWithRows => Some((2, 0.3)),
-		Outcome::PartialWithoutRows => Some((0, 0.0)),
+		Outcome::Complete => Some(extent(5, 1.0)),
+		Outcome::PartialWithRows => Some(extent(2, 0.3)),
+		Outcome::PartialWithoutRows => Some(extent(0, 0.0)),
 		_ => None,
 	};
 	Sample {

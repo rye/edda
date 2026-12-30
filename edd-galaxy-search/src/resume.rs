@@ -18,8 +18,14 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgConnection;
 
-/// A row of an answer with what decides its place: its rank and its distance.
-pub(crate) type Ranked = (f64, f64, Value);
+/// A row of an answer with what decides its place: the greatest rank is first, and of
+/// equal ones the nearest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ranked {
+	pub rank: f64,
+	pub distance_ly: f64,
+	pub row: Value,
+}
 
 /// What a walk had after its last whole shell.
 #[derive(Clone, PartialEq)]
@@ -41,9 +47,9 @@ impl std::fmt::Debug for Checkpoint {
 }
 
 impl Checkpoint {
-	/// The rows are each with its rank and distance, the best first.
+	/// The rows have to be in their order, the best first.
 	#[must_use]
-	pub fn new(near: Near, searched_radius_ly: f64, rows: Vec<(f64, f64, Value)>) -> Self {
+	pub fn new(near: Near, searched_radius_ly: f64, rows: Vec<Ranked>) -> Self {
 		Self {
 			near,
 			searched_radius_ly,
@@ -72,7 +78,7 @@ impl Checkpoint {
 	pub fn bytes(&self) -> usize {
 		self.rows
 			.iter()
-			.map(|(.., row)| row.to_string().len())
+			.map(|found| found.row.to_string().len())
 			.sum()
 	}
 }
@@ -425,7 +431,11 @@ mod tests {
 	#[test]
 	fn only_one_walk_leaves_a_checkpoint() {
 		let near = Near::new([1.0; 3], 50.0, 2).unwrap();
-		let row = (1.0, 3.0, json!({"name": "A"}));
+		let row = Ranked {
+			rank: 1.0,
+			distance_ly: 3.0,
+			row: json!({"name": "A"}),
+		};
 		let walk = |execution: &mut Execution, searched: f64| {
 			execution.begin(&near).unwrap();
 			execution.stopped(&near, searched, std::slice::from_ref(&row));
@@ -502,7 +512,11 @@ mod tests {
 	#[tokio::test]
 	async fn interleaved_executions_do_not_share_checkpoints() {
 		let near = Near::new([0.0; 3], 100.0, 2).unwrap();
-		let row = (1.0, 3.0, json!({"name": "A"}));
+		let row = Ranked {
+			rank: 1.0,
+			distance_ly: 3.0,
+			row: json!({"name": "A"}),
+		};
 		let incoming = Checkpoint::new(near, 16.0, vec![row.clone()]);
 		let mut resumed = Execution::resume(incoming.clone());
 		let mut fresh = Execution::fresh();

@@ -9,7 +9,7 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_search::{
 	BodyOrder, BodySearch, CarrierMaterialSearch, Checkpoint, ColonySearch, Execution, Found,
-	MarketOrder, MarketSearch, Near, Side, StationSearch, SystemSearch, data_version,
+	MarketOrder, MarketSearch, Near, Ranked, Side, StationSearch, SystemSearch, data_version,
 	find_bodies_with_execution, find_carrier_materials_with_execution,
 	find_colonies_with_execution, find_markets_with_execution, find_stations_with_execution,
 	find_systems, find_systems_with_execution,
@@ -396,7 +396,11 @@ async fn a_search_for_carrier_materials_goes_on_as_well() -> Result<()> {
 					MarketOrder::Price => -row["price"].as_f64().unwrap(),
 					MarketOrder::Distance => 0.0,
 				};
-				(rank, row["distance_ly"].as_f64().unwrap(), row)
+				Ranked {
+					rank,
+					distance_ly: row["distance_ly"].as_f64().unwrap(),
+					row,
+				}
 			});
 			let from = Checkpoint::new(area, begun, ranked.collect());
 			let (found, left, work) = search.step(db, &area, LONG, Some(from.clone())).await?;

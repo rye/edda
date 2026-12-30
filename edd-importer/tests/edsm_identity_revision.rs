@@ -173,17 +173,17 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		prepared[modern_index]
 			.scopes()
 			.iter()
-			.any(|(_, tier, time, unknown)| *tier == "system_coordinates"
-				&& time.is_none()
-				&& *unknown == 1)
+			.any(|scope| scope.tier == "system_coordinates"
+				&& scope.observed_at.is_none()
+				&& scope.unknown == 1)
 	);
 	ensure!(
 		prepared[modern_index]
 			.scopes()
 			.iter()
-			.any(|(_, tier, time, unknown)| *tier == "body_materials"
-				&& time.as_deref() == Some("2026-10-25T06:00:00+00:00")
-				&& *unknown == 0)
+			.any(|scope| scope.tier == "body_materials"
+				&& scope.observed_at.as_deref() == Some("2026-10-25T06:00:00+00:00")
+				&& scope.unknown == 0)
 	);
 	edd_ingestion::observe_resources(&mut admin).await?;
 	ensure!(

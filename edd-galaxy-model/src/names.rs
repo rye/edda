@@ -36,12 +36,15 @@ pub enum Naming {
 	Own,
 }
 
+/// The name and the place of a hand-placed region.
 #[derive(Debug)]
-struct Region {
-	id: RegionId,
-	name: &'static str,
-	size: u8,
-	corner: [u16; 3],
+pub struct Region {
+	pub id: RegionId,
+	pub name: &'static str,
+	/// The size class of its smallest cubes that have a named system.
+	pub size: u8,
+	/// The number of the first cube of that size, from which the region counts its cubes.
+	pub corner: [u16; 3],
 }
 
 impl Region {
@@ -281,13 +284,10 @@ pub fn sectors() -> impl Iterator<Item = (Sector, &'static str)> {
 	NAMES.sectors.iter().map(|(&sector, &name)| (sector, name))
 }
 
-/// Every hand-placed region: its ID and name, and the size class and number of
-/// its first cube.
-pub fn regions() -> impl Iterator<Item = (RegionId, &'static str, u8, [u16; 3])> {
-	NAMES
-		.regions
-		.iter()
-		.map(|region| (region.id, region.name, region.size, region.corner))
+/// Every hand-placed region.
+#[must_use]
+pub fn regions() -> &'static [Region] {
+	&NAMES.regions
 }
 
 #[cfg(test)]

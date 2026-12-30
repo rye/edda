@@ -20,7 +20,7 @@ use std::{
 
 mod outline;
 mod shape;
-pub use outline::{Difference, Outline, Winner};
+pub use outline::{Both, Difference, Outline, Winner};
 pub(crate) use shape::category;
 pub use shape::{Shape, can_compare};
 
@@ -121,12 +121,19 @@ pub struct Work {
 	/// Those of them that did not look everywhere they had to.
 	pub incomplete_searches: u32,
 	pub strategies: BTreeSet<Strategy>,
-	/// The rows of the answer and the share of the radius that it covers.
-	pub answer: Option<(usize, f64)>,
+	pub answer: Option<Extent>,
 	last: Option<Stop>,
 	complete: Option<Stop>,
 	incomplete: Option<Stop>,
 	failed: Option<Stop>,
+}
+
+/// How much an answer has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extent {
+	pub rows: usize,
+	/// The part of the radius that it covers, from 0 to 1.
+	pub radius_share: f64,
 }
 
 impl Work {
@@ -316,8 +323,12 @@ pub fn failed(error: &SearchError) {
 
 /// Says what the answer to a search within `radius_ly` has.
 pub fn answered(answer: &impl Answer, radius_ly: f64) {
-	let (rows, searched) = answer.reach();
-	note(|work| work.answer = Some((rows, share(searched, radius_ly))));
+	let reach = answer.reach();
+	let extent = Extent {
+		rows: reach.rows,
+		radius_share: share(reach.searched_radius_ly, radius_ly),
+	};
+	note(|work| work.answer = Some(extent));
 }
 
 fn share(searched: f64, radius_ly: f64) -> f64 {
@@ -349,10 +360,16 @@ pub fn outlined(answer: &impl Answer, near: &Near) -> serde_json::Result<()> {
 /// Legacy JSON rows are borrowed; typed answers encode them at this boundary.
 pub type OutlineLists<'a> = Vec<(Cow<'a, [Value]>, f64)>;
 
+/// How many rows an answer has, and up to which distance none is missing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reach {
+	pub rows: usize,
+	pub searched_radius_ly: f64,
+}
+
 /// An answer to a search near a point.
 pub trait Answer: Serialize {
-	/// How many rows it has, and up to which distance none is missing.
-	fn reach(&self) -> (usize, f64);
+	fn reach(&self) -> Reach;
 
 	/// Rows for outline comparison, the best first, each list with the distance
 	/// up to which none is missing.
@@ -362,8 +379,11 @@ pub trait Answer: Serialize {
 }
 
 impl Answer for Found {
-	fn reach(&self) -> (usize, f64) {
-		(self.rows.len(), self.searched_radius_ly)
+	fn reach(&self) -> Reach {
+		Reach {
+			rows: self.rows.len(),
+			searched_radius_ly: self.searched_radius_ly,
+		}
 	}
 
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
@@ -378,8 +398,11 @@ fn encoded<T: Serialize>(rows: &[T]) -> serde_json::Result<Cow<'static, [Value]>
 }
 
 impl Answer for CarrierMaterialFound {
-	fn reach(&self) -> (usize, f64) {
-		(self.rows.len(), self.searched_radius_ly)
+	fn reach(&self) -> Reach {
+		Reach {
+			rows: self.rows.len(),
+			searched_radius_ly: self.searched_radius_ly,
+		}
 	}
 
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
@@ -388,8 +411,11 @@ impl Answer for CarrierMaterialFound {
 }
 
 impl Answer for MarketFound {
-	fn reach(&self) -> (usize, f64) {
-		(self.rows.len(), self.searched_radius_ly)
+	fn reach(&self) -> Reach {
+		Reach {
+			rows: self.rows.len(),
+			searched_radius_ly: self.searched_radius_ly,
+		}
 	}
 
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
@@ -398,8 +424,11 @@ impl Answer for MarketFound {
 }
 
 impl Answer for StationFound {
-	fn reach(&self) -> (usize, f64) {
-		(self.rows.len(), self.searched_radius_ly)
+	fn reach(&self) -> Reach {
+		Reach {
+			rows: self.rows.len(),
+			searched_radius_ly: self.searched_radius_ly,
+		}
 	}
 
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
@@ -408,8 +437,11 @@ impl Answer for StationFound {
 }
 
 impl Answer for Opportunities {
-	fn reach(&self) -> (usize, f64) {
-		(self.rows.len(), self.searched_radius_ly)
+	fn reach(&self) -> Reach {
+		Reach {
+			rows: self.rows.len(),
+			searched_radius_ly: self.searched_radius_ly,
+		}
 	}
 
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
@@ -418,16 +450,20 @@ impl Answer for Opportunities {
 }
 
 impl Answer for HotspotAnswer {
-	fn reach(&self) -> (usize, f64) {
+	fn reach(&self) -> Reach {
 		match self {
 			Self::Lists(lists) => {
 				let (hotspots, markets) = (&lists.hotspots, &lists.markets);
-				(
-					hotspots.rows.len() + markets.rows.len(),
-					hotspots.searched_radius_ly.min(markets.searched_radius_ly),
-				)
+				let nearer = hotspots.searched_radius_ly.min(markets.searched_radius_ly);
+				Reach {
+					rows: hotspots.rows.len() + markets.rows.len(),
+					searched_radius_ly: nearer,
+				}
 			}
-			Self::Rings(rings) => (rings.rings.len(), rings.searched_radius_ly),
+			Self::Rings(rings) => Reach {
+				rows: rings.rings.len(),
+				searched_radius_ly: rings.searched_radius_ly,
+			},
 		}
 	}
 
@@ -443,7 +479,7 @@ impl Answer for HotspotAnswer {
 }
 
 impl Answer for Materials {
-	fn reach(&self) -> (usize, f64) {
+	fn reach(&self) -> Reach {
 		match self {
 			Self::Bodies(found) => found.reach(),
 			Self::Farms(farms) => farms.candidates.reach(),

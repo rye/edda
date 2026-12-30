@@ -152,13 +152,7 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 			== 0
 	);
 	let source = PreparedSource::inspect(&output)?;
-	ensure!(
-		source.systems().len() == 2
-			&& source
-				.scopes()
-				.iter()
-				.all(|(_, _, _, unknown)| *unknown >= 1)
-	);
+	ensure!(source.systems().len() == 2 && source.scopes().iter().all(|scope| scope.unknown >= 1));
 	let login = format!("{}_quarantine_import", database.name());
 	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
 		.await?;
@@ -288,10 +282,7 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 	ensure!(
 		clean_source.id() != source.id()
 			&& clean_source.manifest()["format_version"] == 2
-			&& clean_source
-				.scopes()
-				.iter()
-				.all(|(_, _, _, unknown)| *unknown == 0)
+			&& clean_source.scopes().iter().all(|scope| scope.unknown == 0)
 	);
 	edd_ingestion::observe_resources(&mut admin).await?;
 	edd_ingestion::register_prepared_source(&mut importer, &clean_source).await?;

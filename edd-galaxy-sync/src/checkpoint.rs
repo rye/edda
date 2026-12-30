@@ -444,8 +444,8 @@ mod tests {
 		let publications = Arc::new(AtomicU64::new(0));
 		let counted = Arc::clone(&publications);
 		edd_galaxy::write_timing::observe_blocking(
-			Box::new(move |sample| {
-				if let Some((Phase::Checkpoint, ..)) = sample {
+			Box::new(move |timing| {
+				if timing.is_some_and(|timing| matches!(timing.phase, Phase::Checkpoint)) {
 					counted.fetch_add(1, Relaxed);
 				}
 			}),

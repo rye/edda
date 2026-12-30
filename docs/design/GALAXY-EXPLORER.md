@@ -300,8 +300,8 @@ bytes with similar decode time. Format 2 uses runs throughout to keep one
 layout and bound the cost of sparse tiles. Timings vary by machine.
 These fixtures do not estimate production occupancy or browser frame time.
 
-For the streaming builder, use `v2::FORMAT`, `v2::Manifest::new` and
-`Pyramid::{summarize_v2, subtree_v2, aggregate_v2, leaf_v2}`. Use
+For the streaming builder, use `v2::FORMAT`, `v2::Manifest::new`,
+`Pyramid::{summarize_v2, subtree_v2}` and `v2::{aggregate_tile, leaf_tile}`. Use
 `v2::CellSum::{add, merge}` and `v2::coarsen` for checked accumulation.
 `parts` exposes the original full-precision summary and 24 counts for
 versioned scratch storage. Restore both with `from_parts`. Format 1

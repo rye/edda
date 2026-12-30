@@ -117,7 +117,7 @@ pub(super) fn summarize(
 			&path,
 			&systems
 				.iter()
-				.flat_map(System::to_bytes)
+				.flat_map(|system| system.to_bytes())
 				.collect::<Vec<_>>(),
 		)?;
 		let mut summary = state.codec.header(partition);
@@ -182,7 +182,7 @@ pub(super) fn top_node(
 			}
 		}
 		systems.sort_unstable_by_key(|system| system.address);
-		out.push(codec.leaf(pyramid, id, &systems)?);
+		out.push(codec.leaf(id, &systems)?);
 		return codec.summarize(pyramid, &systems, id.level.saturating_sub(1));
 	}
 	let mut cells = codec.empty();
@@ -194,7 +194,7 @@ pub(super) fn top_node(
 			cells.merge(top_node(scratch, child, state, counts, pyramid, out)?)?;
 		}
 	}
-	cells.aggregate(pyramid, id, mask, out)
+	cells.aggregate(id, mask, out)
 }
 
 /// Sorts records by address and keeps the last read of each one, which is the

@@ -103,11 +103,11 @@ impl Format {
 		}
 	}
 
-	pub(super) fn leaf(self, pyramid: &Pyramid, id: TileId, systems: &[System]) -> Result<Encoded> {
+	pub(super) fn leaf(self, id: TileId, systems: &[System]) -> Result<Encoded> {
 		match self.number {
-			FORMAT => pyramid.leaf(id, systems),
-			v2::FORMAT => pyramid.leaf_v2(id, systems),
-			_ => pyramid.leaf_v3(id, systems),
+			FORMAT => explorer::leaf_tile(id, systems),
+			v2::FORMAT => v2::leaf_tile(id, systems),
+			_ => v3::leaf_tile(id, systems),
 		}
 	}
 
@@ -259,24 +259,18 @@ impl Cells {
 		Ok(())
 	}
 
-	pub(super) fn aggregate(
-		&self,
-		pyramid: &Pyramid,
-		id: TileId,
-		mask: u8,
-		out: &mut Vec<Encoded>,
-	) -> Result<Self> {
+	pub(super) fn aggregate(&self, id: TileId, mask: u8, out: &mut Vec<Encoded>) -> Result<Self> {
 		Ok(match self {
 			Self::Base(map) => {
-				out.push(pyramid.aggregate(id, map, mask)?);
+				out.push(explorer::aggregate_tile(id, map, mask)?);
 				Self::Base(coarsen(map))
 			}
 			Self::Height(map) => {
-				out.push(pyramid.aggregate_v2(id, map, mask)?);
+				out.push(v2::aggregate_tile(id, map, mask)?);
 				Self::Height(v2::coarsen(map)?)
 			}
 			Self::Unscanned(map) => {
-				out.push(pyramid.aggregate_v3(id, map, mask)?);
+				out.push(v3::aggregate_tile(id, map, mask)?);
 				Self::Unscanned(v3::coarsen(map)?)
 			}
 		})

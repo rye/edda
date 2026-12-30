@@ -6,7 +6,7 @@ use crate::{Refused, SearchError, near::run, refuse_unless};
 use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},
-	names::{Candidates, NamedPlace, Numbered, address_of, starting_with},
+	names::{Candidates, NamedPlace, address_of, starting_with},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -181,17 +181,14 @@ impl NameSearch {
 	/// Looks up the lowest numbers of each cube. Systems have consecutive numbers,
 	/// so this finds most of them without reading the map.
 	async fn guess(&mut self, db: &mut PgConnection, places: &[Candidates]) -> Result<bool> {
-		let cubes: Vec<(&Numbered, Option<i16>)> = places
+		let mut cubes: Vec<_> = places
 			.iter()
 			.flat_map(|place| {
 				let region = region(place.place);
-				place.cubes.iter().flatten().map(move |cube| (cube, region))
+				let cubes = place.cubes.iter().flatten();
+				cubes.map(move |cube| (cube.addresses(), region))
 			})
 			.take(MOST_GUESSES)
-			.collect();
-		let mut cubes: Vec<_> = cubes
-			.into_iter()
-			.map(|(cube, region)| (cube.addresses(), region))
 			.collect();
 		let mut guesses = Vec::new();
 		while !cubes.is_empty() && guesses.len() < MOST_GUESSES {

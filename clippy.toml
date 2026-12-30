@@ -1,1 +1,3 @@
 allow-unwrap-in-tests = true
+# No crate is published, so its callers can change with it.
+avoid-breaking-exported-api = false

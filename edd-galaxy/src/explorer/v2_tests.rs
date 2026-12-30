@@ -293,7 +293,7 @@ fn direct_and_merged_profiles_cover_edges_and_tails() -> Result<()> {
 		assert_eq!(merged[key].parts().1, &expected);
 		assert_eq!(merged[key].parts().0.ages, direct[key].parts().0.ages);
 	}
-	let raw = decompress(&pyramid.aggregate_v2(TileId::ROOT, &merged, 2)?.payload)?;
+	let raw = decompress(&v2::aggregate_tile(TileId::ROOT, &merged, 2)?.payload)?;
 	let v2::Tile::Aggregate { cells, .. } = v2::decode(&raw)? else {
 		bail!("aggregate")
 	};

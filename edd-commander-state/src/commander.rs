@@ -9,10 +9,11 @@ use crate::{
 use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 
-/// Everything that journal events say of one commander.
+/// All that a journal says about its commander, in parts.
 ///
-/// Events are the only thing that changes it. It doesn't know which journal
-/// they come from or how far that was read; a [`Journal`](crate::Journal) does.
+/// Only [`Journal::read`](crate::Journal::read) changes it. The [`Default`] is a
+/// commander of whom nothing is known. It does not know how far the journal was read; the
+/// [`Journal`](crate::Journal) does.
 #[derive(Clone, Debug, Default)]
 pub struct Commander {
 	situation: Situation,
@@ -89,25 +90,27 @@ impl Commander {
 		&self.situation
 	}
 
-	/// Their name, and their credits and lifetime totals at a game start.
+	/// Their name, and the credits and lifetime totals that the game stated when it
+	/// started.
 	#[must_use]
 	pub fn profile(&self) -> &Profile {
 		&self.profile
 	}
 
-	/// Construction depots they docked at.
+	/// The construction sites whose needs they have seen.
 	#[must_use]
 	pub fn construction(&self) -> &Construction {
 		&self.construction
 	}
 
-	/// Routes they plotted and cleared.
+	/// When they plotted a route or cleared it.
 	#[must_use]
 	pub fn routes(&self) -> &RouteJournal {
 		&self.routes
 	}
 
-	/// Exploration and exobiology data they hold but did not sell.
+	/// Exploration and exobiology data that they hold and have not sold, and what earlier
+	/// sales and deaths did to it.
 	#[must_use]
 	pub fn unsold_data(&self) -> &UnsoldData {
 		&self.unsold_data
@@ -119,69 +122,76 @@ impl Commander {
 		&self.ships
 	}
 
+	/// Their open missions, and those that ended recently.
 	#[must_use]
 	pub fn missions(&self) -> &Missions {
 		&self.missions
 	}
 
-	/// Bounty vouchers and combat bonds they hold or lost.
+	/// Bounty vouchers and combat bonds that they earned and have not redeemed, and those
+	/// that they may have lost.
 	#[must_use]
 	pub fn vouchers(&self) -> &Vouchers {
 		&self.vouchers
 	}
 
-	/// Fines and bounties they owe, never the vouchers they earned.
+	/// Fines and bounties that they owe. What they earned is in
+	/// [`vouchers`](Self::vouchers).
 	#[must_use]
 	pub fn crime_debts(&self) -> &CrimeDebts {
 		&self.crime_debts
 	}
 
-	/// What they traded, and what the cargo aboard cost.
+	/// What they bought and sold on markets, and what the cargo aboard cost.
 	#[must_use]
 	pub fn trades(&self) -> &Trades {
 		&self.trades
 	}
 
-	/// Their ranks and their reputation with each superpower.
+	/// Their ranks, and their reputation with each superpower.
 	#[must_use]
 	pub fn ranks(&self) -> &Ranks {
 		&self.ranks
 	}
 
-	/// Their reputation with each minor faction that a system listed.
+	/// Their reputation with minor factions, as of the last visit to a system with them.
 	#[must_use]
 	pub fn faction_reputation(&self) -> &FactionReputation {
 		&self.faction_reputation
 	}
 
+	/// How far they are with each engineer.
 	#[must_use]
 	pub fn engineers(&self) -> &Engineers {
 		&self.engineers
 	}
 
+	/// The community goals that they joined, and the rewards.
 	#[must_use]
 	pub fn community_goals(&self) -> &CommunityGoals {
 		&self.community_goals
 	}
 
+	/// The power they are pledged to, with rank and merits.
 	#[must_use]
 	pub fn powerplay(&self) -> &Powerplay {
 		&self.powerplay
 	}
 
-	/// Technology brokers where they unlocked something.
+	/// Stations with a technology broker, known because they unlocked something there.
 	#[must_use]
 	pub fn technology_brokers(&self) -> &TechnologyBrokers {
 		&self.technology_brokers
 	}
 
-	/// Genera they analyzed, by body.
+	/// The genera of which they completed a sample, by body, sold or not.
 	#[must_use]
 	pub fn analyzed_organics(&self) -> &AnalyzedOrganics {
 		&self.analyzed_organics
 	}
 
-	/// Bodies they scanned, and the survey of the current system.
+	/// The bodies they scanned, how much of the current system they surveyed, and what
+	/// they did on a trip.
 	#[must_use]
 	pub fn body_scans(&self) -> &BodyScans {
 		&self.body_scans

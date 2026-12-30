@@ -1,10 +1,10 @@
 //! The commander's reputation with minor factions, as the game last reported it.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! An arrival lists the factions of that system with the commander's reputation
-//! (`MyReputation`). No event lists every faction, and none reports a change
-//! while the commander is elsewhere, so each value is as old as the last arrival
-//! in a system with that faction.
+//! When the commander arrives in a system, the event lists the factions there, if any,
+//! with the commander's reputation (`MyReputation`). No event lists all factions, and
+//! none tells of a change while the commander is elsewhere. So each value is as old as
+//! the last arrival in a system with that faction, and a faction that is not here has an
+//! unknown reputation, not a neutral one.
 use crate::Source;
 use crate::event::{Owner, starts_over};
 use crate::fields::label;
@@ -14,36 +14,44 @@ use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-/// Factions kept. Beyond it, the twentieth reported longest ago is dropped at once,
-/// so that a new faction seldom costs a search.
+/// The factions that [`FactionReputation::default`] keeps.
+///
+/// When a further one comes, about a twentieth of them is dropped at once: those that
+/// were reported longest ago.
 pub const MAX_FACTIONS: usize = 20_000;
 
-/// Counts since the last commander reset.
+/// What could not be used or kept since the last commander reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Arrivals whose list of factions was malformed, in whole or in part.
+	/// Arrivals whose list of factions was malformed, in whole or in part. The usable
+	/// rows of it still count.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
-	/// Factions dropped to stay within the bound.
+	/// Factions dropped to stay within the limit.
 	pub factions_dropped: u64,
 }
 
+/// The reputation with one minor faction.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Faction {
+	/// The name of the faction, which identifies it.
 	pub faction: String,
-	/// On the game's scale of -100 to +100.
+	/// From -100, the worst, to 100.
 	pub reputation: f64,
-	/// The game's word for that reputation.
+	/// The game's word for that number, the same words as in
+	/// [`ranks::Reputation::standing`](crate::ranks::Reputation::standing).
 	pub standing: &'static str,
-	/// The system of the latest report.
+	/// The system of the latest report, which need not be the home of the faction. `None`
+	/// if the event did not name it.
 	pub star_system: Option<String>,
-	/// The first report with this value.
+	/// The first report with this value, since when it has been the same in each report.
 	pub changed: Source,
 	/// The latest report.
 	pub reported: Source,
 }
 
+/// The reputation with each minor faction that an arrival has reported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FactionReputation {
 	limit: usize,
@@ -60,6 +68,7 @@ impl Default for FactionReputation {
 }
 
 impl FactionReputation {
+	/// An empty state that keeps at most this many factions, instead of [`MAX_FACTIONS`].
 	#[must_use]
 	pub fn with_limit(limit: usize) -> Self {
 		Self {
@@ -71,7 +80,11 @@ impl FactionReputation {
 		}
 	}
 
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event.
+	///
+	/// It reads arrivals: `Location`, `FSDJump` and `CarrierJump`. A commander reset
+	/// clears everything. A `Commander` or `LoadGame` with [another
+	/// name](crate#when-another-commander-begins) clears the factions.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line();
@@ -96,8 +109,7 @@ impl FactionReputation {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been an
-	/// arrival.
+	/// Counts a journal line that holds no readable event. It may have been an arrival.
 	pub fn unreadable_line(&mut self) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = true;
@@ -170,7 +182,7 @@ impl FactionReputation {
 		self.omissions.factions_dropped += last as u64 + 1;
 	}
 
-	/// Every faction reported, the latest change first.
+	/// The factions kept, the one whose reputation changed last first.
 	#[must_use]
 	pub fn factions(&self) -> Vec<&Faction> {
 		let mut factions: Vec<_> = self.factions.values().collect();
@@ -178,17 +190,23 @@ impl FactionReputation {
 		factions
 	}
 
-	/// Whether an arrival may have been lost since the last commander reset.
+	/// Whether a report may be missing, so that a value can be older than it seems.
+	///
+	/// True since a line could not be read, an arrival was malformed, or another
+	/// commander was named. Only a commander reset ends it. Factions that were dropped
+	/// for the limit do not count.
 	#[must_use]
 	pub fn may_miss_reports(&self) -> bool {
 		self.missed
 	}
 
+	/// The most factions that it keeps.
 	#[must_use]
 	pub fn limit(&self) -> usize {
 		self.limit
 	}
 
+	/// What could not be used or kept.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

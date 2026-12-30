@@ -3,27 +3,38 @@ use anyhow::{Result, ensure};
 use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 
-/// A journal as far as it was read, and the commander it is about.
+/// A commander's journal as far as it was read, and what it says.
 ///
-/// It owns the one position that everything read from it shares. Records of
-/// every commander in a journal go to the same [`Commander`], which mostly
-/// starts over when the game reports a new one.
+/// Start with [`Journal::new`], then give it every record with [`Journal::read`]. The
+/// [crate documentation](crate#reading-a-journal) has an example.
+///
+/// All parts of the [`Commander`] have read the same records, up to
+/// [`processed_through`](Self::processed_through). If the journal goes on with another
+/// commander, the same `Commander` goes on too: see [When another commander
+/// begins](crate#when-another-commander-begins).
 #[derive(Clone, Debug)]
 pub struct Journal {
 	progress: Progress,
 	commander: Commander,
 }
 
-/// What reading one record gave.
+/// What came of reading one record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
-	/// The event, or `None` if the record is not JSON.
+	/// The line as JSON, so that the caller need not parse it again. `None` if it is not
+	/// JSON. It can be JSON that is no event, such as a number.
 	pub event: Option<Value>,
+	/// What the record did to the [`Situation`](crate::Situation). It says nothing about
+	/// the other parts of the commander.
 	pub disposition: Disposition,
 }
 
 impl Journal {
-	/// Before the first record.
+	/// A journal of which nothing was read yet.
+	///
+	/// `parser_version` is one of the [parser versions](crate#parser-versions). It is not
+	/// checked: do that with
+	/// [`require_supported_versions`](crate::require_supported_versions).
 	#[must_use]
 	pub fn new(parser_version: u32) -> Self {
 		Self {
@@ -32,24 +43,30 @@ impl Journal {
 		}
 	}
 
+	/// How far the journal was read, and what could not be understood on the way.
 	#[must_use]
 	pub fn progress(&self) -> &Progress {
 		&self.progress
 	}
 
-	/// Sequence of the last record read; 0 before the first.
+	/// The sequence of the last record read; 0 before the first.
 	#[must_use]
 	pub fn processed_through(&self) -> u64 {
 		self.progress.processed_through
 	}
 
+	/// What the records read so far say about the commander.
 	#[must_use]
 	pub fn commander(&self) -> &Commander {
 		&self.commander
 	}
 
-	/// Reads the next record. A record that makes no sense is read too, and
-	/// counted.
+	/// Reads the next record.
+	///
+	/// Its sequence must be [`processed_through`](Self::processed_through) plus 1.
+	/// Nothing else about the record is checked, such as its `event_id`. A line that
+	/// can't be understood is no error: it counts as read, and the parts note that they
+	/// may have missed something.
 	///
 	/// # Errors
 	///

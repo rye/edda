@@ -1,11 +1,49 @@
-//! The community goals the commander joined, their place, contribution, tier
-//! and bonus, and the reward paid for ended ones.
+//! The community goals that the commander joined, how far they are, and what became of
+//! them.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! `CommunityGoal` lists every goal the commander is subscribed to.
-//! `CommunityGoalJoin`, `CommunityGoalDiscard` and `CommunityGoalReward` change
-//! one goal between two lists. The numbers in a list are as old as the list,
-//! because other players keep contributing.
+//! [`CommunityGoals`] reads this from four kinds of events:
+//!
+//! - `CommunityGoal` is a *list* of every goal that the commander is subscribed to, with
+//!   its numbers.
+//! - `CommunityGoalJoin`, `CommunityGoalDiscard` and `CommunityGoalReward` change one
+//!   goal between two lists.
+//!
+//! The numbers of a goal are as old as its [list](Goal::listed), because other players
+//! keep contributing. A goal that was just joined has none until the next list.
+//!
+//! A goal is *joined* until a discard or a reward ends it, or a later list leaves it out.
+//! In the last case the journal does not say why: see [`Status::NotListed`] and
+//! [`Row::end_may_be_missed`]. A later list that has the goal, or a join, reopens it,
+//! except after a reward.
+//!
+//! A [commander reset](crate#when-another-commander-begins) clears everything. An event
+//! that only names another commander, such as `LoadGame`, does not: this assumes one
+//! commander per journal.
+//!
+//! # Example
+//!
+//! ```
+//! use edd_commander_state::community_goals::CommunityGoals;
+//! use serde_json::json;
+//!
+//! let mut goals = CommunityGoals::default();
+//! goals.apply(
+//!     &json!({"event": "CommunityGoal", "CurrentGoals": [{
+//!         "CGID": 1, "Title": "Synthetic goal", "SystemName": "Alpha",
+//!         "Expiry": "3311-01-08T00:00:00Z", "PlayerContribution": 0,
+//!         "PlayerPercentileBand": 100,
+//!     }]}),
+//!     1,
+//! );
+//!
+//! let now = "3311-01-01T00:00:00Z".parse()?;
+//! let joined = goals.joined(now);
+//! assert_eq!(joined[0].past_deadline, Some(false));
+//! assert_eq!(joined[0].goal.player_contribution, Some(0));
+//! // The list has no tier yet.
+//! assert_eq!(joined[0].goal.tier_reached, None);
+//! # Ok::<(), chrono::ParseError>(())
+//! ```
 #[cfg(test)]
 mod tests;
 
@@ -17,9 +55,11 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+/// How much [`CommunityGoals`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Joined goals, and goals in one list. A longer list is refused as a whole.
+	/// Joined goals, and goals in one list. A longer list is refused as a whole, and so
+	/// is a join beyond the limit.
 	pub joined: usize,
 	/// Ended goals kept. The one that ended first is dropped.
 	pub ended: usize,
@@ -27,6 +67,8 @@ pub struct Limits {
 	pub text: usize,
 }
 
+/// The limits of [`CommunityGoals::default`], which [`Commander`](crate::Commander) uses:
+/// 16 joined and 32 ended goals, and 256 bytes for a text.
 pub const LIMITS: Limits = Limits {
 	joined: 16,
 	ended: 32,
@@ -36,14 +78,19 @@ pub const LIMITS: Limits = Limits {
 /// The longest RFC 3339 time that is read.
 const MAX_TIME: usize = 64;
 
-/// Counts since the last commander reset.
+/// What a limit or an unusable record kept out, since the last [commander
+/// reset](crate#when-another-commander-begins).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Events too malformed or too long to use. They changed nothing.
+	/// Events that were refused: malformed, too long, a join beyond the limit, or a join
+	/// after the reward. They changed no goal.
+	///
+	/// An event with a single unusable detail is not refused: see
+	/// [`Goal::unreadable_fields`].
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
-	/// Ended goals dropped to stay within the bound.
+	/// Ended goals that were dropped to make room.
 	pub ended_dropped: u64,
 }
 
@@ -51,11 +98,11 @@ pub struct Omissions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-	/// Joined, or in the latest list.
+	/// Joined, or in the latest list, and not rewarded.
 	Joined,
-	/// `CommunityGoalDiscard`.
+	/// The commander left it: `CommunityGoalDiscard`.
 	Discarded,
-	/// `CommunityGoalReward`.
+	/// A reward was paid: `CommunityGoalReward`. This is final.
 	Rewarded,
 	/// A later list left it out. The journal doesn't say why: the goal may have
 	/// ended, or the commander left it without a captured discard.
@@ -65,45 +112,63 @@ pub enum Status {
 /// The top tier of a goal, in the game's words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TopTier {
+	/// Its name, such as `Tier 5`. `None` if the list does not state it.
 	pub name: Option<String>,
-	/// The game writes the bonus of the top tier as text.
+	/// The bonus for it. The game writes this one as text, which can be empty.
 	pub bonus: Option<String>,
 }
 
-/// One goal. `None` is unknown, never zero.
+/// One community goal. `None` is unknown, never zero.
+///
+/// A list gives the fields from `title` to `top_tier`. The other events only have the
+/// title and the system.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Goal {
-	/// The game's `CGID`.
+	/// The game's ID for the goal (`CGID`). Text in JSON.
 	#[serde(serialize_with = "decimal")]
 	pub cgid: u64,
+	/// Whether it is joined, or how it ended.
 	pub status: Status,
+	/// The title, in the language of the game.
 	pub title: Option<String>,
+	/// The name of the system where it takes place.
 	pub system: Option<String>,
+	/// The name of the station where it takes place.
 	pub market: Option<String>,
-	/// The game's `Expiry`: the deadline.
+	/// The deadline (`Expiry`), as the RFC 3339 text that the game wrote.
 	pub expiry: Option<String>,
 	#[serde(skip)]
 	deadline: Option<DateTime<Utc>>,
+	/// Whether the game says that the goal is complete.
 	pub is_complete: Option<bool>,
+	/// What all players contributed together, in the unit of the goal.
 	pub current_total: Option<u64>,
+	/// What the commander contributed, in the same unit.
 	pub player_contribution: Option<u64>,
+	/// How many players contributed.
 	pub contributors: Option<u64>,
+	/// The commander's place among the contributors: 25 means that they are among the
+	/// best 25 percent.
 	pub percentile_band: Option<u64>,
-	/// Only in goals with a fixed-size top rank.
+	/// How many players the top rank has. Only in goals where that number is fixed.
 	pub top_rank_size: Option<u64>,
+	/// Whether the commander is in the top rank. Only in the same goals.
 	pub player_in_top_rank: Option<bool>,
-	/// Absent from a list until the goal reaches its first tier.
+	/// The tier that the goal has reached, such as `Tier 1`. A list leaves it out until
+	/// the first one is reached.
 	pub tier_reached: Option<String>,
 	/// The bonus reached, in credits. Reported with `TierReached`.
 	pub bonus: Option<u64>,
+	/// The highest tier that the goal can reach.
 	pub top_tier: Option<TopTier>,
-	/// The list that gave the numbers above. They are as old as it is.
+	/// The list that gave the numbers above. They are as old as it is. `None` if no list
+	/// had the goal since it was joined.
 	pub listed: Option<Source>,
-	/// The latest `CommunityGoalJoin`.
+	/// The latest `CommunityGoalJoin`. `None` if none was captured.
 	pub joined: Option<Source>,
-	/// The discard, reward or list that ended it.
+	/// The discard, reward or list that ended it. `None` while it is joined.
 	pub ended: Option<Source>,
-	/// The latest reward paid, in credits.
+	/// The latest reward paid, in credits. `None` if no payment was captured.
 	pub reward: Option<u64>,
 	/// Game field names whose value was there but unusable. They are `None`.
 	pub unreadable_fields: Vec<&'static str>,
@@ -112,14 +177,24 @@ pub struct Goal {
 /// A goal with its deadline compared with a clock.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row<'a> {
+	/// What is known of it. In JSON its fields stand beside the others.
 	#[serde(flatten)]
 	pub goal: &'a Goal,
-	/// `None` when the deadline is unknown.
+	/// Whether the deadline had passed at the time that the caller gave. `None` when it
+	/// is unknown.
 	pub past_deadline: Option<bool>,
-	/// A list confirms membership but cannot recover a lost reward or discard.
+	/// Whether the goal's discard or reward may have been missed.
+	///
+	/// Only for [`Status::NotListed`], if a record could not be read or used after the
+	/// goal was last listed or joined. A later list does not end this: it says that the
+	/// goal is gone, but not how it ended.
 	pub end_may_be_missed: bool,
 }
 
+/// The community goals of one commander, as the events applied so far say.
+///
+/// [`Commander::community_goals`](crate::Commander::community_goals) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommunityGoals {
 	limits: Limits,
@@ -210,6 +285,8 @@ fn cgid(object: &Map<String, Value>) -> Option<u64> {
 }
 
 impl CommunityGoals {
+	/// Knows nothing yet, and keeps no more than the limits. [`CommunityGoals::default`]
+	/// uses [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -222,6 +299,11 @@ impl CommunityGoals {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An event that is read here but can't
+	/// be used is counted in [`Omissions::invalid_events`]. One without an `event` name
+	/// counts as an [unreadable line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -246,8 +328,10 @@ impl CommunityGoals {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event.
+	///
+	/// It may have been any of the events read here. So
+	/// [`CommunityGoals::may_be_outdated`] is true until the next list.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -417,8 +501,10 @@ impl CommunityGoals {
 		self.omissions.ended_dropped += u64::try_from(excess).unwrap_or(u64::MAX);
 	}
 
-	/// Joined goals by deadline, soonest first. Goals without a known deadline
-	/// come last.
+	/// Joined goals by deadline, soonest first. Goals without a known deadline come last.
+	///
+	/// `now` decides [`Row::past_deadline`]. A goal stays joined after its deadline until
+	/// an event ends it or a list leaves it out.
 	#[must_use]
 	pub fn joined(&self, now: DateTime<Utc>) -> Vec<Row<'_>> {
 		let mut rows: Vec<&Goal> = self
@@ -432,7 +518,7 @@ impl CommunityGoals {
 			.collect()
 	}
 
-	/// Ended goals, the one that ended last first.
+	/// Ended goals, the one that ended last first. `now` decides [`Row::past_deadline`].
 	#[must_use]
 	pub fn ended(&self, now: DateTime<Utc>) -> Vec<Row<'_>> {
 		let mut rows: Vec<&Goal> = self
@@ -446,14 +532,18 @@ impl CommunityGoals {
 			.collect()
 	}
 
-	/// The latest list.
+	/// The latest list, which had all goals that the commander was subscribed to. `None`
+	/// if there was none.
 	#[must_use]
 	pub fn last_list(&self) -> Option<&Source> {
 		self.listed.as_ref()
 	}
 
-	/// Whether a goal may be missing or wrong: there is no list, or something
-	/// was missed since the latest one.
+	/// Whether a goal may be missing or wrong.
+	///
+	/// That is so if there is no list, or if a record could not be read or used, or had
+	/// an unusable detail, since the latest one. This is only about the records applied
+	/// so far. The caller has to know whether there are later ones.
 	#[must_use]
 	pub fn may_be_outdated(&self) -> bool {
 		self.listed
@@ -461,11 +551,13 @@ impl CommunityGoals {
 			.is_none_or(|listed| self.missed >= Some(listed.evidence.sequence))
 	}
 
+	/// The limits that it was made with.
 	#[must_use]
 	pub fn limits(&self) -> Limits {
 		self.limits
 	}
 
+	/// What was left out or could not be read.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

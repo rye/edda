@@ -1,24 +1,42 @@
-//! Route signals from the processed journal prefix, independent of parser checkpoints.
+//! When the commander plotted a route or cleared it.
+//!
+//! The journal says only *that* it happened. The systems of the route are in the file
+//! `NavRoute.json`, which this crate does not read. Whoever has the file can compare its
+//! time with that of a [`RouteSignal`] to see which route was meant.
+//!
+//! A commander reset does not clear the signals, and lines that can't be read are not
+//! counted here.
 use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::collections::VecDeque;
 
+/// The most signals that a [`RouteJournal`] keeps. The oldest makes room for a new one.
 pub const ROUTE_SIGNAL_LIMIT: usize = 128;
 
+/// What happened to the plotted route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteSignalKind {
+	/// The commander plotted a route: `NavRoute`.
 	Plot,
+	/// The route was removed: `NavRouteClear`.
 	Clear,
 }
 
+/// One time that a route was plotted or cleared.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteSignal {
+	/// Which of the two it was.
 	pub kind: RouteSignalKind,
+	/// The [sequence](crate#records-and-their-order) of the record.
 	pub sequence: u64,
+	/// The time of the event as the game wrote it, in RFC 3339. The same moment as
+	/// `time`.
 	pub timestamp: String,
+	/// The time of the event, to compare it with others.
 	pub time: DateTime<FixedOffset>,
 }
 
+/// The latest signals, at most [`ROUTE_SIGNAL_LIMIT`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RouteJournal {
 	signals: VecDeque<RouteSignal>,
@@ -26,6 +44,10 @@ pub struct RouteJournal {
 }
 
 impl RouteJournal {
+	/// Applies one journal event. Kinds other than `NavRoute` and `NavRouteClear` change
+	/// nothing.
+	///
+	/// An event without a valid time is left out, and nothing says that it was.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let kind = match event["event"].as_str() {
 			Some("NavRoute") => RouteSignalKind::Plot,
@@ -50,6 +72,7 @@ impl RouteJournal {
 		});
 	}
 
+	/// The signals kept, in the order of the journal.
 	pub fn signals(&self) -> impl Iterator<Item = &RouteSignal> {
 		self.signals.iter()
 	}

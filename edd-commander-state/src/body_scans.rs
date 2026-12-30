@@ -1,20 +1,40 @@
-//! The bodies that the commander's journal reports as scanned, and how much of
-//! each system the commander has surveyed.
+//! What the commander scanned, mapped and found, for all systems of the journal.
 //!
-//! One index serves several reads, so a scan is counted once:
+//! [`BodyScans`] reads the journal once and answers several questions:
 //!
-//! - [`BodyScans::scanned`] says whether any `Scan` named a body, over the whole
-//!   journal. Commander resets don't clear it.
-//! - [`BodyScans::current`] says how much of the current system has been found
-//!   and mapped since the last `ClearSavedGame` or `NewCommander`.
-//! - [`BodyScans::trip`] says the same for each system of one trip, from its
-//!   start to its end.
-//! - [`BodyScans::trail`] says where that trip went, in order, and what the
-//!   commander found at each place.
-//! - [`BodyScans::pace`] and [`BodyScans::done`] say how fast the commander is, and what
-//!   is not new to them, for the plan of a tour.
+//! - [`BodyScans::scanned`]: did a `Scan` ever name this body? A commander reset does not
+//!   change the answer.
+//! - [`BodyScans::current`]: how much of the current system is surveyed? The answer is a
+//!   [`Survey`].
+//! - [`BodyScans::trip`]: how much did the commander survey in each system on a trip?
+//! - [`BodyScans::trail`]: where did that trip go, in order, and what was found at each
+//!   place?
+//! - [`BodyScans::pace`] and [`BodyScans::done`]: how fast is the commander, and what
+//!   have they done already? The planner of a tour uses this.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
+//! # Terms
+//!
+//! - A *discovery scan* is the event `FSSDiscoveryScan`, which players call the *honk*.
+//!   It says how many bodies the system has.
+//! - A *body* that counts is a star or a planet. Belt clusters and rings have a body ID
+//!   too, but the game leaves them out of that number.
+//! - *Scanned* means that there is a `Scan` of the body, and *mapped* that there is a
+//!   `SAAScanComplete`, the surface scan with probes.
+//! - A fact belongs to the system that the event names. The game can write a scan of the
+//!   last system after the jump to the next.
+//!
+//! # Trips
+//!
+//! A trip is a part of the journal that the commander is interested in, such as an
+//! expedition. The caller describes it with a [`Span`] for each part, and with a
+//! [`LegStart`] for each leg. In the server they come from an `ExpeditionPart` and an
+//! `ExpeditionLeg` of the crate `edd-journal-protocol`, whose fields have the same names.
+//!
+//! Use [`BodyScans::trip`] for the surveys and bodies by system, and
+//! [`BodyScans::trail`] for the stays in order, with the finds and their worth. Both work
+//! it out anew at each call from the *facts*: a list of what the events said, in the
+//! order of the journal. At most [`Limits::facts`] are kept. If a trip is longer,
+//! [`Trip::truncated`] is true.
 mod log;
 #[cfg(test)]
 mod tests;
@@ -35,19 +55,24 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
-/// A body ID is scoped to its system.
+/// A body: the game's address of its system, then its body ID, which is unique only in
+/// that system.
 pub type BodyKey = (u64, u64);
 
+/// How much a [`BodyScans`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Bodies kept over all systems, scanned or only mapped.
+	/// The most bodies in all systems, scanned or mapped. A further one is left out.
 	pub body_keys: usize,
-	/// Systems with at least one fact kept.
+	/// The most systems about which there is a fact. A further one is left out.
 	pub systems: usize,
-	/// Facts kept in their order, for the trips, and names of systems.
+	/// The most facts for the trips, and the most systems whose name and position are
+	/// kept for them. The oldest fact makes room for a new one.
 	pub facts: usize,
 }
 
+/// The limits of [`BodyScans::default`]: 1,000,000 bodies, 262,144 systems and 262,144
+/// facts.
 pub const LIMITS: Limits = Limits {
 	body_keys: 1_000_000,
 	systems: 262_144,
@@ -142,11 +167,13 @@ impl Body {
 	}
 }
 
-/// A count that the game states, with the event that stated it.
+/// A count that the game stated, with the record that did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Stated {
-	/// `None` when the event doesn't hold a usable count.
+	/// The count. It is always `Some` in what [`BodyScans`] gives, because an event
+	/// without a usable count is not taken.
 	pub count: Option<u64>,
+	/// The record. In JSON its fields are beside `count`.
 	#[serde(flatten)]
 	pub evidence: Evidence,
 }
@@ -256,84 +283,117 @@ struct Arrival {
 	source: Source,
 }
 
-/// Counts since the last commander reset.
+/// What could not be used since the last commander reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Events of a kind read here too malformed to use. They changed nothing.
+	/// Events of a kind read here that lack something needed. Mostly they changed
+	/// nothing. But a `Scan` without a `ScanType` still counts as a scan, and after an
+	/// arrival without a system address the current system is not known.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
-	/// `Scan` events without a system address or body ID.
+	/// `Scan` events without a system address or a body ID, so that nobody knows which
+	/// body it was.
 	pub unscoped_scans: u64,
 }
 
-/// Stars and planets by the most direct way each was revealed. They add up to
-/// [`Survey::bodies_found`].
+/// How the stars and planets of a system were found. Each counts once, by the first field
+/// here that fits. Together they are [`Survey::bodies_found`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct FoundBy {
+	/// With a scan of the type `Detailed`.
 	pub detailed_scan: u64,
+	/// Only by a scan of the type `AutoScan` or `Basic`: the automatic scan close to a
+	/// body, or the basic discovery scan.
 	pub auto_scan: u64,
+	/// Only from the data of a navigation beacon.
 	pub nav_beacon: u64,
+	/// Only by a scan of another type, for example one that an update of the game added.
 	pub other_scan: u64,
 }
 
+/// How it is known that all bodies of a system were found.
+///
+/// JSON has it in snake case, such as `all_bodies_found`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompleteBy {
-	/// `FSSAllBodiesFound` was captured.
+	/// The game said so, with `FSSAllBodiesFound`.
 	AllBodiesFound,
-	/// The stars and planets found reach `BodyCount`.
+	/// As many stars and planets were found as the discovery scan had counted.
 	Count,
 }
 
-/// How much of one system is surveyed since the last commander reset.
+/// How much of one system the commander has surveyed.
+///
+/// From [`BodyScans::current`] it covers all visits since the last commander reset. In a
+/// [`SystemTrip`] it covers that trip only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Survey {
-	/// `BodyCount` from `FSSDiscoveryScan`: stars and planets, without belt
-	/// clusters and rings. `None` until one is captured.
+	/// How many stars and planets the system has, by the latest discovery scan. `None` if
+	/// there was none.
 	pub body_count: Option<u64>,
+	/// `NonBodyCount` of that scan: what the game counts apart from the stars and
+	/// planets. `None` if the scan did not say.
 	pub non_body_count: Option<u64>,
+	/// The record of the latest discovery scan.
 	pub discovery_scan: Option<Evidence>,
+	/// The latest `FSSAllBodiesFound`, with its count.
 	pub all_bodies_found: Option<Stated>,
-	/// `NumBodies` from `NavBeaconScan`.
+	/// The latest `NavBeaconScan`, with its `NumBodies`.
 	pub nav_beacon: Option<Stated>,
+	/// Whether all stars and planets were found. `None` if it is not known, because there
+	/// is neither a `body_count` nor an `all_bodies_found`.
 	pub complete: Option<bool>,
+	/// How that is known. `None` unless `complete` is true.
 	pub complete_by: Option<CompleteBy>,
-	/// Stars and planets with a `Scan` of any kind.
+	/// Stars and planets with a `Scan` of any type, also one from a navigation beacon.
 	pub bodies_found: u64,
-	/// Remaining bodies, unknown without a body count and zero after a valid completion.
+	/// How many of `body_count` are left. `None` without a `body_count`. 0 if there is an
+	/// `all_bodies_found`, even if some scans are missing in the journal.
 	pub bodies_not_found: Option<u64>,
+	/// How the `bodies_found` were found.
 	pub found_by: FoundBy,
+	/// How many of the `bodies_found` are stars.
 	pub stars: u64,
+	/// How many of the `bodies_found` are planets. Moons are planets here.
 	pub planets: u64,
-	/// Planets with `SAAScanComplete`.
+	/// Planets that were scanned and mapped.
 	pub planets_mapped: u64,
+	/// Rings that were mapped.
 	pub rings_mapped: u64,
-	/// Belt clusters scanned. They are not bodies in `body_count`.
+	/// Belt clusters that were scanned. `body_count` does not have them.
 	pub belt_clusters: u64,
-	/// Scanned or mapped, but neither a star, planet, belt cluster nor ring by
-	/// the event. Not compared with `body_count`.
+	/// Bodies that were scanned or mapped, but no event says what they are. For example,
+	/// a planet that was mapped and has no `Scan` in the journal. They are in no other
+	/// count.
 	pub unclassified: u64,
-	/// A record that may have held a scan or a count of this system was lost,
-	/// and no later `FSSAllBodiesFound` settles it. Also true when a body did
-	/// not fit the bound.
+	/// Whether a scan or a count of the system may be missing.
+	///
+	/// True if a record that could not be used may have held one, and no later
+	/// `FSSAllBodiesFound` settles it. Also true if a body did not fit
+	/// [`Limits::body_keys`].
 	pub may_be_outdated: bool,
-	/// The same for mappings, which only a commander reset settles.
+	/// The same for the maps. Nothing but a commander reset settles it.
 	pub mapped_may_be_outdated: bool,
 }
 
-/// The system of the latest arrival and its survey.
+/// The system that the commander is in, and how much of it is surveyed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Current {
+	/// The game's address of the system. JSON has it as text.
 	#[serde(serialize_with = "decimal")]
 	pub system_address: u64,
-	/// In the game's language. For display only.
+	/// The name of the system, to show it. `None` if the event had no usable one.
 	pub name: Option<String>,
+	/// The latest `FSDJump`, `Location` or `CarrierJump`.
 	pub arrived: Source,
-	/// `None` when facts of this system may not have fit the bound.
+	/// The survey. `None` if the system may have been left out because of
+	/// [`Limits::systems`].
 	pub survey: Option<Survey>,
 }
 
+/// What the commander scanned, mapped and found: see the [module documentation](self).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyScans {
 	limits: Limits,
@@ -370,6 +430,7 @@ fn count(value: &Value) -> Option<u64> {
 }
 
 impl BodyScans {
+	/// An empty state with other limits than [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -389,12 +450,16 @@ impl BodyScans {
 		}
 	}
 
+	/// The limits it was created with.
 	#[must_use]
 	pub const fn limits(&self) -> Limits {
 		self.limits
 	}
 
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event. Kinds that it does not use change nothing.
+	///
+	/// `sequence` must be higher than that of the event before, because the trips look up
+	/// records by it.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -489,8 +554,10 @@ impl BodyScans {
 			.filter(|body| body.epoch == self.epoch)
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been a
-	/// scan of the current system, or an arrival elsewhere.
+	/// Counts a journal line that holds no readable event.
+	///
+	/// It may have been a scan of the current system or of the one just left, so the
+	/// surveys of both are marked. It may also have been an arrival in another system.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.last_missed = Some(sequence);
@@ -712,7 +779,11 @@ impl BodyScans {
 		Some(())
 	}
 
-	/// Whether any `Scan` in the journal named this body.
+	/// Whether any `Scan` in the journal named this body, of any type and by any
+	/// commander.
+	///
+	/// False can also mean that the body did not fit: see
+	/// [`scans_truncated`](Self::scans_truncated).
 	#[must_use]
 	pub fn scanned(&self, (address, body): BodyKey) -> bool {
 		self.systems
@@ -721,39 +792,50 @@ impl BodyScans {
 			.is_some_and(|body| body.scanned)
 	}
 
-	/// A `Scan` did not fit the bound, so a missing body may have been scanned.
+	/// Whether a `Scan` did not fit the limits, so that a body may have been scanned
+	/// although [`scanned`](Self::scanned) says no. It stays true.
 	#[must_use]
 	pub const fn scans_truncated(&self) -> bool {
 		self.scans_truncated
 	}
 
+	/// How many bodies [`scanned`](Self::scanned) says yes to.
 	#[must_use]
 	pub const fn scanned_keys(&self) -> usize {
 		self.scanned_keys
 	}
 
+	/// How many bodies are kept, scanned or only mapped. At most [`Limits::body_keys`].
 	#[must_use]
 	pub const fn body_keys(&self) -> usize {
 		self.body_keys
 	}
 
+	/// How many systems are kept. At most [`Limits::systems`].
 	#[must_use]
 	pub fn systems(&self) -> usize {
 		self.systems.len()
 	}
 
+	/// How many `Scan` events in the whole journal did not say which body it was. A
+	/// commander reset does not clear it, unlike [`Omissions::unscoped_scans`].
 	#[must_use]
 	pub const fn unscoped_scan_events(&self) -> u64 {
 		self.unscoped_scan_events
 	}
 
+	/// What could not be used since the last commander reset.
 	#[must_use]
 	pub const fn omissions(&self) -> Omissions {
 		self.omissions
 	}
 
-	/// A record lost since the latest arrival may have been an arrival
-	/// elsewhere. The next arrival settles it.
+	/// Whether the commander may be in another system than [`current`](Self::current)
+	/// says.
+	///
+	/// True if there was a line that could not be read, or an arrival without a system
+	/// address, after the latest usable arrival. The next usable arrival settles it, and so
+	/// does a commander reset.
 	#[must_use]
 	pub fn position_may_be_outdated(&self) -> bool {
 		match &self.current {
@@ -776,7 +858,10 @@ impl BodyScans {
 		self.log == other.log
 	}
 
-	/// The system of the latest arrival since the last commander reset.
+	/// The system of the latest arrival, with its survey.
+	///
+	/// `None` if there was no arrival since the last commander reset, or if the latest
+	/// one did not say where.
 	#[must_use]
 	pub fn current(&self) -> Option<Current> {
 		let arrival = self.current.as_ref()?;

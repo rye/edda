@@ -4,14 +4,18 @@ use crate::fields::{credits, label};
 use serde::Serialize;
 use serde_json::Value;
 
+/// The kinds of debt. They are kept apart, also for the same jurisdiction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DebtKind {
+	/// A price on the commander's head.
 	Bounty,
+	/// A penalty for a lesser crime.
 	Fine,
 }
 
 impl DebtKind {
+	/// Both kinds.
 	pub const ALL: [Self; 2] = [Self::Bounty, Self::Fine];
 }
 
@@ -19,7 +23,9 @@ impl DebtKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JurisdictionKind {
+	/// A minor faction.
 	Faction,
+	/// A Powerplay power.
 	Power,
 }
 

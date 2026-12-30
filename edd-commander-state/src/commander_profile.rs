@@ -1,12 +1,13 @@
-//! Who the commander is, the credits and the game mode at the last game start,
-//! and the lifetime totals that the game keeps.
+//! Who the commander is, the credits and the game mode when the game last started, and
+//! the lifetime totals that the game keeps.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! The game writes `Commander`, `LoadGame` and `Statistics` when a game starts,
-//! so each is as old as that start. Later events are never added to the credits:
-//! the journal doesn't state every payment.
+//! When a game starts, the game writes the events `Commander`, `LoadGame` and
+//! `Statistics`. All facts here come from them, so each is as old as that start. What the
+//! commander earned or spent after it is not added to the credits, because the journal
+//! does not state every payment.
 //!
-//! This state never keeps the player ID in these events. The stored journal has it.
+//! The player ID that is in some of these events is left out on purpose. The archived
+//! journal still has it.
 #[cfg(test)]
 mod tests;
 mod totals;
@@ -19,46 +20,58 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::VecDeque;
 
-/// Counts since the last commander reset.
+/// What could not be used or kept since the last commander reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Events too malformed to use. They changed nothing.
+	/// Events of a kind read here that lack something needed. They changed nothing.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
-	/// Game starts dropped to stay within the bound.
+	/// Game starts dropped to stay within [`MAX_STARTS`].
 	pub starts_dropped: u64,
 }
 
-/// The credits in the last `LoadGame`.
+/// The credits in one `LoadGame`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Credits {
+	/// How many credits the commander had.
 	pub balance: u64,
-	/// `None` when the event left it out.
+	/// How many credits they owed the game. `None` if the event did not say, or its value
+	/// was unusable.
 	pub loan: Option<u64>,
 }
 
-/// Game starts kept for [`Profile::starts`]. The oldest is dropped.
+/// The most game starts for [`Profile::starts`]. The oldest is dropped.
 pub const MAX_STARTS: usize = 10_000;
 
-/// What one game start said about money. A `Statistics` without a `LoadGame` of its
-/// own is one too. `None` is unknown, never zero.
+/// What the game said about money at one start. `None` means that it is not known, not
+/// zero.
+///
+/// A start begins with a `LoadGame`. The next `Statistics` belongs to it. If there was no
+/// `LoadGame`, if the start has a `Statistics` already, or if a record that could not be
+/// used came in between, the `Statistics` becomes a start of its own without credits. One
+/// without a usable wealth adds nothing.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GameStart {
+	/// How many credits the commander had.
 	pub credits: Option<u64>,
+	/// How many credits they owed the game. Also `None` if the event did not say.
 	pub loan: Option<u64>,
 	/// The `LoadGame` that gave `credits` and `loan`.
 	pub credits_source: Option<Source>,
-	/// `Current_Wealth`: what the game counts as everything the commander owns.
+	/// What the game counts as all that the commander owns, in credits: `Current_Wealth`.
 	pub current_wealth: Option<Total>,
-	/// The `Statistics` that followed.
+	/// The `Statistics` that gave `current_wealth`.
 	pub wealth_source: Option<Source>,
 }
 
 /// The latest value of one fact, and the event that stated it.
 type Stated<T> = Option<(T, Source)>;
 
-/// `None` is unknown, never zero.
+/// The latest facts about the commander, and the game starts before.
+///
+/// `None` from its methods means that the journal has not said it since the last
+/// commander reset or change of name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
 	name: Stated<String>,
@@ -78,7 +91,11 @@ pub struct Profile {
 }
 
 impl Profile {
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event.
+	///
+	/// It reads `Commander`, `LoadGame`, `Statistics` and a commander reset. Other kinds
+	/// change nothing. A `Commander` or `LoadGame` with [another
+	/// name](crate#when-another-commander-begins) drops all other facts.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -104,8 +121,8 @@ impl Profile {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event. It may have been any of the
+	/// events read here.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -192,81 +209,96 @@ impl Profile {
 		self.name = Some((name, source));
 	}
 
+	/// What the game calls the commander.
 	#[must_use]
 	pub fn name(&self) -> Option<&str> {
 		self.name.as_ref().map(|(name, _)| name.as_str())
 	}
 
+	/// The `Commander` or `LoadGame` that last gave the name.
 	#[must_use]
 	pub fn name_source(&self) -> Option<&Source> {
 		source(&self.name)
 	}
 
-	/// The credits at the last game start, not the current ones.
+	/// The credits when the game last started, and not what the commander has now.
 	#[must_use]
 	pub fn credits(&self) -> Option<Credits> {
 		self.credits.as_ref().map(|(credits, _)| *credits)
 	}
 
+	/// The `LoadGame` that gave the credits.
 	#[must_use]
 	pub fn credits_source(&self) -> Option<&Source> {
 		source(&self.credits)
 	}
 
-	/// The game's word for the mode, such as `Open`, `Solo` or `Group`.
+	/// The game's word for the mode of the last start, such as `Open`, `Solo` or `Group`.
+	/// Also `None` if the last `LoadGame` had none that is usable.
 	#[must_use]
 	pub fn game_mode(&self) -> Option<&str> {
 		self.mode.as_ref()?.0.as_deref()
 	}
 
+	/// The latest `LoadGame`, even if it had no usable mode.
 	#[must_use]
 	pub fn game_mode_source(&self) -> Option<&Source> {
 		source(&self.mode)
 	}
 
-	/// Fields of the last `LoadGame`, by the game's name, whose value was there
-	/// but unusable. They are `None`.
+	/// Which of `Loan` and `GameMode` had an unusable value in the latest `LoadGame`. The
+	/// methods give `None` for them.
 	#[must_use]
 	pub fn unreadable_fields(&self) -> &[&'static str] {
 		&self.unreadable_fields
 	}
 
+	/// The lifetime totals of the latest `Statistics`.
 	#[must_use]
 	pub fn statistics(&self) -> Option<&Statistics> {
 		self.statistics.as_ref().map(|(statistics, _)| statistics)
 	}
 
+	/// The `Statistics` that gave the lifetime totals.
 	#[must_use]
 	pub fn statistics_source(&self) -> Option<&Source> {
 		source(&self.statistics)
 	}
 
-	/// The credits and wealth at each game start, the latest first.
+	/// The credits and the wealth at each game start, the latest first. At most
+	/// [`MAX_STARTS`].
 	pub fn starts(&self) -> impl ExactSizeIterator<Item = &GameStart> {
 		self.starts.iter().rev()
 	}
 
-	/// Whether a game start may be missing between or after the known ones.
+	/// Whether a game start of this commander may be missing.
+	///
+	/// True if a record could not be used since the last commander reset, or if starts
+	/// were dropped because of another name. Those dropped for [`MAX_STARTS`] are only in
+	/// [`Omissions`].
 	#[must_use]
 	pub fn may_miss_starts(&self) -> bool {
 		self.starts_cleared || self.missed.is_some()
 	}
 
-	/// Whether the name may be missing or wrong: nothing gave it, or something
-	/// was missed since.
+	/// Whether the name may be missing or wrong. True if no event gave it, or a record
+	/// could not be used since the latest that did.
 	#[must_use]
 	pub fn name_may_be_outdated(&self) -> bool {
 		self.outdated(self.name_source())
 	}
 
-	/// Whether there may have been a later `LoadGame`. It says nothing about
-	/// credits earned or spent since.
+	/// Whether the credits may be missing or not those of the last start. True if there
+	/// was no `LoadGame` yet, or if a record could not be used since the latest.
+	///
+	/// It says nothing about credits earned or spent since.
 	#[must_use]
 	pub fn credits_may_be_outdated(&self) -> bool {
 		self.outdated(self.credits_source())
 	}
 
-	/// The same for `Statistics`.
+	/// The same for the lifetime totals: true if there was no `Statistics` yet, or if a
+	/// record could not be used since the latest.
 	#[must_use]
 	pub fn statistics_may_be_outdated(&self) -> bool {
 		self.outdated(self.statistics_source())
@@ -276,6 +308,7 @@ impl Profile {
 		statement.is_none_or(|statement| self.missed >= Some(statement.evidence.sequence))
 	}
 
+	/// What could not be used or kept.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

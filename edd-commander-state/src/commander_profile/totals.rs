@@ -5,12 +5,18 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// One lifetime total.
+///
+/// What it counts depends on its name in [`Totals`]. A name that ends with `_ly` is a
+/// distance in light-years, and one that ends with `_seconds` a time. Names with
+/// `profit`, `spent` or `wealth`, for example, are credits. Most others count something.
+/// In JSON it is a plain number.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Total {
+	/// A whole number.
 	Whole(u64),
-	/// An amount with a fraction. The game writes some credits this way, such as
-	/// `Bounty_Hunting_Profit`.
+	/// A number with a fraction, or one that is too large to be exact. The game writes
+	/// some credits this way.
 	Decimal(f64),
 }
 
@@ -412,16 +418,20 @@ const TOTALS: &[(&str, &[Field])] = &[
 	),
 ];
 
-/// Totals by section and name. Every total that is read is there; `None` is
-/// unknown, never zero.
+/// The totals by section and name, such as `exploration` and `systems_visited`.
+///
+/// The sections and names are chosen here, after those in the event. Each total that this
+/// crate reads is there. `None` means that the event did not have it, or that its value
+/// was unusable. It does not mean zero.
 pub type Totals = BTreeMap<&'static str, BTreeMap<&'static str, Option<Total>>>;
 
-/// What one `Statistics` says.
+/// What one `Statistics` event says.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Statistics {
+	/// The lifetime totals.
 	pub totals: Totals,
-	/// Totals, as `section.name`, whose value was there but unusable. They are
-	/// `None`.
+	/// Totals whose value was in the event but unusable, as `section.name`. They are
+	/// `None` in `totals`.
 	pub unreadable: Vec<String>,
 }
 

@@ -6,28 +6,40 @@ use std::collections::BTreeMap;
 const MAX_RESOURCES: usize = 128;
 const MAX_NAME_BYTES: usize = 128;
 
-/// What one depot report says.
+/// What one report of a site says.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Status {
-	/// From 0 to 1.
+	/// The game's figure for the progress, from 0 to 1. `None` if the report does not
+	/// state a usable one.
 	pub construction_progress: Option<f64>,
+	/// Whether the construction is finished. `None` if the report does not say.
 	pub construction_complete: Option<bool>,
+	/// Whether the construction failed. `None` if the report does not say.
 	pub construction_failed: Option<bool>,
-	/// By name.
+	/// The commodities that the report lists, by name. Some can be complete already.
 	pub resources: Vec<Resource>,
-	/// `None` if the report lists no requirements, which does not mean that nothing is left.
+	/// The units of all commodities that are still missing.
+	///
+	/// `None` if the report lists no requirements, which does not mean that nothing is
+	/// left.
 	pub total_remaining: Option<u64>,
 }
 
-/// One commodity that a site requires.
+/// One commodity that a site requires. The amounts are units.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Resource {
 	/// The name as [`commodity_key`] gives it.
 	pub name: String,
+	/// The name for display, in the language of the game. The same as `name` if the
+	/// report has none.
 	pub display_name: String,
+	/// How many the site needs altogether.
 	pub required: u64,
+	/// How many were delivered so far, by anybody.
 	pub provided: u64,
+	/// `required` minus `provided`, and 0 if more was provided.
 	pub remaining: u64,
+	/// What the site pays for one unit, in credits. `None` if the report does not say.
 	pub payment: Option<u64>,
 }
 

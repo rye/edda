@@ -1,10 +1,52 @@
 //! Fines and bounties that the commander owes, by faction or power.
 //!
-//! This is debt, never the vouchers that the commander earned. Those are in
-//! [`crate::vouchers`]. Built from the processed journal prefix, independent of
-//! parser checkpoints. No event lists what is owed, so the amounts are crimes
-//! minus payments. Only a new commander is known to owe nothing. Until then a
-//! missed record stays a [`Doubt`].
+//! This is debt. The vouchers that the commander earned are in
+//! [`vouchers`](crate::vouchers), and the two are never subtracted from each other.
+//!
+//! No event lists what is owed. So [`CrimeDebts`] adds up the crimes and takes away the
+//! payments, for each [`DebtKind`] and each *jurisdiction*: a faction or a Powerplay
+//! power that records crimes.
+//!
+//! # Terms
+//!
+//! - A crime is *confirmed* once the authorities have it on record. Since game update
+//!   4.5, most crimes start as unconfirmed, and can be dropped without any event. They
+//!   have rows of their own and are not owed yet, so [`Totals::credits`] leaves them out.
+//! - [`Standing`] sums up what can be said. Read it first: only [`Standing::Clean`] means
+//!   that nothing is owed.
+//! - A [`Doubt`] is a reason why the list can be wrong.
+//!
+//! # What is unknown
+//!
+//! An amount that is `None` is not known, which never means zero. A payment to a
+//! jurisdiction can end some doubts about its debts. Other doubts stay until a [commander
+//! reset](crate#when-another-commander-begins), after which nothing is owed. A
+//! `Commander` or `LoadGame` that names somebody else clears everything, but leaves what
+//! they owe unknown.
+//!
+//! A death can cost money too, and no event says what was paid. So a death takes nothing
+//! off the list, and marks the debts instead: see [`DebtRow::death_since`].
+//!
+//! # Example
+//!
+//! ```
+//! use edd_commander_state::crime_debts::{CrimeDebts, DebtKind, Standing};
+//! use serde_json::json;
+//!
+//! let mut debts = CrimeDebts::default();
+//! debts.apply(&json!({"event": "NewCommander"}), 1);
+//! debts.apply(
+//!     &json!({"event": "CommitCrime", "CrimeType": "dockingMinorTresspass",
+//!         "Faction": "Alpha Union", "Fine": 400}),
+//!     2,
+//! );
+//! let fines = debts.totals(DebtKind::Fine, false);
+//! assert_eq!((fines.standing, fines.credits), (Standing::Owes, Some(400)));
+//! assert_eq!(debts.debts()[0].name, "Alpha Union");
+//!
+//! debts.apply(&json!({"event": "PayFines", "Faction": "Alpha Union", "Amount": 400}), 3);
+//! assert_eq!(debts.totals(DebtKind::Fine, false).standing, Standing::Clean);
+//! ```
 mod debt;
 #[cfg(test)]
 mod tests;
@@ -19,23 +61,27 @@ use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// How much [`CrimeDebts`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Rows by kind, jurisdiction and whether the crimes are confirmed.
+	/// Rows of [`CrimeDebts::debts`]. A debt that would need a further one is left out,
+	/// with [`Doubt::LimitReached`].
 	pub debts: usize,
 	/// Crimes listed for each row. Older ones still count in its amount.
 	pub crimes: usize,
 }
 
+/// The limits of [`CrimeDebts::default`], which [`Commander`](crate::Commander) uses:
+/// 1,024 rows, and 50 crimes for each.
 pub const LIMITS: Limits = Limits {
 	debts: 1_024,
 	crimes: 50,
 };
 
-/// Counts since the last commander reset.
+/// What a limit or an unusable record kept out, since everything was last cleared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Fines and bounties of a jurisdiction that did not fit the bound.
+	/// Fines and bounties that were left out because their row did not fit the limit.
 	pub debts: u64,
 	/// Events with a part too malformed to use. The rest of them counts.
 	pub invalid_events: u64,
@@ -44,46 +90,62 @@ pub struct Omissions {
 }
 
 /// Why the debts can differ from what is listed.
+///
+/// [`LessThanKnown`](Self::LessThanKnown), [`UncertainDeath`](Self::UncertainDeath) and
+/// [`UnconfirmedCrime`](Self::UnconfirmedCrime) go away with the debts that they are
+/// about. So does a [`MalformedEvent`](Self::MalformedEvent) if only the amount was
+/// unusable. The others stay until a [commander
+/// reset](crate#when-another-commander-begins).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Doubt {
-	/// Debts from before the first record are unknown.
+	/// Debts from before the first record are unknown. If the journal starts in the middle
+	/// of a career, this stays until a commander reset.
 	StartUnknown,
 	/// A line could not be read. It may have been any event.
 	UnreadableLine,
 	/// A crime or payment had a part that could not be used.
 	MalformedEvent,
-	/// A debt did not fit the bound.
+	/// A debt did not fit the limit.
 	LimitReached,
 	/// A payment can't be matched with the rows, so they still include it.
 	UnmatchedPayment,
-	/// A payment or confirmation was for more than was listed, so the journal
-	/// lacks a crime.
+	/// A payment or confirmation was for more than was listed, so a crime may be missing.
 	MoreThanKnown,
 	/// A payment was for less than was listed. The rest may not be owed.
 	LessThanKnown,
-	/// After a death the game can demand payment, and no event says what was paid.
+	/// After a death or respawn the game can demand payment, and no event says what was
+	/// paid.
 	UncertainDeath,
 	/// No event says when an unconfirmed crime is dropped.
 	UnconfirmedCrime,
 }
 
-/// What the journal supports saying. The most certain debt last.
+/// What can be said about one kind of debt.
+///
+/// The variants go from no debt to the most certain one. So the highest standing of both
+/// kinds is the standing of all debts together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Standing {
-	/// Everything since a known clean start is accounted for.
+	/// Nothing is owed. This needs a [commander
+	/// reset](crate#when-another-commander-begins) in the journal. Since then, nothing is
+	/// listed and no doubt is left.
 	Clean,
 	/// Nothing is listed, and something can be missing.
 	NoKnownDebt,
 	/// Everything listed is unconfirmed or may have been paid.
 	MayOwe,
+	/// A confirmed debt is listed, and no death, respawn or payment in part came after all
+	/// of its crimes. [`Totals::doubts`] can still have reasons to doubt it.
 	Owes,
 }
 
-/// Payments that can't be matched with the rows.
+/// Payments that can't be matched with the rows: for example, one that names nobody, or
+/// one for all fines that is for less than is listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Unmatched {
+	/// How many there were.
 	pub payments: u64,
 	/// The debt they were for, without a broker's fee. `None` when one amount is
 	/// unknown.
@@ -135,14 +197,16 @@ impl Book {
 	}
 }
 
-/// The latest death or respawn. It pays nothing here, because no event says
-/// what it paid.
+/// The latest death or respawn. It takes nothing off the list, because no event says what
+/// it paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Death {
-	/// `Died`, or the `Resurrect` after it.
+	/// `Died`, or the `Resurrect` after it. A `Resurrect` can also come without a death,
+	/// for example when the commander surrenders.
 	#[serde(flatten)]
 	pub source: Source,
-	/// `Option` of the `Resurrect`, such as `rebuy` or `handin`.
+	/// `Option` of the `Resurrect`, such as `rebuy` or `handin`. `None` for a `Died`, or
+	/// if the `Resurrect` states none.
 	pub respawn_option: Option<String>,
 }
 
@@ -154,88 +218,127 @@ struct Key {
 	jurisdiction: Jurisdiction,
 }
 
-/// What is owed of one kind to one jurisdiction.
+/// The fines or the bounties of one jurisdiction. Its unconfirmed crimes have a row of
+/// their own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DebtRow<'a> {
+	/// Whether it is a bounty or a fine. In JSON this is `type`.
 	#[serde(rename = "type")]
 	pub kind: DebtKind,
+	/// Whether `name` is a faction or a power.
 	pub jurisdiction: JurisdictionKind,
-	/// The game's own name or symbol.
+	/// The faction or power, by the game's own name or symbol.
 	pub name: &'a str,
-	/// For display only, in the game's language.
+	/// That name for display, in the language of the game. `None` if the game wrote no
+	/// other text.
 	pub display_name: Option<&'a str>,
-	/// The game's ID of the faction or power. Crimes from before update 4.5 have
-	/// none.
+	/// The game's ID of the faction or power. `None` if the events have none, as before
+	/// game update 4.5. Text in JSON.
 	#[serde(serialize_with = "optional_decimal")]
 	pub id: Option<u64>,
-	/// False while the authorities have not recorded the crimes.
+	/// False while the authorities have not recorded the crimes, so that nothing is owed
+	/// for them yet.
 	pub confirmed: bool,
-	/// `None` when a part of it is unknown.
+	/// The amount, in credits. `None` when a part of it is unknown.
 	pub credits: Option<u64>,
 	/// The part that is known, and `None` when nothing is.
 	pub known_credits: Option<u64>,
-	/// A broker's rounding can put the amount off by a few credits.
+	/// Whether the amounts can be off by a few credits. A broker adds a fee and rounds, so
+	/// what is left after a payment in part is not exact.
 	pub credits_are_estimated: bool,
-	/// Including the ones too old to be listed.
+	/// How many crimes are in it, including those too old to be listed and those that a
+	/// payment in part may have covered.
 	pub crimes: u64,
+	/// The record of the latest crime listed for it. `None` if none is listed.
 	pub latest_crime: Option<&'a Evidence>,
-	/// The latest payment that left something. The game pays all debts of a kind
-	/// at once, so the rest may not be owed.
+	/// The latest payment that left something, or may have. The game pays all debts of one
+	/// kind to a jurisdiction at once, so the rest may not be owed. `None` if there was
+	/// none.
 	pub latest_payment: Option<&'a Evidence>,
-	/// The latest death or respawn after a crime in this row. It may have paid it.
+	/// The latest death or respawn after a crime in this row. It may have paid the debt.
+	/// `None` if there was none.
 	pub death_since: Option<&'a Evidence>,
 }
 
 /// One crime whose fine or bounty is not known to be paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CrimeRow<'a> {
+	/// Whether it is about a bounty or a fine. In JSON this is `type`. A crime with both
+	/// has a row for each.
 	#[serde(rename = "type")]
 	pub kind: DebtKind,
+	/// Whether `name` is a faction or a power.
 	pub jurisdiction: JurisdictionKind,
+	/// The faction or power, as in [`DebtRow::name`].
 	pub name: &'a str,
+	/// That name for display, as in [`DebtRow::display_name`].
 	pub display_name: Option<&'a str>,
 	/// `CrimeType`, the game's symbol. `None` when it was not captured.
 	pub crime: Option<&'a str>,
-	/// `None` is unknown, never zero.
+	/// The fine or bounty in credits. `None` is unknown, never zero.
 	pub credits: Option<u64>,
+	/// False while the authorities have not recorded it.
 	pub confirmed: bool,
 	/// The `CommitCrime` record, or the `CrimeConfirm` when no crime matches it.
 	pub committed: &'a Evidence,
 	/// The later `CrimeConfirm`, for a crime that was unconfirmed at first.
 	pub confirmed_by: Option<&'a Evidence>,
-	/// Whether a later death or payment in part may have paid it.
+	/// Whether a later death, respawn or payment in part may have paid it.
 	pub may_be_paid: bool,
 }
 
 /// Crimes that the authorities have not recorded, and may never.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Unconfirmed {
+	/// How many jurisdictions they concern.
 	pub jurisdictions: usize,
+	/// The fines or bounties for them together, in credits. `None` when a part is
+	/// unknown.
 	pub credits: Option<u64>,
+	/// The part that is known. `None` when nothing is.
 	pub known_credits: Option<u64>,
 }
 
+/// All debts of one kind. See [`CrimeDebts::totals`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Totals {
+	/// What can be said about this kind. Read it first.
 	pub standing: Standing,
+	/// How many jurisdictions have a confirmed debt listed.
 	pub jurisdictions: usize,
-	/// Of the confirmed debts. `None` when a part is unknown, also when nothing is
-	/// listed and the journal doesn't support a clean record.
+	/// The confirmed debts together, in credits. `None` when a part is unknown, also when
+	/// no confirmed debt is listed and the standing is not [`Standing::Clean`].
+	///
+	/// A number is the sum of the rows. While there are `doubts`, more or less can be
+	/// owed.
 	pub credits: Option<u64>,
-	/// The part that is known, and `None` when nothing is.
+	/// The part of the confirmed debts that is known. `None` when nothing is.
 	pub known_credits: Option<u64>,
+	/// Whether a confirmed debt has [`DebtRow::credits_are_estimated`].
 	pub credits_are_estimated: bool,
+	/// Confirmed debts where [`DebtRow::credits`] is `None`.
 	pub jurisdictions_with_unknown_credits: usize,
+	/// The unconfirmed crimes, which `credits` leaves out. `None` if none are listed.
 	pub unconfirmed: Option<Unconfirmed>,
-	/// The event after which nothing was owed.
+	/// The commander reset, after which nothing was owed. `None` if there was none. A
+	/// payment does not count, because it does not say what else is owed.
 	pub settled_by: Option<Source>,
-	/// Payments since then that the rows still include.
+	/// Payments since then that the rows still include, because they can't be matched.
+	/// `None` if there were none.
 	pub unmatched_payments: Option<Unmatched>,
-	/// Empty when nothing known is missing.
+	/// Why the debts can differ from this. Empty when there is no known reason.
+	///
+	/// Later records that wait to be read are not a reason here, because the caller knows
+	/// of them. JSON leaves this field out.
 	#[serde(skip)]
 	pub doubts: Vec<Doubt>,
 }
 
+/// The fines and bounties of one commander, as the events applied so far say.
+///
+/// See the [module documentation](self) for how to read it.
+/// [`Commander::crime_debts`](crate::Commander::crime_debts) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrimeDebts {
 	limits: Limits,
@@ -254,6 +357,8 @@ impl Default for CrimeDebts {
 }
 
 impl CrimeDebts {
+	/// Knows nothing yet, and keeps no more than the limits. [`CrimeDebts::default`] uses
+	/// [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -268,6 +373,11 @@ impl CrimeDebts {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An event with an unusable part is
+	/// counted in [`Omissions::invalid_events`]. One without an `event` name counts as an
+	/// [unreadable line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line();
@@ -305,8 +415,10 @@ impl CrimeDebts {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event.
+	///
+	/// It may have been any of the events read here, so both kinds get
+	/// [`Doubt::UnreadableLine`].
 	pub fn unreadable_line(&mut self) {
 		self.omissions.unreadable_lines += 1;
 		self.doubt_all(Doubt::UnreadableLine);
@@ -569,8 +681,11 @@ impl CrimeDebts {
 		});
 	}
 
-	/// What is owed: confirmed before unconfirmed, bounties before fines, the
-	/// largest known amount first.
+	/// A row for each kind and jurisdiction: the confirmed debts, then the unconfirmed
+	/// crimes, which are not owed yet.
+	///
+	/// In both groups the bounties come before the fines, and then the largest known
+	/// amount first.
 	#[must_use]
 	pub fn debts(&self) -> Vec<DebtRow<'_>> {
 		let mut rows: Vec<_> = self
@@ -596,7 +711,7 @@ impl CrimeDebts {
 		rows
 	}
 
-	/// The crimes behind the debts, the latest first.
+	/// The crimes behind the rows of [`debts`](Self::debts), the latest first.
 	#[must_use]
 	pub fn crimes(&self) -> Vec<CrimeRow<'_>> {
 		let mut rows: Vec<_> = self
@@ -622,8 +737,11 @@ impl CrimeDebts {
 		rows
 	}
 
-	/// The totals of one kind. `pending` means that later records were not read,
-	/// so that an empty list doesn't mean that nothing is owed.
+	/// The totals of one kind.
+	///
+	/// Pass `pending: true` if later records were received and not yet applied. An empty
+	/// list does not mean that nothing is owed then, so the standing is
+	/// [`Standing::NoKnownDebt`] instead of [`Standing::Clean`].
 	#[must_use]
 	pub fn totals(&self, kind: DebtKind, pending: bool) -> Totals {
 		let of_kind = |unconfirmed| {
@@ -688,11 +806,14 @@ impl CrimeDebts {
 		}
 	}
 
+	/// The latest death or respawn. `None` if there was none since everything was last
+	/// cleared.
 	#[must_use]
 	pub fn last_death(&self) -> Option<&Death> {
 		self.last_death.as_ref()
 	}
 
+	/// What was left out or could not be read.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

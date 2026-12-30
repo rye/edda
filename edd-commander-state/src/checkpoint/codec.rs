@@ -5,11 +5,15 @@ use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 
 impl Checkpoint {
-	/// The bytes to save.
+	/// The bytes to save: JSON.
+	///
+	/// Compute their SHA-256 digest and keep it beside them. [`decode`](Self::decode) asks
+	/// for it.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the bounds are invalid or the state doesn't fit them.
+	/// Returns an error if `bounds` is not valid, or if the state is larger than it
+	/// allows or contradicts itself. The checkpoint stays as it is.
 	pub fn encode(&self, bounds: &CheckpointBounds) -> Result<Vec<u8>> {
 		self.ensure_within(bounds)?;
 		let mut output = CappedOutput {
@@ -24,12 +28,21 @@ impl Checkpoint {
 		Ok(output.bytes)
 	}
 
-	/// Reads a checkpoint, after checking its size and its checksum.
+	/// Loads a checkpoint from the bytes that [`encode`](Self::encode) gave.
+	///
+	/// `expected_sha256` is the digest of the bytes in lowercase hexadecimal. It shows
+	/// damage, but it does not prove who wrote the bytes. The parser version in them can
+	/// be one that this program does not support: check it with
+	/// [`require_supported_versions`](crate::require_supported_versions).
+	///
+	/// What `edd-exploration` knows about footfalls in the current visit is not saved. So
+	/// `ExplorationState::footfalls` finds nothing after loading, until the next arrival.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the checksum differs, the bytes are not a checkpoint, or the state
-	/// doesn't fit the bounds.
+	/// Returns an error if `bounds` is not valid, the digest differs, the bytes are not a
+	/// checkpoint, or the state is larger than `bounds` allows or contradicts itself.
+	/// Most fields that this program does not know are an error, too.
 	pub fn decode(bytes: &[u8], expected_sha256: &str, bounds: &CheckpointBounds) -> Result<Self> {
 		bounds.validate()?;
 		ensure!(

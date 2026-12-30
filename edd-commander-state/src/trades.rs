@@ -1,9 +1,65 @@
-//! What the commander bought and sold at markets, and what the cargo aboard
-//! cost them.
+//! What the commander bought and sold at markets, and what the cargo aboard cost them.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! `MarketSell` states what the units cost on average, so the profit of a sale
-//! needs no purchase in the journal. The cost of the cargo aboard does.
+//! [`Trades`] reads this from the events of one journal, and answers two questions:
+//!
+//! - [`Trades::ledger`] lists the purchases and sales of a time range, with their profit.
+//!   A sale states what its units cost on average, so its profit is known even if the
+//!   purchase is not in the journal.
+//! - [`Trades::cargo`] lists what is in the hold of the ship, and what was paid for it.
+//!   No event states such a cost. It is the sum of the purchases since the hold was last
+//!   empty. Units that leave take their share of it along, at the average price.
+//!
+//! Limpets are ammunition here: they are not listed as cargo, and buying them is no
+//! trade. Fuel, repairs, outfitting, mission rewards and the costs of a fleet carrier are
+//! not trades either.
+//!
+//! # What is unknown
+//!
+//! A journal can start late or have unreadable lines, so an answer can lack something. An
+//! amount that is `None` is not known, which never means zero. The reasons to doubt an
+//! answer are listed with it:
+//!
+//! - [`Ledger::doubts`] is about the time range that was asked for.
+//! - [`CargoTotals::doubts`] is about the hold as it is now. A `Cargo` event settles
+//!   them, if it lists the whole hold or says that it is empty. So do the loss of the
+//!   ship and a commander reset.
+//!
+//! Neither can tell that later records wait to be read. The caller knows: they were
+//! received, but [`Journal::processed_through`](crate::Journal::processed_through) has
+//! not reached them. Pass `pending: true` then. An empty list doesn't count as "nothing"
+//! then, and the cost of the cargo is not known.
+//!
+//! # Commanders
+//!
+//! A [commander reset](crate#when-another-commander-begins) clears everything, and the
+//! hold is known to be empty after it. A `Commander` or `LoadGame` that names somebody
+//! else clears everything too, but leaves the trades and the cargo from before unknown.
+//!
+//! # Example
+//!
+//! ```
+//! use edd_commander_state::trades::{Range, Trades};
+//! use serde_json::json;
+//!
+//! let events = [
+//!     json!({"event": "NewCommander", "timestamp": "3311-01-01T00:00:00Z"}),
+//!     json!({"event": "MarketBuy", "timestamp": "3311-01-01T00:01:00Z", "MarketID": 100,
+//!         "Type": "steel", "Count": 10, "BuyPrice": 50, "TotalCost": 500}),
+//!     json!({"event": "MarketSell", "timestamp": "3311-01-01T00:02:00Z", "MarketID": 200,
+//!         "Type": "steel", "Count": 4, "SellPrice": 80, "TotalSale": 320,
+//!         "AvgPricePaid": 50}),
+//! ];
+//! let mut trades = Trades::default();
+//! for (event, sequence) in events.iter().zip(1..) {
+//!     trades.apply(event, sequence);
+//! }
+//!
+//! let ledger = trades.ledger(Range::default(), false);
+//! assert!(ledger.doubts.is_empty());
+//! assert_eq!(ledger.sales.profit, Some(120));
+//! let cargo = trades.cargo(false);
+//! assert_eq!((cargo[0].units, cargo[0].cost), (Some(6), Some(300)));
+//! ```
 mod cargo_events;
 mod hold;
 #[cfg(test)]
@@ -20,41 +76,51 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
+/// How much [`Trades`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Only the latest trades are kept.
+	/// Purchases and sales together. The oldest is dropped for a new one.
 	pub trades: usize,
-	/// Commodities aboard, counted once for each [`Stack`].
+	/// Commodities aboard, counted once for each [`Stack`]. A further one is left out,
+	/// with [`CargoDoubt::LimitReached`].
 	pub cargo: usize,
 }
 
+/// The limits of [`Trades::default`], which [`Commander`](crate::Commander) uses: 10,000
+/// trades, and 1,024 commodities aboard.
 pub const LIMITS: Limits = Limits {
 	trades: 10_000,
 	cargo: 1_024,
 };
 
-/// Counts since the last commander reset.
+/// What a limit or an unusable record kept out, since everything was last cleared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Trades older than the ones kept.
+	/// Trades that were dropped to make room.
 	pub older_trades: u64,
-	/// Events with a part too malformed to use.
+	/// Events with a part too malformed to use. The usable parts of a purchase or sale
+	/// still count.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
 }
 
 /// Why trades can be missing from a time range, or be incomplete.
+///
+/// Each reason is kept for one span of time, from the first to the last time that it came
+/// up. So a range between two unreadable lines has it too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TradeDoubt {
-	/// Trades from before the first record are unknown.
+	/// Trades from before the first record are unknown. A range that begins after it does
+	/// not have this doubt.
 	StartUnknown,
-	/// A line could not be read. It may have been any event.
+	/// A line could not be read. It may have been any event. It counts for the time
+	/// between the events before and after it.
 	UnreadableLine,
 	/// A trade had a part that could not be used.
 	MalformedEvent,
-	/// Older trades did not fit the bound.
+	/// Older trades were dropped to make room.
 	LimitReached,
 }
 
@@ -97,10 +163,15 @@ impl Span {
 	}
 }
 
-/// Trades from `from` until before `to`, in the game's time.
+/// A time range for [`Trades::ledger`]: from `from` until before `to`, in the game's
+/// time.
+///
+/// The default has no bounds. Only that one includes trades without a usable time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Range {
+	/// The first time that belongs to it. `None` for no such bound.
 	pub from: Option<DateTime<Utc>>,
+	/// The first time that no longer belongs to it. `None` for no such bound.
 	pub to: Option<DateTime<Utc>>,
 }
 
@@ -120,47 +191,64 @@ impl Range {
 )]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Sale {
-	/// `AvgPricePaid`: what one unit cost on average, by the game.
+	/// What one unit cost on average, by the game (`AvgPricePaid`), in whole credits.
 	pub average_price_paid: Option<u64>,
-	/// `average_price_paid` for all units sold.
+	/// `average_price_paid` for all units sold. `None` if either is unknown.
 	pub cost: Option<u64>,
-	/// The credits received minus `cost`.
+	/// The credits received minus `cost`, so it is negative for a loss. `None` if either
+	/// is unknown.
+	///
+	/// The average is a whole number, so this can be off by up to a credit for each unit.
 	pub profit: Option<i64>,
-	/// The game states a price of 0, so the whole sale counts as profit. It says
+	/// The game states an average price of 0, so the whole sale counts as profit. It says
 	/// nothing about why.
 	pub without_price_paid: bool,
+	/// The game calls the goods stolen. False also if it does not say.
 	pub stolen: bool,
-	/// The goods are illegal at this market.
+	/// The game calls the goods illegal at this market. False also if it does not say.
 	pub illegal: bool,
+	/// The game says that this was a black market. False also if it does not say.
 	pub black_market: bool,
 }
 
+/// Whether units were bought or sold.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TradeKind {
+	/// A `MarketBuy`.
 	Purchase,
+	/// A `MarketSell`, with what only a sale states.
 	Sale(Sale),
 }
 
-/// One `MarketBuy` or `MarketSell`. `None` is a part that could not be used.
+/// One `MarketBuy` or `MarketSell`. A `None` is a part that is missing or could not be
+/// used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Trade {
+	/// Whether units were bought or sold. In JSON this is `type`, and the fields of a
+	/// [`Sale`] stand beside the others.
 	#[serde(flatten)]
 	pub kind: TradeKind,
-	/// The game's symbol in lower case.
+	/// The game's symbol in lower case, without spaces and signs, such as `steel`. See
+	/// [`commodity_key`](crate::construction::commodity_key).
 	pub commodity: Option<String>,
-	/// For display only, in the game's language.
+	/// The name for display, in the language of the game.
 	pub commodity_name: Option<String>,
+	/// How many units were traded.
 	pub units: Option<u64>,
-	/// The price of one unit.
+	/// The price of one unit, in credits.
 	pub price: Option<u64>,
-	/// Everything paid or received.
+	/// Everything paid or received, in credits.
 	pub credits: Option<u64>,
+	/// The game's ID of the station. Text in JSON.
 	#[serde(serialize_with = "optional_decimal")]
 	pub market_id: Option<u64>,
-	/// Known when the arrival at this market was captured.
+	/// The name of the station. Known only if the last captured arrival at a station was
+	/// at this one.
 	pub station_name: Option<String>,
+	/// The name of its system. Known only in the same case.
 	pub star_system: Option<String>,
+	/// The record of the trade. In JSON its fields stand beside the others.
 	#[serde(flatten)]
 	pub evidence: Evidence,
 }
@@ -174,62 +262,93 @@ impl Trade {
 	}
 }
 
-/// Totals are `None` when a part is unknown, also when no trade is listed and
-/// one can be missing.
+/// The sales of a [`Ledger`] together.
+///
+/// A sum is `None` when a part of it is unknown, and also when no sale is listed although
+/// one can be missing. A sum that is known still covers only the listed sales: see
+/// [`Ledger::doubts`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SaleTotals {
+	/// How many sales are listed.
 	pub sales: usize,
+	/// The units sold.
 	pub units: Option<u64>,
+	/// The credits received.
 	pub credits: Option<u64>,
+	/// What the units had cost: the sum of [`Sale::cost`].
 	pub cost: Option<u64>,
+	/// The sum of [`Sale::profit`], negative for a loss.
 	pub profit: Option<i64>,
-	/// The part of the profit that is known, and `None` when nothing is.
+	/// The part of the profit that is known. `None` when nothing is.
 	pub known_profit: Option<i64>,
+	/// Sales that `known_profit` leaves out.
 	pub sales_with_unknown_profit: usize,
-	/// Sales whose whole credits count as profit.
+	/// Sales whose whole credits count as profit: see [`Sale::without_price_paid`].
 	pub sales_without_price_paid: usize,
+	/// The credits received for those.
 	pub credits_without_price_paid: Option<u64>,
+	/// Sales of goods that the game calls stolen.
 	pub stolen_sales: usize,
+	/// Sales at a black market.
 	pub black_market_sales: usize,
 }
 
+/// The purchases of a [`Ledger`] together. A sum is `None` in the same cases as in
+/// [`SaleTotals`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PurchaseTotals {
+	/// How many purchases are listed.
 	pub purchases: usize,
+	/// The units bought.
 	pub units: Option<u64>,
+	/// The credits paid.
 	pub credits: Option<u64>,
 }
 
-/// The trades in one time range.
+/// The trades in one time range. See [`Trades::ledger`].
 #[derive(Clone, Debug)]
 pub struct Ledger<'a> {
-	/// The latest first.
+	/// The purchases and sales, the latest record first.
 	pub trades: Vec<&'a Trade>,
+	/// The totals of the sales.
 	pub sales: SaleTotals,
+	/// The totals of the purchases.
 	pub purchases: PurchaseTotals,
-	/// Empty when no trade in the range is known to be missing or incomplete.
+	/// Why a trade in the range can be missing or incomplete. Empty when there is no
+	/// known reason.
+	///
+	/// Later records that wait to be read are not a reason here, because the caller knows
+	/// of them.
 	pub doubts: Vec<TradeDoubt>,
 }
 
-/// What a death was taken to cost. Player reports, not an official rule.
+/// What a death was taken to cost. This follows reports of players, because no event says
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeathRule {
-	/// The ship was lost with its cargo.
+	/// The ship was lost with its cargo. Nothing is listed as aboard after it.
 	CargoLost,
-	/// On foot, in an SRV or unclear. The cargo stays listed.
+	/// On foot, in an SRV or unclear, or the respawn shows that the ship was kept. The
+	/// cargo stays listed, with [`CargoDoubt::UncertainDeath`].
 	PossiblyLost,
 }
 
+/// The latest death, and what was taken to be lost with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Death {
 	/// The `Died` record.
 	pub evidence: Evidence,
+	/// What the commander was in when they died, as far as earlier events say.
 	pub vehicle: Vehicle,
+	/// What it was taken to cost. The `Resurrect` after it can still correct this.
 	pub rule: DeathRule,
-	/// What was aboard just before, as far as it was known.
+	/// The units aboard just before, without limpets. `None` when that was not known for
+	/// certain.
 	pub units: Option<u64>,
+	/// What they had cost, in credits. `None` when that was not known for certain.
 	pub cost: Option<u64>,
+	/// The part of the cost that was known. `None` when nothing was.
 	pub known_cost: Option<u64>,
 }
 
@@ -250,6 +369,11 @@ struct Place {
 	star_system: Option<String>,
 }
 
+/// The trades and the cargo of one commander, as the events applied so far say.
+///
+/// See the [module documentation](self) for how to read it.
+/// [`Commander::trades`](crate::Commander::trades) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trades {
 	limits: Limits,
@@ -274,6 +398,8 @@ impl Default for Trades {
 }
 
 impl Trades {
+	/// Knows nothing yet, and keeps no more than the limits. [`Trades::default`] uses
+	/// [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -299,6 +425,11 @@ impl Trades {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An event that is read here but has an
+	/// unusable part is counted in [`Omissions::invalid_events`]. One without an `event`
+	/// name counts as an [unreadable line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line();
@@ -360,8 +491,10 @@ impl Trades {
 		self.reach(time);
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event.
+	///
+	/// It may have been any of the events read here. So trades around that time and the
+	/// cargo aboard are in doubt.
 	pub fn unreadable_line(&mut self) {
 		self.omissions.unreadable_lines += 1;
 		self.miss(
@@ -560,8 +693,10 @@ impl Trades {
 		}
 	}
 
-	/// The trades of one time range. `pending` means that later records were not
-	/// read, so that no trade doesn't mean that there was none.
+	/// The trades of one time range, with their totals.
+	///
+	/// `pending` means that later records were not read, so an empty list does not mean
+	/// that there was no trade. The totals are `None` then instead of zero.
 	#[must_use]
 	pub fn ledger(&self, range: Range, pending: bool) -> Ledger<'_> {
 		let doubts: Vec<_> = self
@@ -585,24 +720,32 @@ impl Trades {
 		}
 	}
 
-	/// The cargo aboard, the largest known cost first. `pending` as for
-	/// [`Trades::ledger`].
+	/// The cargo in the ship's hold, the largest known cost first. No limpets.
+	///
+	/// `pending` means that later records were not read, so [`CargoRow::cost`] is `None`
+	/// in every row.
 	#[must_use]
 	pub fn cargo(&self, pending: bool) -> Vec<CargoRow<'_>> {
 		self.hold.rows(pending)
 	}
 
+	/// The cargo in the ship's hold together, and the reasons to doubt it.
+	///
+	/// `pending` means that later records were not read, so the units and the cost are
+	/// `None`.
 	#[must_use]
 	pub fn cargo_totals(&self, pending: bool) -> CargoTotals {
 		self.hold.totals(pending)
 	}
 
-	/// The latest death and the rule applied to it.
+	/// The latest death and the rule applied to it. `None` if there was none since
+	/// everything was last cleared.
 	#[must_use]
 	pub fn last_death(&self) -> Option<&Death> {
 		self.last_death.as_ref()
 	}
 
+	/// What was left out or could not be read.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

@@ -1,11 +1,66 @@
-//! Construction depots that the commander docked at, from full
-//! `ColonisationConstructionDepot` reports.
+//! Construction sites for a colony that the commander docked at, and what they still
+//! need.
 //!
-//! A report states every requirement, so the latest one is the whole truth.
-//! `ColonisationContribution` only shows that a newer report is due. It never
-//! subtracts from the requirements a second time.
+//! At a site, the game writes `ColonisationConstructionDepot` again and again while the
+//! commander is docked. Each one is a full *report*: it states every requirement and how
+//! much was provided. So the latest report is the whole truth, and nothing is added up
+//! here. `ColonisationContribution` only shows that a newer report is
+//! [due](Site::awaits_report). It is never subtracted from the requirements.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
+//! # How to read it
+//!
+//! - [`Construction::sites`] and [`Construction::site`] give a [`Site`] by the market ID
+//!   of its depot, which is the game's ID of the station. A site is known once a usable
+//!   report was read.
+//! - [`Site::latest`] is its latest report. [`Site::as_of_sequence`] and
+//!   [`Site::as_of_time`] go back in its history.
+//! - [`Construction::docked`] is where the commander is docked, which can be any station.
+//!   A report does not name its station, so [`Site::station`] comes from the docking.
+//!
+//! The reports are only as new as the commander's last visit. Other players can have
+//! delivered since then.
+//!
+//! Two things differ from the other modules of this crate. A [commander
+//! reset](crate#when-another-commander-begins) does not clear the sites. And journal
+//! lines that can't be read are not counted, so nothing here tells that a report may have
+//! been missed. [`Progress::malformed_events`](crate::Progress::malformed_events) counts
+//! them for the whole journal, but does not say where they were.
+//!
+//! # Example
+//!
+//! ```
+//! use edd_commander_state::construction::Construction;
+//! use serde_json::json;
+//!
+//! let events = [
+//!     json!({"event": "Docked", "MarketID": 77, "StationName": "Synthetic depot",
+//!         "StarSystem": "Alpha"}),
+//!     json!({"event": "ColonisationConstructionDepot", "MarketID": 77,
+//!         "timestamp": "3311-01-01T00:00:00Z", "ConstructionProgress": 0.4,
+//!         "ResourcesRequired": [{"Name": "$steel_name;", "Name_Localised": "Steel",
+//!             "RequiredAmount": 100, "ProvidedAmount": 40}]}),
+//! ];
+//! let mut construction = Construction::default();
+//! for (event, sequence) in events.iter().zip(1..) {
+//!     // The record as the server stores it.
+//!     let stored = serde_json::from_value(json!({
+//!         "received_at_unix": 0,
+//!         "record": {"sequence": sequence, "file_id": "synthetic", "byte_offset": 0,
+//!             "raw_line": event.to_string(), "event_id": format!("event-{sequence}")},
+//!     }))?;
+//!     construction.apply(event, &stored);
+//! }
+//!
+//! let site = construction.site(77).unwrap();
+//! assert_eq!(
+//!     site.station().unwrap().station_name.as_deref(),
+//!     Some("Synthetic depot"),
+//! );
+//! let status = site.latest().unwrap().status();
+//! assert_eq!(status.resources[0].name, "steel");
+//! assert_eq!(status.total_remaining, Some(60));
+//! # Ok::<(), serde_json::Error>(())
+//! ```
 mod commodity;
 mod evidence;
 mod site;
@@ -22,16 +77,21 @@ use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
+/// How much [`Construction`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Sites kept. The one with the oldest report goes first.
+	/// Sites kept. The one whose latest report is the oldest is dropped for a new one.
 	pub sites: usize,
-	/// Reports kept over all sites. The latest report of each site stays.
+	/// Reports kept over all sites. The oldest are dropped beyond it, but
+	/// [`Site::latest`] stays.
 	pub observations: usize,
-	/// Estimated size of the reports kept.
+	/// The estimated size of all reports kept, in bytes. The oldest are dropped beyond
+	/// it.
 	pub bytes: usize,
 }
 
+/// The limits of [`Construction::default`], which [`Commander`](crate::Commander) uses:
+/// 128 sites, 16,384 reports and 32 MiB.
 pub const LIMITS: Limits = Limits {
 	sites: 128,
 	observations: 16_384,
@@ -43,6 +103,11 @@ const MAX_REPORT_BYTES: usize = 64 * 1024;
 /// Estimated size of a report besides its status.
 const REPORT_OVERHEAD_BYTES: usize = 256;
 
+/// The construction sites in one journal, as the events applied so far say.
+///
+/// See the [module documentation](self) for how to read it.
+/// [`Commander::construction`](crate::Commander::construction) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Construction {
 	limits: Limits,
@@ -62,6 +127,8 @@ impl Default for Construction {
 }
 
 impl Construction {
+	/// Knows no site yet, and keeps no more than the limits. [`Construction::default`]
+	/// uses [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -76,6 +143,10 @@ impl Construction {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `stored` is the record of the same event: its sequence, its ID and the time of its
+	/// receipt become the [`Evidence`]. Apply the events in the order of the journal. A
+	/// report that can't be used is counted in [`Construction::invalid_reports`].
 	pub fn apply(&mut self, event: &Value, stored: &StoredRecord) {
 		let evidence = || Evidence::new(event, stored);
 		match event["event"].as_str().unwrap_or_default() {
@@ -168,23 +239,31 @@ impl Construction {
 		}
 	}
 
-	/// The sites with a report, by market ID.
+	/// The sites with a usable report, by market ID.
+	///
+	/// Finished and failed sites stay too: see [`Status::construction_complete`] and
+	/// [`Status::construction_failed`].
 	pub fn sites(&self) -> impl Iterator<Item = (u64, &Site)> {
 		self.sites.iter().map(|(id, site)| (*id, site))
 	}
 
+	/// One site by the market ID of its depot. `None` if no usable report was read, or if
+	/// the site was dropped to stay within the limits.
 	#[must_use]
 	pub fn site(&self, market_id: u64) -> Option<&Site> {
 		self.sites.get(&market_id)
 	}
 
 	/// The station that the commander is docked at. It need not be a depot.
+	///
+	/// `None` if they are not docked, or if it is not known, for example after a carrier
+	/// jumped with them.
 	#[must_use]
 	pub fn docked(&self) -> Option<&Station> {
 		self.docked.as_ref()
 	}
 
-	/// Whether the limits left out a site or a report.
+	/// Whether the limits dropped a site or a report. It stays true from then on.
 	#[must_use]
 	pub fn truncated(&self) -> bool {
 		self.truncated
@@ -196,6 +275,7 @@ impl Construction {
 		self.invalid_reports
 	}
 
+	/// The limits that it was made with.
 	#[must_use]
 	pub fn limits(&self) -> Limits {
 		self.limits

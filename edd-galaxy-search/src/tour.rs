@@ -35,7 +35,7 @@ pub use pace::{MapSample, Pace, PaceSamples, Rate, Seconds};
 pub use sights::Sight;
 pub use spots::{Gap, Task, TaskBody};
 
-/// The time that one plan may take.
+/// The usual time for [`plan_tour`], 14 seconds.
 pub const TOUR_TIME: Duration = Duration::from_secs(14);
 /// What a request may name to leave out.
 const MOST_DROPPED: usize = 60;
@@ -98,7 +98,7 @@ pub enum TourAim {
 	ScenicRoute,
 }
 
-/// What counts.
+/// What a tour looks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -109,7 +109,7 @@ pub enum Find {
 	NewBodies,
 	/// Planets of which a report said that nobody had walked there.
 	Footfalls,
-	/// Both of these.
+	/// New bodies and footfalls together.
 	Firsts,
 	/// Rare stars, living worlds, rings, close pairs and life. Of each some, and not all
 	/// in one place.
@@ -133,6 +133,8 @@ pub struct AskedStop {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TourSearch {
+	/// What the tour is for. It decides what counts and where the tour ends, if the
+	/// request does not say it.
 	pub aim: TourAim,
 	/// The name or address of the system to start from. Without it, the last confirmed
 	/// place of the commander.
@@ -154,8 +156,9 @@ pub struct TourSearch {
 	/// `scenic_route` can be for sights.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub look_for: Option<Find>,
-	/// Whether to end where the data can be sold. If left out, only a `payday` does. Not
-	/// with `to_system`.
+	/// Whether to end where the data can be sold. If left out, a `payday` without
+	/// `to_system` does, and other tours do not. It cannot be true together with
+	/// `to_system`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub sell: Option<bool>,
 	/// The smallest pad that the ship can use, for the end.
@@ -174,10 +177,15 @@ pub struct TourSearch {
 	pub dropped: Vec<String>,
 }
 
-/// What the server knows of the commander from their own journal.
+/// What the caller knows of the commander from their own journal.
+///
+/// The default is a commander of whom nothing is known. The plan then goes by guesses for
+/// the time, and treats nothing as done.
 #[derive(Clone, Debug, Default)]
 pub struct Traveler {
+	/// How long things took them.
 	pub pace: PaceSamples,
+	/// What is not new to them.
 	pub done: Done,
 }
 
@@ -206,43 +214,60 @@ pub enum TourEnd {
 	Destination,
 }
 
+/// What a stop of a tour is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopRole {
+	/// To do something there.
 	Visit,
+	/// To sell the data, at the end.
 	Sell,
+	/// The system in which the request wants to end.
 	Destination,
 }
 
 /// A place to sell data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Market {
+	/// The market ID of the station.
 	pub id: StationId,
+	/// The name of the station. Null if nobody reported it.
 	pub name: Option<String>,
+	/// The type of the station, for example `coriolis`. Null if nobody reported it.
 	#[serde(rename = "type")]
 	pub kind: Option<String>,
+	/// Light-seconds from the arrival star. Null if nobody reported it.
 	pub arrival_ls: Option<f64>,
+	/// The largest pad there. Null if nobody knows.
 	pub largest_pad: Option<Pad>,
 	/// The most recent report from the station.
 	pub updated_at: ObservationTime,
 }
 
+/// One system of a tour, how to get there and what to do.
 #[derive(Clone, Debug, Serialize)]
 pub struct TourStop {
+	/// What the stop is for.
 	pub role: StopRole,
+	/// The address of the system, as a decimal string.
 	pub address: String,
+	/// The name of the system. Null if it is not known.
 	pub name: Option<String>,
+	/// Light-years from Sol as `[x, y, z]`.
 	pub position_ly: [f64; 3],
+	/// Whether the request said that the stop has to be in the tour.
 	pub pinned: bool,
-	/// In the order in which to do them.
+	/// What to do there, in the order in which to do it.
 	pub tasks: Vec<Task>,
+	/// The station at which to sell. Only a [`StopRole::Sell`] has one.
 	pub sell_at: Option<Market>,
-	/// From the stop before. An estimate if `route` is null.
+	/// Jumps from the stop before. An estimate if `route` is null.
 	pub jumps: usize,
 	/// The stops of the plotted route to here, this one included.
 	pub route: Option<Vec<RouteStop>>,
-	/// The time of the jumps to here, and of what to do here.
+	/// The time of the jumps to here.
 	pub travel: Seconds,
+	/// The time for the tasks, or to fly to the station and sell.
 	pub stay: Seconds,
 }
 
@@ -251,71 +276,94 @@ pub struct TourStop {
 pub struct Worth {
 	/// The estimate for planets to scan and map, if others already did both.
 	pub credits: i64,
+	/// Planets to map in the tour.
 	pub planets_to_map: usize,
-	/// Of which a report said that nobody had mapped them.
+	/// Those of which a report said that nobody had mapped them.
 	pub maybe_first_maps: usize,
 	/// Systems that lack bodies in the public reports. Of some of them nobody has
 	/// reported any body, and of others it is known how many are missing.
 	pub systems_to_scan: usize,
+	/// Those of which nobody has reported any body.
 	pub unscanned_systems: usize,
+	/// Bodies that are known to be missing in the others, added up.
 	pub missing_bodies: u32,
+	/// Planets to land on of which a report said that nobody had walked there.
 	pub maybe_first_footfalls: usize,
+	/// Sights to look at.
 	pub sights: usize,
 }
 
+/// A tour that was planned: where to go, what to do there, and how long it may take.
 #[derive(Clone, Debug, Serialize)]
 #[expect(
 	clippy::struct_excessive_bools,
 	reason = "they are independent answers about one plan"
 )]
 pub struct GrandTour {
+	/// What the tour is for, as asked.
 	pub aim: TourAim,
+	/// What counted, as asked or as the aim decides.
 	pub look_for: Find,
+	/// Where it begins.
 	pub start: TourStart,
+	/// The stops in their order. Can be empty, for example if there is nothing to do
+	/// within the range.
 	pub stops: Vec<TourStop>,
+	/// Where it ends.
 	pub end: TourEnd,
 	/// Whether every leg has a plotted route. If not, some jumps are estimates.
 	pub is_plotted: bool,
-	/// A route was not counted or plotted to its end, or the planner stopped before it was
-	/// through. Another try can be better.
+	/// Whether planning ended early, so that another try can give a better tour. If false,
+	/// the planner did all its work, but nothing proves that the tour is the best.
 	pub is_best_so_far: bool,
-	/// The time was up before everything around was looked at. There can be more to do.
+	/// Whether the time was up before everything around was looked at. Then there can be
+	/// more to do.
 	pub is_search_cut_short: bool,
-	/// The tour has as many stops as it can, and much of the time is left. The next one can
-	/// begin where it ends.
+	/// Whether the tour has as many stops as it can, at most 60, and more than 15 percent of
+	/// the time is left. Then the next one can begin where it ends.
 	pub is_full: bool,
-	/// No route within the range leads to the destination, to a pinned stop, or to
+	/// Whether no route within the range leads to the destination, to a pinned stop, or to
 	/// anything that there is to do. Then there are no stops.
 	pub is_out_of_range: bool,
-	/// Whether the pinned stops, or the way to the destination, take longer or more jumps
-	/// than asked for. Then there is nothing else in the tour.
+	/// Whether the tour takes longer than the time without the reserve, or more jumps than
+	/// asked for. Mostly that is because of the pinned stops or the way to the destination.
 	pub is_over: bool,
+	/// All jumps of the tour.
 	pub jumps: usize,
 	/// The jumps of the plotted way to the destination without any stop. None without a
 	/// destination, and if that way could not be plotted. Then nobody knows how many jumps
 	/// the stops add.
 	pub direct_jumps: Option<usize>,
+	/// The time for the whole tour, jumps and stops.
 	pub time: Seconds,
-	/// The time that was asked for, and what of it is kept in reserve.
+	/// The time that was asked for, in seconds. Null if the request gave none.
 	pub budget_seconds: Option<f64>,
+	/// How much of that time is kept for what goes wrong, in seconds. A `payday` keeps a
+	/// tenth, and the others nothing.
 	pub reserve_seconds: f64,
+	/// What the tour could bring.
 	pub worth: Worth,
+	/// How fast the plan takes the commander to be.
 	pub pace: Pace,
 	/// How many systems with something to do there were to choose from.
 	pub choices: usize,
 }
 
+/// Where a tour begins.
 #[derive(Clone, Debug, Serialize)]
 pub struct TourStart {
+	/// The address of the system, as a decimal string.
 	pub address: String,
+	/// Light-years from Sol as `[x, y, z]`.
 	pub position_ly: [f64; 3],
 }
 
 impl TourSearch {
-	/// Refuses what makes no sense, before anything is read.
+	/// Checks what can be checked without the database. [`plan_tour`] does it too.
 	///
 	/// # Errors
-	/// Returns [`crate::Refused`].
+	/// Returns [`crate::Refused`] if the request makes no sense, for example if it needs
+	/// a time or a destination and has none.
 	pub fn check(&self) -> Result<(), Refused> {
 		let is_scenic = self.aim == TourAim::ScenicRoute;
 		refuse_unless!(
@@ -436,7 +484,18 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 	squares.sum::<f64>().sqrt()
 }
 
-/// Plans a tour from a place, and to a place if the request has a `to_system`.
+/// Plans a tour for the time that a player has: what to do, where, in which order and how
+/// to get there.
+///
+/// It looks for things to do near the start, or along the way to `to`. It estimates what
+/// each takes at the pace of the commander and puts the best of them into the time. Then
+/// it plots the jumps between them and corrects the plan. The answer is a good tour, not
+/// proof of the best one.
+///
+/// `from` and `to` are the systems of the request, which the caller looks up with
+/// [`locate`](crate::locate). `traveler` is what the caller knows of the commander. A
+/// good value for `time` is [`TOUR_TIME`]. When the time is up, the plan says what it
+/// lacks, for example with [`GrandTour::is_best_so_far`].
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

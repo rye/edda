@@ -7,7 +7,7 @@ use super::survey::{UNMAPPED, footfall_lead};
 use serde::{Deserialize, Serialize};
 
 /// What the catalog knows about the bodies of a system. Every system is in
-/// exactly one of these states.
+/// exactly one of these states. Moons count as planets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -16,7 +16,8 @@ pub enum CatalogState {
 	/// are known only from plotted routes, and `route_only` says so. Somebody may
 	/// have been there without reporting it.
 	Undated,
-	/// Somebody reported from the system, but not how many bodies it has.
+	/// Somebody reported from the system, but not how many bodies it has. Perhaps no body is
+	/// cataloged either.
 	NoTotal,
 	/// The reported total is 0, and no star or planet is cataloged.
 	ZeroTotal,

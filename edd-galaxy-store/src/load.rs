@@ -23,12 +23,18 @@ use std::{
 const BATCH: usize = 5_000;
 const TASK: &str = "load";
 
+/// What one run of a [`load()`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Loaded {
 	/// Batches that an earlier run had stored.
 	pub skipped: u64,
+	/// Batches that this run stored. A batch is up to 5,000 records of the dump.
 	pub batches: u64,
+	/// Systems that this run stored.
 	pub systems: u64,
+	/// Records that this run left out, because they could not be read or have no
+	/// position. Those of the skipped batches are not counted here. The batch counts as
+	/// stored all the same, so another run does not add them.
 	pub rejected: u64,
 }
 
@@ -41,14 +47,15 @@ impl std::ops::AddAssign for Loaded {
 	}
 }
 
-/// How to read a dump.
+/// How to read a dump. The default is one connection, every batch and no disk.
 #[derive(Clone, Copy, Debug)]
 pub struct LoadOptions<'a> {
-	/// Connections that store batches at the same time.
+	/// Connections that store batches at the same time. 0 is the same as 1.
 	pub workers: usize,
-	/// Take only every nth batch, which is a sample.
+	/// Take only every nth batch, which is a sample. 0 and 1 take all.
 	pub every: usize,
-	/// The disk to watch.
+	/// The disk to check before each batch. Without one, nothing notices a full disk
+	/// early.
 	pub disk: Option<&'a Disk>,
 }
 
@@ -68,6 +75,9 @@ impl Default for LoadOptions<'_> {
 /// Each batch is stored together with its number. If a load is interrupted, run
 /// it again with the same dump, and it goes on where it stopped.
 ///
+/// It blocks its thread until the load ends. In a program that does other things too, run
+/// it on a thread for blocking work.
+///
 /// # Errors
 /// Returns an error if the tables are missing or already have indexes, if the store belongs
 /// to a pinned sync or is being finished, if a dump ends without the bracket that closes
@@ -81,13 +91,17 @@ pub async fn load(
 	load_inner(database, input, options, None).await
 }
 
-/// Load canonical one-system-per-line input, with no framing lines or sampling.
-/// Batch numbers refer only to this pinned stream.
+/// Loads a dump that the store is bound to, and checks what earlier runs stored.
+///
+/// It is a step of [`baseline`](crate::baseline), which has to bind the store to `identity`
+/// before. The input has one system on each line and no brackets around them. It is like
+/// [`load()`] with two workers and every batch. Each batch is stored with a hash of its
+/// text, and another run compares the hashes with its input.
 ///
 /// # Errors
-/// Returns the errors of [`load`], and also an error if a record cannot be read or has no
-/// position, if the store is not bound to this stream, or if a stored batch differs from
-/// the input.
+/// Returns the errors of [`load()`], and also an error if a record cannot be read or has no
+/// position, if the store is not bound to `identity`, or if the input differs from a batch
+/// that is stored.
 pub async fn load_pinned(
 	database: &PgConnectOptions,
 	input: impl BufRead + Send,
@@ -334,6 +348,9 @@ async fn during_load(db: &mut PgConnection) -> Result<()> {
 
 /// Gives the tables the settings for everyday use after a load.
 ///
+/// [`finish_load`](crate::finish_load) does it too. Call it alone only if you want nothing
+/// else of what that does.
+///
 /// # Errors
 /// Returns an error if a statement fails.
 pub async fn after_load(db: &mut PgConnection) -> Result<()> {
@@ -357,17 +374,21 @@ pub struct Disk {
 }
 
 impl Disk {
-	/// The disk that a path on this machine is on. Unlike [`Disk::find`] this asks
-	/// the server nothing, so the login needs no special rights.
+	/// The disk that a path on this machine is on. `reserve` is in bytes.
+	///
+	/// Unlike [`Disk::find`] this asks the server nothing, so the login needs no special
+	/// rights.
 	#[must_use]
 	pub fn new(path: PathBuf, reserve: u64) -> Self {
 		Self { path, reserve }
 	}
 
-	/// Finds the disk, or nothing if the server is on another machine.
+	/// Finds the disk with the data of the server. `None` if this machine does not have
+	/// that path, as when the server is on another one. `reserve` is in bytes.
 	///
 	/// # Errors
-	/// Returns an error if the server does not say where its data is.
+	/// Returns an error if the server does not say where its data is. A login needs a
+	/// special right to ask for it.
 	pub async fn find(db: &mut PgConnection, reserve: u64) -> Result<Option<Self>> {
 		let path: String = sqlx::query_scalar("SELECT current_setting('data_directory')")
 			.fetch_one(db)

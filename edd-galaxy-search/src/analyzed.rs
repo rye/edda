@@ -7,17 +7,26 @@ use serde_json::Value;
 use sqlx::{Postgres, QueryBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Bodies kept. Each needs an analysis of its own, so this is far more than a
-/// journal has. A search binds at most this many keys.
+/// Most bodies to put into one [`AnalyzedGenera`].
+///
+/// The search does not check it. Each body makes its statements larger, so the caller has
+/// to keep to it.
 pub const MAX_ANALYZED_BODIES: usize = 50_000;
 
-/// The genera analyzed on each body, and how far the journal that says so goes.
+/// The genera of organisms that a commander analyzed on each body.
+///
+/// The caller reads them from the `ScanOrganic` events of the commander's own journal and
+/// passes them to
+/// [`ResolvedBodySearch::exclude_analyzed`](crate::ResolvedBodySearch::exclude_analyzed).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AnalyzedGenera {
-	/// The codes in `BODY_SIGNAL` of the genera analyzed on a body, by the system
-	/// address as stored in `galaxy` and the body ID.
+	/// The genera by body. The key has the address of the system, from
+	/// [`SystemAddress::to_i64`](edd_galaxy_model::address::SystemAddress::to_i64), and
+	/// the ID of the body. A genus is its code in
+	/// [`BODY_SIGNAL`](edd_galaxy_model::vocabulary::BODY_SIGNAL).
 	pub bodies: BTreeMap<(i64, i16), BTreeSet<i16>>,
-	/// Said in the answer: the journal records read, gaps and omissions.
+	/// How much of the journal was read, in a form of the caller's choice. The search
+	/// does not use it. The caller can add it to the answer.
 	pub coverage: Value,
 }
 

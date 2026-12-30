@@ -7,7 +7,7 @@ use edd_galaxy_model::address::SystemAddress;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use serde_json::{Map, Number, Value};
 
-/// A station's game market ID, serialized as its decimal string.
+/// The number by which the game knows a station, its market ID. In JSON it is a string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct StationId(i64);
@@ -19,7 +19,7 @@ impl StationId {
 		Self(id)
 	}
 
-	/// The signed database representation of this game market ID.
+	/// The ID as a number.
 	#[must_use]
 	pub const fn get(self) -> i64 {
 		self.0
@@ -39,8 +39,8 @@ impl From<StationId> for String {
 	}
 }
 
-/// A reported observation time, preserving PostgreSQL's original JSON spelling
-/// (including the offset and fractional-second precision).
+/// When somebody reported something. It keeps the text that the database gave, so JSON has
+/// the same text again.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ObservationTime {
@@ -49,13 +49,13 @@ pub struct ObservationTime {
 }
 
 impl ObservationTime {
-	/// The parsed time, with its reported offset.
+	/// The time to compare or calculate with.
 	#[must_use]
 	pub const fn instant(&self) -> DateTime<FixedOffset> {
 		self.instant
 	}
 
-	/// The exact timestamp text that is serialized in the existing API.
+	/// The text that is in the JSON, in the format of RFC 3339.
 	#[must_use]
 	pub fn as_str(&self) -> &str {
 		&self.text
@@ -150,7 +150,8 @@ pub struct StationSystem {
 	/// Game system address, encoded as a decimal string.
 	#[serde(with = "address")]
 	pub address: SystemAddress,
-	/// Reported or reconstructed system name; absent if neither is known.
+	/// The name of the system, as reported or worked out from the address. Null if neither
+	/// is known.
 	#[serde(deserialize_with = "nullable")]
 	pub name: Option<String>,
 	/// Position in light-years from Sol, in x, y, z order.
@@ -183,8 +184,8 @@ pub struct StationPads {
 	pub large: Option<i16>,
 }
 
-/// What was last reported of one station. Nullable facts are unknown,
-/// not proof of absence. They are serialized as null, not omitted.
+/// What was last reported of one station. A fact that nobody reported is `None`, and null
+/// in JSON.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct StationFacts {
 	/// Game market ID of the station, independent of its current system.
@@ -192,7 +193,7 @@ pub struct StationFacts {
 	/// Reported name, for a carrier with its call sign, when known.
 	#[serde(deserialize_with = "nullable")]
 	pub name: Option<String>,
-	/// Station kind, as the vocabulary's display name.
+	/// The type of the station, for example `coriolis`.
 	#[serde(rename = "type", deserialize_with = "nullable")]
 	pub station_type: Option<String>,
 	/// Null when no matching system record is known.
@@ -226,7 +227,8 @@ pub struct StationFacts {
 	#[serde(deserialize_with = "nullable")]
 	pub economies: Option<Vec<String>>,
 	#[serde(deserialize_with = "nullable")]
-	/// Last reported faction state.
+	/// An unusual condition of the station, for example `damaged` or `under_repairs`. It is
+	/// not the state of its faction.
 	pub state: Option<String>,
 	#[serde(deserialize_with = "nullable")]
 	/// Reported docking access policy.

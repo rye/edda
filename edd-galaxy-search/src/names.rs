@@ -16,20 +16,30 @@ const MOST: usize = 20;
 /// How many words a designation such as `A 2 b` or `A Belt Cluster 4` has at most.
 const DESIGNATION_WORDS: usize = 4;
 
-/// Stations and bodies whose names start with a text, each in the order of their names.
+/// Stations and bodies whose names start with a text.
 #[derive(Clone, Debug, Serialize)]
 pub struct Named {
+	/// JSON objects with `id`, `name`, `type`, `system` and `updated_at`, in the order of
+	/// their names.
 	pub stations: Vec<Value>,
+	/// JSON objects with `body_id`, `name`, `class` and `system`. First come bodies with a
+	/// name of their own in the order of the names, then those that are named after their
+	/// system in the order of their IDs.
 	pub bodies: Vec<Value>,
 	/// Whether no others match. If not, there are more than the limit, or the time
 	/// was up.
 	pub search_complete: bool,
 }
 
-/// Finds stations and bodies whose names start with a text in any letter case.
+/// Finds stations and bodies whose names start with a text in any letter case, for
+/// example to suggest them while somebody types.
 ///
-/// The name of a carrier is its call sign. The bodies are those with a name of their own,
-/// and if the text begins with the name of a system, those of the system.
+/// The text needs at least two characters, and `limit` is 1 to 20 for each of the two
+/// lists. The name of a carrier is its call sign. The bodies are those with a name of
+/// their own. If the text is the name of a system, a space and more, for example
+/// `Colonia 2`, the bodies of that system whose designation starts so are there too.
+///
+/// For systems, see [`find_by_name`](crate::find_by_name).
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the text or the limit makes no sense, and

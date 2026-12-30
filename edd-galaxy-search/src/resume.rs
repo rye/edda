@@ -18,16 +18,49 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgConnection;
 
-/// A row of an answer with what decides its place: the greatest rank is first, and of
-/// equal ones the nearest.
+/// A row of an answer, with what decides its place in the order.
+///
+/// The greatest rank is first, and of equal ranks the nearest.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranked {
+	/// What the search orders by, the greatest first. It is 0 in each row if the order is
+	/// by distance.
 	pub rank: f64,
+	/// Light-years from the center of the search.
 	pub distance_ly: f64,
+	/// The row as it is in the answer.
 	pub row: Value,
 }
 
-/// What a walk had after its last whole shell.
+/// How far a search got before its time was up, to go on from there later.
+///
+/// A search near a point reads the map in **shells**, from the center outward. If the
+/// time is up before it is done, a checkpoint keeps the distance up to which all shells
+/// were read, and the best rows so far. Going on begins with the next shell. The shell
+/// that was not finished is read again from its start.
+///
+/// To use one:
+///
+/// 1. Check with [`obstacle`] that the search with this filter can go on at all.
+/// 2. Read the [`data_version`] and run the search with [`Execution::fresh`], using the
+///    function that ends in `_with_execution`.
+/// 3. If the answer is not complete, take the checkpoint with
+///    [`Execution::take_checkpoint`].
+/// 4. To go on, read the [`data_version`] again. If it is the same, call the same
+///    function with the same filter, the same [`Near`] and [`Execution::resume`]. If it
+///    changed, start over.
+/// 5. Read the [`data_version`] once more. If it changed while the search ran, the answer
+///    can mix old and new data.
+///
+/// The crate checks only that the [`Near`] is the same. The filter and the version of the
+/// data are up to the caller. If they are the same, the answer is that of one search
+/// without a break.
+///
+/// This works only while nobody writes to the database server. Each write to any of its
+/// databases changes the version. If reports are merged all the time, nearly every search
+/// has to start over.
+///
+/// A checkpoint lives in memory. It has no format to store or send it.
 #[derive(Clone, PartialEq)]
 pub struct Checkpoint {
 	near: Near,
@@ -47,7 +80,9 @@ impl std::fmt::Debug for Checkpoint {
 }
 
 impl Checkpoint {
-	/// The rows have to be in their order, the best first.
+	/// Puts a checkpoint together from its parts.
+	///
+	/// The rows have to be in the order of the answer, the best first.
 	#[must_use]
 	pub fn new(near: Near, searched_radius_ly: f64, rows: Vec<Ranked>) -> Self {
 		Self {
@@ -61,13 +96,13 @@ impl Checkpoint {
 		(self.searched_radius_ly, self.rows)
 	}
 
-	/// Where the search looks. Going on needs exactly this.
+	/// The area of the search. Going on needs exactly this one.
 	#[must_use]
 	pub fn near(&self) -> Near {
 		self.near
 	}
 
-	/// Nothing nearer is read again.
+	/// Up to where the map was read, in light-years from the center.
 	#[must_use]
 	pub fn searched_radius_ly(&self) -> f64 {
 		self.searched_radius_ly
@@ -83,14 +118,10 @@ impl Checkpoint {
 	}
 }
 
-/// Continuation state for one invocation of a search, owned by its caller.
+/// Whether a search can be continued later, and where it begins.
 ///
-/// Ordinary calls do not allocate checkpoints. To offer continuation, pass a
-/// fresh execution to a resumable search entry point. To resume, construct a
-/// new execution from the preceding checkpoint and call the same search with
-/// the same filters and area. Take the checkpoint after a successful partial
-/// result; an errored or canceled execution must be discarded, not reused. The caller is responsible
-/// for checking data version and request identity across invocations.
+/// Each run of a search needs its own value. [`Checkpoint`] explains the steps. After an
+/// error, or if the search was dropped before it ended, throw the value away.
 ///
 /// ```no_run
 /// use edd_galaxy_search::{Execution, Near, SystemSearch, find_systems_with_execution};
@@ -104,8 +135,7 @@ impl Checkpoint {
 /// let answer = find_systems_with_execution(db, &filter, &area, time, &mut execution).await?;
 /// if !answer.search_complete {
 ///     if let Some(checkpoint) = execution.take_checkpoint() {
-///         // After checking request identity and data version, use the same
-///         // filter and area in another execution.
+///         // If the data are still the same, run the same search with this one.
 ///         let _next = Execution::resume(checkpoint);
 ///     }
 /// }
@@ -132,13 +162,13 @@ enum Mode {
 }
 
 impl Execution {
-	/// An ordinary search that does not save continuation state.
+	/// For a search that will not be continued. It keeps no checkpoint.
 	#[must_use]
 	pub fn ordinary() -> Self {
 		Self::default()
 	}
 
-	/// Begin at the center, saving a checkpoint if a single walk stops early.
+	/// Begins at the center, and keeps a checkpoint if the time is up too early.
 	#[must_use]
 	pub fn fresh() -> Self {
 		Self {
@@ -147,7 +177,7 @@ impl Execution {
 		}
 	}
 
-	/// Continue a previous invocation from the last finished shell.
+	/// Goes on where the search with this checkpoint ended.
 	#[must_use]
 	pub fn resume(checkpoint: Checkpoint) -> Self {
 		Self {
@@ -156,25 +186,29 @@ impl Execution {
 		}
 	}
 
-	/// Construct a continuable invocation from an optional preceding checkpoint.
+	/// [`Execution::resume`] with a checkpoint, and [`Execution::fresh`] without one.
 	#[must_use]
 	pub fn from_checkpoint(checkpoint: Option<Checkpoint>) -> Self {
 		checkpoint.map_or_else(Self::fresh, Self::resume)
 	}
 
-	/// Takes the checkpoint of this invocation, if exactly one walk stopped early after
-	/// positive coverage.
+	/// Takes the checkpoint of this run. `None` if the search cannot go on from here.
 	///
-	/// A resumed timeout can retain the incoming checkpoint; callers offering new tokens
-	/// must check for actual progress.
+	/// That is so if the search was complete, if no shell was read to its end, if the
+	/// request took more than one walk through the map, or if this is an
+	/// [`ordinary`](Execution::ordinary) run.
+	///
+	/// A run that went on and got no farther can give the same checkpoint again. Compare
+	/// [`Checkpoint::searched_radius_ly`], or a caller can go on forever.
 	pub fn take_checkpoint(&mut self) -> Option<Checkpoint> {
 		self.left.take().filter(|_| self.walks == 1)
 	}
 
-	/// Attaches a workload that only observes the shell walk of a system search.
+	/// Lets a [`governor`](crate::governor) watch how a search for systems reads the map.
 	///
-	/// Only systems without name-prefix or survey logic use it; other searches ignore it.
-	/// It does not affect checkpoint creation or search output.
+	/// Only [`find_systems_with_execution`](crate::find_systems_with_execution) without
+	/// `name_prefix` and `survey` uses it. It changes neither the answer nor the
+	/// checkpoint.
 	#[must_use]
 	pub fn with_systems_observer(mut self, observer: crate::governor::Workload) -> Self {
 		self.observer = Some(observer);
@@ -196,7 +230,7 @@ impl Execution {
 			.map(|observer| observer.begin(cells, left, measure::current_pool_wait()))
 	}
 
-	/// Whether the search goes on rather than retrying alternative strategies.
+	/// Whether this run goes on from a checkpoint.
 	#[must_use]
 	pub fn is_resumed(&self) -> bool {
 		matches!(self.mode, Mode::Resumed(_))
@@ -267,8 +301,9 @@ pub async fn data_version(db: &mut PgConnection) -> Result<DataVersion> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Obstacle {
-	/// It is not one walk from the inside out, or has a filter that nobody has
-	/// checked for this.
+	/// This kind of search does not read the map only once from the center outward. Or it
+	/// is not known whether it can go on with one of the filters. [`Checkpoint`] explains
+	/// how such a search reads the map.
 	UnsupportedSearch,
 	/// What matches depends on the time of the search, so rows of finished shells
 	/// can stop to match while the data stay the same.
@@ -279,6 +314,10 @@ pub enum Obstacle {
 }
 
 /// Why a search of this kind with this filter can't go on, or nothing if it can.
+///
+/// Only searches for bodies, carrier materials, colonies, markets, stations and systems
+/// can. `filter` is the filter of the request, for bodies a [`BodySearch`]. The function
+/// does not check that it belongs to `kind`.
 ///
 /// # Errors
 /// Returns an error if the filter cannot be written as JSON.

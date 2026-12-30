@@ -22,8 +22,9 @@ pub struct HistorySearch {
 	pub system: Option<String>,
 	/// The game's market ID as a decimal string, for its prices.
 	pub station_id: Option<String>,
-	/// Only the prices of this commodity.
+	/// With `station_id`: only the prices of this commodity.
 	pub commodity: Option<String>,
+	/// How many days back, 1 to 3650, 30 if left out.
 	pub days: i32,
 }
 
@@ -48,16 +49,37 @@ fn recent(table: &str, key: &str) -> String {
 	)
 }
 
-/// Reads how population and influence, or prices, changed.
+/// Reads how the population and influence in a system, or the prices at a station,
+/// changed.
 ///
-/// Each value holds from its time until the next one. What never changed has no rows. A
-/// faction that left has influence 0. `influence_since` is the first change stored for
-/// any faction of the system, whatever `days` says, and `factions_at` when the factions
-/// were last reported.
+/// `None` means that the catalog does not have the system or station. For a system, the
+/// answer is a JSON object with:
+///
+/// - `system`: its `address` and `name`
+/// - `population`: a list with `at` and `population`
+/// - `influence`: a list with each `faction` and its `changes`, which have `at` and
+///   `influence_percent`. A faction that left the system has 0.
+/// - `factions_at`: when the factions were last reported
+/// - `influence_since`: the time of the first change stored for any faction of the system,
+///   whatever [`HistorySearch::days`] says
+///
+/// For a station it has:
+///
+/// - `station`: its `id` and `name`
+/// - `prices`: a list with each `commodity` and its `changes`, which have `at`,
+///   `buy_price` and `sell_price`
+///
+/// Changes are in the order of their time. Each value holds from its time until the next
+/// one. The first can be from before the period, because it still held when the period
+/// began. A list is null if the catalog has no change of that kind, also none from before
+/// the period.
+///
+/// The function sets no time limit.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request does not name exactly one of a system
+/// and a station, if a number is outside its range, or if the commodity is unknown.
+/// Returns [`SearchError::Execution`] if the database fails.
 pub async fn read_history(
 	db: &mut PgConnection,
 	search: &HistorySearch,
@@ -139,11 +161,12 @@ pub async fn read_history(
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ChangeSearch {
-	/// Changes within so many hours, for example since the last visit.
+	/// Changes within so many hours, 1 to 87600, 168 if left out.
 	pub hours: i32,
-	/// Only influence that changed by so many points of a percent.
+	/// Only influence that changed by at least so many percentage points, 5 if left out.
+	/// From 10% to 15% are 5 points.
 	pub min_influence_points: f32,
-	/// Only prices that changed by so many percent.
+	/// Only prices that changed by at least so many percent, 20 if left out.
 	pub min_price_percent: f32,
 }
 
@@ -169,16 +192,25 @@ impl ChangeSearch {
 /// Price changes that the answer has for one system.
 const MOST_PRICES: i32 = 10;
 
-/// Finds the nearest inhabited systems where population, influence or prices
-/// changed. It compares the value before the time with the newest.
+/// Finds the nearest inhabited systems where population, influence or prices changed.
+///
+/// It compares the newest value with the last one from before the period. If there is
+/// none from before, it compares with the first one known.
+///
+/// Each row of the answer is one system. It has `system` with `address`, `name` and
+/// `position_ly`, then `distance_ly`, and what changed. Each of these is null if nothing
+/// changed enough:
+///
+/// - `population`: `before` and `now`, for any change
+/// - `influence`: `faction`, `before_percent` and `now_percent`, the greatest change
+///   first. A faction that left the system has 0 now.
+/// - `prices`: `station`, `station_id`, `commodity`, and `buy_price` and `sell_price`,
+///   each with `before` and `now`. These are the ten greatest changes at most, and none on
+///   fleet carriers.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] for an invalid request and
-/// [`SearchError::Execution`] when a query fails. Running out of search
-/// time still returns [`Found`] with its coverage and completeness fields.
-///
-/// A caller should pattern-match the error to decide whether to request
-/// new parameters or report an execution failure.
+/// Returns [`SearchError::Refused`] if [`ChangeSearch::hours`] is outside its range, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_changes(
 	db: &mut PgConnection,
 	search: &ChangeSearch,

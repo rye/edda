@@ -15,7 +15,9 @@ pub const FORMAT: u32 = 1;
 pub struct Book {
 	/// [`FORMAT`] when it was written.
 	pub format: u32,
+	/// The measurements, in any order.
 	pub runs: Vec<Run>,
+	/// Which of them do not count anymore.
 	#[serde(default)]
 	pub withdrawn: Vec<Withdrawal>,
 }
@@ -34,7 +36,9 @@ impl Default for Book {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Withdrawal {
+	/// Evidence counts only if it was measured after this.
 	pub at: DateTime<Utc>,
+	/// Which evidence it takes back.
 	pub scope: Scope,
 	/// For the operator. No decision repeats it.
 	pub why: String,
@@ -44,8 +48,11 @@ pub struct Withdrawal {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
+	/// All evidence.
 	Everything,
+	/// The evidence about one kind of search.
 	Kind(SearchKind),
+	/// The evidence about exactly this question.
 	Question(Question),
 }
 
@@ -76,14 +83,17 @@ pub enum Data {
 pub struct Run {
 	/// When it began.
 	pub measured_at: DateTime<Utc>,
+	/// Whether the rows were made up.
 	pub data: Data,
+	/// The state of the database that was measured.
 	pub environment: Environment,
 	/// The time limit of each search.
 	pub search_time_ms: u64,
-	/// How many asked at once in [`Phase::Concurrent`], and the connections that they
-	/// shared.
+	/// How many clients asked at once in [`Phase::Concurrent`].
 	pub clients: u32,
+	/// How many connections those clients shared.
 	pub connections: u32,
+	/// What was measured, by question and region.
 	pub records: Vec<Record>,
 }
 
@@ -98,6 +108,7 @@ pub struct Region {
 }
 
 impl Region {
+	/// Whether a place is in the region. Its edge belongs to it.
 	#[must_use]
 	pub fn contains(&self, place: [f64; 3]) -> bool {
 		let square: f64 = self
@@ -115,7 +126,9 @@ impl Region {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Nearby {
+	/// The number at the place with the fewest systems around it.
 	pub fewest: u64,
+	/// The number at the place with the most systems around it.
 	pub most: u64,
 }
 
@@ -123,10 +136,13 @@ pub struct Nearby {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
+	/// What was asked.
 	pub question: Question,
+	/// Where the samples started.
 	pub region: Region,
 	/// [`crate::SearchKind::strategy_revision`] of the program that measured it.
 	pub strategy_revision: u32,
+	/// How dense the galaxy is there.
 	pub systems_nearby: Nearby,
 	/// The ways it looked for rows, in the words of [`crate::measure::Strategy`].
 	pub strategies: BTreeSet<String>,
@@ -135,6 +151,7 @@ pub struct Record {
 	/// The indexes that it read, and the tables that it read whole. If they differ
 	/// between two runs, the plans differ too.
 	pub access: BTreeSet<String>,
+	/// Every request that was measured, of all phases.
 	pub samples: Vec<Sample>,
 }
 
@@ -152,6 +169,7 @@ pub enum Phase {
 }
 
 impl Phase {
+	/// Every phase. Evidence needs samples of each.
 	pub const ALL: [Self; 3] = [Self::Cold, Self::Warm, Self::Concurrent];
 }
 
@@ -159,6 +177,7 @@ impl Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum End {
+	/// An answer that lacks no match which it should have.
 	Complete,
 	/// An answer that may lack matches.
 	Partial,
@@ -170,14 +189,19 @@ pub enum End {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sample {
+	/// What the request had to compete with.
 	pub phase: Phase,
+	/// How it ended.
 	pub end: End,
 	/// Until the answer was there, waiting for a connection included.
 	pub latency_ms: f64,
+	/// Statements that looked something up, as in [`Work::statements`].
 	pub statements: u32,
+	/// Shells of map cells begun, as in [`Work::shells`].
 	pub shells: u32,
 	/// Searches run for the request, those around each row included.
 	pub searches: u32,
+	/// Rows in the answer, 0 without one.
 	pub rows: usize,
 	/// Blocks of 8 KiB that `PostgreSQL` read from its buffers or elsewhere, or nothing
 	/// if that is not known.
@@ -241,9 +265,12 @@ pub(super) enum Breach {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Criteria {
-	/// A sample is within the bounds if it is complete and none of these is exceeded.
+	/// The most time until the answer is there, in milliseconds. A sample is within the
+	/// bounds if it is complete and exceeds neither this nor the next two.
 	pub max_latency_ms: f64,
+	/// The most statements for one request.
 	pub max_statements: u32,
+	/// The most blocks of 8 KiB that `PostgreSQL` may read for one request.
 	pub max_blocks: u64,
 	/// The share of requests that must be within the bounds, above 0 and below 1.
 	pub min_share_within: f64,
@@ -253,6 +280,7 @@ pub struct Criteria {
 	pub min_samples: usize,
 	/// Clients at once that the concurrent phase needs at least, 2 or more.
 	pub min_clients: u32,
+	/// How old evidence may be, counted from [`Run::measured_at`].
 	pub max_evidence_age_hours: u32,
 	/// How old the last look at the database may be.
 	pub max_environment_age_minutes: u32,
@@ -261,6 +289,7 @@ pub struct Criteria {
 }
 
 impl Criteria {
+	/// Whether each value is within its range. Without that, nothing is proven.
 	#[must_use]
 	pub fn is_valid(&self) -> bool {
 		self.max_latency_ms.is_finite()
@@ -338,21 +367,28 @@ impl Record {
 /// The samples of one phase in short.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
+	/// The phase that the numbers are about.
 	pub phase: Phase,
+	/// How many samples it has.
 	pub samples: usize,
 	/// Those with a complete answer.
 	pub complete: usize,
+	/// Those within the bounds of the criteria.
 	pub within_bounds: usize,
 	/// The true share within the bounds is between these. Each of the two limits holds
 	/// with the confidence that the criteria ask for.
 	pub share_within: [f64; 2],
-	/// Of all samples, however they ended.
+	/// The median time in milliseconds, of all samples, however they ended.
 	pub p50_ms: f64,
+	/// Of 100 samples, 95 took at most so many milliseconds.
 	pub p95_ms: f64,
+	/// Of 100 samples, 99 took at most so many milliseconds.
 	pub p99_ms: f64,
+	/// The longest time in milliseconds.
 	pub max_ms: f64,
+	/// The most statements of one sample.
 	pub max_statements: u32,
-	/// Nothing if a sample doesn't say it.
+	/// The most blocks of one sample. `None` if a sample doesn't say it.
 	pub max_blocks: Option<u64>,
 }
 

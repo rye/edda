@@ -51,6 +51,7 @@ pub struct SystemSearch {
 	/// The start of the name in any letter case. If few systems have such a name,
 	/// all of them are found at any distance within the radius.
 	pub name_prefix: Option<String>,
+	/// Fewest inhabitants.
 	pub min_population: Option<i64>,
 	/// With 0, only systems that are reported to have no inhabitants.
 	pub max_population: Option<i64>,
@@ -70,6 +71,7 @@ pub struct SystemSearch {
 	pub star_classes: Vec<String>,
 	/// Least number of stars, planets and moons that the game counts.
 	pub min_bodies: Option<i16>,
+	/// Largest number of stars, planets and moons that the game counts.
 	pub max_bodies: Option<i16>,
 	/// Somebody in the system reported something within so many hours.
 	pub max_age_hours: Option<i32>,
@@ -87,11 +89,13 @@ pub struct SystemSearch {
 	/// Every one of these signal sources, for example `resource_site_hazardous`,
 	/// `compromised_nav_beacon`, `conflict_zone_high`, `tourist_beacon` or titan.
 	pub signals: Vec<String>,
-	/// Only uninhabited systems within reach of an inhabited one, 15 light-years,
-	/// that could be claimed for colonization. A system with a construction site or
-	/// with a station of an unknown type does not count.
+	/// Only systems that could be claimed for colonization: without known inhabitants or
+	/// stations, and at most 15 light-years from an inhabited one. A construction site or a
+	/// station of an unknown type rules a system out, but a carrier or megaship does not.
 	pub colonizable: bool,
-	/// Adds survey evidence and counts of leads within 30 ly among returned systems.
+	/// Only systems that qualify by how far they were surveyed. Each result then has
+	/// `survey` with the evidence, and with counts of the systems and footfall leads among
+	/// the results within 30 light-years.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub survey: Option<Survey>,
 	/// Any of these states of the public catalog of bodies. Each result then has
@@ -124,6 +128,34 @@ pub struct SystemSearch {
 
 /// Finds the nearest systems.
 ///
+/// Each row of the answer is one system, with what is known about it, for example:
+///
+/// - `address`, `name`, `position_ly` and `distance_ly`
+/// - `population`, `allegiance`, `government`, `economy`, `second_economy` and `security`,
+///   reported at `society_at`
+/// - `controlling_faction`, `factions` with their influence and states, and `conflicts`,
+///   reported at `factions_at`
+/// - `powers`, `power` and `power_state`, reported at `power_at`
+/// - `star_class` of the arrival star, and `body_count`
+/// - `signals`: signal sources, each with the time when it was seen
+/// - `updated_at`: when anybody last reported anything from there. Null for a system that
+///   is known only from plotted routes.
+///
+/// Some filters add an object to each row:
+///
+/// - [`SystemSearch::survey`] adds `survey`. It counts bodies: `classified`, `planets`,
+///   `high_metal_content`, `rocky` (only landable ones), `unmapped`, `footfalls` that may
+///   be the first, and `unknown_claims`. `nearest_rocky` and `nearest_rocky_ls` are about the landable rocky
+///   body closest to the arrival star. `value_cr` is the estimate for the planets, and
+///   `oldest_claim` is the time of the oldest report about maps and footfalls.
+///   `systems_within_30_ly` and `footfalls_within_30_ly` count among the rows of the
+///   answer.
+/// - [`SystemSearch::catalog`] adds `catalog` with `state`, `reported_total`, `cataloged`
+///   and `gap`, and more counts and times for the stars and planets.
+/// - The filters about a departure or a claim add `departure`, the inhabited system to
+///   claim from. If they ask for a claim station, that is in its `claim_station`.
+/// - [`SystemSearch::acquisition_power`] adds `support`, the system of that power.
+///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
 /// [`SearchError::Execution`] if the database fails.
@@ -136,14 +168,15 @@ pub async fn find_systems(
 	find_systems_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
-/// Like [`find_systems`], with caller-owned [`crate::Execution`] continuation state.
+/// Like [`find_systems`], and it can go on where an earlier search ended.
 ///
-/// A resumed execution skips alternative search strategies already attempted. The caller
-/// may retrieve a checkpoint after a successful partial answer.
+/// [`Checkpoint`](crate::Checkpoint) explains how. The filter and the area must be those
+/// of the search that the checkpoint is from.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
+/// [`SearchError::Execution`] if the checkpoint is from another area or if the database
+/// fails. It does not notice another filter.
 pub async fn find_systems_with_execution(
 	db: &mut PgConnection,
 	search: &SystemSearch,

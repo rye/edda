@@ -41,8 +41,11 @@ const MERGE: usize = 1_000;
 /// Bytes of the server's disk that a load leaves free.
 const RESERVE: u64 = 50 << 30;
 
-/// Runs the galaxy store command line.
-/// `input` is the whole command line, including the program name.
+/// Runs one command of the galaxy store: `install`, `load`, `finish`, `merge`, `thin`,
+/// `values` or `size`.
+///
+/// `--help` prints what each does. `input` is the whole command line, including the program
+/// name. The environment variable `DATABASE_URL` says which database to use.
 ///
 /// # Errors
 /// Returns an error if the selected command fails.

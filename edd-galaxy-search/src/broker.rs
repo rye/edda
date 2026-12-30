@@ -18,12 +18,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
-/// The two kinds of technology broker. They offer different catalogs.
+/// The two kinds of technology broker. They offer different things to unlock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BrokerType {
+	/// Unlocks what is built with Guardian technology.
 	Guardian,
+	/// Unlocks what is built with human technology.
 	Human,
 }
 
@@ -35,29 +37,36 @@ pub enum BrokerSource {
 	JournalUnlock,
 }
 
-/// The most stations that reports may name. A strict search then reads the
-/// stations by ID instead of walking the map.
+/// Most stations to put into one [`BrokerReports`].
+///
+/// The search does not check it. A search for one kind of broker can read so many
+/// stations by ID if the time does not suffice to look at the whole radius. With more, it
+/// does not do that, and the answer can stay incomplete.
 pub const MAX_BROKER_STATIONS: usize = 1_000;
 
 /// One report of the kind of a broker.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct BrokerEvidence {
+	/// The kind that was reported.
 	#[serde(rename = "type")]
 	pub broker_type: BrokerType,
+	/// Where the report came from.
 	pub source: BrokerSource,
 	/// When the game showed it, not when it was received or stored.
 	pub observed_at: DateTime<Utc>,
 }
 
+/// How sure the kind of a broker is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrokerStatus {
 	/// The newest report says so, and none as new says otherwise. Older reports
 	/// may disagree; then the verdict is `contradicted`.
 	Verified,
-	/// Nobody reported the kind.
+	/// The [`BrokerReports`] of the caller do not say the kind.
 	Unknown,
-	/// The newest report is older than `max_broker_evidence_age_hours`.
+	/// The newest report is older than
+	/// [`StationSearch::max_broker_evidence_age_hours`](crate::StationSearch::max_broker_evidence_age_hours).
 	Stale,
 	/// Reports as new as each other disagree.
 	Conflicting,
@@ -66,9 +75,11 @@ pub enum BrokerStatus {
 /// What the reports of one broker add up to.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct BrokerVerdict {
-	/// The kind that the newest report says, unless they disagree.
+	/// The kind that the newest report says. `None` without a report, or if the newest
+	/// ones disagree.
 	#[serde(rename = "type")]
 	pub broker_type: Option<BrokerType>,
+	/// How sure [`BrokerVerdict::broker_type`] is.
 	pub status: BrokerStatus,
 	/// When the newest report was made.
 	pub observed_at: Option<DateTime<Utc>>,
@@ -90,6 +101,7 @@ impl BrokerVerdict {
 /// What the row of a station says of its broker, with every report.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct BrokerDetails {
+	/// What the reports add up to. In JSON its fields are beside the others.
 	#[serde(flatten)]
 	pub verdict: BrokerVerdict,
 	/// The age of the newest report at the time of the search. Left out without one.
@@ -102,9 +114,11 @@ pub struct BrokerDetails {
 /// What a row that is not about the station itself says of its broker.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct BrokerSummary {
-	/// The kind that the newest report says, unless they disagree.
+	/// The kind that the newest report says. `None` without a report, or if the newest
+	/// ones disagree.
 	#[serde(rename = "type")]
 	pub broker_type: Option<BrokerType>,
+	/// How sure [`BrokerSummary::broker_type`] is.
 	pub status: BrokerStatus,
 	/// When the newest report was made.
 	pub observed_at: Option<DateTime<Utc>>,
@@ -171,24 +185,34 @@ pub struct ObservedUnlock {
 	pub item: String,
 	/// The name in the language of the game, if the journal has one.
 	pub name: Option<String>,
+	/// When the commander unlocked it, by the time in the journal event.
 	pub observed_at: DateTime<Utc>,
 }
 
 /// What is known of the broker of one station.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct StationBroker {
+	/// The reports of its kind, in any order.
 	pub evidence: Vec<BrokerEvidence>,
 	/// Newest first.
 	pub observed_unlocks: Vec<ObservedUnlock>,
 }
 
-/// Reports of brokers from a private source, by station (market) ID, and how
-/// complete that source is. A search only reads them; they are never part of a
-/// request.
+/// What a caller knows about the kinds of technology brokers.
+///
+/// The catalog knows which stations have a technology broker, but not of which kind. Only
+/// the `TechnologyBroker` event in a commander's journal says it, which the game writes
+/// when the commander unlocks something there. The caller reads these events and passes
+/// them in [`StationSearch::broker_reports`](crate::StationSearch::broker_reports).
+///
+/// Without them, rows say nothing about the kind, and a search for one kind is refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrokerReports {
+	/// What is known about each broker, by the market ID of its station, for at most
+	/// [`MAX_BROKER_STATIONS`].
 	pub stations: BTreeMap<i64, StationBroker>,
-	/// Says how far the source goes. Answers carry it as it is.
+	/// How much of the journal was read, in a form of the caller's choice. The search
+	/// does not use it. The caller can add it to the answer.
 	pub coverage: Value,
 }
 

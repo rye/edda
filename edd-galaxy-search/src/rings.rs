@@ -244,14 +244,21 @@ pub(crate) fn best_sell(markets: Option<&MarketFound>, now: DateTime<Utc>) -> (S
 	)
 }
 
-/// How many of the systems got which answer.
+/// How complete the searches for a buyer were around the systems of the rings.
+///
+/// Each system counts in one of the four numbers. They are named like `sell.status` of a
+/// ring.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SellCoverage {
 	/// Systems with at least one of the rings.
 	pub systems: usize,
+	/// Systems for which the whole sell radius was searched, and a buyer found.
 	pub found: usize,
+	/// Systems for which the whole sell radius was searched without finding a buyer.
 	pub no_sell_in_range: usize,
+	/// Systems for which the time was up halfway. A better buyer, or any, can be missing.
 	pub partial: usize,
+	/// Systems for which no time was left to look for a buyer.
 	pub timeout: usize,
 	/// Whether the sell radius was searched completely around every system.
 	pub complete: bool,

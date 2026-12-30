@@ -1,11 +1,21 @@
-//! Observation-only policy for one authenticated spatial search invocation.
+//! An experiment, not in use: a budget of database time for each account.
 //!
-//! An HTTP adapter supplies a verified account and a workload class. A shell
-//! asks the policy what would happen, executes regardless, and settles its
-//! reservation once. This is not an admission queue: the caller can hold a
-//! database connection throughout a search, so delaying here would be unsafe.
-//! The policy has no production limits, and only tests give the server one:
-//! a deployed server cannot turn this measurement on.
+//! It is only for searches with [`find_systems`](crate::find_systems). Such a search reads
+//! the map in shells around its center, one after the other. For each shell, a [`Shadow`]
+//! records whether a budget would have allowed it. It never delays or refuses anything,
+//! and the search answers the same with and without it.
+//!
+//! Costs are in milliseconds. Before a shell, its cost is estimated from the number of map
+//! cells and taken from two budgets, that of the account and one for all accounts. After
+//! it, the estimate is replaced by the time that the shell took. Each budget fills up
+//! again with time, up to its capacity. It can fall below zero.
+//!
+//! To try it, make a [`Shadow`] with [`Limits`], and pass the [`Workload`] of
+//! [`Shadow::systems`] to
+//! [`Execution::with_systems_observer`](crate::Execution::with_systems_observer). Then
+//! read [`Shadow::report`]. Only tests do so.
+//
+// It must not delay a shell here, because the search holds a database connection.
 
 use std::{
 	collections::{HashMap, VecDeque},
@@ -14,13 +24,13 @@ use std::{
 	time::{Duration, Instant},
 };
 
-/// A verified account identity. Keep it private to the policy; it is never
-/// included in debugging or report output.
+/// An account whose searches are recorded. Neither a [`Report`] nor debug output shows it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Account([u8; 16]);
 
 impl Account {
-	/// Construct from an account identifier already verified by authorization.
+	/// Makes one from the ID of an account. The caller has checked before that the request
+	/// is from that account.
 	#[must_use]
 	pub const fn verified(id: [u8; 16]) -> Self {
 		Self(id)
@@ -33,142 +43,149 @@ impl fmt::Debug for Account {
 	}
 }
 
-/// Policy limits for a synthetic shadow experiment, not production defaults.
-/// Cost is expressed in estimated or measured milliseconds of SQL-facing work.
+/// The budgets and limits that a [`Shadow`] assumes.
+///
+/// Every number must be above 0, and no limit for all accounts may be below the one for a
+/// single account. There are no recommended values.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-	/// Burst capacity per account in millisecond cost units.
+	/// The most that the budget of one account can hold, in milliseconds.
 	pub account_capacity_ms: u32,
-	/// Burst capacity across tracked accounts and overflow.
+	/// The most that the budget for all accounts can hold, in milliseconds.
 	pub global_capacity_ms: u32,
-	/// Number of cost units per second that each account replenishes.
+	/// How many milliseconds the budget of one account gets back each second.
 	pub account_refill_ms_per_second: u32,
-	/// Number of cost units per second the shared budget replenishes.
+	/// How many milliseconds the budget for all accounts gets back each second.
 	pub global_refill_ms_per_second: u32,
-	/// Estimated millisecond cost per cell (not a calibrated CPU estimate).
+	/// The estimated cost of one map cell in milliseconds.
 	pub cost_per_cell_ms: u32,
-	/// Hypothetically allow this many operations at once per account.
+	/// How many shells of one account may be read at once.
 	pub account_concurrency: u32,
-	/// Hypothetically allow this many operations globally.
+	/// How many shells of all accounts may be read at once.
 	pub global_concurrency: u32,
-	/// The maximum number of separately tracked accounts.
+	/// How many accounts get a budget of their own, 1 to 4096. Others share one, see
+	/// [`Decision::TrackingFull`].
 	pub accounts: usize,
-	/// The maximum number of recent, identity-free operation receipts retained.
+	/// How many receipts [`Report::recent`] keeps, 1 to 4096.
 	pub receipts: usize,
-	/// Treat observed connection wait at or above this value as pressure.
+	/// If a request waited at least so long for its database connection, the database
+	/// counts as too busy, see [`Decision::Pressure`].
 	pub pressure_after_pool_wait: Duration,
 }
 
-/// The hypothetical decision at the time a shell would ask to start.
-/// No decision is enforced by a shadow observer.
+/// What the budgets would have decided just before a shell was read.
+///
+/// The shell is read in any case. If several reasons apply, the first counts in this
+/// order: `Deadline`, `TrackingFull`, `Pressure`, `AccountBusy`, `AccountBudget`,
+/// `GlobalBusy`, `GlobalBudget`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
-	/// Estimated work fits the current policy.
+	/// The shell would have been allowed.
 	Eligible,
-	/// This account has insufficient replenished budget.
+	/// The budget of the account has less than the estimate.
 	AccountBudget,
-	/// The global budget is insufficient.
+	/// The budget for all accounts has less than the estimate.
 	GlobalBudget,
-	/// This account has too much overlapping work.
+	/// As many shells of the account as allowed are being read.
 	AccountBusy,
-	/// Globally too much work overlaps.
+	/// As many shells of all accounts as allowed are being read.
 	GlobalBusy,
-	/// The invocation waited long for its connection. It waits only once, so
-	/// this then applies to every later shell, unless a deadline or the
-	/// tracking limit decides first.
+	/// The request waited too long for its database connection. It waits only once, so
+	/// this is then the same for all its shells.
 	Pressure,
-	/// The estimate exceeds the remaining search budget.
+	/// The estimate is more than the time that the search has left.
 	Deadline,
-	/// The account exceeded tracking capacity; it shares the overflow budget.
+	/// [`Limits::accounts`] others have a budget already. This account shares one budget
+	/// with all others that came too late.
 	TrackingFull,
 }
 
-/// Outcome of a single shell attempt. Abandonment records elapsed local work,
-/// not proof that the database stopped executing.
+/// How the reading of a shell ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-	/// The complete shell was read.
+	/// The whole shell was read.
 	Complete,
-	/// The SQL read ended before the shell was complete.
+	/// The time was up before the whole shell was read.
 	Partial,
-	/// The shell could not be read.
+	/// The database failed.
 	Error,
-	/// The future was dropped before returning a result.
+	/// The caller dropped the search. The database may still have worked on the shell for
+	/// a while.
 	Abandoned,
 }
 
-/// Whose workload this is; guest, owner and background callers are not
-/// currently observed by this pilot.
+/// What kind of search a receipt is about. There is only one kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-	/// A foreground systems shell walk from a verified account.
+	/// A search for systems that somebody with an account waits for.
 	AuthenticatedSystems,
 }
 
-/// One operation receipt, with process-local invocation/operation numbers
-/// for correlation but no account, coordinates, filter, or query text.
+/// What was recorded about one shell. It says nothing about the account or the request.
 #[derive(Clone, Debug)]
 pub struct Receipt {
-	/// Which limited workload produced the receipt.
+	/// What kind of search it was.
 	pub class: Class,
-	/// Process-local invocation sequence, never an account identifier.
+	/// The number of the search, counted from 1 by each [`Shadow`].
 	pub execution: u64,
-	/// The shell number within that invocation.
+	/// The number of the shell within that search, from 1.
 	pub operation: u64,
-	/// The proposed eligibility immediately before the shell ran.
+	/// What the budgets would have decided.
 	pub decision: Decision,
-	/// Estimated cost units reserved.
+	/// The estimated cost, which was taken from the budgets before the shell was read.
 	pub estimated_ms: u64,
-	/// SQL-facing wall time, rounded up to at least one millisecond.
+	/// The time until the shell was read, as the caller saw it, at least 1. It includes
+	/// the network and the start and end of the transaction.
 	pub measured_ms: u64,
-	/// Policy settlement cost. SQL of an abandoned shell may go on until its
-	/// statement timeout, so that is charged as the time which the shell had
-	/// at its start, or as the measured time if that is longer.
+	/// What the budgets paid in the end.
+	///
+	/// It is the measured time. The database can go on with an abandoned shell until its
+	/// time limit, so for one of these it is at least the time that the search had left
+	/// when the shell began.
 	pub charged_ms: u64,
-	/// Number of cells supplied to the bounded shell query.
+	/// The number of map cells in the shell.
 	pub cells: usize,
-	/// One query attempt; transaction setup/teardown are included in elapsed
-	/// SQL-facing wall time and not counted again as independent work units.
+	/// Always 1, because one statement reads a shell.
 	pub statements: u32,
-	/// How the operation ended.
+	/// How the reading ended.
 	pub outcome: Outcome,
-	/// Pool wait of the whole request so far, not charged. An HTTP search takes
-	/// one connection, so all its receipts have the same wait.
+	/// How long the request had waited for a database connection until then. `None` if
+	/// that was not measured, see [`pool_wait`](crate::measure::pool_wait). The budgets do
+	/// not pay for it.
 	pub pool_wait: Option<Duration>,
-	/// Always zero for this observation-only pilot.
+	/// Always zero, because nothing is delayed.
 	pub admission_wait: Duration,
 }
 
-/// Bounded observational report. Recent receipts are a ring, not an audit log.
-/// Totals are maintained even when old receipts are overwritten.
+/// What a [`Shadow`] has recorded so far. The sums are about all shells that ended.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-	/// Settled shell attempts.
+	/// How many shells ended.
 	pub operations: u64,
-	/// Attempted SQL reads across settled shell operations.
+	/// The sum of [`Receipt::statements`].
 	pub statements: u64,
-	/// Total reserved cost units.
+	/// The sum of [`Receipt::estimated_ms`].
 	pub estimated_ms: u64,
-	/// Observed SQL-facing wall cost across settled attempts.
+	/// The sum of [`Receipt::measured_ms`].
 	pub measured_ms: u64,
-	/// Total policy charge, including conservative abandonment cost.
+	/// The sum of [`Receipt::charged_ms`].
 	pub charged_ms: u64,
-	/// Attempts whose callers dropped the search future.
+	/// How many shells the caller abandoned.
 	pub abandoned: u64,
-	/// Attempts that shadow would not admit immediately.
+	/// How many shells were not [`Decision::Eligible`]. They were read all the same.
 	pub refused_by_shadow: u64,
-	/// Locally observed operations not yet settled (not actual SQL capacity).
+	/// How many shells are being read now.
 	pub active: u32,
-	/// Number of separately tracked account slots.
+	/// How many accounts have a budget of their own now. One whose budget is full again is
+	/// forgotten when the next shell begins.
 	pub tracked_accounts: usize,
-	/// Recent receipts (oldest first). Never contains an account identity.
+	/// The newest receipts, the oldest of them first, at most [`Limits::receipts`].
 	pub recent: VecDeque<Receipt>,
 }
 
-/// Shared in-process shadow policy.
+/// The budgets of all accounts, and what was recorded.
 ///
-/// No policy thresholds are implicit. All bookkeeping uses a short synchronous section;
-/// no async wait or admission gate is introduced while the search holds its connection.
+/// A clone shares them with the original. They are only in the memory of this process.
 #[derive(Clone)]
 pub struct Shadow(Arc<Inner>);
 
@@ -241,11 +258,10 @@ fn milliseconds(duration: Duration) -> u64 {
 }
 
 impl Shadow {
-	/// Construct an explicitly configured experiment.
+	/// Starts to record, with full budgets.
 	///
 	/// # Errors
-	/// Refuses invalid bounds and capacities that would make the policy
-	/// impossible or its memory unbounded.
+	/// Returns an error if the limits break a rule of [`Limits`].
 	pub fn new(limits: Limits) -> anyhow::Result<Self> {
 		anyhow::ensure!(
 			limits.account_capacity_ms > 0
@@ -277,7 +293,7 @@ impl Shadow {
 		self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
-	/// Snapshot only bounded, privacy-safe observations, never account keys.
+	/// What was recorded so far.
 	#[must_use]
 	pub fn report(&self) -> Report {
 		let state = self.state();
@@ -286,8 +302,8 @@ impl Shadow {
 		report
 	}
 
-	/// Begin observing one authenticated invocation. No work is reserved until
-	/// the invocation begins a shell; dropping it beforehand costs nothing.
+	/// Starts to record one search for systems of an account. It costs nothing before the
+	/// first shell.
 	#[must_use]
 	pub fn systems(&self, account: Account) -> Workload {
 		let execution = {
@@ -431,9 +447,10 @@ impl Shadow {
 	}
 }
 
-/// Explicit observation context for one invocation. This is not a checkpoint;
-/// resuming a search creates a new workload invocation, not a second charge
-/// for the previous invocation's finished work.
+/// One search that a [`Shadow`] records.
+///
+/// If a search goes on later from a [`Checkpoint`](crate::Checkpoint), make another one for
+/// the rest.
 #[derive(Debug)]
 pub struct Workload {
 	shadow: Shadow,

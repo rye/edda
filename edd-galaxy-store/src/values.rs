@@ -166,9 +166,12 @@ pub(crate) async fn merge_values(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
-/// Stores the values of all bodies that were stored before values were, or with
-/// another formula. It goes through the table in steps, says how far it is, and
-/// goes on where it stopped.
+/// Stores the estimated credits of the bodies that were stored before there were values,
+/// or with another formula.
+///
+/// Merges store the values themselves, and [`finish_load`](crate::finish_load) calls this.
+/// So it is needed only after an update of the program. It goes through the table in steps,
+/// prints its progress to standard error, and goes on where it stopped.
 ///
 /// # Errors
 /// Returns an error if a statement fails. The steps before are done then.

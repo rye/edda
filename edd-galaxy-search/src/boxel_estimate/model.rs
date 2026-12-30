@@ -12,7 +12,7 @@ use edd_galaxy_model::address::Cube;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Changes with every change of the numbers that the same records give.
+/// The version of the calculation, as in [`Estimates::model`](super::Estimates::model).
 pub const MODEL: u32 = 1;
 
 /// Numbers that the share of the whole window counts for in the share of one boxel.
@@ -108,10 +108,13 @@ pub(super) fn reach(size: u8) -> [u16; 3] {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Outcome {
+	/// There is an estimate, which can still have a low [`Confidence`].
 	Estimated(Estimate),
 	/// The records were read, and they do not say enough.
 	Insufficient {
+		/// What was missing for an estimate.
 		reason: Reason,
+		/// What there was to go by.
 		evidence: Evidence,
 	},
 	/// The records were not read, so nothing is known, not even what is reported.
@@ -131,17 +134,20 @@ pub enum Reason {
 	Unbounded,
 }
 
-/// An estimate, with the interval that should have the truth in it four times out of
-/// five.
+/// An estimated number, with the interval that should have the truth in it four times out
+/// of five.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Range {
 	/// The mean of the distribution. Means of different boxels can be added.
 	pub expected: f64,
-	/// The 10% and the 90% quantile. They cannot be added.
+	/// The 10% quantile: the truth should be lower one time in ten. Quantiles of
+	/// different boxels cannot be added.
 	pub low: u64,
+	/// The 90% quantile: the truth should be higher one time in ten.
 	pub high: u64,
 }
 
+/// How many systems of one boxel are not known.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Estimate {
 	/// Systems with a higher number than any known one, so without the gaps in the
@@ -149,13 +155,18 @@ pub struct Estimate {
 	pub beyond_numbers: Range,
 	/// The gaps and `beyond_numbers`: every system that is not known.
 	pub additional: Range,
+	/// How far to trust the numbers.
 	pub confidence: Confidence,
+	/// What the estimate goes by.
 	pub evidence: Evidence,
 }
 
+/// How far to trust an estimate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
+	/// There is enough evidence nearby, and the known numbers of the boxel fit in with
+	/// it.
 	Supported,
 	/// Little evidence, or a known number that does not fit in with the neighbors.
 	Low,

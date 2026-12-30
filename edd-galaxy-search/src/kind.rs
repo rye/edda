@@ -2,25 +2,49 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
-/// A search near a point. Its text is the name in requests, stored evidence and reports.
+/// A kind of search near a point.
+///
+/// Its text is the name in requests, in stored evidence and in reports, for example
+/// `carrier-materials`. Each kind has its own type of filter and its own function.
 // In the order of their names, which reports are sorted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SearchKind {
+	/// [`find_bodies`](crate::find_bodies) with a [`BodySearch`](crate::BodySearch).
 	Bodies,
+	/// [`find_carrier_materials`](crate::find_carrier_materials) with a
+	/// [`CarrierMaterialSearch`](crate::CarrierMaterialSearch).
 	CarrierMaterials,
+	/// [`find_changes`](crate::find_changes) with a
+	/// [`ChangeSearch`](crate::ChangeSearch).
 	Changes,
+	/// [`find_colonies`](crate::find_colonies) with a
+	/// [`ColonySearch`](crate::ColonySearch).
 	Colonies,
+	/// [`search_hotspots`](crate::search_hotspots) with a
+	/// [`HotspotSearch`](crate::HotspotSearch).
 	Hotspots,
+	/// [`find_markets`](crate::find_markets) with a
+	/// [`MarketSearch`](crate::MarketSearch).
 	Markets,
+	/// [`search_materials`](crate::search_materials) with a
+	/// [`MaterialSearch`](crate::MaterialSearch).
 	Materials,
+	/// [`find_opportunities`](crate::find_opportunities) with a
+	/// [`OpportunitySearch`](crate::OpportunitySearch).
 	Opportunities,
+	/// [`find_stations`](crate::find_stations) with a
+	/// [`StationSearch`](crate::StationSearch).
 	Stations,
+	/// [`find_systems`](crate::find_systems) with a
+	/// [`SystemSearch`](crate::SystemSearch).
 	Systems,
+	/// [`find_trades`](crate::find_trades) with a [`TradeSearch`](crate::TradeSearch).
 	Trades,
 }
 
 impl SearchKind {
+	/// Every kind, in the order of their names.
 	pub const ALL: [Self; 11] = [
 		Self::Bodies,
 		Self::CarrierMaterials,
@@ -53,11 +77,15 @@ impl SearchKind {
 		}
 	}
 
-	/// How the search looks for its rows, as a number that evidence is tied to.
+	/// The number of the way in which the search looks for its rows.
 	///
-	/// Raise the number when a change can alter what its requests cost: other statements,
-	/// steps, strategies, limits or a new index. All evidence for the kind is void from
-	/// then on, until somebody measures again.
+	/// It changes when the search works in another way. Measurements that
+	/// [`qualify`](crate::qualify) has of the kind count only for the number that they
+	/// were made with.
+	//
+	// Raise the number when a change can alter what a request costs: other statements,
+	// steps, strategies, limits or a new index. All evidence for the kind is void from
+	// then on, until somebody measures again.
 	#[must_use]
 	pub const fn strategy_revision(self) -> u32 {
 		match self {
@@ -76,8 +104,10 @@ impl SearchKind {
 		}
 	}
 
-	/// Whether the search is one walk from the inside out, so that it can go on where it
-	/// stopped. [`obstacle`](crate::obstacle) says whether a filter allows that too.
+	/// Whether a search of this kind can go on where an earlier one ended, see
+	/// [`Checkpoint`](crate::Checkpoint).
+	///
+	/// Some filters prevent it. [`obstacle`](crate::obstacle) says that for one request.
 	#[must_use]
 	pub const fn is_resumable(self) -> bool {
 		match self {

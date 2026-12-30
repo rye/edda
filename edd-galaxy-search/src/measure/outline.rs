@@ -60,11 +60,13 @@ struct Row {
 pub enum Winner {
 	/// Neither answer has a row.
 	Nothing,
+	/// The same row, and nothing else was found near it.
 	Same,
 	/// The same row, with something else found near it.
 	SameWithOtherDetails,
 	/// The first answer had no row.
 	Appeared,
+	/// The first answer had another row. Also if the later one has none.
 	Replaced,
 }
 
@@ -78,11 +80,15 @@ pub struct Difference {
 	/// Whether the later search looked farther. In several lists, whether one did
 	/// and none looked less far.
 	pub looked_farther: bool,
+	/// What became of the best row. Of several lists, the greatest change.
 	pub winner: Winner,
+	/// Rows that only the later answer has, of all lists together.
 	pub new_rows: usize,
+	/// Rows that only the first answer has, of all lists together.
 	pub gone_rows: usize,
 	/// Rows of both answers with something else found near them.
 	pub other_details: usize,
+	/// How many rows each answer has, of all lists together.
 	pub rows: Both<usize>,
 	/// Whether the later answer has as many rows as it may have, so that more
 	/// matches can exist than it shows.
@@ -94,7 +100,9 @@ pub struct Difference {
 /// A number of the first answer and the same one of the later answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Both<T> {
+	/// From the first answer.
 	pub first: T,
+	/// From the later answer.
 	pub later: T,
 }
 

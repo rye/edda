@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 /// Where a claim about collecting materials comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Source {
+	/// The title of the page.
 	pub title: &'static str,
+	/// The address of the page on the web.
 	pub url: &'static str,
 	/// The date the source shows, `YYYY-MM-DD`.
 	pub published: &'static str,
@@ -18,14 +20,23 @@ pub struct Source {
 	pub game_version: Option<&'static str>,
 }
 
-/// A historical prospecting model, not a measured drop probability.
+/// How to estimate the share of a material among everything that drops at one kind of
+/// site.
+///
+/// It is a historical model from players, not a measured probability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Pool {
+	/// What to shoot or collect there, for example "Crystalline Fragments".
 	pub name: &'static str,
+	/// The kind of site that has it.
 	pub found_at: &'static str,
+	/// The materials that can drop, by the names that searches use.
 	pub members: &'static [&'static str],
+	/// How the share is calculated, as a sentence for people.
 	pub rule: &'static str,
+	/// Where the model comes from.
 	pub sources: &'static [Source],
+	/// What to keep in mind, as sentences for people.
 	pub caveats: &'static [&'static str],
 }
 
@@ -64,13 +75,17 @@ pub(crate) fn pool_of(material: &str) -> Option<&'static Pool> {
 /// A place where a player reported collecting a material.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Farm {
+	/// The raw material, by the name that searches use, for example `selenium`.
 	pub material: &'static str,
+	/// The name of the system.
 	pub system: &'static str,
+	/// The name of the body.
 	pub body: &'static str,
 	/// Latitude and longitude in degrees, where the report starts.
 	pub coordinates: Option<[f64; 2]>,
-	/// A landmark visible from orbit, and headings to follow from the start.
+	/// A landmark visible from orbit.
 	pub landmark: Option<&'static str>,
+	/// Which way to go from the start, as a sentence for people.
 	pub headings: Option<&'static str>,
 	/// What to shoot or pick up.
 	pub method: &'static str,
@@ -78,6 +93,7 @@ pub struct Farm {
 	pub also_drops: &'static [&'static str],
 	/// What the report says one visit gave, in its own words.
 	pub reported_yield: Option<&'static str>,
+	/// Where the report was published.
 	pub source: Source,
 }
 

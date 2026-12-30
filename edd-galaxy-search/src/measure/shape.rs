@@ -4,9 +4,11 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// Whether a request for a search can be answered without a commander's
-/// journal. This is only for comparisons that omit private enrichment. It grants
-/// no access to the original handler or its response.
+/// Whether a second search can give the same answer to a request without knowing the
+/// commander.
+///
+/// `body` is the request as JSON. It must name its place, and no filter may need the
+/// commander's journal. The answer is also `false` if the request cannot be read.
 #[must_use]
 pub fn can_compare(kind: SearchKind, body: &[u8]) -> bool {
 	fn of<T: DeserializeOwned + Serialize + Default>(body: &[u8]) -> Option<bool> {
@@ -49,12 +51,14 @@ pub struct Shape {
 	pub order: &'static str,
 	/// Light-years, up to and including the second number.
 	pub radius_ly: &'static str,
+	/// How many rows were asked for, as a band with both numbers included, such as
+	/// `11-20`, or `invalid`.
 	pub limit: &'static str,
 }
 
 impl Shape {
-	/// Reads a request for a search. Returns nothing if it cannot be
-	/// read, and then the search refuses it too.
+	/// Reads the shape of a request, which is JSON. Returns `None` if it cannot be read,
+	/// and then the search refuses it too.
 	#[must_use]
 	pub fn read(kind: SearchKind, body: &[u8]) -> Option<Self> {
 		by_kind!(kind, Filter => Self::of::<Filter>(kind, body))

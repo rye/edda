@@ -1,7 +1,15 @@
 //! Whether a request is known to be quick, before it runs.
 //!
+//! An operator measures some requests, and keeps the results as [`Run`]s in a [`Book`]. The
+//! example `qualification` of this crate does that. Then, for each request:
+//!
+//! 1. Read the present state of the database with [`Environment::read`], or use a recent
+//!    one.
+//! 2. Call [`classify`] with the request, the book, the state and the [`Criteria`].
+//! 3. Look at the [`Verdict`]. If the request is quick, [`Candidate::find`] runs it.
+//!
 //! [`classify`] compares a request with measurements of the very same question near
-//! the same place. It reads no database and starts no search. Whatever was not
+//! the same place. It reads no database and starts no search itself. Whatever was not
 //! measured, or was measured under other conditions, stays without evidence: a
 //! request never counts as quick because a similar one is.
 //!
@@ -33,23 +41,28 @@ use evidence::{Breach, Judged};
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
+	/// Which search it is.
 	pub kind: SearchKind,
 	/// All fields of the filter, the order of the rows and nested filters included.
 	pub filter: Value,
+	/// How far it looks, in light-years.
 	pub radius_ly: f64,
+	/// The most rows in the answer.
 	pub limit: usize,
 }
 
-/// A request that evidence can be about.
+/// A request that evidence can be about: it has a position, and needs nothing of a
+/// commander.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
+	/// The request without its place.
 	pub question: Question,
 	/// Light-years from Sol.
 	pub center: [f64; 3],
 }
 
 impl Candidate {
-	/// Reads a request as clients send it.
+	/// Reads a request as clients send it, the JSON of an [`Around`].
 	///
 	/// # Errors
 	/// Returns why there can't be evidence about it.
@@ -93,6 +106,8 @@ impl Candidate {
 	/// Searches with exactly what a decision was about. Nothing from a commander's
 	/// journal is added, and the rows say nothing of the kind of technology brokers,
 	/// which only such a journal knows.
+	///
+	/// Give it [`DEFAULT_TIME`], because a decision is about searches with that limit.
 	///
 	/// # Errors
 	/// Returns [`SearchError::Refused`] if the request makes no sense, for example
@@ -228,7 +243,7 @@ pub enum Reason {
 	EvidenceOutOfDate,
 	/// The search looks for its rows in another way now.
 	StrategyChanged,
-	/// Searches have another time limit now.
+	/// It was measured with another time limit than [`DEFAULT_TIME`].
 	TimeLimitChanged,
 	/// The present state of the database is not known, or was read too long ago.
 	EnvironmentUnknown,
@@ -246,6 +261,8 @@ pub enum Reason {
 	PhaseMissing,
 	/// Fewer clients at once were measured than required.
 	TooFewClients,
+	/// A phase has fewer samples than required. Or all of them are within the bounds, but
+	/// they are too few to be as sure as required.
 	TooFewSamples,
 	/// Some samples don't say how many blocks they read.
 	WorkNotMeasured,
@@ -254,6 +271,11 @@ pub enum Reason {
 }
 
 impl Reason {
+	/// What the reason says about the cost.
+	///
+	/// [`Reason::Measured`] proves that the request is quick. [`Reason::TooSlow`],
+	/// [`Reason::Unfinished`], [`Reason::TooManyStatements`] and
+	/// [`Reason::TooManyBlocks`] prove that it is not. With any other nobody knows.
 	#[must_use]
 	pub fn verdict(self) -> Verdict {
 		match self {
@@ -269,7 +291,9 @@ impl Reason {
 /// The answer to whether a request is known to be quick.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Decision {
+	/// What is known about the cost.
 	pub verdict: Verdict,
+	/// Why the verdict is so.
 	pub reason: Reason,
 	/// When the evidence was measured that decided this.
 	pub measured_at: Option<DateTime<Utc>>,
@@ -297,6 +321,7 @@ impl From<Reason> for Decision {
 /// The world that a decision is made in.
 #[derive(Clone, Copy, Debug)]
 pub struct Present<'a> {
+	/// The time of the decision, by which the age of evidence counts.
 	pub at: DateTime<Utc>,
 	/// What the database that would answer looks like. Without it nothing is proven.
 	pub environment: Option<&'a Environment>,

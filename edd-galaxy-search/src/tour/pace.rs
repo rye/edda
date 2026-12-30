@@ -8,11 +8,14 @@ const ENOUGH: usize = 10;
 /// To aim the probes at a planet until it is mapped.
 const PROBES: f64 = 90.0;
 
-/// Seconds that something probably takes, with a low and a high estimate.
+/// An estimate of how many seconds something takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Seconds {
+	/// If it goes well.
 	pub low: f64,
+	/// The best estimate.
 	pub likely: f64,
+	/// If it goes slowly.
 	pub high: f64,
 }
 
@@ -60,9 +63,10 @@ pub struct PaceSamples {
 	pub landings: Vec<f64>,
 }
 
+/// How long a commander once took to fly to a planet and map it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapSample {
-	/// From the arrival star to the planet.
+	/// Light-seconds from the arrival star to the planet.
 	pub distance_ls: f64,
 	/// To fly there and map it.
 	pub seconds: f64,
@@ -71,11 +75,14 @@ pub struct MapSample {
 /// One number of the pace, and where it comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Rate {
+	/// The low, likely and high number. The field of [`Pace`] says what they count. In
+	/// JSON they are beside the other fields.
 	#[serde(flatten)]
 	pub value: Seconds,
 	/// Samples in the commander's journal.
 	pub samples: usize,
-	/// Whether it is the median of those. If not, it is a guess.
+	/// Whether the numbers are from those: the median, and the middle half as low and high.
+	/// If not, they are a guess.
 	pub is_own: bool,
 }
 
@@ -103,6 +110,9 @@ impl Rate {
 }
 
 /// How fast a commander is.
+///
+/// Each rate is from their own journal if that has at least ten samples of it. Until then
+/// it is a guess that is the same for everybody.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Pace {
 	/// Seconds from one jump to the next.

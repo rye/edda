@@ -73,12 +73,15 @@ pub enum OpportunityKind {
 }
 use OpportunityKind as Kind;
 
-/// Whom the player supports and whom they oppose.
+/// Whom the player supports and whom they oppose. It needs at least one name, and at most
+/// 40 in all.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct OpportunitySearch {
+	/// Whom to help. A name cannot also be in `oppose`.
 	pub support: Causes,
+	/// Whom to hinder. A name cannot also be in `support`.
 	pub oppose: Causes,
 	/// Only these kinds. If left out, all.
 	pub kinds: Vec<OpportunityKind>,
@@ -160,14 +163,16 @@ pub struct Opportunities {
 	pub rows: Vec<Value>,
 	/// Whether the rows are the best of those within the radius.
 	pub search_complete: bool,
-	/// Nothing is missing that is nearer than this, as far as somebody reported it. It is
-	/// the smaller one of the next two.
+	/// How far from the center everything was compared, in light-years. It is the smaller
+	/// one of the next two.
 	pub searched_radius_ly: f64,
 	/// How far the systems of powers were compared, if the request asks for any.
 	pub powers_radius_ly: Option<f64>,
 	/// How far minor factions were compared, if the request names any or a superpower.
 	pub factions_radius_ly: Option<f64>,
+	/// How many systems were compared, and how many of them could not be judged.
 	pub looked_at: LookedAt,
+	/// The week of Powerplay by which the rows were judged.
 	pub powerplay_cycle: PowerplayCycle,
 }
 
@@ -183,15 +188,41 @@ pub struct LookedAt {
 	pub outdated: usize,
 }
 
-/// Powerplay counts what players did once a week.
+/// One week of Powerplay, after which the game counts what players did for the powers.
+///
+/// The weeks change on Thursday at 07:00 UTC. Which week it is follows from the time that
+/// the search goes by, not from a report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PowerplayCycle {
+	/// When the week began.
 	pub started_at: DateTime<Utc>,
+	/// When it ends and the next one begins.
 	pub ends_at: DateTime<Utc>,
 }
 
 /// Finds what a player can do for those they support and against those they oppose, the
 /// most urgent first.
+///
+/// Each row of the answer is one thing to do in one system. The fields:
+///
+/// - `address`, `name`, `position_ly`, `distance_ly`, `population`, `allegiance`,
+///   `controlling_faction`, `power`, `power_state` and `powers` of the system
+/// - `kind`: an [`OpportunityKind`]
+/// - `score`: how urgent it is, less for systems that are far away. It decides the order.
+/// - `helps` and `hinders`: objects with `type` and `name`, from the names of the request
+/// - `why`: the facts behind it, which differ by kind. For a system of a power these are
+///   for example `state`, `next_state` and `progress_percent`, and for a conflict
+///   `work_for` and `against`.
+/// - `actions`: words for what to do, for example `bounties`
+/// - `certainty`: `possible`, `likely` or `reported`
+/// - `reported_at`: when somebody reported these facts
+/// - `outdated`: whether that is before the last change of the game, as
+///   [`OpportunitySearch::include_outdated`] explains. Such rows come last.
+/// - `details_missing`: true if the time was up before the names and the facts of the
+///   system were read. Left out otherwise.
+///
+/// The time by the clock of this computer decides what is outdated. To give another time,
+/// use [`find_opportunities_at`].
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

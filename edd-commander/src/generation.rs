@@ -4,6 +4,8 @@ use crate::{Checkpoint, CheckpointBounds, GenerationState, read_profile};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
+/// Like [`save_checkpoint`], but only for versions that this program supports.
+///
 /// # Errors
 ///
 /// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
@@ -25,6 +27,8 @@ pub struct RuntimeContext {
 	pub received_through: u64,
 	pub transport_gap: bool,
 }
+/// Reads the active checkpoint, or `None` if no generation is active.
+///
 /// # Errors
 ///
 /// Returns an error if the checkpoint is unavailable, violates its bounds, or cannot be read
@@ -55,6 +59,8 @@ pub async fn read_runtime_context(
 	}))
 }
 
+/// Creates a generation for a version of the parser and of the reducer.
+///
 /// # Errors
 ///
 /// Returns an error if the database rejects or cannot create the requested generation.
@@ -87,6 +93,8 @@ pub async fn new_generation(
 		}
 	}
 }
+/// Saves the next checkpoint of a generation, if the stored one ends at `previous`.
+///
 /// # Errors
 ///
 /// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
@@ -219,6 +227,8 @@ async fn activate_inner(
 	}
 }
 
+/// Makes a generation the active one, if `expected` is still active.
+///
 /// # Errors
 ///
 /// Returns an error if the requested generation cannot be activated with the current
@@ -230,6 +240,8 @@ pub async fn activate_generation(
 ) -> Result<Value> {
 	activate_inner(db, generation, expected, false).await
 }
+/// Like [`activate_generation`], but only for versions that this program supports.
+///
 /// # Errors
 ///
 /// Returns an error if the requested generation cannot be activated with the current

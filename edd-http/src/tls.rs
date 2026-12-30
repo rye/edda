@@ -75,6 +75,8 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 	}
 }
 impl TlsConfig {
+	/// Reads a certificate chain and its private key for TLS.
+	///
 	/// # Errors
 	/// Returns an error for invalid TLS timeouts or unreadable, unsafe, oversized, or invalid
 	/// certificate and key files.

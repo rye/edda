@@ -121,6 +121,8 @@ fn digest(text: &str) -> bool {
 			.all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 impl BackupSnapshot {
+	/// Checks that the parts of the snapshot fit together.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the backup policy or proof falls outside its required scope or bounds.
@@ -248,7 +250,9 @@ fn absorb(hash: &mut Sha256, value: &Value) -> Result<()> {
 	Ok(())
 }
 
-/// Verifies a backup archive against the commander state of the database.
+/// Checks that a locked raw journal archive and the commander state in the database agree.
+///
+/// With `expected_restore_marker`, the archive must be a restored copy with that marker.
 ///
 /// The caller retains its exact store.lock descriptor and controls the outer exported
 /// snapshot. This port adds the commander transaction fence and never changes state,

@@ -616,6 +616,8 @@ pub struct ConstructionSourcesQuery {
 }
 
 impl ConstructionSourcesQuery {
+	/// Checks the limits, the filters and the depot of the query.
+	///
 	/// # Errors
 	/// Returns an error if a bound, filter or depot selector is invalid.
 	pub fn validate(&self) -> anyhow::Result<()> {
@@ -641,6 +643,8 @@ impl ConstructionSourcesQuery {
 }
 
 impl ConstructionHaulQuery {
+	/// Checks the cargo capacity, the limits and the depot of the query.
+	///
 	/// # Errors
 	/// Returns an error if the cargo capacity, freshness bound, or depot selector is invalid.
 	pub fn validate(&self) -> anyhow::Result<()> {

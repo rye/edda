@@ -4,6 +4,8 @@ use edd_catalog::ResourceCounts;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 
+/// Reports the size of the database and its tables as JSON, with exact counts on request.
+///
 /// # Errors
 /// Returns an error if storage counters or optional exact catalog counts cannot be queried.
 pub async fn storage(db: &mut PgConnection, exact_catalog_counts: bool) -> Result<Value> {

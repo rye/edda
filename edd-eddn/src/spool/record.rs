@@ -20,6 +20,8 @@ impl std::fmt::Debug for Record {
 }
 
 impl Record {
+	/// Encodes a message as the queue stores it, with its checksum.
+	///
 	/// # Errors
 	/// Returns an error if the record cannot be encoded or the timestamp precedes the Unix epoch.
 	pub fn encode(value: &Value, received_at: SystemTime) -> Result<Self> {

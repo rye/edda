@@ -350,9 +350,12 @@ impl Ledger {
 		Ok(())
 	}
 
-	/// Refuse a queue that this ledger and `ack` do not describe, such as an
-	/// older copy restored beside them. Capture numbers such a copy's new
+	/// Refuses a queue that this ledger and `ack` do not describe.
+	///
+	/// That can be an older copy restored beside them. Capture numbers such a copy's new
 	/// messages with sequences that are already acknowledged and recorded.
+	///
+	/// A legacy queue is not checked.
 	///
 	/// # Errors
 	/// Returns an error if the queue is another one or cannot be read.

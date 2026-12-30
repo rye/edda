@@ -41,6 +41,8 @@ fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
 	);
 	Ok(serde_json::from_slice(&bytes)?)
 }
+/// Runs a command for a parser upgrade, and returns its report.
+///
 /// # Errors
 /// Returns an error if the selected parser upgrade operation rejects its arguments or
 /// fails.

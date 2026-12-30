@@ -64,6 +64,8 @@ impl Default for StorageLimit {
 }
 
 impl StorageLimit {
+	/// Reads the limit of a spool, or the default one if it has no file for it.
+	///
 	/// # Errors
 	/// Returns an error if the storage budget cannot be read or validated.
 	pub fn load(root: &Path) -> Result<Self> {
@@ -78,6 +80,8 @@ impl StorageLimit {
 		Ok(limit)
 	}
 
+	/// Checks that the limit has either a ceiling or a disk floor.
+	///
 	/// # Errors
 	/// Returns an error if the configured ceiling or floor is invalid.
 	pub fn validate(&self) -> Result<()> {
@@ -106,6 +110,8 @@ impl StorageLimit {
 		self.ceiling_bytes.is_none_or(|ceiling| total <= ceiling)
 	}
 
+	/// Checks that both volumes have enough free space, if there is a disk floor.
+	///
 	/// # Errors
 	/// Returns [`ResourceStop`] if a required volume lacks free space or cannot be measured.
 	pub fn check_floor(&self, root: &Path) -> Result<()> {
@@ -125,6 +131,8 @@ pub struct DiskFloor {
 	pub reserve_bytes: u64,
 }
 
+/// Checks that a volume has at least `reserve` bytes free.
+///
 /// # Errors
 /// Returns [`ResourceStop`] if free space is below the reserve, and another error if it
 /// cannot be measured.

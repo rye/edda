@@ -37,6 +37,8 @@ impl Mail {
 }
 
 impl MailServer {
+	/// Starts a mail server on a free port of this computer.
+	///
 	/// # Errors
 	/// Returns an error if no port is free.
 	pub async fn start() -> Result<Self> {

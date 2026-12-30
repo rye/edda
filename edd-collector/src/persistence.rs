@@ -25,6 +25,8 @@ impl Store {
 		Ok(Some(Self::open_existing(directory)?))
 	}
 
+	/// Opens the state directory, creates it if necessary, and locks it.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the required directory, lock, profile, or persisted state cannot be
@@ -88,6 +90,8 @@ impl Store {
 		Self::open(directory)
 	}
 
+	/// Sets the collector ID of a new state directory. The same ID again changes nothing.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the collector ID is invalid, enrollment conflicts with current state,

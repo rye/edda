@@ -326,13 +326,13 @@ pub(crate) async fn bootstrap_locked(
 		json!({"status":"indexed_offline","artifacts":files,"archive_bytes":bytes,"new_indexed_records":indexed,"raw_content_copied":false,"default_api_activated":false}),
 	)
 }
-/// Build/restart an inactive generation. The supplied trusted parser callback
-/// enables corrected-parser tests without mutating the active state or raw facts.
+/// Builds an inactive generation from the archive, or goes on with one, without a change to
+/// the active state or the raw facts.
 ///
 /// # Errors
 ///
 /// Returns an error if the requested generation or archive evidence is invalid, the replay
-/// exceeds a configured bound, or database or callback work fails.
+/// exceeds a configured bound, or a database operation fails.
 pub async fn replay_generation(
 	db: &mut PgConnection,
 	path: &Path,
@@ -349,6 +349,8 @@ pub async fn replay_generation(
 	})
 	.await
 }
+/// Replays the archive into an inactive generation, with `parse` to read each record.
+///
 /// # Errors
 ///
 /// Returns an error if the requested generation or archive evidence is invalid, the replay

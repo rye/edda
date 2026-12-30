@@ -67,8 +67,8 @@ pub use edsm::{EdsmPair, EdsmPairContext, edsm_system_checked, read_edsm_pair};
 ///
 /// # Errors
 ///
-/// Returns an error if the stream cannot be read within its bounds, a record is rejected by
-/// the selected policy, or a callback fails.
+/// Returns an error if the stream cannot be read within its bounds, a record is invalid, or
+/// the callback fails.
 pub fn stream_spansh(
 	input: &mut impl Read,
 	max_record_bytes: usize,

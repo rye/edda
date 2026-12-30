@@ -199,6 +199,8 @@ impl System {
 		out
 	}
 
+	/// Reads a system from its record in a leaf.
+	///
 	/// # Panics
 	/// Panics if `bytes` is shorter than `LEAF_RECORD_BYTES`.
 	#[must_use]
@@ -290,6 +292,8 @@ impl CellSum {
 		}
 	}
 
+	/// The stored form of the sums, for the cell with this index.
+	///
 	/// # Errors
 	/// Returns an error if a count exceeds the format's 32-bit cell fields.
 	pub fn cell(&self, index: u16) -> Result<Cell> {
@@ -330,6 +334,8 @@ impl CellSum {
 		out
 	}
 
+	/// Reads a cell and its sums from a summary record.
+	///
 	/// # Panics
 	/// Panics if `bytes` is shorter than `SUMMARY_RECORD_BYTES`.
 	#[must_use]
@@ -384,6 +390,8 @@ fn epoch() -> NaiveDate {
 }
 
 impl AgeEdges {
+	/// The days that separate the age buckets, counted back in months from a midnight.
+	///
 	/// # Errors
 	/// Returns an error if an edge falls before the day epoch.
 	pub fn new(midnight: NaiveDate) -> Result<Self> {

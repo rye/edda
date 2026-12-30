@@ -98,11 +98,11 @@ async fn bounded(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
-/// Replaces the guards of the cache, as its owner.
+/// Replaces the whole set of guards, which name the systems that eviction must keep.
 ///
-/// The runtime cache principal is deliberately not granted this function: it certifies
-/// guards through the cache-owned function that reads current pins/interest/leases
-/// itself.
+/// Only for an operator or the owner of the cache. The runtime cache principal is
+/// deliberately not granted this function: it certifies guards through the cache-owned
+/// function that reads current pins/interest/leases itself.
 ///
 /// # Errors
 ///
@@ -142,6 +142,8 @@ pub async fn replace_guards(
 	tx.commit().await?;
 	Ok(snapshot)
 }
+/// Reads the revision of the guards.
+///
 /// # Errors
 ///
 /// Returns an error if the guard status cannot be read or contains an invalid revision.
@@ -167,6 +169,8 @@ pub async fn invalidate_guards_in_transaction(tx: &mut Transaction<'_, Postgres>
 		.await?;
 	Ok(())
 }
+/// Saves a plan to evict the details of up to 100 systems.
+///
 /// # Errors
 ///
 /// Returns an error if the system scope, row limit, or validity is out of range, or the
@@ -200,6 +204,8 @@ pub async fn plan_eviction(
 	tx.commit().await?;
 	Ok(plan)
 }
+/// Carries out a saved plan, if the catalog still has the expected generation.
+///
 /// # Errors
 ///
 /// Returns an error if the generation fence fails, or the eviction fails in the database.

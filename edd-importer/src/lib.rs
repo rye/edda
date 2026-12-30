@@ -165,6 +165,8 @@ fn validate_args(args: &Args) -> Result<()> {
 fn run(args: &Args) -> Result<()> {
 	prepare_extract(args, None, None, 0, None)?.publish(None)
 }
+/// Prepares an extract of a public source file, as the arguments say.
+///
 /// # Errors
 /// Returns an error if the requested import operation or its prerequisites fail.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {

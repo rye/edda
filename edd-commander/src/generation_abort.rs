@@ -35,6 +35,8 @@ pub struct GenerationAbortPlan {
 	pub sha256: String,
 }
 impl GenerationAbortPlan {
+	/// Checks the fence and the candidates of the plan.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the abort intent has invalid identifiers, bounds, or authorization
@@ -115,10 +117,12 @@ pub(crate) async fn install(db: &mut PgConnection) -> Result<()> {
 		}
 	}
 }
+/// Installs what the database needs to abort unfinished generations, and returns the usage.
+///
 /// # Errors
 ///
-/// Returns an error if the database rejects or cannot install the corresponding operator
-/// capability.
+/// Returns an error if the limits are invalid, another writer session is active, the
+/// archive or the database fails its audit, or what aborts generations cannot be installed.
 pub async fn setup_generation_abort(
 	db: &mut PgConnection,
 	path: &Path,
@@ -128,6 +132,8 @@ pub async fn setup_generation_abort(
 		lifecycle(db, path, limits, Action::SetupAbort).await?,
 	)?)
 }
+/// Plans to abort some unfinished generations, without changing them.
+///
 /// # Errors
 ///
 /// Returns an error if the supplied generation or expected state is invalid, or the database
@@ -145,6 +151,8 @@ pub async fn plan_generation_abort(
 	plan.validate()?;
 	Ok(plan)
 }
+/// Aborts the unfinished generations of a plan.
+///
 /// # Errors
 ///
 /// Returns an error if the operation or its fence is invalid, or the database refuses the

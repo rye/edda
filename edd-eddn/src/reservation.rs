@@ -25,6 +25,10 @@ pub struct Reservation {
 }
 
 impl Reservation {
+	/// Takes the right to replay a spool, and removes what an earlier replay left behind.
+	///
+	/// It keeps no messages until [`keep_from`](Self::keep_from).
+	///
 	/// # Errors
 	/// Returns an error if another replay is running or the lock is unavailable.
 	pub fn acquire(root: &Path) -> Result<Self> {

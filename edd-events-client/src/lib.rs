@@ -332,6 +332,8 @@ fn endpoint(args: &Args) -> Result<reqwest::Url> {
 	Ok(endpoint)
 }
 
+/// Follows the events of a commander and announces them, until it is interrupted.
+///
 /// # Errors
 /// Returns configuration or operation errors from this command.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {

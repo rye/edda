@@ -165,6 +165,8 @@ impl MaterialAudit {
 	}
 }
 
+/// Compares calculated materials with later snapshots in copied journals.
+///
 /// # Errors
 /// Returns configuration or operation errors from this command.
 pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {

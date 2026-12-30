@@ -24,10 +24,11 @@ pub struct ArchiveBatch {
 	pub records: Vec<StoredRecord>,
 }
 impl ArchiveBatch {
+	/// Creates a batch of the current version from some records.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the record sequence or raw journal content violates archive
-	/// constraints.
+	/// Returns an error if there are no records, or more than a batch can hold.
 	pub fn new(records: Vec<StoredRecord>) -> Result<Self> {
 		ensure!(
 			!records.is_empty() && records.len() <= MAX_BATCH_RECORDS,
@@ -45,8 +46,7 @@ impl ArchiveBatch {
 ///
 /// # Errors
 ///
-/// Returns an error if the value cannot be serialized or exceeds the applicable encoding
-/// bounds.
+/// Returns an error if there are no records, or more than a batch can hold.
 pub fn batch_value(records: &[StoredRecord]) -> Result<serde_json::Value> {
 	ensure!(
 		!records.is_empty() && records.len() <= MAX_BATCH_RECORDS,
@@ -108,6 +108,8 @@ struct StrictBatch {
 	records: Vec<StoredRecord>,
 }
 
+/// Reads a batch from the bytes of an archive file.
+///
 /// # Errors
 ///
 /// Returns an error if the input is malformed or violates the archive format or size limits.
@@ -128,6 +130,8 @@ pub fn decode_batch(bytes: &[u8], mode: DecodeMode) -> Result<ArchiveBatch> {
 	})
 }
 
+/// Reads a single record from the bytes of an archive file.
+///
 /// # Errors
 ///
 /// Returns an error if the input is malformed or violates the archive format or size limits.
@@ -143,7 +147,8 @@ pub fn decode_record(bytes: &[u8]) -> Result<StoredRecord> {
 ///
 /// # Errors
 ///
-/// Returns an error if the reader fails or returns more bytes than the configured limit.
+/// Returns an error if `max_bytes` is 0 or above `MAX_ARTIFACT_BYTES`, or if the reader
+/// fails or returns more than `max_bytes`.
 pub fn read_bytes(reader: &mut impl Read, max_bytes: u64) -> Result<Vec<u8>> {
 	ensure!(
 		(1..=MAX_ARTIFACT_BYTES).contains(&max_bytes),

@@ -102,10 +102,12 @@ fn digest(stored: &StoredRecord) -> Result<String> {
 }
 
 impl ArchiveIndex {
+	/// Reads an archive and indexes its records, of which there can be up to `max_records`.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the archive enrollment or records are invalid, the archive is
-	/// incomplete, or filesystem access fails.
+	/// incomplete or has too many records, or filesystem access fails.
 	pub fn scan(directory: &Path, max_records: usize) -> Result<Self> {
 		match fs::symlink_metadata(directory.join(".restore-incomplete")) {
 			Ok(_) => {
@@ -310,6 +312,8 @@ impl Facts {
 	}
 }
 
+/// Brings the schema for private journals up to date.
+///
 /// # Errors
 ///
 /// Returns an error if a schema migration or database operation fails.
@@ -574,9 +578,11 @@ pub async fn project_once(
 	}
 }
 
+/// Reports how far the journal of a collector is stored in the database.
+///
 /// # Errors
 ///
-/// Returns an error if the projection status cannot be read or verified.
+/// Returns an error if an identity is invalid or the projection status cannot be read.
 pub async fn status(db: &mut PgConnection, collector_id: &str, stream_id: &str) -> Result<Value> {
 	ensure!(
 		identifier(collector_id, 128) && identifier(stream_id, 128),

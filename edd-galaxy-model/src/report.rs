@@ -67,9 +67,10 @@ pub enum Witness {
 	},
 }
 
-/// Whether a station with this code of [`STATION_TYPE`](crate::vocabulary::STATION_TYPE)
-/// can be in another system by now. Carriers and megaships can, and so can a
-/// station of which nobody knows what it is.
+/// Whether a station with this type code can be in another system by now.
+///
+/// The codes are those of [`STATION_TYPE`](crate::vocabulary::STATION_TYPE). Carriers and
+/// megaships can, and so can a station of which nobody knows what it is.
 #[must_use]
 pub fn can_move(kind: Option<i16>) -> bool {
 	matches!(kind, None | Some(7..=9 | FIRST_NEW_CODE..))

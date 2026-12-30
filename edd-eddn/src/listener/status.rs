@@ -79,6 +79,8 @@ pub struct Snapshot {
 }
 
 impl CaptureStatus {
+	/// Reads the current state of the capture.
+	///
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.
 	#[must_use]
@@ -113,6 +115,8 @@ impl CaptureStatus {
 		status.next_retry_at = Some(next_retry_at);
 	}
 
+	/// Records that a new attempt has started.
+	///
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.
 	pub fn retry_started(&self) {
@@ -122,6 +126,8 @@ impl CaptureStatus {
 		status.next_retry_at = None;
 	}
 
+	/// Records that no further attempt is planned.
+	///
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.
 	pub fn retry_cancelled(&self) {

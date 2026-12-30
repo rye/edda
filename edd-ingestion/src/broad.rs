@@ -34,6 +34,8 @@ impl Default for Limits {
 	}
 }
 impl Limits {
+	/// Checks the limits against the supported ranges.
+	///
 	/// # Errors
 	/// Returns an error if input, chunk, or detail limits exceed the supported ranges.
 	pub fn validate(&self) -> Result<()> {
@@ -63,6 +65,8 @@ pub struct Plan {
 	pub resource_policy_revision: i64,
 }
 impl Plan {
+	/// Checks the limits, the versions and the size of the plan.
+	///
 	/// # Errors
 	/// Returns an error if limits, plan versions, resource policy revision, or selection
 	/// encoding are invalid.
@@ -159,11 +163,15 @@ fn from_row(row: &sqlx::postgres::PgRow) -> Result<Run> {
 	})
 }
 const ROW: &str = "SELECT *,id::text AS run_id_text,execution_token::text AS execution_text,encode(sha256(convert_to(frozen_plan::text,'UTF8')),'hex') AS actual_plan_hash FROM edda_ingestion.broad_scan_run WHERE id=$1::text::uuid";
+/// Reads a run and its progress.
+///
 /// # Errors
 /// Returns an error if the run is absent, unreadable, or its stored plan fails validation.
 pub async fn read(db: &mut PgConnection, id: Uuid) -> Result<Run> {
 	from_row(&sqlx::query(ROW).bind(id.to_string()).fetch_one(db).await?)
 }
+/// Starts a run with a plan, or resumes one that has not finished.
+///
 /// # Errors
 /// Returns an error for an invalid artifact, plan, reservation, or resume state, or on
 /// database failure.
@@ -319,6 +327,8 @@ fn broad_progress_rejects_overflowing_deferred_count() {
 	);
 }
 
+/// Merges the next chunk into the catalog, and saves the progress with it.
+///
 /// # Errors
 /// Returns an error if the checkpoint, resource observation, acquisition fence, or catalog
 /// transaction fails.
@@ -371,6 +381,8 @@ pub async fn commit_chunk(
 	run.progress = p.clone();
 	Ok(())
 }
+/// Marks a run as complete, once its source has been read and verified to the end.
+///
 /// # Errors
 /// Returns an error if verified bytes exceed the frozen budget, resource or fence checks
 /// fail, or the database update fails.
@@ -398,6 +410,8 @@ pub async fn complete(
 	run.state = RunState::Complete;
 	Ok(())
 }
+/// Marks a run as failed, with a code for the reason. It can be resumed.
+///
 /// # Errors
 /// Returns an error if the reason code is invalid or the database update fails.
 pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> {

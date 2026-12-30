@@ -10,6 +10,8 @@ use edd_reader_client::{ReaderToken, ServerUrlError, TokenFileError};
 use rmcp::{ServiceExt, transport::stdio};
 use std::{fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
+/// Runs the MCP server, or for `preflight` only checks its settings and connections.
+///
 /// # Errors
 /// Returns configuration, transport or preflight errors.
 pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {

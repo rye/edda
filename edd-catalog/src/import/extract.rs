@@ -19,9 +19,11 @@ const MAX_SYSTEMS: u64 = 64;
 const MAX_CHUNK_BODIES: u64 = 1024;
 const MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Merges a prepared extract into the catalog, without the systems it already has from it.
+///
 /// # Errors
 ///
-/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
+/// Returns an error if the prepared source or its manifest is invalid, the catalog
 /// generation is exhausted, or the import transaction fails.
 pub async fn load_extract(db: &mut PgConnection, directory: &Path) -> Result<ImportReceipt> {
 	import(db, directory, Mode::Everything).await
@@ -30,11 +32,13 @@ pub async fn load_extract(db: &mut PgConnection, directory: &Path) -> Result<Imp
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
+/// Returns an error if the prepared source or its manifest is invalid, the catalog
 /// generation is exhausted, or the import transaction fails.
 pub async fn reconcile_extract(db: &mut PgConnection, directory: &Path) -> Result<ImportReceipt> {
 	import(db, directory, Mode::Reconcile).await
 }
+/// Merges the selected systems of a prepared extract into the catalog.
+///
 /// # Errors
 ///
 /// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
@@ -61,8 +65,9 @@ pub enum BroadChunkKind {
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
-/// generation is exhausted, or the import transaction fails.
+/// Returns an error if the prepared source or its manifest is invalid, does not match
+/// `kind` or `artifact_sha256`, or exceeds the limits of a chunk, if the catalog generation
+/// is exhausted, or if the import transaction fails.
 pub async fn load_broad_chunk(
 	db: &mut PgConnection,
 	directory: &Path,

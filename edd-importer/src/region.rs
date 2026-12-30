@@ -421,6 +421,8 @@ async fn prepare(args: &Args, api: &mut Api<'_>) -> Result<Value> {
 	prepare_controlled(args, api, None, || async { Ok(()) }).await
 }
 
+/// Downloads a region from EDSM and prepares an extract of it, as the arguments say.
+///
 /// # Errors
 /// Returns an error if acquisition, source normalization, or publication fails.
 pub async fn prepare_region_cli(input: Vec<std::ffi::OsString>) -> Result<()> {

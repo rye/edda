@@ -49,6 +49,8 @@ impl Config {
 		self
 	}
 
+	/// Checks that the names, domains and origins are safe to use and fit together.
+	///
 	/// # Errors
 	/// Returns an error if a name could change the connection, or if browsers
 	/// would refuse passkeys for the domain and origin.

@@ -17,6 +17,8 @@ pub struct WatermarkSelection {
 	pub minimum_source_age_seconds: u32,
 }
 impl WatermarkSelection {
+	/// Checks the cursor and the limits against the supported ranges.
+	///
 	/// # Errors
 	/// Returns an error if cursor, row, byte, or age bounds are invalid.
 	pub fn validate(&self) -> Result<()> {
@@ -33,6 +35,9 @@ impl WatermarkSelection {
 		Ok(())
 	}
 }
+/// Plans the eviction of some systems if the database is too large, but never carries it
+/// out.
+///
 /// # Errors
 /// Returns an error if selection bounds are invalid or the database cannot save the plan.
 pub async fn select_watermark_plan(

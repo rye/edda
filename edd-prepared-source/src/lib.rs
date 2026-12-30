@@ -59,13 +59,16 @@ impl ManifestDocument {
 		self.value
 	}
 }
+/// Reads the manifest of a prepared source.
+///
 /// # Errors
 ///
-/// Returns an error if the manifest is unreadable, too large, or invalid JSON, or the check
-/// callback fails.
+/// Returns an error if the manifest is unreadable, too large, or invalid JSON.
 pub fn read_manifest(directory: &Path) -> Result<ManifestDocument> {
 	read_manifest_with_check(directory, &|| Ok(()))
 }
+/// Like [`read_manifest`], with a check that can stop it.
+///
 /// # Errors
 ///
 /// Returns an error if the manifest is unreadable, too large, or invalid JSON, or the check
@@ -140,6 +143,8 @@ pub struct StreamDigest {
 	pub sha256: String,
 }
 impl<R: Read> JsonlReader<R, fn() -> Result<()>> {
+	/// Creates a reader with a limit for each record, and one for all if given.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the record byte limit is invalid.
@@ -153,6 +158,8 @@ impl<R: Read> JsonlReader<R, fn() -> Result<()>> {
 	}
 }
 impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
+	/// Like [`new`](JsonlReader::new), with a check that can stop the reader.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the record byte limit is invalid.
@@ -179,6 +186,8 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 			failed: false,
 		})
 	}
+	/// Reads the next record, or `None` at the end.
+	///
 	/// # Errors
 	///
 	/// Returns an error if a record cannot be read, exceeds a byte budget, or is refused by the
@@ -218,10 +227,11 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 	pub fn bytes(&self) -> u64 {
 		self.bytes
 	}
+	/// Returns the size and the checksum of the stream, once it was read to its end.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the stream has not been fully read or its final byte count differs
-	/// from the declared count.
+	/// Returns an error if the stream was not read to its end, or an earlier read failed.
 	pub fn finish(self) -> Result<StreamDigest> {
 		ensure!(self.eof && !self.failed, "prepared stream EOF not verified");
 		Ok(StreamDigest {
@@ -235,17 +245,17 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 ///
 /// # Errors
 ///
-/// Returns an error if the value cannot be serialized or exceeds the applicable encoding
-/// bounds.
+/// Returns an error if the value cannot be serialized.
 pub fn encode_record(value: &impl Serialize) -> Result<Vec<u8>> {
 	let mut bytes = serde_json::to_vec(value)?;
 	bytes.push(b'\n');
 	Ok(bytes)
 }
+/// Encodes a manifest as its file has it.
+///
 /// # Errors
 ///
-/// Returns an error if the value cannot be serialized or exceeds the applicable encoding
-/// bounds.
+/// Returns an error if the manifest cannot be serialized.
 pub fn encode_manifest(value: &Value) -> Result<Vec<u8>> {
 	let mut bytes = serde_json::to_vec_pretty(value)?;
 	bytes.push(b'\n');

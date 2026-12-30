@@ -71,6 +71,8 @@ pub fn record<T, E>(
 	let _ = OBSERVER.try_with(|observer| observer.borrow_mut()(Some(timing)));
 }
 
+/// Awaits a step of a write, and records its time and rows if somebody observes.
+///
 /// # Errors
 /// Propagates the measured operation's error.
 pub async fn measure<T, E>(

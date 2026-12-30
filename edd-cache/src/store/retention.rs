@@ -73,6 +73,8 @@ pub struct Protection {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub valid_until: Option<String>,
 }
+/// Renews the guards of the systems that eviction must keep.
+///
 /// # Errors
 /// Returns an error if the database cannot refresh the protection set.
 pub async fn refresh_protection(db: &mut PgConnection) -> Result<Protection> {
@@ -81,6 +83,8 @@ pub async fn refresh_protection(db: &mut PgConnection) -> Result<Protection> {
 		.await?;
 	Ok(protection)
 }
+/// Renews the guards, and plans the eviction of details of some systems.
+///
 /// # Errors
 /// Returns an error if protection cannot be refreshed or the database refuses the plan.
 pub async fn plan_eviction(
@@ -92,9 +96,10 @@ pub async fn plan_eviction(
 	refresh_protection(db).await?;
 	retention::plan_eviction(db, systems, tier, max_rows, Duration::from_mins(1)).await
 }
+/// Carries out a saved plan, if the policy allows eviction.
+///
 /// # Errors
-/// Returns an error if protection cannot be refreshed or the plan fails its execution
-/// checks.
+/// Returns an error if the policy forbids eviction, or the plan fails its execution checks.
 pub async fn execute_eviction(
 	db: &mut PgConnection,
 	plan: Uuid,

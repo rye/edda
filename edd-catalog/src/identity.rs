@@ -348,6 +348,8 @@ pub async fn select_position(
 	})
 }
 
+/// Ends the forced position of a system, and lets the source policy select one again.
+///
 /// # Errors
 ///
 /// Returns an error if the catalog generation has changed or is exhausted, the selection

@@ -433,6 +433,8 @@ pub(crate) async fn metadata_scope(
 	Ok(tx)
 }
 
+/// Migrates the database, creates missing roles, and gives them ownership and capabilities.
+///
 /// # Errors
 /// Returns an error if the requested role set cannot be validated or configured.
 pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
@@ -714,6 +716,8 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	)
 }
 
+/// Gives a login one service capability, and creates the login if it does not exist.
+///
 /// # Errors
 /// Returns an error if the login, target capability, or privilege update fails
 /// authorization checks.
@@ -913,11 +917,15 @@ async fn verify_service_checked(
 	Ok(())
 }
 
+/// Checks that this login is set up for the cache service.
+///
 /// # Errors
 /// Returns an error if the cache service is not authorized for its configured capabilities.
 pub async fn verify_cache_service(db: &mut PgConnection) -> Result<()> {
 	verify_service(db, ServiceCapability::Cache).await
 }
+/// Checks that this login is set up for the importer service.
+///
 /// # Errors
 /// Returns an error if the importer service is not authorized for its configured
 /// capabilities.

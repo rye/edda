@@ -15,6 +15,8 @@ pub struct SourceRegistration {
 	pub normalizer_revision: i32,
 }
 
+/// Registers a prepared source, so that work can use it.
+///
 /// # Errors
 /// Returns an error for invalid quarantine or source metadata, exhausted registry capacity,
 /// or database failure.

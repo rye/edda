@@ -20,6 +20,8 @@ pub struct DemandRequest {
 	pub idempotency_key: String,
 }
 impl DemandRequest {
+	/// Checks the area, the fingerprint and the idempotency key against their bounds.
+	///
 	/// # Errors
 	/// Returns an error if the demand scope, idempotency key, or fingerprint is invalid.
 	pub fn validate(&self) -> Result<()> {
@@ -57,6 +59,8 @@ pub struct DemandReceipt {
 	pub admitted_systems: u32,
 }
 impl DemandReceipt {
+	/// Checks that the fields fit the status of the receipt and stay within their bounds.
+	///
 	/// # Errors
 	/// Returns an error if the receipt status and fields are inconsistent or exceed their
 	/// bounds.
@@ -177,6 +181,8 @@ pub struct DemandClient {
 	token: Token,
 }
 impl DemandClient {
+	/// Creates a client for the demand service at a base URL.
+	///
 	/// # Errors
 	/// Returns an error for an invalid service URL or bearer token, or if client construction
 	/// fails.
@@ -261,6 +267,8 @@ pub struct InterestClient {
 	token: Token,
 }
 impl InterestClient {
+	/// Creates a client for the interest service at a base URL.
+	///
 	/// # Errors
 	/// Returns an error for an invalid service URL, a malformed bearer token, or a client
 	/// setup failure.
@@ -272,6 +280,8 @@ impl InterestClient {
 			token,
 		})
 	}
+	/// Fetches the current interest of the commander.
+	///
 	/// # Errors
 	/// Returns an error if the request fails, the response is unsuccessful or oversized, or
 	/// the reported interest is invalid.
@@ -291,8 +301,10 @@ impl InterestClient {
 	}
 }
 
-/// A minute-bounded retry key, namespaced by authenticated application configuration.
-/// The namespace never grants scope: the controller maps its independent credential.
+/// Checks that a demand namespace has 1 to 128 allowed characters.
+///
+/// The namespace becomes part of the idempotency keys of [`request_for`], and never grants
+/// scope: the controller maps its independent credential.
 ///
 /// # Errors
 /// Returns an error if the namespace has an invalid length or contains disallowed
@@ -308,6 +320,11 @@ pub fn validate_namespace(namespace: &str) -> Result<()> {
 	);
 	Ok(())
 }
+/// Turns a suggestion into a demand request.
+///
+/// Requests for the same suggestion and namespace in one clock minute have the same
+/// idempotency key.
+///
 /// # Errors
 /// Returns an error if the namespace or generated demand request is invalid.
 pub fn request_for(

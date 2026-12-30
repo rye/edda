@@ -1,6 +1,8 @@
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
+/// Decompresses an EDDN message of at most `max` bytes, and reads its JSON.
+///
 /// # Errors
 /// Returns an error if the compressed data, decoded size, or decoded JSON is invalid.
 pub fn decompress(data: &[u8], max: usize) -> Result<Value> {

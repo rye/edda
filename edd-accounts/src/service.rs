@@ -113,6 +113,8 @@ pub(crate) struct Overview {
 }
 
 impl Accounts {
+	/// Connects to the accounts database and checks that its schema is the expected one.
+	///
 	/// # Errors
 	/// Returns an error if the settings are invalid, or if the accounts database
 	/// can't be reached or has another schema.

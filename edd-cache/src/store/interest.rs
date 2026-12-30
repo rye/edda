@@ -3,6 +3,10 @@ use super::{
 	CoarseInterest, Connection, Deserialize, PgConnection, Policy, Result, Row, Serialize, Value,
 	ensure, json, lock,
 };
+/// Hands a new interest of the commander to the cache.
+///
+/// An interest of another generation has to be adopted with [`reconcile_interest`].
+///
 /// # Errors
 /// Returns an error if interest validation or the database update fails.
 pub async fn update_interest(db: &mut PgConnection, interest: &CoarseInterest) -> Result<Value> {
@@ -26,6 +30,8 @@ pub struct InterestReconciliation {
 	pub reason: String,
 }
 impl InterestReconciliation {
+	/// Checks that the projection, the revisions and the generations fit together.
+	///
 	/// # Errors
 	/// Returns an error if the projection, revisions, generation witnesses, actor, or reason are invalid.
 	pub fn validate(&self) -> Result<()> {
@@ -55,6 +61,8 @@ impl InterestReconciliation {
 		Ok(())
 	}
 }
+/// Adopts an interest of another generation, after an operator has reviewed it.
+///
 /// # Errors
 /// Returns an error for an invalid reconciliation request or if the database refuses the
 /// update.

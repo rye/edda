@@ -12,6 +12,8 @@ pub enum PublicCenterSelector {
 	SystemName { name: String },
 }
 impl PublicCenterSelector {
+	/// Checks the name, if the center has one.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the center name falls outside its allowed text bounds.

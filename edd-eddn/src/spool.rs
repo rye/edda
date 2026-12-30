@@ -28,6 +28,8 @@ use std::path::Path;
 const SCHEMA: &str = include_str!("spool.sql");
 const FENCE: &[u8] = b"EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n";
 
+/// Whether a spool has a queue in either format, or a conversion between them has started.
+///
 /// # Errors
 /// Returns an error if the system refuses to look.
 pub fn exists(root: &Path) -> Result<bool> {
@@ -52,8 +54,11 @@ fn ready(root: &Path) -> Result<()> {
 	Ok(())
 }
 
+/// Creates the queue of a spool, or leaves one that is there in the current format.
+///
 /// # Errors
-/// Returns an error if the spool database or its format marker cannot be initialized.
+/// Returns an error if there is a legacy queue, or the spool database or its format marker
+/// cannot be initialized.
 pub fn initialize(root: &Path) -> Result<()> {
 	ready(root)?;
 	ensure!(

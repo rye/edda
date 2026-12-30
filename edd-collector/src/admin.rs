@@ -29,6 +29,8 @@ enum Command {
 		report_id: Uuid,
 	},
 }
+/// Runs a `collector-admin` command, and prints its result as JSON.
+///
 /// # Errors
 /// Returns configuration or operation errors from this command.
 pub fn run_admin(input: Vec<std::ffi::OsString>) -> Result<()> {

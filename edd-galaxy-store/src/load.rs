@@ -69,10 +69,10 @@ impl Default for LoadOptions<'_> {
 /// it again with the same dump, and it goes on where it stopped.
 ///
 /// # Errors
-/// Returns an error if the tables already have indexes, if the store is being
-/// finished, if a dump ends without the bracket that closes it, if the input
-/// cannot be read, if the disk gets full, or if a statement fails. Records that
-/// cannot be read are counted and printed to standard error.
+/// Returns an error if the tables are missing or already have indexes, if the store belongs
+/// to a pinned sync or is being finished, if a dump ends without the bracket that closes
+/// it, if the input cannot be read, if the disk gets full, or if a statement fails. Records
+/// that cannot be read are counted and printed to standard error.
 pub async fn load(
 	database: &PgConnectOptions,
 	input: impl BufRead + Send,
@@ -85,7 +85,9 @@ pub async fn load(
 /// Batch numbers refer only to this pinned stream.
 ///
 /// # Errors
-/// As for [`load`]. Also refuses to mix in progress from a different stream.
+/// Returns the errors of [`load`], and also an error if a record cannot be read or has no
+/// position, if the store is not bound to this stream, or if a stored batch differs from
+/// the input.
 pub async fn load_pinned(
 	database: &PgConnectOptions,
 	input: impl BufRead + Send,
@@ -374,6 +376,8 @@ impl Disk {
 		Ok(path.exists().then_some(Self { path, reserve }))
 	}
 
+	/// Checks that the disk has at least the reserve free.
+	///
 	/// # Errors
 	/// Returns an error if less than the reserve is free, or if the disk cannot be
 	/// read.

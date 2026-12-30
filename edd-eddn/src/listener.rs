@@ -55,8 +55,11 @@ impl std::fmt::Debug for Listener {
 }
 
 impl Listener {
+	/// Creates a listener for one attempt to capture, without connecting yet.
+	///
 	/// # Errors
-	/// Returns an error if the spool root or record bound is invalid.
+	/// Returns an error if the spool root, the record bound or the storage retry limit is
+	/// invalid.
 	pub fn new(config: Config) -> Result<Self> {
 		ensure!(
 			!config.spool_root.as_os_str().is_empty(),

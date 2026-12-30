@@ -27,6 +27,8 @@ pub struct Policy {
 	pub allow_eviction: bool,
 }
 impl Policy {
+	/// Checks the policy against the supported ranges.
+	///
 	/// # Errors
 	/// Returns an error if policy identity, radii, rate, storage, or work limits are invalid.
 	pub fn validate(&self) -> Result<()> {

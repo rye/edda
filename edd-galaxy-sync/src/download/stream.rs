@@ -80,8 +80,9 @@ enum State {
 /// a download that has started reconnects after a temporary failure.
 ///
 /// # Errors
-/// Returns an error if the artifact is not a valid gzip source, if the record
-/// bound is out of range, or if the server does not offer exactly this artifact.
+/// Returns an error if the artifact is not a valid gzip source, if the record bound is out
+/// of range, if the first request fails, or if the server does not offer exactly this
+/// artifact.
 pub(crate) async fn open(a: &Artifact, loopback: bool, max_record_bytes: usize) -> Result<Stream> {
 	a.validate(loopback)?;
 	ensure!(

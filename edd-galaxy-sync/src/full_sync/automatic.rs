@@ -2,6 +2,7 @@
 //! keep half of the binding, so an unrelated store cannot inherit batch numbers.
 use super::{Input, PIN, Pin, check_budget, prepare};
 use crate::{
+	artifact_kind::ArtifactKind,
 	database::{
 		Connection,
 		baseline::{self as stored, Creation},
@@ -88,7 +89,7 @@ pub(super) async fn pin_source(
 	let manifest = download::discover_with_loopback(
 		Artifact {
 			url: settings.full_url.clone(),
-			kind: "full".into(),
+			kind: ArtifactKind::Full,
 			encoding: "gzip".into(),
 			bytes: 1,
 			etag: "\"probe\"".into(),

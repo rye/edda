@@ -79,10 +79,6 @@ impl Measurement {
 	}
 }
 
-pub(crate) fn is_rolling(kind: &str) -> bool {
-	matches!(kind, "day" | "week" | "month")
-}
-
 /// How far a dump may have been merged, whatever its checkpoint says. The
 /// database keeps this, so that a crash or a lost checkpoint cannot make records
 /// that were merged before look as if they had added nothing.
@@ -267,7 +263,7 @@ fn describe(
 	let window = if generation.complete {
 		generation.window()
 	} else {
-		spansh_chain::window_start(&generation.kind, generation.cutoff)
+		spansh_chain::window_start(generation.kind, generation.cutoff)
 			.map(|start| (start, generation.cutoff))
 	};
 	json!({
@@ -303,7 +299,7 @@ pub(crate) fn report(root: &Path, now: Time) -> Result<Option<Value>> {
 	let mut generations: Vec<_> = state
 		.generations
 		.iter()
-		.filter(|generation| is_rolling(&generation.kind))
+		.filter(|generation| generation.kind.is_rolling())
 		.collect();
 	if generations.is_empty() {
 		return Ok(None);

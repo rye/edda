@@ -1,5 +1,6 @@
 use crate::{
 	archives::order_archives,
+	artifact_kind::ArtifactKind,
 	download::{self, Artifact},
 	guard::ResourceGuard,
 	import::{ImportMode, import_with_shutdown},
@@ -45,7 +46,9 @@ pub(super) async fn run(
 	ensure!(!list.is_empty(), "empty archive list");
 	for a in &list {
 		ensure!(
-			a.kind == "archive" && a.coverage_start >= args.from && a.coverage_end <= args.until,
+			a.kind == ArtifactKind::Archive
+				&& a.coverage_start >= args.from
+				&& a.coverage_end <= args.until,
 			"archive outside selected range"
 		);
 		a.validate(false)?;
@@ -124,7 +127,7 @@ mod tests {
 			sha256: None,
 			etag: "\"test\"".into(),
 			encoding: "bzip2".into(),
-			kind: "archive".into(),
+			kind: ArtifactKind::Archive,
 			coverage_start: chrono::DateTime::UNIX_EPOCH,
 			coverage_end: chrono::DateTime::UNIX_EPOCH + chrono::Duration::days(1),
 		};

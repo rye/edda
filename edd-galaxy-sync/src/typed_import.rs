@@ -2,8 +2,9 @@
 //! messages go first between two parts.
 use crate::{
 	archives::archive_family,
+	artifact_kind::ArtifactKind,
 	budget, checkpoint,
-	contribution::{self, Mark, Measurement},
+	contribution::{Mark, Measurement},
 	database::{Connection, worker_status},
 	download::{Artifact, VerifiedArtifact},
 	guard::ResourceGuard,
@@ -127,7 +128,7 @@ impl Work {
 impl Import<'_> {
 	/// Merge what `merged` does not have yet.
 	pub(crate) fn run(mut self, mut merged: Progress) -> Result<ArchiveImport> {
-		let archive = self.artifact.kind == "archive";
+		let archive = self.artifact.kind == ArtifactKind::Archive;
 		let (stop, bound) = (self.stop, self.bound);
 		let input_bytes = Cell::new(0);
 		let mut reader = self.data.reader()?;
@@ -144,7 +145,7 @@ impl Import<'_> {
 		let (skip, mut published) = (merged.ordinal, merged.ordinal);
 		let mut cadence = checkpoint::Cadence::time_only(checkpoint::INTERVAL);
 		let mut work = Work::default();
-		if contribution::is_rolling(&self.artifact.kind) {
+		if self.artifact.kind.is_rolling() {
 			let mark = Mark::load(&mut self.writer, self.artifact);
 			work.mark = Some(self.handle.block_on(mark)?);
 			progress
@@ -242,7 +243,7 @@ impl Import<'_> {
 			wait_for_messages(self.writer.connection(), self.stop).await
 		})?;
 		work.since = Instant::now();
-		let archive = self.artifact.kind == "archive";
+		let archive = self.artifact.kind == ArtifactKind::Archive;
 		let family = archive.then(|| archive_family(self.artifact)).transpose()?;
 		let read = |line: &[u8]| {
 			if archive {

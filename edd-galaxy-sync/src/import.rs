@@ -1,6 +1,7 @@
 //! Imports one dump or archive, and remembers how far it is.
 use crate::{
 	archives::archive_needs,
+	artifact_kind::ArtifactKind,
 	budget, coverage, database,
 	download::{self, Artifact, VerifiedArtifact},
 	guard::ResourceGuard,
@@ -9,7 +10,7 @@ use crate::{
 	spansh_chain::{self, MonthMode},
 	typed_import, write_timing,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use edd_eddn::storage::atomic;
 use edd_galaxy::{
 	ArchiveNeeds,
@@ -94,7 +95,7 @@ struct Import<'a> {
 
 impl Import<'_> {
 	fn is_archive(&self) -> bool {
-		self.artifact.kind == "archive"
+		self.artifact.kind == ArtifactKind::Archive
 	}
 
 	fn start(&self) -> Progress {
@@ -198,13 +199,6 @@ async fn import_verified(
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
 	a.validate(true)?;
-	ensure!(
-		matches!(
-			a.kind.as_str(),
-			"full" | "day" | "week" | "month" | "archive"
-		),
-		"unsupported artifact kind"
-	);
 	// Held until the coverage is published.
 	let _guard = crate::work_lock::take(root, "import.lock")?;
 	let scope_hash = scope::Scope::load(root)?.intake();

@@ -17,7 +17,7 @@ fn manifest() -> Artifact {
 		sha256: None,
 		etag: "\"pinned\"".into(),
 		encoding: "gzip".into(),
-		kind: "full".into(),
+		kind: ArtifactKind::Full,
 		coverage_start: DateTime::UNIX_EPOCH,
 		coverage_end: "2026-12-10T04:27:00Z".parse().unwrap(),
 	}
@@ -90,9 +90,9 @@ fn changing_a_pin_does_not_reuse_progress() -> Result<()> {
 	assert!(saved.validate(&pin.intake, &source, 2).is_err());
 	source.etag = "\"changed\"".into();
 	assert!(saved.validate(&pin.intake, &source, 3).is_err());
-	source.kind = "month".into();
+	source.kind = ArtifactKind::Month;
 	assert!(validate_source(&source).is_err());
-	source.kind = "full".into();
+	source.kind = ArtifactKind::Full;
 	source.url = "https://example.invalid/full?key=private".into();
 	assert!(validate_source(&source).is_err());
 	Ok(())
@@ -205,7 +205,7 @@ async fn handoff_then_maintenance_preserves_capture_and_advances_the_chain() -> 
 		state
 			.generations
 			.iter()
-			.any(|g| g.complete && g.kind == "day")
+			.any(|g| g.complete && g.kind == ArtifactKind::Day)
 	);
 	prepare(&guard, &url, Input::Stdin(1)).await?;
 	assert!(prepare(&guard, &url, Input::Stdin(2)).await.is_err());

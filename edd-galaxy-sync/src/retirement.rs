@@ -1,4 +1,5 @@
 use crate::{
+	artifact_kind::ArtifactKind,
 	download::{self, Artifact},
 	import::Progress,
 	import_hold,
@@ -18,12 +19,8 @@ use std::{
 #[derive(Serialize)]
 pub(crate) struct Retirement {
 	artifact: String,
-	kind: String,
+	kind: ArtifactKind,
 	reason: &'static str,
-}
-
-fn rolling(kind: &str) -> bool {
-	matches!(kind, "day" | "week" | "month")
 }
 
 fn remove_file(path: &Path) -> Result<bool> {
@@ -119,7 +116,7 @@ fn covered_superseded_bootstraps(state: &spansh_chain::State) -> HashSet<&str> {
 fn overtaken<'a>(state: &'a spansh_chain::State, pinned: Option<&str>) -> HashSet<&'a str> {
 	let is_overtaken = |partial: &&spansh_chain::Generation| {
 		!partial.complete
-			&& rolling(&partial.kind)
+			&& partial.kind.is_rolling()
 			&& Some(partial.artifact.as_str()) != pinned
 			&& state.generations.iter().any(|g| {
 				g.complete
@@ -138,13 +135,13 @@ fn obsolete(state: &spansh_chain::State, keep: usize) -> HashSet<&str> {
 	let mut completed: Vec<_> = state
 		.generations
 		.iter()
-		.filter(|generation| generation.complete && rolling(&generation.kind))
+		.filter(|generation| generation.complete && generation.kind.is_rolling())
 		.collect();
 	completed.sort_unstable_by_key(|g| std::cmp::Reverse((g.cutoff, g.artifact.as_str())));
 	let mut counts = HashMap::new();
 	let mut obsolete = HashSet::new();
 	for generation in completed {
-		let count = counts.entry(&generation.kind).or_insert(0);
+		let count = counts.entry(generation.kind).or_insert(0);
 		if *count >= keep {
 			obsolete.insert(generation.artifact.as_str());
 		}
@@ -235,7 +232,7 @@ pub(crate) fn prune(
 		let Ok(a) = load::<Artifact>(&entry.path()) else {
 			continue;
 		};
-		if !rolling(&a.kind) || a.id() != id {
+		if !a.kind.is_rolling() || a.id() != id {
 			continue;
 		}
 		let superseded = superseded.get(id).copied();
@@ -287,14 +284,14 @@ mod tests {
 	use crate::spansh_chain::MonthMode;
 	use edd_eddn::storage::{atomic, lock};
 
-	fn artifact(kind: &str, day: i64) -> Artifact {
+	fn artifact(kind: ArtifactKind, day: i64) -> Artifact {
 		Artifact {
 			url: format!("https://example.invalid/{kind}"),
 			bytes: 4,
 			sha256: None,
 			etag: format!("\"{day}\""),
 			encoding: "gzip".into(),
-			kind: kind.into(),
+			kind,
 			coverage_start: chrono::DateTime::UNIX_EPOCH,
 			coverage_end: "2026-12-01T04:00:00Z"
 				.parse::<chrono::DateTime<chrono::Utc>>()
@@ -331,10 +328,10 @@ mod tests {
 		let root = test.path();
 		crate::init(root)?;
 		let dir = root.join("artifacts");
-		let full = artifact("full", 0);
-		let old = artifact("day", 1);
-		let protected = artifact("day", 2);
-		let latest = artifact("day", 3);
+		let full = artifact(ArtifactKind::Full, 0);
+		let old = artifact(ArtifactKind::Day, 1);
+		let protected = artifact(ArtifactKind::Day, 2);
+		let latest = artifact(ArtifactKind::Day, 3);
 		for item in [&full, &old, &protected, &latest] {
 			pin(root, item, "artifact")?;
 			atomic(&dir.join(format!("{}.complete.json", item.id())), &"digest")?;
@@ -377,9 +374,9 @@ mod tests {
 		let root = test.path();
 		crate::init(root)?;
 		let dir = root.join("artifacts");
-		let unreadable = artifact("week", 0);
-		let old = artifact("week", 1);
-		let latest = artifact("week", 2);
+		let unreadable = artifact(ArtifactKind::Week, 0);
+		let old = artifact(ArtifactKind::Week, 1);
+		let latest = artifact(ArtifactKind::Week, 2);
 		for item in [&unreadable, &old, &latest] {
 			pin(root, item, "artifact")?;
 			atomic(&dir.join(format!("{}.complete.json", item.id())), &"digest")?;
@@ -439,10 +436,13 @@ mod tests {
 			spansh_chain::record(root, item, &progress, MonthMode::Normal)
 		};
 		let bytes = |a: &Artifact| dir.join(format!("{}.artifact", a.id()));
-		import(&artifact("full", 0), true)?;
+		import(&artifact(ArtifactKind::Full, 0), true)?;
 		// The chain covers this week already, and it is still being imported.
-		import(&artifact("day", 5), true)?;
-		let (week, month) = (artifact("week", 4), artifact("month", 4));
+		import(&artifact(ArtifactKind::Day, 5), true)?;
+		let (week, month) = (
+			artifact(ArtifactKind::Week, 4),
+			artifact(ArtifactKind::Month, 4),
+		);
 		import(&week, false)?;
 		import(&month, false)?;
 		let mut events = Vec::new();
@@ -450,8 +450,8 @@ mod tests {
 		assert!(events.is_empty() && bytes(&week).exists() && bytes(&month).exists());
 
 		atomic(&root.join(crate::month_pin::BOOTSTRAP_PIN), &month)?;
-		import(&artifact("week", 6), true)?;
-		import(&artifact("month", 6), true)?;
+		import(&artifact(ArtifactKind::Week, 6), true)?;
+		import(&artifact(ArtifactKind::Month, 6), true)?;
 		prune(root, "scope", 1, &[], &mut events)?;
 		assert_eq!(events.len(), 1);
 		assert_eq!(events[0].reason, "superseded partial import");
@@ -470,12 +470,12 @@ mod tests {
 		let dir = root.join("artifacts");
 		let bytes = |a: &Artifact| dir.join(format!("{}.artifact", a.id()));
 		let receipt = |a: &Artifact| dir.join(format!("{}.complete.json", a.id()));
-		let refused = artifact("month", 1);
-		let pinned = artifact("month", 2);
-		let begun = artifact("month", 3);
-		let elsewhere = artifact("month", 4);
-		let latest = artifact("month", 5);
-		let week = artifact("week", 1);
+		let refused = artifact(ArtifactKind::Month, 1);
+		let pinned = artifact(ArtifactKind::Month, 2);
+		let begun = artifact(ArtifactKind::Month, 3);
+		let elsewhere = artifact(ArtifactKind::Month, 4);
+		let latest = artifact(ArtifactKind::Month, 5);
+		let week = artifact(ArtifactKind::Week, 1);
 		for item in [&refused, &pinned, &begun, &elsewhere, &latest, &week] {
 			pin(root, item, "artifact")?;
 			atomic(&receipt(item), &"digest")?;
@@ -522,9 +522,9 @@ mod tests {
 		let root = test.path();
 		crate::init(root)?;
 		let dir = root.join("artifacts");
-		let old = artifact("month", 1);
-		let protected = artifact("month", 2);
-		let current = artifact("month", 3);
+		let old = artifact(ArtifactKind::Month, 1);
+		let protected = artifact(ArtifactKind::Month, 2);
+		let current = artifact(ArtifactKind::Month, 3);
 		for item in [&old, &protected, &current] {
 			pin(root, item, "part")?;
 			atomic(&dir.join(format!("{}.part.synced", item.id())), &4)?;

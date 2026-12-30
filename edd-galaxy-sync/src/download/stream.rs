@@ -474,6 +474,7 @@ fn check_loadable(record: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::artifact_kind::ArtifactKind;
 	use flate2::{Compression, write::GzEncoder};
 	use reqwest::{
 		StatusCode,
@@ -508,7 +509,7 @@ mod tests {
 			sha256: None,
 			etag: "\"v1\"".into(),
 			encoding: "gzip".into(),
-			kind: "full".into(),
+			kind: ArtifactKind::Full,
 			coverage_start: DateTime::UNIX_EPOCH,
 			coverage_end: "2026-12-12T04:00:00Z".parse().unwrap(),
 		}

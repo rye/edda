@@ -1,5 +1,6 @@
 use super::{dumps, requests::Reason};
 use crate::{
+	artifact_kind::ArtifactKind,
 	download::{self, Artifact},
 	guard::ResourceGuard,
 	import::{ImportMode, Progress, import_with_shutdown},
@@ -221,7 +222,7 @@ fn legacy_month_bootstrap(
 	state
 		.generations
 		.iter()
-		.filter(|g| g.kind == "month" && !g.complete)
+		.filter(|g| g.kind == ArtifactKind::Month && !g.complete)
 		.filter_map(|g| {
 			let id = &g.artifact;
 			if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -235,7 +236,7 @@ fn legacy_month_bootstrap(
 				.symlink_metadata()
 				.ok()?;
 			(progress.ordinal > 0
-				&& manifest.kind == "month"
+				&& manifest.kind == ArtifactKind::Month
 				&& manifest.id() == *id
 				&& manifest.validate(loopback).is_ok()
 				&& source.is_file()
@@ -311,7 +312,8 @@ pub(super) async fn prepare_snapshot(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
 		));
 	};
-	if matches!(policy.month_mode, MonthMode::Bootstrap) && (!needs_bootstrap || a.kind != "month")
+	if matches!(policy.month_mode, MonthMode::Bootstrap)
+		&& (!needs_bootstrap || a.kind != ArtifactKind::Month)
 	{
 		policy.month_mode = MonthMode::Normal;
 	}
@@ -329,7 +331,7 @@ pub(super) async fn prepare_request(
 	urls: [&str; 4],
 	reserve: u64,
 	mut policy: MaintenancePolicy,
-	tier: &str,
+	tier: ArtifactKind,
 ) -> Result<MaintenanceSnapshot> {
 	policy.month_mode = MonthMode::Normal;
 	policy.allow_full = false;
@@ -365,13 +367,13 @@ pub(super) const ALREADY_IMPORTED: &str = "already imported";
 fn sources(
 	urls: [&str; 4],
 	allow_full: bool,
-	requested: Option<&str>,
-) -> Vec<(String, &'static str)> {
+	requested: Option<ArtifactKind>,
+) -> Vec<(String, ArtifactKind)> {
 	urls.into_iter()
-		.zip(["full", "day", "week", "month"])
+		.zip(ArtifactKind::DUMPS)
 		.filter(|(_, kind)| match requested {
-			Some(tier) => *kind != "full" && *kind == tier,
-			None => *kind != "full" || allow_full,
+			Some(tier) => *kind != ArtifactKind::Full && *kind == tier,
+			None => *kind != ArtifactKind::Full || allow_full,
 		})
 		.map(|(url, kind)| (url.to_owned(), kind))
 		.collect()
@@ -382,13 +384,13 @@ fn sources(
 fn manual_requests_probe_only_the_configured_tier() {
 	let urls = ["full.gz", "day.gz", "week.gz", "month.gz"];
 	for full in [false, true] {
-		for tier in ["day", "week", "month"] {
+		for tier in [ArtifactKind::Day, ArtifactKind::Week, ArtifactKind::Month] {
 			assert_eq!(
 				sources(urls, full, Some(tier)),
 				[(format!("{tier}.gz"), tier)]
 			);
 		}
-		assert_eq!(sources(urls, full, Some("full")).len(), 0);
+		assert_eq!(sources(urls, full, Some(ArtifactKind::Full)).len(), 0);
 		assert_eq!(sources(urls, full, None).len(), 3 + usize::from(full));
 	}
 }
@@ -398,7 +400,7 @@ async fn discover_snapshots(
 	urls: [&str; 4],
 	policy: MaintenancePolicy,
 	generations: &[spansh_chain::Generation],
-	requested: Option<&str>,
+	requested: Option<ArtifactKind>,
 ) -> Result<Vec<Artifact>> {
 	let mut list = Vec::new();
 	for (url, kind) in sources(urls, policy.allow_full, requested) {
@@ -424,7 +426,7 @@ async fn discover_snapshots(
 		let Some(a) = download::discover_changed(
 			Artifact {
 				url,
-				kind: kind.into(),
+				kind,
 				encoding: "gzip".into(),
 				bytes: 1,
 				etag: r#""probe""#.into(),
@@ -458,7 +460,7 @@ async fn discover_snapshots(
 
 /// Only the dashboard needs it, so a failure does not end the pass.
 fn remember(root: &Path, artifact: &Artifact) {
-	if artifact.kind != "full"
+	if artifact.kind != ArtifactKind::Full
 		&& let Err(error) = dumps::remember(root, artifact)
 	{
 		eprintln!(
@@ -479,7 +481,7 @@ async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump()
 	fs::write(&input, b"fixture")?;
 	let older = Artifact {
 		url: "https://example.invalid/month".into(),
-		kind: "month".into(),
+		kind: ArtifactKind::Month,
 		encoding: "gzip".into(),
 		bytes: 7,
 		etag: r#""old""#.into(),
@@ -549,7 +551,7 @@ async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump()
 	assert!(paths[1].0.is_file());
 
 	let day = Artifact {
-		kind: "day".into(),
+		kind: ArtifactKind::Day,
 		..newer.clone()
 	};
 	spansh_chain::record(root, &day, &progress, MonthMode::Normal)?;

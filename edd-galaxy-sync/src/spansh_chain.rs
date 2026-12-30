@@ -1,4 +1,4 @@
-use crate::{download::Artifact, import::Progress};
+use crate::{artifact_kind::ArtifactKind, download::Artifact, import::Progress};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveTime, TimeDelta, Utc};
 use edd_eddn::storage::{atomic, load};
@@ -26,15 +26,13 @@ pub(crate) fn cutoff(published: Instant) -> Instant {
 	scheduled
 }
 
-pub(crate) fn window_start(kind: &str, cutoff: Instant) -> Option<Instant> {
+/// Where the window of a dump begins. `None` for an archive, which is no dump.
+pub(crate) fn window_start(kind: ArtifactKind, cutoff: Instant) -> Option<Instant> {
 	let days = match kind {
-		"full" => 0,
-		"day" => 1,
-		"week" => 7,
-		"month" => 30,
-		_ => return None,
+		ArtifactKind::Archive => return None,
+		dump => dump.rolling_days().unwrap_or(0),
 	};
-	cutoff.checked_sub_days(Days::new(days))
+	cutoff.checked_sub_days(Days::new(days.into()))
 }
 
 pub(crate) fn joins(start: Instant, end: Instant) -> bool {
@@ -43,7 +41,7 @@ pub(crate) fn joins(start: Instant, end: Instant) -> bool {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Generation {
-	pub kind: String,
+	pub kind: ArtifactKind,
 	pub source_url: String,
 	pub etag: String,
 	pub artifact: String,
@@ -85,12 +83,12 @@ impl Generation {
 		let start = if let Some(month) = &self.month_observations {
 			month.start?
 		} else {
-			let basis = if self.kind == "month" {
+			let basis = if self.kind == ArtifactKind::Month {
 				self.cutoff
 			} else {
 				end
 			};
-			window_start(&self.kind, basis)?
+			window_start(self.kind, basis)?
 		};
 		(start <= end).then_some((start, end))
 	}
@@ -134,7 +132,7 @@ pub(crate) struct Gap {
 impl<'a> Chain<'a> {
 	pub(crate) fn from_generations(generations: &'a [Generation]) -> Self {
 		let mut chain = Self::default();
-		let latest = |kind: &str, complete| {
+		let latest = |kind, complete| {
 			generations
 				.iter()
 				.filter(|g| g.kind == kind && g.complete == complete)
@@ -142,9 +140,9 @@ impl<'a> Chain<'a> {
 		};
 		chain.anchor = generations
 			.iter()
-			.filter(|g| g.kind == "full" && g.covered_end().is_some())
+			.filter(|g| g.kind == ArtifactKind::Full && g.covered_end().is_some())
 			.max_by_key(|g| g.covered_end());
-		chain.incomplete_baseline = latest("full", false);
+		chain.incomplete_baseline = latest(ArtifactKind::Full, false);
 		// It has everything before its end, so nothing before that is a gap.
 		chain.covered_until = chain.anchor.and_then(Generation::covered_end);
 		chain.continuous_since = chain.covered_until;
@@ -262,7 +260,7 @@ impl State {
 	}
 
 	pub(crate) fn status(&self) -> Value {
-		let latest: Vec<_> = ["full", "day", "week", "month"]
+		let latest: Vec<_> = ArtifactKind::DUMPS
 			.into_iter()
 			.filter_map(|kind| {
 				self.generations
@@ -277,7 +275,7 @@ impl State {
 		let nominal_covered_until = self
 			.generations
 			.iter()
-			.filter(|g| g.complete && window_start(&g.kind, g.cutoff).is_some())
+			.filter(|g| g.complete && window_start(g.kind, g.cutoff).is_some())
 			.map(|g| g.cutoff)
 			.max();
 		let mut recent: Vec<_> = self.generations.iter().collect();
@@ -333,14 +331,14 @@ pub(crate) fn record(
 	if progress.complete {
 		state.superseded_bootstraps.remove(&a.id());
 	}
-	let gap_start = if a.kind == "month" && progress.complete {
+	let gap_start = if a.kind == ArtifactKind::Month && progress.complete {
 		if matches!(mode, MonthMode::Bootstrap) {
 			state.superseded_bootstraps.extend(
 				state
 					.generations
 					.iter()
 					.filter(|g| {
-						g.kind == "month"
+						g.kind == ArtifactKind::Month
 							&& !g.complete
 							&& g.source_url == a.url
 							&& g.etag != a.etag
@@ -365,7 +363,7 @@ pub(crate) fn record(
 		&mut state.generations[index]
 	} else {
 		state.generations.push(Generation {
-			kind: a.kind.clone(),
+			kind: a.kind,
 			source_url: a.url.clone(),
 			etag: a.etag.clone(),
 			artifact: a.id(),
@@ -446,7 +444,7 @@ impl std::error::Error for BrokenChain {}
 pub(crate) fn leaves_gap(artifact: &Artifact, generations: &[Generation]) -> bool {
 	let chain = Chain::from_generations(generations);
 	let end = cutoff(artifact.coverage_end);
-	let Some(start) = window_start(&artifact.kind, end) else {
+	let Some(start) = window_start(artifact.kind, end) else {
 		return true;
 	};
 	let is_after = chain.covered_until.is_none_or(|until| !joins(start, until));
@@ -472,7 +470,7 @@ pub(crate) fn select<'a>(
 	let mut rolling: Option<(&Artifact, i64, DateTime<Utc>)> = None;
 	for a in artifacts {
 		let cutoff = cutoff(a.coverage_end);
-		let Some(start) = window_start(&a.kind, cutoff) else {
+		let Some(start) = window_start(a.kind, cutoff) else {
 			continue;
 		};
 		if end.is_some_and(|t| joins(cutoff, t))
@@ -481,13 +479,13 @@ pub(crate) fn select<'a>(
 			continue;
 		}
 		has_newer = true;
-		if a.kind == "full" {
+		if a.kind == ArtifactKind::Full {
 			if full.is_none_or(|f| f.coverage_end < a.coverage_end) {
 				full = Some(a);
 			}
 			continue;
 		}
-		if a.kind == "month" && month.is_none_or(|m| m.coverage_end < a.coverage_end) {
+		if a.kind == ArtifactKind::Month && month.is_none_or(|m| m.coverage_end < a.coverage_end) {
 			month = Some(a);
 		}
 		let days = (cutoff - start).num_days();
@@ -507,7 +505,7 @@ pub(crate) fn select<'a>(
 			"re-bootstrap refused: a rolling tier can extend the continuous chain"
 		);
 		let candidate = month.context("re-bootstrap requires a newer month snapshot")?;
-		let start = window_start("month", cutoff(candidate.coverage_end))
+		let start = window_start(ArtifactKind::Month, cutoff(candidate.coverage_end))
 			.context("month window out of range")?;
 		ensure!(
 			!joins(start, previous),
@@ -527,7 +525,7 @@ pub(crate) fn select<'a>(
 	if allow_full && full.is_some() {
 		return Ok(full);
 	}
-	let month_start = month.and_then(|a| window_start("month", cutoff(a.coverage_end)));
+	let month_start = month.and_then(|a| window_start(ArtifactKind::Month, cutoff(a.coverage_end)));
 	Err(BrokenChain {
 		previous_end: end,
 		month_start,
@@ -551,14 +549,14 @@ mod tests {
 		"2026-12-12T04:39:29Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::days(day)
 	}
 
-	fn artifact(kind: &str, day: i64) -> Artifact {
+	fn artifact(kind: ArtifactKind, day: i64) -> Artifact {
 		Artifact {
 			url: format!("https://example.test/{kind}"),
 			bytes: 1,
 			sha256: None,
 			etag: format!("\"{day}\""),
 			encoding: "gzip".into(),
-			kind: kind.into(),
+			kind,
 			coverage_start: DateTime::UNIX_EPOCH,
 			coverage_end: publication(day),
 		}
@@ -566,7 +564,7 @@ mod tests {
 
 	fn generation(artifact: &Artifact, complete: bool) -> Generation {
 		Generation {
-			kind: artifact.kind.clone(),
+			kind: artifact.kind,
 			source_url: artifact.url.clone(),
 			etag: artifact.etag.clone(),
 			artifact: artifact.id(),
@@ -581,11 +579,17 @@ mod tests {
 
 	#[test]
 	fn spansh_chain_selects_smallest_tier_and_rejects_broken_chain() -> Result<()> {
-		let mut generations = vec![generation(&artifact("full", 0), true)];
+		let mut generations = vec![generation(&artifact(ArtifactKind::Full, 0), true)];
 		for day in 1..=3 {
-			let list = ["full", "month", "week", "day"].map(|tier| artifact(tier, day));
+			let list = [
+				ArtifactKind::Full,
+				ArtifactKind::Month,
+				ArtifactKind::Week,
+				ArtifactKind::Day,
+			]
+			.map(|tier| artifact(tier, day));
 			let selected = select(&list, &generations, false, MonthMode::Normal)?.unwrap();
-			assert_eq!(selected.kind, "day");
+			assert_eq!(selected.kind, ArtifactKind::Day);
 			let mut imported = generation(selected, true);
 			imported.observed_data_cutoff = Some(imported.cutoff - TimeDelta::minutes(1));
 			generations.push(imported);
@@ -603,8 +607,14 @@ mod tests {
 		assert!(chain.gaps.is_empty());
 		assert_eq!(chain.baseline_status, "anchored");
 
-		for (new_day, tier) in [(5, "week"), (13, "month")] {
-			let list = ["full", "month", "week", "day"].map(|kind| artifact(kind, new_day));
+		for (new_day, tier) in [(5, ArtifactKind::Week), (13, ArtifactKind::Month)] {
+			let list = [
+				ArtifactKind::Full,
+				ArtifactKind::Month,
+				ArtifactKind::Week,
+				ArtifactKind::Day,
+			]
+			.map(|kind| artifact(kind, new_day));
 			assert_eq!(
 				select(&list, &generations, false, MonthMode::Normal)?
 					.unwrap()
@@ -612,7 +622,13 @@ mod tests {
 				tier
 			);
 		}
-		let list = ["full", "day", "week", "month"].map(|kind| artifact(kind, 43));
+		let list = [
+			ArtifactKind::Full,
+			ArtifactKind::Day,
+			ArtifactKind::Week,
+			ArtifactKind::Month,
+		]
+		.map(|kind| artifact(kind, 43));
 		assert!(
 			select(&list, &generations, false, MonthMode::Normal)
 				.unwrap_err()
@@ -623,21 +639,21 @@ mod tests {
 			select(&list, &generations, true, MonthMode::Normal)?
 				.unwrap()
 				.kind,
-			"full"
+			ArtifactKind::Full
 		);
 
-		let mut repeated = artifact("day", 4);
-		repeated.etag = artifact("day", 1).etag;
+		let mut repeated = artifact(ArtifactKind::Day, 4);
+		repeated.etag = artifact(ArtifactKind::Day, 1).etag;
 		assert!(select(&[repeated], &generations, false, MonthMode::Normal)?.is_none());
 		Ok(())
 	}
 
 	#[test]
 	fn spansh_chain_reports_incomplete_baseline_and_healable_gaps() {
-		let full = artifact("full", 0);
+		let full = artifact(ArtifactKind::Full, 0);
 		let mut generations = vec![
 			generation(&full, false),
-			generation(&artifact("day", 1), true),
+			generation(&artifact(ArtifactKind::Day, 1), true),
 		];
 		let partial = Chain::from_generations(&generations);
 		assert!(partial.anchor.is_none());
@@ -645,14 +661,14 @@ mod tests {
 		assert_eq!(partial.covered_until, Some(cutoff(publication(1))));
 
 		generations[0] = generation(&full, true);
-		generations.push(generation(&artifact("day", 3), true));
+		generations.push(generation(&artifact(ArtifactKind::Day, 3), true));
 		let broken = Chain::from_generations(&generations);
 		assert_eq!(broken.baseline_status, "unanchored");
 		assert_eq!(broken.gaps.len(), 1);
 		assert_eq!(broken.gaps[0].from, cutoff(publication(1)));
 		assert_eq!(broken.gaps[0].until, cutoff(publication(2)));
 
-		generations.push(generation(&artifact("week", 3), true));
+		generations.push(generation(&artifact(ArtifactKind::Week, 3), true));
 		let repaired = Chain::from_generations(&generations);
 		assert_eq!(repaired.baseline_status, "anchored");
 		assert!(repaired.gaps.is_empty());
@@ -661,15 +677,15 @@ mod tests {
 	#[test]
 	fn a_full_dump_covers_everything_before_its_cutoff() {
 		let mut generations = vec![
-			generation(&artifact("day", -40), true),
-			generation(&artifact("day", -20), true),
+			generation(&artifact(ArtifactKind::Day, -40), true),
+			generation(&artifact(ArtifactKind::Day, -20), true),
 		];
 		assert_eq!(Chain::from_generations(&generations).gaps.len(), 1);
 		assert_eq!(
 			Chain::from_generations(&generations).baseline_status,
 			"unanchored"
 		);
-		generations.push(generation(&artifact("full", 0), true));
+		generations.push(generation(&artifact(ArtifactKind::Full, 0), true));
 		let chain = Chain::from_generations(&generations);
 		assert!(chain.gaps.is_empty());
 		assert_eq!(chain.baseline_status, "anchored");
@@ -677,10 +693,10 @@ mod tests {
 		// An older window inside of it does not end the coverage earlier.
 		assert_eq!(
 			chain.continuous_since,
-			window_start("day", cutoff(publication(-40)))
+			window_start(ArtifactKind::Day, cutoff(publication(-40)))
 		);
 		// What is missing after it is still a gap, and only that.
-		generations.push(generation(&artifact("day", 3), true));
+		generations.push(generation(&artifact(ArtifactKind::Day, 3), true));
 		let chain = Chain::from_generations(&generations);
 		assert_eq!(chain.baseline_status, "unanchored");
 		assert_eq!(chain.gaps.len(), 1);
@@ -691,18 +707,18 @@ mod tests {
 	#[test]
 	fn a_covered_dump_leaves_no_gap_and_never_shortens_coverage() {
 		let anchored = vec![
-			generation(&artifact("full", 0), true),
-			generation(&artifact("day", 1), true),
+			generation(&artifact(ArtifactKind::Full, 0), true),
+			generation(&artifact(ArtifactKind::Day, 1), true),
 		];
-		let month_only = vec![generation(&artifact("month", 1), true)];
+		let month_only = vec![generation(&artifact(ArtifactKind::Month, 1), true)];
 		for mut generations in [anchored, month_only] {
 			let before = Chain::from_generations(&generations).covered_until;
 			for (kind, day) in [
-				("day", 1),
-				("week", 1),
-				("month", 1),
-				("month", 0),
-				("day", 0),
+				(ArtifactKind::Day, 1),
+				(ArtifactKind::Week, 1),
+				(ArtifactKind::Month, 1),
+				(ArtifactKind::Month, 0),
+				(ArtifactKind::Day, 0),
 			] {
 				let dump = artifact(kind, day);
 				assert!(!leaves_gap(&dump, &generations), "{kind} {day}");
@@ -714,27 +730,27 @@ mod tests {
 				assert_eq!(chain.covered_until, before, "{kind} {day}");
 				assert!(chain.gaps.is_empty(), "{kind} {day}");
 			}
-			assert!(!leaves_gap(&artifact("day", 2), &generations));
-			assert!(leaves_gap(&artifact("day", 3), &generations));
-			assert!(!leaves_gap(&artifact("week", 3), &generations));
+			assert!(!leaves_gap(&artifact(ArtifactKind::Day, 2), &generations));
+			assert!(leaves_gap(&artifact(ArtifactKind::Day, 3), &generations));
+			assert!(!leaves_gap(&artifact(ArtifactKind::Week, 3), &generations));
 		}
 		// With a full dump before the gap, a dump that ends in the gap still leaves less of it.
 		let with_gap = [
-			generation(&artifact("full", 0), true),
-			generation(&artifact("day", 9), true),
+			generation(&artifact(ArtifactKind::Full, 0), true),
+			generation(&artifact(ArtifactKind::Day, 9), true),
 		];
 		assert_eq!(Chain::from_generations(&with_gap).gaps.len(), 1);
-		assert!(!leaves_gap(&artifact("week", 5), &with_gap));
-		assert!(leaves_gap(&artifact("day", 1), &[]));
+		assert!(!leaves_gap(&artifact(ArtifactKind::Week, 5), &with_gap));
+		assert!(leaves_gap(&artifact(ArtifactKind::Day, 1), &[]));
 		// A window before the first one, with nothing in between.
-		let week = [generation(&artifact("week", 20), true)];
-		assert!(leaves_gap(&artifact("day", 1), &week));
+		let week = [generation(&artifact(ArtifactKind::Week, 20), true)];
+		assert!(leaves_gap(&artifact(ArtifactKind::Day, 1), &week));
 	}
 
 	#[test]
 	fn the_time_of_an_import_is_kept_and_only_known_for_its_own_work() -> Result<()> {
 		let dir = tempfile::tempdir()?;
-		for (kind, merged_elsewhere) in [("day", false), ("week", true)] {
+		for (kind, merged_elsewhere) in [(ArtifactKind::Day, false), (ArtifactKind::Week, true)] {
 			let dump = artifact(kind, 0);
 			let progress = Progress {
 				scope_hash: "scope".into(),
@@ -762,10 +778,10 @@ mod tests {
 	#[test]
 	fn existing_month_chain_keeps_its_start_and_corrects_its_end() -> Result<()> {
 		let dir = tempfile::tempdir()?;
-		let month = artifact("month", 0);
+		let month = artifact(ArtifactKind::Month, 0);
 		let nominal = cutoff(month.coverage_end);
 		let observed = nominal - TimeDelta::days(1);
-		let start = window_start("month", nominal).unwrap();
+		let start = window_start(ArtifactKind::Month, nominal).unwrap();
 		atomic(
 			&dir.path().join(FILE),
 			&json!({
@@ -790,7 +806,7 @@ mod tests {
 	#[test]
 	fn future_observations_never_extend_coverage_past_the_nominal_cutoff() {
 		// Stores recorded before the publication ceiling can hold upstream outliers.
-		let mut day = generation(&artifact("day", 0), true);
+		let mut day = generation(&artifact(ArtifactKind::Day, 0), true);
 		day.observed_data_cutoff = Some("2198-01-01T00:00:00Z".parse().unwrap());
 		day.observation_scan_complete = true;
 		let nominal = day.cutoff;
@@ -805,7 +821,7 @@ mod tests {
 	#[test]
 	fn empty_dump_records_completion_without_coverage() -> Result<()> {
 		let dir = tempfile::tempdir()?;
-		let month = artifact("month", 0);
+		let month = artifact(ArtifactKind::Month, 0);
 		let empty = Progress {
 			scope_hash: "scope".into(),
 			month_observations: Some(MonthObservations::default()),
@@ -828,7 +844,7 @@ mod tests {
 	#[test]
 	fn observed_range_inside_the_nominal_window_bounds_coverage() -> Result<()> {
 		let dir = tempfile::tempdir()?;
-		let month = artifact("month", 0);
+		let month = artifact(ArtifactKind::Month, 0);
 		let nominal = cutoff(month.coverage_end);
 		let start = nominal - TimeDelta::days(21);
 		let end = nominal - TimeDelta::hours(30);
@@ -853,7 +869,7 @@ mod tests {
 		assert_eq!(status["nominal_covered_until"], json!(nominal));
 		assert_eq!(status["chain"]["covered_until"], json!(end));
 		// The next day's nominal window starts after the observed end.
-		let day = artifact("day", 1);
+		let day = artifact(ArtifactKind::Day, 1);
 		assert!(
 			select(&[day], &state.generations, false, MonthMode::Normal)
 				.unwrap_err()
@@ -865,7 +881,7 @@ mod tests {
 	#[test]
 	fn partial_scan_cannot_publish_an_observed_cutoff() -> Result<()> {
 		let dir = tempfile::tempdir()?;
-		let full = artifact("full", 0);
+		let full = artifact(ArtifactKind::Full, 0);
 		let nominal = cutoff(full.coverage_end);
 		let progress = Progress {
 			scope_hash: "scope".into(),
@@ -900,10 +916,10 @@ mod tests {
 	#[test]
 	fn loads_old_accepted_gap_and_records_recovery_only_once() -> Result<()> {
 		let root = tempfile::tempdir()?;
-		let initial = artifact("month", 0);
+		let initial = artifact(ArtifactKind::Month, 0);
 		let gap = json!({
 			"start": DateTime::UNIX_EPOCH,
-			"end": window_start("month", cutoff(initial.coverage_end)),
+			"end": window_start(ArtifactKind::Month, cutoff(initial.coverage_end)),
 			"accepted_by_operator": true,
 		});
 		atomic(
@@ -914,7 +930,7 @@ mod tests {
 				"accepted_gap": gap,
 			}),
 		)?;
-		let recovery = artifact("month", 40);
+		let recovery = artifact(ArtifactKind::Month, 40);
 		let nominal = cutoff(recovery.coverage_end);
 		let measured_start = nominal - TimeDelta::days(25);
 		let progress = Progress {
@@ -952,9 +968,9 @@ mod tests {
 		for day in 0..300 {
 			state
 				.generations
-				.push(generation(&artifact("day", day), true));
+				.push(generation(&artifact(ArtifactKind::Day, day), true));
 		}
-		let abandoned = generation(&artifact("month", 2), false);
+		let abandoned = generation(&artifact(ArtifactKind::Month, 2), false);
 		state
 			.superseded_bootstraps
 			.insert(abandoned.artifact.clone());
@@ -974,7 +990,7 @@ mod tests {
 		assert_eq!(listed[0]["etag"], "\"44\"");
 		assert_eq!(
 			status["superseded_bootstraps"],
-			json!([artifact("month", 2).id()])
+			json!([artifact(ArtifactKind::Month, 2).id()])
 		);
 	}
 
@@ -990,7 +1006,7 @@ mod tests {
 			let cutoff = cutoff(modified.parse()?);
 			assert_eq!(cutoff, expected.parse::<DateTime<Utc>>()?);
 			assert_eq!(
-				cutoff - window_start("day", cutoff).unwrap(),
+				cutoff - window_start(ArtifactKind::Day, cutoff).unwrap(),
 				TimeDelta::hours(24)
 			);
 		}

@@ -1,7 +1,7 @@
 //! The private read of the commander's credits and wealth at each game start.
 use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
-use edd_commander::commander_profile::{MAX_STARTS, Profile};
+use edd_commander_state::commander_profile::{MAX_STARTS, Profile};
 use edd_domain::query::WealthQuery as Query;
 use serde_json::{Value, json};
 

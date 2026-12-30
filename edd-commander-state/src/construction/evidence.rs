@@ -1,6 +1,6 @@
-use crate::StoredRecord;
 use crate::fields::decimal;
 use chrono::DateTime;
+use edd_journal_archive::StoredRecord;
 use serde::Serialize;
 use serde_json::Value;
 

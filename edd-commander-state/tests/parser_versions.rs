@@ -1,6 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
-use edd_commander_state::MaterialCategory::{Encoded, Raw};
-use edd_commander_state::{Checkpoint, StoredRecord};
+use edd_commander_state::{
+	Checkpoint,
+	MaterialCategory::{Encoded, Raw},
+};
+use edd_journal_archive::StoredRecord;
 use serde_json::json;
 
 fn apply(state: &mut Checkpoint, sequence: u64, value: &serde_json::Value) {

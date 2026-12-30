@@ -1,6 +1,7 @@
 mod support;
 use anyhow::{Result, ensure};
-use edd_cache::{DemandRequest, PIN_SCORE, interest_score};
+use edd_cache::{PIN_SCORE, interest_score};
+use edd_cache_client::DemandRequest;
 use support::{policy, request};
 #[test]
 fn finite_limits_and_scores_ignore_receipt_recency() -> Result<()> {

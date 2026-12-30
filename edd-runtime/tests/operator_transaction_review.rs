@@ -3,10 +3,10 @@
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Result, ensure};
-use edd_commander::{
-	CheckpointBounds, CommanderProfile, CommanderRoles, RebindLimits, StoredRecord,
-};
+use edd_commander::{CommanderProfile, CommanderRoles, RebindLimits};
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::RoleSet;
 use edd_test_support::IsolatedPostgres;

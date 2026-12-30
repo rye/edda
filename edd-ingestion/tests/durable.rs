@@ -2,11 +2,12 @@
 mod common;
 use anyhow::{Result, ensure};
 use common::{Extract, body};
-use edd_domain::{GameBodyId, SystemAddress};
+use edd_domain::{DetailTier, GameBodyId, SystemAddress};
 use edd_ingestion::{
-	DetailTier, Enqueued, PreparedSource, Request, StoppedState, WorkOutcome, claim, enqueue,
-	finish, mark_source_missing, migrate, register_prepared_source, retry, run_one, status,
+	Enqueued, Request, StoppedState, WorkOutcome, claim, enqueue, finish, mark_source_missing,
+	migrate, register_prepared_source, retry, run_one, status,
 };
+use edd_prepared_source::PreparedSource;
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 

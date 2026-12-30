@@ -13,8 +13,7 @@ cooperative callbacks can reject work around IO and row processing. They do not
 interrupt an already blocked operating-system read. A stream error is terminal;
 the reader neither resynchronizes nor certifies a suffix after failure.
 
-`edd-ingestion::PreparedSource` remains a public reexport. Registration,
-resource admission, source availability, queue wake-up and lease fencing remain
+Callers take `PreparedSource` from `edd-prepared-source`. Registration, resource admission, source availability, queue wake-up and lease fencing remain
 in ingestion. Catalog readers use the shared byte reader while retaining their
 own format eligibility, privacy whitelist, tier masking, identity and projection
 rules. The independently validated closed SQL import ports remain unchanged.

@@ -264,7 +264,7 @@ async fn missing_records_mark_the_answer_until_a_reset_and_replay_alike() {
 
 #[test]
 fn records_that_wait_leave_no_certain_zero() {
-	let mut vouchers = edd_commander::vouchers::Vouchers::default();
+	let mut vouchers = edd_commander_state::vouchers::Vouchers::default();
 	vouchers.apply(&json!({"event":"NewCommander"}), 1);
 	for (received, credits, reasons) in [
 		(1, json!(0), json!([])),

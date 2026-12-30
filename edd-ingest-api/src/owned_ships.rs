@@ -1,7 +1,7 @@
 //! The private read of the commander's ships and modules.
 use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
-use edd_commander::owned_ships::{LIMITS, OwnedShips, ShipRow};
+use edd_commander_state::owned_ships::{LIMITS, OwnedShips, ShipRow};
 use edd_domain::query::{OwnedShipsQuery as Query, OwnedShipsView as View};
 use serde_json::{Value, json};
 

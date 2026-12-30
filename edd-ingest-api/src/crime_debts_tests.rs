@@ -242,7 +242,7 @@ async fn missing_records_mark_the_answer_until_a_reset_and_replay_alike() {
 
 #[test]
 fn records_that_wait_leave_no_clean_record() {
-	let mut debts = edd_commander::crime_debts::CrimeDebts::default();
+	let mut debts = edd_commander_state::crime_debts::CrimeDebts::default();
 	debts.apply(&json!({"event":"NewCommander"}), 1);
 	for (received, standing, reasons) in [
 		(1, "clean", json!([])),

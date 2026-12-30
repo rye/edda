@@ -39,7 +39,7 @@ const CELL: f64 = 32.0;
 /// Less time than this is not worth a statement.
 const MIN_TIME: Duration = Duration::from_millis(5);
 
-pub use crate::Bounds;
+use crate::Bounds;
 
 /// Which boxels to estimate.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]

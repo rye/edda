@@ -6,7 +6,7 @@ use axum::{
 	http::{Request, StatusCode, header},
 	response::Response,
 };
-use edd_commander::StoredRecord;
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::JournalRecord;
 use serde_json::{Value, json};
 use std::{

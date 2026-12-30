@@ -110,11 +110,11 @@ impl Fixture {
 		.collect::<Result<BTreeMap<_, _>>>()?;
 		interest(&mut admin, 1, 0.0).await?;
 		edd_cache::set_pin(&mut admin, ids[&106], true).await?;
-		let prepared = edd_ingestion::PreparedSource::inspect(&source.0)?;
+		let prepared = edd_prepared_source::PreparedSource::inspect(&source.0)?;
 		edd_ingestion::register_prepared_source(&mut admin, &prepared).await?;
 		let request = edd_ingestion::Request {
 			systems: [SystemAddress::new(107)].into_iter().collect(),
-			tier: edd_ingestion::DetailTier::BodyMaterials,
+			tier: edd_domain::DetailTier::BodyMaterials,
 			priority: 1,
 			reasons: ["lease-protection-control".into()].into_iter().collect(),
 			policy_version: "lease-control-v1".into(),

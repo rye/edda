@@ -500,7 +500,7 @@ mod tests {
 						.contains("PRIVATE")
 				);
 				if selected == 0 {
-					edd_ingestion::PreparedSource::inspect(&t.0.join("extract")).unwrap_err();
+					edd_prepared_source::PreparedSource::inspect(&t.0.join("extract")).unwrap_err();
 				}
 			} else {
 				assert!(!t.0.join("extract").exists());

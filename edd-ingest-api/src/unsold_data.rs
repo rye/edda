@@ -1,6 +1,6 @@
 //! The private read of data that the commander holds and has not sold.
 use crate::read_models::Position;
-use edd_commander::unsold_data::{LIMITS, UnsoldData};
+use edd_commander_state::unsold_data::{LIMITS, UnsoldData};
 use edd_domain::query::{UnsoldDataQuery as Query, UnsoldDataView as View};
 use serde::Serialize;
 use serde_json::{Value, json};

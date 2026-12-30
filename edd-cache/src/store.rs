@@ -1,15 +1,12 @@
 //! Component-owned durable workflows. Each operation retains its original transaction.
-use crate::{
-	AuthScope, DemandReceipt, DemandRequest, PIN_SCORE, Policy, Refusal, digest, interest_score,
-	lock,
-};
+use crate::{AuthScope, PIN_SCORE, Policy, digest, interest_score, lock};
 use anyhow::{Context, Result, ensure};
+use edd_cache_client::{DemandReceipt, DemandRequest, Refusal};
 use edd_catalog::{
 	cache_data,
 	retention::{self, EvictionTier},
 };
-use edd_domain::{CoarseInterest, SystemAddress, SystemId};
-use edd_ingestion::DetailTier;
+use edd_domain::{CoarseInterest, DetailTier, SystemAddress, SystemId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};

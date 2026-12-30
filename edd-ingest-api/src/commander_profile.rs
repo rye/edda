@@ -1,7 +1,7 @@
 //! The private read of the commander's name, credits, game mode and lifetime
 //! totals.
 use crate::read_models::Position;
-use edd_commander::commander_profile::Profile;
+use edd_commander_state::commander_profile::Profile;
 use serde_json::{Value, json};
 
 pub(crate) fn view(data: &Profile, position: Position) -> Value {

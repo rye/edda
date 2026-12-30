@@ -66,7 +66,7 @@ pub(crate) struct Args {
 	#[arg(long)]
 	pub(crate) commander_sql_config: Option<PathBuf>,
 	/// Explicit filesystem replay parser. SQL authorities retain their declared version.
-	#[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(edd_commander::MATERIAL_SPEND_PARSER_VERSION)), conflicts_with = "commander_sql_config")]
+	#[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION)), conflicts_with = "commander_sql_config")]
 	pub(crate) journal_parser_version: Option<u32>,
 	/// Optional source-age policy for private reads. Receipt age never establishes freshness.
 	#[arg(long)]
@@ -164,7 +164,7 @@ impl CommanderSettings {
 		ensure!(
 			self.journal_parser_version.is_none_or(|version| {
 				self.commander_sql_config.is_none()
-					&& (1..=edd_commander::MATERIAL_SPEND_PARSER_VERSION).contains(&version)
+					&& (1..=edd_commander_state::MATERIAL_SPEND_PARSER_VERSION).contains(&version)
 			}),
 			"unsupported journal_parser_version, or one beside commander_sql_config"
 		);

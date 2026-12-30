@@ -1,7 +1,7 @@
 //! Where a trip went, what each of its legs brought, and what is still unsold.
 use super::{span, view::time};
 use chrono::DateTime;
-use edd_commander::{
+use edd_commander_state::{
 	body_scans::{Findings, Flown, MARGIN_SECONDS, Step, Trail},
 	unsold_data::UnsoldData,
 };

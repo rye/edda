@@ -1,13 +1,18 @@
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
+use edd_commander_state::CheckpointBounds;
+use edd_commander_state::MaterialCategory::Raw;
 use edd_domain::{CollectorId, CommanderId};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
-	commander_configure_generation_policy, commander_generation_lifecycle_status,
-	commander_plan_generation_reclaim, commander_reclaim_generation_checkpoints,
-	commander_setup_generation_lifecycle, configure_commander_profile,
+	commander_lifecycle::{
+		commander_configure_generation_policy, commander_generation_lifecycle_status,
+		commander_plan_generation_reclaim, commander_reclaim_generation_checkpoints,
+		commander_setup_generation_lifecycle,
+	},
+	configure_commander_profile,
 };
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};

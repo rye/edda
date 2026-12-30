@@ -1,6 +1,6 @@
 //! Versioned private read contracts. Raw/reducer checkpoints remain independent.
 use crate::freshness::{Age, SourceAgePolicy};
-use edd_commander::{MaterialCategory, Progress, Situation};
+use edd_commander_state::{MaterialCategory, Progress, Situation};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

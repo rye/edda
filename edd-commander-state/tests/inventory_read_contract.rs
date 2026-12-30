@@ -1,7 +1,10 @@
 //! Synthetic records expose independent category observation/receipt times.
 use anyhow::Result;
-use edd_commander_state::MaterialCategory::{Encoded, Manufactured, Raw};
-use edd_commander_state::{Checkpoint, CheckpointBounds, MaterialCategory, StoredRecord};
+use edd_commander_state::{
+	Checkpoint, CheckpointBounds,
+	MaterialCategory::{self, Encoded, Manufactured, Raw},
+};
+use edd_journal_archive::StoredRecord;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

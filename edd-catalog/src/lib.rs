@@ -13,12 +13,13 @@ pub use leased_import::{ImportLease, load_leased_extract};
 pub mod retention;
 pub use identity::{PositionSelection, resume_position_selection, select_position};
 pub mod cache_data;
-pub mod import;
+mod import;
 pub mod read;
 pub mod reader_scope;
 mod regional_coverage;
 pub use import::{
-	BroadChunkKind, load_broad_chunk, load_extract, load_scoped_extract, reconcile_extract,
+	BroadChunkKind, ExtractSelection, ImportCoverage, ImportReceipt, load_broad_chunk,
+	load_extract, load_scoped_extract, reconcile_extract,
 };
 pub use regional_coverage::{CoverageSphere, coverage_for_region};
 

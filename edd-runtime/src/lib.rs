@@ -20,19 +20,8 @@ pub use roles::{
 pub use service_capability::ServiceCapability;
 pub mod backup;
 pub mod commander_lifecycle;
-pub use commander_lifecycle::{
-	commander_abort_building_generations, commander_configure_generation_policy,
-	commander_generation_lifecycle_status, commander_plan_generation_abort,
-	commander_plan_generation_reclaim, commander_reclaim_generation_checkpoints,
-	commander_setup_generation_abort, commander_setup_generation_lifecycle,
-};
 pub mod commander_operator;
 pub mod commander_parser;
-pub use commander_operator::{rebind_commander_physical, rebind_commander_physical_with_hook};
-pub use commander_parser::{
-	commander_plan_parser_upgrade, commander_setup_parser_upgrade, commander_upgrade_parser,
-	commander_upgrade_parser_with_hook,
-};
 pub mod operator;
 mod storage;
 pub use storage::storage;

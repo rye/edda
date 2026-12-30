@@ -2,8 +2,9 @@
 //! Synthetic private archives and owned-child helpers shared by Rust proofs.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Context, Result, ensure};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
-use edd_private_journal::{Enrollment, StoredRecord};
+use edd_private_journal::Enrollment;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{

@@ -1,7 +1,7 @@
 //! Private read schema2. Source time, receipt lag and completeness are distinct.
 use crate::freshness::Age;
 use crate::read_models::PrivateState;
-use edd_commander::MaterialCategory;
+use edd_commander_state::MaterialCategory;
 use serde_json::{Value, json};
 
 pub(super) fn read(state: &PrivateState<'_>) -> Value {
@@ -68,7 +68,7 @@ pub(super) fn read(state: &PrivateState<'_>) -> Value {
 mod tests {
 	use super::*;
 	use crate::freshness::SourceAgePolicy;
-	use edd_commander::Checkpoint;
+	use edd_commander_state::Checkpoint;
 	#[test]
 	fn legacy_counts_stay_usable_without_inventing_receipts_or_staleness() {
 		// Saved before checkpoints kept evidence.
@@ -118,7 +118,7 @@ mod tests {
 	#[test]
 	fn only_the_age_of_a_source_makes_a_category_stale() {
 		let mut checkpoint = Checkpoint::new(1);
-		let stored = |event: &Value| -> edd_commander::StoredRecord {
+		let stored = |event: &Value| -> edd_journal_archive::StoredRecord {
 			serde_json::from_value(json!({
 				"record":{"sequence":1,"file_id":"synthetic","byte_offset":0,
 					"event_id":"0".repeat(64),"raw_line":format!("{event}\n")},

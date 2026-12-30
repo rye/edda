@@ -1,7 +1,7 @@
 //! Explicit copied-history acceptance. The ordinary opt-in database lane uses
 //! synthetic input; private source paths are selected only by an explicit env var.
 use super::*;
-use edd_commander::MaterialCategory::Raw;
+use edd_commander_state::MaterialCategory::Raw;
 #[path = "history_collector.rs"]
 mod collector;
 #[path = "history_recovery.rs"]
@@ -161,16 +161,36 @@ async fn upgrade_empty_authority(f: &mut Fixture) -> Result<()> {
 		max_archive_bytes: 100_663_296,
 		max_seconds: 60,
 	};
-	edd_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;
-	edd_runtime::commander_setup_generation_abort(&mut f.admin, &f.raw, &limits).await?;
-	edd_runtime::commander_setup_parser_upgrade(&mut f.admin, &f.raw, &limits).await?;
+	edd_runtime::commander_lifecycle::commander_setup_generation_lifecycle(
+		&mut f.admin,
+		&f.raw,
+		&limits,
+	)
+	.await?;
+	edd_runtime::commander_lifecycle::commander_setup_generation_abort(
+		&mut f.admin,
+		&f.raw,
+		&limits,
+	)
+	.await?;
+	edd_runtime::commander_parser::commander_setup_parser_upgrade(&mut f.admin, &f.raw, &limits)
+		.await?;
 	let generation = new_generation(&mut f.admin, 3, 1).await?;
 	replay_generation(&mut f.admin, &f.raw, generation, 60).await?;
-	let plan =
-		edd_runtime::commander_plan_parser_upgrade(&mut f.admin, &f.raw, &limits, generation)
-			.await?;
-	let outcome =
-		edd_runtime::commander_upgrade_parser(&mut f.admin, &f.raw, &limits, &plan).await?;
+	let plan = edd_runtime::commander_parser::commander_plan_parser_upgrade(
+		&mut f.admin,
+		&f.raw,
+		&limits,
+		generation,
+	)
+	.await?;
+	let outcome = edd_runtime::commander_parser::commander_upgrade_parser(
+		&mut f.admin,
+		&f.raw,
+		&limits,
+		&plan,
+	)
+	.await?;
 	let mut config: Value = serde_json::from_slice(&fs::read(&f.config)?)?;
 	config["authority"] = serde_json::to_value(&outcome.authority)?;
 	fs::write(&f.config, serde_json::to_vec(&config)?)?;

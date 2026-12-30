@@ -3,8 +3,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::Result;
 use edd_galaxy_model::address::{Cube, SystemAddress};
-use edd_galaxy_search::boxel_estimate::{
-	Bounds, BoxelEstimate, EstimateSearch, Estimates, Outcome, estimate_missing,
+use edd_galaxy_search::{
+	Bounds,
+	boxel_estimate::{BoxelEstimate, EstimateSearch, Estimates, Outcome, estimate_missing},
 };
 use edd_galaxy_store::install;
 use edd_test_support::IsolatedPostgres;

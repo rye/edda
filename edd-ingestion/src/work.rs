@@ -1,10 +1,10 @@
 use crate::{
-	DetailTier, code, lock,
+	code, lock,
 	work_outcome::{CompletedWork, Enqueued, StoppedState, StoppedWork, WorkOutcome},
 };
 use anyhow::{Context, Result, ensure};
-use edd_catalog::import::ExtractSelection;
-use edd_domain::SystemAddress;
+use edd_catalog::ExtractSelection;
+use edd_domain::{DetailTier, SystemAddress};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row, types::Json};
@@ -463,7 +463,8 @@ pub async fn run_one_with_lease(
 	.await?;
 	let expected = lease.source_id.clone();
 	let verified = tokio::task::spawn_blocking(move || {
-		crate::PreparedSource::inspect(Path::new(&directory)).is_ok_and(|s| s.id() == expected)
+		edd_prepared_source::PreparedSource::inspect(Path::new(&directory))
+			.is_ok_and(|s| s.id() == expected)
 	})
 	.await?;
 	let error = if verified {

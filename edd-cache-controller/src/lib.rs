@@ -1,7 +1,7 @@
 //! Private bounded cache demand and policy controller.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use edd_cache::http::InterestClient;
+use edd_cache_client::InterestClient;
 use edd_pg_session::CauseLog;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{fs::File, io::Read, net::SocketAddr, path::PathBuf, time::Duration};

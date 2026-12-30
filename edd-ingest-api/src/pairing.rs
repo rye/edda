@@ -85,7 +85,7 @@ impl Pairing {
 			commanders,
 			opening,
 			root,
-			parser: parser.unwrap_or(edd_commander::MATERIAL_SPEND_PARSER_VERSION),
+			parser: parser.unwrap_or(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION),
 			adding: tokio::sync::Mutex::default(),
 		}))
 	}

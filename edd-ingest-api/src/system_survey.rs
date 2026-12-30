@@ -1,7 +1,7 @@
 //! The private read of how much of the current system the commander has
 //! surveyed.
 use crate::read_models::Position;
-use edd_commander::body_scans::BodyScans;
+use edd_commander_state::body_scans::BodyScans;
 use serde_json::{Value, json};
 
 pub(crate) fn view(scans: &BodyScans, position: Position) -> Value {

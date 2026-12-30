@@ -75,7 +75,6 @@ pub mod vouchers;
 pub use checkpoint::{Checkpoint, CheckpointBounds};
 pub use commander::Commander;
 pub use disposition::Disposition;
-pub use edd_journal_archive::StoredRecord;
 pub use journal::{Journal, Reading};
 pub use location::Location;
 pub use materials::{

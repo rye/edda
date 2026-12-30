@@ -3,11 +3,10 @@ mod common;
 mod tier;
 use anyhow::{Context, Result, ensure};
 use edd_catalog::{
-	import::DetailTier,
 	read::{SystemSelector, read_body},
 	retention,
 };
-use edd_domain::{GameBodyId, PositionLy, SystemAddress, SystemId};
+use edd_domain::{DetailTier, GameBodyId, PositionLy, SystemAddress, SystemId};
 use edd_search::{MaterialQuery, search_material};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};

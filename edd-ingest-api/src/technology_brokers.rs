@@ -4,7 +4,7 @@
 //! Nothing of it is written to the public galaxy tables, and only the station
 //! IDs of verified brokers reach a galaxy query, as bound parameters.
 use crate::read_models::Position;
-use edd_commander::technology_brokers::{Broker, BrokerKind, LIMITS, TechnologyBrokers};
+use edd_commander_state::technology_brokers::{Broker, BrokerKind, LIMITS, TechnologyBrokers};
 use edd_galaxy_search::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerType, MAX_BROKER_STATIONS, ObservedUnlock,
 	StationBroker,

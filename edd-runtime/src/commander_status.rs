@@ -1,6 +1,7 @@
 //! What the database says about its commander profile.
 use anyhow::{Context, Result, ensure};
-use edd_commander::{CheckpointBounds, CommanderRoles};
+use edd_commander::CommanderRoles;
+use edd_commander_state::CheckpointBounds;
 use edd_domain::CommanderId;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, types::Json};
@@ -61,7 +62,7 @@ impl CommanderStatus {
 		if self.active_generation.is_none() {
 			return Ok(());
 		}
-		edd_commander::require_supported_versions(
+		edd_commander_state::require_supported_versions(
 			self.active_parser_version
 				.context("missing active parser version")?,
 			self.active_reducer_version

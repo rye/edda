@@ -1,5 +1,5 @@
 //! What a slot name and the module catalog say about a module in the journal.
-use edd_commander::owned_ships::{FittedModule, StoredModule};
+use edd_commander_state::owned_ships::{FittedModule, StoredModule};
 use edd_galaxy_model::catalog::{MODULES, Module};
 use serde::Serialize;
 use std::collections::HashMap;

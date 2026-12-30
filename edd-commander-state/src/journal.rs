@@ -1,5 +1,6 @@
-use crate::{Commander, Disposition, Progress, StoredRecord};
+use crate::{Commander, Disposition, Progress};
 use anyhow::{Result, ensure};
+use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 
 /// A journal as far as it was read, and the commander it is about.

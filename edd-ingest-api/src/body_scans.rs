@@ -1,7 +1,7 @@
 //! The private read of which bodies the commander scanned.
 use crate::read_models::Position;
-pub(crate) use edd_commander::body_scans::BodyKey;
-use edd_commander::body_scans::BodyScans;
+pub(crate) use edd_commander_state::body_scans::BodyKey;
+use edd_commander_state::body_scans::BodyScans;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -73,7 +73,7 @@ pub(crate) fn view(data: &BodyScans, keys: &[BodyKey], position: Position) -> Va
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use edd_commander::body_scans::{LIMITS, Limits};
+	use edd_commander_state::body_scans::{LIMITS, Limits};
 
 	/// The evidence for these bodies, with at most `cap` bodies kept.
 	fn read(events: &[Value], cap: usize, keys: &[BodyKey], transport_gap: bool) -> Value {

@@ -1,13 +1,14 @@
 //! Explicit opt-in receipt protocol. SQL has only locators/checksums and one
 //! bounded intent; immutable filesystem artifacts remain the content authority.
-use crate::archive::{OfflineArchive, bootstrap_locked, read_file};
-use crate::commanders::{WriterLock, lock_key, writer_lock_held};
-use crate::repository::{WRITER_LOCK, lock, sha};
 use crate::{
-	ArtifactDescriptor, ArtifactKind, CommanderProfile, RecordMetadata, StoredRecord,
+	ArtifactDescriptor, CommanderProfile, RecordMetadata,
+	archive::{OfflineArchive, bootstrap_locked, read_file},
+	commanders::{WriterLock, lock_key, writer_lock_held},
 	receipt_status,
+	repository::{WRITER_LOCK, lock, sha},
 };
 use anyhow::{Context, Result, ensure};
+use edd_journal_archive::{ArtifactKind, StoredRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -433,9 +434,9 @@ impl OnlineArchive {
 		let context = crate::read_runtime_context(db, &profile.checkpoint)
 			.await?
 			.context("compatible active checkpoint required")?;
-		crate::require_supported_versions(
+		edd_commander_state::require_supported_versions(
 			context.checkpoint.parser_version(),
-			crate::REDUCER_VERSION,
+			edd_commander_state::REDUCER_VERSION,
 		)?;
 		attach_writer_session(db).await?;
 		Ok(Self {

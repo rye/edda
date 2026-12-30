@@ -1,6 +1,6 @@
 //! What happened to a job.
 use anyhow::Result;
-use edd_catalog::import::ImportReceipt;
+use edd_catalog::ImportReceipt;
 use serde::Serialize;
 use serde_json::{Value, json};
 

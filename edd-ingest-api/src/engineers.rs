@@ -1,6 +1,6 @@
 //! The private read of the commander's progress with engineers.
 use crate::read_models::Position;
-use edd_commander::engineers::{Engineers, MAX_ENGINEERS};
+use edd_commander_state::engineers::{Engineers, MAX_ENGINEERS};
 use serde_json::{Value, json};
 
 pub(crate) fn view(data: &Engineers, position: Position) -> Value {

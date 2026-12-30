@@ -1,5 +1,5 @@
 use super::*;
-use edd_commander::MaterialCategory::Raw;
+use edd_commander_state::MaterialCategory::Raw;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, os::unix::fs::symlink};
 

@@ -10,12 +10,11 @@ mod commander_profile;
 #[cfg(test)]
 mod commander_profile_tests;
 mod commanders;
+mod community_goals;
 mod companion;
+mod config;
 mod construction;
 mod construction_haul;
-pub use construction::Query as ConstructionQuery;
-mod community_goals;
-mod config;
 mod credentials;
 mod crime_debts;
 mod dashboard;

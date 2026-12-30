@@ -8,7 +8,7 @@ use crate::{
 	sql_backend, store_reads,
 	work::UploadPermit,
 };
-use edd_commander::Commander;
+use edd_commander_state::Commander;
 use edd_domain::{CoarseInterest, CommanderId};
 use edd_events::Hub;
 use edd_exploration::RULE_VERSION;
@@ -68,7 +68,7 @@ impl App {
 	}
 	pub(crate) async fn construction(
 		&self,
-		query: crate::construction::Query,
+		query: edd_domain::query::ConstructionQuery,
 	) -> Result<Value, Failure> {
 		self.read_journal(move |commander, position| {
 			crate::construction::view(commander.construction(), &query, position)

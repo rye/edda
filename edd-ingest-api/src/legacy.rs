@@ -2,9 +2,9 @@
 use crate::read_models::Position;
 use crate::{now, valid_event_type};
 use anyhow::{Context, Result, bail, ensure};
-use edd_commander::{Journal, Reading, Situation, StoredRecord};
+use edd_commander_state::{Journal, Reading, Situation};
 use edd_events::Hub;
-use edd_journal_archive::ArchiveBatch as StoredBatch;
+use edd_journal_archive::{ArchiveBatch as StoredBatch, StoredRecord};
 use edd_journal_protocol::{
 	BatchReceipt, JournalBatch, JournalRecord, MAX_BATCH_BYTES, MAX_BATCH_RECORDS,
 	MAX_RECORD_BYTES, RecordRejection, SCHEMA_VERSION,
@@ -108,7 +108,8 @@ impl Store {
 		anyhow::ensure!(
 			matches!(
 				parser,
-				edd_commander::LEGACY_PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
+				edd_commander_state::LEGACY_PARSER_VERSION
+					..=edd_commander_state::MATERIAL_SPEND_PARSER_VERSION
 			),
 			"unsupported filesystem replay parser"
 		);

@@ -344,7 +344,7 @@ async fn goals_replay_a_late_torn_record_like_incremental_ingest() {
 
 #[test]
 fn goals_mark_processing_lag_even_without_a_transport_gap() {
-	let mut goals = edd_commander::community_goals::CommunityGoals::default();
+	let mut goals = edd_commander_state::community_goals::CommunityGoals::default();
 	goals.apply(
 		&json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":1}]}),
 		1,

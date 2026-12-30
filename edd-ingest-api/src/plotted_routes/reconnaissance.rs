@@ -4,7 +4,7 @@
 use super::{FileRoute, Route, baselines, coverage, current, timeline};
 use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
-use edd_commander::route_journal::RouteJournal;
+use edd_commander_state::route_journal::RouteJournal;
 use edd_galaxy_search::CatalogState;
 use edd_journal_protocol::expeditions::BeforePlot;
 use edd_journal_protocol::route_history::{

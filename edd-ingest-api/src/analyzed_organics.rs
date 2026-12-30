@@ -4,7 +4,7 @@
 //! Nothing of it is written to the public galaxy tables; only body keys and
 //! genus codes reach a galaxy query, as bound parameters.
 use crate::read_models::Position;
-use edd_commander::analyzed_organics::{AnalyzedOrganics, LIMITS};
+use edd_commander_state::analyzed_organics::{AnalyzedOrganics, LIMITS};
 use edd_galaxy_search::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 use serde_json::json;
 

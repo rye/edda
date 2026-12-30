@@ -152,7 +152,7 @@ async fn read_private(
 	token_file: &Path,
 	allow_http: bool,
 	endpoint: &str,
-	query: Option<&crate::ConstructionQuery>,
+	query: Option<&edd_domain::query::ConstructionQuery>,
 ) -> Result<Value> {
 	let base = reqwest::Url::parse(server).context("invalid private API URL")?;
 	ensure!(
@@ -227,7 +227,7 @@ pub async fn run_admin(input: Vec<std::ffi::OsString>) -> Result<()> {
 			limit,
 			allow_insecure_http,
 		} => {
-			let query = crate::ConstructionQuery {
+			let query = edd_domain::query::ConstructionQuery {
 				market_id,
 				station_name,
 				view: Some(view),

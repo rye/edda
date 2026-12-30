@@ -8,13 +8,12 @@ use axum::{
 	extract::{Query, State},
 	http::{HeaderMap, StatusCode},
 };
-use edd_commander::MaterialCategory::{Encoded, Raw};
-use edd_commander::StoredRecord;
+use edd_commander_state::MaterialCategory::{Encoded, Raw};
 use edd_domain::CommanderId;
 use edd_domain::PositionLy;
 use edd_events::Hub;
 use edd_events::JournalEvent;
-use edd_journal_archive::ArchiveBatch as StoredBatch;
+use edd_journal_archive::{ArchiveBatch as StoredBatch, StoredRecord};
 use edd_journal_protocol::event_id;
 use edd_journal_protocol::{JournalBatch, JournalRecord};
 use serde_json::json;
@@ -1586,7 +1585,7 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 	let mut store = Store::open_with_parser(
 		temp.0.clone(),
 		"collector".into(),
-		edd_commander::MATERIAL_NEUTRAL_PARSER_VERSION,
+		edd_commander_state::MATERIAL_NEUTRAL_PARSER_VERSION,
 	)
 	.unwrap();
 	store.ingest(batch(records)).unwrap();
@@ -1642,7 +1641,7 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 	let mut store = Store::open_with_parser(
 		temp.0.clone(),
 		"collector".into(),
-		edd_commander::MATERIAL_SPEND_PARSER_VERSION,
+		edd_commander_state::MATERIAL_SPEND_PARSER_VERSION,
 	)
 	.unwrap();
 	store.ingest(batch(records)).unwrap();
@@ -1672,7 +1671,7 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 	let neutral = Store::open_with_parser(
 		temp.0.clone(),
 		"collector".into(),
-		edd_commander::MATERIAL_NEUTRAL_PARSER_VERSION,
+		edd_commander_state::MATERIAL_NEUTRAL_PARSER_VERSION,
 	)
 	.unwrap();
 	assert_eq!(neutral.journal.progress().unknown_events(), 5);

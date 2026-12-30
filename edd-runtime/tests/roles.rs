@@ -7,7 +7,8 @@ mod common;
 mod resources;
 use anyhow::{Result, ensure};
 use common::{Extract, body};
-use edd_cache::{AuthScope, ReceiptStatus};
+use edd_cache::AuthScope;
+use edd_cache_client::ReceiptStatus;
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
 use edd_runtime::{
 	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_cache_service,
@@ -127,7 +128,7 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 		PgConnection::connect_with(&database.options().username(&importer_login)).await?;
 	edd_ingestion::register_prepared_source(
 		&mut importer,
-		&edd_ingestion::PreparedSource::inspect(&fixture.0)?,
+		&edd_prepared_source::PreparedSource::inspect(&fixture.0)?,
 	)
 	.await?;
 	for sql in [

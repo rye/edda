@@ -1,6 +1,6 @@
 //! The private read of the commander's ranks, rank progress and reputation.
 use crate::read_models::Position;
-use edd_commander::ranks::Ranks;
+use edd_commander_state::ranks::Ranks;
 use serde_json::{Value, json};
 
 pub(crate) fn view(data: &Ranks, position: Position) -> Value {

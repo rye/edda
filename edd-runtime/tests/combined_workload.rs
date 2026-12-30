@@ -16,8 +16,9 @@ mod resources;
 mod storage_failure;
 use anyhow::{Context, Result, ensure};
 use combined_workload_support::{Children, CpuSamples, Snapshot, tree_bytes};
-use edd_domain::{CollectorId, CommanderId, PositionLy, SystemAddress};
-use edd_ingestion::{DetailTier, PreparedSource, Request};
+use edd_domain::{CollectorId, CommanderId, DetailTier, PositionLy, SystemAddress};
+use edd_ingestion::Request;
+use edd_prepared_source::PreparedSource;
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -94,7 +95,8 @@ async fn prepare_sql(
 	cluster: &IsolatedPostgres,
 	database: &edd_test_support::IsolatedDatabase,
 ) -> Result<PathBuf> {
-	use edd_commander::{CheckpointBounds, CommanderProfile, CommanderRoles};
+	use edd_commander::{CommanderProfile, CommanderRoles};
+	use edd_commander_state::CheckpointBounds;
 	let stream = {
 		let mut collector = edd_collector::Store::open(&root.join("collector"))?;
 		collector.enroll("combined")?;

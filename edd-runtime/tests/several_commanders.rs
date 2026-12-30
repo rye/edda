@@ -8,16 +8,20 @@ mod private;
 #[path = "several_commanders_support/fixture.rs"]
 mod support;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
-use edd_runtime::backup::{
-	BackupOptions, CommanderArchive, CommanderServiceConnect, RestoreOptions, ServiceConnectLogin,
-	backup, restore,
-};
-use edd_runtime::commander_operator::{Command, execute};
+use edd_commander_state::MaterialCategory::Raw;
+use edd_journal_archive::StoredRecord;
 use edd_runtime::{
-	CommanderCapability, commander_plan_parser_upgrade, commander_setup_parser_upgrade,
-	commander_upgrade_parser, rebind_commander_physical, verify_commander_service,
+	CommanderCapability,
+	backup::{
+		BackupOptions, CommanderArchive, CommanderServiceConnect, RestoreOptions,
+		ServiceConnectLogin, backup, restore,
+	},
+	commander_operator::{Command, execute, rebind_commander_physical},
+	commander_parser::{
+		commander_plan_parser_upgrade, commander_setup_parser_upgrade, commander_upgrade_parser,
+	},
+	verify_commander_service,
 };
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};

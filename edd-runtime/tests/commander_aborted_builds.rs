@@ -4,17 +4,19 @@ mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
+use edd_commander_state::MaterialCategory::Raw;
+use edd_commander_state::{Checkpoint, CheckpointBounds};
 use edd_domain::{CollectorId, CommanderId};
-use edd_runtime::backup::{
-	BackupLimits, BackupOptions, LocalTools, RestoreOptions, backup, restore,
-};
 use edd_runtime::{
-	CommanderCapability, RoleSet, authorize_commander_login, commander_abort_building_generations,
-	commander_configure_generation_policy, commander_generation_lifecycle_status,
-	commander_plan_generation_abort, commander_setup_generation_abort,
-	commander_setup_generation_lifecycle,
+	CommanderCapability, RoleSet, authorize_commander_login,
+	backup::{BackupLimits, BackupOptions, LocalTools, RestoreOptions, backup, restore},
+	commander_lifecycle::{
+		commander_abort_building_generations, commander_configure_generation_policy,
+		commander_generation_lifecycle_status, commander_plan_generation_abort,
+		commander_setup_generation_abort, commander_setup_generation_lifecycle,
+	},
+	commander_operator::rebind_commander_physical,
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -641,8 +643,7 @@ async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_pa
 	ensure!(after == history);
 	let q = fs::read(root.join(".restore-incomplete"))?;
 	let rebound =
-		edd_runtime::rebind_commander_physical(&mut restored, &root, &f.authority, &q, &f.limits)
-			.await?;
+		rebind_commander_physical(&mut restored, &root, &f.authority, &q, &f.limits).await?;
 	ensure!(
 		rebound.authority.authority_id != f.authority.authority_id
 			&& rebound.authority.generation_id != f.authority.generation_id

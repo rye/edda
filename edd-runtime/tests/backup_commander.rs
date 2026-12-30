@@ -7,11 +7,10 @@ mod private;
 #[path = "backup_commander_support/service_connect.rs"]
 mod service_connect;
 use anyhow::{Context, Result, bail, ensure};
-use edd_commander::{
-	ApiAuthority, CheckpointBounds, CommanderProfile, CommanderRoles, OnlineArchive, ReceiptStage,
-	StoredRecord,
-};
+use edd_commander::{ApiAuthority, CommanderProfile, CommanderRoles, OnlineArchive, ReceiptStage};
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CollectorId, CommanderId};
+use edd_journal_archive::StoredRecord;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::{
 	RoleSet,

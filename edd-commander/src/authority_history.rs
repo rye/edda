@@ -106,8 +106,11 @@ pub(crate) async fn audit(
 				&& edge.recorded_at.len() <= 128,
 			"authority edge identity/order/digest differs"
 		);
-		crate::require_supported_versions(edge.previous_parser, edge.previous_reducer)?;
-		crate::require_supported_versions(edge.target_parser, edge.target_reducer)?;
+		edd_commander_state::require_supported_versions(
+			edge.previous_parser,
+			edge.previous_reducer,
+		)?;
+		edd_commander_state::require_supported_versions(edge.target_parser, edge.target_reducer)?;
 		let is_valid = match edge.kind {
 			ChangeKind::Physical => "SELECT edda_commander.valid_rebind_intent($1)",
 			ChangeKind::ParserUpgrade => "SELECT edda_commander.valid_upgrade_intent($1)",
@@ -161,13 +164,13 @@ pub(crate) async fn audit(
 					&& intent["target_reducer"] == edge.target_reducer
 					&& matches!(
 						edge.target_parser,
-						crate::CORRECTED_PARSER_VERSION
-							| crate::EXPANDED_PARSER_VERSION
-							| crate::MATERIAL_NEUTRAL_PARSER_VERSION
-							| crate::MATERIAL_SPEND_PARSER_VERSION
+						edd_commander_state::CORRECTED_PARSER_VERSION
+							| edd_commander_state::EXPANDED_PARSER_VERSION
+							| edd_commander_state::MATERIAL_NEUTRAL_PARSER_VERSION
+							| edd_commander_state::MATERIAL_SPEND_PARSER_VERSION
 					)
 					&& edge.target_parser >= edge.previous_parser
-					&& edge.target_reducer == crate::REDUCER_VERSION
+					&& edge.target_reducer == edd_commander_state::REDUCER_VERSION
 					&& edge.previous.filesystem == edge.next.filesystem,
 				"parser transition version/physical proof differs"
 			);

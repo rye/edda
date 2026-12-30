@@ -25,6 +25,7 @@ edd-catalog.workspace = true
 edd-ingestion.workspace = true
 
 [dev-dependencies]
+edd-prepared-source.workspace = true
 edd-test-support.workspace = true
 tower.workspace = true
 

@@ -30,8 +30,8 @@ impl Drop for Fixture {
 }
 
 /// A commander at this position, or at none that is known.
-fn located_at(star_pos_ly: Option<[f64; 3]>) -> edd_commander::Journal {
-	let mut journal = edd_commander::Journal::new(1);
+fn located_at(star_pos_ly: Option<[f64; 3]>) -> edd_commander_state::Journal {
+	let mut journal = edd_commander_state::Journal::new(1);
 	if let Some(star_pos_ly) = star_pos_ly {
 		let event = json!({"event":"Location","StarSystem":"Current","StarPos":star_pos_ly});
 		let stored = serde_json::from_value(json!({

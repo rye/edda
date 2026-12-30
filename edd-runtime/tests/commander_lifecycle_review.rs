@@ -3,7 +3,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Result, ensure};
 use edd_commander::*;
+use edd_commander_state::CheckpointBounds;
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};
+use edd_journal_archive::StoredRecord;
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;
 use edd_journal_protocol::{JournalRecord, event_id};
@@ -214,13 +216,13 @@ impl Fixture {
 		}
 	}
 	async fn lifecycle(&mut self) -> Result<GenerationLifecycleStatus> {
-		edd_runtime::commander_setup_generation_lifecycle(
+		edd_runtime::commander_lifecycle::commander_setup_generation_lifecycle(
 			&mut self.db,
 			&self.root,
 			&Self::limits(),
 		)
 		.await?;
-		edd_runtime::commander_generation_lifecycle_status(
+		edd_runtime::commander_lifecycle::commander_generation_lifecycle_status(
 			&mut self.db,
 			&self.root,
 			&Self::limits(),
@@ -468,7 +470,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 		resident_limit: 4,
 		metadata_limit: 8,
 	};
-	let configured = edd_runtime::commander_configure_generation_policy(
+	let configured = edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -477,7 +479,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 	.await?;
 	ensure!(configured.configured && configured.revision == 1);
 	let target = f.retired.unwrap();
-	let plan = edd_runtime::commander_plan_generation_reclaim(
+	let plan = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -488,7 +490,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 	let mut tampered = plan.clone();
 	tampered.sha256 = "a".repeat(64);
 	ensure!(
-		edd_runtime::commander_reclaim_generation_checkpoints(
+		edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 			&mut f.db,
 			&f.root,
 			&Fixture::limits(),
@@ -498,16 +500,19 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 		.is_err()
 	);
 	ensure!(f.body().await? == before);
-	let status =
-		edd_runtime::commander_generation_lifecycle_status(&mut f.db, &f.root, &Fixture::limits())
-			.await?;
+	let status = edd_runtime::commander_lifecycle::commander_generation_lifecycle_status(
+		&mut f.db,
+		&f.root,
+		&Fixture::limits(),
+	)
+	.await?;
 	let request = GenerationPolicyRequest {
 		version: 1,
 		fence: status.fence,
 		resident_limit: 4,
 		metadata_limit: 9,
 	};
-	edd_runtime::commander_configure_generation_policy(
+	edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -516,7 +521,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 	.await?;
 	let before = f.body().await?;
 	ensure!(
-		edd_runtime::commander_reclaim_generation_checkpoints(
+		edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 			&mut f.db,
 			&f.root,
 			&Fixture::limits(),
@@ -527,7 +532,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 		"stale policy plan reclaimed a payload"
 	);
 	ensure!(f.body().await? == before);
-	let plan = edd_runtime::commander_plan_generation_reclaim(
+	let plan = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -535,7 +540,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 	)
 	.await?;
 	let metadata:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=$1::text::uuid").bind(target.to_string()).fetch_one(&mut f.db).await?;
-	let receipt = edd_runtime::commander_reclaim_generation_checkpoints(
+	let receipt = edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -566,7 +571,7 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 		"pruned identity silently became a fresh build"
 	);
 	let before = f.body().await?;
-	let repeat = edd_runtime::commander_reclaim_generation_checkpoints(
+	let repeat = edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -640,7 +645,7 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 		vec![uuid::Uuid::new_v4(); 4],
 	] {
 		ensure!(
-			edd_runtime::commander_plan_generation_reclaim(
+			edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 				&mut f.db,
 				&f.root,
 				&Fixture::limits(),
@@ -660,7 +665,7 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 	let mut wrong = base.clone();
 	wrong.fence.authority.authority_id = uuid::Uuid::new_v4();
 	ensure!(
-		edd_runtime::commander_configure_generation_policy(
+		edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 			&mut f.db,
 			&f.root,
 			&Fixture::limits(),
@@ -672,7 +677,7 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 	let mut wrong = base.clone();
 	wrong.fence.active_state_sha256 = "b".repeat(64);
 	ensure!(
-		edd_runtime::commander_configure_generation_policy(
+		edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 			&mut f.db,
 			&f.root,
 			&Fixture::limits(),
@@ -684,7 +689,7 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 	let mut wrong = base.clone();
 	wrong.fence.policy.revision += 1;
 	ensure!(
-		edd_runtime::commander_configure_generation_policy(
+		edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 			&mut f.db,
 			&f.root,
 			&Fixture::limits(),
@@ -698,7 +703,7 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 		wrong.resident_limit = resident;
 		wrong.metadata_limit = metadata;
 		ensure!(
-			edd_runtime::commander_configure_generation_policy(
+			edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 				&mut f.db,
 				&f.root,
 				&Fixture::limits(),
@@ -718,7 +723,7 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 	ensure!(generation_policy(&mut f.db).await.is_err());
 	ensure!(generation_usage(&mut f.db).await.is_err());
 	ensure!(
-		edd_runtime::commander_configure_generation_policy(
+		edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 			&mut f.db,
 			&f.root,
 			&Fixture::limits(),
@@ -806,7 +811,7 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 			);
 		}
 		ensure!(
-			edd_runtime::commander_generation_lifecycle_status(
+			edd_runtime::commander_lifecycle::commander_generation_lifecycle_status(
 				&mut service,
 				&f.root,
 				&Fixture::limits()
@@ -880,16 +885,19 @@ async fn pending_rebind_policy_cas_and_last_reference_protection_preserve_raw_au
 		resident_limit: 4,
 		metadata_limit: 16,
 	};
-	edd_runtime::commander_configure_generation_policy(
+	edd_runtime::commander_lifecycle::commander_configure_generation_policy(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
 		&request,
 	)
 	.await?;
-	let status =
-		edd_runtime::commander_generation_lifecycle_status(&mut f.db, &f.root, &Fixture::limits())
-			.await?;
+	let status = edd_runtime::commander_lifecycle::commander_generation_lifecycle_status(
+		&mut f.db,
+		&f.root,
+		&Fixture::limits(),
+	)
+	.await?;
 	let policy_revision = status.fence.policy.revision;
 	let request = GenerationPolicyRequest {
 		version: 1,
@@ -898,7 +906,7 @@ async fn pending_rebind_policy_cas_and_last_reference_protection_preserve_raw_au
 		metadata_limit: 17,
 	};
 	let old = f.retired.unwrap();
-	let plan = edd_runtime::commander_plan_generation_reclaim(
+	let plan = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
@@ -1032,7 +1040,7 @@ async fn pending_rebind_policy_cas_and_last_reference_protection_preserve_raw_au
 	let before = f.body().await?;
 	for id in [previous, f.active] {
 		ensure!(
-			edd_runtime::commander_plan_generation_reclaim(
+			edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 				&mut f.db,
 				&f.root,
 				&Fixture::limits(),
@@ -1045,14 +1053,14 @@ async fn pending_rebind_policy_cas_and_last_reference_protection_preserve_raw_au
 	}
 	ensure!(f.body().await? == before);
 	let source = f.source_generation().await?;
-	let plan = edd_runtime::commander_plan_generation_reclaim(
+	let plan = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),
 		&[old],
 	)
 	.await?;
-	edd_runtime::commander_reclaim_generation_checkpoints(
+	edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 		&mut f.db,
 		&f.root,
 		&Fixture::limits(),

@@ -1,12 +1,13 @@
 //! Read-only, operator-owned consistency audit for an already locked raw archive.
-use crate::archive::{OfflineArchive, read_file};
-use crate::repository::sha;
-use crate::states::PayloadState;
 use crate::{
-	ApiAuthority, Checkpoint, CommanderProfile, CommanderRoles, GenerationPolicy, GenerationState,
+	ApiAuthority, CommanderProfile, CommanderRoles, GenerationPolicy, GenerationState,
 	RebindLimits,
+	archive::{OfflineArchive, read_file},
+	repository::sha,
+	states::PayloadState,
 };
 use anyhow::{Context, Result, ensure};
+use edd_commander_state::Checkpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -868,7 +869,7 @@ async fn generations(
 		);
 		if state == GenerationState::Active {
 			active += 1;
-			crate::require_supported_versions(
+			edd_commander_state::require_supported_versions(
 				u32::try_from(row.get::<i32, _>("parser_version"))?,
 				u32::try_from(row.get::<i32, _>("reducer_version"))?,
 			)?;

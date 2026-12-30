@@ -1,7 +1,6 @@
-use crate::repository::lock;
-use crate::states::PayloadState;
-use crate::{Checkpoint, CheckpointBounds, GenerationState, read_profile};
+use crate::{GenerationState, read_profile, repository::lock, states::PayloadState};
 use anyhow::{Context, Result, ensure};
+use edd_commander_state::{Checkpoint, CheckpointBounds};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 /// Like [`save_checkpoint`], but only for versions that this program supports.
@@ -18,7 +17,10 @@ pub async fn save_runtime_checkpoint(
 	checkpoint: &Checkpoint,
 	bounds: &CheckpointBounds,
 ) -> Result<Value> {
-	crate::require_supported_versions(checkpoint.parser_version(), crate::REDUCER_VERSION)?;
+	edd_commander_state::require_supported_versions(
+		checkpoint.parser_version(),
+		edd_commander_state::REDUCER_VERSION,
+	)?;
 	save_checkpoint(db, generation, previous, prefix_sha256, checkpoint, bounds).await
 }
 #[derive(Debug)]
@@ -38,7 +40,7 @@ pub async fn read_runtime_context(
 	bounds: &CheckpointBounds,
 ) -> Result<Option<RuntimeContext>> {
 	let Some(row)=sqlx::query("SELECT parser_version,reducer_version,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap,CASE WHEN pg_catalog.octet_length(state_bytes)<=$1 THEN state_bytes END AS state_bytes,state_sha256 FROM edda_commander.active_context").bind(i32::try_from(bounds.max_bytes)?).fetch_optional(db).await? else{return Ok(None)};
-	crate::require_supported_versions(
+	edd_commander_state::require_supported_versions(
 		u32::try_from(row.get::<i32, _>("parser_version"))?,
 		u32::try_from(row.get::<i32, _>("reducer_version"))?,
 	)?;
@@ -118,7 +120,7 @@ pub async fn save_checkpoint(
 	lock(&mut tx).await?;
 	// Bind the declared parser version as well as the applied-prefix CAS. SQL
 	// protects scope/bounds; trusted Rust remains the checkpoint semantics authority.
-	let result=sqlx::query_scalar("SELECT edda_commander.save_checkpoint($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.numeric,$3::pg_catalog.text::pg_catalog.numeric,$4,$5,$6,$7,$8)").bind(generation.to_string()).bind(previous.to_string()).bind(checkpoint.processed_through().to_string()).bind(prefix_sha256).bind(bytes).bind(interest).bind(i32::try_from(checkpoint.parser_version())?).bind(i32::try_from(crate::REDUCER_VERSION)?).fetch_one(&mut *tx).await;
+	let result=sqlx::query_scalar("SELECT edda_commander.save_checkpoint($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.numeric,$3::pg_catalog.text::pg_catalog.numeric,$4,$5,$6,$7,$8)").bind(generation.to_string()).bind(previous.to_string()).bind(checkpoint.processed_through().to_string()).bind(prefix_sha256).bind(bytes).bind(interest).bind(i32::try_from(checkpoint.parser_version())?).bind(i32::try_from(edd_commander_state::REDUCER_VERSION)?).fetch_one(&mut *tx).await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -204,7 +206,7 @@ async fn activate_inner(
         .await?
         .context("generation has no valid checkpoint")?;
     if require_runtime {
-        crate::require_supported_versions(checkpoint.parser_version, checkpoint.reducer_version)?;
+        edd_commander_state::require_supported_versions(checkpoint.parser_version, checkpoint.reducer_version)?;
     }
     let value = sqlx::query_scalar(
         "SELECT edda_commander.activate_generation($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid)",

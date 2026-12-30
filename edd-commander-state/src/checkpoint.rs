@@ -1,5 +1,6 @@
-use crate::{Disposition, Materials, Progress, Situation, StoredRecord};
+use crate::{Disposition, Materials, Progress, Situation};
 use anyhow::{Result, ensure};
+use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 
 mod bounds;

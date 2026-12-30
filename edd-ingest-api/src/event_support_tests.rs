@@ -1,6 +1,6 @@
 //! Compares the journal event registry with the published table, which also
 //! lists the EDDN schemas `edd-galaxy` projects.
-use edd_commander::event_support::{Gap, JOURNAL_EVENTS, JournalEvent, Support};
+use edd_commander_state::event_support::{Gap, JOURNAL_EVENTS, JournalEvent, Support};
 use std::fmt::Write as _;
 
 const DOCUMENT: &str = concat!(

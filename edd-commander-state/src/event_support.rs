@@ -855,8 +855,9 @@ mod tests {
 	use super::*;
 	use crate::{
 		Checkpoint, Commander, Disposition, Journal, MATERIAL_SPEND_PARSER_VERSION,
-		MaterialCategory, Progress, REDUCER_VERSION, StoredRecord, require_supported_versions,
+		MaterialCategory, Progress, REDUCER_VERSION, require_supported_versions,
 	};
+	use edd_journal_archive::StoredRecord;
 	use serde_json::{Value, json};
 	use std::collections::BTreeSet;
 

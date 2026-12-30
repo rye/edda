@@ -462,7 +462,7 @@ async fn open_store(
 		settings.collector_id.clone(),
 		settings
 			.journal_parser_version
-			.unwrap_or(edd_commander::LEGACY_PARSER_VERSION),
+			.unwrap_or(edd_commander_state::LEGACY_PARSER_VERSION),
 	)?;
 	let hub = Hub::new(store.highest_stored_sequence());
 	store.attach_hub(hub.clone());

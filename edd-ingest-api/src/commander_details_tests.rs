@@ -141,9 +141,9 @@ async fn nothing_captured_is_unknown_and_bad_queries_are_refused() {
 
 #[test]
 fn records_that_wait_behind_a_gap_mark_every_answer() {
-	use edd_commander::commander_profile::Profile;
-	use edd_commander::engineers::Engineers;
-	use edd_commander::faction_reputation::FactionReputation;
+	use edd_commander_state::{
+		commander_profile::Profile, engineers::Engineers, faction_reputation::FactionReputation,
+	};
 	use edd_domain::query::{FactionReputationQuery, WealthQuery};
 
 	let mut engineers = Engineers::default();

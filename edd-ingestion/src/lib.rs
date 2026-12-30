@@ -3,7 +3,6 @@ use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 mod source;
-pub use edd_prepared_source::PreparedSource;
 pub use source::{
 	SourceRegistration, mark_source_missing, register_prepared_source,
 	register_prepared_source_guarded,
@@ -25,7 +24,6 @@ pub use restore::{SourceReadiness, quiesce_restored_sources, restore_source_read
 pub mod operator;
 mod work;
 mod work_outcome;
-pub use edd_catalog::import::DetailTier;
 pub use interest::{
 	InterestReceipt, active_lease_systems, enqueue_interest, retain_interest_jobs,
 	withdraw_interest, withdraw_interests, work_states,

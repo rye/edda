@@ -371,3 +371,8 @@ pub mod summaries {
 		pub fn without(&self) {}
 	}
 }
+
+pub mod foreign {
+	pub use serde_json::{Map, Value as Json};
+	pub(crate) use serde_json::map;
+}

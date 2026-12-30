@@ -6,14 +6,23 @@ mod independent_review;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
-use edd_commander::MaterialCategory::{Encoded, Manufactured, Raw};
 use edd_commander::*;
+use edd_commander_state::MaterialCategory::{Encoded, Manufactured, Raw};
+use edd_commander_state::{
+	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION,
+	MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION,
+};
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{
-	RoleSet, commander_configure_generation_policy, commander_generation_lifecycle_status,
-	commander_plan_parser_upgrade, commander_setup_generation_abort,
-	commander_setup_generation_lifecycle, commander_setup_parser_upgrade, commander_upgrade_parser,
-	commander_upgrade_parser_with_hook,
+	RoleSet,
+	commander_lifecycle::{
+		commander_configure_generation_policy, commander_generation_lifecycle_status,
+		commander_setup_generation_abort, commander_setup_generation_lifecycle,
+	},
+	commander_parser::{
+		commander_plan_parser_upgrade, commander_setup_parser_upgrade, commander_upgrade_parser,
+		commander_upgrade_parser_with_hook,
+	},
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::json;
@@ -184,7 +193,7 @@ async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history
 	)?;
 	let q = format!("edda-restore-v1:{}\n", Uuid::new_v4()).into_bytes();
 	private::private_write(&archive.path.join(".restore-incomplete"), &q)?;
-	let physical = edd_runtime::rebind_commander_physical(
+	let physical = edd_runtime::commander_operator::rebind_commander_physical(
 		&mut f.db,
 		&archive.path,
 		&f.authority,
@@ -219,14 +228,14 @@ async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history
 	replay_generation(&mut f.db, &archive.path, target, 60).await?;
 	let plan = commander_plan_parser_upgrade(&mut f.db, &archive.path, &limits(), target).await?;
 	let upgraded = commander_upgrade_parser(&mut f.db, &archive.path, &limits(), &plan).await?;
-	let prune = edd_runtime::commander_plan_generation_reclaim(
+	let prune = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 		&mut f.db,
 		&archive.path,
 		&limits(),
 		&[f.authority.generation_id],
 	)
 	.await?;
-	edd_runtime::commander_reclaim_generation_checkpoints(
+	edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 		&mut f.db,
 		&archive.path,
 		&limits(),
@@ -748,14 +757,14 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		online.tick(&mut f.db).await?;
 		online.close(&mut f.db).await?;
 		if round > 0 {
-			let plan = edd_runtime::commander_plan_generation_reclaim(
+			let plan = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 				&mut f.db,
 				&f.root,
 				&limits(),
 				&[ids[usize::try_from(round).unwrap() - 1]],
 			)
 			.await?;
-			edd_runtime::commander_reclaim_generation_checkpoints(
+			edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 				&mut f.db,
 				&f.root,
 				&limits(),
@@ -817,8 +826,14 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		.execute(&mut db)
 		.await?;
 	let q = fs::read(root.join(".restore-incomplete"))?;
-	let rebound =
-		edd_runtime::rebind_commander_physical(&mut db, &root, &authority, &q, &limits()).await?;
+	let rebound = edd_runtime::commander_operator::rebind_commander_physical(
+		&mut db,
+		&root,
+		&authority,
+		&q,
+		&limits(),
+	)
+	.await?;
 	ids.push(rebound.authority.generation_id);
 	ensure!(generation_usage(&mut db).await?.total_metadata == 6);
 	let building = new_generation(&mut db, MATERIAL_NEUTRAL_PARSER_VERSION, 1).await?;
@@ -828,15 +843,20 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	ids.push(next.authority.generation_id);
 	// The retained physical receipt is now historical. Its prior generation may
 	// lose only payload while that exact edge remains in the immutable chain.
-	let prune = edd_runtime::commander_plan_generation_reclaim(
+	let prune = edd_runtime::commander_lifecycle::commander_plan_generation_reclaim(
 		&mut db,
 		&root,
 		&limits(),
 		&[authority.generation_id],
 	)
 	.await?;
-	edd_runtime::commander_reclaim_generation_checkpoints(&mut db, &root, &limits(), &prune)
-		.await?;
+	edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
+		&mut db,
+		&root,
+		&limits(),
+		&prune,
+	)
+	.await?;
 	ensure!(
 		read_generation(&mut db, authority.generation_id)
 			.await

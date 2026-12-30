@@ -6,12 +6,14 @@ use crate::failure::{Failure, FailureKind, fail, unavailable};
 use crate::interest_view::InterestProjection;
 use crate::read_models::Position;
 use anyhow::{Context, Result, ensure};
-use edd_commander::{Journal, Reading, StoredRecord};
+use edd_commander_state::{Journal, Reading};
+use edd_journal_archive::StoredRecord;
 
 use edd_commander::{
-	ApiAuthority, CheckpointBounds, OnlineArchive, RuntimeContext, lookup_receipts,
-	read_runtime_context, receipt_status, record_metadata,
+	ApiAuthority, OnlineArchive, RuntimeContext, lookup_receipts, read_runtime_context,
+	receipt_status, record_metadata,
 };
+use edd_commander_state::CheckpointBounds;
 use edd_controller::{AdmissionError, Controller, Mailbox, Reply};
 use edd_domain::{CoarseInterest, CommanderId};
 use edd_events::{Hub, StateSnapshot};

@@ -1,6 +1,7 @@
 //! The design rules, each in its own module, and the documentation rules.
 mod closed_values;
 pub(crate) mod docs;
+mod enum_traits;
 mod glob_reexports;
 mod plain_durations;
 mod private_fields;
@@ -28,6 +29,7 @@ pub(crate) enum Rule {
 	TextValues,
 	ClosedValues,
 	RepeatedEnums,
+	EnumTraits,
 	PlainDurations,
 	UnnamedParts,
 	WeakErrors,
@@ -38,7 +40,7 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 14] = [
+	pub(crate) const ALL: [Self; 15] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
@@ -46,6 +48,7 @@ impl Rule {
 		Self::TextValues,
 		Self::ClosedValues,
 		Self::RepeatedEnums,
+		Self::EnumTraits,
 		Self::PlainDurations,
 		Self::UnnamedParts,
 		Self::WeakErrors,
@@ -74,6 +77,7 @@ impl Rule {
 			Self::TextValues => "text-values",
 			Self::ClosedValues => "closed-values",
 			Self::RepeatedEnums => "repeated-enums",
+			Self::EnumTraits => "enum-traits",
 			Self::PlainDurations => "plain-durations",
 			Self::UnnamedParts => "unnamed-parts",
 			Self::WeakErrors => "weak-errors",
@@ -109,6 +113,9 @@ impl Rule {
 				"Enum whose derived `Deserialize` refuses a name that it does not know"
 			}
 			Self::RepeatedEnums => "Enum with the same names as another one",
+			Self::EnumTraits => {
+				"Enum of plain names that is not `Copy` or not `Eq` (C-COMMON-TRAITS)"
+			}
 			Self::PlainDurations => {
 				"Number argument with a unit of time in its name (C-NEWTYPE, M-STRONG-TYPES)"
 			}
@@ -159,6 +166,7 @@ impl Rule {
 			Self::TextValues => text_values::check(api, inventory, comparisons),
 			Self::ClosedValues => closed_values::check(inventory),
 			Self::RepeatedEnums => repeated_enums::check(inventory, enums),
+			Self::EnumTraits => enum_traits::check(api),
 			Self::PlainDurations => plain_durations::check(api),
 			Self::UnnamedParts => unnamed_parts::check(api),
 			Self::WeakErrors => weak_errors::check(api),

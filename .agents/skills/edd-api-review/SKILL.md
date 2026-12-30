@@ -35,6 +35,11 @@ to other Rust projects. For an example of the complete workflow, see the
   recorded spans for machine-readable checks. Keep native diagnostics and
   supplemental findings separate, and correlate by item, location and concern
   so the same problem is not reported twice. Do not reimplement a working lint.
+- Clippy leaves public items out of about twenty lints unless `clippy.toml` has
+  `avoid-breaking-exported-api = false`. They are the ones an API review needs.
+  If the project does not set it, run Clippy once with a copy of its
+  configuration that does, through `CLIPPY_CONF_DIR`. The policy lists further
+  lints that are off by default.
 - Use an available supplemental API reviewer only for gaps in compiler
   evidence. For Eddington, use the argument examples in the overlay. Verify
   rule availability on the actual pinned toolchain (an unknown-lint warning is

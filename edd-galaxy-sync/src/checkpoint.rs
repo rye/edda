@@ -445,7 +445,7 @@ mod tests {
 		let counted = Arc::clone(&publications);
 		edd_galaxy::write_timing::observe_blocking(
 			Box::new(move |timing| {
-				if timing.is_some_and(|timing| matches!(timing.phase, Phase::Checkpoint)) {
+				if timing.is_some_and(|timing| timing.phase == Phase::Checkpoint) {
 					counted.fetch_add(1, Relaxed);
 				}
 			}),

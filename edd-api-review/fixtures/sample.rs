@@ -304,3 +304,32 @@ pub mod tuples {
 	}
 	pub fn lifetimes<'a, 'b>(pair: (&'a str, &'b str)) {}
 }
+
+/// Enums that callers copy and compare, or can't.
+pub mod values {
+	#[derive(Clone, Copy, PartialEq, Eq)]
+	pub enum Complete {
+		One,
+	}
+	#[derive(Clone, PartialEq, Eq)]
+	pub enum NotCopy {
+		One,
+	}
+	pub enum Neither {
+		One,
+	}
+	pub enum WithData {
+		One(u8),
+	}
+	pub enum Never {}
+	#[derive(Debug)]
+	pub enum Failure {
+		One,
+	}
+	impl std::fmt::Display for Failure {
+		fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+			Ok(())
+		}
+	}
+	impl std::error::Error for Failure {}
+}

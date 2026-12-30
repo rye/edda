@@ -20,6 +20,7 @@ configured compiler settings and use advisory findings.
 | `text-values` | text arguments and fields named like a state, or compared with literals; private types with `--internal` | info | supplemental; `compared_in` shows where code tells the values apart | another system can add to the values (use a type with a place for unknown ones, or keep the text); nothing in the program tells them apart |
 | `closed-values` | enums of plain names with a derived `Deserialize` and no `#[serde(other)]`; private enums with `--internal` | info | supplemental, because no compiler or Clippy lint sees serde attributes; find who writes the data | the program itself defines and writes the values, or an unknown value is a caller's mistake |
 | `repeated-enums` | enums of plain names that have all names of another one; private enums with `--internal`, across all reviewed packages | info | supplemental; look for code that converts one into the other or repeats their names as text, and for a crate that both can use | the crates or programs should not depend on each other, one is a subset on purpose, or they only happen to have the same words |
+| `enum-traits` | public enums of plain names without `Copy` or `Eq` | info | supplemental; rustc `missing_copy_implementations` covers `Copy`, with many structs besides | variants with data are planned |
 | `plain-durations` | public number arguments named with a unit of time | info | supplemental | the number is a time, not a duration, or goes to a format that has it |
 | `unnamed-parts` | tuples with more than two parts, two numbers or two equal types in public signatures, fields and aliases | info | supplemental; Clippy `type_complexity` only counts how deep a type is; look for `.0` and `.1`, and for a comment that says which part is which | a map key or a point in an order that every user knows; parts of distinct types that the caller takes apart at once |
 | `weak-errors` | public functions whose error is text, `()` or no `Error` | info | supplemental; Clippy `result_unit_err` for `()` | the value is a normal outcome, which would be clearer as its own type than as an error |
@@ -31,6 +32,32 @@ configured compiler settings and use advisory findings.
 | invalid states, primitive identity, ambiguous outcomes | semantic boundaries and transitions | contextual | definitions, tests, callers | domain/wire compatibility and complexity |
 | hidden dependencies, over-generalization, errors, capability leakage | crate/module boundary | contextual | call graph and contract | established intentional mechanism |
 | documentation clarity | every authored item in requested scope | contextual | prose, definitions and caller examples | proportional depth; no boilerplate |
+
+## Lints that are off by default
+
+These need no supplemental tool. Give them to one run of Clippy as `-W` flags, without
+changing the project's settings, and with `avoid-breaking-exported-api = false`, because
+some of them otherwise leave out public items. Read each hit, because most of them are
+fine. Check the list again after a new toolchain, and never switch on the group
+`clippy::cargo` by a flag.
+
+| Lints | What a hit can mean |
+|---|---|
+| `clippy::unused_self`, `clippy::unnecessary_wraps` | A method that could be a function, or a result that cannot fail |
+| `clippy::wrong_self_convention`, on by default except for public items | A name such as `to_bytes` or `as_str` that does not fit how the method takes `self` |
+| `clippy::needless_pass_by_ref_mut` | `&mut` that no caller needs, unless it stands for exclusive use |
+| `clippy::string_slice` | A panic on text from outside, if nothing before it checks the length and the characters |
+| `clippy::let_underscore_must_use`, `clippy::collection_is_never_read` | An error or a result that nobody looks at |
+| `clippy::suspicious_operation_groupings`, `clippy::same_name_method` | A mistake in a condition, or a call of the wrong method |
+| `clippy::future_not_send` | A public future that callers cannot spawn; one that is generic over a type can be fine |
+| `clippy::needless_collect`, `clippy::iter_with_drain` | A collection that nothing needs, or a `drain` where `into_iter` is enough |
+
+`clippy::struct_field_names` and `clippy::filetype_is_file` say little about code that reads
+and writes given formats or refuses anything but regular files. `clippy::multiple_inherent_impl`,
+`clippy::suboptimal_flops` and `clippy::significant_drop_tightening` are matters of style
+or speed.
+
+## Selection
 
 Select only rules whose evidence has actually been collected. Native
 diagnostic severity and review importance are separate: an informational

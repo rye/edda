@@ -1,31 +1,137 @@
-//! Private journal-derived exploration facts and deterministic suggestions.
-//! No transport, database, public-catalog writes, or notification side effects.
+//! Suggests bodies that are worth a visit, from what a commander's journal says about
+//! them.
+//!
+//! Elite Dangerous writes a journal: one JSON event for each thing that happens to a
+//! commander. [`ExplorationState`] reads these events in order and answers two questions.
+//!
+//! - **Which bodies should be mapped for their life?** An [`Opportunity`] is a landable
+//!   body with biological signals that the commander is not known to have mapped. Mapping
+//!   shows where the life is, so that it can be sampled.
+//! - **Where could the commander be the first to walk?** A [`FootfallReport`] lists the
+//!   bodies where the game said that nobody has walked. This is about the current stay in
+//!   a system, a *visit*.
+//!
+//! The answers are private, because they show where a commander is. They come from the
+//! journal alone: nothing is looked up in the public database, and nothing is written
+//! there. This crate opens no connection and speaks no message. Its caller gives it the
+//! events, and shows or reads aloud what it suggests.
+//!
+//! # Three crates that read the same journal
+//!
+//! Each keeps its own state, and none of them needs another.
+//!
+//! | | `edd-body-context` | `edd-exploration` | `edd-exploration-scoring` |
+//! | --- | --- | --- | --- |
+//! | Answers | What is known about the current body | What to map for its life, where to walk first | How good a reason a body is, from 0 to 100 |
+//! | Keeps | The current system, 128 bodies | Every system, without a limit | The current system, 128 bodies |
+//! | Another system begins with | An arrival with a position | An arrival | Any event it reads that names one |
+//! | Can be saved | Yes | Yes, but not the visit | No |
+//! | A scan says that nobody has walked there | Passes it on | Doubts it if the system is inhabited or that is unknown | Passes it on as unconfirmed |
+//!
+//! The rules overlap: this crate suggests a landable body even if it has only one
+//! biological signal, and the scoring crate gives an alert only for a good reason. The
+//! crate `edd-announcements` uses both. So that the commander does not hear of a body
+//! twice, it leaves out an opportunity if the scoring crate knows the number of its
+//! signals.
+//!
+//! ```
+//! use edd_exploration::{ExplorationState, FootfallStatus};
+//! use serde_json::json;
+//!
+//! let mut state = ExplorationState::default();
+//! let events = [
+//!     json!({"event": "FSDJump", "SystemAddress": 42, "Population": 0}),
+//!     json!({"event": "Scan", "SystemAddress": 42, "BodyID": 7, "BodyName": "Synthetic 1",
+//!         "timestamp": "2026-01-01T00:00:00Z", "Landable": true, "WasFootfalled": false}),
+//!     json!({"event": "FSSBodySignals", "SystemAddress": 42, "BodyID": 7,
+//!         "Signals": [{"Type": "$SAA_SignalType_Biological;", "Count": 3}]}),
+//! ];
+//! for (sequence, event) in (1..).zip(&events) {
+//!     state.apply(event, sequence);
+//! }
+//!
+//! let suggestions = state.opportunities_for("42");
+//! assert_eq!(suggestions[0].biological_signals, 3);
+//! assert_eq!(suggestions[0].footfall_status, FootfallStatus::ReportedAbsent);
+//!
+//! // The arrival was event 1, and the body was scanned after it.
+//! let report = state.footfalls("42", 1, None);
+//! assert!(report.uninhabited);
+//! assert_eq!(report.candidates[0].body_id, 7);
+//!
+//! // Once the body is mapped, the suggestion ends. Nobody has walked there yet.
+//! let mapped = json!({"event": "SAAScanComplete", "SystemAddress": 42, "BodyID": 7});
+//! state.apply(&mapped, 4);
+//! assert!(state.opportunities_for("42").is_empty());
+//! assert_eq!(state.footfalls("42", 1, None).candidates.len(), 1);
+//! ```
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+/// The version of the rule that makes an [`Opportunity`].
+///
+/// It is part of [`Opportunity::id`] and [`Opportunity::evidence_key`], so a new version
+/// makes all suggestions count as new.
 pub const RULE_VERSION: u32 = 1;
 
-/// A visit's private evidence. A walk or a positive report survives later
-/// negative scans. Mapping and touchdown alone do not establish a walk.
+/// Where the commander could be the first to walk, among the bodies scanned during this
+/// visit.
+///
+/// It is a hint and no promise. The game decides who was first, and others can be faster.
+/// A walk of this commander, or a scan that says that somebody has walked there, rules a
+/// body out. Mapping it or landing on it does not.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct FootfallReport {
+	/// The number of the journal event of the arrival, as the caller gave it to
+	/// [`ExplorationState::footfalls`].
 	pub visit: u64,
+	/// The name of the system, as the caller gave it.
 	pub system_name: Option<String>,
+	/// Whether the lists can be used. False does not mean that the system is inhabited.
+	///
+	/// It is true only if the last arrival was in this system and the game gave it a
+	/// population of zero. In an inhabited system the game's answer about walks is not
+	/// reliable. It is also false if more than 1024 bodies of the system are known. The two
+	/// lists are then empty, which says nothing about the bodies.
 	pub uninhabited: bool,
+	/// Bodies that are out of the question, by their number in the system.
+	///
+	/// On each, somebody walked, or a ship can't land. The list is not sorted.
 	pub excluded: Vec<u64>,
+	/// Bodies where nobody has walked yet, as the game said in a scan after the arrival.
+	///
+	/// They are ordered by [`body_id`](FootfallCandidate::body_id). A ship can land on
+	/// each. A body is missing here if it has no name, or one of more than 128 bytes, or if
+	/// the scan had no time.
 	pub candidates: Vec<FootfallCandidate>,
 }
 
+/// A body where the commander could be the first to walk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FootfallCandidate {
+	/// The number of the body within its system.
 	pub body_id: u64,
+	/// The name of the body, of at most 128 bytes.
 	pub name: String,
+	/// The number of the scan in the journal. It is greater than
+	/// [`FootfallReport::visit`].
 	pub sequence: u64,
+	/// When the scan happened, by the `timestamp` of the event. The text is not checked.
 	pub observed_at: String,
 }
 
+/// Collects the facts from a commander's journal that make a body worth a visit.
+///
+/// Give it the events in the order of the journal with [`apply`](Self::apply). It starts
+/// empty and keeps every system that it learns about. There is no way to forget a single
+/// one.
+///
+/// It can be saved with serde and read back. That *checkpoint* has everything that
+/// [`opportunities_for`](Self::opportunities_for) needs, but not what belongs to the
+/// current visit. So [`footfalls`](Self::footfalls) has nothing to report after reading
+/// one, until the next arrival and new scans.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ExplorationState {
 	systems: BTreeMap<String, SystemFacts>,
@@ -69,41 +175,108 @@ struct BodyFacts {
 	evidence_change_observed_at: Option<String>,
 }
 
+/// Whether somebody has already walked on a body, and how far that is known.
+///
+/// The game says it in a scan, in `WasFootfalled`. In an inhabited system a "no" can't be
+/// trusted.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FootfallStatus {
+	/// The scan said that somebody has walked there.
+	///
+	/// A walk of this commander does not count until a later scan reports it.
 	ReportedPresent,
+	/// The scan said that nobody has, and the system is known to have no inhabitants.
 	ReportedAbsent,
+	/// The scan said that nobody has, but the system is inhabited.
 	UnreliablePopulatedSystem,
+	/// The scan said that nobody has, but it is not known whether the system is
+	/// inhabited.
 	UnknownPopulation,
-	/// Also a status that a newer server adds.
+	/// The scan did not say. A status that this version does not know is read as this one
+	/// too.
 	#[serde(other)]
 	Unknown,
 }
 
+/// A suggestion to map a body, because it has life that could be sampled.
+///
+/// A body is suggested if a scan said that a ship can land, an event counted at least one
+/// biological signal, and this commander is not known to have mapped it. Which species
+/// there are, and what they pay, is not known.
+///
+/// The fields hold several times. A program that speaks only of news needs three of them
+/// to be recent: [`evidence_change_observed_at`](Self::evidence_change_observed_at),
+/// [`landable_observed_at`](Self::landable_observed_at) and
+/// [`biology_observed_at`](Self::biology_observed_at).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Opportunity {
+	/// Identifies the suggestion: the rule with its version, the system and the body.
+	///
+	/// It stays the same as long as the rule does. What is known about the body may
+	/// change.
 	pub id: String,
-	/// Changes only when relevant facts change, not on repeated identical scans.
+	/// A digest of the facts behind the suggestion.
+	///
+	/// It changes if the number of signals, [`was_mapped`](Self::was_mapped) or
+	/// [`footfall_status`](Self::footfall_status) does, and not if a scan only repeats
+	/// them. Together with [`id`](Self::id) it tells whether somebody has heard this
+	/// before.
 	pub evidence_key: String,
+	/// The [`RULE_VERSION`] that made the suggestion.
 	pub rule_version: u32,
+	/// The game's address of the system, in decimal.
 	pub system_address: String,
+	/// The number of the body within its system.
 	pub body_id: u64,
+	/// The name of the body, or `Body` with its number if no event named it.
 	pub body_name: String,
+	/// How many biological signals the latest count had. It is at least 1.
 	pub biological_signals: u64,
+	/// Whether somebody had already mapped the body, when it was scanned.
+	///
+	/// `None` means that the scan did not say. If this commander maps it, the suggestion
+	/// ends.
 	pub was_mapped: Option<bool>,
+	/// Whether somebody has already walked on the body.
 	pub footfall_status: FootfallStatus,
+	/// Why the body is suggested, as codes for a program.
+	///
+	/// There are always `LANDABLE` and `BIOLOGICAL_SIGNALS_REPORTED`.
+	/// `NOT_MAPPED_AT_OBSERVATION` and `FOOTFALL_REPORTED_ABSENT` follow if the scan said
+	/// so. The last one is missing if [`footfall_status`](Self::footfall_status) doubts
+	/// it.
 	pub reason_codes: Vec<String>,
-	/// Latest relevant evidence event; missing time cannot qualify for live speech.
+	/// When the body was last scanned or its signals reported, by the `timestamp` of the
+	/// event.
+	///
+	/// `None` means that the event had no time. An event that only repeats what is known
+	/// changes this too, so it does not show whether the suggestion is news.
 	pub observed_at: Option<String>,
+	/// The number of the event that [`observed_at`](Self::observed_at) belongs to.
 	pub source_sequence: u64,
-	/// Advances only on a qualifying opportunity or meaningful fact change.
+	/// The number of the event that last changed the suggestion or brought it back.
+	///
+	/// A suggestion comes back, for example, if a scan again says that a ship can land. An
+	/// arrival can change it too, by a new population.
+	///
+	/// A program that reads along with the journal reports a suggestion when this is the
+	/// number of the event that it has just read.
 	pub evidence_change_sequence: u64,
+	/// When that event happened, by its `timestamp`, or `None` if it had none.
 	pub evidence_change_observed_at: Option<String>,
+	/// When the scan happened that said that a ship can land, if it had a time.
 	pub landable_observed_at: Option<String>,
+	/// When the biological signals were last counted, if the event had a time.
 	pub biology_observed_at: Option<String>,
+	/// When the latest scan happened, if it had a time.
+	///
+	/// It is there even if that scan did not say whether somebody has walked on the body.
 	pub footfall_observed_at: Option<String>,
+	/// Why the body is suggested and what is not known, as an English sentence for a
+	/// reader.
 	pub explanation: String,
+	/// The suggestion in English, to be read aloud.
 	pub speech_text: String,
 }
 
@@ -124,6 +297,19 @@ enum BodyEvent {
 }
 
 impl ExplorationState {
+	/// Reports where the commander could be the first to walk.
+	///
+	/// `address` is the system in decimal, and must be the one where the commander
+	/// arrived last. `visit` is the number of the journal event of that arrival, which this
+	/// state does not remember or check. Only scans after it count. `name` is copied into
+	/// the report.
+	///
+	/// The server passes the latest `Location`, `FSDJump` or `CarrierJump`. The game writes
+	/// a `Location` at each start too, so older scans then no longer count. Bodies that
+	/// were ruled out stay so until the commander arrives in another system.
+	///
+	/// It is always a report. [`FootfallReport::uninhabited`] tells whether it says
+	/// anything.
 	#[must_use]
 	pub fn footfalls(&self, address: &str, visit: u64, name: Option<String>) -> FootfallReport {
 		let mut report = FootfallReport {
@@ -169,7 +355,11 @@ impl ExplorationState {
 		report
 	}
 
-	/// Overflow refuses checkpoint activation while raw evidence stays retained.
+	/// Whether a state that was read back is small enough.
+	///
+	/// The state itself has no limit and grows with every new system. A caller that
+	/// stores it uses this to refuse one that is too large. The crate
+	/// `edd-commander-state` allows at most 4096 systems with 1024 bodies each.
 	#[must_use]
 	pub fn checkpoint_within_bounds(
 		&self,
@@ -182,6 +372,23 @@ impl ExplorationState {
 				.values()
 				.all(|system| system.bodies.len() <= max_bodies_per_system)
 	}
+	/// Reads the next event of the journal.
+	///
+	/// `event` is the event as JSON, and `sequence` its number in the journal. The order
+	/// of the numbers is not checked. Any event may be passed. It is ignored if this
+	/// crate has no use for it, or if it lacks the address of a system or the number of a
+	/// body where one is needed.
+	///
+	/// - `Location`, `FSDJump` and `CarrierJump` say where the commander is, and how many
+	///   people live there.
+	/// - `Scan` says whether a ship can land, and who was there before. It replaces what
+	///   an earlier scan of the body said.
+	/// - `FSSBodySignals` and `SAASignalsFound` count the biological signals. An event
+	///   without them does not mean that there are none, so the old count stays.
+	/// - `SAAScanComplete` shows that the commander has mapped the body.
+	/// - `Disembark` on a planet and `ScanOrganic` show that the commander has walked
+	///   there. They count only in the current system, and only for
+	///   [`footfalls`](Self::footfalls).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(system_address) = address(event.get("SystemAddress")) else {
 			return;
@@ -311,7 +518,12 @@ impl ExplorationState {
 		body.source_sequence = sequence;
 	}
 
-	/// Suggestions are about DSS, not a guaranteed species/first-discovery payout.
+	/// The bodies of a system that are worth mapping for their life, the most signals
+	/// first.
+	///
+	/// `system_address` is the address in decimal. Bodies with the same number of signals
+	/// are in the order of their numbers. The list is empty if nothing is known about the
+	/// system.
 	#[must_use]
 	pub fn opportunities_for(&self, system_address: &str) -> Vec<Opportunity> {
 		let Some(system) = self.systems.get(system_address) else {

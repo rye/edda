@@ -86,12 +86,23 @@
 		"$defs": {
 			"LandingPad": {
 				"description": "The smallest landing pad a ship needs.",
-				"enum": [
-					"small",
-					"medium",
-					"large"
-				],
-				"type": "string"
+				"oneOf": [
+					{
+						"const": "small",
+						"description": "Every landing pad will do.",
+						"type": "string"
+					},
+					{
+						"const": "medium",
+						"description": "A medium or large pad.",
+						"type": "string"
+					},
+					{
+						"const": "large",
+						"description": "A large pad.",
+						"type": "string"
+					}
+				]
 			}
 		},
 		"$schema": "https://json-schema.org/draft/2020-12/schema",

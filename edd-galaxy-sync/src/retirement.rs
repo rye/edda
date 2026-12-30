@@ -281,6 +281,7 @@ pub(crate) fn prune(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::encoding::Encoding;
 	use crate::spansh_chain::MonthMode;
 	use edd_eddn::storage::{atomic, lock};
 
@@ -290,7 +291,7 @@ mod tests {
 			bytes: 4,
 			sha256: None,
 			etag: format!("\"{day}\""),
-			encoding: "gzip".into(),
+			encoding: Encoding::Gzip,
 			kind,
 			coverage_start: chrono::DateTime::UNIX_EPOCH,
 			coverage_end: "2026-12-01T04:00:00Z"

@@ -62,7 +62,7 @@ fn held(fixture: &Fixture) -> Result<Vec<(u64, String, String)>> {
 		.map(|held| {
 			(
 				held.sequence,
-				held.classification,
+				held.classification.as_str().to_owned(),
 				held.reason.unwrap_or_default(),
 			)
 		})

@@ -9,6 +9,7 @@
 //! - the report that the next check found with it has the time of that event.
 //!
 //! A match cannot identify the sender. A plotted route alone never proves a visit.
+use super::evidence::NOT_IN_CATALOG;
 use edd_commander::body_scans::{BodySeen, SystemTrip};
 use edd_journal_protocol::expeditions::{BodyEvidence, SystemEvidence};
 use serde::Serialize;
@@ -189,7 +190,7 @@ fn identity(system: &SystemEvidence, own: &Own<'_>) -> Option<Verdict> {
 	let was_missing_before_plot = system
 		.before_plot
 		.as_ref()
-		.is_some_and(|before| before.class == "not_in_catalog");
+		.is_some_and(|before| before.class == NOT_IN_CATALOG);
 	if system.found_route_only && (system.absent_at.is_some() || was_missing_before_plot) {
 		return Some(open(Reason::Route));
 	}

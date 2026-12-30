@@ -14,6 +14,7 @@ mod coverage;
 mod database;
 mod download;
 mod eddn_outcomes;
+mod encoding;
 mod explorer_coverage;
 mod explorer_tiles;
 mod full_sync;

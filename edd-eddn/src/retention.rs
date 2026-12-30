@@ -281,8 +281,11 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 				let standing = ledger.window(sequence..=sequence)?.standing(sequence);
 				unrecorded += u64::from(standing == Standing::Untracked);
 				if sequence <= through
-					&& storage::old_enough(&path, options.older_than_seconds, now)?
-				{
+					&& storage::old_enough(
+						&path,
+						Duration::from_secs(options.older_than_seconds),
+						now,
+					)? {
 					selection.add(sequence, standing);
 				}
 			}

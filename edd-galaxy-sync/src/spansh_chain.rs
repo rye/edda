@@ -544,6 +544,7 @@ pub(crate) fn select<'a>(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::encoding::Encoding;
 
 	fn publication(day: i64) -> DateTime<Utc> {
 		"2026-12-12T04:39:29Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::days(day)
@@ -555,7 +556,7 @@ mod tests {
 			bytes: 1,
 			sha256: None,
 			etag: format!("\"{day}\""),
-			encoding: "gzip".into(),
+			encoding: Encoding::Gzip,
 			kind,
 			coverage_start: DateTime::UNIX_EPOCH,
 			coverage_end: publication(day),

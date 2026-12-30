@@ -178,11 +178,11 @@ fn filters_accept_every_spelling_and_only_held_outcomes() -> Result<()> {
 		sequence: 1,
 		schema: Some("journal/1".into()),
 		event: Some("Scan".into()),
-		classification: "unsupported_event".into(),
+		classification: Classification::UnsupportedEvent,
 		reason: None,
 	};
 	assert!(filter.accepts_held(&held));
-	held.classification = "rejected".into();
+	held.classification = Classification::Rejected;
 	assert!(!filter.accepts_held(&held));
 	for refused in [
 		&["--classification", "applied"][..],
@@ -351,7 +351,12 @@ fn held(root: &Path) -> Result<BTreeMap<u64, (String, Option<String>)>> {
 	Ok(Ledger::open(root)?
 		.held(1..=i64::MAX as u64, 1_000)?
 		.into_iter()
-		.map(|held| (held.sequence, (held.classification, held.reason)))
+		.map(|held| {
+			(
+				held.sequence,
+				(held.classification.as_str().to_owned(), held.reason),
+			)
+		})
 		.collect())
 }
 

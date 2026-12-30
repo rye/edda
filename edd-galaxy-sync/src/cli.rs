@@ -12,6 +12,7 @@ use crate::{
 	budget, coverage,
 	database::{self, import_progress, schema},
 	download::{self, Artifact},
+	encoding::Encoding,
 	explorer_tiles, gaps,
 	guard::ResourceGuard,
 	import, import_hold, init,
@@ -216,7 +217,7 @@ pub(super) enum Command {
 		#[arg(long)]
 		kind: ArtifactKind,
 		#[arg(long, default_value = "gzip")]
-		encoding: String,
+		encoding: Encoding,
 		#[arg(long)]
 		coverage_start: chrono::DateTime<chrono::Utc>,
 		#[arg(long)]

@@ -143,10 +143,7 @@ impl Filter {
 	fn accepts_held(&self, held: &Held) -> bool {
 		self.accepts(held.schema.as_deref(), held.event.as_deref())
 			&& (self.classifications.is_empty()
-				|| self
-					.classifications
-					.iter()
-					.any(|value| value.as_str() == held.classification))
+				|| self.classifications.contains(&held.classification))
 	}
 }
 
@@ -307,7 +304,7 @@ fn printable(text: &str) -> String {
 	printable
 }
 
-type Kind = (Option<String>, Option<String>, String, Option<String>);
+type Kind = (Option<String>, Option<String>, &'static str, Option<String>);
 
 #[derive(Default)]
 struct Totals {
@@ -324,14 +321,14 @@ impl Totals {
 	fn select(&mut self, selected: &Selected) {
 		let (recorded, reason) = match &selected.recorded {
 			Recorded::Held(held) => (
-				held.classification.clone(),
+				held.classification.as_str(),
 				// An error text would make every rejected message its own kind.
 				held.reason
 					.clone()
-					.filter(|_| held.classification != Classification::Rejected.as_str()),
+					.filter(|_| held.classification != Classification::Rejected),
 			),
-			Recorded::Projected => ("projected".into(), None),
-			Recorded::Untracked => ("untracked".into(), None),
+			Recorded::Projected => ("projected", None),
+			Recorded::Untracked => ("untracked", None),
 		};
 		let bytes = selected.message.payload.len() as u64;
 		let kind = self
@@ -511,7 +508,7 @@ impl<'a> Projector<'a> {
 		totals.complete(&entry);
 		let known = match &selected.recorded {
 			Recorded::Held(held) => {
-				held.classification == entry.classification.as_str() && held.reason == entry.reason
+				held.classification == entry.classification && held.reason == entry.reason
 			}
 			Recorded::Projected => !entry.classification.held(),
 			Recorded::Untracked => false,

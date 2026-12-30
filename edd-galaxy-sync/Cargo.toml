@@ -22,7 +22,6 @@ flate2 = "1"
 bzip2 = "0.6"
 fs2 = "0.4"
 rusqlite = "0.32.1"
-zstd = { version = "0.13", features = ["zstdmt"] }
 edd-config = { path = "../edd-config" }
 edd-eddn = { path = "../edd-eddn" }
 chrono = { version = "0.4", features = ["serde"] }

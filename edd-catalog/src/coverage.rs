@@ -4,24 +4,32 @@ use edd_domain::{SystemAddress, SystemObservation};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 
+/// How much of a tier one source has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+enum Coverage {
+	Complete,
+	Partial,
+	Unhydrated,
+}
+
 /// What one import can say about one tier of one system.
 #[derive(Debug, PartialEq)]
 pub(crate) struct CoverageDraft {
-	tier: &'static str,
-	/// `complete`, `partial` or `unhydrated`.
-	status: &'static str,
+	tier: DetailTier,
+	status: Coverage,
 	fields: Value,
 	reasons: Vec<&'static str>,
 }
 impl CoverageDraft {
 	fn degrade(&mut self, reason: &'static str) {
-		if self.status == "complete" {
-			self.status = "partial";
+		if self.status == Coverage::Complete {
+			self.status = Coverage::Partial;
 		}
 		self.reasons.push(reason);
 	}
 	fn is_system(&self) -> bool {
-		self.tier == "system_coordinates"
+		self.tier == DetailTier::SystemCoordinates
 	}
 }
 
@@ -61,7 +69,7 @@ impl ImportScope<'_> {
 	fn covers(&self, draft: &CoverageDraft) -> bool {
 		let tier = match self.tier {
 			DetailTier::SystemCoordinates => draft.is_system(),
-			DetailTier::BodyDetails => draft.tier != "body_materials",
+			DetailTier::BodyDetails => draft.tier != DetailTier::BodyMaterials,
 			DetailTier::BodyMaterials => true,
 		};
 		let family = if draft.is_system() { "system" } else { "body" };
@@ -86,8 +94,12 @@ pub async fn catalog_generation(db: &mut PgConnection) -> Result<i64> {
 fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>> {
 	let located = system.position_ly.is_some();
 	let mut drafts = vec![CoverageDraft {
-		tier: "system_coordinates",
-		status: if located { "complete" } else { "unhydrated" },
+		tier: DetailTier::SystemCoordinates,
+		status: if located {
+			Coverage::Complete
+		} else {
+			Coverage::Unhydrated
+		},
 		fields: json!(["public_identity", "coordinates"]),
 		reasons: if located {
 			vec![]
@@ -96,10 +108,10 @@ fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>> {
 		},
 	}];
 	let Some(bodies) = &system.bodies else {
-		for tier in ["body_details", "body_materials"] {
+		for tier in [DetailTier::BodyDetails, DetailTier::BodyMaterials] {
 			drafts.push(CoverageDraft {
 				tier,
-				status: "unhydrated",
+				status: Coverage::Unhydrated,
 				fields: json!([]),
 				reasons: vec!["source_body_list_unknown"],
 			});
@@ -136,11 +148,11 @@ fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>> {
 		materials.push("unresolved_material_keys");
 	}
 	drafts.push(CoverageDraft {
-		tier: "body_details",
+		tier: DetailTier::BodyDetails,
 		status: if details.is_empty() {
-			"complete"
+			Coverage::Complete
 		} else {
-			"partial"
+			Coverage::Partial
 		},
 		fields: json!([
 			"body_identity",
@@ -155,11 +167,11 @@ fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>> {
 		reasons: details,
 	});
 	drafts.push(CoverageDraft {
-		tier: "body_materials",
+		tier: DetailTier::BodyMaterials,
 		status: if materials.is_empty() {
-			"complete"
+			Coverage::Complete
 		} else {
-			"partial"
+			Coverage::Partial
 		},
 		fields: json!(["raw_material_composition"]),
 		reasons: materials,
@@ -184,9 +196,9 @@ pub(crate) async fn record(
 	} in drafts
 	{
 		sqlx::query("INSERT INTO edda_catalog.source_system_coverage(artifact_key,system_id,tier,status,fields,reasons,selection_policy,completed_at,retained_generation,earliest_observed_at,latest_observed_at,unknown_observation_times) SELECT $1,$2,$3,$4,$5,$6,'exact-source-system-fields-v1',clock_timestamp(),$7,CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE min(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE max(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN CASE WHEN $8::text IS NULL THEN 1 ELSE 0 END ELSE count(*) FILTER(WHERE o.observed_at IS NULL) END FROM edda_catalog.body_catalog b JOIN edda_catalog.body_observation o ON o.body_id=b.id WHERE b.system_id=$2 AND o.artifact_key=$1 ON CONFLICT(artifact_key,system_id,tier) DO UPDATE SET status=EXCLUDED.status,fields=EXCLUDED.fields,reasons=EXCLUDED.reasons,selection_policy=EXCLUDED.selection_policy,completed_at=EXCLUDED.completed_at,retained_generation=EXCLUDED.retained_generation,earliest_observed_at=EXCLUDED.earliest_observed_at,latest_observed_at=EXCLUDED.latest_observed_at,unknown_observation_times=EXCLUDED.unknown_observation_times")
-            .bind(artifact).bind(system).bind(tier).bind(status).bind(sqlx::types::Json(fields)).bind(sqlx::types::Json(reasons)).bind(generation).bind(position_observed_at).execute(&mut *db).await?;
+            .bind(artifact).bind(system).bind(tier.as_str()).bind(status).bind(sqlx::types::Json(fields)).bind(sqlx::types::Json(reasons)).bind(generation).bind(position_observed_at).execute(&mut *db).await?;
 		if source_quarantined {
-			sqlx::query("UPDATE edda_catalog.source_system_coverage SET unknown_observation_times=greatest(1,unknown_observation_times) WHERE artifact_key=$1 AND system_id=$2 AND tier=$3").bind(artifact).bind(system).bind(tier).execute(&mut *db).await?;
+			sqlx::query("UPDATE edda_catalog.source_system_coverage SET unknown_observation_times=greatest(1,unknown_observation_times) WHERE artifact_key=$1 AND system_id=$2 AND tier=$3").bind(artifact).bind(system).bind(tier.as_str()).execute(&mut *db).await?;
 		}
 	}
 	Ok(())
@@ -265,7 +277,7 @@ mod tests {
 		scope: &ImportScope,
 		system: &SystemObservation,
 		unresolved_bodies: bool,
-	) -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+	) -> Vec<(DetailTier, Coverage, Vec<&'static str>)> {
 		scope
 			.drafts(system, unresolved_bodies)
 			.unwrap()
@@ -285,19 +297,23 @@ mod tests {
 		assert_eq!(
 			summary(&scope, &system(&complete_body()), false),
 			[
-				("system_coordinates", "complete", vec![]),
-				("body_details", "complete", vec![]),
-				("body_materials", "complete", vec![]),
+				(DetailTier::SystemCoordinates, Coverage::Complete, vec![]),
+				(DetailTier::BodyDetails, Coverage::Complete, vec![]),
+				(DetailTier::BodyMaterials, Coverage::Complete, vec![]),
 			]
 		);
 		assert_eq!(
 			summary(&scope, &system(&complete_body()), true),
 			[
-				("system_coordinates", "complete", vec![]),
-				("body_details", "partial", vec!["unresolved_body_identity"]),
+				(DetailTier::SystemCoordinates, Coverage::Complete, vec![]),
 				(
-					"body_materials",
-					"partial",
+					DetailTier::BodyDetails,
+					Coverage::Partial,
+					vec!["unresolved_body_identity"]
+				),
+				(
+					DetailTier::BodyMaterials,
+					Coverage::Partial,
 					vec!["unresolved_body_identity"]
 				),
 			]
@@ -316,13 +332,13 @@ mod tests {
 			summary(&scope, &system(&Value::Null), false),
 			[
 				(
-					"system_coordinates",
-					"partial",
+					DetailTier::SystemCoordinates,
+					Coverage::Partial,
 					vec!["source_records_quarantined", "bounded_source_chunk"]
 				),
 				(
-					"body_details",
-					"unhydrated",
+					DetailTier::BodyDetails,
+					Coverage::Unhydrated,
 					vec![
 						"source_body_list_unknown",
 						"source_records_quarantined",
@@ -362,7 +378,7 @@ mod tests {
 			};
 			let tiers = summary(&scope, &system, false)
 				.into_iter()
-				.map(|(tier, ..)| tier)
+				.map(|(tier, ..)| tier.as_str())
 				.collect::<Vec<_>>();
 			assert_eq!(tiers, expected);
 		}

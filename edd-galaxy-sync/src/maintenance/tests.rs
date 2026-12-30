@@ -1,5 +1,6 @@
 //! Archive recovery as the shared maintenance loop schedules it.
 use super::*;
+use crate::encoding::Encoding;
 use serde_json::json;
 
 #[test]
@@ -685,7 +686,7 @@ mod postgres {
 				bytes: 1,
 				sha256: None,
 				etag: "\"pinned\"".into(),
-				encoding: "gzip".into(),
+				encoding: Encoding::Gzip,
 				kind: ArtifactKind::Month,
 				coverage_start: DateTime::UNIX_EPOCH,
 				coverage_end: "2026-12-12T04:39:29Z".parse()?,

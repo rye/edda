@@ -13,7 +13,10 @@ use crate::{
 	storage,
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+	Connection, OptionalExtension, Transaction, TransactionBehavior, params,
+	types::{FromSql, FromSqlError, FromSqlResult, ValueRef},
+};
 use std::{
 	collections::{BTreeMap, HashSet},
 	fs,
@@ -99,6 +102,12 @@ impl Classification {
 	}
 }
 
+impl FromSql for Classification {
+	fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+		Self::parse(value.as_str()?).ok_or(FromSqlError::InvalidType)
+	}
+}
+
 /// One message's outcome. `reason` is a short fixed word for an ignored
 /// message and an error text for a rejected one.
 #[derive(Clone, Debug)]
@@ -120,7 +129,7 @@ pub struct Held {
 	pub sequence: u64,
 	pub schema: Option<String>,
 	pub event: Option<String>,
-	pub classification: String,
+	pub classification: Classification,
 	pub reason: Option<String>,
 }
 
@@ -128,7 +137,7 @@ pub struct Held {
 pub struct Kind {
 	pub schema: Option<String>,
 	pub event: Option<String>,
-	pub classification: String,
+	pub classification: Classification,
 	pub reason: Option<String>,
 	pub messages: u64,
 	pub held: u64,
@@ -591,7 +600,7 @@ struct HeldRow {
 	kind: i64,
 	bytes: i64,
 	counted: bool,
-	classification: String,
+	classification: Classification,
 	reason: Option<String>,
 }
 
@@ -713,7 +722,7 @@ fn apply(tx: &Transaction<'_>, entry: &Entry, now: i64) -> Result<()> {
 	let new = record(tx, sequence)?;
 	let previous = held_row(tx, sequence)?;
 	if let Some(held) = &previous {
-		if held.classification == entry.classification.as_str() && held.reason == reason {
+		if held.classification == entry.classification && held.reason == reason {
 			return Ok(());
 		}
 		remove_held(tx, sequence, held)?;

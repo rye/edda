@@ -8,6 +8,7 @@ use crate::{
 		baseline::{self as stored, Creation},
 	},
 	download::{self, Artifact},
+	encoding::Encoding,
 	guard::ResourceGuard,
 	init,
 	interrupt::ImportInterrupted,
@@ -90,7 +91,7 @@ pub(super) async fn pin_source(
 		Artifact {
 			url: settings.full_url.clone(),
 			kind: ArtifactKind::Full,
-			encoding: "gzip".into(),
+			encoding: Encoding::Gzip,
 			bytes: 1,
 			etag: "\"probe\"".into(),
 			sha256: None,

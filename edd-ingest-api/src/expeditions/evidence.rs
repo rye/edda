@@ -10,7 +10,7 @@ use edd_journal_protocol::expeditions::{
 };
 use std::collections::{BTreeSet, HashMap};
 
-const NOT_IN_CATALOG: &str = "not_in_catalog";
+pub(super) const NOT_IN_CATALOG: &str = "not_in_catalog";
 
 /// Takes over what the captured routes say about the trip. Returns whether anything
 /// is new.

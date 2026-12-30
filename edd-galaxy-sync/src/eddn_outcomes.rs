@@ -76,7 +76,7 @@ impl Outcomes {
 			.into_iter()
 			.map(|kind| {
 				json!({
-					"schema":kind.schema,"event":kind.event,"classification":kind.classification,
+					"schema":kind.schema,"event":kind.event,"classification":kind.classification.as_str(),
 					"reason":kind.reason,"messages":kind.messages,"held":kind.held,
 					"last_sequence":kind.last_sequence,"last_at":time(kind.last_at)
 				})

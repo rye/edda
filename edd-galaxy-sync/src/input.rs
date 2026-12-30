@@ -1,6 +1,5 @@
 //! Readers of dumps and archives.
-use crate::{download, interrupt::ImportInterrupted};
-use anyhow::Result;
+use crate::{download, encoding::Encoding, interrupt::ImportInterrupted};
 use std::{
 	cell::Cell,
 	io::Read,
@@ -34,24 +33,19 @@ impl<R: Read> Read for InterruptibleInput<'_, R> {
 	}
 }
 
-pub(crate) fn decode<'a>(source: impl Read + 'a, encoding: &str) -> Result<Box<dyn Read + 'a>> {
-	Ok(match encoding {
-		"gzip" => Box::new(flate2::read::MultiGzDecoder::new(source)),
-		"bzip2" => Box::new(bzip2::read::MultiBzDecoder::new(source)),
-		"raw" => Box::new(source),
-		"zstd" => {
-			let mut decoder = zstd::stream::read::Decoder::new(source)?;
-			decoder.window_log_max(27)?;
-			Box::new(decoder)
-		}
-		_ => anyhow::bail!("unknown encoding"),
-	})
+pub(crate) fn decode<'a>(source: impl Read + 'a, encoding: Encoding) -> Box<dyn Read + 'a> {
+	match encoding {
+		Encoding::Gzip => Box::new(flate2::read::MultiGzDecoder::new(source)),
+		Encoding::Bzip2 => Box::new(bzip2::read::MultiBzDecoder::new(source)),
+		Encoding::Raw => Box::new(source),
+	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::{archives::archive_url, parser};
+	use anyhow::Result;
 	use std::io::{Cursor, Write};
 	#[test]
 	fn bzip2_streaming_and_truncation() -> Result<()> {
@@ -59,7 +53,7 @@ mod tests {
 		let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
 		e.write_all(raw)?;
 		let b = e.finish()?;
-		let mut r = std::io::BufReader::new(decode(Cursor::new(b.clone()), "bzip2")?);
+		let mut r = std::io::BufReader::new(decode(Cursor::new(b.clone()), Encoding::Bzip2));
 		assert_eq!(
 			parser::lines(&mut r, 1024, |_, v| {
 				assert_eq!(v["message"]["stations"][0], 2);
@@ -67,8 +61,10 @@ mod tests {
 			})?,
 			1
 		);
-		let mut r =
-			std::io::BufReader::new(decode(Cursor::new(b[..b.len() - 6].to_vec()), "bzip2")?);
+		let mut r = std::io::BufReader::new(decode(
+			Cursor::new(b[..b.len() - 6].to_vec()),
+			Encoding::Bzip2,
+		));
 		parser::lines(&mut r, 1024, |_, _| Ok(())).unwrap_err();
 		assert_eq!(
 			archive_url("2026-10-30".parse()?, "Commodity"),

@@ -16,7 +16,7 @@ fn manifest() -> Artifact {
 		bytes: 123,
 		sha256: None,
 		etag: "\"pinned\"".into(),
-		encoding: "gzip".into(),
+		encoding: Encoding::Gzip,
 		kind: ArtifactKind::Full,
 		coverage_start: DateTime::UNIX_EPOCH,
 		coverage_end: "2026-12-10T04:27:00Z".parse().unwrap(),

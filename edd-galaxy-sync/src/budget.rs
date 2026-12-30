@@ -5,6 +5,7 @@ use crate::{
 	artifact_kind::ArtifactKind,
 	database::{self, Cause, Connection, sizes},
 	download::Artifact,
+	encoding::Encoding,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -78,7 +79,7 @@ pub(crate) fn configure(
 		"budget anchor must be a full compressed dump manifest"
 	);
 	ensure!(
-		a.encoding != "raw",
+		a.encoding != Encoding::Raw,
 		"budget requires a compressed full dump"
 	);
 	totals(&limit, a.bytes, [0; 5])?;
@@ -625,7 +626,7 @@ pub(crate) mod tests {
 			bytes,
 			sha256: None,
 			etag: "\"pin\"".into(),
-			encoding: "gzip".into(),
+			encoding: Encoding::Gzip,
 			kind: ArtifactKind::Full,
 			coverage_start: DateTime::UNIX_EPOCH,
 			coverage_end: DateTime::UNIX_EPOCH,

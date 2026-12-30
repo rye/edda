@@ -82,7 +82,7 @@ jobs:
         run: python3 scripts/verify.py boundaries
 
   clippy:
-    name: Clippy
+    name: Clippy and API review
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -117,6 +117,11 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py clippy
+
+      - name: Review public APIs
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py api-review
 
       - name: Check generated stances wire contract
         env:

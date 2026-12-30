@@ -25,7 +25,8 @@ cargo fetch --locked
 mise run verify
 ```
 
-Run `mise run fmt`, `mise run clippy`, or `mise run test` for individual checks.
+Run `mise run fmt`, `mise run clippy`, `mise run api-review`, or `mise run test` for
+individual checks.
 The routine task runs the same commands as CI, which can also be run directly
 without mise after fetching dependencies:
 
@@ -71,14 +72,17 @@ tests without executing them, run `cargo nextest list --workspace --locked --off
 
 Run `python3 scripts/verify.py boundaries` for the checks of the crates' manifests:
 which crates may depend on which, and that each crate takes its version, lints and
-dependencies from the workspace and uses every dependency it lists. A new dependency goes into `[workspace.dependencies]`
-of the root [`Cargo.toml`](../Cargo.toml) first; crates then name it with
-`workspace = true` and add the features and `optional` they need.
+dependencies from the workspace and uses every dependency it lists. A new
+dependency goes into `[workspace.dependencies]` of the root
+[`Cargo.toml`](../Cargo.toml) first; crates then name it with `workspace = true`
+and add the features and `optional` they need.
 
 Or choose one of these explicit offline lanes:
 
-- `fast`: architecture checks, strict workspace Clippy, and ordinary workspace
-  tests. Ignored database acceptance is not implied by this lane.
+- `api-review`: the [review of public APIs](#api-review), which fails on a finding
+  that nobody has judged.
+- `fast`: architecture checks, strict workspace Clippy, the API review, and ordinary
+  workspace tests. Ignored database acceptance is not implied by this lane.
 - `database`: every test marked `#[ignore]`. These start PostgreSQL servers,
   `eddington` processes or loopback listeners of their own. The lane needs
   PostgreSQL 17 or later with `pg_stat_statements` (the `contrib` package on
@@ -123,6 +127,8 @@ elsewhere in the crate leaves its SQL as it was.
 ## API review
 
 ```sh
+# What CI runs:
+python3 scripts/verify.py api-review
 cargo run -p edd-api-review
 cargo run -p edd-api-review -- -p edd-commander-state
 # Only the documentation rules that do not run by default:
@@ -144,12 +150,18 @@ These are some of them:
 | `private-fields` | A struct with public fields and public `&mut self` methods, so callers can bypass the methods | The struct is plain data with a convenience method |
 | `untyped-json` | A public function that returns `serde_json`'s `Value` or `Map`, or a returned type with one in a public field | The caller only forwards the JSON |
 | `swappable-arguments` | Neighboring arguments of the same primitive or string type | Their order is conventional, as in `min, max` |
+| `foreign-reexports` | `pub use` of another crate's item | The crate exists to gather other crates |
+| `several-paths` | An item that callers can name by more than one path | A published crate keeps an old path for its users |
 | `missing-summaries` | Documentation that does not start with a short text | A crate's documentation starts with the title of its README |
 | `missing-docs` | An item without documentation text | The name and type say everything |
 | `missing-examples` | A crate, function, method, type, trait or macro without a Rust example | An example nearby shows how to use it |
 
-A match is a question for a reviewer, not a defect. Matches do not fail the
-command unless `--severity RULE=error` asks for it, and CI does not run it. The rules see
+A match is a question for a reviewer, not a defect. CI fails on a match that nobody has
+answered. Either change the API, or add the subject to
+[`accepted.toml`](../.agents/skills/edd-api-review/references/accepted.toml) with a reason
+that you checked in the code. CI also fails on an entry that matches nothing any more, so
+remove or rename the entry together with the code. The command alone doesn't fail on a match
+unless `--check` or `--severity RULE=error` asks for it. The rules see
 only what a crate exports, on this platform with default features, except that
 `missing-docs` also sees private items with `--internal`. None sees
 `#[doc(hidden)]` items. The design rules do not see trait methods, or JSON inside

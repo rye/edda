@@ -72,6 +72,10 @@ entries that match nothing, if the review covers them: their library was reviewe
 `repeated-enums` need a review of all libraries.
 An unknown rule or key, an empty reason and a repeated subject are errors.
 
+`--check` fails if a finding is not accepted, or if the report lists an entry that matches
+nothing. Continuous integration can use it, so that each new finding is fixed or judged, and
+the file has no entries for code that is gone.
+
 `untyped-json` reports each function that returns JSON, and each type with JSON in
 a public field that some public function returns. The type has one finding,
 however many functions return it, alone or inside other public types and aliases
@@ -154,7 +158,7 @@ shortest path, and those below a selected module. The subject has the shortest
 one. Compiler-internal item IDs are not
 exported. A failed analysis emits status `failed` and an error description
 rather than an empty report. Exit 0 means completed with no error-level
-violations, 1 means completed with configured errors, and 2 means invalid
+violations, 1 means completed with configured errors or a failed `--check`, and 2 means invalid
 invocation or failed analysis. No LLM is required.
 
 ### Callers

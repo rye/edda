@@ -31,6 +31,10 @@ cargo run --locked -p edd-api-review -- --workspace . -p edd-galaxy-search --int
 cargo clippy --locked -p edd-galaxy-search --lib --message-format=json
 ```
 
+CI runs `python3 scripts/verify.py api-review`: the default rules on every library, with
+`--check` and that list. So each new finding needs a change or an entry with a checked
+reason in the same pull request, and an entry goes away together with its finding.
+
 Text with a few values is often private in the applications, so add `--internal`
 for a design review of `edd-ingest-api`, `edd-galaxy-sync` or `edd-mcp-server`. Give
 such values an enum whose names are the stored or sent ones: `sqlx::Type` with

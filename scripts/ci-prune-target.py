@@ -52,7 +52,7 @@ def main():
 				if unit_name(entry.name) in names:
 					remove(entry)
 					removed += 1
-	for scratch in ('nextest', 'tmp'):
+	for scratch in ('api-review', 'nextest', 'tmp'):
 		remove(target / scratch)
 	print(f'Removed {removed} workspace build entries from {target}.', flush=True)
 

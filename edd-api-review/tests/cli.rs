@@ -1037,6 +1037,36 @@ fn accepted_findings_are_no_errors_and_stale_entries_are_listed() -> Result<()> 
 	Ok(())
 }
 
+#[test]
+fn a_check_fails_on_unjudged_findings_and_on_stale_entries() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path().join("workspace");
+	fixture(&root)?;
+	let file = root.join("accepted.toml");
+	let accepted = file.to_str().expect("path");
+	let rule = ["--rule", "swappable-arguments", "--accepted", accepted];
+	let accept = |subjects: &[&str]| {
+		let entry = "[[accepted]]\nrule = 'swappable-arguments'\nwhy = 'Checked.'\n";
+		fs::write(&file, format!("{entry}subjects = {subjects:?}\n"))
+	};
+	accept(&["alpha::gone"])?;
+	let (_, report) = run(&root, &rule)?;
+	let [first, second] = subjects(&report)[..] else {
+		anyhow::bail!("{report}");
+	};
+	for (entries, code, status) in [
+		(&[first, second][..], 0, "complete"),
+		(&[first], 1, "violations"),
+		(&[first, second, "alpha::gone"], 1, "violations"),
+	] {
+		accept(entries)?;
+		let (output, report) = run(&root, &[&rule[..], &["--check"]].concat())?;
+		assert_eq!(output.status.code(), Some(code), "{report}");
+		assert_eq!(report["status"], status);
+	}
+	Ok(())
+}
+
 /// Another package can switch on a feature that decides whether there is a finding.
 #[test]
 fn a_package_alone_has_the_features_that_the_workspace_gives_it() -> Result<()> {

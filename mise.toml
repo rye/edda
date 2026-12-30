@@ -12,6 +12,10 @@ run = "cargo fmt --all -- --check"
 description = "Check all workspace targets with Clippy"
 run = "python3 scripts/verify.py clippy"
 
+[tasks.api-review]
+description = "Review public APIs against the accepted findings"
+run = "python3 scripts/verify.py api-review"
+
 [tasks.test]
 description = "Run ordinary workspace tests and doctests"
 run = "python3 scripts/verify.py test"

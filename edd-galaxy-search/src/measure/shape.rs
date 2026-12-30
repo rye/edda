@@ -1,7 +1,7 @@
 //! What kind of question a request is, without what it asks for.
 use crate::{
-	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, DEFAULT_RADIUS,
-	HotspotSearch, MarketSearch, MaterialSearch, OpportunitySearch, StationSearch, SystemSearch,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, ColonySearch, HotspotSearch,
+	MarketSearch, MaterialSearch, OpportunitySearch, SearchFilter, StationSearch, SystemSearch,
 	TradeSearch, WHOLE_GALAXY,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -109,7 +109,10 @@ impl Shape {
 		by_kind!(kind, Filter => Self::of::<Filter>(kind, body), None)
 	}
 
-	fn of<T: DeserializeOwned + Serialize + Default>(kind: &str, body: &[u8]) -> Option<Self> {
+	fn of<T: DeserializeOwned + Serialize + Default + SearchFilter>(
+		kind: &str,
+		body: &[u8],
+	) -> Option<Self> {
 		let request: Around<T> = serde_json::from_slice(body).ok()?;
 		let filter = serde_json::to_value(&request.filter).ok()?;
 		let mut filters = BTreeSet::new();
@@ -118,18 +121,10 @@ impl Shape {
 			&filter,
 			&serde_json::to_value(T::default()).ok()?,
 		);
-		// As the API does, a search by name without a radius looks everywhere.
-		let radius = request
-			.radius_ly
-			.unwrap_or(if filters.contains("name_prefix") {
-				WHOLE_GALAXY
-			} else {
-				DEFAULT_RADIUS
-			});
 		Some(Self {
 			filters,
 			order: order(kind, &filter),
-			radius_ly: radius_band(radius),
+			radius_ly: radius_band(request.effective_radius_ly()),
 			limit: limit_band(request.limit),
 		})
 	}

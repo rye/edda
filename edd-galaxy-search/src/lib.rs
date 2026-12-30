@@ -234,6 +234,62 @@ impl<T> Around<T> {
 	}
 }
 
+impl<T: SearchFilter> Around<T> {
+	/// How far to look in light-years, also if the request does not say it.
+	#[must_use]
+	pub fn effective_radius_ly(&self) -> f64 {
+		self.radius_ly
+			.unwrap_or_else(|| self.filter.default_radius_ly())
+	}
+
+	/// Where to search once the origin is resolved to a position.
+	///
+	/// ```
+	/// use edd_galaxy_search::{Around, SystemSearch, WHOLE_GALAXY};
+	/// let request: Around<SystemSearch> =
+	///     serde_json::from_str(r#"{"near_system": "Sol", "filter": {"name_prefix": "wreg"}}"#)?;
+	/// let near = request.near([0.0; 3])?;
+	/// assert_eq!((near.radius_ly(), near.limit()), (WHOLE_GALAXY, 20));
+	/// # Ok::<(), anyhow::Error>(())
+	/// ```
+	///
+	/// # Errors
+	/// Returns [`Refused`] if the position, the radius or the limit are invalid.
+	pub fn near(&self, center: [f64; 3]) -> Result<Near, Refused> {
+		Near::new(center, self.effective_radius_ly(), self.limit)
+	}
+}
+
+/// What a search near a place looks for.
+pub trait SearchFilter {
+	/// How far to look in light-years if a request does not say it.
+	fn default_radius_ly(&self) -> f64 {
+		DEFAULT_RADIUS
+	}
+}
+
+impl SearchFilter for SystemSearch {
+	/// A name is found wherever it is.
+	fn default_radius_ly(&self) -> f64 {
+		if self.name_prefix.is_some() {
+			WHOLE_GALAXY
+		} else {
+			DEFAULT_RADIUS
+		}
+	}
+}
+
+impl SearchFilter for BodySearch {}
+impl SearchFilter for StationSearch {}
+impl SearchFilter for MarketSearch {}
+impl SearchFilter for TradeSearch {}
+impl SearchFilter for HotspotSearch {}
+impl SearchFilter for MaterialSearch {}
+impl SearchFilter for CarrierMaterialSearch {}
+impl SearchFilter for ChangeSearch {}
+impl SearchFilter for ColonySearch {}
+impl SearchFilter for OpportunitySearch {}
+
 fn default_limit() -> usize {
 	20
 }
@@ -276,7 +332,7 @@ macro_rules! refuse_unless {
 }
 pub(crate) use refuse_unless;
 
-/// The radius in light-years of a search that has none.
+/// The radius in light-years of most searches that have none, see [`SearchFilter`].
 pub const DEFAULT_RADIUS: f64 = 100.0;
 /// A radius that has the whole galaxy in it.
 pub const WHOLE_GALAXY: f64 = 100_000.0;

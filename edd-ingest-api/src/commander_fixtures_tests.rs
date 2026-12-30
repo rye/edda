@@ -92,6 +92,7 @@ fn reads(journal: &Journal, holds: &Holds) -> Map<String, Value> {
 		received_through: through,
 		transport_gap: false,
 		now: now().timestamp().try_into().unwrap(),
+		freshness: None,
 	};
 	let unsold =
 		crate::unsold_data::view(commander.unsold_data(), &UnsoldDataQuery::default(), at).unwrap();

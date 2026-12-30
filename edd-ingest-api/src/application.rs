@@ -341,11 +341,7 @@ impl App {
 		})?
 	}
 	pub(crate) async fn context(&self) -> Result<Value, Failure> {
-		let mut view = self.read_private(private_views::context).await?;
-		if let Some(policy) = self.freshness {
-			policy.context(&mut view);
-		}
-		Ok(view)
+		self.read_private(private_views::context).await
 	}
 
 	pub(crate) async fn interest(&self) -> Result<CoarseInterest, Failure> {
@@ -383,19 +379,11 @@ impl App {
 		.await
 	}
 	pub(crate) async fn body_context(&self) -> Result<Value, Failure> {
-		let mut view = self.read_private(private_views::body_context).await?;
-		if let Some(policy) = self.freshness {
-			policy.body_context(&mut view);
-		}
-		Ok(view)
+		self.read_private(private_views::body_context).await
 	}
 
 	pub(crate) async fn inventory(&self) -> Result<Value, Failure> {
-		let mut view = self.read_private(inventory_view::read).await?;
-		if let Some(policy) = self.freshness {
-			policy.inventory(&mut view);
-		}
-		Ok(view)
+		self.read_private(inventory_view::read).await
 	}
 
 	pub(crate) async fn opportunities(&self) -> Result<Value, Failure> {
@@ -403,6 +391,7 @@ impl App {
 	}
 
 	async fn read_private(&self, render: fn(&PrivateState<'_>) -> Value) -> Result<Value, Failure> {
+		let freshness = self.freshness;
 		if let Some(sql) = self.store.sql() {
 			let context = sql.context().await?;
 			return Ok(render(&PrivateState {
@@ -411,6 +400,7 @@ impl App {
 				received_through: context.received_through,
 				transport_gap: context.transport_gap,
 				now: now(),
+				freshness,
 			}));
 		}
 		store_reads::store(self, FailureKind::Internal, move |store| {
@@ -420,6 +410,7 @@ impl App {
 				received_through: store.received_through,
 				transport_gap: store.has_gaps(),
 				now: now(),
+				freshness,
 			}))
 		})
 		.await

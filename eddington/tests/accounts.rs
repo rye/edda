@@ -9,6 +9,7 @@ use std::{
 	net::TcpListener,
 	path::{Path, PathBuf},
 	process::Stdio,
+	sync::atomic::{AtomicU32, Ordering},
 	time::Duration,
 };
 use tokio::{
@@ -38,9 +39,22 @@ async fn stop(servers: [Child; 2]) -> Result<()> {
 	Ok(())
 }
 
-/// A port that was free a moment ago.
+/// A free port, another one at each call. It is below the ports that a system
+/// hands out to programs that ask for any, such as Chrome. One of those would
+/// otherwise take it before the server does, and answer in its place.
 fn free_port() -> Result<u16> {
-	Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+	static NEXT: AtomicU32 = AtomicU32::new(0);
+	const PER_PROCESS: u32 = 20;
+	// Tests that run at the same time have process ids close to each other.
+	let first = 10_000 + std::process::id() % 1_000 * PER_PROCESS;
+	loop {
+		let number = NEXT.fetch_add(1, Ordering::Relaxed);
+		ensure!(number < PER_PROCESS, "no port from {first} on is free");
+		let port = u16::try_from(first + number)?;
+		if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+			return Ok(port);
+		}
+	}
 }
 
 impl Setup {

@@ -7,8 +7,8 @@
 //!
 //! A search reads the map cells near the straight line and looks for a route in them.
 //! It reads more cells around those only while that can help.
-use crate::{Place, measure, near, refuse};
-use anyhow::{Result, bail, ensure};
+use crate::{Place, Refused, SearchError, measure, near, refuse_unless};
+use anyhow::{Context, Result, bail, ensure};
 use atlas::{Atlas, Cell, Cells, Corridor, MOST_CELLS, Read};
 use graph::{Deadline, ENDLESS, Graph, Path, Star, Task};
 use serde::{Deserialize, Serialize, Serializer};
@@ -97,20 +97,20 @@ impl RouteRules {
 		}
 	}
 
-	pub(crate) fn check(&self) -> Result<()> {
-		ensure!(
+	pub(crate) fn check(&self) -> Result<(), Refused> {
+		refuse_unless!(
 			(1.0..=500.0).contains(&self.jump_range_ly),
-			refuse("jump_range_ly must be 1 to 500 light-years")
+			"jump_range_ly must be 1 to 500 light-years"
 		);
-		ensure!(
+		refuse_unless!(
 			self.first_jump_range_ly
 				.is_none_or(|range| (1.0..=500.0).contains(&range)),
-			refuse("first_jump_range_ly must be 1 to 500 light-years")
+			"first_jump_range_ly must be 1 to 500 light-years"
 		);
-		ensure!(
+		refuse_unless!(
 			self.scoopable_every
 				.is_none_or(|jumps| (1..=100).contains(&jumps)),
-			refuse("scoopable_every must be 1 to 100 jumps")
+			"scoopable_every must be 1 to 100 jumps"
 		);
 		Ok(())
 	}
@@ -461,15 +461,15 @@ pub struct JumpTable {
 /// shortest.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense or goes too far, and other
-/// errors if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense or goes too far,
+/// and [`SearchError::Execution`] if the database fails.
 pub async fn plot_route(
 	db: &mut PgConnection,
 	from: Place,
 	to: Place,
 	rules: &RouteRules,
 	time: Duration,
-) -> Result<Route> {
+) -> Result<Route, SearchError> {
 	let mut found = plot_legs(db, &[from, to], rules, time).await?;
 	Ok(found.legs.remove(0))
 }
@@ -486,7 +486,7 @@ pub async fn plot_legs(
 	stops: &[Place],
 	rules: &RouteRules,
 	time: Duration,
-) -> Result<RouteLegs> {
+) -> Result<RouteLegs, SearchError> {
 	let atlas = Atlas::new(MOST_SYSTEMS, true);
 	let (mut plotter, stops) = Plotter::new(db, stops, rules, atlas, time).await?;
 	let mut legs: Vec<Leg> = stops
@@ -508,7 +508,10 @@ pub async fn plot_legs(
 	}
 	let mut plots = Vec::new();
 	let mut used = 0;
-	for (rest, mut leg) in (1..=u32::try_from(legs.len())?).rev().zip(legs.drain(..)) {
+	for (rest, mut leg) in (1..=u32::try_from(legs.len()).context("the legs")?)
+		.rev()
+		.zip(legs.drain(..))
+	{
 		leg.used = used;
 		// This is for a better route than the first, so that every leg gets the same.
 		// Without a route the trip ends, so there is nothing to save.
@@ -548,10 +551,10 @@ pub async fn count_jumps(
 	stops: &[Place],
 	rules: &RouteRules,
 	time: Duration,
-) -> Result<JumpTable> {
+) -> Result<JumpTable, SearchError> {
 	let atlas = Atlas::new(FIRST_SYSTEMS_OF_TABLE, false);
 	let (mut plotter, stops) = Plotter::new(db, stops, rules, atlas, time).await?;
-	plotter.count(&stops).await
+	Ok(plotter.count(&stops).await?)
 }
 
 /// The facts about a stop that only the answer needs.
@@ -601,22 +604,18 @@ impl Leg {
 		self.from.distance(&self.to)
 	}
 
-	fn check(&self, rules: &RouteRules) -> Result<()> {
+	fn check(&self, rules: &RouteRules) -> Result<(), Refused> {
 		let straight = self.straight();
-		ensure!(
+		refuse_unless!(
 			straight <= MOST_LEG_LY,
-			refuse(format!(
-				"the systems are {straight:.0} light-years apart, and a route can go \
+			"the systems are {straight:.0} light-years apart, and a route can go \
 				{MOST_LEG_LY:.0}: choose a system on the way and plot the route in parts"
-			))
 		);
 		let fewest = self.fewest(rules);
-		ensure!(
+		refuse_unless!(
 			fewest <= MOST_JUMPS,
-			refuse(format!(
-				"the route takes at least {fewest} jumps, and can have {MOST_JUMPS}: choose a \
+			"the route takes at least {fewest} jumps, and can have {MOST_JUMPS}: choose a \
 				system on the way and plot the route in parts"
-			))
 		);
 		Ok(())
 	}
@@ -737,9 +736,9 @@ impl<'a> Plotter<'a> {
 		// The names of the stops are read after the search.
 		let end = Instant::now() + time.mul_f64(0.9);
 		rules.check()?;
-		ensure!(
+		refuse_unless!(
 			(2..=MOST_ROUTE_STOPS).contains(&stops.len()),
-			refuse(format!("give 2 to {MOST_ROUTE_STOPS} stops"))
+			"give 2 to {MOST_ROUTE_STOPS} stops"
 		);
 		let measured = measure::statement();
 		let addresses: Vec<i64> = stops.iter().map(|stop| stop.address.to_i64()).collect();
@@ -948,11 +947,9 @@ impl<'a> Plotter<'a> {
 		let time = self.left();
 		let mut pairs = Pair::all(stops, self.rules);
 		let farthest = pairs.last().map_or(0.0, |pair| pair.straight);
-		ensure!(
+		refuse_unless!(
 			farthest <= MOST_LEG_LY,
-			refuse(format!(
-				"two stops are {farthest:.0} light-years apart, and a route can go {MOST_LEG_LY:.0}"
-			))
+			"two stops are {farthest:.0} light-years apart, and a route can go {MOST_LEG_LY:.0}"
 		);
 		let mut table = JumpTable {
 			jumps: vec![vec![None; stops.len()]; stops.len()],

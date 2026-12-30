@@ -5,8 +5,11 @@
 //! at the commander's own pace, and puts the best of them into the time. Then it plots
 //! the jumps between them and corrects the plan with what they really take. The answer is
 //! a good tour, not proof of the best one. docs/GRAND-TOUR.md
-use crate::{Near, Pad, Place, RouteRules, RouteStop, StationSearch, find_stations, refuse};
-use anyhow::{Result, ensure};
+use crate::{
+	Near, Pad, Place, Refused, RouteRules, RouteStop, SearchError, StationSearch, find_stations,
+	refuse, refuse_unless,
+};
+use anyhow::Result;
 use edd_galaxy_model::address::SystemAddress;
 use plan::{MOST_VISITS, Problem, Solver, Tour, Visit};
 use serde::{Deserialize, Serialize};
@@ -313,56 +316,54 @@ impl TourSearch {
 	///
 	/// # Errors
 	/// Returns [`crate::Refused`].
-	pub fn check(&self) -> Result<()> {
+	pub fn check(&self) -> Result<(), Refused> {
 		let is_scenic = self.aim == TourAim::ScenicRoute;
-		ensure!(
+		refuse_unless!(
 			self.to_system.is_some() || !is_scenic,
-			refuse("a scenic_route needs to_system")
+			"a scenic_route needs to_system"
 		);
-		ensure!(
+		refuse_unless!(
 			self.minutes.is_some() || is_scenic,
-			refuse("give the minutes to play")
+			"give the minutes to play"
 		);
-		ensure!(
+		refuse_unless!(
 			self.minutes.is_none_or(|time| (10..=1440).contains(&time)),
-			refuse("minutes must be 10 to 1440")
+			"minutes must be 10 to 1440"
 		);
-		ensure!(
+		refuse_unless!(
 			self.extra_jumps.is_none() || is_scenic,
-			refuse("extra_jumps is only for a scenic_route")
+			"extra_jumps is only for a scenic_route"
 		);
-		ensure!(
+		refuse_unless!(
 			self.extra_jumps.is_none_or(|jumps| jumps <= 200),
-			refuse("extra_jumps must be 0 to 200")
+			"extra_jumps must be 0 to 200"
 		);
-		ensure!(
+		refuse_unless!(
 			self.aim != TourAim::Payday || self.find() == Find::Credits,
-			refuse("a payday looks for credits only")
+			"a payday looks for credits only"
 		);
-		ensure!(
+		refuse_unless!(
 			is_scenic || self.find() != Find::Sights,
-			refuse("only a scenic_route looks for sights")
+			"only a scenic_route looks for sights"
 		);
-		ensure!(
+		refuse_unless!(
 			self.to_system.is_none() || self.sell != Some(true),
-			refuse("give either to_system or sell")
+			"give either to_system or sell"
 		);
-		ensure!(
+		refuse_unless!(
 			self.max_arrival_ls
 				.is_none_or(|most| (1.0..=10_000_000.0).contains(&most)),
-			refuse("max_arrival_ls must be 1 to 10000000")
+			"max_arrival_ls must be 1 to 10000000"
 		);
-		ensure!(
+		refuse_unless!(
 			self.stops.len() <= MOST_VISITS && self.dropped.len() <= MOST_DROPPED,
-			refuse(format!(
-				"give at most {MOST_VISITS} stops and {MOST_DROPPED} dropped systems"
-			))
+			"give at most {MOST_VISITS} stops and {MOST_DROPPED} dropped systems"
 		);
 		let mut seen = HashSet::new();
 		for stop in &self.stops {
-			ensure!(
+			refuse_unless!(
 				seen.insert(address(&stop.address)?),
-				refuse("a system can be one stop only")
+				"a system can be one stop only"
 			);
 		}
 		for dropped in &self.dropped {
@@ -421,7 +422,7 @@ impl TourSearch {
 	}
 }
 
-fn address(text: &str) -> Result<i64> {
+fn address(text: &str) -> Result<i64, Refused> {
 	let address = text
 		.parse()
 		.ok()
@@ -438,8 +439,8 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// Plans a tour from a place, and to a place if the request has a `to_system`.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if the
-/// database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn plan_tour(
 	db: &mut PgConnection,
 	search: &TourSearch,
@@ -447,7 +448,7 @@ pub async fn plan_tour(
 	to: Option<Place>,
 	traveler: Traveler,
 	time: Duration,
-) -> Result<GrandTour> {
+) -> Result<GrandTour, SearchError> {
 	search.check()?;
 	let mut planner = Planner {
 		db,
@@ -473,7 +474,7 @@ pub async fn plan_tour(
 	if !planner.is_out_of_range {
 		planner.look().await?;
 	}
-	planner.run().await
+	Ok(planner.run().await?)
 }
 
 struct Clock {

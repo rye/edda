@@ -2,7 +2,7 @@
 //! Stations and bodies by the start of their name, in a server of the test's own.
 use anyhow::Result;
 use edd_galaxy_model::spansh;
-use edd_galaxy_search::{Refused, find_names};
+use edd_galaxy_search::{SearchError, find_names};
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -118,7 +118,7 @@ async fn stations_and_bodies_are_found_by_their_start() -> Result<()> {
 	] {
 		let refused = find_names(db, prefix, limit, TIME).await;
 		assert!(
-			refused.is_err_and(|error| error.is::<Refused>()),
+			matches!(refused, Err(SearchError::Refused(_))),
 			"{prefix:?}"
 		);
 	}

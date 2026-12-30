@@ -274,7 +274,7 @@ pub(crate) fn obstacle(kind: &str, body: &[u8]) -> Result<Option<search::Obstacl
 	) -> Result<Option<search::Obstacle>, Error> {
 		let request: Around<T> = read(body)?;
 		check_place(&request)?;
-		search::obstacle(kind, &request.filter).map_err(|error| failure(&error))
+		search::obstacle(kind, &request.filter).map_err(failure)
 	}
 	match kind {
 		"systems" => of::<SystemSearch>(kind, body),
@@ -451,7 +451,7 @@ async fn answer(
 			false
 		),
 		"carrier-materials" => around!(search::find_carrier_materials_with_execution, execution),
-		"changes" => answer_changes(asked, body, execution).await,
+		"changes" => around!(search::find_changes),
 		"colonies" => around!(search::find_colonies_with_execution, execution),
 		"opportunities" => around!(search::find_opportunities),
 		"boxel-gaps" => boxel_gaps(asked, body).await,
@@ -482,18 +482,6 @@ async fn answer(
 	}
 }
 
-/// Answer changes using the search library's typed error contract.
-async fn answer_changes(
-	asked: Asked<'_>,
-	body: &[u8],
-	execution: &mut Execution,
-) -> Result<Json<Value>, Error> {
-	let mut start = Start::new(asked, body).await?;
-	let found = search::find_changes(&mut start.db, &start.filter, &start.near, start.time);
-	let found = Box::pin(found).await.map_err(search_failure)?;
-	start.answer_found(found, None, execution).await
-}
-
 /// Find systems, including the default all-galaxy radius for a name search.
 async fn answer_systems(
 	asked: Asked<'_>,
@@ -502,10 +490,7 @@ async fn answer_systems(
 ) -> Result<Json<Value>, Error> {
 	let mut start = Start::<'_, SystemSearch>::new(asked, body).await?;
 	if start.filter.name_prefix.is_some() && !start.has_radius {
-		start.near = start
-			.near
-			.with_radius(WHOLE_GALAXY)
-			.map_err(|error| failure(&error))?;
+		start.near = start.near.with_radius(WHOLE_GALAXY).map_err(failure)?;
 	}
 	let found = search::find_systems_with_execution(
 		&mut start.db,
@@ -543,8 +528,8 @@ async fn answer_bodies(
 }
 
 /// An answer with one field.
-fn named(field: &str, found: anyhow::Result<impl Serialize>) -> Result<Json<Value>, Error> {
-	let found = found.map_err(|error| failure(&error))?;
+fn named(field: &str, found: Result<impl Serialize, SearchError>) -> Result<Json<Value>, Error> {
+	let found = found.map_err(failure)?;
 	Ok(Json(json!({ field: found })))
 }
 
@@ -552,14 +537,14 @@ async fn boxel_gaps(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error>
 	let request: GapSearch = read(body)?;
 	let mut db = asked.source.connect().await?;
 	let gaps = search::find_gaps(&mut db, &request, asked.time).await;
-	Ok(Json(json!(gaps.map_err(|error| failure(&error))?)))
+	Ok(Json(json!(gaps.map_err(failure)?)))
 }
 
 async fn boxel_estimates(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	let request: search::boxel_estimate::EstimateSearch = read(body)?;
 	let mut db = asked.source.connect().await?;
 	let estimates = search::boxel_estimate::estimate_missing(&mut db, &request, asked.time).await;
-	Ok(Json(json!(estimates.map_err(|error| failure(&error))?)))
+	Ok(Json(json!(estimates.map_err(failure)?)))
 }
 
 async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
@@ -583,7 +568,7 @@ async fn route(asked: Asked<'_>, body: &[u8]) -> Result<Json<Value>, Error> {
 	let route = search::plot_route(&mut db, from, to, &request.rules, asked.time).await;
 	// Route serializes its outcome to the existing flat wire response; the HTTP
 	// layer alone adds evidence about how the commander's start was chosen.
-	let mut answer = json!(route.map_err(|error| failure(&error))?);
+	let mut answer = json!(route.map_err(failure)?);
 	answer["start_context"] = context;
 	Ok(Json(answer))
 }
@@ -617,7 +602,7 @@ pub(super) async fn confirmed_system(
 pub(super) async fn named_place(db: &mut Session, name: &str) -> Result<Place, Error> {
 	search::locate(db, name)
 		.await
-		.map_err(|error| failure(&error))?
+		.map_err(failure)?
 		.ok_or_else(|| refused(&format!("unknown system {name:?}")))
 }
 
@@ -636,9 +621,7 @@ async fn add_brokers(
 	rows_name_brokers: bool,
 ) -> Result<Option<Value>, Error> {
 	station.broker_reports = None;
-	station
-		.check_evidence_age()
-		.map_err(|error| failure(&error))?;
+	station.check_evidence_age().map_err(failure)?;
 	let strict = station.technology_broker_type.is_some();
 	if !strict && !rows_name_brokers {
 		return Ok(None);
@@ -668,11 +651,10 @@ async fn resolve_analyses(
 	search: &BodySearch,
 ) -> Result<ResolvedBodySearch, Error> {
 	if !search.hide_completed {
-		return ResolvedBodySearch::include_all(search).map_err(|error| failure(&error));
+		return ResolvedBodySearch::include_all(search).map_err(failure);
 	}
 	let analyzed = commander?.analyzed_genera().await?;
-	ResolvedBodySearch::exclude_analyzed(search, Arc::new(analyzed))
-		.map_err(|error| failure(&error))
+	ResolvedBodySearch::exclude_analyzed(search, Arc::new(analyzed)).map_err(failure)
 }
 
 pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
@@ -681,29 +663,20 @@ pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
 
 /// Unlike other codes this one comes with a text, because it says what the
 /// request has to look like.
-fn refused(detail: &str) -> Error {
+pub(super) fn refused(detail: &str) -> Error {
 	(
 		StatusCode::BAD_REQUEST,
 		Json(json!({"error": "refused", "detail": detail})),
 	)
 }
 
-pub(super) fn failure(failure: &anyhow::Error) -> Error {
-	measure::failed(failure);
-	match failure.downcast_ref::<Refused>() {
-		Some(Refused(detail)) => refused(detail),
-		None => query_failure(failure),
-	}
-}
-
-/// Translate the typed changes-search error directly; never expose its source.
-fn search_failure(failure: SearchError) -> Error {
-	match failure {
+/// The answer to a search that failed. Only a refusal says why.
+pub(super) fn failure(error: impl Into<SearchError>) -> Error {
+	let error = error.into();
+	measure::failed(&error);
+	match error {
 		SearchError::Refused(Refused(detail)) => refused(&detail),
-		SearchError::Execution(cause) => {
-			measure::failed(&cause);
-			query_failure(&cause)
-		}
+		SearchError::Execution(cause) => query_failure(&cause),
 	}
 }
 
@@ -718,15 +691,12 @@ pub(super) async fn connect_to(reader: Option<&GalaxyReader>) -> Result<Connecti
 		.ok_or_else(unavailable)?
 		.connect()
 		.await
-		.map_err(|error| failure(&error))?
+		.map_err(failure)?
 		.ok_or_else(unavailable)
 }
 
 fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
-	request
-		.validated_origin()
-		.map(|_| ())
-		.map_err(|error| failure(&error))
+	request.validated_origin().map(|_| ()).map_err(failure)
 }
 
 /// A search near a place, ready to run.
@@ -751,9 +721,7 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 
 	/// Finds the place that a request read already names.
 	async fn with(asked: Asked<'a>, request: Around<T>) -> Result<Self, Error> {
-		let origin = request
-			.validated_origin()
-			.map_err(|error| failure(&error))?;
+		let origin = request.validated_origin().map_err(failure)?;
 		let mut step = asked.step;
 		let mut db = asked.source.connect().await?;
 		if let Some(step) = &mut step {
@@ -792,7 +760,7 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 				request.radius_ly.unwrap_or(DEFAULT_RADIUS),
 				request.limit,
 			)
-			.map_err(|error| failure(&error))?,
+			.map_err(failure)?,
 			has_radius: request.radius_ly.is_some(),
 			context,
 			filter: request.filter,
@@ -802,21 +770,12 @@ impl<'a, T: DeserializeOwned + Serialize + Default> Start<'a, T> {
 	}
 
 	async fn answer(
-		self,
-		found: anyhow::Result<impl measure::Answer>,
-		evidence: Option<(&str, Value)>,
-		execution: &mut Execution,
-	) -> Result<Json<Value>, Error> {
-		let found = found.map_err(|error| failure(&error))?;
-		self.answer_found(found, evidence, execution).await
-	}
-
-	async fn answer_found(
 		mut self,
-		found: impl measure::Answer,
+		found: Result<impl measure::Answer, SearchError>,
 		evidence: Option<(&str, Value)>,
 		execution: &mut Execution,
 	) -> Result<Json<Value>, Error> {
+		let found = found.map_err(failure)?;
 		measure::answered(&found, self.near.radius_ly());
 		measure::outlined(&found, &self.near).map_err(|cause| {
 			log_cause("encoding_failed", cause);

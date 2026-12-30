@@ -134,9 +134,8 @@ impl std::error::Error for Refused {}
 /// source (for example a `SQLx` error); the application should choose its own
 /// public error code rather than reveal those diagnostics.
 ///
-/// Use [`SearchError::into_anyhow`] where callers look for [`Refused`] in an
-/// [`anyhow::Error`]. A plain `?` wraps this enum instead, which hides a
-/// refusal from them.
+/// Every search that can refuse a request returns this error. A function that
+/// returns another one never refuses.
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {
 	/// The request cannot be respected; changing its parameters may help.
@@ -147,15 +146,20 @@ pub enum SearchError {
 	Execution(#[source] anyhow::Error),
 }
 
-impl SearchError {
-	/// The error as the searches without a typed error return it: a refusal can
-	/// be downcast to [`Refused`], and a failure keeps its context and sources.
-	#[must_use]
-	pub fn into_anyhow(self) -> anyhow::Error {
-		match self {
-			Self::Refused(refusal) => refusal.into(),
-			Self::Execution(cause) => cause,
-		}
+/// Sorts an error of the code inside a search, so that a refusal stays one however
+/// deep in a search it was found. A failure keeps its context and sources.
+impl From<anyhow::Error> for SearchError {
+	fn from(error: anyhow::Error) -> Self {
+		error
+			.downcast::<Self>()
+			.or_else(|error| error.downcast::<Refused>().map(Self::Refused))
+			.unwrap_or_else(Self::Execution)
+	}
+}
+
+impl From<sqlx::Error> for SearchError {
+	fn from(error: sqlx::Error) -> Self {
+		Self::Execution(error.into())
 	}
 }
 
@@ -203,8 +207,8 @@ impl<T> Around<T> {
 	/// Select the requested origin before it is resolved.
 	///
 	/// # Errors
-	/// Refuses conflicting origins.
-	pub fn origin(&self) -> Result<SearchOrigin<'_>> {
+	/// Returns [`Refused`] for conflicting origins.
+	pub fn origin(&self) -> Result<SearchOrigin<'_>, Refused> {
 		let origin = match (&self.center, &self.near_system) {
 			(Some(_), Some(_)) => return Err(refuse("give either center or near_system")),
 			(Some(center), None) => SearchOrigin::Coordinates(*center),
@@ -217,8 +221,9 @@ impl<T> Around<T> {
 	/// Check numeric bounds before resolving the origin or acquiring a database.
 	///
 	/// # Errors
-	/// Refuses conflicting origins or invalid coordinates, radius, or limit.
-	pub fn validated_origin(&self) -> Result<SearchOrigin<'_>> {
+	/// Returns [`Refused`] for conflicting origins or if the coordinates, the radius or
+	/// the limit are invalid.
+	pub fn validated_origin(&self) -> Result<SearchOrigin<'_>, Refused> {
 		let origin = self.origin()?;
 		let center = match origin {
 			SearchOrigin::Coordinates(center) => center,
@@ -256,9 +261,20 @@ pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
 			.await?)
 }
 
-pub(crate) fn refuse(text: impl Into<String>) -> anyhow::Error {
-	Refused(text.into()).into()
+pub(crate) fn refuse(text: impl Into<String>) -> Refused {
+	Refused(text.into())
 }
+
+/// Refuses a request that does not meet a condition, with a text as for `format!`.
+macro_rules! refuse_unless {
+	($condition:expr, $($text:tt)+) => {
+		if $condition {
+		} else {
+			return Err($crate::refuse(format!($($text)+)).into());
+		}
+	};
+}
+pub(crate) use refuse_unless;
 
 /// The radius in light-years of a search that has none.
 pub const DEFAULT_RADIUS: f64 = 100.0;
@@ -267,6 +283,49 @@ pub const WHOLE_GALAXY: f64 = 100_000.0;
 
 /// How long a search may take. It then answers with what it has.
 pub const DEFAULT_TIME: Duration = Duration::from_secs(4);
+
+#[cfg(test)]
+mod search_error_tests {
+	use super::*;
+	use anyhow::Context;
+
+	fn refused(rows: usize) -> Result<(), Refused> {
+		refuse_unless!(rows > 2, "{rows} rows are {}", "too few");
+		Ok(())
+	}
+
+	/// A search inside another one, whose code between the two returns `anyhow` errors.
+	fn inner() -> Result<(), SearchError> {
+		refused(2)?;
+		Ok(())
+	}
+
+	#[test]
+	fn a_refusal_stays_one_through_the_code_of_a_search() {
+		let plain = || -> Result<()> { Ok(refused(2)?) };
+		let nested = || -> Result<()> { Ok(inner()?) };
+		let described = || -> Result<()> { inner().context("read the filter") };
+		for error in [plain(), nested(), described()] {
+			let error = SearchError::from(error.unwrap_err());
+			assert!(
+				matches!(&error, SearchError::Refused(Refused(text)) if text == "2 rows are too few"),
+				"{error:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn a_failure_of_an_inner_search_keeps_its_own_cause() {
+		let inner = SearchError::from(anyhow::Error::new(sqlx::Error::PoolTimedOut));
+		let SearchError::Execution(cause) = SearchError::from(anyhow::Error::new(inner)) else {
+			panic!("a failure became a refusal");
+		};
+		assert!(matches!(
+			cause.downcast_ref(),
+			Some(sqlx::Error::PoolTimedOut)
+		));
+	}
+}
 
 #[cfg(test)]
 mod search_bounds_tests {

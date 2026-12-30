@@ -44,7 +44,7 @@ async fn plan(
 	body: Bytes,
 ) -> Result<Response, Error> {
 	let request: TourSearch = read(&body)?;
-	request.check().map_err(|error| failure(&error))?;
+	request.check().map_err(failure)?;
 	let entry = galaxy.commanders.choose(choice.commander.as_deref())?;
 	let (_place, reader) = match galaxy.reader.as_ref().map(GalaxyReader::for_tour) {
 		Some(None) => return Err(error(StatusCode::SERVICE_UNAVAILABLE, "grand_tour_busy")),
@@ -94,7 +94,7 @@ async fn find(
 		None => None,
 	};
 	let tour = plan_tour(&mut db, request, from, to, traveler, TOUR_TIME).await;
-	let mut answer = json!(tour.map_err(|error| failure(&error))?);
+	let mut answer = json!(tour.map_err(failure)?);
 	answer["start_context"] = context;
 	answer["is_history_known"] = json!(is_history_known);
 	Ok(Json(answer).into_response())

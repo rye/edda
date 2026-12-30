@@ -1,14 +1,14 @@
 //! Searches that pair a place to collect something with a place to bring it.
 use crate::{
-	BodyOrder, BodySearch, Found, MarketFound, MarketSearch, MaterialFilter, Near, Side,
-	SignalFilter, StationSearch, Trader,
+	BodyOrder, BodySearch, Found, MarketFound, MarketSearch, MaterialFilter, Near, SearchError,
+	Side, SignalFilter, StationSearch, Trader,
 	body::material,
 	farming, find_bodies, find_markets, find_stations, measure,
 	place::locate,
-	refuse,
+	refuse, refuse_unless,
 	rings::{self, SellCoverage},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -85,7 +85,7 @@ pub async fn search_hotspots(
 	search: &HotspotSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<HotspotAnswer> {
+) -> Result<HotspotAnswer, SearchError> {
 	Ok(if search.sell_radius_ly.is_some() {
 		HotspotAnswer::Rings(find_hotspot_rings(db, search, near, time).await?)
 	} else {
@@ -123,17 +123,17 @@ fn hotspot_markets(search: &HotspotSearch) -> MarketSearch {
 /// Finds hotspots of a mineral and the best places to sell it.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_hotspots(
 	db: &mut PgConnection,
 	search: &HotspotSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Hotspots> {
-	ensure!(
+) -> Result<Hotspots, SearchError> {
+	refuse_unless!(
 		search.sell_radius_ly.is_none(),
-		refuse("sell_radius_ly asks for rings, which search_hotspots answers")
+		"sell_radius_ly asks for rings, which search_hotspots answers"
 	);
 	let start = Instant::now();
 	let bodies = hotspot_bodies(search);
@@ -157,20 +157,20 @@ pub async fn find_hotspots(
 /// `sell.status` says whether that search was complete.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_hotspot_rings(
 	db: &mut PgConnection,
 	search: &HotspotSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<HotspotRings> {
+) -> Result<HotspotRings, SearchError> {
 	let sell_radius = search
 		.sell_radius_ly
 		.ok_or_else(|| refuse("rings need sell_radius_ly"))?;
-	ensure!(
+	refuse_unless!(
 		(0.0..=1000.0).contains(&sell_radius),
-		refuse("sell_radius_ly must be 0 to 1000 light-years")
+		"sell_radius_ly must be 0 to 1000 light-years"
 	);
 	let start = Instant::now();
 	let bodies = hotspot_bodies(search);
@@ -293,23 +293,23 @@ impl Default for MaterialSearch {
 /// trader that exchanges raw materials.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_materials(
 	db: &mut PgConnection,
 	search: &MaterialSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
-	ensure!(
+) -> Result<Found, SearchError> {
+	refuse_unless!(
 		!search.farming,
-		refuse("plain material search requires farming: false")
+		"plain material search requires farming: false"
 	);
-	ensure!(
+	refuse_unless!(
 		search.farming_order == FarmingOrder::Rank,
-		refuse("farming_order distance requires farming: true")
+		"farming_order distance requires farming: true"
 	);
-	collect(db, search, BodyOrder::Material, near, time).await
+	Ok(collect(db, search, BodyOrder::Material, near, time).await?)
 }
 
 async fn collect(
@@ -320,9 +320,9 @@ async fn collect(
 	time: Duration,
 ) -> Result<Found> {
 	let start = Instant::now();
-	ensure!(
+	refuse_unless!(
 		(0.0..=1000.0).contains(&search.max_trader_ly),
-		refuse("the trader must be within 0 to 1000 light-years")
+		"the trader must be within 0 to 1000 light-years"
 	);
 	let mut bodies = BodySearch {
 		landable: Some(true),
@@ -412,7 +412,7 @@ pub async fn search_materials(
 	search: &MaterialSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Materials> {
+) -> Result<Materials, SearchError> {
 	Ok(if search.farming {
 		Materials::Farms(Box::new(find_material_farms(db, search, near, time).await?))
 	} else {
@@ -425,17 +425,17 @@ pub async fn search_materials(
 /// explained in each row's `farming.reasons`. Ranking precedes the result limit.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_material_farms(
 	db: &mut PgConnection,
 	search: &MaterialSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Farms> {
-	ensure!(
+) -> Result<Farms, SearchError> {
+	refuse_unless!(
 		search.farming,
-		refuse("material farm search requires farming: true")
+		"material farm search requires farming: true"
 	);
 	let first = search
 		.materials

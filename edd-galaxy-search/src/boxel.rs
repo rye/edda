@@ -9,8 +9,8 @@
 //! What a search reads is about whole boxels, also where the bounds of the request
 //! cut through them. An answer ends after so many candidates, lookups or seconds,
 //! and the next one goes on at the address where it ended.
-use crate::{place::locate, refuse};
-use anyhow::{Result, ensure};
+use crate::{Refused, SearchError, place::locate, refuse, refuse_unless};
+use anyhow::Result;
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},
 	names::{RegionId, address_of, cube_name, cube_of, generated_name},
@@ -212,59 +212,57 @@ const NOTE: &str = "A candidate is a number without a public record, not proof t
 /// Finds numbers that are missing below the highest known one of each boxel.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
-pub async fn find_gaps(db: &mut PgConnection, request: &GapSearch, time: Duration) -> Result<Gaps> {
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
+pub async fn find_gaps(
+	db: &mut PgConnection,
+	request: &GapSearch,
+	time: Duration,
+) -> Result<Gaps, SearchError> {
 	let end = Instant::now() + time;
 	let limit = request.limit.unwrap_or(20);
-	ensure!(
-		(1..=100).contains(&limit),
-		refuse("the limit must be 1 to 100")
-	);
+	refuse_unless!((1..=100).contains(&limit), "the limit must be 1 to 100");
 	let scope = match (&request.boxel, &request.bounds) {
 		(Some(boxel), None) => {
-			ensure!(
+			refuse_unless!(
 				request.size_classes.is_empty(),
-				refuse("a boxel has one size class, so size_classes needs bounds")
+				"a boxel has one size class, so size_classes needs bounds"
 			);
 			Scope::named(find_cube(db, boxel).await?)
 		}
 		(None, Some(bounds)) => Scope::within(bounds, &request.size_classes)?,
-		_ => return Err(refuse("give either boxel or bounds")),
+		_ => return Err(refuse("give either boxel or bounds").into()),
 	};
 	let from = request.continue_at.as_deref().map(address).transpose()?;
-	search(&mut Stored(db), &scope, from, limit, end).await
+	Ok(search(&mut Stored(db), &scope, from, limit, end).await?)
 }
 
 /// The cube of a boxel or of a system in it.
-async fn find_cube(db: &mut PgConnection, text: &str) -> Result<Cube> {
+async fn find_cube(db: &mut PgConnection, text: &str) -> Result<Cube, SearchError> {
 	let text = text.trim();
-	ensure!(
+	refuse_unless!(
 		!text.is_empty() && text.len() <= 256 && !text.contains('\0'),
-		refuse("the name of a boxel must have 1 to 256 bytes")
+		"the name of a boxel must have 1 to 256 bytes"
 	);
 	if let Some(cube) = cube_of(text) {
 		return Ok(cube);
 	}
 	if text.bytes().all(|byte| byte.is_ascii_digit()) {
-		return address(text).map(SystemAddress::cube);
+		return Ok(address(text)?.cube());
 	}
 	if let Some(address) = address_of(text) {
 		return Ok(address.cube());
 	}
-	locate(db, text)
-		.await?
-		.map(|place| place.address)
-		.map(SystemAddress::cube)
-		.ok_or_else(|| {
-			refuse(format!(
-				"unknown boxel {text:?}: write it like \"Wregoe AA-A h\" or \"Wregoe BC-D d12-\", \
+	let place = locate(db, text).await?.ok_or_else(|| {
+		refuse(format!(
+			"unknown boxel {text:?}: write it like \"Wregoe AA-A h\" or \"Wregoe BC-D d12-\", \
 				or give a known system or an address in it"
-			))
-		})
+		))
+	})?;
+	Ok(place.address.cube())
 }
 
-fn address(text: &str) -> Result<SystemAddress> {
+fn address(text: &str) -> Result<SystemAddress, Refused> {
 	text.parse()
 		.ok()
 		.and_then(SystemAddress::new)

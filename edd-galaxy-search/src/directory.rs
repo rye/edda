@@ -2,8 +2,8 @@
 //!
 //! Only names that the game did not generate are stored. For the others, the text
 //! says where on the map a system can be: whole sectors, or a few cubes of them.
-use crate::{near::run, refuse};
-use anyhow::{Result, ensure};
+use crate::{Refused, SearchError, near::run, refuse_unless};
+use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},
 	names::{Candidates, NamedPlace, Numbered, address_of, starting_with},
@@ -41,17 +41,17 @@ pub struct Listed {
 /// their names.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the text or the limit makes no sense, and other
-/// errors if the database fails.
+/// Returns [`SearchError::Refused`] if the text or the limit makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_by_name(
 	db: &mut PgConnection,
 	prefix: &str,
 	limit: usize,
 	time: Duration,
-) -> Result<Listed> {
+) -> Result<Listed, SearchError> {
 	check_limit(limit)?;
 	let found = match_names(db, prefix, limit, time).await?;
-	listed(db, &found.addresses, found.complete).await
+	Ok(listed(db, &found.addresses, found.complete).await?)
 }
 
 /// Systems whose names start with a text.
@@ -69,9 +69,9 @@ pub(crate) async fn match_names(
 	time: Duration,
 ) -> Result<Matches> {
 	let prefix = prefix.trim();
-	ensure!(
+	refuse_unless!(
 		!prefix.is_empty() && prefix.len() <= 256 && !prefix.contains('\0'),
-		refuse("the start of a name must have 1 to 256 bytes")
+		"the start of a name must have 1 to 256 bytes"
 	);
 	let mut search = NameSearch {
 		pattern: pattern(prefix),
@@ -313,19 +313,19 @@ fn region(place: NamedPlace) -> Option<i16> {
 /// its edges belong to it.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the area or the limit makes no sense, and other
-/// errors if the database fails.
+/// Returns [`SearchError::Refused`] if the area or the limit makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_in_area(
 	db: &mut PgConnection,
 	area: [f64; 4],
 	limit: usize,
 	time: Duration,
-) -> Result<Listed> {
+) -> Result<Listed, SearchError> {
 	check_limit(limit)?;
 	let [x0, z0, x1, z1] = area;
-	ensure!(
+	refuse_unless!(
 		area.iter().all(|at| at.is_finite()) && x0 < x1 && z0 < z1,
-		refuse("the area needs a low and a high x and z")
+		"the area needs a low and a high x and z"
 	);
 	let end = Instant::now() + time;
 	let area = area.map(|at| at.clamp(-EDGE, EDGE));
@@ -366,7 +366,7 @@ pub async fn find_in_area(
 			query.push(" <= ").push_bind(outer);
 		}
 		query.push(" ORDER BY distance, s.address LIMIT ");
-		query.push_bind(i64::try_from(most)?);
+		query.push_bind(i64::try_from(most).context("a limit")?);
 		let left = end.saturating_duration_since(Instant::now());
 		if left < Duration::from_millis(5) {
 			break;
@@ -395,7 +395,7 @@ pub async fn find_in_area(
 		.take(limit)
 		.map(|(_, address)| address)
 		.collect();
-	listed(db, &addresses, complete).await
+	Ok(listed(db, &addresses, complete).await?)
 }
 
 fn push_distance(query: &mut QueryBuilder<Postgres>, x: f64, z: f64) {
@@ -404,11 +404,8 @@ fn push_distance(query: &mut QueryBuilder<Postgres>, x: f64, z: f64) {
 	query.push_bind(z).push("::float8) ^ 2)");
 }
 
-fn check_limit(limit: usize) -> Result<()> {
-	ensure!(
-		(1..=100).contains(&limit),
-		refuse("the limit must be 1 to 100")
-	);
+fn check_limit(limit: usize) -> Result<(), Refused> {
+	refuse_unless!((1..=100).contains(&limit), "the limit must be 1 to 100");
 	Ok(())
 }
 

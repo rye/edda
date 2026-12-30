@@ -6,9 +6,8 @@
 //! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
 use crate::{
 	CarrierMaterialFound, Found, HotspotAnswer, MarketFound, Materials, Near, Opportunities,
-	Refused,
+	SearchError,
 };
-use anyhow::Error;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::error::DatabaseError;
@@ -297,11 +296,11 @@ pub fn deadline() {
 }
 
 /// Says why a request has no answer.
-pub fn failed(error: &Error) {
-	if error.is::<Refused>() {
+pub fn failed(error: &SearchError) {
+	let SearchError::Execution(cause) = error else {
 		return;
-	}
-	let stop = match error
+	};
+	let stop = match cause
 		.chain()
 		.find_map(|cause| cause.downcast_ref::<sqlx::Error>())
 	{

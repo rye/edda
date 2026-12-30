@@ -148,7 +148,7 @@ impl Region {
 		let search: TourSearch = serde_json::from_value(request)?;
 		let to = search.to_system.is_some().then(|| place(1, along(150.0)));
 		let from = place(1, along(0.0));
-		plan_tour(&mut self.db, &search, from, to, traveler, time).await
+		Ok(plan_tour(&mut self.db, &search, from, to, traveler, time).await?)
 	}
 }
 

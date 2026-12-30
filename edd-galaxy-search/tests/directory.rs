@@ -9,8 +9,8 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	Listed, Near, Refused, SystemSearch, WHOLE_GALAXY, find_by_name, find_in_area, find_systems,
-	is_ready, locate, read_system,
+	Listed, Near, SearchError, SystemSearch, WHOLE_GALAXY, find_by_name, find_in_area,
+	find_systems, is_ready, locate, read_system,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -188,7 +188,7 @@ async fn limits_and_refusals(db: &mut PgConnection) -> Result<()> {
 	);
 	for (prefix, limit) in [("", 5), ("  ", 5), ("a\0", 5), ("Sol", 0), ("Sol", 101)] {
 		let refused = find_by_name(db, prefix, limit, TIME).await.unwrap_err();
-		assert!(refused.is::<Refused>(), "{prefix:?}");
+		assert!(matches!(refused, SearchError::Refused(_)), "{prefix:?}");
 	}
 	// The index is missing until an operator has built it.
 	sqlx::query("DROP INDEX galaxy.system_region")
@@ -365,7 +365,7 @@ async fn areas_like_a_full_scan(db: &mut PgConnection, systems: &[System]) -> Re
 		[f64::NAN, 0.0, 1.0, 1.0],
 	] {
 		let refused = find_in_area(db, area, 5, TIME).await.unwrap_err();
-		assert!(refused.is::<Refused>());
+		assert!(matches!(refused, SearchError::Refused(_)));
 	}
 	let nothing = find_in_area(db, [60_000.0, 0.0, 99_999.0, 9.0], 5, TIME).await?;
 	assert_eq!(nothing.systems, [] as [Value; 0]);
@@ -544,7 +544,7 @@ async fn a_search_near_a_point_takes_names_and_ages() -> Result<()> {
 		},
 	] {
 		let refused = find_systems(db, &impossible, &everywhere, TIME).await;
-		assert!(refused.unwrap_err().is::<Refused>());
+		assert!(matches!(refused, Err(SearchError::Refused(_))));
 	}
 	Ok(())
 }

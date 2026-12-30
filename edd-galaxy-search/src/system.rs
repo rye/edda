@@ -1,14 +1,14 @@
 //! Systems near a point.
 use crate::{
-	BodySearch, Found, Near,
+	BodySearch, Found, Near, SearchError,
 	body::Filter as BodyFilter,
 	directory::{match_names, pattern},
 	measure::{self, Stop, Strategy},
 	near::{Best, Shell, run, walk_with_execution},
-	refuse,
+	refuse, refuse_unless,
 	terms::{codes, faction, name_of, names_of},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use edd_galaxy_model::vocabulary::{
 	ALLEGIANCE, BODY_CLASS, CONFLICT_STATUS, CONFLICT_TYPE, ECONOMY, FACTION_STATE, GOVERNMENT,
 	POWER, POWER_STATE, SECURITY, SYSTEM_SIGNAL,
@@ -125,14 +125,14 @@ pub struct SystemSearch {
 /// Finds the nearest systems.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_systems(
 	db: &mut PgConnection,
 	search: &SystemSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	find_systems_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -141,14 +141,15 @@ pub async fn find_systems(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
 pub async fn find_systems_with_execution(
 	db: &mut PgConnection,
 	search: &SystemSearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	execution.observe_systems(search.name_prefix.is_none() && search.survey.is_none());
 	let found = search_systems(db, search, near, time, execution).await;
 	execution.observe_systems(false);
@@ -212,11 +213,11 @@ impl SystemSearch {
 		fn is_empty<T: PartialOrd>(least: Option<T>, most: Option<T>) -> bool {
 			least.zip(most).is_some_and(|(least, most)| least > most)
 		}
-		ensure!(
+		refuse_unless!(
 			!is_empty(self.min_population, self.max_population)
 				&& !is_empty(self.min_bodies, self.max_bodies)
 				&& !is_empty(self.min_age_hours, self.max_age_hours),
-			refuse("a least value is above the most")
+			"a least value is above the most"
 		);
 		Ok(())
 	}
@@ -262,7 +263,7 @@ impl<'a> Plan<'a> {
 		let faction = match &search.faction {
 			Some(name) => Some(faction(db, name).await?),
 			None if search.min_influence_percent.is_some() => {
-				return Err(refuse("name the faction that needs the influence"));
+				return Err(refuse("name the faction that needs the influence").into());
 			}
 			None => None,
 		};

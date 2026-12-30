@@ -2,11 +2,11 @@
 use crate::{
 	Found, Near, Refused, SearchError, locate,
 	near::{Best, walk},
-	refuse,
+	refuse, refuse_unless,
 	station::CARRIERS,
 	terms::goods,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use edd_galaxy_model::vocabulary::COMMODITY;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -55,13 +55,13 @@ fn recent(table: &str, key: &str) -> String {
 /// reported.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
-pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Result<Option<Value>> {
-	ensure!(
-		(1..=3650).contains(&search.days),
-		refuse("ask for 1 to 3650 days")
-	);
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
+pub async fn read_history(
+	db: &mut PgConnection,
+	search: &HistorySearch,
+) -> Result<Option<Value>, SearchError> {
+	refuse_unless!((1..=3650).contains(&search.days), "ask for 1 to 3650 days");
 	match (&search.system, &search.station_id) {
 		(Some(system), None) => {
 			let Some(place) = locate(db, system).await? else {
@@ -129,7 +129,7 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 				.fetch_optional(db)
 				.await?)
 		}
-		_ => Err(refuse("name either a system or a station")),
+		_ => Err(refuse("name either a system or a station").into()),
 	}
 }
 
@@ -157,7 +157,7 @@ impl Default for ChangeSearch {
 }
 
 impl ChangeSearch {
-	fn check(&self) -> std::result::Result<(), Refused> {
+	fn check(&self) -> Result<(), Refused> {
 		if !(1..=87_600).contains(&self.hours) {
 			return Err(Refused("ask for 1 to 87600 hours".into()));
 		}
@@ -183,11 +183,10 @@ pub async fn find_changes(
 	search: &ChangeSearch,
 	near: &Near,
 	time: Duration,
-) -> std::result::Result<Found, SearchError> {
+) -> Result<Found, SearchError> {
 	search.check()?;
 	near.check()?;
-	let limit =
-		i64::try_from(near.limit()).map_err(|cause| SearchError::Execution(cause.into()))?;
+	let limit = near.sql_limit()?;
 	// The value at that time is the last one before it, or the first one known.
 	let before = |table: &str, value: &str, key: &str| {
 		format!(
@@ -214,7 +213,7 @@ pub async fn find_changes(
 		)
 	};
 	let (buy, sell) = (price("buy_price"), price("sell_price"));
-	walk(db, near, Best::Nearest, time, |shell| {
+	Ok(walk(db, near, Best::Nearest, time, |shell| {
 		let mut query = QueryBuilder::new(
 			"SELECT f.distance, jsonb_build_object(
 				'system', jsonb_build_object('address', f.address::text,
@@ -278,8 +277,7 @@ pub async fn find_changes(
 		query.push(") AS f ORDER BY f.distance");
 		query
 	})
-	.await
-	.map_err(SearchError::Execution)
+	.await?)
 }
 
 #[cfg(test)]
@@ -300,7 +298,6 @@ mod tests {
 			assert!(
 				matches!(&error, SearchError::Refused(Refused(detail)) if detail == "ask for 1 to 87600 hours")
 			);
-			assert!(error.into_anyhow().is::<Refused>());
 		}
 		for hours in [1, 87_600] {
 			let search = ChangeSearch {
@@ -312,10 +309,11 @@ mod tests {
 			}
 		}
 		let cause = anyhow::Error::new(sqlx::Error::PoolTimedOut).context("open search connection");
-		let error = SearchError::Execution(cause);
-		assert!(matches!(error, SearchError::Execution(_)));
+		let error = SearchError::from(cause);
 		assert_eq!(error.to_string(), "galaxy search failed");
-		let cause = error.into_anyhow();
+		let SearchError::Execution(cause) = error else {
+			panic!("a failure became a refusal");
+		};
 		assert_eq!(cause.to_string(), "open search connection");
 		assert!(cause.chain().any(|part| matches!(
 			part.downcast_ref::<sqlx::Error>(),

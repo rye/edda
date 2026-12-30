@@ -1,7 +1,7 @@
 //! Runs each case many times, one phase after the other, and keeps what it cost.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use edd_galaxy_search::{
-	Refused, is_ready,
+	SearchError, is_ready,
 	measure::{self, Meter, Work},
 	qualify::{
 		Candidate, Criteria, Data, Environment, Nearby, Phase, Question, Record, Region, Run,
@@ -403,14 +403,17 @@ async fn search(
 	meter
 		.scope(async {
 			let found = async {
-				ensure!(is_ready(db).await?, "this is no galaxy database");
+				if !is_ready(db).await? {
+					return Err(anyhow!("this is no galaxy database").into());
+				}
 				candidate.find(db, time).await
 			};
 			match found.await {
-				Err(error) if error.is::<Refused>() => return Err(error),
+				Err(SearchError::Refused(refused)) => return Err(refused),
 				Err(error) => {
-					eprintln!("a search for {} failed: {error:#}", question.kind);
 					measure::failed(&error);
+					let error = anyhow::Error::from(error);
+					eprintln!("a search for {} failed: {error:#}", question.kind);
 				}
 				Ok(_) => {}
 			}

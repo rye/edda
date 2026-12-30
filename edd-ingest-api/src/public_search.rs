@@ -25,7 +25,7 @@ use axum::{
 	routing::{get, post},
 };
 use edd_galaxy_search::{
-	DEFAULT_TIME,
+	DEFAULT_TIME, SearchError,
 	measure::{self, Origin},
 	qualify::{Candidate, Environment, Reason},
 };
@@ -508,11 +508,13 @@ impl PublicSearch {
 				Ok(Json(found).into_response())
 			}
 			Ok(None) => Ok(unavailable().into_response()),
-			// For example an unknown commodity in an approved request.
-			Err(error) if error.is::<edd_galaxy_search::Refused>() => Err(Refusal::InvalidRequest),
 			Err(error) => {
 				measure::failed(&error);
-				Ok(query_failure(&error).into_response())
+				match error {
+					// For example an unknown commodity in an approved request.
+					SearchError::Refused(_) => Err(Refusal::InvalidRequest),
+					SearchError::Execution(cause) => Ok(query_failure(&cause).into_response()),
+				}
 			}
 		}
 	}

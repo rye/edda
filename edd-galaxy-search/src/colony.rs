@@ -4,14 +4,14 @@
 //! [points](points) for four aspects, and ranks them by the weights of the request.
 //! What is behind the points of the best is [read afterwards](details).
 use crate::{
-	Found, Near, locate, measure,
+	Found, Near, SearchError, locate, measure,
 	near::{Best, Part, Read, Reader, Shell, run, walk_shells},
-	refuse,
+	refuse, refuse_unless,
 	resume::Ranked,
 	system::Claim,
 	terms::{codes, faction},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use edd_galaxy_model::vocabulary::{ALLEGIANCE, POWER};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -170,14 +170,14 @@ async fn faction_of(db: &mut PgConnection, name: Option<&str>) -> Result<Option<
 /// Finds the best systems to claim, the highest total first.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_colonies(
 	db: &mut PgConnection,
 	search: &ColonySearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	find_colonies_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -186,19 +186,20 @@ pub async fn find_colonies(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
 pub async fn find_colonies_with_execution(
 	db: &mut PgConnection,
 	search: &ColonySearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	near.check()?;
 	let weights = search.weights.each().map(|(_, weight)| weight);
-	ensure!(
+	refuse_unless!(
 		weights.iter().all(|weight| *weight <= 10.0) && weights.iter().any(|weight| *weight > 0.0),
-		refuse("the weights must be 0 to 10, and at least one of them above 0")
+		"the weights must be 0 to 10, and at least one of them above 0"
 	);
 	let start = Instant::now();
 	let politics = Politics::new(db, search).await?;

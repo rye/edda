@@ -10,7 +10,7 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	Bounds, GapSearch, Gaps, NameBasis, Refused, SizeClass, Stop, find_gaps, is_ready,
+	Bounds, GapSearch, Gaps, NameBasis, SearchError, SizeClass, Stop, find_gaps, is_ready,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -262,7 +262,10 @@ async fn refusals(db: &mut PgConnection) -> Result<()> {
 		},
 	] {
 		let refused = find_gaps(db, &impossible, TIME).await;
-		assert!(refused.unwrap_err().is::<Refused>(), "{impossible:?}");
+		assert!(
+			matches!(refused, Err(SearchError::Refused(_))),
+			"{impossible:?}"
+		);
 	}
 	Ok(())
 }

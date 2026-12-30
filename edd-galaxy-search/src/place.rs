@@ -1,11 +1,11 @@
 //! Everything about one system or station, and systems by name.
 use crate::{
-	StationFacts, StationId, body, measure, refuse,
+	SearchError, StationFacts, StationId, body, measure, refuse, refuse_unless,
 	station::{self, Shape},
 	system,
 	terms::name_of,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::SystemAddress,
 	names::address_of,
@@ -53,8 +53,9 @@ pub struct Place {
 /// Finds a system by its name in any letter case or its address.
 ///
 /// # Errors
-/// Returns an error if the database fails or a matching row has an invalid address.
-pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>> {
+/// Returns [`SearchError::Execution`] if the database fails or a matching row has an
+/// invalid address. An unknown system is no error.
+pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>, SearchError> {
 	let name = system.trim();
 	// A generated name spells its address.
 	let address = name
@@ -78,7 +79,7 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		if let Some((address, x, y, z, is_it)) = found {
 			addressed = Some((address, x, y, z));
 			if is_it {
-				return at(address, x, y, z).map(Some);
+				return Ok(Some(at(address, x, y, z)?));
 			}
 		}
 	}
@@ -92,10 +93,10 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 	.fetch_optional(db)
 	.await?;
 	// Somebody can also call a system by the name that the game would have made.
-	named
+	Ok(named
 		.or(addressed)
 		.map(|(address, x, y, z)| at(address, x, y, z))
-		.transpose()
+		.transpose()?)
 }
 
 /// Decode a system row without interpreting body bits as part of its identity.
@@ -163,17 +164,20 @@ pub async fn positions(
 /// null.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
-pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result<Vec<Value>> {
-	ensure!(
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
+pub async fn read_systems(
+	db: &mut PgConnection,
+	request: &SystemRead,
+) -> Result<Vec<Value>, SearchError> {
+	refuse_unless!(
 		(1..=MOST_SYSTEMS).contains(&request.systems.len()),
-		refuse("name 1 to 100 systems")
+		"name 1 to 100 systems"
 	);
 	let limit = request.limit.unwrap_or(40);
-	ensure!(
+	refuse_unless!(
 		(1..=MOST_PARTS).contains(&limit),
-		refuse("the limit must be 1 to 1000")
+		"the limit must be 1 to 1000"
 	);
 	let statement = whole_system(request.bodies, request.stations);
 	let mut answers = Vec::with_capacity(request.systems.len());
@@ -360,9 +364,12 @@ pub struct StationRead {
 /// that needs its facts and not its goods has [`read_station_facts`].
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the ID is not a number, and other errors if the
-/// database fails.
-pub async fn read_station(db: &mut PgConnection, request: &StationRead) -> Result<Option<Value>> {
+/// Returns [`SearchError::Refused`] if the ID is not a number, and
+/// [`SearchError::Execution`] if the database fails.
+pub async fn read_station(
+	db: &mut PgConnection,
+	request: &StationRead,
+) -> Result<Option<Value>, SearchError> {
 	let id: i64 = request
 		.id
 		.trim()

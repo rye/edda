@@ -9,7 +9,7 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	Causes, DEFAULT_TIME, Near, Opportunities, OpportunityKind, OpportunitySearch, Refused,
+	Causes, DEFAULT_TIME, Near, Opportunities, OpportunityKind, OpportunitySearch, SearchError,
 	find_opportunities_at,
 };
 use edd_galaxy_store::{Writer, install};
@@ -59,7 +59,7 @@ impl Galaxy {
 		})
 	}
 
-	async fn find(&mut self, search: &OpportunitySearch) -> Result<Opportunities> {
+	async fn find(&mut self, search: &OpportunitySearch) -> Result<Opportunities, SearchError> {
 		find_opportunities_at(&mut self.db, search, &near(), now(), DEFAULT_TIME).await
 	}
 }
@@ -661,7 +661,7 @@ async fn the_request_decides_what_counts() -> Result<()> {
 		),
 	] {
 		let error = galaxy.find(&search).await.unwrap_err();
-		assert!(error.is::<Refused>(), "{error:#}");
+		assert!(matches!(error, SearchError::Refused(_)), "{error:?}");
 		assert!(error.to_string().contains(hint), "{error}");
 	}
 	// Without time nothing is known at any distance, and the answer says so.

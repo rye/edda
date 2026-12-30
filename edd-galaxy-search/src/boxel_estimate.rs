@@ -9,11 +9,12 @@
 //! of different classes share their space but no system, and their expected numbers
 //! can be added.
 use crate::{
+	SearchError,
 	directory::{cells_between, push_cells},
 	near::run,
-	refuse,
+	refuse, refuse_unless,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use edd_galaxy_model::address::{Cube, SystemAddress};
 use model::{Area, Sequence, reach};
@@ -109,13 +110,13 @@ const NOTE: &str = "Estimates from the numbering and density of reported systems
 /// If the records cannot be read in the time, every boxel is [`Outcome::Unavailable`].
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense or is too large, and
-/// other errors if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense or is too large,
+/// and [`SearchError::Execution`] if the database fails.
 pub async fn estimate_missing(
 	db: &mut PgConnection,
 	request: &EstimateSearch,
 	time: Duration,
-) -> Result<Estimates> {
+) -> Result<Estimates, SearchError> {
 	let scope = Scope::new(request)?;
 	Ok(match read(db, &scope, time).await? {
 		Some(records) => {
@@ -143,11 +144,11 @@ impl Scope {
 		let Bounds { low_ly, high_ly } = request.bounds;
 		let size = match request.size_class {
 			class @ 'a'..='h' => class as u8 - b'a',
-			_ => return Err(refuse("size_class must be a letter from a to h")),
+			_ => return Err(refuse("size_class must be a letter from a to h").into()),
 		};
-		ensure!(
+		refuse_unless!(
 			(0..3).all(|axis| low_ly[axis] < high_ly[axis]),
-			refuse("each edge of the bounds must be longer than 0")
+			"each edge of the bounds must be longer than 0"
 		);
 		let origin = Cube::new(size, [0; 3]).context("the first cube")?;
 		let (low, high) = request
@@ -177,13 +178,11 @@ impl Scope {
 			.map(|axis| f64::from(last[axis] - first[axis] + 1) * origin.edge_ly() / CELL + 1.0)
 			.iter()
 			.product();
-		ensure!(
+		refuse_unless!(
 			boxels <= MOST_BOXELS && columns <= MOST_COLUMNS,
-			refuse(format!(
-				"the bounds have {boxels} boxels of class {}, and with their neighbors they are too \
+			"the bounds have {boxels} boxels of class {}, and with their neighbors they are too \
 				large to read: ask for a smaller part, at most {MOST_BOXELS} boxels",
-				request.size_class
-			))
+			request.size_class
 		);
 		Ok(Self {
 			size,

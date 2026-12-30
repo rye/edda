@@ -983,7 +983,8 @@ async fn reads_give_everything() -> Result<()> {
 			.await?
 			.contains(&"Aerogel".into())
 	);
-	assert!(list_terms(db, "color").await.unwrap_err().is::<Refused>());
+	let unknown = list_terms(db, "color").await;
+	assert!(matches!(unknown, Err(SearchError::Refused(_))));
 	Ok(())
 }
 
@@ -1081,7 +1082,8 @@ async fn changes_compare_before_with_now() -> Result<()> {
 	assert_eq!(found["prices"].as_array().map(Vec::len), Some(1));
 	assert_eq!(found["prices"][0]["changes"][1]["sell_price"], 1800);
 	let both = HistorySearch::default();
-	assert!(read_history(db, &both).await.unwrap_err().is::<Refused>());
+	let refused = read_history(db, &both).await;
+	assert!(matches!(refused, Err(SearchError::Refused(_))));
 
 	changes_execution_failure(db, &search).await?;
 	Ok(())
@@ -1103,10 +1105,8 @@ async fn changes_error_and_coverage(db: &mut PgConnection, search: &ChangeSearch
 	assert_eq!(incomplete.rows, [] as [Value; 0]);
 	let outside = Near::new([0.0; 3], -1.0, 20).unwrap_err();
 	assert_eq!(
-		outside.downcast_ref(),
-		Some(&Refused(
-			"the radius must be 0 to 100000 light-years".into()
-		))
+		outside,
+		Refused("the radius must be 0 to 100000 light-years".into())
 	);
 
 	Ok(())
@@ -1235,7 +1235,7 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 		.unwrap_err();
 	assert!(refused.to_string().contains("democracy"), "{refused}");
 	let outside = Near::new([0.0; 3], f64::NAN, 10);
-	assert!(outside.unwrap_err().is::<Refused>());
+	outside.unwrap_err();
 	Ok(())
 }
 
@@ -1544,12 +1544,8 @@ async fn a_large_system_comes_in_pages() -> Result<()> {
 		limit: Some(0),
 		..SystemRead::default()
 	};
-	assert!(
-		read_systems(db, &refused)
-			.await
-			.unwrap_err()
-			.is::<Refused>()
-	);
+	let refused = read_systems(db, &refused).await;
+	assert!(matches!(refused, Err(SearchError::Refused(_))));
 
 	// A batch gives nothing instead of too much.
 	let batch = BatchRead {
@@ -1647,7 +1643,7 @@ async fn resumed_alike(
 	filter: &SystemSearch,
 	shadow: &Shadow,
 	time: Duration,
-) -> Result<(Result<Found>, Option<Checkpoint>, Vec<Outcome>)> {
+) -> Result<(Result<Found, SearchError>, Option<Checkpoint>, Vec<Outcome>)> {
 	let checkpoint = Checkpoint::new(*near, 16.0, vec![]);
 	let mut ordinary = Execution::resume(checkpoint.clone());
 	let mut observed = Execution::resume(checkpoint)
@@ -1659,7 +1655,13 @@ async fn resumed_alike(
 		(Ok(before), Ok(after)) => {
 			assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
 		}
-		(Err(before), Err(after)) => assert_eq!(before.to_string(), after.to_string()),
+		(Err(before), Err(after)) => {
+			let whole = |error: &SearchError| match error {
+				SearchError::Refused(refused) => refused.to_string(),
+				SearchError::Execution(cause) => format!("{cause:#}"),
+			};
+			assert_eq!(whole(before), whole(after));
+		}
 		_ => panic!("{before:?} became {after:?}"),
 	}
 	let left = observed.take_checkpoint();
@@ -1702,7 +1704,7 @@ async fn observed_systems_resume_and_refusal(
 		..filter.clone()
 	};
 	let (refused, _, outcomes) = resumed_alike(db, near, &invalid, shadow, DEFAULT_TIME).await?;
-	assert!(refused.unwrap_err().is::<Refused>());
+	assert!(matches!(refused, Err(SearchError::Refused(_))));
 	assert_eq!(outcomes, []);
 
 	// The name of the only match takes longer to read than the search may.

@@ -4,6 +4,7 @@ pub(crate) mod docs;
 mod enum_traits;
 mod foreign_reexports;
 mod glob_reexports;
+mod not_send;
 mod plain_durations;
 mod private_fields;
 pub(crate) mod repeated_enums;
@@ -38,6 +39,7 @@ pub(crate) enum Rule {
 	GlobReexports,
 	ForeignReexports,
 	SeveralPaths,
+	NotSend,
 	UnusedItems,
 	MissingSummaries,
 	MissingDocs,
@@ -45,7 +47,7 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 18] = [
+	pub(crate) const ALL: [Self; 19] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
@@ -60,6 +62,7 @@ impl Rule {
 		Self::GlobReexports,
 		Self::ForeignReexports,
 		Self::SeveralPaths,
+		Self::NotSend,
 		Self::UnusedItems,
 		Self::MissingSummaries,
 		Self::MissingDocs,
@@ -92,6 +95,7 @@ impl Rule {
 			Self::GlobReexports => "glob-reexports",
 			Self::ForeignReexports => "foreign-reexports",
 			Self::SeveralPaths => "several-paths",
+			Self::NotSend => "not-send",
 			Self::UnusedItems => "unused-items",
 			Self::MissingSummaries => "missing-summaries",
 			Self::MissingDocs => "missing-docs",
@@ -147,6 +151,9 @@ impl Rule {
 				"Item of the crate that callers reach through several public paths \
 				 (M-SINGLE-ITEM-PATH)"
 			}
+			Self::NotSend => {
+				"Public type that cannot move to another thread (C-SEND-SYNC, M-TYPES-SEND)"
+			}
 			Self::UnusedItems => {
 				"Public item that no code in the workspace names, or only its tests"
 			}
@@ -195,6 +202,7 @@ impl Rule {
 			Self::GlobReexports => glob_reexports::check(api),
 			Self::ForeignReexports => foreign_reexports::check(api),
 			Self::SeveralPaths => several_paths::check(api),
+			Self::NotSend => not_send::check(api),
 			Self::UnusedItems => unused_items::check(api, uses),
 			Self::MissingSummaries | Self::MissingDocs | Self::MissingExamples => {
 				inventory.check(self)

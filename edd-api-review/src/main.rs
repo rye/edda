@@ -1,4 +1,5 @@
 //! Deterministic public Rust API review with configurable rule severity.
+mod accepted;
 mod api;
 mod callers;
 mod comparisons;
@@ -9,6 +10,7 @@ mod tests;
 mod uses;
 mod workspace;
 
+use accepted::{Accepted, Reason};
 use anyhow::{Context, Result, ensure};
 use api::Api;
 use callers::{Caller, Dependents};
@@ -75,6 +77,9 @@ struct Cli {
 	/// Include authored internal items in `text-values`, `closed-values` and `missing-docs`.
 	#[arg(long)]
 	internal: bool,
+	/// TOML file with findings that stay as they are, and why.
+	#[arg(long, value_name = "FILE")]
+	accepted: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -86,6 +91,14 @@ struct Report {
 	scope: Scope,
 	policy: BTreeMap<String, Severity>,
 	findings: Vec<Diagnostic>,
+	/// Accepted findings that are no longer there.
+	unmatched: Vec<Unmatched>,
+}
+
+#[derive(Serialize)]
+struct Unmatched {
+	rule: &'static str,
+	subject: String,
 }
 
 #[derive(Serialize)]
@@ -126,6 +139,8 @@ struct Diagnostic {
 	callers: Vec<Caller>,
 	/// For a documentation rule, what lacks it.
 	items: Vec<Part>,
+	/// Why the project leaves it as it is, if it was judged.
+	accepted: Option<Reason>,
 }
 
 /// An item without documentation: the subject of its finding, or a part of it.
@@ -351,6 +366,7 @@ fn diagnostic(
 		compared_in: finding.compared_in,
 		callers: Vec::new(),
 		items: items.collect(),
+		accepted: None,
 	}
 }
 
@@ -364,6 +380,59 @@ fn check_files(files: &[PathBuf]) -> Result<()> {
 		);
 	}
 	Ok(())
+}
+
+/// Public items first, in the order of the source.
+fn sort(findings: &mut [Diagnostic]) {
+	findings.sort_by(|a, b| {
+		(
+			a.scope != "public",
+			&a.package,
+			a.rule,
+			&a.file,
+			a.line,
+			&a.subject,
+		)
+			.cmp(&(
+				b.scope != "public",
+				&b.package,
+				b.rule,
+				&b.file,
+				b.line,
+				&b.subject,
+			))
+	});
+}
+
+/// Marks the accepted findings. Returns the entries of the file that this review covers
+/// but did not find.
+fn accept(
+	cli: &Cli,
+	policy: &BTreeMap<String, Severity>,
+	libraries: &[&str],
+	findings: &mut [Diagnostic],
+) -> Result<Vec<Unmatched>> {
+	let Some(path) = &cli.accepted else {
+		return Ok(Vec::new());
+	};
+	let mut accepted = Accepted::read(path)?;
+	for finding in findings {
+		let rule = Rule::named(finding.rule).context("unknown rule")?;
+		finding.accepted = accepted.reason(rule, &finding.subject);
+	}
+	let is_whole = cli.module.is_empty() && cli.file.is_empty();
+	let unmatched = accepted.unmatched(|rule, subject| {
+		let library = subject.split("::").next().unwrap_or_default();
+		is_whole
+			&& policy[rule.name()] != Severity::Off
+			&& (cli.internal || !rule.has_internal_items())
+			&& libraries.contains(&library)
+	});
+	let unmatched = unmatched.into_iter().map(|(rule, subject)| Unmatched {
+		rule: rule.name(),
+		subject,
+	});
+	Ok(unmatched.collect())
 }
 
 fn review(cli: &Cli) -> Result<Report> {
@@ -428,25 +497,13 @@ fn review(cli: &Cli) -> Result<Report> {
 			cli.file[i].display()
 		);
 	}
-	findings.sort_by(|a, b| {
-		(
-			a.scope != "public",
-			&a.package,
-			a.rule,
-			&a.file,
-			a.line,
-			&a.subject,
-		)
-			.cmp(&(
-				b.scope != "public",
-				&b.package,
-				b.rule,
-				&b.file,
-				b.line,
-				&b.subject,
-			))
-	});
-	let status = if findings.iter().any(|f| f.severity == Severity::Error) {
+	sort(&mut findings);
+	let libraries: Vec<_> = descriptions
+		.iter()
+		.map(|one| one.library.as_str())
+		.collect();
+	let unmatched = accept(cli, &policy, &libraries, &mut findings)?;
+	let status = if findings.iter().any(is_error) {
 		"violations"
 	} else {
 		"complete"
@@ -464,7 +521,12 @@ fn review(cli: &Cli) -> Result<Report> {
 		},
 		policy,
 		findings,
+		unmatched,
 	})
+}
+
+fn is_error(finding: &Diagnostic) -> bool {
+	finding.severity == Severity::Error && finding.accepted.is_none()
 }
 
 /// Print the report for people, grouped by rule.
@@ -478,16 +540,21 @@ fn print_text(report: &Report) {
 			.collect();
 		print_findings(report, &rules, "internal");
 	}
-	let errors = report
-		.findings
-		.iter()
-		.filter(|f| f.severity == Severity::Error)
-		.count();
+	if !report.unmatched.is_empty() {
+		println!("Accepted, but no longer found:");
+		for entry in &report.unmatched {
+			println!("  {}  {}", entry.rule, entry.subject);
+		}
+		println!();
+	}
+	let errors = report.findings.iter().filter(|f| is_error(f)).count();
+	let accepted = report.findings.iter().filter(|f| f.accepted.is_some());
+	let accepted = accepted.count();
 	println!(
-		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}.",
+		"Checked {} crates. Status: {}. Errors: {errors}. Other findings need review: {}. Accepted: {accepted}.",
 		report.packages.len(),
 		report.status,
-		report.findings.len() - errors
+		report.findings.len() - errors - accepted
 	);
 }
 
@@ -501,8 +568,14 @@ fn print_findings(report: &Report, rules: &[Rule], scope: &str) {
 			.findings
 			.iter()
 			.filter(|f| f.rule == rule.name() && f.scope == scope)
-			.collect::<Vec<_>>();
-		println!("{}: {}\n{}", rule.name(), findings.len(), rule.summary());
+			.partition::<Vec<_>, _>(|f| f.accepted.is_some());
+		let (accepted, findings) = findings;
+		let accepted = match accepted.len() {
+			0 => String::new(),
+			count => format!(" and {count} accepted"),
+		};
+		let count = findings.len();
+		println!("{}: {count}{accepted}\n{}", rule.name(), rule.summary());
 		for f in findings {
 			println!(
 				"  [{:?}] {}:{}  {}{}",

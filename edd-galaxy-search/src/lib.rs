@@ -70,9 +70,9 @@ pub use market::{
 	find_markets_with_execution, find_trades,
 };
 pub use mining::{
-	FarmingOrder, Farms, HotspotAnswer, HotspotRings, HotspotSearch, Hotspots, MaterialSearch,
-	Materials, find_hotspot_rings, find_hotspots, find_material_farms, find_materials,
-	search_hotspots, search_materials,
+	DocumentedFarm, FarmingOrder, Farms, HotspotAnswer, HotspotRings, HotspotSearch, Hotspots,
+	MaterialSearch, Materials, find_hotspot_rings, find_hotspots, find_material_farms,
+	find_materials, search_hotspots, search_materials,
 };
 pub use names::{Named, find_names};
 pub use near::Near;

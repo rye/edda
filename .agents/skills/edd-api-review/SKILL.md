@@ -129,11 +129,11 @@ and would leave, with the reason, and a line that names what you did not read. D
 not write a verdict for each finding.
 
 If an API should stay as it is despite a finding, propose an entry for the
-project's list of accepted designs (for Eddington, in the overlay): the item, the
-rule, the reason, and what would reopen it. Read that list first, and do not argue
-its entries again unless their reason no longer holds. A value that callers only
-pass on needs no entry; the list is for designs that someone would otherwise
-change.
+project's list of accepted designs (for Eddington, the file that the overlay names):
+the subject, the rule, the reason, and what would reopen it. Give that list to the
+reviewer, start with the findings that are not in it, and do not argue its entries
+again unless their reason no longer holds. An entry without a reason that was checked
+in the code hides a problem instead of answering it.
 
 ## 5. Report and stop
 

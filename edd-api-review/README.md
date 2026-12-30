@@ -48,6 +48,22 @@ adds a rule to the default ones, as in `--severity missing-docs=info`.
 Findings are informational by default, which means that the tool cannot tell
 whether they are problems. Last severity override wins.
 
+`--accepted FILE` reads the findings that a project has judged and leaves as they are:
+
+```toml
+[[accepted]]
+rule = "text-values"
+why = "The game decides the words, and adds new ones."
+reopen = "The program starts to decide the values itself." # optional
+subjects = ["meter::Reading (kind)", "meter::Scan (state)"]
+```
+
+A subject has to be exactly that of the finding. The text report only counts accepted
+findings, and an accepted one is no error, whatever its severity. The report also lists the
+entries that match nothing, if the review covers them: their library was reviewed without
+`--module` or `--file`, their rule was on, and `--internal` was set for the rules that need it.
+An unknown rule or key, an empty reason and a repeated subject are errors.
+
 `untyped-json` reports each function that returns JSON, and each type with JSON in
 a public field that some public function returns. The type has one finding,
 however many functions return it, alone or inside other public types and aliases
@@ -99,6 +115,8 @@ has to judge it:
 - `callers`: for a design rule, the files of other packages in the workspace that
   use the item, or one of the functions in `returned_by`. Each has its package,
   file, lines, and whether its path is one of tests, examples or benchmarks.
+- `accepted`: why the project leaves it as it is, with `why` and `reopen`, or null. Entries
+  of the file that match nothing are in `unmatched`, next to `findings`.
 - `items`: for a documentation rule, what lacks documentation. Each has a kind,
   a name below the subject (null for the subject itself), a file and a line.
 

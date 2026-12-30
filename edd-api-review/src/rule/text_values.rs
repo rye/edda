@@ -33,8 +33,9 @@ pub(super) fn check<'a>(
 /// A finding for each type with such fields, private ones too if the inventory has them.
 fn types<'a>(inventory: &Inventory<'a>, comparisons: &Comparisons) -> Vec<Finding<'a>> {
 	let mut types = BTreeMap::<(&'static str, Id), Vec<(String, Vec<Caller>)>>::new();
-	for part in inventory.members() {
-		let ItemEnum::StructField(kind) = &part.item.inner else {
+	for part in inventory.authored() {
+		let (ItemEnum::StructField(kind), Some((owner, path))) = (&part.item.inner, part.owner)
+		else {
 			continue;
 		};
 		let name = part.item.name.as_deref().unwrap_or_default();
@@ -47,8 +48,8 @@ fn types<'a>(inventory: &Inventory<'a>, comparisons: &Comparisons) -> Vec<Findin
 		}
 		let compared = comparisons.of(name);
 		if is_promised(name) || !compared.is_empty() {
-			let fields = types.entry((part.scope, part.owner)).or_default();
-			fields.push((part.name, compared));
+			let fields = types.entry((part.scope, owner)).or_default();
+			fields.push((path, compared));
 		}
 	}
 	let findings = types.into_iter().map(|((scope, owner), fields)| {

@@ -354,6 +354,60 @@ fn rules_are_selected_disabled_and_configured() -> Result<()> {
 	Ok(())
 }
 
+#[test]
+fn unused_items_are_those_of_packages_that_stay_here() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(temp.path(), "stays", "pub fn unused() {}\n")?;
+	let (_, report) = run(temp.path(), &["--rule", "unused-items"])?;
+	assert_eq!(report["findings"].as_array().expect("findings").len(), 0);
+	let manifest = temp.path().join("Cargo.toml");
+	let unpublished = fs::read_to_string(&manifest)? + "publish = false\n";
+	fs::write(manifest, unpublished)?;
+	let (_, report) = run(temp.path(), &["--rule", "unused-items"])?;
+	assert_eq!(report["findings"][0]["subject"], "stays::unused");
+	Ok(())
+}
+
+/// `alpha` uses `beta`, and `gamma` uses an item of `beta` through `alpha`.
+#[test]
+fn a_use_through_another_package_counts() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let root = temp.path();
+	fixture(root)?;
+	let manifest = |name: &str, dependency: &str| {
+		format!(
+			"[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\npublish=false\n[dependencies]\n{dependency}\n"
+		)
+	};
+	write(
+		root,
+		"Cargo.toml",
+		"[workspace]\nresolver='3'\nmembers=['*a']\n",
+	)?;
+	write(root, "beta/Cargo.toml", &manifest("beta", ""))?;
+	write(
+		root,
+		"beta/src/lib.rs",
+		"pub fn external() {}\npub fn unused() {}\n",
+	)?;
+	write(
+		root,
+		"gamma/Cargo.toml",
+		&manifest("gamma", "alpha={path='../alpha'}"),
+	)?;
+	write(root, "gamma/src/lib.rs", "fn f() { alpha::external(); }\n")?;
+	let locked = Command::new("cargo")
+		.arg("generate-lockfile")
+		.current_dir(root)
+		.status()?;
+	ensure!(locked.success());
+	let (_, report) = run(root, &["-p", "beta", "--rule", "unused-items"])?;
+	let findings = report["findings"].as_array().expect("findings");
+	let subjects: Vec<_> = findings.iter().map(|f| f["subject"].as_str()).collect();
+	assert_eq!(subjects, [Some("beta::unused")]);
+	Ok(())
+}
+
 /// `Open` and its method are in different files.
 #[test]
 fn findings_show_declarations_and_select_the_parts_of_a_type() -> Result<()> {

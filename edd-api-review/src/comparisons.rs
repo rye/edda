@@ -112,7 +112,7 @@ impl Source {
 }
 
 /// The numbers of the lines of the module with the unit tests.
-fn test_module(text: &str) -> Range<usize> {
+pub(crate) fn test_module(text: &str) -> Range<usize> {
 	let Some((before, tests)) = text.split_once("#[cfg(test)]\nmod tests {\n") else {
 		return 0..0;
 	};

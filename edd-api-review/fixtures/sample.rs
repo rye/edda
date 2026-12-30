@@ -232,3 +232,48 @@ pub mod plain {
 	pub use Event::*;
 	pub use super::glob as other_glob;
 }
+
+/// Enums that are read from data.
+pub mod read {
+	use derive::Deserialize;
+	pub trait Deserialize {}
+	pub trait JsonSchema {}
+
+	#[derive(Deserialize)]
+	#[serde(rename_all = "snake_case")]
+	pub enum Closed {
+		#[serde(rename = "other")]
+		One,
+		Two,
+	}
+	#[derive(Deserialize)]
+	enum PrivateClosed {
+		One,
+	}
+	#[derive(Deserialize)]
+	pub enum Open {
+		One,
+		#[serde(alias = "none", other)]
+		Unknown,
+	}
+	#[derive(Deserialize)]
+	#[serde(try_from = "String")]
+	pub enum Converted {
+		One,
+	}
+	#[derive(Deserialize)]
+	pub enum WithData {
+		One,
+		#[serde(untagged)]
+		New(String),
+	}
+	#[derive(Deserialize)]
+	pub enum Choice {
+		One,
+	}
+	impl JsonSchema for Choice {}
+	pub enum Written {
+		One,
+	}
+	impl Deserialize for Written {}
+}

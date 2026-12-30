@@ -53,6 +53,9 @@ any update, and nobody announces them. For such a value:
 - Let a request name a value that only the store knows, as `edd_galaxy_search` does.
 - Test with an invented value, such as `NewThing`.
 
+`closed-values` lists the enums that would refuse one. Find out who writes the data of
+each.
+
 In the JSON report, `declaration` shows the item, and `returned_by` the
 functions that return a type with JSON in it. Types that callers only pass in are
 not reported. `callers` lists the files of other packages that seem to use an item.
@@ -118,3 +121,4 @@ only when that is authorized:
 | `edd_galaxy_model::report::SystemReport`, `edd_commander_state::body_scans::Findings` | `private-fields` | Plain data. The readers of the sources fill a report field by field and check it, and the store completes its codes and places. | A report with fields that contradict each other reaches the store. |
 | Pairs such as parser and reducer, collector and stream, generation and revision, source and staging bytes, and coordinates | `swappable-arguments` | Callers pass variables or fields with the same names, and most functions check the pair. | A pair was swapped, or a caller passes literals that look alike. |
 | `edd_collector` answers of the server (`status`) | `text-values` | A collector has to understand a newer server, so an unknown status is no error. | Versioned answers. |
+| States, kinds, phases and choices with a derived `Deserialize` | `closed-values` | Eddington writes the data itself, and defines almost all of the values. Where the names are those of the game, its own code picks them first: journal events go through `MaterialCategory::parse` in `edd_commander_state`, which has no error for another name, and a colony plan's `Reserve` comes from a form. `RejectionReason` in `edd-collector` has a case for new answers of a server. | An enum that is read directly from the journal, a companion file, EDDN, Spansh or EDSM, or whose data a newer Eddington on another computer writes. |

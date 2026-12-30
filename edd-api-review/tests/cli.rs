@@ -82,7 +82,7 @@ fn portable_scoped_report_and_exit_policy() -> Result<()> {
 	fixture(&root)?;
 	let (all, report) = run(&root, &["--rule", "swappable-arguments"])?;
 	assert!(all.status.success(), "{report}");
-	assert_eq!(report["version"], 1);
+	assert_eq!(report["version"], 2);
 	assert_eq!(report["status"], "complete");
 	assert_eq!(report["findings"].as_array().expect("findings").len(), 2);
 	let (again, _) = run(&root, &["--rule", "swappable-arguments"])?;
@@ -181,6 +181,13 @@ fn package(root: &Path, name: &str, source: &str) -> Result<()> {
 		String::from_utf8_lossy(&result.stderr)
 	);
 	Ok(())
+}
+
+/// What lacks documentation in one finding.
+fn parts(finding: &Value) -> Vec<&str> {
+	let items = finding["items"].as_array().expect("items");
+	let names = items.iter().map(|item| item["name"].as_str());
+	names.map(|name| name.unwrap_or("itself")).collect()
 }
 
 fn subjects(report: &Value) -> Vec<&str> {
@@ -292,25 +299,16 @@ fn every_path_of_a_module_selects_what_it_exports() -> Result<()> {
 	Ok(())
 }
 
-/// Documented, so that only two of the rules find something.
+/// Two of the design rules find something here. The documentation rules do too,
+/// but only if they are selected.
 const TWO_RULES: &str = "//! Two rules.
-//! ```
-//! assert!(true);
-//! ```
-/// Open.
-/// ```
-/// assert!(true);
-/// ```
 pub struct Open {
 	/// A number.
 	pub x: u64,
+	hidden: u64,
 }
 impl Open {
-	/// Sets it.
-	/// ```
-	/// assert!(true);
-	/// ```
-	pub fn set(&mut self, a: u64, b: u64) { self.x = a + b; }
+	pub fn set(&mut self, a: u64, b: u64) { self.x = a + b + self.hidden; }
 }
 ";
 
@@ -337,6 +335,11 @@ fn rules_are_selected_disabled_and_configured() -> Result<()> {
 			],
 			&[fields, ("swappable-arguments", "warning")],
 		),
+		// Added to the design rules.
+		(
+			&["--severity", "missing-docs=info"],
+			&[("missing-docs", "info"), fields, arguments],
+		),
 	] {
 		let (output, report) = run(temp.path(), flags)?;
 		assert!(output.status.success(), "{report}");
@@ -348,6 +351,60 @@ fn rules_are_selected_disabled_and_configured() -> Result<()> {
 		let expected: Vec<_> = expected.iter().map(|(r, s)| (Some(*r), Some(*s))).collect();
 		assert_eq!(found, expected, "{flags:?}");
 	}
+	Ok(())
+}
+
+/// `Open` and its method are in different files.
+#[test]
+fn findings_show_declarations_and_select_the_parts_of_a_type() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	package(
+		temp.path(),
+		"declared",
+		"//! Declared.
+mod methods;
+pub struct Open {
+	/// A number.
+	pub x: u64,
+}
+",
+	)?;
+	write(
+		temp.path(),
+		"src/methods.rs",
+		"use crate::Open;
+impl Open {
+	pub fn set(
+		&mut self,
+		a: u64,
+		b: u64,
+	) -> u64 {
+		self.x = a + b;
+		self.x
+	}
+}
+",
+	)?;
+	let (output, report) = run(temp.path(), &[])?;
+	assert!(output.status.success(), "{report}");
+	let findings = report["findings"].as_array().expect("findings");
+	let declarations: Vec<_> = findings.iter().map(|f| f["declaration"].as_str()).collect();
+	let open = "pub struct Open {\n\t/// A number.\n\tpub x: u64,\n}";
+	let set = "pub fn set(\n\t&mut self,\n\ta: u64,\n\tb: u64,\n) -> u64";
+	assert_eq!(declarations, [Some(open), Some(set)]);
+
+	let docs = ["--rule", "missing-docs", "--file", "src/methods.rs"];
+	let (output, report) = run(temp.path(), &docs)?;
+	assert!(output.status.success(), "{report}");
+	assert_eq!(subjects(&report), ["declared::Open"]);
+	let finding = &report["findings"][0];
+	assert_eq!(finding["file"], "src/lib.rs");
+	assert_eq!(
+		finding["items"],
+		serde_json::json!([
+			{"kind": "function", "name": "set", "file": "src/methods.rs", "line": 3}
+		])
+	);
 	Ok(())
 }
 
@@ -366,15 +423,19 @@ fn text_report_shows_disabled_rules_and_the_outcome() -> Result<()> {
 	let (code, report) = text(&["--severity", "untyped-json=off"])?;
 	assert_eq!(code, Some(0));
 	assert!(report.contains("private-fields: 1\n"), "{report}");
-	assert!(report.contains("  [Info] src/lib.rs:9  text::Open (x)\n"));
+	assert!(report.contains("  [Info] src/lib.rs:2  text::Open (x)\n"));
 	assert!(report.contains("untyped-json: off\n"));
+	assert!(report.contains("missing-docs: off\n"));
 	assert!(report.ends_with(
 		"Checked 1 crates. Status: complete. Errors: 0. Other findings need review: 2.\n"
 	));
 
+	let (_, report) = text(&["--rule", "missing-docs"])?;
+	assert!(report.contains("  [Info] src/lib.rs:2  text::Open (itself, set)\n"));
+
 	let (code, report) = text(&["--severity", "private-fields=error"])?;
 	assert_eq!(code, Some(1));
-	assert!(report.contains("  [Error] src/lib.rs:9  text::Open (x)\n"));
+	assert!(report.contains("  [Error] src/lib.rs:2  text::Open (x)\n"));
 	assert!(report.contains("untyped-json: 0\n"));
 	assert!(report.ends_with(
 		"Checked 1 crates. Status: violations. Errors: 1. Other findings need review: 1.\n"
@@ -552,31 +613,31 @@ pub use hidden::Choice::Picked;
 	let findings = report["findings"].as_array().expect("findings");
 	let found = |scope| {
 		let found = findings.iter().filter(|f| f["scope"] == scope);
-		let mut found: Vec<_> = found.filter_map(|f| f["subject"].as_str()).collect();
+		let mut found: Vec<_> = found
+			.map(|f| (f["subject"].as_str().expect("subject"), parts(f)))
+			.collect();
 		found.sort_unstable();
 		found
 	};
 	assert_eq!(
 		found("public"),
 		[
-			"calls::Open",
-			"calls::Open::0",
-			"calls::Open::get",
-			"calls::Picked"
+			("calls::Open", vec!["itself", "0", "get"]),
+			("calls::Picked", vec!["itself"]),
 		]
 	);
 	assert_eq!(
 		found("internal"),
 		[
-			"calls::Closed",
-			"calls::Closed::0",
-			"calls::Closed::get",
-			"calls::hidden",
-			"calls::hidden::Choice",
-			"calls::hidden::Choice::Other",
-			"calls::ids",
+			("calls::Closed", vec!["itself", "0", "get"]),
+			("calls::hidden", vec!["itself"]),
+			("calls::hidden::Choice", vec!["itself", "Other"]),
+			("calls::ids", vec!["itself"]),
 		]
 	);
+	// The source has a macro call there, not a declaration.
+	let open = findings.iter().find(|f| f["subject"] == "calls::Open");
+	assert_eq!(open.expect("finding")["declaration"], Value::Null);
 	Ok(())
 }
 
@@ -605,12 +666,13 @@ fn a_private_module_selects_the_public_items_written_in_it() -> Result<()> {
 		subjects(&report),
 		[
 			"parts::Form",
-			"parts::Form::swap",
 			"parts::Form::swap (a, b: u64)",
 			"parts::state",
-			"parts::state::Shape::helper",
+			"parts::state::Shape",
 		]
 	);
+	assert_eq!(parts(&report["findings"][0]), ["itself", "swap"]);
+	assert_eq!(parts(&report["findings"][3]), ["helper"]);
 	// The private path selects, but callers cannot use it.
 	assert_eq!(report["findings"][0]["scope"], "public");
 	assert_eq!(

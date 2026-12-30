@@ -2,8 +2,9 @@
 use crate::{
 	api::{Api, parse},
 	rule::{
-		Rule,
+		Finding, Rule,
 		docs::{Inventory, coverage},
+		source,
 	},
 	workspace::{ALLOW_UNSTABLE, RUSTDOC_FLAGS},
 };
@@ -43,9 +44,15 @@ fn sample() -> Result<Api> {
 
 fn found(rule: Rule) -> Result<Vec<String>> {
 	let api = sample()?;
-	let mut findings = rule.check(&api, &Inventory::new(&api, None));
-	findings.sort();
-	Ok(findings.iter().map(ToString::to_string).collect())
+	let inventory = Inventory::new(&api, None);
+	let mut findings = rule.check(&api, &inventory);
+	findings.sort_by(|a, b| a.subject.cmp(&b.subject));
+	Ok(findings.iter().map(place).collect())
+}
+
+fn place(finding: &Finding<'_>) -> String {
+	let (file, line) = source(finding.item).expect("source");
+	format!("{}:{line}  {}", file.display(), finding.subject)
 }
 
 #[test]
@@ -67,11 +74,41 @@ fn json_is_found_at_any_depth_of_a_returned_type() -> Result<()> {
 		[
 			"sample.rs:39  sample::ReadOnly::json",
 			"sample.rs:63  sample::callback",
+			"sample.rs:141  sample::carried::Answer (Raw::json)",
+			"sample.rs:128  sample::carried::Found (rows)",
+			"sample.rs:146  sample::carried::Rows",
 			"sample.rs:54  sample::direct",
 			"sample.rs:60  sample::iterator",
 			"sample.rs:57  sample::nested",
 		]
 	);
+	Ok(())
+}
+
+#[test]
+fn a_type_with_json_is_one_finding_with_every_function_that_returns_it() -> Result<()> {
+	let api = sample()?;
+	let inventory = Inventory::new(&api, None);
+	let findings = Rule::UntypedJson.check(&api, &inventory);
+	let returned_by = |subject: &str| {
+		let subject = format!("sample::carried::{subject}");
+		let finding = findings.iter().find(|finding| finding.subject == subject);
+		&finding.expect("finding").returned_by
+	};
+	assert_eq!(
+		*returned_by("Found (rows)"),
+		[
+			"sample::carried::Found::empty",
+			"sample::carried::answer",
+			"sample::carried::find",
+			"sample::carried::page",
+		]
+	);
+	assert_eq!(
+		*returned_by("Answer (Raw::json)"),
+		["sample::carried::answer"]
+	);
+	assert_eq!(*returned_by("Rows"), ["sample::carried::rows"]);
 	Ok(())
 }
 
@@ -112,14 +149,14 @@ fn generated_finding_does_not_invent_a_source_location() -> Result<()> {
 		.iter()
 		.find(|finding| finding.subject == "sample::direct")
 		.expect("direct finding");
-	assert_eq!(direct.file, "(generated)");
-	assert_eq!(direct.line, 0);
-	assert_eq!(api.paths(direct.item), ["sample::direct"]);
+	assert_eq!(source(direct.item), None);
+	assert_eq!(api.paths(direct.item.id), ["sample::direct"]);
 	assert!(
 		!Rule::MissingDocs
 			.check(&api, &inventory)
 			.iter()
-			.any(|finding| finding.item == direct.item)
+			.flat_map(|finding| &finding.items)
+			.any(|part| part.item.id == direct.item.id)
 	);
 	Ok(())
 }
@@ -132,7 +169,9 @@ fn documentation_inventory_distinguishes_public_and_internal() -> Result<()> {
 	let docs = inventory.check(Rule::MissingDocs);
 	let has = |name: &str, scope| {
 		docs.iter()
-			.any(|f| f.scope == scope && f.paths.iter().any(|p| p.ends_with(name)))
+			.filter(|f| f.scope == scope)
+			.flat_map(|f| &f.items)
+			.any(|part| part.paths.iter().any(|p| p.ends_with(name)))
 	};
 	assert!(has("documentary::undocumented", "public"));
 	assert!(has("Record::exposed", "public"));
@@ -152,9 +191,22 @@ fn documentation_inventory_distinguishes_public_and_internal() -> Result<()> {
 	assert!(!has("Record::exposed", "internal"));
 	let records = docs
 		.iter()
+		.filter(|f| f.scope == "public")
 		.filter(|f| f.paths.iter().any(|p| p.ends_with("documentary::Record")))
 		.collect::<Vec<_>>();
 	assert_eq!(records.len(), 1);
+	let names = |finding: &Finding<'_>| -> Vec<_> {
+		let parts = finding.items.iter();
+		parts
+			.map(|part| part.name.clone().unwrap_or_default())
+			.collect()
+	};
+	assert_eq!(names(records[0]), ["", "exposed"]);
+	let variant = docs.iter().find(|f| f.subject.ends_with("::Variant"));
+	assert_eq!(
+		names(variant.expect("variant")),
+		["", "One", "One::field", "Two", "Two::0"]
+	);
 	assert!(
 		records[0]
 			.paths

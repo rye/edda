@@ -27,18 +27,36 @@ An unmatched scope fails, including a file with no identifiable authored items
 of the reviewed scope.
 Generated items without a source span have no file or line.
 
-Use `--rule NAME` to select individual rules (all by default), and
-`--severity NAME=off|info|warning|error` to override selection/severity.
-Findings are informational by default. Last severity override wins.
+The design rules `private-fields`, `untyped-json` and `swappable-arguments` run by
+default. Use `--rule NAME` to run only the named rules, and
+`--severity NAME=off|info|warning|error` to override selection/severity; it also
+adds a rule to the default ones, as in `--severity missing-docs=info`.
+Findings are informational by default, which means that the tool cannot tell
+whether they are problems. Last severity override wins.
+
+`untyped-json` reports each function that returns JSON, and each type with JSON in
+a public field that some public function returns. The type has one finding,
+however many functions return it, alone or inside other public types and aliases
+of the crate. Selectors match the type, not those functions. It does not follow
+types of other crates, and does not report a type that callers only pass in.
 
 The default human-readable report groups findings by rule, marks disabled
 rules as `off`, and ends with the status and the number of errors.
-`--format json` writes a version 1 JSON report alone to stdout; compiler progress goes to
+`--format json` writes a version 2 JSON report alone to stdout; compiler progress goes to
 stderr. A complete report contains status (`complete` or `violations`),
 toolchain, analyzed library package/target/feature coverage, scope, effective
 policy, and deterministically ordered findings. Each finding has package,
-rule, backend, severity, scope, item kind (null for design rules), sorted paths,
-workspace-relative file and line (or null), subject and explanation. The paths are not every route to an item:
+rule, backend, severity, scope, item kind, sorted paths, workspace-relative file
+and line (or null), subject and explanation, and these fields for a reader that
+has to judge it:
+
+- `declaration`: the source of the type or trait, or of the function without its
+  body. Null for other items and for items that a macro wrote.
+- `returned_by`: for a type with JSON in it, the functions that return it.
+- `items`: for a documentation rule, what lacks documentation. Each has a kind,
+  a name below the subject (null for the subject itself), a file and a line.
+
+The paths are not every route to an item:
 there is one for each module and name that export it, through that module's
 shortest path, and those below a selected module. The subject has the shortest
 one. Compiler-internal item IDs are not
@@ -51,8 +69,13 @@ invocation or failed analysis. No LLM is required.
 
 `missing-docs` reports items without documentation text. `missing-examples`
 reports crates, functions, methods, types, traits and macros without a Rust
-example; fields, variants and other items do not need one. Both run by default,
-next to the design rules. Use `--rule` to run only some.
+example; fields, variants and other items do not need one. Neither runs by
+default, because they report most items of most crates. Select them with `--rule`.
+
+A type or trait has one finding for each rule, which lists the fields, variants,
+methods and other parts that lack something. Module and file selectors apply to
+the parts, so a finding can list a method in a selected file while its type is in
+another. The text report counts findings, not parts.
 
 The inventory has crates, modules, types, fields, variants, functions, methods,
 traits and their associated items, constants, statics, aliases and macros. It
@@ -60,8 +83,8 @@ leaves out reexports themselves, items of other crates, derived items, items
 without a source span, and `#[doc(hidden)]` items. It also leaves out the members
 of trait implementations, which inherit the documentation of the trait.
 
-`--internal` adds a second compiler pass with private items. It reports missing
-documentation, not examples, of items that callers cannot reach. These findings
+`--internal` adds a second compiler pass with private items. With `missing-docs`
+selected, it reports missing documentation, not examples, of items that callers cannot reach. These findings
 have the scope `internal`, come after the public ones, and have as their path
 the place where the item is written. All other findings have the scope `public`.
 The design rules never report internal items.

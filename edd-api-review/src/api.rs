@@ -1,10 +1,9 @@
 //! The public API of one crate, from the compiler's description of it.
+mod fields;
 mod mentions;
 
 use anyhow::{Context, Result, ensure};
-use rustdoc_types::{
-	Crate, FORMAT_VERSION, Function, Id, Item, ItemEnum, Path, Struct, StructKind, Type, Visibility,
-};
+use rustdoc_types::{Crate, FORMAT_VERSION, Function, Id, Item, ItemEnum, Path, Type, Visibility};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -26,6 +25,8 @@ pub(crate) struct PublicFunction<'a> {
 	pub(crate) path: String,
 	pub(crate) item: &'a Item,
 	pub(crate) function: &'a Function,
+	/// The type of a method.
+	pub(crate) owner: Option<Id>,
 }
 
 /// Reads the compiler's description of a crate.
@@ -132,6 +133,7 @@ impl Api {
 					path: path.to_owned(),
 					item,
 					function,
+					owner: None,
 				}),
 				_ => None,
 			};
@@ -142,6 +144,7 @@ impl Api {
 							path: format!("{path}::{}", name(method)),
 							item: method,
 							function,
+							owner: Some(item.id),
 						}),
 				)
 		})
@@ -173,19 +176,10 @@ impl Api {
 			})
 	}
 
-	pub(crate) fn public_fields(&self, kind: &Struct) -> Vec<&str> {
-		let fields: Vec<Id> = match &kind.kind {
-			StructKind::Unit => Vec::new(),
-			// A private tuple field is `None`. A private named field is left out.
-			StructKind::Tuple(fields) => fields.iter().copied().flatten().collect(),
-			StructKind::Plain { fields, .. } => fields.clone(),
-		};
-		fields
-			.iter()
-			.filter_map(|id| self.description.index.get(id))
-			.filter(|field| field.visibility == Visibility::Public)
-			.map(name)
-			.collect()
+	/// The fields of a type that its callers can read, by name, such as `rows` or
+	/// `Variant::0`. An alias has one without a name: the type that it stands for.
+	pub(crate) fn public_fields<'a>(&'a self, item: &'a Item) -> Vec<(String, &'a Type)> {
+		fields::public(&self.description, item)
 	}
 
 	/// Where a type is defined, such as `alloc::string::String`.
@@ -198,10 +192,27 @@ impl Api {
 
 	/// Whether a type is one of `definitions`, or has one in its arguments.
 	pub(crate) fn mentions(&self, kind: &Type, definitions: &[&str]) -> bool {
-		mentions::in_type(kind, &|path| {
-			definitions.contains(&self.definition(path).as_str())
-		})
+		let path = |path: &Path| definitions.contains(&self.definition(path).as_str());
+		mentions::in_type(
+			kind,
+			mentions::Test {
+				path: &path,
+				own: false,
+			},
+		)
 	}
+}
+
+/// Whether a type is one of these items of its crate, or has one in its
+/// arguments. `owner` is what `Self` stands for.
+pub(crate) fn mentions_item(kind: &Type, owner: Option<Id>, items: &HashSet<Id>) -> bool {
+	mentions::in_type(
+		kind,
+		mentions::Test {
+			path: &|path| items.contains(&path.id),
+			own: owner.is_some_and(|owner| items.contains(&owner)),
+		},
+	)
 }
 
 /// Public paths to a module and the items below it, shortest first.

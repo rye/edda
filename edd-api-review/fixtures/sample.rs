@@ -120,3 +120,52 @@ pub mod documentary {
 mod undocumented_module {
 	pub fn internal_only() {}
 }
+
+/// JSON inside of returned types.
+pub mod carried {
+	use serde_json::Value;
+
+	pub struct Found {
+		pub rows: Vec<Value>,
+		pub complete: bool,
+		notes: Value,
+	}
+	impl Found {
+		pub fn empty() -> Option<Self> {
+			None
+		}
+	}
+	pub struct Page {
+		pub found: Found,
+	}
+	pub enum Answer {
+		Page(Box<Page>),
+		Raw { json: Value },
+		None,
+	}
+	pub type Rows = Vec<Value>;
+	/// Only private JSON.
+	pub struct Opaque {
+		json: Value,
+	}
+	/// No function returns it.
+	pub struct Request {
+		pub filter: Value,
+	}
+
+	pub fn find() -> Result<Found, ()> {
+		Err(())
+	}
+	pub fn page() -> Vec<Page> {
+		Vec::new()
+	}
+	pub fn answer(request: Request) -> Answer {
+		Answer::None
+	}
+	pub fn rows() -> Rows {
+		Rows::new()
+	}
+	pub fn opaque() -> Option<Opaque> {
+		None
+	}
+}

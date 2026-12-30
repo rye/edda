@@ -1,5 +1,5 @@
 //! Authored documentation inventory, independent of design-rule traversal.
-use super::{Finding, Rule};
+use super::{Finding, Rule, Undocumented};
 use crate::api::Api;
 use rustdoc_types::{
 	Attribute, Crate, Id, Item, ItemEnum, Span, StructKind, VariantKind, Visibility,
@@ -16,6 +16,8 @@ struct Entry<'a> {
 	subject: String,
 	/// Public paths, or the definition of an internal item.
 	paths: Vec<String>,
+	/// The type or trait that has this item as a part.
+	owner: Option<Id>,
 }
 
 impl Entry<'_> {
@@ -25,7 +27,7 @@ impl Entry<'_> {
 	}
 }
 
-fn kind(item: &Item, root: bool) -> Option<&'static str> {
+pub(super) fn kind(item: &Item, root: bool) -> Option<&'static str> {
 	Some(match item.inner {
 		ItemEnum::Module(_) if root => "crate",
 		ItemEnum::Module(_) => "module",
@@ -107,16 +109,29 @@ fn children(krate: &Crate, item: &Item, internal: bool) -> Vec<Id> {
 	children
 }
 
-/// Records an item and its authored children. `definition` is where the item is
-/// written if the compiler does not say, and the first of `paths` is shortest.
+/// Where a walk is.
+struct Position<'p> {
+	id: Id,
+	/// Where the item is written, if the compiler does not say.
+	definition: String,
+	/// Shortest first.
+	paths: &'p [String],
+	owner: Option<Id>,
+}
+
+/// Records an item and its authored children.
 fn walk<'a>(
 	krate: &'a Crate,
-	id: Id,
-	definition: String,
-	paths: &[String],
+	position: Position<'_>,
 	internal: bool,
 	entries: &mut BTreeMap<Id, Entry<'a>>,
 ) {
+	let Position {
+		id,
+		definition,
+		paths,
+		owner,
+	} = position;
 	let Some(item) = krate.index.get(&id).filter(|i| authored(i)) else {
 		return;
 	};
@@ -133,13 +148,22 @@ fn walk<'a>(
 		definition: definition.clone(),
 		subject: paths.first().cloned().unwrap_or_default(),
 		paths: Vec::new(),
+		owner,
 	});
+	// A variant can be exported alone as well as with its enum.
+	entry.owner = entry.owner.or(owner);
 	if let Some(path) = paths.first()
 		&& path.split("::").count() < entry.subject.split("::").count()
 	{
 		entry.subject.clone_from(path);
 	}
 	entry.paths.extend_from_slice(paths);
+	let owner = match &item.inner {
+		ItemEnum::Struct(_) | ItemEnum::Union(_) | ItemEnum::Enum(_) | ItemEnum::Trait(_) => {
+			Some(id)
+		}
+		_ => owner,
+	};
 	for id in children(krate, item, internal) {
 		let Some(name) = krate.index.get(&id).and_then(|i| i.name.as_deref()) else {
 			continue;
@@ -149,42 +173,63 @@ fn walk<'a>(
 			.map(|path| format!("{path}::{name}"))
 			.collect::<Vec<_>>();
 		let definition = format!("{definition}::{name}");
-		walk(krate, id, definition, &paths, internal, entries);
+		let position = Position {
+			id,
+			definition,
+			paths: &paths,
+			owner,
+		};
+		walk(krate, position, internal, entries);
 	}
 }
 
 /// The authored items of a crate, separated by whether its users can reach them.
 pub(crate) struct Inventory<'a> {
 	public: BTreeMap<Id, Entry<'a>>,
-	/// Empty without a description that has private items.
-	internal: BTreeMap<Id, Entry<'a>>,
+	/// Every item of a description that has private items, or empty.
+	all: BTreeMap<Id, Entry<'a>>,
+	/// Those of them that callers cannot reach.
+	internal: HashSet<Id>,
 }
 
 impl<'a> Inventory<'a> {
 	pub(crate) fn new(api: &'a Api, private: Option<&'a Crate>) -> Self {
 		let mut public = BTreeMap::new();
 		for (path, item) in api.items() {
-			walk(
-				api.description(),
-				item.id,
-				path.to_owned(),
-				api.paths(item.id),
-				false,
-				&mut public,
-			);
+			let position = Position {
+				id: item.id,
+				definition: path.to_owned(),
+				paths: api.paths(item.id),
+				owner: None,
+			};
+			walk(api.description(), position, false, &mut public);
 		}
-		let mut internal = BTreeMap::new();
+		let mut all = BTreeMap::new();
+		let mut internal = HashSet::new();
 		if let Some(krate) = private
 			&& let Some(root) = krate.index.get(&krate.root).and_then(|i| i.name.clone())
 		{
 			let paths = [root.clone()];
-			walk(krate, krate.root, root, &paths, true, &mut internal);
+			let position = Position {
+				id: krate.root,
+				definition: root,
+				paths: &paths,
+				owner: None,
+			};
+			walk(krate, position, true, &mut all);
 			// Item IDs belong to one description, so compare definitions. A span
 			// is not enough: all items of one macro call have the same.
 			let known = public.values().map(Entry::key).collect::<HashSet<_>>();
-			internal.retain(|_, entry| !known.contains(&entry.key()));
+			let unknown = all
+				.iter()
+				.filter(|(_, entry)| !known.contains(&entry.key()));
+			internal.extend(unknown.map(|(id, _)| *id));
 		}
-		Self { public, internal }
+		Self {
+			public,
+			all,
+			internal,
+		}
 	}
 
 	/// Where a public item is written, which can be in a private module.
@@ -193,19 +238,15 @@ impl<'a> Inventory<'a> {
 	}
 
 	pub(crate) fn internal_items(&self) -> impl Iterator<Item = &Item> {
-		self.internal.values().map(|entry| entry.item)
+		self.internal.iter().map(|id| self.all[id].item)
 	}
 
-	/// Missing documentation in both scopes, or missing public examples.
-	pub(crate) fn check(&self, rule: Rule) -> Vec<Finding> {
-		let mut findings = Vec::new();
-		for entry in self.public.values() {
-			push(rule, entry, "public", &mut findings);
-		}
+	/// Missing documentation in both scopes, or missing public examples. A type
+	/// or trait has one finding in each scope for itself and all its parts.
+	pub(crate) fn check(&self, rule: Rule) -> Vec<Finding<'a>> {
+		let mut findings = group(rule, &self.public, self.public.keys(), "public");
 		if rule == Rule::MissingDocs {
-			for entry in self.internal.values() {
-				push(rule, entry, "internal", &mut findings);
-			}
+			findings.extend(group(rule, &self.all, &self.internal, "internal"));
 		}
 		findings
 	}
@@ -277,21 +318,57 @@ fn examples_relevant(kind: &str) -> bool {
 	)
 }
 
-fn push(rule: Rule, entry: &Entry<'_>, scope: &'static str, findings: &mut Vec<Finding>) {
+fn missing(rule: Rule, entry: &Entry<'_>) -> bool {
 	let (text, example) = coverage(entry.item.docs.as_deref().unwrap_or_default());
-	let missing = match rule {
+	match rule {
 		Rule::MissingDocs => !text,
 		Rule::MissingExamples => examples_relevant(entry.kind) && !example,
 		_ => false,
-	};
-	if missing {
+	}
+}
+
+/// The chosen entries that lack something, by the type or trait they belong to.
+fn group<'a, 'i>(
+	rule: Rule,
+	entries: &BTreeMap<Id, Entry<'a>>,
+	chosen: impl IntoIterator<Item = &'i Id>,
+	scope: &'static str,
+) -> Vec<Finding<'a>> {
+	let mut groups = BTreeMap::<Id, Vec<Undocumented<'a>>>::new();
+	for id in chosen {
+		let entry = &entries[id];
+		if !missing(rule, entry) {
+			continue;
+		}
+		let owner = entry.owner.unwrap_or(*id);
 		let mut paths = entry.paths.clone();
 		paths.sort();
 		paths.dedup();
-		let mut finding = Finding::new(entry.subject.clone(), entry.item);
-		finding.paths = paths;
-		finding.kind = Some(entry.kind);
-		finding.scope = scope;
-		findings.push(finding);
+		let name = (owner != *id).then(|| {
+			let prefix = format!("{}::", entries[&owner].definition);
+			let name = entry.definition.strip_prefix(&prefix);
+			name.unwrap_or(&entry.definition).to_owned()
+		});
+		groups.entry(owner).or_default().push(Undocumented {
+			item: entry.item,
+			kind: entry.kind,
+			name,
+			paths,
+		});
 	}
+	let findings = groups.into_iter().map(|(owner, mut items)| {
+		let owner = &entries[&owner];
+		let line = |item: &Item| item.span.as_ref().map(|span| span.begin);
+		items.sort_by(|a, b| {
+			let key = |part: &Undocumented<'_>| (part.name.is_some(), line(part.item));
+			key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+		});
+		let mut finding = Finding::new(owner.subject.clone(), owner.item);
+		finding.paths.clone_from(&owner.paths);
+		finding.kind = Some(owner.kind);
+		finding.scope = scope;
+		finding.items = items;
+		finding
+	});
+	findings.collect()
 }

@@ -388,7 +388,7 @@ async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resum
         fs::write(policy.staging_root.join("pressure.bin"),vec![0u8;9*1_048_576])?;
         let failed=child.wait_with_output().await?;ensure!(!failed.status.success());ensure!(failed.stdout.len()<65536&&failed.stderr.len()<65536);
         let run_state=broad::read(&mut f.db,run.parse()?).await?;
-        ensure!(run_state.state=="failed"&&run_state.progress.committed_records>=u64::try_from(before).expect("bounded fixture value")&&run_state.progress.committed_records<=u64::try_from(before).expect("bounded fixture value")+1&&run_state.progress.committed_records<12);
+        ensure!(run_state.state==broad::RunState::Failed&&run_state.progress.committed_records>=u64::try_from(before).expect("bounded fixture value")&&run_state.progress.committed_records<=u64::try_from(before).expect("bounded fixture value")+1&&run_state.progress.committed_records<12);
         ensure!(run_state.plan_sha256==plan&&!output.exists()&&!stage.exists());
         ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_ingestion.resource_reservation").fetch_one(&mut f.db).await?==1);
         fs::remove_file(policy.staging_root.join("pressure.bin"))?;f.release_all().await?;
@@ -398,7 +398,7 @@ async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resum
         let mut resumed=scan(&f,&input,&sha,&output,&stage,Some(10));resumed.arg("--resume-run").arg(&run);
         let done=resumed.output().await?;ensure!(done.status.success(),"owned scan failed explicit same-plan resume: {}",String::from_utf8_lossy(&done.stderr));
         let done=broad::read(&mut f.db,run.parse()?).await?;
-        ensure!(done.state=="complete"&&done.progress.committed_records==12&&done.plan_sha256==plan&&serde_json::to_value(&done.plan)?==serde_json::to_value(&run_state.plan)?);
+        ensure!(done.state==broad::RunState::Complete&&done.progress.committed_records==12&&done.plan_sha256==plan&&serde_json::to_value(&done.plan)?==serde_json::to_value(&run_state.plan)?);
         ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_catalog.system_catalog").fetch_one(&mut f.db).await?==12,"zero replay duplicated public identities");
         ensure!(format!("{:x}",Sha256::digest(fs::read(&input)?))==sha&&output.is_dir()&&!stage.exists());
         f.cluster.assert_storage_bound()?;Ok::<_,anyhow::Error>(())

@@ -296,7 +296,7 @@ async fn failed_chunk_rolls_back_then_resume_replays_from_zero_without_duplicate
 	.await?;
 	let failed = latest(&mut db).await?;
 	ensure!(
-		failed.state == "failed"
+		failed.state == broad::RunState::Failed
 			&& failed.progress.committed_records == 3
 			&& !stage.exists()
 			&& !output.exists()
@@ -454,7 +454,7 @@ async fn source_failure_never_certifies_eof_or_discards_committed_prefix() -> Re
 	.await?;
 	let first = latest(&mut db).await?;
 	ensure!(
-		first.state == "failed"
+		first.state == broad::RunState::Failed
 			&& first.progress.committed_records == 0
 			&& body_addresses(&mut db).await?.is_empty()
 	);
@@ -477,7 +477,7 @@ async fn source_failure_never_certifies_eof_or_discards_committed_prefix() -> Re
 	.await?;
 	let failed = latest(&mut db).await?;
 	ensure!(
-		failed.state == "failed"
+		failed.state == broad::RunState::Failed
 			&& failed.progress.committed_records > 0
 			&& !output.exists()
 			&& !stage.exists()

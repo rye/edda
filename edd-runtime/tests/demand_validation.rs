@@ -142,7 +142,7 @@ async fn restricted_demand_insert_requires_typed_bounded_active_intent() -> Resu
 	)
 	.await?;
 	ensure!(
-		receipt.status == "accepted",
+		receipt.status == edd_cache::ReceiptStatus::Accepted,
 		"ordinary positive admission regressed"
 	);
 	// Preserve explicit expiration/history maintenance, including after policy

@@ -8,7 +8,7 @@ mod fixture;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
-use edd_cache::http::DemandClient;
+use edd_cache::{ReceiptStatus, http::DemandClient};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy};
 use edd_test_support::TestDatabase;
 use std::{path::PathBuf, process::Stdio, time::Duration};
@@ -159,7 +159,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 	let (mut first, client) = start(database.name(), &login, &token).await?;
 	let accepted = client.submit(&request).await;
 	ensure!(
-		accepted.status == "accepted",
+		accepted.status == ReceiptStatus::Accepted,
 		"restricted HTTP admission failed: {}",
 		accepted.reason
 	);
@@ -174,7 +174,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 	let (mut second, client) = start(database.name(), &login, &token).await?;
 	let repeated = client.submit(&request).await;
 	ensure!(
-		repeated.status == "coalesced" && repeated.demand_id == accepted.demand_id,
+		repeated.status == ReceiptStatus::Coalesced && repeated.demand_id == accepted.demand_id,
 		"restart lost durable idempotency/context"
 	);
 	// Hold a new admission inside its transaction, confirm that backend state,
@@ -194,7 +194,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 	second.start_kill()?;
 	let _ = tokio::time::timeout(Duration::from_secs(8), second.wait()).await??;
 	ensure!(
-		inflight.await?.status == "unavailable",
+		inflight.await?.status == ReceiptStatus::Unavailable,
 		"crashed uncommitted demand was acknowledged"
 	);
 	wait_backend_exit(&mut admin, &login).await?;
@@ -214,7 +214,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 			.submit(&fixture::request(1000.0, 0.0, "controller-key-0002"))
 			.await
 			.status
-			== "accepted",
+			== ReceiptStatus::Accepted,
 		"rolled-back rate/admission state prevented retry"
 	);
 	third.start_kill()?;

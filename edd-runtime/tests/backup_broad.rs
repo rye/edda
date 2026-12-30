@@ -201,7 +201,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	.await?;
 	sqlx::raw_sql("DROP TRIGGER inject_broad_interruption ON edda_ingestion.broad_scan_run;DROP FUNCTION edda_ingestion.inject_broad_interruption()").execute(&mut db).await?;
 	let partial = latest(&mut db).await?;
-	ensure!(partial.progress.committed_records == 1 && partial.state == "failed");
+	ensure!(partial.progress.committed_records == 1 && partial.state == broad::RunState::Failed);
 	release(&mut db).await?;
 	let complete_input = source_resources.policy.source_root.join("complete.json");
 	let complete_sha = input(&complete_input, &[44])?;
@@ -217,7 +217,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	)
 	.await?;
 	let complete = latest(&mut db).await?;
-	ensure!(complete.state == "complete");
+	ensure!(complete.state == broad::RunState::Complete);
 	sqlx::query("SET timezone='UTC'").execute(&mut db).await?;
 	let complete_before = row(&mut db, complete.id).await?;
 	let selected_before = projection(&mut db).await?;
@@ -310,7 +310,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	let pending = broad::read(&mut restored, partial.id).await?;
 	ensure!(
 		pending.restore_review_required
-			&& pending.state == "failed"
+			&& pending.state == broad::RunState::Failed
 			&& pending.execution_token != partial.execution_token
 			&& pending.fence == partial.fence + 1
 			&& pending.progress == partial.progress
@@ -524,7 +524,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	.await?;
 	let finished = broad::read(&mut restored, partial.id).await?;
 	ensure!(
-		finished.state == "complete"
+		finished.state == broad::RunState::Complete
 			&& finished.progress.committed_records == 2
 			&& finished.progress.committed_chunks == 2
 			&& finished.fence > reviewed.fence

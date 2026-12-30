@@ -8,7 +8,8 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use common::{Extract, body};
 use edd_cache::{
-	AuthScope, admit, configure, refresh_protection, set_pin, status, tick, update_interest,
+	AuthScope, DemandPhase, ReceiptStatus, admit, configure, refresh_protection, set_pin, status,
+	tick, update_interest,
 };
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
 use edd_ingestion::WorkOutcome;
@@ -86,9 +87,9 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	let r = policy::request(0.0, 10.0, "synthetic-key-0001");
 	let first = admit(&mut db, &auth, &r).await?;
 	ensure!(
-		first.status == "accepted"
+		first.status == ReceiptStatus::Accepted
 			&& first.admitted_systems == 2
-			&& first.phase.as_deref() == Some("waiting_for_source")
+			&& first.phase == Some(DemandPhase::WaitingForSource)
 	);
 	ensure!(admit(&mut db, &auth, &r).await?.demand_id == first.demand_id);
 	let contained = admit(
@@ -97,7 +98,7 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 		&policy::request(1.0, 1.0, "synthetic-key-0002"),
 	)
 	.await?;
-	ensure!(contained.status == "coalesced" && contained.demand_id == first.demand_id);
+	ensure!(contained.status == ReceiptStatus::Coalesced && contained.demand_id == first.demand_id);
 	let conflict = admit(
 		&mut db,
 		&auth,
@@ -106,7 +107,7 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	.await?;
 	ensure!(conflict.reason == "idempotency_conflict");
 	ensure!(
-		admit(&mut db, &auth, &r).await?.status == "rate_limited",
+		admit(&mut db, &auth, &r).await?.status == ReceiptStatus::RateLimited,
 		"idempotent retries bypassed per-principal rate cap"
 	);
 	ensure!(
@@ -128,7 +129,7 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 		&policy::request(100.0, 0.0, "synthetic-key-0003"),
 	)
 	.await?;
-	ensure!(next.status == "accepted");
+	ensure!(next.status == ReceiptStatus::Accepted);
 	let rejected = admit(
 		&mut db,
 		&auth,
@@ -315,7 +316,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 		&policy::request(0.0, 0.0, "rehydrate-key-0001"),
 	)
 	.await?;
-	ensure!(admitted.status == "accepted");
+	ensure!(admitted.status == ReceiptStatus::Accepted);
 	complete_work(&mut db, "rehydrate-worker").await?;
 	ensure!(
 		count(
@@ -369,7 +370,7 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 		&policy::request(0.0, 10.0, "pipeline-key-0001"),
 	)
 	.await?;
-	ensure!(receipt.phase.as_deref() == Some("waiting_for_source"));
+	ensure!(receipt.phase == Some(DemandPhase::WaitingForSource));
 	for (id, x) in [(42, 0.0), (43, 1.0)] {
 		let full = Extract::from_system(
 			system(

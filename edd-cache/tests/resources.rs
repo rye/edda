@@ -6,7 +6,9 @@ mod resources;
 #[path = "support/mod.rs"]
 mod support;
 use anyhow::{Result, ensure};
-use edd_cache::{AuthScope, Pause, admit, configure, plan_watermark, tick, update_interest};
+use edd_cache::{
+	AuthScope, Pause, ReceiptStatus, admit, configure, plan_watermark, tick, update_interest,
+};
 use edd_catalog::{
 	read::{SystemSelector, read_body},
 	retention::EvictionTier,
@@ -62,7 +64,10 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 		&support::request(0.0, 0.0, "unconfigured-resource-01"),
 	)
 	.await?;
-	ensure!(denied.status == "rejected_budget" && denied.reason == "resource_policy_unconfigured");
+	ensure!(
+		denied.status == ReceiptStatus::RejectedBudget
+			&& denied.reason == "resource_policy_unconfigured"
+	);
 	let error = raw_demand(&mut db, &p).await.unwrap_err();
 	ensure!(
 		error
@@ -96,7 +101,7 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 		&support::request(0.0, 0.0, "accepted-resource-0001"),
 	)
 	.await?;
-	ensure!(accepted.status == "accepted");
+	ensure!(accepted.status == ReceiptStatus::Accepted);
 	let mut pressure = fixture.policy.clone();
 	pressure.max_staging_bytes = 1;
 	std::fs::write(
@@ -115,7 +120,10 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 		&support::request(1000.0, 0.0, "pressure-resource-0001"),
 	)
 	.await?;
-	ensure!(denied.status == "rejected_budget" && denied.reason == "resource_pressure_latched");
+	ensure!(
+		denied.status == ReceiptStatus::RejectedBudget
+			&& denied.reason == "resource_pressure_latched"
+	);
 	ensure!(
 		raw_demand(&mut db, &p)
 			.await

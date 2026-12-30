@@ -3,8 +3,10 @@ use anyhow::{Context, Result, ensure};
 use edd_domain::{DetailTier, HydrationSuggestion, PositionLy};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+mod state;
 mod status;
 mod token;
+pub use state::{Availability, DemandPhase, DemandState, ReceiptStatus};
 pub use status::DemandStatus;
 use token::Token;
 
@@ -47,11 +49,11 @@ impl DemandRequest {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DemandReceipt {
-	pub status: String,
+	pub status: ReceiptStatus,
 	pub demand_id: Option<String>,
 	pub expires_at: Option<String>,
 	pub reason: String,
-	pub phase: Option<String>,
+	pub phase: Option<DemandPhase>,
 	pub admitted_systems: u32,
 }
 impl DemandReceipt {
@@ -59,17 +61,6 @@ impl DemandReceipt {
 	/// Returns an error if the receipt status and fields are inconsistent or exceed their
 	/// bounds.
 	pub fn validate(&self) -> Result<()> {
-		ensure!(
-			[
-				"accepted",
-				"coalesced",
-				"rate_limited",
-				"rejected_budget",
-				"unavailable"
-			]
-			.contains(&self.status.as_str()),
-			"unknown demand receipt status"
-		);
 		ensure!(
 			!self.reason.is_empty()
 				&& self.reason.len() <= 128
@@ -79,18 +70,7 @@ impl DemandReceipt {
 					.all(|v| v.is_ascii_alphanumeric() || b"_.-".contains(&v)),
 			"invalid bounded receipt reason"
 		);
-		ensure!(
-			self.admitted_systems <= 64
-				&& self.phase.as_deref().is_none_or(|p| [
-					"queued",
-					"waiting_for_source",
-					"processed",
-					"retained",
-					"budget_deferred"
-				]
-				.contains(&p)),
-			"invalid receipt phase/scope"
-		);
+		ensure!(self.admitted_systems <= 64, "invalid receipt scope");
 		if let Some(id) = &self.demand_id {
 			uuid::Uuid::parse_str(id)?;
 		}
@@ -101,8 +81,10 @@ impl DemandReceipt {
 			);
 		}
 		ensure!(
-			!matches!(self.status.as_str(), "accepted" | "coalesced")
-				|| (self.demand_id.is_some() && self.expires_at.is_some()),
+			!matches!(
+				self.status,
+				ReceiptStatus::Accepted | ReceiptStatus::Coalesced
+			) || (self.demand_id.is_some() && self.expires_at.is_some()),
 			"accepted receipt lacks identity/expiry"
 		);
 		Ok(())
@@ -114,7 +96,7 @@ impl DemandReceipt {
 	#[must_use]
 	pub fn refused(refusal: Refusal, reason: &str) -> Self {
 		Self {
-			status: refusal.status().into(),
+			status: refusal.status(),
 			demand_id: None,
 			expires_at: None,
 			reason: reason.into(),
@@ -134,11 +116,11 @@ pub enum Refusal {
 	Unavailable,
 }
 impl Refusal {
-	fn status(self) -> &'static str {
+	fn status(self) -> ReceiptStatus {
 		match self {
-			Self::Budget => "rejected_budget",
-			Self::RateLimited => "rate_limited",
-			Self::Unavailable => "unavailable",
+			Self::Budget => ReceiptStatus::RejectedBudget,
+			Self::RateLimited => ReceiptStatus::RateLimited,
+			Self::Unavailable => ReceiptStatus::Unavailable,
 		}
 	}
 }

@@ -6,7 +6,7 @@ use axum::{
 	http::{Request, StatusCode},
 };
 use edd_cache::{
-	AuthScope,
+	AuthScope, ReceiptStatus,
 	http::{self, DemandClient},
 };
 use edd_domain::CommanderId;
@@ -25,7 +25,7 @@ async fn clients_reject_credential_urls_and_protected_network_downgrades() {
 			.submit(&policy::request(0.0, 0.0, "synthetic-key-0001"))
 			.await
 			.status,
-		"unavailable"
+		ReceiptStatus::Unavailable
 	);
 }
 #[tokio::test]
@@ -74,7 +74,7 @@ async fn authenticated_demand_scope_is_server_bound_and_failure_is_a_receipt() -
 	ensure!(response.status() == StatusCode::OK);
 	let receipt: edd_cache::DemandReceipt =
 		serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
-	ensure!(receipt.status == "accepted");
+	ensure!(receipt.status == ReceiptStatus::Accepted);
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton")
 		.execute(&mut db)
 		.await?;
@@ -112,7 +112,8 @@ async fn authenticated_demand_scope_is_server_bound_and_failure_is_a_receipt() -
 	let receipt: edd_cache::DemandReceipt =
 		serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
 	ensure!(
-		receipt.status == "unavailable" && receipt.reason == "demand_store_unavailable",
+		receipt.status == ReceiptStatus::Unavailable
+			&& receipt.reason == "demand_store_unavailable",
 		"store failure lost typed degraded receipt"
 	);
 	Ok(())

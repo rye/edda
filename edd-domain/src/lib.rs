@@ -14,6 +14,8 @@ mod interest;
 pub use interest::CoarseInterest;
 mod hydration;
 pub use hydration::{DetailTier, HydrationSuggestion};
+mod work;
+pub use work::WorkState;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct PositionLy {

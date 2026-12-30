@@ -1,15 +1,16 @@
 //! Narrow cross-owner SQL capabilities. No source paths/manifests cross this port.
 use crate::{Request, lock};
 use anyhow::{Result, ensure};
-use edd_domain::SystemId;
+use edd_domain::{SystemId, WorkState};
 use serde::Deserialize;
-use sqlx::{Connection, PgConnection, Row, types::Json};
+use serde_json::Value;
+use sqlx::{Connection, PgConnection, types::Json};
 
 /// The job that an interest was attached to.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct InterestReceipt {
 	pub job_id: String,
-	pub work_state: String,
+	pub work_state: WorkState,
 	/// The highest priority among those who still want it. It no longer changes once the
 	/// job runs.
 	pub priority: u32,
@@ -74,21 +75,25 @@ pub async fn retain_interest_jobs(db: &mut PgConnection, key: &str, ids: &[Strin
 		.await?;
 	Ok(())
 }
+/// The states of those jobs that exist.
+///
 /// # Errors
 /// Returns an error if there are too many identifiers, a job identifier is invalid, or the
 /// query fails.
-pub async fn work_states(db: &mut PgConnection, ids: &[String]) -> Result<Vec<(String, String)>> {
+pub async fn work_states(db: &mut PgConnection, ids: &[String]) -> Result<Vec<WorkState>> {
 	ensure!(ids.len() <= 64, "work read exceeds bound");
 	for id in ids {
 		uuid::Uuid::parse_str(id)?;
 	}
-	Ok(sqlx::query("SELECT * FROM edda_ingestion.work_states($1)")
-		.bind(ids)
-		.fetch_all(db)
-		.await?
-		.into_iter()
-		.map(|r| (r.get("id"), r.get("state")))
-		.collect())
+	let states: Vec<String> =
+		sqlx::query_scalar("SELECT state FROM edda_ingestion.work_states($1)")
+			.bind(ids)
+			.fetch_all(db)
+			.await?;
+	let states = states.into_iter().map(Value::String);
+	Ok(states
+		.map(serde_json::from_value)
+		.collect::<Result<_, _>>()?)
 }
 pub(crate) async fn refresh(db: &mut PgConnection) -> Result<()> {
 	sqlx::query("SELECT edda_ingestion.refresh_work_interests()")

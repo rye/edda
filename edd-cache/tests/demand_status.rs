@@ -12,7 +12,8 @@ use axum::{
 	http::{Request, StatusCode},
 };
 use edd_cache::{AuthScope, http::DemandClient};
-use edd_cache_client::DemandStatus;
+use edd_cache_client::{Availability, DemandPhase, DemandState, DemandStatus};
+use edd_domain::WorkState;
 use edd_test_support::TestDatabase;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -113,11 +114,14 @@ async fn status_is_principal_bound_readonly_and_available_while_admission_is_deg
 	let found = own.status(id).await;
 	found.validate()?;
 	ensure!(
-		found.status == "available"
+		found.status == Availability::Available
 			&& found.demand_id.as_deref() == Some(id)
-			&& found.phase.as_deref() == Some("waiting_for_source")
+			&& found.phase == Some(DemandPhase::WaitingForSource)
 	);
-	ensure!(found.admitted_systems == 1 && found.work_counts.get("waiting_for_source") == Some(&1));
+	ensure!(
+		found.admitted_systems == 1
+			&& found.work_counts.get(&WorkState::WaitingForSource) == Some(&1)
+	);
 	let hidden = foreign.status(id).await;
 	let absent = foreign.status(&uuid::Uuid::new_v4().to_string()).await;
 	ensure!(
@@ -127,7 +131,7 @@ async fn status_is_principal_bound_readonly_and_available_while_admission_is_deg
 	let denied = DemandClient::new(&base, OTHER.into(), true)?
 		.status(id)
 		.await;
-	ensure!(denied.status == "unavailable" && denied.demand_id.is_none());
+	ensure!(denied.status == Availability::Unavailable && denied.demand_id.is_none());
 	// Status never expires/refills/rechecks/adopts intent. It reports effective
 	// expiry without repairing persisted state or consuming rate budget.
 	sqlx::query("UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '1 second'")
@@ -138,7 +142,9 @@ async fn status_is_principal_bound_readonly_and_available_while_admission_is_deg
 		.await?;
 	let before: Value = sqlx::query_scalar("SELECT jsonb_build_object('demand',(SELECT jsonb_agg(to_jsonb(d)) FROM edda_cache.demand d),'rate',(SELECT jsonb_agg(to_jsonb(r)) FROM edda_cache.principal_rate r))").fetch_one(&mut db).await?;
 	let expired = own.status(id).await;
-	ensure!(expired.status == "available" && expired.state.as_deref() == Some("expired"));
+	ensure!(
+		expired.status == Availability::Available && expired.state == Some(DemandState::Expired)
+	);
 	let text = serde_json::to_string(&expired)?;
 	for private in [
 		"principal-one",
@@ -167,7 +173,10 @@ fn bounded_status_dto_rejects_unknown_work_and_metadata_on_absent_receipts() -> 
 	value.demand_id = Some(uuid::Uuid::new_v4().to_string());
 	ensure!(value.validate().is_err());
 	let mut value = DemandStatus::unavailable("demand_store_unavailable");
-	value.work_counts.insert("private_source_path".into(), 1);
+	value.work_counts.insert(WorkState::Queued, 1);
 	ensure!(value.validate().is_err());
+	let mut value = serde_json::to_value(DemandStatus::not_found())?;
+	value["work_counts"]["private_source_path"] = 1.into();
+	ensure!(serde_json::from_value::<DemandStatus>(value).is_err());
 	Ok(())
 }

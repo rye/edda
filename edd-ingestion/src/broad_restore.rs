@@ -1,6 +1,6 @@
 //! Explicit offline snapshot/recovery of private Broad progress. No file access,
 //! reservations, scan execution, schema migration or service grants occur here.
-use crate::broad::{self, Run};
+use crate::broad::{self, Run, RunState};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -95,7 +95,8 @@ fn validate_run(run: &Run, eof: bool, source_bytes: Option<i64>) -> Result<()> {
 		run.fence > 0
 			&& run.resume_resource_policy_revision.is_none_or(|v| v > 0)
 			&& (!run.restore_review_required
-				|| (run.state == "failed" && run.resume_resource_policy_revision.is_none()))
+				|| (run.state == RunState::Failed
+					&& run.resume_resource_policy_revision.is_none()))
 			&& p.committed_records <= limits.max_records
 			&& p.committed_chunks <= p.committed_records
 			&& p.admitted_systems <= limits.max_detail_systems
@@ -111,13 +112,12 @@ fn validate_run(run: &Run, eof: bool, source_bytes: Option<i64>) -> Result<()> {
 		"Broad snapshot progress exceeds its frozen plan"
 	);
 	ensure!(
-		match run.state.as_str() {
-			"complete" =>
+		match run.state {
+			RunState::Complete =>
 				eof && source_bytes
 					.and_then(|n| u64::try_from(n).ok())
 					.is_some_and(|n| n <= limits.max_input_bytes),
-			"running" | "failed" => !eof && source_bytes.is_none(),
-			_ => false,
+			RunState::Running | RunState::Failed => !eof && source_bytes.is_none(),
 		},
 		"Broad snapshot EOF/state metadata differs"
 	);
@@ -147,11 +147,10 @@ async fn snapshot_inner(db: &mut PgConnection) -> Result<Snapshot> {
 		validate_run(&run, row.get("verified_eof"), row.get("source_bytes"))?;
 		hash.update(row.get::<String, _>("hash").as_bytes());
 		result.runs += 1;
-		match run.state.as_str() {
-			"running" => result.running += 1,
-			"failed" => result.failed += 1,
-			"complete" => result.complete += 1,
-			_ => unreachable!(),
+		match run.state {
+			RunState::Running => result.running += 1,
+			RunState::Failed => result.failed += 1,
+			RunState::Complete => result.complete += 1,
 		}
 	}
 	hash.update(result.runs.to_be_bytes());
@@ -229,7 +228,7 @@ pub async fn review_restored(
 	let mut tx = scope(db).await?;
 	let result=tokio::time::timeout(Duration::from_secs(10),async {
         let run=broad::read(&mut tx,id).await?;
-        ensure!(run.restore_review_required && run.state=="failed" && run.fence==expected_fence && run.plan_sha256==expected_plan_sha256,"Broad restore marker/fence/plan compare-and-swap differs");
+        ensure!(run.restore_review_required && run.state==RunState::Failed && run.fence==expected_fence && run.plan_sha256==expected_plan_sha256,"Broad restore marker/fence/plan compare-and-swap differs");
         let held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE id=$1::pg_catalog.text::pg_catalog.uuid)").bind(run.execution_token.to_string()).fetch_one(&mut *tx).await?;
         ensure!(!held,"Broad restore review refuses an outstanding execution commitment");
         let admission=crate::resource_admission(&mut tx, crate::ResourceGrowth::default()).await?;

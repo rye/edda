@@ -1,8 +1,10 @@
 //! Durable admission, reconciliation and demand history.
 use super::{
 	AuthScope, Connection, DemandReceipt, DemandRequest, PgConnection, Policy, Refusal, Result,
-	Row, Value, cache_data, digest, ensure, json, lock, read_policy,
+	Row, Value, cache_data, digest, ensure, json, lock, named, read_policy,
 };
+use edd_cache_client::{DemandPhase, ReceiptStatus};
+use edd_domain::WorkState;
 use std::time::Duration;
 pub(super) async fn withdraw_demand_interests(db: &mut PgConnection, ids: &[String]) -> Result<()> {
 	sqlx::query("SELECT edda_cache.withdraw_demand_interests($1)")
@@ -25,15 +27,19 @@ pub(super) fn request_hash(request: &DemandRequest) -> Result<String> {
 	clippy::cast_sign_loss,
 	reason = "system_count is PostgreSQL cardinality of the stored array"
 )]
-pub(super) fn receipt(row: &sqlx::postgres::PgRow, status: &str, reason: &str) -> DemandReceipt {
-	DemandReceipt {
-		status: status.into(),
+pub(super) fn receipt(
+	row: &sqlx::postgres::PgRow,
+	status: ReceiptStatus,
+	reason: &str,
+) -> Result<DemandReceipt> {
+	Ok(DemandReceipt {
+		status,
 		demand_id: Some(row.get("id")),
 		expires_at: Some(row.get("expiry")),
 		reason: reason.into(),
-		phase: Some(row.get("phase")),
+		phase: Some(named(row, "phase")?),
 		admitted_systems: row.get::<i32, _>("system_count") as u32,
-	}
+	})
 }
 pub(super) async fn demand_row(db: &mut PgConnection, id: &str) -> Result<sqlx::postgres::PgRow> {
 	Ok(sqlx::query("SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count FROM edda_cache.demand WHERE id=$1").bind(id).fetch_one(db).await?)
@@ -123,15 +129,15 @@ async fn decide(
 				"idempotency_conflict",
 			));
 		}
-		return Ok(receipt(
+		return receipt(
 			&row,
-			"coalesced",
+			ReceiptStatus::Coalesced,
 			if row.get::<String, _>("state") == "active" {
 				"existing_intent"
 			} else {
 				"intent_expired"
 			},
-		));
+		);
 	}
 	let scopes=sqlx::query("SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count FROM edda_cache.demand WHERE principal_id=$1 AND state='active' AND expires_at>clock_timestamp() ORDER BY created_at LIMIT 65").bind(scope.principal()).fetch_all(&mut *db).await?;
 	for row in &scopes {
@@ -141,7 +147,7 @@ async fn decide(
 		{
 			let id: String = row.get("id");
 			bind_key(db, scope, &key, &hash, &id).await?;
-			return Ok(receipt(row, "coalesced", "contained_scope"));
+			return receipt(row, ReceiptStatus::Coalesced, "contained_scope");
 		}
 	}
 	if scopes.len() >= policy.max_active_per_principal as usize {
@@ -199,14 +205,14 @@ async fn decide(
 		.map(|s| s.address.to_string())
 		.collect::<Vec<_>>();
 	sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,$2,$3,$4,$5,$6,$7,($8::text[])::numeric[],$9,clock_timestamp()+($10::double precision*interval '1 second'),'active',$11)")
-        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(i64::try_from(reserved)?).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){"waiting_for_source"}else{"queued"}).execute(&mut *db).await?;
+        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(i64::try_from(reserved)?).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){DemandPhase::WaitingForSource}else{DemandPhase::Queued}.as_str()).execute(&mut *db).await?;
 	bind_key(db, scope, &key, &hash, &id).await?;
 	reconcile_demand(db, &id).await?;
-	Ok(receipt(
+	receipt(
 		&demand_row(db, &id).await?,
-		"accepted",
+		ReceiptStatus::Accepted,
 		"bounded_intent_admitted",
-	))
+	)
 }
 async fn demanded_systems(
 	db: &mut PgConnection,
@@ -273,22 +279,19 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 	.await?;
 	let states = edd_ingestion::work_states(db, &jobs).await?;
 	let phase = if resource_deferred {
-		"budget_deferred"
+		DemandPhase::BudgetDeferred
 	} else if states.is_empty() {
-		"waiting_for_source"
-	} else if states.iter().all(|(_, s)| s == "complete") {
-		"processed"
-	} else if states
-		.iter()
-		.any(|(_, s)| matches!(s.as_str(), "queued" | "leased" | "retry_wait"))
-	{
-		"queued"
+		DemandPhase::WaitingForSource
+	} else if states.iter().all(|state| *state == WorkState::Complete) {
+		DemandPhase::Processed
+	} else if states.iter().any(|state| state.is_under_way()) {
+		DemandPhase::Queued
 	} else {
-		"waiting_for_source"
+		DemandPhase::WaitingForSource
 	};
 	sqlx::query("UPDATE edda_cache.demand SET phase=$2,checked_at=clock_timestamp() WHERE id=$1")
 		.bind(id)
-		.bind(phase)
+		.bind(phase.as_str())
 		.execute(db)
 		.await?;
 	Ok(())

@@ -39,7 +39,7 @@ pub(crate) const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
 	WHEN t.large_pads > 0 THEN 3 WHEN t.medium_pads > 0 THEN 2 WHEN t.small_pads > 0 THEN 1 END";
 
 // The numbers are those of `LARGEST_PAD`. A doc comment would get into the schema.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Pad {

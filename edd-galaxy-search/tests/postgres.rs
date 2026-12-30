@@ -12,13 +12,13 @@ use edd_galaxy_search::{
 	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, Checkpoint, DEFAULT_TIME, Execution,
 	FarmingOrder, Found, HistorySearch, HotspotAnswer, HotspotSearch, MarketFound, MarketOrder,
 	MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, SearchError,
-	Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
-	find_bodies, find_changes, find_hotspot_rings, find_hotspots, find_markets,
-	find_material_farms, find_materials, find_stations, find_systems, find_systems_with_execution,
-	find_trades,
+	Side, SignalFilter, StationId, StationRead, StationSearch, SystemRead, SystemSearch,
+	TradeSearch, Trader, find_bodies, find_changes, find_hotspot_rings, find_hotspots,
+	find_markets, find_material_farms, find_materials, find_stations, find_systems,
+	find_systems_with_execution, find_trades,
 	governor::{Account, Decision, Limits, Outcome, Shadow},
-	list_terms, positions, read_batch, read_history, read_station, read_system, read_systems,
-	search_hotspots,
+	list_terms, positions, read_batch, read_history, read_station, read_station_facts, read_system,
+	read_systems, search_hotspots,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -955,6 +955,17 @@ async fn reads_give_everything() -> Result<()> {
 	assert_eq!(port["prohibited"], json!(["Slaves"]));
 	assert_eq!(port["ships"], json!(["Anaconda"]));
 	assert_eq!(port["modules"][0]["class"], 5);
+	let facts = read_station_facts(db, StationId::new(1000)).await?;
+	let facts = facts.context("a station")?;
+	assert_eq!(facts.largest_pad, Some(Pad::Large));
+	// The same station without its goods.
+	let request = StationRead {
+		id: request.id,
+		..StationRead::default()
+	};
+	let port = read_station(db, &request).await?.context("a station")?;
+	assert_eq!(serde_json::to_value(facts)?, port);
+	assert_eq!(read_station_facts(db, StationId::new(5)).await?, None);
 	let nobody = StationRead {
 		id: "5".into(),
 		..StationRead::default()

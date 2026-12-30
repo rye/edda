@@ -79,7 +79,8 @@ pub use opportunity::{
 	find_opportunities, find_opportunities_at,
 };
 pub use place::{
-	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,
+	Place, StationRead, SystemRead, locate, positions, read_station, read_station_facts,
+	read_system, read_systems,
 };
 pub use resume::{
 	Checkpoint, DataVersion, Execution, Obstacle, RESUMABLE_KINDS, data_version, obstacle,

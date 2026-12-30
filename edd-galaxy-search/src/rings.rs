@@ -222,7 +222,7 @@ pub(crate) fn best_sell(markets: Option<&MarketFound>, now: DateTime<Utc>) -> (S
 				"largest_pad": station.largest_pad},
 			"sell_price": row.sell_price,
 			"demand": row.demand,
-			"distance_ly": station.distance_ly,
+			"distance_ly": row.distance_ly,
 			"market_at": station.market_at,
 			"age_hours": age_hours,
 			"technology_broker": row.technology_broker,

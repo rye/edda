@@ -1,11 +1,18 @@
 //! Typed version of the flat response of the market search.
-use crate::{BrokerSummary, Found, StationFacts, station::Shape};
+use crate::{BrokerSummary, Found, Measurement, StationFacts, station::Shape};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 const SHAPE: Shape = Shape {
 	name: "market",
-	offer: &["commodity", "buy_price", "sell_price", "supply", "demand"],
+	offer: &[
+		"distance_ly",
+		"commodity",
+		"buy_price",
+		"sell_price",
+		"supply",
+		"demand",
+	],
 	mismatch: "market row shape mismatch",
 	undecoded: "decode market fields",
 };
@@ -17,6 +24,8 @@ pub struct MarketRow {
 	/// The station. Its `market_at` says when these prices were reported.
 	#[serde(flatten)]
 	pub station: StationFacts,
+	/// Distance from the search center, rounded to hundredths of light-years.
+	pub distance_ly: Measurement,
 	/// Commodity display name (or symbol if unnamed).
 	pub commodity: String,
 	/// Credits that the station asks for a ton, or 0 if it does not sell.

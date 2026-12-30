@@ -37,6 +37,22 @@ such values an enum whose names are the stored or sent ones: `sqlx::Type` with
 `type_name = "text"` for a column, read with `try_get` so that an unknown value is
 an error, and `Serialize` for an answer. Test that the text stays the same.
 
+Those enums are only for values that Eddington itself defines, such as its states,
+kinds and file formats. The game, EDDN, Spansh and EDSM add ships, materials,
+commodities, modules, services, station and body types, ranks and event kinds with
+any update, and nobody announces them. For such a value:
+
+- Keep the text that the source gave. `edd_galaxy_model::vocabulary::Code` is the
+  pattern: `Known` for a value in the vocabulary, `New` with the text for any other, and
+  a store gives the new one a code. Use an enum only for the values that the program
+  acts on, next to a case for the rest.
+- An unknown value costs at most that value. It must not refuse the event, message,
+  system or file around it, or stop an import, a queue or a checkpoint.
+- Do not use `deny_unknown_fields` on what a source sends. Compare versions of the game
+  or of a format with "at least", and hold what can't be read yet instead of dropping it.
+- Let a request name a value that only the store knows, as `edd_galaxy_search` does.
+- Test with an invented value, such as `NewThing`.
+
 In the JSON report, `declaration` shows the item, and `returned_by` the
 functions that return a type with JSON in it. Types that callers only pass in are
 not reported. `callers` lists the files of other packages that seem to use an item.
@@ -90,4 +106,15 @@ only when that is authorized:
 | `DemandClient::new`, `InterestClient::new` (`allow_loopback_http`), `edd_reader_client::server_url` (`allow_insecure_http`) | `switch-arguments` | They carry a setting with the same name. | A second setting next to it. |
 | `edd_runtime::storage` (`exact_catalog_counts`), `Accounts::link_commander` (`is_added`), `CellSum::add` (`populated`) | `switch-arguments` | They carry a command-line option, a check box, and a property of a system. | A caller passes a literal. |
 | `edd_galaxy_model::vocabulary` (`lists::*`) | `glob-reexports` | The module has nothing but the vocabularies and the list of all of them. | Anything else in that module. |
+| `Plan.selection` in `edd_ingestion::broad` | `untyped-json` | Its type belongs to `edd-cache`, which depends on `edd-ingestion`, and the hash of a plan covers its text. | The type of the selection moves to a crate below both. |
+| `edd_prepared_source::ManifestDocument` and `PreparedSource` (`manifest`) | `untyped-json` | Three versions of the format are accepted, the catalog stores every key, and the exact bytes identify a source. Functions of the crate read what several callers need. | Two crates check the same key on their own. |
+| `edd_private_journal::verify_archive_mirror` | `untyped-json` | A backup stores the report, and a restore compares all of it. | A caller decides from more than `present`. |
+| Reports of commands and roles (`execute`, `status`, `configure…` and similar in `edd-cache`, `edd-catalog`, `edd-collector`, `edd-commander`, `edd-ingestion` and `edd-runtime`) | `untyped-json` | Callers print the report or send it on. | Rust code reads a key of it. |
+| `edd_galaxy_search::qualify::Candidate::read` (error `Reason`) | `weak-errors` | The reason is one of the outcomes that callers record in a `Decision`. | A caller reports it as a failure. |
+| Seconds in `edd_catalog::retention::replace_guards` and the leases and reservations of `edd-ingestion` | `plain-durations` | They are whole seconds for a database function, which checks their range. | One of them is used in Rust arithmetic. |
+| `max_seconds` in `edd_commander` (`prepare_api`, `bootstrap_archive`, `replay_generation`) | `plain-durations` | It carries a command-line option with the same name and range. | A caller calculates it. |
+| `Site::as_of_time` (`millis`) in `edd_commander_state` | `plain-durations` | It is a point in time, not a duration. | None. |
+| Text about the state of something in answers, such as `SourceRegistration::state` and `MaterialCoverage::status` | `text-values` | One place writes it and callers pass it on. | Code decides something from it. |
+| `edd_galaxy_model::report::SystemReport`, `edd_commander_state::body_scans::Findings` | `private-fields` | Plain data without a rule between the fields. | A combination of fields that must not occur. |
+| Pairs such as parser and reducer, collector and stream, generation and revision, source and staging bytes, and coordinates | `swappable-arguments` | Callers pass variables or fields with the same names, and most functions check the pair. | A pair was swapped, or a caller passes literals that look alike. |
 | `edd_collector` answers of the server (`status`) | `text-values` | A collector has to understand a newer server, so an unknown status is no error. | Versioned answers. |

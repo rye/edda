@@ -95,6 +95,12 @@ pub(super) fn load(credentials: &mut Credentials, path: &Path) -> Result<()> {
 		.context("credential overlap requires a usable server clock")?;
 	install(credentials, document, now, monotonic)
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Audience {
+	Collector,
+	Reader,
+	Interest,
+}
 fn install(
 	credentials: &mut Credentials,
 	document: Document,
@@ -120,9 +126,9 @@ fn install(
 	// Prepare every entry before modifying the live credential snapshot.
 	let mut prepared = Vec::new();
 	for (audience, entry) in [
-		("collector", document.collector),
-		("reader", document.reader),
-		("interest", document.interest),
+		(Audience::Collector, document.collector),
+		(Audience::Reader, document.reader),
+		(Audience::Interest, document.interest),
 	] {
 		let Some(entry) = entry else { continue };
 		ensure!(
@@ -139,7 +145,7 @@ fn install(
 			remaining <= MAX_GRACE,
 			"previous credential expiry exceeds the 24-hour overlap bound"
 		);
-		if audience == "interest" {
+		if audience == Audience::Interest {
 			ensure!(
 				credentials.interest.is_some(),
 				"previous interest credential cannot enable a disabled audience"
@@ -176,14 +182,13 @@ fn install(
 	}
 	for (audience, previous) in prepared {
 		match audience {
-			"collector" => credentials.collector.previous = Some(previous),
-			"reader" => credentials.reader.previous = Some(previous),
-			"interest" => {
+			Audience::Collector => credentials.collector.previous = Some(previous),
+			Audience::Reader => credentials.reader.previous = Some(previous),
+			Audience::Interest => {
 				if let Some(interest) = &mut credentials.interest {
 					interest.previous = Some(previous);
 				}
 			}
-			_ => unreachable!(),
 		}
 	}
 	Ok(())

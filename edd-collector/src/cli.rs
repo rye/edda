@@ -160,8 +160,8 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		return Ok(());
 	}
 	// Pairing replaces the credential, so it need not be readable.
-	let mut access = if args.pair {
-		Access::Unpaired
+	let access = if args.pair {
+		None
 	} else {
 		Access::load(&args)?
 	};
@@ -179,7 +179,9 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	store.enroll(&args.collector_id)?;
 	// Keep SIGINTs received between cancellable operations pending for the next wait.
 	let mut interrupt = listen_for_interrupt().context("register collector interrupt handler")?;
-	if matches!(access, Access::Unpaired) {
+	let access = if let Some(access) = access {
+		access
+	} else {
 		ensure!(
 			args.pair || !args.once,
 			"the collector isn't paired: run it once with --pair, or set token_file"
@@ -200,8 +202,8 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		if args.pair {
 			return Ok(());
 		}
-		access = Access::Paired(token);
-	}
+		Access::Paired(token)
+	};
 	eprintln!(
 		"collector ready; stream={}, pending={}",
 		store.state.stream_id,

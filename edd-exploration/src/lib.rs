@@ -113,6 +113,14 @@ fn address(v: Option<&Value>) -> Option<String> {
 	}
 }
 
+/// What a journal event about one body tells.
+enum BodyEvent {
+	Scan,
+	Signals,
+	/// The commander mapped the body.
+	Mapped,
+}
+
 impl ExplorationState {
 	#[must_use]
 	pub fn footfalls(&self, address: &str, visit: u64, name: Option<String>) -> FootfallReport {
@@ -248,12 +256,12 @@ impl ExplorationState {
 			}
 			return;
 		}
-		if !matches!(
-			kind,
-			"Scan" | "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete"
-		) {
-			return;
-		}
+		let kind = match kind {
+			"Scan" => BodyEvent::Scan,
+			"FSSBodySignals" | "SAASignalsFound" => BodyEvent::Signals,
+			"SAAScanComplete" => BodyEvent::Mapped,
+			_ => return,
+		};
 		let Some(body_id) = event.get("BodyID").and_then(Value::as_u64) else {
 			return;
 		};
@@ -272,7 +280,7 @@ impl ExplorationState {
 			.and_then(Value::as_str)
 			.map(str::to_owned);
 		match kind {
-			"Scan" => {
+			BodyEvent::Scan => {
 				body.landable = event.get("Landable").and_then(Value::as_bool);
 				body.was_mapped = event.get("WasMapped").and_then(Value::as_bool);
 				body.was_discovered = event.get("WasDiscovered").and_then(Value::as_bool);
@@ -281,7 +289,7 @@ impl ExplorationState {
 				body.landable_observed_at.clone_from(&observed_at);
 				body.footfall_observed_at.clone_from(&observed_at);
 			}
-			"FSSBodySignals" | "SAASignalsFound" => {
+			BodyEvent::Signals => {
 				// Missing/empty signal rows are not an explicit assertion of zero.
 				if let Some(signals) = event.get("Signals").and_then(Value::as_array) {
 					let biology = signals.iter().find(|s| {
@@ -295,8 +303,7 @@ impl ExplorationState {
 					}
 				}
 			}
-			"SAAScanComplete" => body.mapped_by_commander = true,
-			_ => unreachable!(),
+			BodyEvent::Mapped => body.mapped_by_commander = true,
 		}
 		body.observed_at = observed_at;
 		body.source_sequence = sequence;

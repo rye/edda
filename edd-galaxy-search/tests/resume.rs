@@ -192,7 +192,15 @@ impl Search {
 					.await
 				}
 				Self::Stations(search) => {
-					find_stations_with_execution(db, search, near, time, &mut execution).await
+					let found =
+						find_stations_with_execution(db, search, near, time, &mut execution)
+							.await?;
+					// The rows are compared as callers get them.
+					Ok(Found {
+						rows: values(&found.rows).map_err(anyhow::Error::from)?,
+						search_complete: found.search_complete,
+						searched_radius_ly: found.searched_radius_ly,
+					})
 				}
 				Self::Markets(search) => {
 					let found =

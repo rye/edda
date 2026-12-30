@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn search(fields: Value) -> TourSearch {
 	let mut request = json!({"aim": "payday", "minutes": 90, "rules": {"jump_range_ly": 50}});

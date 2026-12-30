@@ -1,7 +1,7 @@
 //! Searches that pair a place to collect something with a place to bring it.
 use crate::{
-	BodyOrder, BodySearch, Found, MarketFound, MarketSearch, MaterialFilter, Near, SearchError,
-	Side, SignalFilter, StationSearch, Trader,
+	BodyOrder, BodySearch, Found, MarketFound, MarketSearch, MaterialFilter, Near, Place,
+	SearchError, Side, SignalFilter, StationSearch, Trader,
 	body::material,
 	farming, find_bodies, find_markets, find_stations, measure,
 	place::locate,
@@ -9,11 +9,12 @@ use crate::{
 	rings::{self, SellCoverage},
 };
 use anyhow::Result;
+use edd_galaxy_model::address::SystemAddress;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::{
-	collections::HashMap,
+	collections::{HashMap, hash_map::Entry},
 	time::{Duration, Instant},
 };
 
@@ -180,19 +181,22 @@ pub async fn find_hotspot_rings(
 		min_count: search.min_count,
 		ring_classes: &search.ring_classes,
 	};
-	let mut found_rings = rings::rings(&found.rows, &wanted, near.limit);
+	let mut found_rings = rings::rings(&found.rows, &wanted, near.limit)?;
 	let markets = hotspot_markets(search);
 	// One search for a buyer for each system, in the order of its best ring.
-	let mut systems: Vec<(&str, [f64; 3])> = Vec::new();
+	let mut systems: Vec<Place> = Vec::new();
 	for ring in &found_rings {
-		if !systems.iter().any(|(address, _)| *address == ring.address) {
-			systems.push((&ring.address, ring.position_ly));
+		if !systems
+			.iter()
+			.any(|system| system.address == ring.system.address)
+		{
+			systems.push(ring.system);
 		}
 	}
-	let mut sells: HashMap<String, Value> = HashMap::new();
+	let mut sells: HashMap<SystemAddress, Value> = HashMap::new();
 	let mut coverage = SellCoverage::new();
 	let now = chrono::Utc::now();
-	for (done, (address, center)) in systems.iter().enumerate() {
+	for (done, system) in systems.iter().enumerate() {
 		let left = time.saturating_sub(start.elapsed());
 		let markets = if left < crate::near::MIN_SHELL_TIME {
 			measure::skipped();
@@ -203,7 +207,7 @@ pub async fn find_hotspot_rings(
 			let share = left / u32::try_from(systems.len() - done).unwrap_or(u32::MAX);
 			let share = share.max(2 * crate::near::MIN_SHELL_TIME).min(left);
 			let around = Near {
-				center: *center,
+				center: system.position_ly,
 				radius_ly: sell_radius,
 				limit: 1,
 			};
@@ -211,10 +215,13 @@ pub async fn find_hotspot_rings(
 		};
 		let (status, sell) = rings::best_sell(markets.as_ref(), now);
 		coverage.count(status);
-		sells.insert((*address).to_owned(), sell);
+		sells.insert(system.address, sell);
 	}
 	for ring in &mut found_rings {
-		ring.row["sell"] = sells.get(&ring.address).cloned().unwrap_or(Value::Null);
+		ring.row["sell"] = sells
+			.get(&ring.system.address)
+			.cloned()
+			.unwrap_or(Value::Null);
 	}
 	Ok(HotspotRings {
 		rings: found_rings.into_iter().map(|ring| ring.row).collect(),
@@ -352,28 +359,26 @@ async fn collect(
 		material_trader: Some(Trader::Raw),
 		..search.station.clone()
 	};
-	let mut traders: HashMap<String, Value> = HashMap::new();
+	let mut traders: HashMap<SystemAddress, Value> = HashMap::new();
 	for row in &mut found.rows {
-		let system = &row["system"];
-		let address = system["address"].as_str().unwrap_or_default().to_owned();
-		if !traders.contains_key(&address) {
-			let at = |axis: usize| system["position_ly"][axis].as_f64().unwrap_or_default();
-			let around = Near {
-				center: [at(0), at(1), at(2)],
-				radius_ly: search.max_trader_ly,
-				limit: 1,
-			};
-			let left = time.saturating_sub(start.elapsed());
-			let trader = find_stations(db, &stations, &around, left).await?;
-			traders.insert(
-				address.clone(),
-				json!({
+		let system = Place::of_row(&row["system"])?;
+		let trader = match traders.entry(system.address) {
+			Entry::Occupied(known) => known.into_mut(),
+			Entry::Vacant(unknown) => {
+				let around = Near {
+					center: system.position_ly,
+					radius_ly: search.max_trader_ly,
+					limit: 1,
+				};
+				let left = time.saturating_sub(start.elapsed());
+				let trader = find_stations(db, &stations, &around, left).await?;
+				unknown.insert(json!({
 					"station": trader.rows.into_iter().next(),
 					"search_complete": trader.search_complete,
-				}),
-			);
-		}
-		row["raw_material_trader"] = traders[&address].clone();
+				}))
+			}
+		};
+		row["raw_material_trader"] = trader.clone();
 	}
 	Ok(found)
 }

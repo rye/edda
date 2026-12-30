@@ -10,9 +10,9 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_search::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, CarrierMaterialSearch,
-	DEFAULT_TIME, Found, MarketFound, MarketOrder, MarketSearch, ModuleFilter, Near, Pad,
-	SearchError, Side, StationBroker, StationSearch, find_carrier_materials, find_markets,
-	find_stations,
+	DEFAULT_TIME, MarketFound, MarketOrder, MarketSearch, Measurement, ModuleFilter, Near, Pad,
+	SearchError, Side, StationBroker, StationFound, StationRow, StationSearch,
+	find_carrier_materials, find_markets, find_stations,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -339,12 +339,8 @@ fn scatter(dice: &mut Dice, systems: u64) -> (Vec<Value>, Vec<Station>) {
 	(records, stations)
 }
 
-fn ids(found: &Found) -> Vec<i64> {
-	found
-		.rows
-		.iter()
-		.map(|row| row["id"].as_str().unwrap().parse().unwrap())
-		.collect()
+fn ids(found: &StationFound) -> Vec<i64> {
+	found.rows.iter().map(|row| row.station.id.get()).collect()
 }
 
 fn market_ids(found: &MarketFound) -> Vec<i64> {
@@ -469,11 +465,11 @@ async fn a_market_counts_where_it_was_reported() -> Result<()> {
 		},
 		..MarketSearch::default()
 	};
-	let place = |row: &Value| {
-		row["system"]["name"]
-			.as_str()
+	let place = |row: &StationRow| {
+		let system = row.station.system.as_ref();
+		system
+			.and_then(|system| system.name.clone())
 			.unwrap_or_default()
-			.to_owned()
 	};
 	let home = docked("Home", HOME, 1, "FleetCarrier");
 	let away = docked("Away", AWAY, 2, "FleetCarrier");
@@ -590,9 +586,10 @@ async fn carriers_are_known_by_type_or_by_who_may_dock() -> Result<()> {
 	)
 	.await?;
 	assert_eq!(ids(&found), [1]);
-	assert_eq!(found.rows[0]["largest_pad"], "large");
-	assert!(found.rows[0]["pads"]["large"].is_null(), "nobody counted");
-	assert_eq!(found.rows[0]["docked_at"], Value::Null);
+	let station = &found.rows[0].station;
+	assert_eq!(station.largest_pad, Some(Pad::Large));
+	assert_eq!(station.pads.large, None, "nobody counted");
+	assert_eq!(station.docked_at, None);
 	Ok(())
 }
 
@@ -631,9 +628,11 @@ async fn a_station_is_in_space_or_on_the_ground_or_nobody_knows() -> Result<()> 
 	assert_eq!(ids(&found[0]), [1, 4, 5, 6]);
 	assert_eq!(ids(&found[1]), [2, 3, 7, 8, 10]);
 	assert_eq!(ids(&found[2]).len(), 10);
-	assert_eq!(found[1].rows[0]["latitude_deg"], 1.5);
-	assert_eq!(found[1].rows[0]["longitude_deg"], 0.0);
-	assert_eq!(found[1].rows[1]["latitude_deg"], Value::Null);
+	let [first, second] = [0, 1].map(|row| &found[1].rows[row].station);
+	let degrees = |angle: &Option<Measurement>| angle.as_ref().map(Measurement::get);
+	assert_eq!(degrees(&first.latitude_deg), Some(1.5));
+	assert_eq!(degrees(&first.longitude_deg), Some(0.0));
+	assert_eq!(second.latitude_deg, None);
 	Ok(())
 }
 
@@ -681,7 +680,8 @@ async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 		assert!(found.search_complete, "{search:?}");
 		assert_eq!(ids(&found), expected, "{search:?}");
 		for row in &found.rows {
-			assert_eq!(row["modules_at"], "2026-01-02T00:00:00+00:00");
+			let modules_at = row.station.modules_at.as_ref().unwrap();
+			assert_eq!(modules_at.as_str(), "2026-01-02T00:00:00+00:00");
 		}
 	}
 	let found = find_stations(db, &selling(rare), &near(100.0), DEFAULT_TIME).await?;
@@ -1097,12 +1097,9 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		let found = find_stations(&mut galaxy.db, &search, &one, DEFAULT_TIME).await?;
 		assert!(found.search_complete, "{kind:?}");
 		assert_eq!(ids(&found), expected, "{kind:?}");
-		assert_eq!(found.rows[0]["technology_broker"]["status"], "verified");
-		let contradicted = kind == BrokerType::Human;
-		assert_eq!(
-			found.rows[0]["technology_broker"]["contradicted"],
-			contradicted
-		);
+		let broker = found.rows[0].technology_broker.as_ref().unwrap();
+		assert_eq!(broker.verdict.status, BrokerStatus::Verified);
+		assert_eq!(broker.verdict.contradicted, kind == BrokerType::Human);
 	}
 	let generic = StationSearch {
 		services: vec!["technology_broker".into()],
@@ -1111,7 +1108,8 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 	};
 	let found = find_stations(&mut galaxy.db, &generic, &near(50.0), DEFAULT_TIME).await?;
 	assert_eq!(ids(&found), [1, 2, 3, 4]);
-	assert_eq!(found.rows[1]["technology_broker"]["status"], "unknown");
+	let broker = found.rows[1].technology_broker.as_ref().unwrap();
+	assert_eq!(broker.verdict.status, BrokerStatus::Unknown);
 	let unreported = StationSearch {
 		technology_broker_type: Some(BrokerType::Guardian),
 		..StationSearch::default()

@@ -1,5 +1,6 @@
 //! The typed form of the station facts that `answer` in `station.rs` selects.
 use super::Pad;
+use crate::Place;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use edd_galaxy_model::address::SystemAddress;
@@ -156,6 +157,17 @@ pub struct StationSystem {
 	pub position_ly: [Measurement; 3],
 }
 
+impl StationSystem {
+	/// The address and position together.
+	#[must_use]
+	pub fn place(&self) -> Place {
+		Place {
+			address: self.address,
+			position_ly: self.position_ly.each_ref().map(Measurement::get),
+		}
+	}
+}
+
 /// Last reported counts of landing pads; null is unknown, zero means none.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -241,6 +253,16 @@ pub struct StationFacts {
 	#[serde(deserialize_with = "nullable")]
 	/// When the shipyard inventory was reported.
 	pub ships_at: Option<ObservationTime>,
+}
+
+impl StationFacts {
+	/// Whether the station reports the service, by its vocabulary name such as
+	/// `technology_broker`. False too if nobody reported the services.
+	#[must_use]
+	pub fn has_service(&self, name: &str) -> bool {
+		let services = self.services.as_deref().unwrap_or_default();
+		services.iter().any(|service| service == name)
+	}
 }
 
 /// What rows with station facts have besides them, and how logs name them.

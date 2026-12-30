@@ -6,14 +6,13 @@
 //! the jumps between them and corrects the plan with what they really take. The answer is
 //! a good tour, not proof of the best one. docs/GRAND-TOUR.md
 use crate::{
-	Near, Pad, Place, Refused, RouteRules, RouteStop, SearchError, StationSearch, find_stations,
-	refuse, refuse_unless,
+	Measurement, Near, ObservationTime, Pad, Place, Refused, RouteRules, RouteStop, SearchError,
+	StationFacts, StationId, StationSearch, find_stations, refuse, refuse_unless,
 };
 use anyhow::Result;
 use edd_galaxy_model::address::SystemAddress;
 use plan::{MOST_VISITS, Problem, Solver, Tour, Visit};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sights::Section;
 use spots::{Look, Spot, Spots};
 use sqlx::PgConnection;
@@ -218,13 +217,14 @@ pub enum StopRole {
 /// A place to sell data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Market {
-	pub id: Option<String>,
+	pub id: StationId,
 	pub name: Option<String>,
 	#[serde(rename = "type")]
 	pub kind: Option<String>,
 	pub arrival_ls: Option<f64>,
-	pub largest_pad: Option<String>,
-	pub updated_at: Option<String>,
+	pub largest_pad: Option<Pad>,
+	/// The most recent report from the station.
+	pub updated_at: ObservationTime,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -926,11 +926,10 @@ impl Planner<'_> {
 		self.is_search_cut_short |= !found.search_complete && found.rows.is_empty();
 		let before = self.ends.len();
 		for row in &found.rows {
-			let Some(place) = spots::place(&row["system"])? else {
+			let Some(own) = End::new(&row.station, &self.pace) else {
 				continue;
 			};
-			let own = End::new(place, row, &self.pace);
-			let same = |end: &&mut End| end.place.address == place.address;
+			let same = |end: &&mut End| end.place.address == own.place.address;
 			if let Some(other) = self.ends.iter_mut().find(same) {
 				if own.stay.likely < other.stay.likely {
 					*other = own;
@@ -1353,21 +1352,23 @@ fn whole(jumps: f64) -> usize {
 }
 
 impl End {
-	fn new(at: Place, station: &Value, pace: &Pace) -> Self {
-		let arrival_ls = station["arrival_ls"].as_f64();
-		Self {
-			place: at,
-			name: spots::string(&station["system"]["name"]),
+	/// `None` if the system of the station is unknown.
+	fn new(station: &StationFacts, pace: &Pace) -> Option<Self> {
+		let system = station.system.as_ref()?;
+		let arrival_ls = station.arrival_ls.as_ref().map(Measurement::get);
+		Some(Self {
+			place: system.place(),
+			name: system.name.clone(),
 			stay: pace.cruise(arrival_ls.unwrap_or(1000.0)) + Pace::sell(),
 			market: Some(Market {
-				id: spots::string(&station["id"]),
-				name: spots::string(&station["name"]),
-				kind: spots::string(&station["type"]),
+				id: station.id,
+				name: station.name.clone(),
+				kind: station.station_type.clone(),
 				arrival_ls,
-				largest_pad: spots::string(&station["largest_pad"]),
-				updated_at: spots::string(&station["updated_at"]),
+				largest_pad: station.largest_pad,
+				updated_at: station.updated_at.clone(),
 			}),
-		}
+		})
 	}
 }
 

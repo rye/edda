@@ -6,7 +6,7 @@
 //! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
 use crate::{
 	CarrierMaterialFound, Found, HotspotAnswer, MarketFound, Materials, Near, Opportunities,
-	SearchError,
+	SearchError, StationFound,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -388,6 +388,16 @@ impl Answer for CarrierMaterialFound {
 }
 
 impl Answer for MarketFound {
+	fn reach(&self) -> (usize, f64) {
+		(self.rows.len(), self.searched_radius_ly)
+	}
+
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
+		Ok(vec![(encoded(&self.rows)?, self.searched_radius_ly)])
+	}
+}
+
+impl Answer for StationFound {
 	fn reach(&self) -> (usize, f64) {
 		(self.rows.len(), self.searched_radius_ly)
 	}

@@ -15,14 +15,14 @@ sha2.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 edd-journal-protocol.workspace = true
-edd-domain = { path = "../edd-domain" }
-edd-commander-state = { path = "../edd-commander-state" }
-edd-journal-archive = { path = "../edd-journal-archive" }
-edd-pg-session = { path = "../edd-pg-session" }
-edd-files = { path = "../edd-files" }
-libc = "0.2"
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "derive"] }
+edd-domain.workspace = true
+edd-commander-state.workspace = true
+edd-journal-archive.workspace = true
+edd-pg-session.workspace = true
+edd-files.workspace = true
+libc.workspace = true
+sqlx = { workspace = true, features = ["json", "derive"] }
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
+edd-test-support.workspace = true
 

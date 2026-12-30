@@ -8,9 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edd-config = { path = "../edd-config" }
+edd-config.workspace = true
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { workspace = true, features = ["std"] }
 clap.workspace = true
 edd-journal-protocol.workspace = true
 reqwest.workspace = true
@@ -19,14 +19,14 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 uuid.workspace = true
-fs2 = "0.4"
-getrandom = "0.4"
-oauth2 = { version = "5", default-features = false, features = ["reqwest"] }
-edd-files = { path = "../edd-files" }
+fs2.workspace = true
+getrandom.workspace = true
+oauth2.workspace = true
+edd-files.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-edd-http = { path = "../edd-http" }
+edd-http.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true

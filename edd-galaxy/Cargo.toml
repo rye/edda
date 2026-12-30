@@ -8,16 +8,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-flate2 = "1"
-fs2 = "0.4"
+flate2.workspace = true
+fs2.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+chrono = { workspace = true, features = ["clock", "std"] }
+sqlx = { workspace = true, features = ["json"] }
 tokio.workspace = true
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
+edd-test-support.workspace = true

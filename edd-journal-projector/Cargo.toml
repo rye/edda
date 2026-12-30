@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-edd-private-journal = { path = "../edd-private-journal" }
+edd-private-journal.workspace = true
 serde_json.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
+sqlx.workspace = true
 tokio.workspace = true

@@ -9,16 +9,16 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-edd-exploration-scoring = { path = "../edd-exploration-scoring" }
-edd-galaxy-model = { path = "../edd-galaxy-model" }
-edd-pg-session = { path = "../edd-pg-session" }
-fs2 = "0.4"
+chrono = { workspace = true, features = ["std"] }
+edd-exploration-scoring.workspace = true
+edd-galaxy-model.workspace = true
+edd-pg-session.workspace = true
+fs2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+sqlx = { workspace = true, features = ["json"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
+edd-test-support.workspace = true

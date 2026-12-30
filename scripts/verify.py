@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,8 +42,32 @@ def boundaries():
         visit(name, infra, [name])
     visit('edd-collector', server, ['edd-collector'])
     print('Architecture dependency checks passed (normal/build, all target conditions).', flush=True)
+    workspace_manifests(sorted(Path(p['manifest_path']) for p in metadata['packages']))
     for crate in DATABASE_MODULES:
         database_module(crate)
+
+def workspace_manifests(manifests):
+    # One place holds each version, so two crates cannot ask for different ones.
+    shared = set(tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['dependencies'])
+    problems, used = [], set()
+    for path in manifests:
+        manifest = tomllib.loads(path.read_text(encoding='utf-8'))
+        name = path.relative_to(ROOT)
+        if manifest.get('lints') != {'workspace': True}:
+            problems.append(f'{name}: [lints] must be `workspace = true`')
+        for key in ('version', 'edition', 'publish'):
+            if manifest['package'].get(key) != {'workspace': True}:
+                problems.append(f'{name}: `{key}` must be `{key}.workspace = true`')
+        for table in [manifest, *manifest.get('target', {}).values()]:
+            for kind in ('dependencies', 'dev-dependencies', 'build-dependencies'):
+                for dependency, entry in table.get(kind, {}).items():
+                    used.add(dependency)
+                    if not (isinstance(entry, dict) and entry.get('workspace')):
+                        problems.append(f'{name}: `{dependency}` must come from [workspace.dependencies]')
+    problems += [f'Cargo.toml: no crate uses the workspace dependency `{name}`' for name in sorted(shared - used)]
+    if problems:
+        raise SystemExit('Crates must take shared settings from the workspace:\n' + '\n'.join(problems))
+    print('Every crate takes its versions, dependencies and lints from the workspace.', flush=True)
 
 def database_module(crate):
     source = ROOT / crate / 'src'

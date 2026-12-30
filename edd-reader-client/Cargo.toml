@@ -9,9 +9,9 @@ workspace = true
 
 [dependencies]
 reqwest.workspace = true
-thiserror = "2"
+thiserror.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 tokio.workspace = true

@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-base64 = "0.22"
+base64.workspace = true
 clap = { workspace = true, features = ["env"] }
 memchr.workspace = true
 serde.workspace = true
@@ -18,31 +18,31 @@ sha2.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 reqwest = { workspace = true, features = ["stream", "blocking"] }
-flate2 = "1"
-bzip2 = "0.6"
-fs2 = "0.4"
-rusqlite = "0.32.1"
-edd-config = { path = "../edd-config" }
-edd-eddn = { path = "../edd-eddn" }
-chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "chrono", "uuid", "derive"] }
-edd-pg-session = { path = "../edd-pg-session" }
-edd-galaxy = { path = "../edd-galaxy" }
-edd-galaxy-model = { path = "../edd-galaxy-model" }
-edd-galaxy-store = { path = "../edd-galaxy-store" }
-edd-sources = { path = "../edd-sources" }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-whoami = { version = "1.6", default-features = false }
+flate2.workspace = true
+bzip2.workspace = true
+fs2.workspace = true
+rusqlite.workspace = true
+edd-config.workspace = true
+edd-eddn.workspace = true
+chrono = { workspace = true, default-features = true, features = ["serde"] }
+sqlx = { workspace = true, features = ["json", "chrono", "uuid", "derive"] }
+edd-pg-session.workspace = true
+edd-galaxy.workspace = true
+edd-galaxy-model.workspace = true
+edd-galaxy-store.workspace = true
+edd-sources.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+whoami.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [dev-dependencies]
-edd-domain = { path = "../edd-domain" }
-zeromq = "0.6"
-edd-test-support = { path = "../edd-test-support" }
-tempfile = "3"
+edd-domain.workspace = true
+zeromq.workspace = true
+edd-test-support.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"
+libc.workspace = true

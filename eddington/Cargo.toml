@@ -10,33 +10,33 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-edd-config = { path = "../edd-config" }
+edd-config.workspace = true
 
 tokio.workspace = true
-edd-accounts = { path = "../edd-accounts", optional = true }
-edd-ingest-api = { path = "../edd-ingest-api", optional = true }
-edd-eddn = { path = "../edd-eddn", optional = true }
-edd-mcp-server = { path = "../edd-mcp-server", optional = true }
-edd-events-client = { path = "../edd-events-client", optional = true }
-edd-catalog-cli = { path = "../edd-catalog-cli", optional = true }
-edd-importer = { path = "../edd-importer", optional = true }
-edd-galaxy-sync = { path = "../edd-galaxy-sync", optional = true }
-edd-galaxy-model = { path = "../edd-galaxy-model", optional = true }
-edd-galaxy-store = { path = "../edd-galaxy-store", optional = true }
-edd-cache-controller = { path = "../edd-cache-controller", optional = true }
-edd-journal-projector = { path = "../edd-journal-projector", optional = true }
-edd-collector = { path = "../edd-collector", optional = true }
+edd-accounts = { workspace = true, optional = true }
+edd-ingest-api = { workspace = true, optional = true }
+edd-eddn = { workspace = true, optional = true }
+edd-mcp-server = { workspace = true, optional = true }
+edd-events-client = { workspace = true, optional = true }
+edd-catalog-cli = { workspace = true, optional = true }
+edd-importer = { workspace = true, optional = true }
+edd-galaxy-sync = { workspace = true, optional = true }
+edd-galaxy-model = { workspace = true, optional = true }
+edd-galaxy-store = { workspace = true, optional = true }
+edd-cache-controller = { workspace = true, optional = true }
+edd-journal-projector = { workspace = true, optional = true }
+edd-collector = { workspace = true, optional = true }
 
-edd-ui = { path = "../edd-ui", optional = true }
+edd-ui = { workspace = true, optional = true }
 
 serde = {workspace=true,optional=true}
-toml = {version="0.9",optional=true}
+toml = { workspace = true, optional = true }
 serde_json = {workspace=true,optional=true}
 reqwest = {workspace=true,optional=true}
-edd-reader-client = {path="../edd-reader-client",optional=true}
-edd-galaxy-search = {path="../edd-galaxy-search",optional=true}
-tempfile = {version="3",optional=true}
-libc = {version="0.2",optional=true}
+edd-reader-client = { workspace = true, optional = true }
+edd-galaxy-search = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 
 [features]
 default = ["services","collector"]
@@ -67,11 +67,11 @@ services = [
 ]
 
 [dev-dependencies]
-futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
-tokio-tungstenite = "0.29"
+futures-util = { workspace = true, features = ["std", "sink"] }
+tokio-tungstenite.workspace = true
 uuid.workspace = true
 serde_json.workspace = true
-tempfile = "3"
-edd-galaxy = {path="../edd-galaxy"}
-edd-test-support = {path="../edd-test-support"}
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+tempfile.workspace = true
+edd-galaxy.workspace = true
+edd-test-support.workspace = true
+sqlx.workspace = true

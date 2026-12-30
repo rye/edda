@@ -13,32 +13,32 @@ schemars = ["dep:schemars"]
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
-base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-edd-config = { path = "../edd-config" }
-edd-pg-session = { path = "../edd-pg-session" }
-getrandom = "0.4"
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
-percent-encoding = "2"
-schemars = { version = "1.2", optional = true }
+base64.workspace = true
+chrono = { workspace = true, features = ["std"] }
+edd-config.workspace = true
+edd-pg-session.workspace = true
+getrandom.workspace = true
+lettre.workspace = true
+percent-encoding.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "uuid", "derive"] }
+sqlx = { workspace = true, features = ["json", "uuid", "derive"] }
 tokio.workspace = true
-toml = "0.9"
-url = "2"
+toml.workspace = true
+url.workspace = true
 uuid.workspace = true
-webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-credential-internals"] }
-webauthn-rs-proto = "0.6.3"
+webauthn-rs.workspace = true
+webauthn-rs-proto.workspace = true
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
-futures-util = "0.3"
-p256 = { version = "0.14", features = ["ecdsa"] }
-tempfile = "3"
+edd-test-support.workspace = true
+futures-util = { workspace = true, default-features = true }
+p256.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tower = { version = "0.5", features = ["util"] }
+tower.workspace = true
 
 [[example]]
 name = "stances_wire"

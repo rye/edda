@@ -8,18 +8,18 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edd-pg-session = { path = "../edd-pg-session" }
+edd-pg-session.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "derive"] }
-edd-domain = { path = "../edd-domain" }
-edd-prepared-source = { path = "../edd-prepared-source" }
+sqlx = { workspace = true, features = ["json", "derive"] }
+edd-domain.workspace = true
+edd-prepared-source.workspace = true
 serde.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
-edd-search = { path = "../edd-search" }
+edd-test-support.workspace = true
+edd-search.workspace = true
 tokio.workspace = true

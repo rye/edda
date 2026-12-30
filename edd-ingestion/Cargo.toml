@@ -14,14 +14,14 @@ serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 tokio.workspace = true
-chrono = "0.4"
+chrono = { workspace = true, default-features = true }
 clap.workspace = true
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "derive"] }
-edd-domain = { path = "../edd-domain" }
-edd-catalog = { path = "../edd-catalog" }
-edd-pg-session = { path = "../edd-pg-session" }
-edd-prepared-source = { path = "../edd-prepared-source" }
-fs2 = "0.4"
+sqlx = { workspace = true, features = ["json", "derive"] }
+edd-domain.workspace = true
+edd-catalog.workspace = true
+edd-pg-session.workspace = true
+edd-prepared-source.workspace = true
+fs2.workspace = true
 
 [dev-dependencies]
-edd-test-support = { path = "../edd-test-support" }
+edd-test-support.workspace = true

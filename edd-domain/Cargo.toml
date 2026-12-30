@@ -9,8 +9,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { workspace = true, features = ["std"] }
 serde.workspace = true
-schemars = { version = "1.2", optional = true }
+schemars = { workspace = true, optional = true }
 serde_json.workspace = true
 thiserror.workspace = true

@@ -54,15 +54,92 @@ unescaped_backticks = "warn"
 [workspace.dependencies]
 anyhow = "1"
 axum = "0.8"
+base64 = "0.22"
+bzip2 = "0.6"
+chrono = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+edd-accounts = { path = "edd-accounts" }
+edd-announcements = { path = "edd-announcements" }
+edd-body-context = { path = "edd-body-context" }
+edd-cache = { path = "edd-cache" }
+edd-cache-client = { path = "edd-cache-client" }
+edd-cache-controller = { path = "edd-cache-controller" }
+edd-catalog = { path = "edd-catalog" }
+edd-catalog-cli = { path = "edd-catalog-cli" }
+edd-collector = { path = "edd-collector" }
+edd-commander = { path = "edd-commander" }
+edd-commander-state = { path = "edd-commander-state" }
+edd-config = { path = "edd-config" }
+edd-controller = { path = "edd-controller" }
+edd-domain = { path = "edd-domain" }
+edd-eddn = { path = "edd-eddn" }
+edd-event-narration = { path = "edd-event-narration" }
+edd-events = { path = "edd-events" }
+edd-events-client = { path = "edd-events-client" }
+edd-exploration = { path = "edd-exploration" }
+edd-exploration-scoring = { path = "edd-exploration-scoring" }
+edd-files = { path = "edd-files" }
+edd-galaxy = { path = "edd-galaxy" }
+edd-galaxy-model = { path = "edd-galaxy-model" }
+edd-galaxy-search = { path = "edd-galaxy-search" }
+edd-galaxy-store = { path = "edd-galaxy-store" }
+edd-galaxy-sync = { path = "edd-galaxy-sync" }
+edd-http = { path = "edd-http" }
+edd-importer = { path = "edd-importer" }
+edd-ingest-api = { path = "edd-ingest-api" }
+edd-ingestion = { path = "edd-ingestion" }
+edd-journal-archive = { path = "edd-journal-archive" }
+edd-journal-projector = { path = "edd-journal-projector" }
 edd-journal-protocol = { path = "edd-journal-protocol" }
+edd-mcp-server = { path = "edd-mcp-server" }
+edd-pg-session = { path = "edd-pg-session" }
+edd-prepared-source = { path = "edd-prepared-source" }
+edd-private-journal = { path = "edd-private-journal" }
+edd-reader-client = { path = "edd-reader-client" }
+edd-runtime = { path = "edd-runtime" }
+edd-search = { path = "edd-search" }
+edd-sources = { path = "edd-sources" }
+edd-test-support = { path = "edd-test-support" }
+edd-ui = { path = "edd-ui" }
+flate2 = "1"
+fs2 = "0.4"
+futures-util = { version = "0.3", default-features = false }
+getrandom = "0.4"
+hmac = "0.12"
+home = "0.5"
+http-body = "1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
+libc = "0.2"
 memchr = "2"
+oauth2 = { version = "5", default-features = false, features = ["reqwest"] }
+p256 = { version = "0.14", features = ["ecdsa"] }
+percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "=3.7.0", default-features = false, features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server"] }
+rusqlite = "0.32.1"
+# Its format has to be the one that the Rust version in mise.toml writes.
+rustdoc-types = "=0.61.0"
+schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.10"
 smallvec = "1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
+subtle = "2"
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = "0.29"
+toml = "0.9"
 toml_edit = "0.23"
+tower = { version = "0.5", features = ["util"] }
+url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-credential-internals"] }
+webauthn-rs-proto = "0.6.3"
+whoami = { version = "1.6", default-features = false }
+zeromq = "0.6"

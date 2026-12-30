@@ -29,10 +29,26 @@ use std::{
 mod turn;
 pub(crate) use turn::{ArchiveFailure, Turn};
 
+/// What a line of the capture log records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CaptureEventKind {
+	/// A message was stored, so capture works.
+	CaptureReceipt,
+	CaptureStart,
+	CaptureStop,
+	CaptureFailed,
+	CaptureLoss,
+	Reconnect,
+	/// Later versions may record more.
+	#[serde(other)]
+	Other,
+}
+
 #[derive(Deserialize)]
 pub(crate) struct CaptureEvent {
 	at: DateTime<Utc>,
-	kind: String,
+	kind: CaptureEventKind,
 	last_durable_at: Option<DateTime<Utc>>,
 }
 
@@ -47,7 +63,7 @@ struct Gap {
 pub(crate) struct Interruption {
 	pub(crate) from: DateTime<Utc>,
 	pub(crate) until: Option<DateTime<Utc>>,
-	pub(crate) cause: &'static str,
+	pub(crate) cause: CaptureEventKind,
 }
 
 #[derive(Default)]
@@ -94,7 +110,7 @@ pub(crate) fn interruptions(
 	let mut first_receipt = None;
 	let mut last_receipt = None;
 	for event in events {
-		if event.kind == "capture_receipt" {
+		if event.kind == CaptureEventKind::CaptureReceipt {
 			if let Some((from, cause)) = open.take() {
 				gaps.push(Interruption {
 					from,
@@ -110,20 +126,18 @@ pub(crate) fn interruptions(
 		let Some(receipt) = last_receipt else {
 			continue;
 		};
-		let cause = match event.kind.as_str() {
-			"capture_start" => {
+		let from = match event.kind {
+			CaptureEventKind::CaptureStart => {
 				let spool_time = event.last_durable_at.filter(|&at| at < event.at);
-				let from = spool_time.map_or(receipt, |at| at.max(receipt));
-				open.get_or_insert((from, "capture_start"));
-				continue;
+				spool_time.map_or(receipt, |at| at.max(receipt))
 			}
-			"capture_stop" => "capture_stop",
-			"capture_failed" => "capture_failed",
-			"reconnect" => "reconnect",
-			"capture_loss" => "capture_loss",
-			_ => continue,
+			CaptureEventKind::CaptureStop
+			| CaptureEventKind::CaptureFailed
+			| CaptureEventKind::CaptureLoss
+			| CaptureEventKind::Reconnect => event.at,
+			CaptureEventKind::CaptureReceipt | CaptureEventKind::Other => continue,
 		};
-		open.get_or_insert((event.at, cause));
+		open.get_or_insert((from, event.kind));
 	}
 	if let Some((from, cause)) = open {
 		gaps.push(Interruption {

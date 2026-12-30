@@ -10,10 +10,6 @@ fn coverage(until: &str) -> Value {
 	json!({"chain":{"covered_until":until}})
 }
 
-const fn ended(name: &'static str) -> Outcome {
-	Outcome { name, reason: None }
-}
-
 /// A scheduled pass that found every kind of trouble.
 fn troubled(error: &str) -> Value {
 	json!({
@@ -35,17 +31,18 @@ fn a_check_without_progress_keeps_every_scheduled_finding() {
 	let failed = json!({"at":"now","error":"day: HTTP 404","broken_chain":null,"retirements":[]});
 	let error = super::super::cycle_error(&scheduled);
 	for (outcome, report) in [
-		("unchanged", &unchanged),
-		("failed", &failed),
-		("interrupted", &failed),
+		(Outcome::Unchanged, &unchanged),
+		(Outcome::Failed(Reason::CheckFailed), &failed),
+		(Outcome::Interrupted, &failed),
 	] {
 		let mut state = merge(
 			&scheduled,
 			ArtifactKind::Day,
-			ended(outcome),
+			outcome,
 			report.clone(),
 			coverage(BEFORE),
 		);
+		let outcome = outcome.name();
 		assert_eq!(super::super::cycle_error(&state), error, "{outcome}");
 		let mut chain = coverage(BEFORE);
 		super::super::keep_broken_chain(&mut chain, &state);
@@ -70,10 +67,7 @@ fn a_check_without_progress_keeps_every_scheduled_finding() {
 fn a_manual_failure_is_not_a_failure_of_the_schedule() {
 	let scheduled = json!({"at":"then","result":"no newer snapshot"});
 	let report = json!({"at":"now","error":"week: HTTP 404"});
-	let gap = Outcome {
-		name: "failed",
-		reason: Some(Reason::Gap),
-	};
+	let gap = Outcome::Failed(Reason::Gap);
 	let state = merge(
 		&scheduled,
 		ArtifactKind::Week,
@@ -99,7 +93,7 @@ fn new_coverage_ends_the_break_but_not_other_errors() {
 		let state = merge(
 			&scheduled,
 			ArtifactKind::Week,
-			ended("completed"),
+			Outcome::Completed,
 			report.clone(),
 			coverage(AFTER),
 		);
@@ -117,11 +111,11 @@ fn an_outcome_names_what_the_pass_did() {
 	let elsewhere = json!({"kind":"week","merged_elsewhere":true});
 	let imported = json!({"kind":"week","merged_elsewhere":false});
 	let error = anyhow::anyhow!("week: HTTP 404");
-	assert_eq!(outcome(false, None, &skipped), ended("unchanged"));
-	assert_eq!(outcome(false, None, &elsewhere), ended("unchanged"));
-	assert_eq!(outcome(false, None, &imported), ended("completed"));
-	assert_eq!(outcome(false, Some(&error), &skipped).name, "failed");
-	assert_eq!(outcome(true, Some(&error), &skipped), ended("interrupted"));
+	assert_eq!(outcome(false, None, &skipped), Outcome::Unchanged);
+	assert_eq!(outcome(false, None, &elsewhere), Outcome::Unchanged);
+	assert_eq!(outcome(false, None, &imported), Outcome::Completed);
+	assert_eq!(outcome(false, Some(&error), &skipped).name(), "failed");
+	assert_eq!(outcome(true, Some(&error), &skipped), Outcome::Interrupted);
 }
 
 #[test]
@@ -144,8 +138,8 @@ fn a_failure_is_told_apart_by_a_code() {
 		),
 		(http(), "import_failed"),
 	] {
-		let reason = outcome(false, Some(&error), &Value::Null).reason;
-		assert_eq!(reason.map(Reason::code), Some(code), "{error:#}");
+		let reason = outcome(false, Some(&error), &Value::Null).reason();
+		assert_eq!(reason, Some(code), "{error:#}");
 	}
 }
 
@@ -196,7 +190,7 @@ impl Table for Script {
 	}
 
 	async fn finish(&mut self, tier: ArtifactKind, outcome: Outcome) -> Result<()> {
-		self.play(format!("{tier} {}", outcome.name))
+		self.play(format!("{tier} {}", outcome.name()))
 			.await
 			.map(|_| ())
 	}
@@ -285,7 +279,7 @@ async fn an_outcome_is_recorded_before_the_next_claim() -> Result<()> {
 		Step::Day,
 	]);
 	requests
-		.finish(ArtifactKind::Week, ended("completed"))
+		.finish(ArtifactKind::Week, Outcome::Completed)
 		.await?;
 	assert_eq!(
 		requests.wait(in_minutes(10)).await?,
@@ -314,7 +308,7 @@ async fn a_lost_lease_ends_maintenance() {
 		.await;
 	assert!(taking.unwrap_err().is::<Fenced>());
 	let finishing = script([Step::Lost])
-		.finish(ArtifactKind::Day, ended("failed"))
+		.finish(ArtifactKind::Day, Outcome::Failed(Reason::CheckFailed))
 		.await;
 	assert!(finishing.unwrap_err().is::<Fenced>());
 	let starting = script([Step::Nothing, Step::Lost]).start().await;

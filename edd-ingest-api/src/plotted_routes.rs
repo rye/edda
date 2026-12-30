@@ -48,7 +48,7 @@ pub(crate) fn capture(root: &Path, collector: &str, envelope: &Value) -> anyhow:
 	let Some(file) = FileRoute::parse(&observation) else {
 		return Ok(());
 	};
-	let captured_clock = file.timestamp_source == "collector_capture";
+	let captured_clock = file.clock == Clock::CollectorCapture;
 	let mut history = load(root, collector)?;
 	if history.observations.iter().any(|old| {
 		old.snapshot.sha256 == observation.snapshot.sha256
@@ -97,10 +97,21 @@ impl Waypoint {
 	}
 }
 
+/// Which clock says when a route was plotted or cleared.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Clock {
+	/// The timestamp in the game's route file.
+	File,
+	/// When the collector read an empty file, which has no timestamp.
+	CollectorCapture,
+	Journal,
+}
+
 struct FileRoute<'a> {
 	time: Time,
 	timestamp: String,
-	timestamp_source: &'static str,
+	clock: Clock,
 	observation: &'a RouteSnapshotObservation,
 	waypoints: Vec<Waypoint>,
 }
@@ -113,25 +124,29 @@ impl<'a> FileRoute<'a> {
 			.iter()
 			.map(Waypoint::parse)
 			.collect::<Option<_>>()?;
-		let (time, timestamp, timestamp_source) = match data.get("timestamp") {
+		let (time, timestamp, clock) = match data.get("timestamp") {
 			Some(value) => {
 				let timestamp = value.as_str().filter(|time| time.len() <= 64)?.to_owned();
 				let time = DateTime::parse_from_rfc3339(&timestamp).ok()?;
-				(time, timestamp, "file")
+				(time, timestamp, Clock::File)
 			}
 			None if waypoints.is_empty() => {
 				let time = DateTime::<Utc>::from_timestamp(
 					observation.snapshot.captured_at_unix.try_into().ok()?,
 					0,
 				)?;
-				(time.fixed_offset(), time.to_rfc3339(), "collector_capture")
+				(
+					time.fixed_offset(),
+					time.to_rfc3339(),
+					Clock::CollectorCapture,
+				)
 			}
 			None => return None,
 		};
 		Some(Self {
 			time,
 			timestamp,
-			timestamp_source,
+			clock,
 			observation,
 			waypoints,
 		})
@@ -241,7 +256,7 @@ fn actions<'a>(
 		if file.waypoints.is_empty() {
 			// The journal supplies sequence order for a clear shared by both
 			// sources, including a re-plot in the very same second.
-			if file.timestamp_source != "file" || !exact_clears.contains(&file.time) {
+			if file.clock != Clock::File || !exact_clears.contains(&file.time) {
 				unmatched.push(file);
 			}
 		} else if let Some(sequence) = exact.get_mut(&file.time).and_then(Vec::pop) {
@@ -283,9 +298,9 @@ fn timeline<'a>(
 	let mut routes: Vec<Route<'_>> = Vec::new();
 	let mut cleared = None;
 	for action in actions {
-		let (timestamp, plot, file, clear_source) = match action {
+		let (timestamp, plot, file, clear_clock) = match action {
 			Action::Journal(signal) if signal.kind == RouteSignalKind::Clear => {
-				(signal.timestamp.clone(), None, None, Some("journal"))
+				(signal.timestamp.clone(), None, None, Some(Clock::Journal))
 			}
 			Action::Journal(signal) => (
 				signal.timestamp.clone(),
@@ -293,26 +308,23 @@ fn timeline<'a>(
 				matched.remove(&signal.sequence),
 				None,
 			),
-			Action::File(file) if file.waypoints.is_empty() => (
-				file.timestamp.clone(),
-				None,
-				None,
-				Some(file.timestamp_source),
-			),
+			Action::File(file) if file.waypoints.is_empty() => {
+				(file.timestamp.clone(), None, None, Some(file.clock))
+			}
 			Action::File(file) => (file.timestamp.clone(), None, Some(file), None),
 		};
 		if let Some(route) = routes.last_mut().filter(|route| route.end.is_none()) {
-			let reason = if clear_source.is_some() {
+			let reason = if clear_clock.is_some() {
 				"cleared"
 			} else {
 				"replotted"
 			};
 			route.end = Some((reason, timestamp.clone()));
 		}
-		if let Some(source) = clear_source {
+		if let Some(clock) = clear_clock {
 			// Prefer the journal marker when the empty file repeats the same clear.
-			if cleared.is_none() || source == "journal" {
-				cleared = Some(json!({"timestamp": timestamp, "source": source}));
+			if cleared.is_none() || clock == Clock::Journal {
+				cleared = Some(json!({"timestamp": timestamp, "source": clock}));
 			}
 		} else {
 			routes.push(Route {

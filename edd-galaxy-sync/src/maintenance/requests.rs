@@ -82,19 +82,39 @@ impl std::error::Error for Reason {}
 
 /// How a request ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Outcome {
-	pub(super) name: &'static str,
-	/// Only for a failed one.
-	pub(super) reason: Option<Reason>,
+pub(crate) enum Outcome {
+	Completed,
+	/// The database had the dump already.
+	Unchanged,
+	Failed(Reason),
+	/// The worker had to stop.
+	Interrupted,
 }
 
 impl Outcome {
+	pub(crate) const fn name(self) -> &'static str {
+		match self {
+			Self::Completed => "completed",
+			Self::Unchanged => "unchanged",
+			Self::Failed(_) => "failed",
+			Self::Interrupted => "interrupted",
+		}
+	}
+
+	/// The code of the reason why it failed.
+	pub(crate) fn reason(self) -> Option<&'static str> {
+		match self {
+			Self::Failed(reason) => Some(reason.code()),
+			Self::Completed | Self::Unchanged | Self::Interrupted => None,
+		}
+	}
+
 	/// The log is the only place that has the whole error for good.
 	pub(super) fn log(self, tier: ArtifactKind, error: Option<&anyhow::Error>) {
 		if let Some(error) = error {
 			eprintln!(
 				"The manual Spansh {tier} request ended as {}: {error:#}",
-				self.name
+				self.name()
 			);
 		}
 	}
@@ -155,8 +175,7 @@ impl Table for Stored<'_> {
 
 	async fn finish(&mut self, tier: ArtifactKind, outcome: Outcome) -> Result<()> {
 		let fence = self.fence;
-		let reason = outcome.reason.map(Reason::code);
-		stored::finish_request(self.db().await?, fence, tier, outcome.name, reason).await
+		stored::finish_request(self.db().await?, fence, tier, outcome).await
 	}
 
 	fn disconnect(&mut self) {
@@ -390,13 +409,12 @@ pub(super) fn with_live(result: Result<()>, live: Result<()>) -> Result<()> {
 
 pub(super) fn outcome(interrupted: bool, error: Option<&anyhow::Error>, report: &Value) -> Outcome {
 	let had_it = report["result"] == ALREADY_IMPORTED || report["merged_elsewhere"] == true;
-	let (name, reason) = match error {
-		_ if interrupted => ("interrupted", None),
-		Some(error) => ("failed", Some(Reason::of(error))),
-		None if had_it => ("unchanged", None),
-		None => ("completed", None),
-	};
-	Outcome { name, reason }
+	match error {
+		_ if interrupted => Outcome::Interrupted,
+		Some(error) => Outcome::Failed(Reason::of(error)),
+		None if had_it => Outcome::Unchanged,
+		None => Outcome::Completed,
+	}
 }
 
 /// The state after a manual pass: what the last scheduled pass reported, with the
@@ -430,8 +448,8 @@ pub(super) fn merge(
 		report.remove("broken_chain");
 		report.remove("spansh_coverage");
 		report.insert("tier".into(), json!(tier));
-		report.insert("outcome".into(), json!(outcome.name));
-		report.insert("reason".into(), json!(outcome.reason.map(Reason::code)));
+		report.insert("outcome".into(), json!(outcome.name()));
+		report.insert("reason".into(), json!(outcome.reason()));
 	}
 	state.insert("spansh_coverage".into(), coverage);
 	state.insert("manual_request".into(), report);

@@ -1,11 +1,19 @@
 //! The private read of construction depots: their latest requirements, their
 //! state at an earlier point, or a page of their history.
 use crate::read_models::Position;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use chrono::DateTime;
 use edd_commander::construction::{Construction, Observation, Resource, Site, commodity_key};
 pub use edd_domain::query::ConstructionQuery as Query;
 use serde_json::{Value, json};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+	/// The latest observation of a site, or one at an earlier point.
+	Latest,
+	History,
+	Sites,
+}
 
 pub(crate) fn view(data: &Construction, query: &Query, position: Position) -> Result<Value> {
 	let (view, limit) = validate(query)?;
@@ -28,7 +36,7 @@ pub(crate) fn view(data: &Construction, query: &Query, position: Position) -> Re
 		},
 		"semantics": "Requirements come from full depot reports. Contributions do not subtract a second time. Source timestamps and sequence order are retained independently; as-of results cover retained observations only.",
 	});
-	if view == "sites" {
+	if view == View::Sites {
 		ensure!(
 			query.market_id.is_none() && query.station_name.is_none(),
 			"sites view takes no site selector"
@@ -53,7 +61,7 @@ pub(crate) fn view(data: &Construction, query: &Query, position: Position) -> Re
 		}
 	};
 	out["site"] = summary(id, site);
-	if view == "history" {
+	if view == View::History {
 		add_history(&mut out, site, query, before, limit);
 		return Ok(out);
 	}
@@ -132,12 +140,13 @@ fn select<'a>(data: &'a Construction, query: &Query) -> Result<Selected<'a>> {
 		.map_or(Selected::None, |(id, site)| Selected::Site(id, site)))
 }
 
-fn validate(query: &Query) -> Result<(&str, usize)> {
-	let view = query.view.as_deref().unwrap_or("latest");
-	ensure!(
-		matches!(view, "latest" | "history" | "sites"),
-		"view must be latest, history or sites"
-	);
+fn validate(query: &Query) -> Result<(View, usize)> {
+	let view = match query.view.as_deref() {
+		None | Some("latest") => View::Latest,
+		Some("history") => View::History,
+		Some("sites") => View::Sites,
+		Some(_) => bail!("view must be latest, history or sites"),
+	};
 	let limit = query.limit.unwrap_or(25);
 	ensure!((1..=100).contains(&limit), "limit must be 1..100");
 	ensure!(
@@ -156,12 +165,12 @@ fn validate(query: &Query) -> Result<(&str, usize)> {
 		"invalid commodity filter"
 	);
 	ensure!(
-		view == "latest"
+		view == View::Latest
 			|| (query.at_sequence.is_none() && query.at_time.is_none() && !query.remaining_only),
 		"as-of/resource filters require latest view"
 	);
 	ensure!(
-		view == "history" || (query.before_sequence.is_none() && !query.changes_only),
+		view == View::History || (query.before_sequence.is_none() && !query.changes_only),
 		"history filters require history view"
 	);
 	Ok((view, limit))

@@ -39,7 +39,9 @@ impl CatalogState {
 		Self::Inconsistent,
 	];
 
-	const fn name(self) -> &'static str {
+	/// The name in requests and answers.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
 		match self {
 			Self::Undated => "undated",
 			Self::NoTotal => "no_total",
@@ -96,7 +98,7 @@ pub(super) fn any_of(states: &[CatalogState], s: &str) -> String {
 pub(crate) fn evidence(s: &str) -> String {
 	let states = CatalogState::ALL.iter().fold(String::new(), |list, state| {
 		let condition = state.condition(s, "k.cataloged");
-		format!("{list} WHEN {condition} THEN '{}'", state.name())
+		format!("{list} WHEN {condition} THEN '{}'", state.as_str())
 	});
 	let missing = CatalogState::MissingBodies.condition(s, "k.cataloged");
 	let lead = footfall_lead();
@@ -146,7 +148,7 @@ mod tests {
 	#[test]
 	fn states_have_the_names_that_clients_send() {
 		for state in CatalogState::ALL {
-			assert_eq!(json!(state), state.name());
+			assert_eq!(json!(state), state.as_str());
 		}
 		let states = json!({"catalog": ["undated", "no_total", "missing_bodies"]});
 		let search: SystemSearch = serde_json::from_value(states.clone()).unwrap();

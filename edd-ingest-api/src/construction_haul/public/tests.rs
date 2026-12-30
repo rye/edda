@@ -204,7 +204,7 @@ fn no_known_supply_needs_every_source_read_in_full() {
 		),
 		(
 			Context {
-				status: "depot_position_unknown",
+				progress: Progress::DepotPositionUnknown,
 				..Context::new(options())
 			},
 			"depot_position_unknown",

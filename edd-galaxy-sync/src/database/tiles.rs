@@ -8,6 +8,7 @@ use edd_galaxy::explorer::{
 	v3::{self, UnscannedCheck},
 };
 use futures_util::TryStreamExt;
+use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Connection as _, Row};
 use std::ops::{ControlFlow, Range};
@@ -178,15 +179,24 @@ pub(crate) async fn create(
 	})
 }
 
+/// How far the build of a generation is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub(crate) enum Status {
+	Building,
+	Ready,
+}
+
 pub(crate) struct Found {
-	pub(crate) status: String,
+	pub(crate) status: Status,
 	pub(crate) manifest: Value,
 	pub(crate) completed_at: Option<String>,
 }
 
 /// The state of a generation, if it is the newest one.
 pub(crate) async fn newest(db: &mut Connection, wanted: &Generation) -> Result<Option<Found>> {
-	let found: Option<(String, Value, Option<String>)> = sqlx::query_as(
+	let found: Option<(Status, Value, Option<String>)> = sqlx::query_as(
 		"SELECT status, manifest, to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
 		FROM edda_galaxy.explorer_generation WHERE generation = $1 AND format = $2
 		AND started_at = $3::text::timestamptz AND (started_at AT TIME ZONE 'UTC')::date = $4
@@ -218,7 +228,7 @@ pub(crate) async fn unfinished(db: &mut Connection) -> Result<Vec<i64>> {
 pub(crate) struct Listed {
 	pub(crate) generation: i64,
 	pub(crate) format: i16,
-	pub(crate) status: String,
+	pub(crate) status: Status,
 	pub(crate) started_at: String,
 	pub(crate) completed_at: Option<String>,
 	pub(crate) tiles: i64,
@@ -239,7 +249,7 @@ impl Listed {
 		Brief {
 			generation: self.generation,
 			format: self.format,
-			is_ready: self.status == "ready",
+			is_ready: self.status == Status::Ready,
 			is_withdrawn: self.manifest["withdrawn"] == true,
 		}
 	}

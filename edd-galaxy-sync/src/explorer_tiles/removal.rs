@@ -120,12 +120,13 @@ pub(super) async fn remove(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::database::tiles::Status;
 
-	fn row(generation: i64, format: i16, status: &str, withdrawn: bool) -> Listed {
+	fn row(generation: i64, format: i16, status: Status, withdrawn: bool) -> Listed {
 		Listed {
 			generation,
 			format,
-			status: status.into(),
+			status,
 			started_at: String::new(),
 			completed_at: None,
 			tiles: 3,
@@ -144,12 +145,12 @@ mod tests {
 	#[test]
 	fn the_active_generation_and_the_one_before_it_stay() {
 		let mut rows = vec![
-			row(1, 1, "ready", false),
-			row(2, 2, "ready", false),
-			row(3, 2, "ready", false),
-			row(4, 3, "ready", true),
-			row(5, 3, "ready", false),
-			row(6, 3, "ready", false),
+			row(1, 1, Status::Ready, false),
+			row(2, 2, Status::Ready, false),
+			row(3, 2, Status::Ready, false),
+			row(4, 3, Status::Ready, true),
+			row(5, 3, Status::Ready, false),
+			row(6, 3, Status::Ready, false),
 		];
 		let listed = plan(&rows);
 		assert_eq!(numbers(&listed["removable"]), ["1", "2", "3", "4"]);
@@ -162,7 +163,7 @@ mod tests {
 		let listed = plan(&rows);
 		assert_eq!(numbers(&listed["removable"]), ["1", "2", "4"]);
 		assert_eq!(numbers(&listed["kept"]), ["3", "5", "6"]);
-		rows.push(row(7, 3, "building", false));
+		rows.push(row(7, 3, Status::Building, false));
 		let listed = plan(&rows);
 		assert_eq!(numbers(&listed["removable"]), ["1", "2", "4", "6"]);
 		assert_eq!(numbers(&listed["kept"]), ["3", "5", "7"]);

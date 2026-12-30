@@ -14,7 +14,7 @@ use edd_galaxy_model::{eddn, names::address_of};
 use edd_galaxy_search::{CatalogEntry, CatalogState};
 use edd_journal_protocol::CompanionSnapshot;
 use edd_test_support::IsolatedPostgres;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use tower::ServiceExt;

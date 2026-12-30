@@ -12,7 +12,6 @@ use edd_journal_protocol::route_history::{
 	CheckedSystem, KnownSystem, MAX_ROUTE_BASELINES_BYTES, ROUTE_BASELINES_FILE, RouteBaseline,
 	RouteBaselines, RouteCheck,
 };
-use serde_json::json;
 use std::{
 	collections::BTreeSet,
 	path::{Path, PathBuf},
@@ -291,7 +290,7 @@ fn add(baselines: &mut RouteBaselines, pending: &Pending, read: &CatalogRead) {
 					}),
 				updated_at: known.updated_at.map(seconds),
 				oldest_report_at: known.oldest_report_at.map(seconds),
-				state: json!(known.state).as_str().unwrap_or_default().to_owned(),
+				state: known.state.as_str().to_owned(),
 				reported_total: known.reported_total,
 				cataloged: known.cataloged,
 				lacking_detail: known.lacking_detail,

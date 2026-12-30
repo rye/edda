@@ -126,7 +126,7 @@ impl Builder<'_> {
 		let found = stored::newest(&mut self.db, &state.stored())
 			.await?
 			.context(Stop::unusable("generation does not match checkpoint"))?;
-		if found.status == "ready" {
+		if found.status == stored::Status::Ready {
 			// COMMIT can succeed just before the process loses its scratch checkpoint.
 			ensure!(
 				matches!(state.phase, Phase::Publish | Phase::Prune)

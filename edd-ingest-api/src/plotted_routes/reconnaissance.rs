@@ -5,6 +5,7 @@ use super::{FileRoute, Route, baselines, coverage, current, timeline};
 use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
 use edd_commander::route_journal::RouteJournal;
+use edd_galaxy_search::CatalogState;
 use edd_journal_protocol::expeditions::BeforePlot;
 use edd_journal_protocol::route_history::{
 	CheckedSystem, KnownSystem, RouteBaseline, RouteBaselines, RouteCheck, RouteSnapshotHistory,
@@ -128,7 +129,7 @@ fn classify(plotted_at: i64, check: &RouteCheck, system: &CheckedSystem) -> Verd
 	if !by_plot(known.updated_at) {
 		return doubt(Doubt::ReportedSincePlot);
 	}
-	if known.state == "count_matches" {
+	if known.state == CatalogState::CountMatches.as_str() {
 		(Class::CountMatches, None)
 	} else {
 		(Class::SurveyIncomplete, None)
@@ -302,8 +303,8 @@ impl<'a> Seen<'a> {
 		json!({
 			"jumps": self.file.waypoints.len().saturating_sub(1),
 			"systems": systems.len(),
-			"classes": keyed(&classes),
-			"uncertain_because": keyed(&doubts),
+			"classes": classes,
+			"uncertain_because": doubts,
 			"absent_at_earlier_check": absent_earlier,
 		})
 	}
@@ -354,14 +355,6 @@ fn catalog(known: &KnownSystem) -> Value {
 struct Count {
 	jumps: usize,
 	systems: usize,
-}
-
-fn keyed<K: Serialize>(counts: &BTreeMap<K, Count>) -> Value {
-	counts
-		.iter()
-		.filter_map(|(key, count)| Some((json!(key).as_str()?.to_owned(), json!(count))))
-		.collect::<serde_json::Map<_, _>>()
-		.into()
 }
 
 /// None if a route that the query names is not retained.

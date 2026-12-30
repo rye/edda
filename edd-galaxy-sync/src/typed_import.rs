@@ -16,7 +16,7 @@ use crate::{
 	projection::classify,
 	refusal, reporting, spansh_chain,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use edd_eddn::{outcomes::Classification, storage::atomic};
 use edd_galaxy::{
 	storage_limit::StorageLimit,
@@ -40,6 +40,8 @@ use tokio::runtime::Handle;
 /// Records in one merge, which is how long a live message waits at most.
 const RECORDS: usize = 1_000;
 const BYTES: usize = 16 * 1024 * 1024;
+/// A dump can have millions of records with the same fault.
+const SHOWN_DUMP_REASONS: u64 = 10;
 /// So many waiting messages are more than the worker publishes at once.
 const BEHIND: i64 = 4_000;
 const POLL: Duration = Duration::from_secs(2);
@@ -212,8 +214,8 @@ impl Import<'_> {
 		}
 		if progress.implausible > 0 {
 			eprintln!(
-				"{} has {} records that cannot be stored, which were skipped",
-				self.artifact.url, progress.implausible
+				"{} has {} records that cannot be stored, of {}, which were skipped",
+				self.artifact.url, progress.implausible, progress.ordinal
 			);
 		}
 		progress.complete = true;
@@ -275,7 +277,12 @@ impl Import<'_> {
 		});
 		let (_, outcomes, added) = merged?;
 		if !archive {
-			check_dump_records(&outcomes)?;
+			let refused = |outcome: &Outcome| matches!(outcome, Outcome::Refused { .. });
+			ensure!(
+				outcomes.len() < RECORDS || !outcomes.iter().all(refused),
+				"the database refused {} records in a row, so the fault is probably not in the records",
+				outcomes.len()
+			);
 		}
 		for ((n, value), outcome) in (part.first..).zip(&part.values).zip(&outcomes) {
 			if archive {
@@ -292,14 +299,14 @@ impl Import<'_> {
 						continue;
 					}
 					// Counting it would complete the file without its data.
-					bail!(
+					anyhow::bail!(
 						"archive import stopped: the typed tables have no place for a message of {}",
 						value["$schemaRef"]
 					);
 				}
 				Classification::Deferred => progress.deferred += 1,
 				Classification::Rejected => {
-					if archive {
+					if archive || progress.implausible < SHOWN_DUMP_REASONS {
 						eprintln!("skipped record {n}: {}", reason.unwrap_or_default());
 					}
 					progress.implausible += 1;
@@ -332,28 +339,6 @@ impl Import<'_> {
 			.block_on(self.reporting.publish(progress, Some(position), stopping));
 		Ok(())
 	}
-}
-
-/// Stops the import of a dump when no record of a full part could be stored. The dump then
-/// stays to be imported again, instead of counting as done without its systems.
-fn check_dump_records(outcomes: &[Outcome]) -> Result<()> {
-	let is_unreadable = |outcome: &Outcome| matches!(outcome, Outcome::Unreadable(_));
-	let is_lost =
-		|outcome: &Outcome| matches!(outcome, Outcome::Refused { .. }) || is_unreadable(outcome);
-	if outcomes.len() < RECORDS || !outcomes.iter().all(is_lost) {
-		return Ok(());
-	}
-	if let Some(Outcome::Unreadable(error)) = outcomes.iter().find(|one| is_unreadable(one)) {
-		bail!(
-			"none of {} records in a row could be stored, so the format of the dump has probably \
-			changed: {error}",
-			outcomes.len()
-		);
-	}
-	bail!(
-		"the database refused {} records in a row, so the fault is probably not in the records",
-		outcomes.len()
-	);
 }
 
 /// Whether a message is one of those that an archive family is for. The archive
@@ -407,34 +392,8 @@ async fn wait_for_messages(db: &mut Connection, stop: &AtomicBool) -> Result<()>
 
 #[cfg(test)]
 mod tests {
-	use super::{RECORDS, check_dump_records, is_for};
-	use edd_galaxy_store::Outcome;
+	use super::is_for;
 	use serde_json::json;
-
-	#[test]
-	fn a_dump_that_loses_every_record_of_a_part_is_not_done() {
-		let unreadable = || Outcome::Unreadable("invalid type: map".into());
-		let refused = || Outcome::Refused {
-			sqlstate: "54000".into(),
-			error: "too large".into(),
-		};
-		let part = |lost: fn() -> Outcome, count: usize| -> Vec<_> {
-			std::iter::repeat_with(lost).take(count).collect()
-		};
-		let mut mixed = part(refused, RECORDS - 1);
-		mixed.push(unreadable());
-		let error = check_dump_records(&mixed).unwrap_err().to_string();
-		assert!(
-			error.contains("format") && error.contains("invalid type: map"),
-			"{error}"
-		);
-		let error = check_dump_records(&part(refused, RECORDS)).unwrap_err();
-		assert!(error.to_string().contains("refused"), "{error}");
-
-		mixed.push(Outcome::Merged);
-		check_dump_records(&mixed).unwrap();
-		check_dump_records(&part(unreadable, RECORDS - 1)).unwrap();
-	}
 
 	fn message(schema: &str, event: Option<&str>) -> serde_json::Value {
 		json!({"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),

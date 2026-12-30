@@ -10,10 +10,23 @@ use edd_reader_client::{ReaderToken, ServerUrlError, TokenFileError};
 use rmcp::{ServiceExt, transport::stdio};
 use std::{fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
-/// Runs the MCP server, or for `preflight` only checks its settings and connections.
+/// Runs the MCP server.
+///
+/// On standard input and output it runs until the client disconnects, and with HTTP until
+/// Ctrl+C.
+///
+/// `input` is the whole command line, including the name of the program. If its first
+/// argument is `preflight`, the server does not start. The function then checks the
+/// settings, the reader token and the catalog if one is set, and prints the result on
+/// standard error.
+///
+/// Invalid arguments and `--help` print their message and end the process. With
+/// `preflight`, invalid arguments are returned as an error instead.
 ///
 /// # Errors
-/// Returns configuration, transport or preflight errors.
+/// Returns an error if a setting or a token file is invalid, if the transport fails, or
+/// if a check of `preflight` fails. Errors of `preflight` leave out the values, which can
+/// be private.
 pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 	let preflight = input.get(1).is_some_and(|arg| arg == "preflight");
 	let args: Args = if preflight {

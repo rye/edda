@@ -1,23 +1,21 @@
-//! Build HTTP requests to Eddington's private reader API.
+//! Helps a program send its reader token to the Eddington API safely.
 //!
-//! Private reads, such as commander events, require a reader bearer token
-//! obtained from the operator. This crate centralizes three client-side
-//! safeguards: validate the server URL with [`server_url`], load the credential
-//! with [`read_token_file`], and use [`client_builder`] to prevent redirects
-//! from moving an authenticated request to an unexpected endpoint.
+//! Private data, such as the events of a commander, needs a *reader token*. The operator
+//! of the server makes one with `eddington admin create-token <file>`. A program that uses
+//! it has three ways to give it away by mistake, and this crate has a guard for each:
 //!
-//! The crate does not issue tokens, select a reader endpoint, contact the server,
-//! validate authorization, or interpret responses. The caller controls request
-//! paths, timeouts, proxies, query parameters, and response handling. Use a
-//! reader token, not a collector or administrative credential. HTTPS is required
-//! by default; the explicit development HTTP opt-in is only for a trusted
-//! environment, because credentials and private data then travel unencrypted.
+//! - [`server_url`] checks the address of the server, so that the token does not go over
+//!   plain HTTP unless that is allowed.
+//! - [`read_token_file`] loads the token as a [`ReaderToken`], which debug output does not
+//!   show.
+//! - [`client_builder`] makes a client that follows no redirects, so that a request does
+//!   not end up at another address.
 //!
-//! # Example: construct a private reader request
+//! The rest is up to the caller. This crate does not send anything, sets no time limit,
+//! and does not check that the server accepts the token. Use a reader token, not that of
+//! a collector or an administrator.
 //!
-//! This example uses a temporary file with a synthetic token. Building the
-//! request checks that its bearer value can be represented in an HTTP header;
-//! it deliberately does not send the request or establish authentication.
+//! This example builds a request with a made-up token, and does not send it.
 //!
 //! ```
 //! use edd_reader_client::{client_builder, read_token_file, server_url};
@@ -41,53 +39,45 @@
 //! # Ok(())
 //! # }
 //! ```
-//!
-//! Handle [`ServerUrlError`] and [`TokenFileError`] before constructing requests.
-//! Handle errors from reqwest's builder separately; a successfully loaded token
-//! is not necessarily a valid bearer header. Redacted token debug output is not
-//! a guarantee against disclosure by caller logs or request inspection.
 
 use reqwest::{Client, ClientBuilder, Url};
 use std::{fmt, fs::File, io, io::Read, path::Path};
 
-/// Maximum raw credential file length, before trimming whitespace.
+/// The largest token file, with its whitespace.
 const MAX_TOKEN_BYTES: usize = 4096;
 
-/// Why a configured server URL was rejected before any request was made.
+/// Why [`server_url`] refused an address.
 ///
-/// Errors describe the rejected category rather than echoing the configured URL,
-/// which might contain credentials.
+/// The message does not repeat the address, because it may contain a password.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerUrlError {
-	/// URL syntax was invalid; the source is the URL parser's error.
+	/// It is not a valid absolute URL.
 	#[error("invalid server URL")]
 	Parse(
-		/// The parser's reason, without the original configured URL.
+		/// What is wrong with it.
 		#[source]
 		<Url as std::str::FromStr>::Err,
 	),
-	/// The URL included a username, password, query string, or fragment.
+	/// It has a user name, a password, a query or a fragment.
 	#[error("server URL must not contain credentials, query or fragment")]
 	PrivateComponents,
-	/// The scheme was neither HTTPS nor explicitly opted-in HTTP.
+	/// It does not use HTTPS, or HTTP where that is allowed.
 	#[error("HTTPS required unless development HTTP is explicitly enabled")]
 	Scheme,
 }
 
-/// Parses a server URL and enforces the reader transport policy.
+/// Reads the address of the server, and checks that it is safe for a token.
 ///
-/// `server` is an absolute URL which may have a path but must not include
-/// credentials, a query, or a fragment. Build endpoint paths and query
-/// parameters separately. [`Url::join`] with a path that starts with a slash
-/// replaces any path of the server URL, so reject a server URL with a path if
-/// the endpoints are joined that way.
+/// `server` is an absolute URL, such as `https://example.test`. It may have a path, but
+/// no user name, password, query or fragment. The function does not connect.
 ///
-/// If `allow_insecure_http` is false, only HTTPS passes; if true, HTTP is also
-/// accepted. This opt-in does not restrict the host, verify that the network is
-/// trusted, or weaken TLS verification.
+/// `allow_insecure_http` also allows plain HTTP, to any host. The token and the answers
+/// then travel unencrypted, so use it only in a network that you trust. It does not
+/// weaken the checks of HTTPS.
 ///
-/// Success means that syntax and policy checks passed, not that a server is
-/// reachable or the bearer is authorized.
+/// Be careful when you add the path of a request: [`Url::join`] with a path that starts
+/// with a slash drops the path of the server's address. If you add paths that way, refuse
+/// an address that has one.
 ///
 /// ```
 /// use edd_reader_client::{server_url, ServerUrlError};
@@ -98,7 +88,7 @@ pub enum ServerUrlError {
 ///     Err(ServerUrlError::Scheme)
 /// ));
 ///
-/// // Joining an absolute path drops the path of the server URL.
+/// // This drops `/prefix`.
 /// let server = server_url("https://example.test/prefix", false)?;
 /// let endpoint = server.join("/v1/commander/events")?;
 /// assert_eq!(endpoint.path(), "/v1/commander/events");
@@ -106,8 +96,8 @@ pub enum ServerUrlError {
 /// ```
 ///
 /// # Errors
-/// Returns an error for an invalid URL, prohibited private components, or a
-/// scheme disallowed by the selected transport policy.
+/// Returns an error if the URL is invalid, has a part that is not allowed, or does not
+/// use HTTPS and `allow_insecure_http` does not allow that.
 pub fn server_url(server: &str, allow_insecure_http: bool) -> Result<Url, ServerUrlError> {
 	let url = Url::parse(server).map_err(ServerUrlError::Parse)?;
 	if !url.username().is_empty()
@@ -123,54 +113,53 @@ pub fn server_url(server: &str, allow_insecure_http: bool) -> Result<Url, Server
 	Ok(url)
 }
 
-/// Why a local credential file could not be used.
+/// Why [`read_token_file`] could not load a token.
 ///
-/// The file contents are not included in these errors. The caller can
-/// distinguish a missing/unreadable file from an oversized or empty one.
+/// The message shows nothing of what is in the file.
 #[derive(Debug, thiserror::Error)]
 pub enum TokenFileError {
-	/// Opening the path failed; the source is the filesystem error.
+	/// The file can't be opened, for example because it does not exist.
 	#[error("cannot open token file")]
 	Open(
-		/// The operating system's file-open error.
+		/// The error of the operating system.
 		#[source]
 		io::Error,
 	),
-	/// Reading failed or the bytes were not valid UTF-8.
+	/// The file can't be read, or is not valid UTF-8.
 	#[error("cannot read token file")]
 	Read(
-		/// The I/O error or an invalid-data error for non-UTF-8 input.
+		/// The error of the operating system, or [`io::ErrorKind::InvalidData`] if the
+		/// file is not valid UTF-8.
 		#[source]
 		io::Error,
 	),
-	/// More than 4096 raw bytes were present, including whitespace.
+	/// The file has more than 4096 bytes, with its whitespace.
 	#[error("token file exceeds 4096 bytes")]
 	TooLarge,
-	/// No token remained after trimming leading and trailing whitespace.
+	/// The file has nothing but whitespace.
 	#[error("token file is empty")]
 	Empty,
 }
 
-/// An owned reader bearer token loaded from a bounded file.
+/// A reader token, from [`read_token_file`].
 ///
-/// The secret is intentionally absent from `Debug` output. The type does not
-/// implement `Display`, because reqwest's `bearer_auth` accepts any `Display`
-/// value and would then send the redacted placeholder as the credential. Pass
-/// the borrowed value from [`Self::expose_secret`] directly to a request builder.
-/// This is protection from incidental formatting, not encryption, memory
-/// zeroization, or a guarantee that callers cannot log it.
+/// Debug output shows `[redacted]` instead of the token. This only protects against
+/// showing it by accident: the token is not encrypted in memory, or erased afterwards.
+///
+/// The type has no `Display` on purpose. `reqwest` accepts everything with a `Display` as
+/// the token of a request, and would send the text `[redacted]`. Give it the result of
+/// [`expose_secret`](Self::expose_secret).
 pub struct ReaderToken(
-	/// Trimmed credential text, kept private so access requires an explicit call.
+	/// The token without the whitespace around it.
 	String,
 );
 
 impl ReaderToken {
-	/// Borrows the actual secret for constructing an authorization header.
+	/// The token itself, to put into a request.
 	///
-	/// Use it only where a credential is necessary, such as reqwest's
-	/// `bearer_auth`. Do not log, display, or put this string in a URL. Loading a
-	/// token does not validate the syntax of an HTTP header or establish that
-	/// the server will accept it.
+	/// Pass it to [`bearer_auth`](reqwest::RequestBuilder::bearer_auth). Don't log it, and
+	/// don't put it into a URL. If it has characters that a header can't have, building
+	/// the request fails.
 	#[must_use]
 	pub fn expose_secret(&self) -> &str {
 		&self.0
@@ -178,23 +167,20 @@ impl ReaderToken {
 }
 
 impl fmt::Debug for ReaderToken {
-	/// Formats a fixed placeholder without inspecting or showing the secret.
+	/// Writes `[redacted]`.
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str("[redacted]")
 	}
 }
 
-/// Loads an owned bearer token from a local UTF-8 file.
+/// Loads a reader token from a file.
 ///
-/// Reads at most 4097 bytes to detect input exceeding the 4096-byte limit;
-/// whitespace counts toward that limit. Trims leading and trailing whitespace,
-/// allowing a normal trailing newline, and rejects an empty result. Internal
-/// whitespace is not removed or validated as a header. The caller is responsible
-/// for choosing and protecting the file and for constructing the actual request.
+/// The file has only the token. Whitespace around it, such as a line break at the end, is
+/// left out. The function does not check who else can read the file.
 ///
 /// # Errors
-/// Returns an error if the file cannot be opened or read, exceeds the byte
-/// limit, contains invalid UTF-8, or has no token after trimming.
+/// Returns an error if the file can't be opened or read, has more than 4096 bytes, is not
+/// valid UTF-8, or has no token.
 pub fn read_token_file(path: &Path) -> Result<ReaderToken, TokenFileError> {
 	let mut bytes = Vec::new();
 	File::open(path)
@@ -218,22 +204,16 @@ pub fn read_token_file(path: &Path) -> Result<ReaderToken, TokenFileError> {
 	Ok(ReaderToken(token.into()))
 }
 
-/// Creates a reqwest client builder that does not follow redirects.
+/// Starts an HTTP client that does not follow redirects.
 ///
-/// A redirect may point somewhere other than the intended reader endpoint. The
-/// client built with this policy surfaces the redirect response to the caller
-/// rather than following it. That response is not an error: reqwest's
-/// `error_for_status` rejects only 4xx and 5xx, so check that the status is a
-/// success before using the body. Keep this policy when adding timeouts or other
-/// client options.
+/// Add a time limit and other options, but don't set another rule for redirects.
 ///
-/// Proxies configured in the environment still apply, as in any reqwest client.
-/// A proxy can read the bearer token and the response of a plain HTTP request.
-/// Call [`ClientBuilder::no_proxy`] if requests must not go through one.
+/// If the server answers with a redirect, the caller gets that answer. It is not an error,
+/// and [`error_for_status`](reqwest::Response::error_for_status) does not make it one. So
+/// check that the status is a success before you use the body.
 ///
-/// The builder does not validate request URLs or add authentication; use
-/// [`server_url`] and [`ReaderToken::expose_secret`] for those steps. Building or
-/// using the client can still fail with ordinary reqwest errors.
+/// The client uses the proxies that the environment sets. With plain HTTP a proxy can read
+/// the token and the answer. Call [`ClientBuilder::no_proxy`] to use none.
 pub fn client_builder() -> ClientBuilder {
 	Client::builder().redirect(reqwest::redirect::Policy::none())
 }

@@ -1,32 +1,75 @@
-//! Pure, bounded journal-event confirmations. Subscription and delivery are caller-owned.
-//! No raw payload forwarding, state totals, audio, network, or shell execution.
+//! Says in a few short English sentences what a journal event reports.
+//!
+//! The game describes what happens as JSON events in a journal. [`narrate`] turns one of
+//! them into text such as "Docking confirmed at Synthetic Port." for a commander who
+//! listens or reads along.
+//!
+//! - It uses only the event that it is given. It knows nothing about earlier events, so
+//!   it can't give totals.
+//! - It does not decide whether an event is new, wanted or worth saying. The crate
+//!   `edd-announcements` does that for a live stream.
+//! - What the event leaves out is left out or called unavailable. A missing amount is
+//!   never given as zero.
+//! - For an event type that it has no sentence for, the text has the type and nothing
+//!   else from the event.
+//! - Names from the event are cut to 100 characters, without control characters and
+//!   invisible ones.
+//!
+//! The text of a [`Narration`] is for a screen. For a voice, pass it to [`speech_text`],
+//! which spells out names such as `A 5 a`.
+//!
+//! ```
+//! use edd_event_narration::{narrate, speech_text};
+//! use serde_json::json;
+//!
+//! let event = json!({ "event": "Docked", "StationName": "Synthetic Port 7" });
+//! let narration = narrate(&event).expect("the event has a type");
+//! assert_eq!(narration.text, "Docking confirmed at Synthetic Port 7.");
+//! assert_eq!(speech_text(&event, &narration), "Docking confirmed at Synthetic Port seven.");
+//! ```
 use serde_json::Value;
 use std::{fmt::Write as _, num::NonZeroU64};
 
+/// What to say about an event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Narration {
+	/// The type of the event, by the name that the game uses, for example `Docked`.
 	pub kind: String,
+	/// One or more sentences for a screen. [`speech_text`] makes the text for a voice.
+	///
+	/// The number depends on the event: the signals of a body have a sentence for each
+	/// kind.
 	pub text: String,
 }
 
-/// What to say beyond the event itself. The default adds nothing.
+/// What to say beyond the event itself.
+///
+/// The default is what [`narrate`] uses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NarrationOptions {
-	/// Cargo capacity in tonnes, to count the loads a construction depot still needs.
+	/// How much the ship can carry, in tonnes.
+	///
+	/// It is used to say how many loads a construction site still needs. With `None`,
+	/// that number is said to be unavailable.
 	pub load_tonnes: Option<NonZeroU64>,
-	/// Say how many planetary mining locations a body has. They are routine unless
-	/// somebody is looking for a material.
+	/// Whether to say how many places for planetary mining a body has.
+	///
+	/// They are routine unless somebody is looking for a material.
 	pub mining_locations: bool,
 }
 
-/// Format an explicitly subscribed event; this function does not authorize a subscription.
-/// Unknown kinds expose only their validated kind, never arbitrary payload content.
+/// Says what a journal event reports, with the default options.
+///
+/// `event` is the whole event as JSON, with its type in the field `event`. The result is
+/// `None` if there is no such type, if it has other characters than ASCII letters, digits
+/// and underscores, or if it is longer than 64 of them. It is also `None` for an event
+/// that lists the signals of a body if all of them are places for planetary mining.
 #[must_use]
 pub fn narrate(event: &Value) -> Option<Narration> {
 	narrate_with(event, &NarrationOptions::default())
 }
 
-/// [`narrate`], with more detail.
+/// Does the same as [`narrate`], with options.
 #[must_use]
 pub fn narrate_with(event: &Value, options: &NarrationOptions) -> Option<Narration> {
 	let load_tonnes = options.load_tonnes.map(NonZeroU64::get);
@@ -323,7 +366,15 @@ fn grouped_credits(amount: u64) -> String {
 	grouped
 }
 
-/// Bounded body label, shortened when the event supplies its system name.
+/// A short name for the body in an event, for example `Body A 5 a`, `Planet 2` or
+/// `Neutron star B`.
+///
+/// It leaves out the name of the system and puts the kind of body in front. The full name
+/// stays if the event has no `StarSystem`, or if the name of the body does not begin with
+/// that of the system. It also stays for a star that is called like its system. A ring
+/// gets no word in front.
+///
+/// The result is `None` if the event has no `BodyName`.
 #[must_use]
 pub fn scan_body_label(event: &Value) -> Option<String> {
 	let body = field(event, "BodyName")?;
@@ -399,7 +450,14 @@ fn is_ring(event: &Value) -> bool {
 		|| field(event, "BodyName").is_some_and(|name| name.to_ascii_lowercase().ends_with(" ring"))
 }
 
-/// Speak identifier digits individually and quote isolated letters for speech.
+/// Writes a name so that a voice reads it out clearly.
+///
+/// Digits become words, one by one. Letters that stand alone get quotation marks, so that
+/// a voice does not read "a" as a word.
+///
+/// ```
+/// assert_eq!(edd_event_narration::spoken_label("Body A 12 a"), r#"Body "A" one two "a""#);
+/// ```
 #[must_use]
 pub fn spoken_label(label: &str) -> String {
 	const DIGITS: [&str; 10] = [
@@ -434,6 +492,11 @@ pub fn spoken_label(label: &str) -> String {
 		.join(" ")
 }
 
+/// The text of a narration for a voice.
+///
+/// It writes the names of the event's body, system and station as [`spoken_label`] does.
+/// `event` must be the event that the narration was made from, because the names are
+/// found there.
 pub fn speech_text(event: &Value, narration: &Narration) -> String {
 	let mut labels: Vec<_> = ["BodyName", "Body", "StarSystem", "StationName"]
 		.into_iter()

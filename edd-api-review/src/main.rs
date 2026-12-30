@@ -1,4 +1,26 @@
-//! Deterministic public Rust API review with configurable rule severity.
+//! Reports what callers of a Rust library may find hard to use, or undocumented.
+//!
+//! It reviews the libraries of a Cargo workspace. For that it lets `rustdoc` describe
+//! their public items as JSON, and applies a list of **rules**. A rule finds, for
+//! example, a function with two neighboring `bool` arguments, a public field that a
+//! method also changes, or an item that nothing uses. A **finding** names an item and the
+//! rule. The tool can't know whether it is a real problem, so a person decides: change
+//! the code, or write down in a file why it stays.
+//!
+//! It runs no code of the libraries except what building them needs. The same input gives
+//! the same report.
+//!
+//! ```text
+//! cargo run -p edd-api-review -- --workspace /path/to/workspace
+//! cargo run -p edd-api-review -- --package example --rule missing-docs
+//! cargo run -p edd-api-review -- --accepted accepted.toml --check
+//! ```
+//!
+//! The last form is for continuous integration. It fails if a finding is not in the file,
+//! or if the file has an entry that no longer matches.
+//!
+//! The file `README.md` of this crate lists the rules, the format of the file and of the
+//! JSON report, the exit codes, and the version of Rust that is needed.
 mod accepted;
 mod api;
 mod callers;

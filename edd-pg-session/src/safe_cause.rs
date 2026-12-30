@@ -5,10 +5,15 @@ use tokio::task::JoinError;
 
 /// Describes an error for a log that must not show private data.
 ///
-/// The text has only what the program itself fixes: the first literal message,
-/// and the SQLSTATE, the I/O kind, the position of a JSON error or how a task
-/// ended. Any other text of an error can quote journal lines, paths, tokens or
-/// connection strings, and is left out.
+/// The text has only what the program itself fixes:
+///
+/// - the outermost message that the program has as literal text,
+/// - the SQLSTATE or the kind of a database error, the kind of an I/O error, the position
+///   of a JSON error, or how a task ended.
+///
+/// Other text of an error can quote journal lines, paths, tokens or connection strings,
+/// and is left out. If nothing remains, the result is "internal error". So give errors a
+/// literal [`context`](anyhow::Context::context) that says what was tried.
 #[must_use]
 pub fn safe_cause(error: &Error) -> String {
 	// `anyhow!` and `context` keep a literal as `&'static str`. A message with

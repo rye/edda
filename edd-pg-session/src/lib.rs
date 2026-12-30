@@ -1,6 +1,36 @@
-//! Generic PostgreSQL session boundaries, and descriptions of errors that are
-//! safe to print. No component locks, role policy, application schemas, GUC
-//! changes, migration or transaction mutation.
+//! Helpers for programs that use PostgreSQL through the crate `sqlx`.
+//!
+//! They solve three problems that several Eddington programs have:
+//!
+//! - **Connecting.** [`connect_options`] takes the settings from a URL, the environment
+//!   and the password file, mostly as `psql` does. [`set_default_application_name`] gives
+//!   the connections a name.
+//! - **Transactions.** A function that gets a connection from its caller and commits its
+//!   own work must not commit the caller's work too. [`ensure_idle_connection`] and
+//!   [`ensure_typed_or_idle_connection`] refuse a connection on which a transaction is
+//!   already open.
+//! - **Errors in logs.** The text of an error can quote private data. [`safe_cause`]
+//!   describes an error without it, and [`CauseLog`] keeps a log from repeating the same
+//!   cause.
+//!
+//! The crate opens no connection itself, and it knows nothing about schemas, logins or
+//! migrations.
+//!
+//! ```
+//! use anyhow::anyhow;
+//! use edd_pg_session::{CauseLog, safe_cause};
+//!
+//! let refused = || anyhow!("cannot reach the database");
+//! assert_eq!(safe_cause(&refused()), "cannot reach the database");
+//! // This message was put together from run-time text, which may be private.
+//! let path = "/home/example";
+//! assert_eq!(safe_cause(&anyhow!("cannot read {path}")), "internal error");
+//!
+//! let log = CauseLog::default();
+//! assert!(log.failed(&refused()).is_some());
+//! assert!(log.failed(&refused()).is_none(), "the log has this cause already");
+//! assert!(log.succeeded(), "it works again");
+//! ```
 use anyhow::{Context, Result, ensure};
 use sqlx::{Connection, PgConnection, Row};
 
@@ -19,15 +49,17 @@ fn idle_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 	Ok(())
 }
 
-/// Require an idle backend before opening an operation's own transaction.
+/// Checks that no transaction is open on a connection.
 ///
-/// Two independent autocommit statements have different virtual transaction IDs; `SQLx`
-/// or literal BEGIN retains one. Missing/ambiguous metadata and a changed backend PID
-/// fail closed. Qualified metadata operators do not depend on the caller's search path.
-/// No global XID is assigned and none of the caller's work is committed or rolled back.
+/// Call it in a function that begins and commits its own transaction on a connection from
+/// its caller. It also finds a transaction that was begun with a literal `BEGIN`, which
+/// `SQLx` does not know about. For that it sends two short queries. It changes nothing,
+/// and ends no transaction.
 ///
 /// # Errors
-/// Returns an error if the connection already has a transaction or the backend probe fails.
+/// Returns an error if a transaction is open, if a query fails, or if the answers don't
+/// show clearly that no transaction is open. That can happen behind a proxy that gives
+/// each query another server process.
 pub async fn ensure_idle_connection(db: &mut PgConnection) -> Result<()> {
 	ensure!(
 		!db.is_in_transaction(),
@@ -63,16 +95,16 @@ async fn sample(db: &mut PgConnection) -> Result<(i32, String)> {
 	))
 }
 
-/// Requires an idle backend, or a transaction that `SQLx` opened.
+/// Checks that a connection has no open transaction, except one that `SQLx` began.
 ///
-/// Component workflows may join an explicitly SQLx-owned transaction. An untracked
-/// literal BEGIN must still be refused before begin/commit could accidentally commit the
-/// caller's work. The component chooses whether this composition is appropriate; this
-/// helper does not open a transaction.
+/// A function that may also run inside its caller's transaction uses this one. If `SQLx`
+/// began the transaction, a further `begin` makes only a savepoint in it, and the caller
+/// still decides about the whole. A transaction from a literal `BEGIN` is refused,
+/// because the function's own commit would end it.
 ///
 /// # Errors
-/// Returns an error if the session is in an unmanaged transaction or the backend probe
-/// fails.
+/// Returns an error if there is a transaction that `SQLx` did not begin, or if
+/// [`ensure_idle_connection`] can't tell.
 pub async fn ensure_typed_or_idle_connection(db: &mut PgConnection) -> Result<()> {
 	if !db.is_in_transaction() {
 		ensure_idle_connection(db).await?;

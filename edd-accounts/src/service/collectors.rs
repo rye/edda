@@ -10,25 +10,31 @@ use crate::{
 use axum::http::{HeaderMap, header};
 use uuid::Uuid;
 
-/// A collector with a valid credential.
+/// A paired collector, from [`Accounts::collector`].
+///
+/// It has the name and the commanders that were stored when its credential was checked. To
+/// see a commander that was linked since, call [`Accounts::collector`] again.
 #[derive(Clone, Debug)]
 pub struct Collector(PairedCollector);
 
 impl Collector {
-	/// What it calls itself in its uploads.
+	/// The name that the collector gave itself when it was paired.
 	#[must_use]
 	pub fn name(&self) -> &str {
 		&self.0.name
 	}
 
-	/// Whether it may upload for this commander.
+	/// Whether the collector may upload for this commander.
+	///
+	/// `commander` is the API's ID, which [`Accounts::link_commander`] has stored. It is
+	/// not the ID in the game's journal.
 	#[must_use]
 	pub fn reports(&self, commander: &str) -> bool {
 		self.0.commanders.iter().any(|own| own == commander)
 	}
 }
 
-/// A commander that a collector's journal names.
+/// A commander that a collector found in the game's journal.
 #[derive(Clone, Debug)]
 pub struct Report {
 	frontier_id: String,
@@ -36,7 +42,11 @@ pub struct Report {
 }
 
 impl Report {
-	/// `None` if the journal could not have said this.
+	/// Takes the commander's ID and name as the journal has them.
+	///
+	/// `frontier_id` is the `FID` that the game gives the player, with 1 to 32 ASCII
+	/// letters and digits. `name` has 1 to 64 characters and no control characters. The
+	/// result is `None` if one of them is different.
 	#[must_use]
 	pub fn new(frontier_id: String, name: String) -> Option<Self> {
 		let is_id = (1..=32).contains(&frontier_id.len())
@@ -46,6 +56,7 @@ impl Report {
 		(is_id && is_name).then_some(Self { frontier_id, name })
 	}
 
+	/// The commander's name in the game.
 	#[must_use]
 	pub fn name(&self) -> &str {
 		&self.name
@@ -55,30 +66,39 @@ impl Report {
 /// What to do with the events of a reported commander.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
-	/// They belong to the commander with this ID.
+	/// Store them for the commander with this ID, which is the API's own.
 	Linked(String),
-	/// A person accepted the commander. The API has to give it an ID.
+	/// A person has accepted the commander, but the API has no ID for it yet.
+	///
+	/// Choose one, and call [`Accounts::link_commander`].
 	Accepted,
-	/// Nobody has answered yet.
+	/// Don't store them yet: nobody has answered.
 	Waiting,
+	/// Don't store them: a person has declined the commander.
+	///
+	/// They can still change their mind, so a later answer can be different.
 	Declined,
 }
 
-/// A commander that the API keeps because a person accepted it.
+/// A commander that the API has only because a collector reported it and a person
+/// accepted it.
 #[derive(Clone, Debug)]
 pub struct AddedCommander {
+	/// The API's ID, as given to [`Accounts::link_commander`].
 	pub commander: String,
+	/// The commander's name in the game, as the collector last reported it.
 	pub name: String,
 	/// The name of the collector that uploads for it.
 	pub collector: String,
 }
 
 impl Accounts {
-	/// The collector that sent these headers.
+	/// Finds the paired collector that sent a request, from its `Authorization` header.
 	///
 	/// # Errors
-	/// Returns the answer to send if the credential is wrong or was revoked, or if
-	/// the database is unavailable.
+	/// Returns [`Failure::CollectorRefused`] if the credential is missing, wrong or
+	/// revoked or its account is disabled, and [`Failure::Unavailable`] if the database
+	/// is unavailable.
 	pub async fn collector(&self, headers: &HeaderMap) -> Result<Collector, Failure> {
 		let mut sent = headers.get_all(header::AUTHORIZATION).iter();
 		let token = sent
@@ -93,9 +113,13 @@ impl Accounts {
 
 	/// Notes a commander that a collector found, and says what to do with its events.
 	///
+	/// A new commander then waits on the [account page](Self::account_page) for a person
+	/// to accept it. It is fine to report the same commander again: that also updates its
+	/// name.
+	///
 	/// # Errors
-	/// Returns an error if the collector would have more than 64 commanders, or if the
-	/// database is unavailable.
+	/// Returns [`Failure::TooManyCommanders`] if the collector would have more than 64
+	/// commanders, and [`Failure::Unavailable`] if the database is unavailable.
 	pub async fn report_commander(
 		&self,
 		collector: &Collector,
@@ -114,12 +138,20 @@ impl Accounts {
 		})
 	}
 
-	/// Sends the events of a reported commander to the one with this ID. `is_added`
-	/// says that the API has it only because of this. Returns false if the ID belongs
-	/// to another collector.
+	/// Stores to which commander of the API the events of a reported one belong.
+	///
+	/// `commander` is the API's ID. `is_added` says that the API has this commander only
+	/// because of the report, and not in its settings.
+	/// [`added_commanders`](Self::added_commanders) then returns it.
+	///
+	/// It does not check that a person has accepted the commander. The caller has to.
+	///
+	/// The result is `false`, and nothing changes, if the ID already belongs to a
+	/// reported commander, of this or another collector. It is also `false` if this
+	/// report has an ID already or was never made.
 	///
 	/// # Errors
-	/// Returns an error if the database is unavailable.
+	/// Returns [`Failure::Unavailable`] if the database is unavailable.
 	pub async fn link_commander(
 		&self,
 		collector: &Collector,
@@ -133,10 +165,13 @@ impl Accounts {
 			.await
 	}
 
-	/// The commanders to open besides those in the settings.
+	/// The commanders that the API has to open besides those in its settings.
+	///
+	/// They were linked with `is_added`. They stay in the list when their collector is
+	/// revoked.
 	///
 	/// # Errors
-	/// Returns an error if the database is unavailable.
+	/// Returns [`Failure::Unavailable`] if the database is unavailable.
 	pub async fn added_commanders(&self) -> Result<Vec<AddedCommander>, Failure> {
 		let added = self.0.database.added_commanders().await?;
 		let open = |added: Added| AddedCommander {
@@ -152,7 +187,9 @@ impl Accounts {
 		self.page("/pair")
 	}
 
-	/// The page where a person accepts new commanders.
+	/// The address of the page where a person accepts new commanders.
+	///
+	/// It is on the main sign-in address in the [settings](crate::Config).
 	#[must_use]
 	pub fn account_page(&self) -> String {
 		self.page("/account")

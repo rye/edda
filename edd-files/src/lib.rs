@@ -1,12 +1,49 @@
-//! Pure filesystem publication. No copy/overwrite fallback, domain or SQL.
+//! Moves a finished file or directory to its place without ever replacing something
+//! there.
+//!
+//! A program that writes a file slowly can be interrupted, and two programs can write the
+//! same file at the same time. The safe way is to write under a temporary name first, and
+//! to rename when all is written. An ordinary rename replaces a file that is already
+//! there. [`publish_new`] fails instead.
+//!
+//! 1. Write the content under a temporary name in the directory where it is to be, or at
+//!    least on the same file system.
+//! 2. Sync the file, so that it survives a power failure.
+//! 3. Call [`publish_new`].
+//! 4. Sync the directory, for the same reason. This crate does not sync anything.
+//!
+//! ```
+//! # #[cfg(any(target_os = "macos", target_os = "linux"))] {
+//! use std::{env, fs, process};
+//!
+//! let directory = env::temp_dir().join(format!("edd-files-example-{}", process::id()));
+//! fs::create_dir(&directory)?;
+//! let draft = directory.join("report.partial");
+//! let report = directory.join("report.txt");
+//!
+//! fs::write(&draft, "first")?;
+//! fs::File::open(&draft)?.sync_all()?;
+//! edd_files::publish_new(&draft, &report)?;
+//! fs::File::open(&directory)?.sync_all()?;
+//!
+//! fs::write(&draft, "second")?;
+//! assert!(edd_files::publish_new(&draft, &report).is_err());
+//! assert_eq!(fs::read_to_string(&report)?, "first");
+//! assert_eq!(fs::read_to_string(&draft)?, "second");
+//! # fs::remove_dir_all(&directory)?;
+//! # }
+//! # Ok::<(), std::io::Error>(())
+//! ```
 use std::{fs, io, path::Path};
 
-/// Checks directory entries rather than following symlinks. This is only an
-/// early diagnostic; `publish_new` enforces exclusivity atomically.
+/// Whether there is nothing at a path, not even a symbolic link that leads nowhere.
+///
+/// Use it to report a problem early, before the work of writing a file. Something can
+/// still appear afterwards, so rely on [`publish_new`] and not on this.
 ///
 /// # Errors
-///
-/// Returns an error if the filesystem cannot determine whether the entry exists.
+/// Returns an error if the file system can't tell, for example because a directory on the
+/// way is not readable.
 pub fn entry_absent(path: &Path) -> io::Result<bool> {
 	match fs::symlink_metadata(path) {
 		Ok(_) => Ok(false),
@@ -15,17 +52,23 @@ pub fn entry_absent(path: &Path) -> io::Result<bool> {
 	}
 }
 
-/// Atomically rename to a previously absent entry.
+/// Renames a file or directory, unless there is already something at `target`.
 ///
-/// Every existing target, including an empty directory or dangling symlink, is preserved.
-/// The caller owns durability sync of the parent directory and source/target validation.
-/// Unsupported platforms fail closed; callers must not substitute overwriting
-/// rename/copy. Windows support needs a separate native implementation/proof.
+/// It happens in one step: others see either nothing at `target` or the whole content. An
+/// empty directory or a symbolic link that leads nowhere counts as something too. Neither
+/// the content nor the directory is synced to the disk.
 ///
 /// # Errors
+/// Returns an error and leaves both paths as they were, for example if
 ///
-/// Returns an error if the destination already exists or the filesystem cannot publish the
-/// file.
+/// - there is something at `target`: the kind is
+///   [`AlreadyExists`](io::ErrorKind::AlreadyExists),
+/// - the paths are on different file systems,
+/// - the file system can't rename in this way,
+/// - the program does not run on macOS or Linux: the kind is
+///   [`Unsupported`](io::ErrorKind::Unsupported).
+///
+/// Don't use an ordinary rename or a copy instead then, because they can replace a file.
 pub fn publish_new(source: &Path, target: &Path) -> io::Result<()> {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{

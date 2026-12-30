@@ -58,7 +58,9 @@ struct Args {
 	dashboard_database_port: Option<u16>,
 }
 
-/// Validated dashboard settings. Credentials stay in their files.
+/// The checked settings of the dashboard server, from [`Settings::parse_from`].
+///
+/// It has the paths of token files, not the tokens.
 #[derive(Debug)]
 pub struct Settings {
 	bind: SocketAddr,
@@ -79,12 +81,18 @@ pub(crate) struct Database {
 }
 
 impl Settings {
-	/// Reads the command line, `[edd-ui]` and the shared `[reader]` settings.
-	/// `input` starts with the program name.
+	/// Reads the settings from the command line, the environment and `eddington.toml`.
+	///
+	/// `input` starts with the name of the program. In the file, the options are in the
+	/// table `[edd-ui]`, and the address and token of the API can come from `[reader]`.
+	/// Two things are also taken from the API's table `[edd-ingest-api]`: whether it has a
+	/// table `accounts`, and its dashboard database, if none of these keys is set for the
+	/// dashboard: `dashboard_database`, `dashboard_maintenance_user`,
+	/// `dashboard_database_host` and `dashboard_database_port`.
 	///
 	/// # Errors
-	/// Returns an error if an option, the configuration file or a value is
-	/// invalid. Help and version requests are `clap::Error`s.
+	/// Returns an error if an option, the file or a value is invalid. A request for help
+	/// is an error too: a `clap::Error` that has the text to print.
 	pub fn parse_from(input: Vec<OsString>) -> Result<Self> {
 		Self::parse_in(Path::new(""), input, |key| std::env::var_os(key))
 	}
@@ -153,7 +161,10 @@ impl Settings {
 		})
 	}
 
-	/// Whether a role can route browser requests to the API.
+	/// Whether the settings have the address of an Eddington API.
+	///
+	/// Without one the server has only the pages and its own feeds. With accounts it does
+	/// not have the feeds either, because it can't ask the API about sessions.
 	#[must_use]
 	pub fn has_upstream(&self) -> bool {
 		self.upstream.is_some()

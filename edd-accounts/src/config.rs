@@ -5,7 +5,42 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use url::Url;
 
-/// Where accounts are stored and the one address where people sign in.
+/// The settings of the accounts: where they are stored, and where people sign in.
+///
+/// It is read from the table `[edd-ingest-api.accounts]` of `eddington.toml`. These keys
+/// are required:
+///
+/// - `database` is the name of the PostgreSQL database.
+/// - `user` is the login with which the API connects. [`install`](crate::install) gives
+///   it the rights that it needs.
+/// - `domain` is the domain for which passkeys are made. They don't work for another one.
+/// - `origin` is the address of the page where people sign in, for example
+///   `https://app.example.com`. It must be on the domain. Browsers want HTTPS, except on
+///   `localhost`.
+///
+/// These are optional:
+///
+/// - `host` and `port` say where PostgreSQL is. If they are missing, and for the password,
+///   see [`connect_options`](edd_pg_session::connect_options).
+/// - `earlier` is a list of tables with a `domain` and an `origin`. Passkeys for them
+///   still work, while people move to the main one.
+/// - `mail` is a table with the mail server, [described below](#mail).
+/// - `commanders_dir` is [described below](Self::commanders_dir).
+///
+/// # Mail
+///
+/// With a mail server, an administrator can have a link sent to a person. The server also
+/// confirms a new email address with a message, and tells people about some changes to
+/// their account, for example a new passkey. Without one, the account page shows the link
+/// to the administrator once, and nobody can change their address there.
+///
+/// The table `mail` needs the name of the `server`, and in `from` the address of the
+/// sender. These keys are optional:
+///
+/// - `port` is the port of the server.
+/// - `security` is `starttls` if it is missing. The others are `tls`, and `none`, which is
+///   only for a server on the same computer.
+/// - `user` and `password_file` are the login at the mail server. Give both or neither.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -23,8 +58,11 @@ pub struct Config {
 	pub(crate) earlier: Vec<Site>,
 	/// Lets administrators send links by email.
 	pub(crate) mail: Option<MailConfig>,
-	/// Where the API keeps the journals of commanders that paired collectors add.
-	/// Accounts themselves don't use it.
+	/// The directory where the API keeps the journals of commanders that paired
+	/// collectors add.
+	///
+	/// This crate only reads the setting for the API and does not use it. With `None` the
+	/// API chooses a directory.
 	pub commanders_dir: Option<PathBuf>,
 }
 
@@ -37,7 +75,10 @@ pub(crate) struct Site {
 }
 
 impl Config {
-	/// Resolves the paths of files against the directory of the configuration.
+	/// Makes relative paths in the settings start at `directory`.
+	///
+	/// Call it with the directory of the configuration file, before
+	/// [`Accounts::open`](crate::Accounts::open).
 	#[must_use]
 	pub fn rebased(mut self, directory: &Path) -> Self {
 		if let Some(mail) = &mut self.mail {
@@ -49,11 +90,16 @@ impl Config {
 		self
 	}
 
-	/// Checks that the names, domains and origins are safe to use and fit together.
+	/// Checks the settings without connecting to anything.
+	///
+	/// [`Accounts::open`](crate::Accounts::open) does this too.
 	///
 	/// # Errors
-	/// Returns an error if a name could change the connection, or if browsers
-	/// would refuse passkeys for the domain and origin.
+	/// Returns an error if the database, its login, the host or the port can't be used, if
+	/// browsers would refuse passkeys for a domain and its origin, if two sites have the
+	/// same domain or origin, or if the mail settings are invalid. The names of the
+	/// database and the login may not have a character that means something in a
+	/// connection string, such as `/`, `:` or `=`.
 	pub fn validate(&self) -> Result<()> {
 		let mut sites = vec![(self.domain.as_str(), self.sign_in_origin()?)];
 		for site in &self.earlier {

@@ -9,7 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// How many one account may keep, and change at once.
+/// How many bookmarks one account can have, and one request can change.
 pub const MOST_BOOKMARKS: usize = 1000;
 const MOST_TAGS: usize = 12;
 const MAX_TAG: usize = 32;
@@ -66,7 +66,22 @@ struct NewBookmark {
 	added_at_unix: Option<i64>,
 }
 
-/// Places to add.
+/// Bookmarks to add, for [`Accounts::add_bookmarks`], as the browser sends them in JSON.
+///
+/// The object has the ID of the `account`, and a list of `bookmarks`:
+///
+/// - `place` names what is kept: `system-<address>`, `body-<address>-<body number>` or
+///   `station-<market ID>`.
+/// - `name` is the name of the place, and `title` is what the user calls it, in at most
+///   100 characters.
+/// - `color` is `blue`, `green`, `yellow`, `orange`, `red` or `purple`.
+/// - `system_address` is the address of the system, as text. It can be missing only for a
+///   station. For a system or a body it must be the address in `place`.
+/// - `system_name` and `position` (in light-years, as three numbers) are optional.
+/// - `note` and `tags` are optional too. A note has at most 500 characters. There are at
+///   most 12 tags, each with at most 32 characters and no comma.
+/// - `added_at_unix` is optional, in Unix seconds. It is for a bookmark that comes back
+///   after it was removed.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewBookmarks {
@@ -85,7 +100,16 @@ pub(crate) struct Before {
 	color: Option<String>,
 }
 
-/// One change to some bookmarks. What is left out stays as it is.
+/// One change to some bookmarks, for [`Accounts::change_bookmarks`], as the browser sends
+/// it in JSON.
+///
+/// The object has the ID of the `account`, and in `places` a list of places as in
+/// [`NewBookmarks`]. The rest says what to change: `title`, `note`, `color`, `add_tags` or
+/// `remove_tags`. What it leaves out stays as it is.
+///
+/// In `was` it can have an object with the `title`, `note` and `color` that the user saw
+/// before. If one that is to be changed has another value now, the change is refused, so
+/// that no text is lost.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookmarkChange {
@@ -103,7 +127,11 @@ pub struct BookmarkChange {
 	remove_tags: Vec<String>,
 }
 
-/// The places whose bookmarks go.
+/// Bookmarks to remove, for [`Accounts::remove_bookmarks`], as the browser sends them in
+/// JSON.
+///
+/// The object has the ID of the `account`, and in `places` a list of places as in
+/// [`NewBookmarks`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookmarkRemoval {
@@ -220,16 +248,20 @@ impl Accounts {
 	/// The bookmarks of the user, the newest first.
 	///
 	/// # Errors
-	/// Returns an error if the database is unavailable.
+	/// Returns [`Failure::Unavailable`] if the database is unavailable.
 	pub async fn bookmarks(&self, session: &Session) -> Result<Vec<Bookmark>, Failure> {
 		self.database().bookmarks(session.account()).await
 	}
 
-	/// Adds those that the user doesn't have yet, all or none. The answer has those that the
-	/// user had before as they are.
+	/// Adds bookmarks for places that the user has not kept yet: all of them or none.
+	///
+	/// The answer has one bookmark for each place, in no particular order. A place that
+	/// the user kept before has its old bookmark, unchanged.
 	///
 	/// # Errors
-	/// Returns an error if one is invalid, or if there would be too many.
+	/// Returns an error and changes nothing, for example [`Failure::Invalid`] if a value
+	/// is invalid, [`Failure::TooManyBookmarks`] if there would be too many, and
+	/// [`Failure::OtherAccount`] if the request names another account.
 	pub async fn add_bookmarks(
 		&self,
 		session: &Session,
@@ -251,11 +283,14 @@ impl Accounts {
 			.await
 	}
 
-	/// Returns those that were changed, without the ones that the user doesn't have.
+	/// Changes bookmarks, and returns them as they are now.
+	///
+	/// Places that the user has not kept are missing in the answer.
 	///
 	/// # Errors
-	/// Returns an error and changes nothing if a value is invalid, or if another device has
-	/// written something else over what the change starts from.
+	/// Returns an error and changes nothing, for example [`Failure::Invalid`] if a value
+	/// is invalid, [`Failure::ChangedElsewhere`] if another device has written something
+	/// else, and [`Failure::OtherAccount`] if the request names another account.
 	pub async fn change_bookmarks(
 		&self,
 		session: &Session,
@@ -280,10 +315,13 @@ impl Accounts {
 			.await
 	}
 
-	/// Returns those that were removed, as they were.
+	/// Removes bookmarks, and returns them as they were.
+	///
+	/// Places that the user has not kept are missing in the answer.
 	///
 	/// # Errors
-	/// Returns an error if a place is invalid or the database is unavailable.
+	/// Returns an error and changes nothing, for example [`Failure::Invalid`] if a place
+	/// is invalid, and [`Failure::OtherAccount`] if the request names another account.
 	pub async fn remove_bookmarks(
 		&self,
 		session: &Session,

@@ -33,11 +33,41 @@ configuration, and connects as the API does, or with DATABASE_URL if that is set
 An enrollment link works once, for one day. Whoever has it can sign in, so send it
 privately.";
 
-/// Runs the accounts command line.
-/// `input` is the whole command line, including the program name.
+/// Runs `eddington accounts`, with which an operator sets accounts up and helps people
+/// who can't sign in.
+///
+/// These are the commands:
+///
+/// - `install` creates or updates the schema, as [`install`] does. It needs the
+///   environment variable `DATABASE_URL`, for the login that owns the database. The
+///   API's login is the one in the settings, or the one after `--login`.
+/// - `add <email> <name>` creates an account and prints its link. With `--admin` it is an
+///   administrator. This is how the first one is created.
+/// - `link <email>` prints a new link, for example for somebody who lost their passkeys.
+///   An unused older one stops working, but not a link that was sent by email. Using the
+///   new one ends the account's sessions and its other links.
+/// - `list` shows the accounts, and `history` the latest changes to them.
+/// - `disable` and `enable`, `make-admin` and `remove-admin`, and `sign-out` change the
+///   account with the email address that follows.
+///
+/// A link works once, for one day. Whoever has it can sign in.
+///
+/// `input` is the whole command line, including the name of the program. Without a
+/// command it prints its usage. The settings come from `[edd-ingest-api.accounts]`, as
+/// [`Config`] describes them. It connects as the API does, or with `DATABASE_URL` if that
+/// is set.
+///
+/// On Unix, `root` often has no login in PostgreSQL. So if `root` runs a command other
+/// than `install`, the settings have no `host` and `DATABASE_URL` is not set, the function
+/// runs the program again as the system user with the name of the API's login. That
+/// replaces the process, so the call returns only if it fails.
+///
+/// A running API refuses the next request of a session that a command ended. Answers that
+/// go on end a little later, through [`Accounts::watch`](crate::Accounts::watch).
 ///
 /// # Errors
-/// Returns an error if the settings are missing or a command fails.
+/// Returns an error if the command is unknown, if the settings are missing, or if a
+/// command fails.
 pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 	let (path, words) = split(input.into_iter().skip(1))?;
 	let words: Vec<_> = words.iter().map(String::as_str).collect();

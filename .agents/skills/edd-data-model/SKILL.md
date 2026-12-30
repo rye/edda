@@ -19,6 +19,11 @@ Preserve these invariants where applicable:
 - Source observation, receipt and import times differ. Missing fields and absent
   members do not prove deletion. Explicit empty/zero semantics are adapter-specific.
   Reuse existing reconciliation/tie rules.
+- An update of the game or a source can add values, fields and event kinds at any time.
+  Keep an unknown value as the source spelled it, and store the rest of its record. Never
+  refuse a record, or stop an import or a queue, because of one unknown value. Closed
+  enums are for what Eddington defines itself; see
+  `edd_galaxy_model::vocabulary::Code` for the rest.
 - Body materials and landability refer to the same selected observation. Retain
   alternative source evidence and coverage; absence is not nonexistence.
 - Raw journals and companion envelopes retain private authority. The public galaxy

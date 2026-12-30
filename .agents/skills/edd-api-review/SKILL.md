@@ -64,6 +64,10 @@ diagnostic is a lead, not a verdict. Work through these questions:
   type, enum, named domain value or explicit execution context express the
   invariant? Prefer the smallest design that prevents realistic misuse;
   avoid generics, builders and newtypes without a concrete benefit.
+- Who decides the values? A closed enum fits values that this program defines, writes
+  or needs to know to act. When another system can add a value, a type has to keep the
+  one it does not know, as text or in a variant for it, and the rest of the record has
+  to survive it. Test each proposed type with a value from next year.
 - Does the surface expose implementation details, unnecessary mutation,
   hidden state or types that make callers recover information the callee
   already knows? Are errors actionable? Can callers distinguish success,

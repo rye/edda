@@ -376,3 +376,12 @@ pub mod foreign {
 	pub use serde_json::{Map, Value as Json};
 	pub(crate) use serde_json::map;
 }
+
+pub mod threads {
+	pub struct Local {
+		pub shared: std::rc::Rc<u8>,
+	}
+	pub struct Inside(pub Local);
+	/// Only as good as what the caller puts in.
+	pub struct Generic<T>(pub T);
+}

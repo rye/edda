@@ -387,6 +387,18 @@ fn several_paths_lead_to_an_item_of_the_crate() -> Result<()> {
 }
 
 #[test]
+fn a_type_with_a_part_that_stays_on_its_thread_is_not_send() -> Result<()> {
+	assert_eq!(
+		found(Rule::NotSend)?,
+		[
+			"sample.rs:384  sample::threads::Inside",
+			"sample.rs:381  sample::threads::Local"
+		]
+	);
+	Ok(())
+}
+
+#[test]
 fn unused_items_are_named_nowhere_or_only_in_tests() -> Result<()> {
 	let found = found(Rule::UnusedItems)?;
 	let has = |name: &str| found.iter().any(|finding| finding.ends_with(name));

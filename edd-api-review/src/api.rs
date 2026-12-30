@@ -215,13 +215,24 @@ impl Api {
 
 	/// Whether a type of this crate implements a trait, by where the trait is defined.
 	pub(crate) fn implements(&self, item: &Item, wanted: &str) -> bool {
-		impls(item).iter().any(|id| {
-			let block = self.description.index.get(id).map(|item| &item.inner);
-			let Some(ItemEnum::Impl(block)) = block else {
-				return false;
+		self.implementation(item, wanted)
+			.is_some_and(|block| !block.is_negative)
+	}
+
+	/// Whether a type of this crate can't have an automatic trait, such as `Send`, because of
+	/// a part that lacks it.
+	pub(crate) fn refuses(&self, item: &Item, wanted: &str) -> bool {
+		self.implementation(item, wanted)
+			.is_some_and(|block| block.is_negative)
+	}
+
+	fn implementation(&self, item: &Item, wanted: &str) -> Option<&Impl> {
+		impls(item).iter().find_map(|id| {
+			let ItemEnum::Impl(block) = &self.description.index.get(id)?.inner else {
+				return None;
 			};
-			let implemented = block.trait_.as_ref();
-			implemented.is_some_and(|path| self.definition(path) == wanted)
+			let path = block.trait_.as_ref()?;
+			(self.definition(path) == wanted).then_some(block)
 		})
 	}
 

@@ -169,3 +169,64 @@ pub mod carried {
 		None
 	}
 }
+
+/// Arguments and fields whose types say less than their names.
+pub mod plain {
+	use std::{borrow::Cow, collections::HashMap, fmt, sync::Arc, time::Duration};
+
+	pub struct Job {
+		pub state: String,
+		pub note: String,
+		/// Code compares it with literals.
+		pub priority: Option<Cow<'static, str>>,
+		phase: Arc<str>,
+		pub states: Vec<String>,
+	}
+	pub enum Event {
+		Moved { name: String, last_state: Option<Box<str>> },
+		Text(String),
+	}
+	struct Private {
+		kind: &'static str,
+	}
+	pub fn finish(state: &str, job: &mut Job, name: &str) {}
+	pub fn labels(kind: &HashMap<String, String>) {}
+
+	pub struct Queue;
+	impl Queue {
+		pub fn set_paused(&mut self, paused: bool) {}
+		pub fn strict(self, strict: bool) {}
+		pub fn run(&self, dry_run: bool) {}
+	}
+	pub fn check(strict: bool, name: &str) -> bool {
+		strict
+	}
+	pub fn three_flags(a: bool, b: bool, c: bool, d: bool) {}
+
+	pub fn wait(timeout_ms: u64, name: &str, max_seconds: Option<u64>) {}
+	pub fn sleep(seconds: Duration, items: u64) {}
+
+	#[derive(Debug)]
+	pub struct Plain;
+	#[derive(Debug)]
+	pub struct Proper;
+	impl fmt::Display for Proper {
+		fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+			Ok(())
+		}
+	}
+	impl std::error::Error for Proper {}
+	pub fn text_error() -> Result<u8, String> {
+		Ok(1)
+	}
+	pub fn plain_error() -> Result<u8, Plain> {
+		Ok(1)
+	}
+	pub fn proper_error() -> Result<u8, Proper> {
+		Ok(1)
+	}
+	pub fn foreign_error() -> std::io::Result<u8> {
+		Ok(1)
+	}
+	pub use Event::*;
+}

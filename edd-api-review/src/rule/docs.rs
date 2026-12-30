@@ -20,10 +20,25 @@ struct Entry<'a> {
 	owner: Option<Id>,
 }
 
-impl Entry<'_> {
+impl<'a> Entry<'a> {
 	/// Equal for one item in two descriptions of the same crate.
 	fn key(&self) -> (&str, &'static str, Option<&Span>) {
 		(&self.definition, self.kind, self.item.span.as_ref())
+	}
+
+	/// Its path below the type or trait that has it.
+	fn name_below(&self, owner: &Self) -> String {
+		let prefix = format!("{}::", owner.definition);
+		let name = self.definition.strip_prefix(&prefix);
+		name.unwrap_or(&self.definition).to_owned()
+	}
+
+	fn finding(&self, scope: &'static str) -> Finding<'a> {
+		let mut finding = Finding::new(self.subject.clone(), self.item);
+		finding.paths.clone_from(&self.paths);
+		finding.kind = Some(self.kind);
+		finding.scope = scope;
+		finding
 	}
 }
 
@@ -183,6 +198,17 @@ fn walk<'a>(
 	}
 }
 
+/// A field, variant or method, with the type or trait that has it.
+pub(crate) struct Member<'a> {
+	pub(crate) owner: Id,
+	pub(crate) item: &'a Item,
+	/// Its path below the owner.
+	pub(crate) name: String,
+	pub(crate) scope: &'static str,
+	/// The description that the item is from. Item IDs mean nothing in another one.
+	pub(crate) description: &'a Crate,
+}
+
 /// The authored items of a crate, separated by whether its users can reach them.
 pub(crate) struct Inventory<'a> {
 	public: BTreeMap<Id, Entry<'a>>,
@@ -190,6 +216,9 @@ pub(crate) struct Inventory<'a> {
 	all: BTreeMap<Id, Entry<'a>>,
 	/// Those of them that callers cannot reach.
 	internal: HashSet<Id>,
+	description: &'a Crate,
+	/// The one that has private items.
+	private: Option<&'a Crate>,
 }
 
 impl<'a> Inventory<'a> {
@@ -229,6 +258,8 @@ impl<'a> Inventory<'a> {
 			public,
 			all,
 			internal,
+			description: api.description(),
+			private,
 		}
 	}
 
@@ -239,6 +270,38 @@ impl<'a> Inventory<'a> {
 
 	pub(crate) fn internal_items(&self) -> impl Iterator<Item = &Item> {
 		self.internal.iter().map(|id| self.all[id].item)
+	}
+
+	/// The parts of public types, and those that callers cannot reach.
+	pub(crate) fn members(&self) -> impl Iterator<Item = Member<'a>> {
+		let public = self.public.values();
+		let public = public.map(|entry| (&self.public, entry, "public", self.description));
+		let internal = self.internal.iter().filter_map(|id| {
+			let private = self.private?;
+			Some((&self.all, &self.all[id], "internal", private))
+		});
+		public
+			.chain(internal)
+			.filter_map(|(entries, entry, scope, description)| {
+				let owner = entry.owner?;
+				Some(Member {
+					owner,
+					item: entry.item,
+					name: entry.name_below(&entries[&owner]),
+					scope,
+					description,
+				})
+			})
+	}
+
+	/// A finding about a type or trait in one of the two scopes.
+	pub(crate) fn finding(&self, scope: &'static str, id: Id) -> Finding<'a> {
+		let entries = if scope == "public" {
+			&self.public
+		} else {
+			&self.all
+		};
+		entries[&id].finding(scope)
 	}
 
 	/// Missing documentation in both scopes, or missing public examples. A type
@@ -344,11 +407,7 @@ fn group<'a, 'i>(
 		let mut paths = entry.paths.clone();
 		paths.sort();
 		paths.dedup();
-		let name = (owner != *id).then(|| {
-			let prefix = format!("{}::", entries[&owner].definition);
-			let name = entry.definition.strip_prefix(&prefix);
-			name.unwrap_or(&entry.definition).to_owned()
-		});
+		let name = (owner != *id).then(|| entry.name_below(&entries[&owner]));
 		groups.entry(owner).or_default().push(Undocumented {
 			item: entry.item,
 			kind: entry.kind,
@@ -363,10 +422,7 @@ fn group<'a, 'i>(
 			let key = |part: &Undocumented<'_>| (part.name.is_some(), line(part.item));
 			key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
 		});
-		let mut finding = Finding::new(owner.subject.clone(), owner.item);
-		finding.paths.clone_from(&owner.paths);
-		finding.kind = Some(owner.kind);
-		finding.scope = scope;
+		let mut finding = owner.finding(scope);
 		finding.items = items;
 		finding
 	});

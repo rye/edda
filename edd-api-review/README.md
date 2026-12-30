@@ -27,8 +27,20 @@ An unmatched scope fails, including a file with no identifiable authored items
 of the reviewed scope.
 Generated items without a source span have no file or line.
 
-The design rules `private-fields`, `untyped-json` and `swappable-arguments` run by
-default. Use `--rule NAME` to run only the named rules, and
+These design rules run by default:
+
+| Rule | Reports |
+|---|---|
+| `private-fields` | Public fields of a type whose public methods change it |
+| `untyped-json` | JSON that a public function returns, alone or in a public field |
+| `swappable-arguments` | Neighboring arguments of the same plain type |
+| `switch-arguments` | `bool` arguments, unless the function's name says what the value is, as in `set_paused(paused)` |
+| `text-values` | Text arguments and fields that may stand for one of a few values |
+| `plain-durations` | Number arguments with a unit of time in their name, such as `timeout_ms` |
+| `weak-errors` | Functions whose error is text, `()`, or a type of the crate that does not implement `Error` |
+| `glob-reexports` | `pub use module::*` of a module of the crate |
+
+Use `--rule NAME` to run only the named rules, and
 `--severity NAME=off|info|warning|error` to override selection/severity; it also
 adds a rule to the default ones, as in `--severity missing-docs=info`.
 Findings are informational by default, which means that the tool cannot tell
@@ -39,6 +51,15 @@ a public field that some public function returns. The type has one finding,
 however many functions return it, alone or inside other public types and aliases
 of the crate. Selectors match the type, not those functions. It does not follow
 types of other crates, and does not report a type that callers only pass in.
+
+`text-values` goes by the name: `kind`, `mode`, `outcome`, `phase`, `state` or
+`status`, alone or as the last word. It also reports a field of another name that
+code compares with a literal, as in `job.priority == "high"` or in a `match`. A type
+has one finding for all its fields. A set of values that another system decides, and
+may extend, is a good reason for text.
+
+`weak-errors` does not look into aliases such as `anyhow::Result`, or at error types
+of other crates.
 
 The default human-readable report groups findings by rule, marks disabled
 rules as `off`, and ends with the status and the number of errors.
@@ -53,6 +74,9 @@ has to judge it:
 - `declaration`: the source of the type or trait, or of the function without its
   body. Null for other items and for items that a macro wrote.
 - `returned_by`: for a type with JSON in it, the functions that return it.
+- `compared_in`: for `text-values`, the files of the package and its dependents that
+  compare a field of that name with literals, tests aside. Like `callers`, it matches
+  names: another type's field can have the same one.
 - `callers`: for a design rule, the files of other packages in the workspace that
   use the item, or one of the functions in `returned_by`. Each has its package,
   file, lines, and whether its path is one of tests, examples or benchmarks.
@@ -104,10 +128,11 @@ without a source span, and `#[doc(hidden)]` items. It also leaves out the member
 of trait implementations, which inherit the documentation of the trait.
 
 `--internal` adds a second compiler pass with private items. With `missing-docs`
-selected, it reports missing documentation, not examples, of items that callers cannot reach. These findings
-have the scope `internal`, come after the public ones, and have as their path
+selected, it reports missing documentation, not examples, of items that callers cannot
+reach. `text-values` reports the fields of private types too, because a type for the
+values helps the code of the crate as much as its callers. These findings have the scope `internal`, come after the public ones, and have as their path
 the place where the item is written. All other findings have the scope `public`.
-The design rules never report internal items.
+The other design rules never report internal items.
 
 With `--internal`, `--module` also accepts a private module. That selects the
 internal items in it, and the public items that are written in it and
@@ -137,6 +162,7 @@ two on the same crate:
 | Private, more than three `bool` | Reported | Not public API |
 
 So turn on that Clippy lint to cover functions with many `bool` parameters.
+`switch-arguments` leaves the same functions to it.
 The rule assumes Clippy's default limit, not a `max-fn-params-bools` setting.
 Neither tool reports such a function when a macro generates it, or when an
 `allow` attribute silences Clippy.

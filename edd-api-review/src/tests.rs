@@ -1,6 +1,7 @@
 //! Each rule against the real description of `fixtures/sample.rs`.
 use crate::{
 	api::{Api, parse},
+	comparisons::Comparisons,
 	rule::{
 		Finding, Rule,
 		docs::{Inventory, coverage},
@@ -42,10 +43,18 @@ fn sample() -> Result<Api> {
 	Api::new(parse(&sample_description(false)?)?)
 }
 
+/// Code that uses the sample.
+fn compared() -> Comparisons {
+	Comparisons::of_text(
+		"user.rs",
+		"if job.priority.as_deref() == Some(\"high\") && event.name == \"start\" {}",
+	)
+}
+
 fn found(rule: Rule) -> Result<Vec<String>> {
 	let api = sample()?;
 	let inventory = Inventory::new(&api, None);
-	let mut findings = rule.check(&api, &inventory);
+	let mut findings = rule.check(&api, &inventory, &compared());
 	findings.sort_by(|a, b| a.subject.cmp(&b.subject));
 	Ok(findings.iter().map(place).collect())
 }
@@ -89,7 +98,7 @@ fn json_is_found_at_any_depth_of_a_returned_type() -> Result<()> {
 fn a_type_with_json_is_one_finding_with_every_function_that_returns_it() -> Result<()> {
 	let api = sample()?;
 	let inventory = Inventory::new(&api, None);
-	let findings = Rule::UntypedJson.check(&api, &inventory);
+	let findings = Rule::UntypedJson.check(&api, &inventory, &compared());
 	let returned_by = |subject: &str| {
 		let subject = format!("sample::carried::{subject}");
 		let finding = findings.iter().find(|finding| finding.subject == subject);
@@ -126,6 +135,79 @@ fn swappable_arguments_are_neighbors_of_one_plain_type() -> Result<()> {
 }
 
 #[test]
+fn text_values_have_such_a_name_or_are_compared() -> Result<()> {
+	assert_eq!(
+		found(Rule::TextValues)?,
+		[
+			"sample.rs:185  sample::plain::Event (Moved::last_state)",
+			"sample.rs:177  sample::plain::Job (state, priority)",
+			"sample.rs:192  sample::plain::finish (state)"
+		]
+	);
+	let public = sample()?;
+	let private = parse(&sample_description(true)?)?;
+	let inventory = Inventory::new(&public, Some(&private));
+	let findings = Rule::TextValues.check(&public, &inventory, &compared());
+	let internal = findings.iter().filter(|f| f.scope == "internal");
+	assert_eq!(
+		internal.map(place).collect::<Vec<_>>(),
+		[
+			"sample.rs:177  sample::plain::Job (phase)",
+			"sample.rs:189  sample::plain::Private (kind)"
+		]
+	);
+	let job = findings
+		.iter()
+		.find(|f| f.subject.ends_with("Job (state, priority)"));
+	assert_eq!(job.expect("job").compared_in.len(), 1);
+	Ok(())
+}
+
+#[test]
+fn switches_are_bools_that_are_no_property() -> Result<()> {
+	assert_eq!(
+		found(Rule::SwitchArguments)?,
+		[
+			"sample.rs:199  sample::plain::Queue::run (dry_run)",
+			"sample.rs:201  sample::plain::check (strict)"
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn plain_durations_have_a_unit_in_their_name() -> Result<()> {
+	assert_eq!(
+		found(Rule::PlainDurations)?,
+		["sample.rs:206  sample::plain::wait (timeout_ms, max_seconds)"]
+	);
+	Ok(())
+}
+
+#[test]
+fn weak_errors_do_not_implement_error() -> Result<()> {
+	assert_eq!(
+		found(Rule::WeakErrors)?,
+		[
+			"sample.rs:156  sample::carried::find (())",
+			"sample.rs:57  sample::nested (())",
+			"sample.rs:222  sample::plain::plain_error (Plain)",
+			"sample.rs:219  sample::plain::text_error (text)"
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn glob_reexports_are_of_modules() -> Result<()> {
+	assert_eq!(
+		found(Rule::GlobReexports)?,
+		["sample.rs:30  sample::glob (inner::*)"]
+	);
+	Ok(())
+}
+
+#[test]
 fn another_format_is_refused_before_its_items_are_read() {
 	let other = format!(r#"{{"format_version":{}}}"#, FORMAT_VERSION + 1);
 	let error = parse(other.as_bytes()).err().map(|error| error.to_string());
@@ -144,7 +226,7 @@ fn generated_finding_does_not_invent_a_source_location() -> Result<()> {
 	item["span"] = serde_json::Value::Null;
 	let api = Api::new(parse(&serde_json::to_vec(&description)?)?)?;
 	let inventory = Inventory::new(&api, None);
-	let findings = Rule::UntypedJson.check(&api, &inventory);
+	let findings = Rule::UntypedJson.check(&api, &inventory, &compared());
 	let direct = findings
 		.iter()
 		.find(|finding| finding.subject == "sample::direct")
@@ -153,7 +235,7 @@ fn generated_finding_does_not_invent_a_source_location() -> Result<()> {
 	assert_eq!(api.paths(direct.item.id), ["sample::direct"]);
 	assert!(
 		!Rule::MissingDocs
-			.check(&api, &inventory)
+			.check(&api, &inventory, &compared())
 			.iter()
 			.flat_map(|finding| &finding.items)
 			.any(|part| part.item.id == direct.item.id)

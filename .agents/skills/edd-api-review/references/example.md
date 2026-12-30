@@ -90,6 +90,21 @@ Neighboring arguments of the same primitive or string type (C-NEWTYPE)
     used in consumer/src/lib.rs:6
   [Info] meter/src/bounds.rs:28  meter::bounds::add_counts (a, b: u64)
 
+switch-arguments: 0
+`bool` argument of a public function, which may choose between two functions (C-CUSTOM-TYPE)
+
+text-values: 0
+Text that may stand for one of a few values, by its name or by comparisons with literals (C-CUSTOM-TYPE)
+
+plain-durations: 0
+Number argument with a unit of time in its name (C-NEWTYPE, M-STRONG-TYPES)
+
+weak-errors: 0
+Public function whose error does not implement `Error` (C-GOOD-ERR)
+
+glob-reexports: 0
+Reexport of everything in a module of the crate (M-NO-GLOB-REEXPORTS)
+
 missing-docs: off
 
 missing-examples: off

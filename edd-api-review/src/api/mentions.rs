@@ -78,3 +78,15 @@ fn in_signature(signature: &FunctionSignature, test: Test<'_>) -> bool {
 		.chain(&signature.output)
 		.any(|kind| in_type(kind, test))
 }
+
+/// The types between the angle brackets of a path.
+pub(super) fn arguments(path: &Path) -> impl Iterator<Item = &Type> {
+	let arguments = match path.args.as_deref() {
+		Some(GenericArgs::AngleBracketed { args, .. }) => args.as_slice(),
+		_ => &[],
+	};
+	arguments.iter().filter_map(|argument| match argument {
+		GenericArg::Type(kind) => Some(kind),
+		_ => None,
+	})
+}

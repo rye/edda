@@ -96,6 +96,8 @@ the tool cannot tell. So decide what matters from the code.
    or guess something that the library already knew, and for ones that got it
    wrong. Count the callers that read inside a value, not those that only pass it
    on: a change can be right for one function of a group and useless for the rest.
+   For text with a few values, `compared_in` says where the program tells them apart;
+   without such a place, a type for them helps nobody yet.
    Callers in tests show less than callers in the product.
 3. **Look for what no rule reports.** Use the questions in section 3 on the same
    code. The largest problem may have no finding.

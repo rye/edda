@@ -20,12 +20,12 @@ use std::{
 /// The uses in one file.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Caller {
-	package: String,
-	file: PathBuf,
+	pub(crate) package: String,
+	pub(crate) file: PathBuf,
 	/// Whether the file has only tests, examples or benchmarks, as far as its path
 	/// tells.
-	test: bool,
-	lines: Vec<usize>,
+	pub(crate) test: bool,
+	pub(crate) lines: Vec<usize>,
 }
 
 impl fmt::Display for Caller {
@@ -107,7 +107,7 @@ impl Dependents {
 }
 
 /// The Rust files of a package, without those of a package inside it.
-fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
 	let entries =
 		fs::read_dir(directory).with_context(|| format!("cannot list {}", directory.display()))?;
 	for entry in entries {
@@ -127,7 +127,7 @@ fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
 	Ok(())
 }
 
-fn is_test(file: &Path) -> bool {
+pub(crate) fn is_test(file: &Path) -> bool {
 	let folders = ["tests", "examples", "benches"];
 	let stem = file.file_stem().unwrap_or_default().to_string_lossy();
 	stem == "tests"
@@ -138,7 +138,7 @@ fn is_test(file: &Path) -> bool {
 }
 
 /// The lines that can use something. An import or a comment only names it.
-fn code(text: &str) -> Vec<(usize, String)> {
+pub(crate) fn code(text: &str) -> Vec<(usize, String)> {
 	let mut lines = Vec::new();
 	let mut in_import = false;
 	for (index, line) in text.lines().enumerate() {

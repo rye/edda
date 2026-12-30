@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, postgres::PgConnectOptions};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub(crate) use crate::catalog_args::*;
+pub(crate) use crate::catalog_args::{BodyArgs, CoverageArgs, LookupArgs, SearchArgs};
 #[derive(Clone)]
 pub(crate) struct Catalog {
 	pool: PgPool,

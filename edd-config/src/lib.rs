@@ -4,7 +4,12 @@ mod profile;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Arg, ArgAction, Parser};
-pub use profile::*;
+pub use profile::{
+	Binding, CATALOG_DATABASE, CATALOG_USER, ConnectionSources, DEMAND_HTTP, DEMAND_NAMESPACE,
+	DEMAND_SERVER, DEMAND_TOKEN, MANAGEMENT_DATABASE, READER_COMMANDER, READER_HTTP, READER_SERVER,
+	READER_TOKEN,
+};
+use profile::{Profile, Setting};
 use std::{
 	ffi::OsString,
 	io::Read,
@@ -590,7 +595,7 @@ fn append_bindings(
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+	use super::{profile::APPLICATIONS, *};
 	#[derive(Parser, Debug)]
 	struct Settings {
 		#[arg(long)]

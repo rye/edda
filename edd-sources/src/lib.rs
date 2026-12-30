@@ -8,10 +8,6 @@ use serde_json::Value;
 use std::{collections::BTreeMap, io::Read};
 
 pub const DEFAULT_MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
-/// Legacy shared revision, retained for reading historical references. New
-/// projections must use `normalizer_revision` for their selected adapter.
-#[deprecated(note = "use normalizer_revision(adapter) for new projections")]
-pub const NORMALIZER_REVISION: u32 = 2;
 pub const SPANSH_NORMALIZER_REVISION: u32 = 4;
 pub const EDSM_NORMALIZER_REVISION: u32 = 5;
 #[must_use]

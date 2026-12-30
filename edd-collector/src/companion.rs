@@ -6,22 +6,14 @@ use super::{
 use edd_journal_protocol::{COMPANION_FILES, CompanionSnapshot, valid_companion_name};
 
 impl Store {
+	/// Reads the companion files into the spool. With `since`, only files written since
+	/// that time, because older ones are about whoever played before.
+	///
 	/// # Errors
 	///
 	/// Returns an error if the source files, spool state, or capture budgets fail validation, or
 	/// capture cannot be persisted.
-	pub fn capture_companions(
-		&mut self,
-		directory: &Path,
-		extra: &[String],
-		cap: usize,
-	) -> Result<usize> {
-		self.capture_companions_since(directory, extra, cap, None)
-	}
-
-	/// The same, but only files written since a time. Older ones are about whoever
-	/// played before.
-	pub(crate) fn capture_companions_since(
+	pub(crate) fn capture_companions(
 		&mut self,
 		directory: &Path,
 		extra: &[String],
@@ -181,7 +173,7 @@ mod tests {
 		store.enroll("gaspra").unwrap();
 		assert_eq!(
 			store
-				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
+				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES, None)
 				.unwrap(),
 			1
 		);
@@ -198,7 +190,7 @@ mod tests {
 		let mut store = Store::open(&state).unwrap();
 		assert_eq!(
 			store
-				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
+				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES, None)
 				.unwrap(),
 			0
 		);
@@ -210,7 +202,7 @@ mod tests {
 		let mut store = Store::open(&state).unwrap();
 		assert_eq!(
 			store
-				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
+				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES, None)
 				.unwrap(),
 			1
 		);
@@ -221,16 +213,21 @@ mod tests {
 			.unwrap();
 		assert_eq!(
 			store
-				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
+				.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES, None)
 				.unwrap(),
 			0
 		);
 		store
-			.capture_companions(&source, &["../secret.json".into()], 2 * MAX_RECORD_BYTES)
+			.capture_companions(
+				&source,
+				&["../secret.json".into()],
+				2 * MAX_RECORD_BYTES,
+				None,
+			)
 			.unwrap_err();
 		store.set_paused(true).unwrap();
 		store
-			.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES)
+			.capture_companions(&source, &[], 2 * MAX_RECORD_BYTES, None)
 			.unwrap_err();
 		drop(store);
 		fs::remove_dir_all(root).unwrap();

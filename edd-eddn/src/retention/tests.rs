@@ -263,9 +263,7 @@ fn messages_released_behind_the_cursor_are_found_again() -> Result<()> {
 	// Replay projects the first; classification settles the second.
 	spool.ledger.commit(&[entry(1, Classification::Applied)])?;
 	assert_eq!(settle(&mut retention), 1);
-	spool
-		.ledger
-		.commit_missing(&[entry(2, Classification::Applied)], &[])?;
+	spool.ledger.commit(&[entry(2, Classification::Applied)])?;
 	assert_eq!(settle(&mut retention), 1);
 	assert_eq!(spool.left(), [] as [u64; 0]);
 	Ok(())

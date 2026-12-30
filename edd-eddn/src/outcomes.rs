@@ -327,30 +327,7 @@ impl Ledger {
 	/// # Errors
 	/// Returns an error if the batch cannot be committed; none of it is then recorded.
 	pub fn commit(&mut self, entries: &[Entry]) -> Result<()> {
-		self.write(entries, &[], false)
-	}
-
-	/// Commit only the entries whose sequence has no recorded outcome yet, so
-	/// a reconstruction never overrides what a worker recorded. The inclusive
-	/// ranges in `deleted` hold no messages: an earlier cleanup deleted them.
-	/// They are recorded without counting any outcome.
-	///
-	/// One transaction covers both, because every transaction syncs storage and
-	/// a worker waits for the ledger meanwhile.
-	///
-	/// # Errors
-	/// Returns an error if the batch cannot be committed; none of it is then recorded.
-	pub fn commit_missing(&mut self, entries: &[Entry], deleted: &[(u64, u64)]) -> Result<()> {
-		self.write(entries, deleted, true)
-	}
-
-	fn write(
-		&mut self,
-		entries: &[Entry],
-		deleted: &[(u64, u64)],
-		only_missing: bool,
-	) -> Result<()> {
-		if entries.is_empty() && deleted.is_empty() {
+		if entries.is_empty() {
 			return Ok(());
 		}
 		let now = chrono::Utc::now().timestamp();
@@ -358,15 +335,7 @@ impl Ledger {
 			.db
 			.transaction_with_behavior(TransactionBehavior::Immediate)?;
 		for entry in entries {
-			let sequence = signed(entry.sequence)?;
-			if only_missing && range_before(&tx, sequence)?.is_some_and(|range| range.1 >= sequence)
-			{
-				continue;
-			}
 			apply(&tx, entry, now)?;
-		}
-		for &(first, last) in deleted {
-			record_range(&tx, signed(first)?, signed(last)?)?;
 		}
 		tx.execute("DELETE FROM kind WHERE messages = 0 AND held = 0", [])?;
 		if let Some(last) = entries.iter().max_by_key(|entry| entry.sequence) {
@@ -656,24 +625,6 @@ fn record(tx: &Transaction<'_>, sequence: i64) -> Result<bool> {
 	Ok(true)
 }
 
-/// Add a whole range to the recorded ones, joining every range it touches.
-fn record_range(tx: &Transaction<'_>, first: i64, last: i64) -> Result<()> {
-	ensure!(0 < first && first <= last, "invalid deleted range");
-	// The ranges are disjoint and ordered, so the first one that touches this
-	// one is the last to start at or before it, or else starts inside it.
-	let start = range_before(tx, first)?
-		.filter(|range| range.1 >= first - 1)
-		.map_or(first, |range| range.0);
-	let end: Option<i64> = tx
-		.prepare_cached("SELECT max(last) FROM recorded WHERE first BETWEEN ?1 AND ?2 + 1")?
-		.query_row([start, last], |r| r.get(0))?;
-	tx.prepare_cached("DELETE FROM recorded WHERE first BETWEEN ?1 AND ?2 + 1")?
-		.execute([start, last])?;
-	tx.prepare_cached("INSERT INTO recorded VALUES(?1, ?2)")?
-		.execute([start, end.map_or(last, |end| end.max(last))])?;
-	Ok(())
-}
-
 fn kind_id(tx: &Transaction<'_>, entry: &Entry) -> Result<i64> {
 	let schema = name(entry.schema.as_deref(), NAME_BYTES).unwrap_or_default();
 	let event = name(entry.event.as_deref(), NAME_BYTES).unwrap_or_default();
@@ -870,57 +821,6 @@ pub(crate) mod tests {
 		assert_eq!(ledger.totals()?.held, 0);
 		assert_eq!(ledger.totals()?.counts, moved.counts);
 		assert_eq!(ledger.window(1..=5)?.standing(5), Standing::Disposable);
-		Ok(())
-	}
-
-	#[test]
-	fn reconstruction_never_overrides_a_recorded_outcome() -> Result<()> {
-		let d = tempfile::tempdir()?;
-		let mut ledger = Ledger::open(d.path())?;
-		ledger.commit(&[
-			entry(2, Classification::Rejected),
-			entry(3, Classification::Applied),
-		])?;
-		ledger.commit_missing(
-			&[
-				entry(1, Classification::Applied),
-				entry(2, Classification::Applied),
-				entry(3, Classification::Deferred),
-				entry(4, Classification::Deferred),
-			],
-			&[],
-		)?;
-		let window = ledger.window(1..=4)?;
-		let standing = [1, 2, 3, 4].map(|sequence| window.standing(sequence));
-		assert_eq!(
-			standing,
-			[
-				Standing::Disposable,
-				Standing::Held,
-				Standing::Disposable,
-				Standing::Held
-			]
-		);
-		Ok(())
-	}
-
-	#[test]
-	fn deleted_ranges_join_their_neighbors_without_counting() -> Result<()> {
-		let d = tempfile::tempdir()?;
-		let mut ledger = Ledger::open(d.path())?;
-		ledger.commit(&[2, 3, 8, 12].map(|n| entry(n, Classification::Deferred)))?;
-		let totals = ledger.totals()?;
-		ledger.commit_missing(&[], &[(20, 30), (4, 7)])?;
-		assert_eq!(ranges(&ledger), [(2, 8), (12, 12), (20, 30)]);
-		ledger.commit_missing(&[], &[(1, 15)])?;
-		assert_eq!(ranges(&ledger), [(1, 15), (20, 30)]);
-		assert_eq!(ledger.totals()?.counts, totals.counts);
-		assert_eq!(ledger.window(1..=15)?.standing(8), Standing::Held);
-		assert!(ledger.commit_missing(&[], &[(0, 3)]).is_err());
-		ledger.commit_missing(&[entry(40, Classification::Applied)], &[(32, 39), (41, 41)])?;
-		assert_eq!(ranges(&ledger), [(1, 15), (20, 30), (32, 41)]);
-		ledger.commit_missing(&[], &[(31, 31)])?;
-		assert_eq!(ranges(&ledger), [(1, 15), (20, 41)]);
 		Ok(())
 	}
 

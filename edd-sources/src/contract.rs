@@ -191,11 +191,6 @@ impl SourceCapabilities {
 	pub fn input_scope(&self) -> InputScope {
 		self.input_scope
 	}
-	/// Reading to EOF never upgrades unknown/window/point input to a baseline.
-	#[must_use]
-	pub fn certifies_complete_baseline(&self) -> bool {
-		false
-	}
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

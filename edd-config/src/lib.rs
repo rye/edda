@@ -171,18 +171,6 @@ pub struct Bindings<'a> {
 }
 
 /// # Errors
-/// Returns an error for invalid command-line arguments, configuration, or profile settings.
-pub fn try_parse_profile<T: Parser>(application: &str, bindings: Bindings<'_>) -> Result<T> {
-	try_parse_profile_from(
-		application,
-		Path::new(""),
-		std::env::args_os(),
-		bindings,
-		|key| std::env::var_os(key),
-	)
-}
-
-/// # Errors
 /// Returns an error for invalid arguments, configuration, or profile settings.
 pub fn try_parse_profile_from<T: Parser>(
 	application: &str,

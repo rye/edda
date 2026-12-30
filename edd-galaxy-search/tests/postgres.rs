@@ -10,9 +10,9 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_search::{
 	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, Checkpoint, DEFAULT_TIME, Execution,
-	FarmingOrder, Found, HistorySearch, HotspotAnswer, HotspotSearch, MarketOrder, MarketSearch,
-	MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, SearchError, Side,
-	SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
+	FarmingOrder, Found, HistorySearch, HotspotAnswer, HotspotSearch, MarketFound, MarketOrder,
+	MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused, SearchError,
+	Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
 	find_bodies, find_changes, find_hotspot_rings, find_hotspots, find_markets,
 	find_material_farms, find_materials, find_stations, find_systems, find_systems_with_execution,
 	find_trades,
@@ -140,6 +140,11 @@ fn names(rows: &[Value]) -> Vec<&str> {
 	rows.iter()
 		.map(|row| row["name"].as_str().unwrap_or_default())
 		.collect()
+}
+
+fn market_names(found: &MarketFound) -> Vec<&str> {
+	let names = found.rows.iter().map(|row| row.station.name.as_deref());
+	names.map(Option::unwrap_or_default).collect()
 }
 
 fn texts(values: &[&str]) -> Vec<String> {
@@ -648,7 +653,7 @@ async fn markets_pair_and_rank() -> Result<()> {
 		),
 	] {
 		let found = find_markets(db, &search, &near(100.0), DEFAULT_TIME).await?;
-		assert_eq!(names(&found.rows), expected, "{search:?}");
+		assert_eq!(market_names(&found), expected, "{search:?}");
 	}
 
 	let trades = TradeSearch {
@@ -669,7 +674,7 @@ async fn markets_pair_and_rank() -> Result<()> {
 	};
 	let found = find_hotspots(db, &hotspots, &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(names(&found.hotspots.rows), ["Beta 2"]);
-	assert_eq!(names(&found.markets.rows), ["Camp", "Port"]);
+	assert_eq!(market_names(&found.markets), ["Camp", "Port"]);
 
 	let materials = MaterialSearch {
 		materials: vec![MaterialFilter {

@@ -4,7 +4,10 @@
 //! ends, also when it was dropped halfway. Without a meter nothing is measured.
 //! Nothing here reads the database or changes what a search does, and the work holds no
 //! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
-use crate::{CarrierMaterialFound, Found, HotspotAnswer, Materials, Near, Opportunities, Refused};
+use crate::{
+	CarrierMaterialFound, Found, HotspotAnswer, MarketFound, Materials, Near, Opportunities,
+	Refused,
+};
 use anyhow::Error;
 use serde::Serialize;
 use serde_json::Value;
@@ -369,18 +372,29 @@ impl Answer for Found {
 	}
 }
 
+/// The rows of a typed answer, as clients get them.
+fn encoded<T: Serialize>(rows: &[T]) -> serde_json::Result<Cow<'static, [Value]>> {
+	let rows = rows.iter().map(serde_json::to_value);
+	Ok(Cow::Owned(rows.collect::<serde_json::Result<_>>()?))
+}
+
 impl Answer for CarrierMaterialFound {
 	fn reach(&self) -> (usize, f64) {
 		(self.rows.len(), self.searched_radius_ly)
 	}
 
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
-		let rows = self
-			.rows
-			.iter()
-			.map(serde_json::to_value)
-			.collect::<serde_json::Result<Vec<_>>>()?;
-		Ok(vec![(Cow::Owned(rows), self.searched_radius_ly)])
+		Ok(vec![(encoded(&self.rows)?, self.searched_radius_ly)])
+	}
+}
+
+impl Answer for MarketFound {
+	fn reach(&self) -> (usize, f64) {
+		(self.rows.len(), self.searched_radius_ly)
+	}
+
+	fn lists(&self) -> serde_json::Result<OutlineLists<'_>> {
+		Ok(vec![(encoded(&self.rows)?, self.searched_radius_ly)])
 	}
 }
 

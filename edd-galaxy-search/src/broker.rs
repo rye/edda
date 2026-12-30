@@ -49,7 +49,7 @@ pub struct BrokerEvidence {
 	pub observed_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrokerStatus {
 	/// The newest report says so, and none as new says otherwise. Older reports
@@ -85,6 +85,27 @@ impl BrokerVerdict {
 	pub fn is_verified(&self, wanted: BrokerType) -> bool {
 		self.status == BrokerStatus::Verified && self.broker_type == Some(wanted)
 	}
+}
+
+/// What a row that is not about the station itself says of its broker.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct BrokerSummary {
+	/// The kind that the newest report says, unless they disagree.
+	#[serde(rename = "type")]
+	pub broker_type: Option<BrokerType>,
+	pub status: BrokerStatus,
+	/// When the newest report was made.
+	pub observed_at: Option<DateTime<Utc>>,
+	/// Whether an older report names the other kind.
+	pub contradicted: bool,
+	/// The age of the newest report at the time of the search. Left out without one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub age_hours: Option<f64>,
+}
+
+/// The time since a report, or 0 if it is from later than `now`.
+fn age_hours(at: DateTime<Utc>, now: DateTime<Utc>) -> f64 {
+	(now - at).to_std().unwrap_or_default().as_secs_f64() / 3600.0
 }
 
 /// Adds up the reports of one broker. A report older than `max_age` before `now`
@@ -192,11 +213,29 @@ impl BrokerReports {
 		let verdict = judge(&broker.evidence, now, max_age);
 		let mut value = serde_json::to_value(&verdict).ok()?;
 		if let Some(at) = verdict.observed_at {
-			let elapsed = (now - at).to_std().unwrap_or_default();
-			value["age_hours"] = Value::from(elapsed.as_secs_f64() / 3600.0);
+			value["age_hours"] = Value::from(age_hours(at, now));
 		}
 		value["observed_unlocks"] = serde_json::to_value(broker.observed_unlocks).ok()?;
 		Some(value)
+	}
+
+	/// The verdict on the broker of the station `id`, without the reports.
+	pub(crate) fn summarize(
+		&self,
+		id: Option<i64>,
+		now: DateTime<Utc>,
+		max_age: Option<Duration>,
+	) -> BrokerSummary {
+		let broker = id.and_then(|id| self.stations.get(&id));
+		let evidence = broker.map_or(&[][..], |broker| &broker.evidence);
+		let verdict = judge(evidence, now, max_age);
+		BrokerSummary {
+			broker_type: verdict.broker_type,
+			status: verdict.status,
+			observed_at: verdict.observed_at,
+			contradicted: verdict.contradicted,
+			age_hours: verdict.observed_at.map(|at| age_hours(at, now)),
+		}
 	}
 }
 

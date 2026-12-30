@@ -1,6 +1,6 @@
 //! Rings with hotspots of a mineral, each with the best place to sell it nearby.
 use crate::{
-	Found,
+	MarketFound,
 	body::{RING_KEY, Signal},
 };
 use chrono::{DateTime, Utc};
@@ -198,7 +198,7 @@ pub(crate) enum SellStatus {
 
 /// The best sell for a ring, from a sell-side market search around its system,
 /// or why there is none. `markets` is `None` if there was no time to search.
-pub(crate) fn best_sell(markets: Option<&Found>, now: DateTime<Utc>) -> (SellStatus, Value) {
+pub(crate) fn best_sell(markets: Option<&MarketFound>, now: DateTime<Utc>) -> (SellStatus, Value) {
 	let Some(markets) = markets else {
 		return (
 			SellStatus::Timeout,
@@ -207,27 +207,25 @@ pub(crate) fn best_sell(markets: Option<&Found>, now: DateTime<Utc>) -> (SellSta
 		);
 	};
 	let best = markets.rows.first().map(|row| {
-		let age_hours = row["market_at"]
-			.as_str()
-			.and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-			.map(|at| {
-				#[expect(
-					clippy::cast_precision_loss,
-					reason = "minutes of a market's age are far below 2^52"
-				)]
-				let hours = (now - at.with_timezone(&Utc)).num_minutes() as f64 / 60.0;
-				(hours * 10.0).round() / 10.0
-			});
+		let station = &row.station;
+		let age_hours = station.market_at.as_ref().map(|at| {
+			#[expect(
+				clippy::cast_precision_loss,
+				reason = "minutes of a market's age are far below 2^52"
+			)]
+			let hours = (now - at.instant().with_timezone(&Utc)).num_minutes() as f64 / 60.0;
+			(hours * 10.0).round() / 10.0
+		});
 		json!({
-			"station": {"id": row["id"], "name": row["name"], "type": row["type"],
-				"system": row["system"], "arrival_ls": row["arrival_ls"],
-				"largest_pad": row["largest_pad"]},
-			"sell_price": row["sell_price"],
-			"demand": row["demand"],
-			"distance_ly": row["distance_ly"],
-			"market_at": row["market_at"],
+			"station": {"id": station.id, "name": station.name, "type": station.station_type,
+				"system": station.system, "arrival_ls": station.arrival_ls,
+				"largest_pad": station.largest_pad},
+			"sell_price": row.sell_price,
+			"demand": row.demand,
+			"distance_ly": station.distance_ly,
+			"market_at": station.market_at,
 			"age_hours": age_hours,
-			"technology_broker": row.get("technology_broker"),
+			"technology_broker": row.technology_broker,
 		})
 	});
 	let status = match (markets.search_complete, best.is_some()) {
@@ -280,6 +278,7 @@ impl SellCoverage {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{Found, market::row::tests::offer};
 
 	fn body(address: &str, distance: f64, body_id: i64, rings: &Value, signals: &Value) -> Value {
 		json!({
@@ -453,12 +452,13 @@ mod tests {
 		assert_eq!(rings(&rows, &wanted(&[], None), 1)[0].address, "1");
 	}
 
-	fn markets(rows: Vec<Value>, complete: bool) -> Found {
-		Found {
+	fn markets(rows: Vec<Value>, complete: bool) -> MarketFound {
+		let found = Found {
 			rows,
 			search_complete: complete,
 			searched_radius_ly: if complete { 20.0 } else { 7.5 },
-		}
+		};
+		found.try_into().unwrap()
 	}
 
 	fn now() -> DateTime<Utc> {
@@ -467,9 +467,7 @@ mod tests {
 
 	#[test]
 	fn the_best_sell_carries_price_demand_distance_and_age() {
-		let row = json!({"id": "1000", "name": "Port", "type": "coriolis", "system": {"name": "Alpha"},
-			"distance_ly": 4.5, "sell_price": 900, "demand": 50, "market_at": "2026-01-02T00:00:00Z",
-			"largest_pad": "large", "arrival_ls": 50.0});
+		let row = offer(false);
 		let (status, sell) = best_sell(Some(&markets(vec![row], true)), now());
 		assert_eq!(status, SellStatus::Found);
 		assert_eq!(sell["status"], "found");
@@ -478,6 +476,10 @@ mod tests {
 		assert_eq!(sell["best"]["distance_ly"], 4.5);
 		assert_eq!(sell["best"]["age_hours"], 36.0);
 		assert_eq!(sell["best"]["station"]["name"], "Port");
+		assert_eq!(sell["best"]["station"]["type"], "coriolis");
+		assert_eq!(sell["best"]["station"]["largest_pad"], "large");
+		assert_eq!(sell["best"]["station"]["system"]["address"], "10477373803");
+		assert!(sell["best"]["technology_broker"].is_null());
 	}
 
 	#[test]
@@ -500,7 +502,7 @@ mod tests {
 		assert_eq!(status, SellStatus::Partial);
 		assert_eq!(sell["searched_radius_ly"], 7.5);
 
-		let row = json!({"sell_price": 800, "demand": 10, "distance_ly": 3.0, "market_at": null});
+		let row = offer(true);
 		let (status, sell) = best_sell(Some(&markets(vec![row], false)), now());
 		assert_eq!(status, SellStatus::Partial);
 		assert!(sell["best"]["age_hours"].is_null());

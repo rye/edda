@@ -1,7 +1,7 @@
 //! Stations near a point.
 use crate::{
 	Found, Near,
-	broker::{BrokerReports, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
+	broker::{BrokerReports, BrokerSummary, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
 	measure,
 	near::{Best, FEW, Otherwise, Shell, walk_or_with_execution},
 	refuse,
@@ -15,6 +15,9 @@ use edd_galaxy_model::vocabulary::{
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use std::{sync::Arc, time::Duration};
+mod row;
+pub(crate) use row::Shape;
+pub use row::{Measurement, ObservationTime, StationFacts, StationId, StationPads, StationSystem};
 
 /// Whether a station `t` is on the ground of a planet or moon, or null if nobody knows.
 ///
@@ -328,22 +331,23 @@ impl Filter {
 		})
 	}
 
-	/// In the rows of another search for a kind of broker, says briefly what the
-	/// reports say of each station: `type`, `status`, `observed_at` and
-	/// `contradicted`. A station search has the evidence and unlocks too.
+	/// In another search for a kind of broker, says briefly what the reports say
+	/// of a station. `None` if no kind was asked for. A station search has the
+	/// evidence and unlocks too.
+	pub(crate) fn broker(&self, id: Option<i64>) -> Option<BrokerSummary> {
+		self.brokers.as_ref()?;
+		let reports = self.search.broker_reports.as_ref()?;
+		Some(reports.summarize(id, self.now, evidence_age(&self.search)))
+	}
+
+	/// Adds [`Self::broker`] to rows without a type.
 	pub(crate) fn describe_brokers(&self, rows: &mut [serde_json::Value]) {
-		let (Some(_), Some(reports)) = (&self.brokers, &self.search.broker_reports) else {
-			return;
-		};
-		let age = evidence_age(&self.search);
 		for row in rows {
 			let id = row["id"].as_str().and_then(|id| id.parse().ok());
-			if let Some(mut broker) = reports.describe(id, true, self.now, age)
-				&& let Some(fields) = broker.as_object_mut()
+			if let Some(broker) = self.broker(id)
+				&& let Ok(broker) = serde_json::to_value(broker)
 				&& let Some(row) = row.as_object_mut()
 			{
-				fields.remove("evidence");
-				fields.remove("observed_unlocks");
 				row.insert("technology_broker".into(), broker);
 			}
 		}

@@ -152,6 +152,10 @@ fn near(radius_ly: f64, limit: usize) -> Near {
 	Near::new([0.0; 3], radius_ly, limit).unwrap()
 }
 
+fn values<T: serde::Serialize>(rows: &[T]) -> serde_json::Result<Vec<Value>> {
+	rows.iter().map(serde_json::to_value).collect()
+}
+
 #[expect(clippy::large_enum_variant, reason = "a test has only a few")]
 enum Search {
 	Systems(SystemSearch),
@@ -191,7 +195,14 @@ impl Search {
 					find_stations_with_execution(db, search, near, time, &mut execution).await
 				}
 				Self::Markets(search) => {
-					find_markets_with_execution(db, search, near, time, &mut execution).await
+					let found =
+						find_markets_with_execution(db, search, near, time, &mut execution).await?;
+					// The rows are compared as callers get them.
+					Ok(Found {
+						rows: values(&found.rows)?,
+						search_complete: found.search_complete,
+						searched_radius_ly: found.searched_radius_ly,
+					})
 				}
 				Self::Colonies(search) => {
 					find_colonies_with_execution(db, search, near, time, &mut execution).await
@@ -207,11 +218,7 @@ impl Search {
 					.await?;
 					// The rows are compared as callers get them.
 					Ok(Found {
-						rows: found
-							.rows
-							.iter()
-							.map(serde_json::to_value)
-							.collect::<Result<_, _>>()?,
+						rows: values(&found.rows)?,
 						search_complete: found.search_complete,
 						searched_radius_ly: found.searched_radius_ly,
 					})

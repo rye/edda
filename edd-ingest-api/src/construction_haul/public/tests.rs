@@ -47,14 +47,25 @@ fn private(depot: &Depot, id: u64, items: Value) -> Market {
 	)
 }
 
-fn public_row(id: &str, commodity: &str, supply: i64, price: i64, distance: f64) -> Value {
-	json!({
+fn public_row(id: &str, commodity: &str, supply: i64, price: i64, distance: f64) -> MarketRow {
+	serde_json::from_value(json!({
 		"id": id, "name": format!("Public {id}"), "type": "coriolis",
 		"system": {"address": "5", "name": "Public System", "position_ly": [0.0, 0.0, 0.0]},
-		"distance_ly": distance, "arrival_ls": 100.0, "largest_pad": "large",
-		"market_at": PUBLIC_RECENT, "commodity": commodity,
-		"buy_price": price, "supply": supply, "demand": 0,
-	})
+		"distance_ly": distance, "arrival_ls": 100.0,
+		"body_id": null, "latitude_deg": null, "longitude_deg": null,
+		"faction": null, "allegiance": null, "government": null,
+		"economy": null, "economies": null, "state": null, "docking_access": null,
+		"pads": {"small": null, "medium": null, "large": null}, "largest_pad": "large",
+		"services": null, "updated_at": PUBLIC_RECENT, "docked_at": null,
+		"market_at": PUBLIC_RECENT, "modules_at": null, "ships_at": null,
+		"commodity": commodity, "buy_price": price, "sell_price": 0,
+		"supply": supply, "demand": 0,
+	}))
+	.unwrap()
+}
+
+fn time(text: &str) -> ObservationTime {
+	text.to_owned().try_into().unwrap()
 }
 
 fn searched(depot: &Depot, state: &'static str) -> Context {
@@ -99,6 +110,17 @@ fn private_and_public_candidates_are_labeled_and_bounded() {
 		assert_eq!(summaries[1]["source"], "public_market");
 		assert_eq!(summaries[1]["observed_at"], PUBLIC_RECENT);
 		assert_eq!(summaries[1]["age_seconds"], 120);
+		for (fact, expected) in [
+			("station_name", json!("Public 3")),
+			("station_type", json!("coriolis")),
+			("star_system", json!("Public System")),
+			("system_address", json!("5")),
+			("distance_ly", json!(4.5)),
+			("arrival_ls", json!(100.0)),
+			("largest_pad", json!("large")),
+		] {
+			assert_eq!(summaries[1][fact], expected, "{fact}");
+		}
 		assert_eq!(summaries[1]["buy_prices"], json!({"copper":20,"steel":12}));
 		let mut total = 0;
 		for line in out["load"].as_array().unwrap() {
@@ -218,9 +240,9 @@ fn no_known_supply_needs_every_source_read_in_full() {
 fn stale_unknown_and_depot_public_reports_promise_nothing() {
 	let depot = depot(&[("steel", 10)]);
 	let mut stale = public_row("3", "Steel", 50, 1, 1.0);
-	stale["market_at"] = json!("2026-10-31T21:00:00+00:00");
+	stale.station.market_at = Some(time("2026-10-31T21:00:00+00:00"));
 	let mut unknown = public_row("4", "Steel", 50, 1, 2.0);
-	unknown["market_at"] = Value::Null;
+	unknown.station.market_at = None;
 	let at_depot = public_row("1", "Steel", 50, 1, 0.0);
 	let (markets, _) = stations(vec![
 		("steel".into(), stale),
@@ -248,11 +270,10 @@ fn search_rows_group_by_station_nearest_first() {
 		("copper".into(), public_row("9", "Copper", 7, 2, 9.0)),
 		// Ambiguous: two rows for one requirement at one station.
 		("steel".into(), public_row("8", "Steel", 6, 1, 3.0)),
-		// Not offered, not a number, or not canonical.
+		// Not offered, or not an ID of the game.
 		("steel".into(), public_row("7", "Steel", 0, 1, 1.0)),
 		("steel".into(), public_row("6", "Steel", 5, 0, 1.0)),
-		("steel".into(), public_row("x", "Steel", 5, 1, 1.0)),
-		("steel".into(), public_row("05", "Steel", 5, 1, 1.0)),
+		("steel".into(), public_row("-5", "Steel", 5, 1, 1.0)),
 	]);
 	assert!(truncated.is_empty());
 	let ids: Vec<_> = markets
@@ -499,7 +520,7 @@ fn repeated_public_offers_are_ambiguous() {
 fn filled_nearest_page_of_stale_rows_is_not_a_negative_result() {
 	let depot = depot(&[("steel", 10)]);
 	let mut stale = public_row("3", "Steel", 50, 1, 1.0);
-	stale["market_at"] = json!("2026-10-31T21:50:00Z");
+	stale.station.market_at = Some(time("2026-10-31T21:50:00Z"));
 	let (markets, _) = stations(vec![("steel".into(), stale)]);
 	let context = searched(&depot, coverage(true, 1, 1));
 	let out = suggest(
@@ -545,7 +566,7 @@ fn selected_commodity_gets_the_search_budget_even_after_sixteen_larger_requireme
 fn a_market_update_between_searches_is_not_one_combined_offer() {
 	let depot = depot(&[("steel", 10), ("copper", 5)]);
 	let mut copper = public_row("3", "Copper", 4, 1, 1.0);
-	copper["market_at"] = json!(RECENT);
+	copper.station.market_at = Some(time(RECENT));
 	let (markets, _) = stations(vec![
 		("steel".into(), public_row("3", "Steel", 8, 1, 1.0)),
 		("copper".into(), copper),
@@ -567,7 +588,7 @@ fn newer_public_report_wins_over_a_larger_private_estimate_at_the_same_station()
 		]),
 	)];
 	let mut row = public_row("3", "Steel", 2, 1, 1.0);
-	row["market_at"] = json!(NOW);
+	row.station.market_at = Some(time(NOW));
 	markets.extend(stations(vec![("steel".into(), row)]).0);
 	let context = searched(&depot, "complete");
 	let out = suggest(&depot, &markets, now(), limits(25), false, Some(&context));
@@ -580,7 +601,7 @@ fn newer_public_report_wins_over_a_larger_private_estimate_at_the_same_station()
 fn stale_first_report_does_not_mask_a_later_market_update() {
 	let depot = depot(&[("steel", 10), ("copper", 5)]);
 	let mut steel = public_row("3", "Steel", 8, 1, 1.0);
-	steel["market_at"] = json!("2026-10-31T21:50:00Z");
+	steel.station.market_at = Some(time("2026-10-31T21:50:00Z"));
 	let (markets, _) = stations(vec![
 		("steel".into(), steel),
 		("copper".into(), public_row("3", "Copper", 4, 1, 1.0)),

@@ -145,9 +145,14 @@ impl Candidate {
 	/// which only such a journal knows.
 	///
 	/// # Errors
-	/// Returns [`crate::Refused`] if the request makes no sense, for example because it
-	/// names an unknown commodity, and other errors if the database fails.
-	pub async fn find(&self, db: &mut PgConnection, time: Duration) -> anyhow::Result<Value> {
+	/// Returns [`SearchError::Refused`] if the request makes no sense, for example
+	/// because it names an unknown commodity, and [`SearchError::Execution`] if the
+	/// database fails.
+	pub async fn find(&self, db: &mut PgConnection, time: Duration) -> Result<Value, SearchError> {
+		Ok(self.answer(db, time).await?)
+	}
+
+	async fn answer(&self, db: &mut PgConnection, time: Duration) -> anyhow::Result<Value> {
 		let near = &Near::new(self.center, self.question.radius_ly, self.question.limit)?;
 		macro_rules! find {
 			($find:path) => {{
@@ -181,10 +186,7 @@ impl Candidate {
 			"carrier-materials" => find!(find_carrier_materials),
 			"changes" => {
 				let filter = serde_json::from_value(self.question.filter.clone())?;
-				// Callers find a refusal by its type, which a plain `?` would hide.
-				let found = find_changes(db, &filter, near, time)
-					.await
-					.map_err(SearchError::into_anyhow)?;
+				let found = find_changes(db, &filter, near, time).await?;
 				measure::answered(&found, near.radius_ly());
 				serde_json::to_value(found)?
 			}

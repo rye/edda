@@ -199,7 +199,7 @@ impl Search {
 						find_markets_with_execution(db, search, near, time, &mut execution).await?;
 					// The rows are compared as callers get them.
 					Ok(Found {
-						rows: values(&found.rows)?,
+						rows: values(&found.rows).map_err(anyhow::Error::from)?,
 						search_complete: found.search_complete,
 						searched_radius_ly: found.searched_radius_ly,
 					})
@@ -218,7 +218,7 @@ impl Search {
 					.await?;
 					// The rows are compared as callers get them.
 					Ok(Found {
-						rows: values(&found.rows)?,
+						rows: values(&found.rows).map_err(anyhow::Error::from)?,
 						search_complete: found.search_complete,
 						searched_radius_ly: found.searched_radius_ly,
 					})
@@ -414,7 +414,7 @@ async fn a_search_for_carrier_materials_goes_on_as_well() -> Result<()> {
 			assert_eq!(kept.as_ref(), Some(&from));
 			let elsewhere = near(radius, limit - 1);
 			let error = search.step(db, &elsewhere, LONG, kept).await;
-			assert!(error.unwrap_err().to_string().contains("another search"));
+			assert!(format!("{:#}", error.unwrap_err()).contains("another search"));
 		}
 	}
 	Ok(())
@@ -458,7 +458,7 @@ async fn a_checkpoint_belongs_to_its_search() -> Result<()> {
 	let (whole, ..) = search.step(db, &area, LONG, None).await?;
 	assert_eq!(retried.rows, whole.rows);
 	let error = search.step(db, &near(EDGE, 8), LONG, left).await;
-	assert!(error.unwrap_err().to_string().contains("another search"));
+	assert!(format!("{:#}", error.unwrap_err()).contains("another search"));
 	Ok(())
 }
 

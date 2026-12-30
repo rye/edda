@@ -1,12 +1,12 @@
 //! Where to buy or sell, and what to trade between two stations.
 use crate::{
-	Found, Near, StationSearch, measure,
+	Found, Near, SearchError, StationSearch, measure,
 	near::{Best, Otherwise, Shell, walk_or_with_execution},
-	refuse,
+	refuse, refuse_unless,
 	station::{self, push_age},
 	terms::{goods, name_of},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result};
 use edd_galaxy_model::vocabulary::{COMMODITY, STATION_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -68,14 +68,15 @@ const IN_PLACE: &str = " AND coalesce(t.market_system = t.system_address, true)"
 /// Finds stations that sell or buy a commodity.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails or a returned row does not have the expected fields.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails or a returned row does not have
+/// the expected fields.
 pub async fn find_markets(
 	db: &mut PgConnection,
 	search: &MarketSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<MarketFound> {
+) -> Result<MarketFound, SearchError> {
 	find_markets_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -84,7 +85,8 @@ pub async fn find_markets(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors, and an error if
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] for another search's checkpoint, if the database fails, or if
 /// a returned row does not have the expected fields.
 pub async fn find_markets_with_execution(
 	db: &mut PgConnection,
@@ -92,7 +94,7 @@ pub async fn find_markets_with_execution(
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<MarketFound> {
+) -> Result<MarketFound, SearchError> {
 	let (found, filter) = select(db, search, near, time, execution).await?;
 	let mut found = MarketFound::try_from(found)?;
 	for row in &mut found.rows {
@@ -117,10 +119,10 @@ async fn select(
 				.fetch_all(&mut *db)
 				.await?
 		}
-		_ => return Err(refuse("name a commodity, or ask for rare goods")),
+		_ => return Err(refuse("name a commodity, or ask for rare goods").into()),
 	};
 	let filter = station::Filter::new(db, &search.station).await?;
-	let limit = i64::try_from(near.limit)?;
+	let limit = near.sql_limit()?;
 	let least = search.min_quantity.unwrap_or(1);
 	let (price, quantity, limited) = match search.side {
 		Side::Buy => ("m.buy_price", "m.supply", "<="),
@@ -255,22 +257,22 @@ struct Market {
 /// It compares the nearest stations to the point, at most 1,500.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_trades(
 	db: &mut PgConnection,
 	search: &TradeSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	near.check()?;
-	ensure!(
+	refuse_unless!(
 		(0.0..=500.0).contains(&search.max_hop_ly),
-		refuse("the hop must be 0 to 500 light-years")
+		"the hop must be 0 to 500 light-years"
 	);
 	let filter = station::Filter::new(db, &search.station).await?;
 	// The candidate walk has its own work limit; the request stays unchanged.
-	let candidate_limit = usize::try_from(MOST_STATIONS)?;
+	let candidate_limit = usize::try_from(MOST_STATIONS).context("the candidate limit")?;
 	let cargo = search.cargo.max(1);
 	let mut found =
 		crate::near::walk_candidates(db, near, candidate_limit, time, &|shell: &Shell| {

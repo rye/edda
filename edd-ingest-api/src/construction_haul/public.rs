@@ -6,7 +6,7 @@ use crate::database::{Connection, GalaxyReader};
 use chrono::{DateTime, FixedOffset, Utc};
 use edd_domain::query::LandingPad;
 use edd_galaxy_search::{
-	self as search, MarketOrder, MarketRow, MarketSearch, Near, ObservationTime, Pad, Refused,
+	self as search, MarketOrder, MarketRow, MarketSearch, Near, ObservationTime, Pad, SearchError,
 	Side, StationFacts, StationId, StationSearch,
 };
 use serde_json::{Value, json};
@@ -448,11 +448,9 @@ async fn search_near(
 				);
 				state
 			}
-			Ok(Err(error)) if error.downcast_ref::<Refused>().is_some() => {
-				"unknown_public_commodity"
-			}
-			Ok(Err(error)) => {
-				crate::failure::log_cause("public_search_failed", error);
+			Ok(Err(SearchError::Refused(_))) => "unknown_public_commodity",
+			Ok(Err(SearchError::Execution(cause))) => {
+				crate::failure::log_cause("public_search_failed", cause);
 				"public_search_failed"
 			}
 			Err(_) => "public_search_timeout",

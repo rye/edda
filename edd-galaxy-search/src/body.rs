@@ -1,12 +1,12 @@
 //! Bodies near a point, with their rings and signals.
 use crate::{
-	Found, Near,
+	Found, Near, Refused, SearchError,
 	analyzed::AnalyzedGenera,
 	near::{Best, MIN_SHELL_TIME, Otherwise, Shell, run, walk, walk_or_with_execution},
-	refuse,
+	refuse, refuse_unless,
 	terms::{codes, name_of},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use edd_galaxy_model::{
 	report::MATERIALS,
 	vocabulary::{
@@ -197,8 +197,8 @@ impl ResolvedBodySearch {
 	/// # Errors
 	/// Refuses a request for exclusion when no trusted analysis evidence is
 	/// available. Use this constructor for searches that cannot read a journal.
-	pub fn include_all(filter: &BodySearch) -> Result<Self> {
-		ensure!(!filter.hide_completed, refuse(NO_ANALYSES));
+	pub fn include_all(filter: &BodySearch) -> Result<Self, Refused> {
+		refuse_unless!(!filter.hide_completed, "{NO_ANALYSES}");
 		Ok(Self {
 			filter: filter.clone(),
 			completion: Completion::IncludeAll,
@@ -210,10 +210,13 @@ impl ResolvedBodySearch {
 	///
 	/// # Errors
 	/// Refuses evidence when the request did not ask for exclusion.
-	pub fn exclude_analyzed(filter: &BodySearch, analyses: Arc<AnalyzedGenera>) -> Result<Self> {
-		ensure!(
+	pub fn exclude_analyzed(
+		filter: &BodySearch,
+		analyses: Arc<AnalyzedGenera>,
+	) -> Result<Self, Refused> {
+		refuse_unless!(
 			filter.hide_completed,
-			refuse("analysis evidence requires hide_completed")
+			"analysis evidence requires hide_completed"
 		);
 		Ok(Self {
 			filter: filter.clone(),
@@ -235,14 +238,14 @@ impl ResolvedBodySearch {
 /// Finds bodies near a point.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_bodies(
 	db: &mut PgConnection,
 	search: &ResolvedBodySearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	find_bodies_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -251,15 +254,16 @@ pub async fn find_bodies(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
 pub async fn find_bodies_with_execution(
 	db: &mut PgConnection,
 	search: &ResolvedBodySearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<Found> {
-	find_ordered(db, search, near, time, false, execution).await
+) -> Result<Found, SearchError> {
+	Ok(find_ordered(db, search, near, time, false, execution).await?)
 }
 
 pub(crate) async fn find_ordered(
@@ -283,7 +287,7 @@ pub(crate) async fn find_ordered(
 	} else {
 		filter.rank()?
 	};
-	let limit = i64::try_from(near.limit)?;
+	let limit = near.sql_limit()?;
 	let best = match search.order {
 		Order::Distance => Best::Nearest,
 		_ => Best::Ranked,
@@ -346,7 +350,7 @@ pub(crate) async fn find_by_best_ring(
 ) -> Result<Found> {
 	let filter = Filter::new(db, &ResolvedBodySearch::include_all(search)?).await?;
 	let rank = filter.ring_rank()?;
-	let limit = i64::try_from(near.limit)?;
+	let limit = near.sql_limit()?;
 	walk(db, near, Best::Ranked, time, |shell| {
 		filter.statement(&rank, limit, shell, true)
 	})
@@ -710,7 +714,7 @@ fn push_since(query: &mut QueryBuilder<Postgres>, hours: i32) {
 ///
 /// # Errors
 /// Refuses a name that is not a raw material.
-pub(crate) fn material(name: &str) -> Result<&'static str> {
+pub(crate) fn material(name: &str) -> Result<&'static str, Refused> {
 	let key = name.trim().to_lowercase();
 	// The game writes sulphur.
 	let key = if key == "sulphur" { "sulfur" } else { &key };
@@ -836,7 +840,7 @@ pub async fn footfall_reports(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Around, Refused};
+	use crate::Around;
 	use serde_json::json;
 
 	fn parse(filter: &serde_json::Value) -> serde_json::Result<Around<BodySearch>> {
@@ -855,10 +859,7 @@ mod tests {
 		);
 		let request = parse(&json!({"hide_completed": true})).unwrap();
 		assert!(request.filter.hide_completed);
-		let refused = ResolvedBodySearch::include_all(&request.filter)
-			.unwrap_err()
-			.downcast::<Refused>()
-			.unwrap();
+		let refused = ResolvedBodySearch::include_all(&request.filter).unwrap_err();
 		assert!(refused.0.contains("hide_completed"), "{refused}");
 		let resolved =
 			ResolvedBodySearch::exclude_analyzed(&request.filter, Arc::default()).unwrap();

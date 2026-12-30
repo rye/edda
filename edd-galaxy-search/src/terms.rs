@@ -1,5 +1,5 @@
 //! Names of values in requests, and their codes in the tables.
-use crate::{measure, refuse};
+use crate::{SearchError, measure, refuse};
 use anyhow::Result;
 use edd_galaxy_model::vocabulary::{ALL, Vocabulary};
 use sqlx::PgConnection;
@@ -34,7 +34,8 @@ pub(crate) async fn codes(
 				"unknown {} {name:?}; known are {}",
 				vocabulary.name.replace('_', " "),
 				known.join(", ")
-			)));
+			))
+			.into());
 		};
 		codes.push(code);
 	}
@@ -62,22 +63,25 @@ pub(crate) fn names_of(vocabulary: &Vocabulary, column: &str) -> String {
 ///
 /// # Errors
 /// Refuses a name that no report had.
-pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32> {
+pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32, SearchError> {
 	let _measured = measure::statement();
-	sqlx::query_scalar(
+	let id: Option<i32> = sqlx::query_scalar(
 		"SELECT id FROM galaxy.faction WHERE lower(name) = lower($1) ORDER BY name = $1 DESC LIMIT 1",
 	)
 	.bind(name.trim())
 	.fetch_optional(db)
-	.await?
-	.ok_or_else(|| refuse(format!("unknown minor faction {name:?}")))
+	.await?;
+	Ok(id.ok_or_else(|| refuse(format!("unknown minor faction {name:?}")))?)
 }
 
 /// The IDs of minor factions, in the order of their names.
 ///
 /// # Errors
 /// Refuses the first name that no report had.
-pub(crate) async fn factions(db: &mut PgConnection, names: &[String]) -> Result<Vec<i32>> {
+pub(crate) async fn factions(
+	db: &mut PgConnection,
+	names: &[String],
+) -> Result<Vec<i32>, SearchError> {
 	if names.is_empty() {
 		return Ok(Vec::new());
 	}
@@ -93,7 +97,7 @@ pub(crate) async fn factions(db: &mut PgConnection, names: &[String]) -> Result<
 	.await?;
 	ids.into_iter()
 		.zip(names)
-		.map(|(id, name)| id.ok_or_else(|| refuse(format!("unknown minor faction {name:?}"))))
+		.map(|(id, name)| Ok(id.ok_or_else(|| refuse(format!("unknown minor faction {name:?}")))?))
 		.collect()
 }
 
@@ -135,8 +139,12 @@ pub(crate) async fn goods(
 /// The values that a filter knows, for example those of `station_service`.
 ///
 /// # Errors
-/// Refuses a vocabulary that does not exist, and lists those that do.
-pub async fn list_terms(db: &mut PgConnection, vocabulary: &str) -> Result<Vec<String>> {
+/// Returns [`SearchError::Refused`] for a vocabulary that does not exist, with a list of
+/// those that do, and [`SearchError::Execution`] if the database fails.
+pub async fn list_terms(
+	db: &mut PgConnection,
+	vocabulary: &str,
+) -> Result<Vec<String>, SearchError> {
 	let table = match vocabulary {
 		"commodity" | "module" | "ship" | "onfoot_material" => {
 			format!("SELECT DISTINCT coalesce(name, symbol) FROM galaxy.{vocabulary} ORDER BY 1")
@@ -149,7 +157,8 @@ pub async fn list_terms(db: &mut PgConnection, vocabulary: &str) -> Result<Vec<S
 			return Err(refuse(format!(
 				"unknown vocabulary {vocabulary:?}; known are {}",
 				known.join(", ")
-			)));
+			))
+			.into());
 		}
 	};
 	Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(table))

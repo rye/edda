@@ -10,14 +10,24 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_search::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, CarrierMaterialSearch,
-	DEFAULT_TIME, Found, MarketFound, MarketOrder, MarketSearch, ModuleFilter, Near, Pad, Refused,
-	Side, StationBroker, StationSearch, find_carrier_materials, find_markets, find_stations,
+	DEFAULT_TIME, Found, MarketFound, MarketOrder, MarketSearch, ModuleFilter, Near, Pad,
+	SearchError, Side, StationBroker, StationSearch, find_carrier_materials, find_markets,
+	find_stations,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::sync::Arc;
+
+/// The text of a refusal.
+fn refusal<T>(answer: Result<T, SearchError>) -> String {
+	match answer {
+		Err(SearchError::Refused(refused)) => refused.0,
+		Err(SearchError::Execution(cause)) => panic!("{cause:#}"),
+		Ok(_) => panic!("answered"),
+	}
+}
 
 struct Galaxy {
 	_database: IsolatedDatabase,
@@ -677,10 +687,7 @@ async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 	let found = find_stations(db, &selling(rare), &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(ids(&found), [] as [i64; 0], "too far away");
 	let unknown = find_stations(db, &selling("warp core"), &anywhere, DEFAULT_TIME).await;
-	assert_eq!(
-		unknown.unwrap_err().downcast::<Refused>()?.to_string(),
-		"no module is like \"warp core\""
-	);
+	assert_eq!(refusal(unknown), "no module is like \"warp core\"");
 
 	let brandy = MarketSearch {
 		commodity: Some("Lavian Brandy".into()),
@@ -962,10 +969,7 @@ async fn carriers_are_found_by_what_their_bar_trades() -> Result<()> {
 	assert_eq!(found.rows, [] as [edd_galaxy_search::CarrierMaterialRow; 0]);
 	let unknown = CarrierMaterialSearch::default();
 	let unknown = find_carrier_materials(db, &unknown, &near(50.0), DEFAULT_TIME).await;
-	assert_eq!(
-		unknown.unwrap_err().downcast::<Refused>()?.to_string(),
-		"unknown onfoot material \"\""
-	);
+	assert_eq!(refusal(unknown), "unknown onfoot material \"\"");
 	Ok(())
 }
 
@@ -1113,7 +1117,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		..StationSearch::default()
 	};
 	let refused = find_stations(&mut galaxy.db, &unreported, &one, DEFAULT_TIME).await;
-	refused.unwrap_err().downcast::<Refused>().unwrap();
+	assert!(matches!(refused, Err(SearchError::Refused(_))));
 	Ok(())
 }
 

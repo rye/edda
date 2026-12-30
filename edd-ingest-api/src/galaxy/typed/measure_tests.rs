@@ -217,7 +217,7 @@ async fn partial_searches_of_fast_statements(
 					measure::answered(&found, near.radius_ly());
 					StatusCode::OK
 				}
-				Err(error) => failure(&error).0,
+				Err(error) => failure(error).0,
 			}
 		};
 		if filter.allegiances.is_empty() {

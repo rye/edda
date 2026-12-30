@@ -1,6 +1,6 @@
 //! Where fleet carriers sell or buy what commanders collect on foot.
 use crate::{
-	MarketOrder, Near, Side,
+	MarketOrder, Near, SearchError, Side,
 	near::{Best, Otherwise, Shell, walk_or_with_execution},
 	station,
 	terms::goods,
@@ -36,8 +36,9 @@ pub struct CarrierMaterialSearch {
 /// when it was last seen in its system.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails or a returned row does not match the carrier contract.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails or a returned row does not match
+/// the carrier contract.
 ///
 /// Consumers can use the material facts without inspecting JSON:
 /// ```
@@ -52,7 +53,7 @@ pub async fn find_carrier_materials(
 	search: &CarrierMaterialSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<CarrierMaterialFound> {
+) -> Result<CarrierMaterialFound, SearchError> {
 	find_carrier_materials_with_execution(db, search, near, time, &mut crate::Execution::ordinary())
 		.await
 }
@@ -62,7 +63,8 @@ pub async fn find_carrier_materials(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors, and an error if
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] for another search's checkpoint, if the database fails, or if
 /// a returned row does not match the carrier contract.
 pub async fn find_carrier_materials_with_execution(
 	db: &mut PgConnection,
@@ -70,10 +72,10 @@ pub async fn find_carrier_materials_with_execution(
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<CarrierMaterialFound> {
+) -> Result<CarrierMaterialFound, SearchError> {
 	let name = std::slice::from_ref(&search.material);
 	let material = goods(db, &ONFOOT_MATERIAL, name).await?[0];
-	let limit = i64::try_from(near.limit)?;
+	let limit = near.sql_limit()?;
 	let is_sale = search.side == Side::Buy;
 	let limited = if is_sale { "<=" } else { ">=" };
 	let (best, rank, first) = match (search.order, search.side) {
@@ -138,7 +140,7 @@ pub async fn find_carrier_materials_with_execution(
 		}
 		Best::Ranked => Otherwise::Whole(statement(&Shell::whole(near))),
 	};
-	walk_or_with_execution(db, near, best, time, execution, Some(otherwise), statement)
-		.await?
-		.try_into()
+	let found =
+		walk_or_with_execution(db, near, best, time, execution, Some(otherwise), statement).await?;
+	Ok(found.try_into()?)
 }

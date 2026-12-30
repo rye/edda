@@ -1,5 +1,4 @@
 use super::*;
-use crate::Refused;
 use anyhow::bail;
 use edd_galaxy_model::names::{Naming, naming};
 use serde_json::json;

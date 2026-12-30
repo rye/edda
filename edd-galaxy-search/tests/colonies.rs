@@ -7,7 +7,7 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	ColonySearch, ColonyWeights, DEFAULT_TIME, Found, MustHave, Near, Refused, SystemSearch,
+	ColonySearch, ColonyWeights, DEFAULT_TIME, Found, MustHave, Near, SearchError, SystemSearch,
 	find_colonies, find_systems,
 };
 use edd_galaxy_store::{Writer, install};
@@ -49,7 +49,7 @@ impl Galaxy {
 		})
 	}
 
-	async fn find(&mut self, search: &ColonySearch) -> Result<Found> {
+	async fn find(&mut self, search: &ColonySearch) -> Result<Found, SearchError> {
 		find_colonies(&mut self.db, search, &near(), DEFAULT_TIME).await
 	}
 
@@ -540,7 +540,10 @@ async fn a_search_that_cannot_be_answered_says_so() -> Result<()> {
 		},
 	] {
 		let error = galaxy.find(&search).await.unwrap_err();
-		assert!(error.is::<Refused>(), "{search:?}: {error:#}");
+		assert!(
+			matches!(error, SearchError::Refused(_)),
+			"{search:?}: {error:?}"
+		);
 	}
 	// Without time nothing is known at any distance.
 	let found = find_colonies(&mut galaxy.db, &any(), &near(), Duration::ZERO).await?;

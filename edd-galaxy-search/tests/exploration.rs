@@ -502,7 +502,10 @@ async fn no_analysis_and_nested_filter_behave_as_before(
 		..SystemSearch::default()
 	};
 	let refused = find_systems(db, &systems, near, DEFAULT_TIME).await;
-	assert!(refused.unwrap_err().is::<edd_galaxy_search::Refused>());
+	assert!(matches!(
+		refused,
+		Err(edd_galaxy_search::SearchError::Refused(_))
+	));
 	Ok(())
 }
 

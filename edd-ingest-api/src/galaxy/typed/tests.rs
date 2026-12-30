@@ -1021,7 +1021,7 @@ async fn typed_search_failures_preserve_public_status_and_meter() {
 	let meter = measure::Meter::default();
 	let (status, Json(body)) = meter
 		.scope(async {
-			search_failure(SearchError::Refused(Refused(
+			failure(SearchError::Refused(Refused(
 				"ask for 1 to 87600 hours".into(),
 			)))
 		})
@@ -1047,7 +1047,7 @@ async fn typed_search_failures_preserve_public_status_and_meter() {
 	] {
 		let meter = measure::Meter::default();
 		let (status, Json(body)) = meter
-			.scope(async { search_failure(SearchError::Execution(cause)) })
+			.scope(async { failure(SearchError::Execution(cause)) })
 			.await;
 		assert_eq!(
 			(status, body),
@@ -1065,14 +1065,14 @@ async fn failures_are_told_apart(db: &mut sqlx::PgConnection) -> anyhow::Result<
 		("SELECT pg_sleep(5)", "galaxy_query_timeout"),
 		("SELECT missing_column", "galaxy_query_unavailable"),
 	] {
-		let failure = sqlx::query(sql).execute(&mut *db).await.unwrap_err();
-		let failure = anyhow::Error::new(failure).context("private query details");
-		let (status, Json(body)) = query_failure(&failure);
+		let error = sqlx::query(sql).execute(&mut *db).await.unwrap_err();
+		let error = anyhow::Error::new(error).context("private query details");
+		let (status, Json(body)) = query_failure(&error);
 		assert_eq!(
 			(status, body),
 			(StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}))
 		);
-		let (status, Json(body)) = search_failure(SearchError::Execution(failure));
+		let (status, Json(body)) = failure(SearchError::Execution(error));
 		assert_eq!(
 			(status, body),
 			(StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}))

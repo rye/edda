@@ -26,5 +26,5 @@ pub(super) async fn names(State(state): State<Galaxy>, body: Bytes) -> Result<Js
 	find_names(&mut db, &prefix, limit, DIRECTORY_TIME)
 		.await
 		.map(Json)
-		.map_err(|error| failure(&error))
+		.map_err(failure)
 }

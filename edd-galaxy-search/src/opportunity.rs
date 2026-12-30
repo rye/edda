@@ -5,13 +5,13 @@
 //! systems around the start. Named factions that are in few systems are looked up by
 //! those instead, which reaches far.
 use crate::{
-	Near,
+	Near, SearchError,
 	measure::{self, Stop, Strategy},
 	near::{Best, MIN_SHELL_TIME, Part, Read, Reader, Shell, walk_shells},
-	refuse,
+	refuse_unless,
 	terms::{codes, factions},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 use edd_galaxy_model::vocabulary::{ALLEGIANCE, POWER};
 use serde::{Deserialize, Serialize};
@@ -105,13 +105,13 @@ impl OpportunitySearch {
 	/// Looks up the names.
 	async fn sides(&self, db: &mut PgConnection) -> Result<Sides> {
 		let count = self.support.len() + self.oppose.len();
-		ensure!(
+		refuse_unless!(
 			count > 0,
-			refuse("name at least one power, minor faction or superpower to support or oppose")
+			"name at least one power, minor faction or superpower to support or oppose"
 		);
-		ensure!(
+		refuse_unless!(
 			count <= MOST_CAUSES,
-			refuse(format!("name at most {MOST_CAUSES} to support or oppose"))
+			"name at most {MOST_CAUSES} to support or oppose"
 		);
 		let names = [&*self.support.factions, &*self.oppose.factions].concat();
 		let mut supported = factions(db, &names).await?;
@@ -124,9 +124,9 @@ impl OpportunitySearch {
 		let is_both = for_.powers.iter().any(|one| against.powers.contains(one))
 			|| (for_.factions.iter()).any(|one| against.factions.contains(one))
 			|| (for_.superpowers.iter()).any(|one| against.superpowers.contains(one));
-		ensure!(
+		refuse_unless!(
 			!is_both,
-			refuse("the same name can't be both supported and opposed")
+			"the same name can't be both supported and opposed"
 		);
 		Ok(sides)
 	}
@@ -142,9 +142,9 @@ impl OpportunitySearch {
 
 async fn side(db: &mut PgConnection, causes: &Causes, factions: Vec<i32>) -> Result<Side> {
 	let superpowers = codes(db, &ALLEGIANCE, &causes.superpowers).await?;
-	ensure!(
+	refuse_unless!(
 		superpowers.iter().all(|code| (1..=3).contains(code)),
-		refuse("the superpowers are alliance, empire and federation")
+		"the superpowers are alliance, empire and federation"
 	);
 	Ok(Side {
 		powers: codes(db, &POWER, &causes.powers).await?,
@@ -194,14 +194,14 @@ pub struct PowerplayCycle {
 /// most urgent first.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if the
-/// database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_opportunities(
 	db: &mut PgConnection,
 	search: &OpportunitySearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Opportunities> {
+) -> Result<Opportunities, SearchError> {
 	find_opportunities_at(db, search, near, Utc::now(), time).await
 }
 
@@ -215,7 +215,7 @@ pub async fn find_opportunities_at(
 	near: &Near,
 	now: DateTime<Utc>,
 	time: Duration,
-) -> Result<Opportunities> {
+) -> Result<Opportunities, SearchError> {
 	near.check()?;
 	let start = Instant::now();
 	let sides = search.sides(db).await?;

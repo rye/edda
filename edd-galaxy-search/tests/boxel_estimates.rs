@@ -48,7 +48,7 @@ async fn estimate(db: &mut PgConnection, cube: Cube, time: Duration) -> Result<E
 		},
 		size_class: char::from(b'a' + cube.size()),
 	};
-	estimate_missing(db, &request, time).await
+	Ok(estimate_missing(db, &request, time).await?)
 }
 
 fn only(answer: &Estimates) -> &BoxelEstimate {

@@ -312,7 +312,7 @@ impl Step {
 	pub(super) async fn begin(&mut self, db: &mut Session) -> Result<(), Error> {
 		let version = data_version(db).await;
 		if let Some(lease) = &self.lease {
-			let version = version.map_err(|error| failure(&error))?;
+			let version = version.map_err(failure)?;
 			if version != lease.search.version {
 				lease.end();
 				return Err(Refusal::Stale.into());
@@ -364,7 +364,7 @@ impl Step {
 		}
 		let now = data_version(db).await;
 		let is_steady = match (&self.lease, now, &self.version) {
-			(Some(_), Err(error), _) => return Err(failure(&error)),
+			(Some(_), Err(error), _) => return Err(failure(error)),
 			(Some(lease), Ok(now), version) => {
 				if Some(&now) != version.as_ref() {
 					lease.end();

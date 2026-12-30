@@ -4,8 +4,8 @@
 use anyhow::Result;
 use edd_galaxy_model::address::{Cube, SystemAddress};
 use edd_galaxy_search::{
-	FailedRoute, Itinerary, Place, Refused, Route, RouteEnd, RouteRules, RouteStatus, count_jumps,
-	locate, plot_legs, plot_route,
+	FailedRoute, Itinerary, Place, Route, RouteEnd, RouteRules, RouteStatus, SearchError,
+	count_jumps, locate, plot_legs, plot_route,
 };
 use edd_galaxy_store::install;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -204,7 +204,7 @@ async fn bounds_and_direct_routes(
 		),
 	] {
 		let refused = plot_route(db, from, to, &rules, TIME).await.unwrap_err();
-		assert!(refused.is::<Refused>(), "{refused}");
+		assert!(matches!(refused, SearchError::Refused(_)), "{refused:?}");
 	}
 
 	// Without time, or with a table that is locked, the answer says so.
@@ -265,7 +265,7 @@ async fn legs_and_tables(db: &mut PgConnection) -> Result<()> {
 	assert_eq!(table.jumps[0], [Some(0), Some(8), Some(0)]);
 	for stops in [&stops[..1], &[stops[0]; 65]] {
 		let refused = plot_legs(db, stops, &rules, TIME).await.unwrap_err();
-		assert!(refused.is::<Refused>(), "{refused}");
+		assert!(matches!(refused, SearchError::Refused(_)), "{refused:?}");
 	}
 	Ok(())
 }

@@ -1,13 +1,13 @@
 //! Stations near a point.
 use crate::{
-	Found, Near,
+	Found, Near, Refused, SearchError,
 	broker::{BrokerReports, BrokerSummary, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
 	measure,
 	near::{Best, FEW, Otherwise, Shell, walk_or_with_execution},
-	refuse,
+	refuse_unless,
 	terms::{codes, faction, goods, name_of, names_of},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use edd_galaxy_model::vocabulary::{
 	ALLEGIANCE, DOCKING_ACCESS, ECONOMY, GOVERNMENT, SHIP, STATION_SERVICE, STATION_STATE,
 	STATION_TYPE,
@@ -142,11 +142,11 @@ impl StationSearch {
 	///
 	/// # Errors
 	/// Returns [`crate::Refused`] if it is negative.
-	pub fn check_evidence_age(&self) -> Result<()> {
-		ensure!(
+	pub fn check_evidence_age(&self) -> Result<(), Refused> {
+		refuse_unless!(
 			self.max_broker_evidence_age_hours
 				.is_none_or(|hours| hours >= 0),
-			refuse("max_broker_evidence_age_hours must not be negative")
+			"max_broker_evidence_age_hours must not be negative"
 		);
 		Ok(())
 	}
@@ -155,14 +155,14 @@ impl StationSearch {
 /// Finds the nearest stations.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
-/// the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_stations(
 	db: &mut PgConnection,
 	search: &StationSearch,
 	near: &Near,
 	time: Duration,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	find_stations_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
@@ -171,16 +171,17 @@ pub async fn find_stations(
 /// The caller may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
-/// Returns invalid-request, checkpoint mismatch, or database errors.
+/// Returns [`SearchError::Refused`] if the request makes no sense, and
+/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
 pub async fn find_stations_with_execution(
 	db: &mut PgConnection,
 	search: &StationSearch,
 	near: &Near,
 	time: Duration,
 	execution: &mut crate::Execution,
-) -> Result<Found> {
+) -> Result<Found, SearchError> {
 	let filter = Filter::new(db, search).await?;
-	let limit = i64::try_from(near.limit)?;
+	let limit = near.sql_limit()?;
 	let few = filter.few().map(Otherwise::Few);
 	let mut found =
 		walk_or_with_execution(db, near, Best::Nearest, time, execution, few, |shell| {
@@ -239,11 +240,11 @@ fn verified_brokers(
 }
 
 /// Refuses what cannot be answered, before anything is read.
-fn check(search: &StationSearch) -> Result<()> {
+fn check(search: &StationSearch) -> Result<(), Refused> {
 	search.check_evidence_age()?;
-	ensure!(
+	refuse_unless!(
 		search.technology_broker_type.is_none() || search.broker_reports.is_some(),
-		refuse(NO_BROKER_TYPES)
+		"{NO_BROKER_TYPES}"
 	);
 	Ok(())
 }
@@ -296,19 +297,17 @@ impl Filter {
 			.fetch_all(&mut *db)
 			.await?;
 			drop(measured);
-			ensure!(
+			refuse_unless!(
 				!found.is_empty(),
-				refuse(format!(
-					"no module is like {:?}{}{}",
-					module.name,
-					module
-						.class
-						.map_or_else(String::new, |class| format!(" of class {class}")),
-					module
-						.rating
-						.as_ref()
-						.map_or_else(String::new, |rating| format!(" with rating {rating}")),
-				))
+				"no module is like {:?}{}{}",
+				module.name,
+				module
+					.class
+					.map_or_else(String::new, |class| format!(" of class {class}")),
+				module
+					.rating
+					.as_ref()
+					.map_or_else(String::new, |rating| format!(" with rating {rating}")),
 			);
 			modules.push(found);
 		}
@@ -507,7 +506,7 @@ pub(crate) fn answer(t: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Around, Refused, broker::fixtures};
+	use crate::{Around, broker::fixtures};
 	use serde_json::json;
 
 	fn parse(filter: &serde_json::Value) -> serde_json::Result<Around<StationSearch>> {
@@ -582,10 +581,7 @@ mod tests {
 			max_broker_evidence_age_hours: Some(hours),
 			..strict(BrokerType::Guardian)
 		};
-		let refused = check(&search(-1))
-			.unwrap_err()
-			.downcast::<Refused>()
-			.unwrap();
+		let refused = check(&search(-1)).unwrap_err();
 		assert!(refused.0.contains("negative"), "{refused}");
 		check(&search(0)).unwrap();
 		let generic = StationSearch {
@@ -628,7 +624,7 @@ mod tests {
 				services: vec!["technology_broker".into()],
 				..StationSearch::default()
 			};
-			let refused = check(&search).unwrap_err().downcast::<Refused>().unwrap();
+			let refused = check(&search).unwrap_err();
 			assert!(refused.0.contains("search services"), "{refused}");
 			check(&strict(kind)).unwrap();
 		}

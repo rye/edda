@@ -1,8 +1,10 @@
 //! Stations and bodies by the start of their name, to suggest while somebody types.
 //!
 //! Only indexes and keys are read, never the map, so no center or radius is needed.
-use crate::{directory::pattern, near::run, place::locate, refuse, terms::name_of};
-use anyhow::{Result, ensure};
+use crate::{
+	SearchError, directory::pattern, near::run, place::locate, refuse_unless, terms::name_of,
+};
+use anyhow::Result;
 use edd_galaxy_model::vocabulary::{BODY_CLASS, STATION_TYPE};
 use serde::Serialize;
 use serde_json::Value;
@@ -29,23 +31,20 @@ pub struct Named {
 /// and if the text begins with the name of a system, those of the system.
 ///
 /// # Errors
-/// Returns [`crate::Refused`] if the text or the limit makes no sense, and other
-/// errors if the database fails.
+/// Returns [`SearchError::Refused`] if the text or the limit makes no sense, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn find_names(
 	db: &mut PgConnection,
 	prefix: &str,
 	limit: usize,
 	time: Duration,
-) -> Result<Named> {
+) -> Result<Named, SearchError> {
 	let prefix = prefix.trim();
-	ensure!(
+	refuse_unless!(
 		prefix.chars().nth(1).is_some() && prefix.len() <= 256 && !prefix.contains('\0'),
-		refuse("the start of a name must have 2 characters to 256 bytes")
+		"the start of a name must have 2 characters to 256 bytes"
 	);
-	ensure!(
-		(1..=MOST).contains(&limit),
-		refuse(format!("the limit must be 1 to {MOST}"))
-	);
+	refuse_unless!((1..=MOST).contains(&limit), "the limit must be 1 to {MOST}");
 	let end = Instant::now() + time;
 	let (stations, all_stations) = first(db, stations(prefix, limit)?, limit, end).await?;
 	let (mut bodies, mut all_bodies) = first(db, named_bodies(prefix, limit)?, limit, end).await?;

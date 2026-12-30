@@ -43,7 +43,7 @@ async fn measured(search: impl Future<Output = Result<Found>>, radius: f64) -> R
 		.scope(async {
 			match search.await {
 				Ok(found) => answered(&found, radius),
-				Err(error) => failed(&error),
+				Err(error) => failed(&error.into()),
 			}
 		})
 		.await;
@@ -265,11 +265,11 @@ async fn failures_have_a_cause() {
 	for (error, stop) in [
 		(sqlx::Error::PoolTimedOut.into(), Some(Stop::PoolTimeout)),
 		(sqlx::Error::PoolClosed.into(), Some(Stop::UnexpectedError)),
-		(crate::refuse("unknown system"), None),
+		(crate::refuse("unknown system").into(), None),
 	] {
 		let meter = Meter::default();
 		meter.scope(async { failed(&error) }).await;
-		assert_eq!(meter.work().failure(), stop, "{error}");
+		assert_eq!(meter.work().failure(), stop, "{error:?}");
 	}
 	// Nothing is measured without a meter, and nothing breaks.
 	shell();

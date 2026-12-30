@@ -25,7 +25,7 @@ pub(super) async fn find(
 	time: Duration,
 ) -> Result<Option<Vec<Value>>> {
 	let shell = Shell::new(near.center, 0.0, near.radius_ly);
-	let rows = run(db, statement(&shell, i64::try_from(near.limit)?), time).await?;
+	let rows = run(db, statement(&shell, near.sql_limit()?), time).await?;
 	let rows = rows.map(|rows| rows.iter().map(|row| row.try_get("row")).collect());
 	Ok(rows.transpose()?)
 }

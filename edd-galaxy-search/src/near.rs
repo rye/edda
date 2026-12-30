@@ -59,9 +59,9 @@ impl Near {
 	/// Construct checked, resolved bounds for a public search.
 	///
 	/// # Errors
-	/// Refuses nonfinite or out-of-galaxy coordinates, radii outside 0–100000
-	/// light-years, or result limits outside 1–100.
-	pub fn new(center: [f64; 3], radius_ly: f64, limit: usize) -> Result<Self> {
+	/// Returns [`Refused`] for nonfinite or out-of-galaxy coordinates, radii outside
+	/// 0–100000 light-years, or result limits outside 1–100.
+	pub fn new(center: [f64; 3], radius_ly: f64, limit: usize) -> Result<Self, Refused> {
 		let near = Self {
 			center,
 			radius_ly,
@@ -89,19 +89,24 @@ impl Near {
 		self.limit
 	}
 
+	/// The limit as SQL takes it.
+	pub(crate) fn sql_limit(&self) -> Result<i64> {
+		Ok(i64::try_from(self.limit)?)
+	}
+
 	/// Construct bounds with the same center and limit, and a checked radius.
 	///
 	/// # Errors
-	/// Returns an error if the new radius is outside the public bounds.
-	pub fn with_radius(self, radius_ly: f64) -> Result<Self> {
+	/// Returns [`Refused`] if the new radius is outside the public bounds.
+	pub fn with_radius(self, radius_ly: f64) -> Result<Self, Refused> {
 		Self::new(self.center, radius_ly, self.limit)
 	}
 
 	/// Construct bounds with the same center and radius, and a checked limit.
 	///
 	/// # Errors
-	/// Returns an error if the new limit is outside the public bounds.
-	pub fn with_limit(self, limit: usize) -> Result<Self> {
+	/// Returns [`Refused`] if the new limit is outside the public bounds.
+	pub fn with_limit(self, limit: usize) -> Result<Self, Refused> {
 		Self::new(self.center, self.radius_ly, limit)
 	}
 

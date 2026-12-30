@@ -1,7 +1,7 @@
 //! Which boxels a search is about, and the parts that it reads them in.
 use super::{Bounds, MOST_EDGE, SizeClass, Unread};
-use crate::refuse;
-use anyhow::{Result, ensure};
+use crate::{refuse, refuse_unless};
+use anyhow::Result;
 use edd_galaxy_model::address::{Cube, SystemAddress};
 
 /// The largest size class whose boxels are read from the map. Its cubes are 320
@@ -93,12 +93,12 @@ impl Scope {
 
 	pub(super) fn within(bounds: &Bounds, classes: &[SizeClass]) -> Result<Self> {
 		let Bounds { low_ly, high_ly } = *bounds;
-		ensure!(
+		refuse_unless!(
 			(0..3).all(|axis| {
 				let edge = high_ly[axis] - low_ly[axis];
 				edge > 0.0 && edge <= MOST_EDGE
 			}),
-			refuse("each edge of the bounds must be longer than 0 and at most 1280 light-years")
+			"each edge of the bounds must be longer than 0 and at most 1280 light-years"
 		);
 		let cubes = SizeClass::ALL
 			.into_iter()

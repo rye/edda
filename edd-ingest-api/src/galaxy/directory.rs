@@ -1,12 +1,17 @@
 //! Systems by name or area, for API readers and the dashboard.
-use super::{Error, Galaxy, directory_unavailable, error, typed::connect};
+use super::{
+	Error, Galaxy, directory_unavailable, error,
+	typed::{connect, refused},
+};
 use axum::{
 	Json,
 	extract::{Path, Query, State},
 	http::StatusCode,
 };
 use edd_galaxy_model::address::SystemAddress;
-use edd_galaxy_search::{DIRECTORY_TIME, Listed, find_by_name, find_in_area, read_system};
+use edd_galaxy_search::{
+	DIRECTORY_TIME, Listed, Refused, SearchError, find_by_name, find_in_area, read_system,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -61,7 +66,10 @@ pub(super) async fn systems(
 		Wanted::Area(area) => find_in_area(&mut db, area, limit, DIRECTORY_TIME).await,
 	}
 	.map(Json)
-	.map_err(directory_unavailable)
+	.map_err(|error| match error {
+		SearchError::Refused(Refused(detail)) => refused(&detail),
+		SearchError::Execution(cause) => directory_unavailable(cause),
+	})
 }
 
 /// One system with all its bodies and stations.

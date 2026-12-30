@@ -948,18 +948,19 @@ fewer systems.
 
 ### Library search errors
 
-The Rust library's `find_changes` returns `Result<Found, SearchError>`.
-Match `SearchError::Refused(Refused(detail))` to guide the caller toward
-a valid request, or `SearchError::Execution(cause)` to diagnose or retry
+Every search of the Rust library that can refuse a request returns
+`SearchError`. Match `SearchError::Refused(Refused(detail))` to guide the caller
+toward a valid request, or `SearchError::Execution(cause)` to diagnose or retry
 a failed operation. The execution cause retains contextual errors and
 the database error chain. The HTTP adapter maps those to safe status
 codes, without returning the diagnostic text to the requester. A search
-that simply runs out of its budget still returns a successful `Found`
-with incomplete coverage, not a terminal error. Other search APIs can
-adopt the same pattern incrementally; CLI binaries may erase the error
-for application-level reporting. Code that looks for `Refused` in an
-`anyhow::Error` needs `SearchError::into_anyhow`, because a plain `?` hides
-the refusal.
+that simply runs out of its budget still returns a successful answer
+with incomplete coverage, not a terminal error. Checks that read nothing, such
+as `Near::new`, return `Refused` itself, and a function that returns another
+error never refuses.
+
+Don't look for `Refused` in an `anyhow::Error`: a plain `?` puts the whole
+`SearchError` there. `SearchError::from` finds a refusal in one again.
 
 ## A login of its own
 

@@ -1,6 +1,8 @@
-//! Public-reader startup capability audit. No runtime-role binding dependency,
-//! migrations, SET ROLE or mutation. Membership is checked conservatively even
-//! where NOINHERIT/SET options would currently hide a capability.
+//! Public-reader startup capability audit.
+//!
+//! No runtime-role binding dependency, migrations, SET ROLE or mutation. Membership is
+//! checked conservatively even where NOINHERIT/SET options would currently hide a
+//! capability.
 use anyhow::{Context, Result, ensure};
 use edd_pg_session::CauseLog;
 use sqlx::{
@@ -11,10 +13,11 @@ use std::{pin::Pin, sync::Arc, time::Duration};
 
 pub const MAX_READER_ROLES: usize = 64;
 
-/// Ends a transaction that a request left open on a pooled connection, which a
-/// request canceled during `BEGIN` can do. It counts only the time between two
-/// statements, and is longer than the API lets a whole reader request take, so
-/// it does not end a transaction that is in use.
+/// Ends a transaction that a request left open on a pooled connection, which a request
+/// canceled during `BEGIN` can do.
+///
+/// It counts only the time between two statements, and is longer than the API lets a
+/// whole reader request take, so it does not end a transaction that is in use.
 pub const IDLE_TRANSACTION_TIMEOUT: (&str, &str) = ("idle_in_transaction_session_timeout", "10000");
 
 pub type AdditionalReaderAudit =
@@ -46,8 +49,9 @@ fn public_reader_checks(
 }
 
 /// Connect lazily with the public-reader limits and mandatory capability audit.
-/// An adapter may add a narrower audit after the shared check succeeds.
-/// `audit_error` starts the log line about a connection that an audit refuses.
+///
+/// An adapter may add a narrower audit after the shared check succeeds. `audit_error`
+/// starts the log line about a connection that an audit refuses.
 #[must_use]
 pub fn public_reader_pool(
 	options: PgConnectOptions,
@@ -85,9 +89,11 @@ pub fn public_reader_pool(
 		.connect_lazy_with(options)
 }
 
-/// Bounded startup audit of current/session identities and their complete
-/// transitive membership closure. Login attributes are deliberately permitted:
-/// the historical reader itself is LOGIN and may be inherited by another login.
+/// Bounded startup audit of current/session identities and their complete transitive
+/// membership closure.
+///
+/// Login attributes are deliberately permitted: the historical reader itself is LOGIN and
+/// may be inherited by another login.
 ///
 /// # Errors
 ///

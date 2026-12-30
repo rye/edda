@@ -126,10 +126,12 @@ pub struct BodySearch {
 const NO_ANALYSES: &str =
 	"hide_completed needs this commander's analyses of organisms, which only a bodies search reads";
 
-/// A body filter ready for execution, after resolving the optional personal
-/// completion filter. Construct it from [`BodySearch`] before acquiring a
-/// database connection. The wire request contains no evidence; this execution
-/// type has no serialization or deserialization implementation.
+/// A body filter ready for execution, after resolving the optional personal completion
+/// filter.
+///
+/// Construct it from [`BodySearch`] before acquiring a database connection. The wire
+/// request contains no evidence; this execution type has no serialization or
+/// deserialization implementation.
 ///
 /// ```
 /// use edd_galaxy_search::{AnalyzedGenera, BodySearch, ResolvedBodySearch};
@@ -250,8 +252,9 @@ pub async fn find_bodies(
 }
 
 /// Like [`find_bodies`], with caller-owned [`crate::Execution`] continuation state.
-/// A resumed execution skips alternative search strategies already attempted.
-/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// A resumed execution skips alternative search strategies already attempted. The caller
+/// may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

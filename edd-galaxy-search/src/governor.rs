@@ -165,9 +165,10 @@ pub struct Report {
 	pub recent: VecDeque<Receipt>,
 }
 
-/// Shared in-process shadow policy. No policy thresholds are implicit.
-/// All bookkeeping uses a short synchronous section; no async wait or
-/// admission gate is introduced while the search holds its connection.
+/// Shared in-process shadow policy.
+///
+/// No policy thresholds are implicit. All bookkeeping uses a short synchronous section;
+/// no async wait or admission gate is introduced while the search holds its connection.
 #[derive(Clone)]
 pub struct Shadow(Arc<Inner>);
 

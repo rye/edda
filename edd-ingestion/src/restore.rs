@@ -69,9 +69,11 @@ pub async fn restore_source_readiness(db: &mut PgConnection) -> Result<SourceRea
 		}
 	}
 }
-/// On an offline restored target, invalidate physical measurements and every
-/// available prepared-file path atomically. Keep IDs/digests/completed receipts;
-/// expired source leases follow the existing owner port's monotonic fence rules.
+/// On an offline restored target, invalidate physical measurements and every available
+/// prepared-file path atomically.
+///
+/// Keep IDs/digests/completed receipts; expired source leases follow the existing owner
+/// port's monotonic fence rules.
 ///
 /// # Errors
 /// Returns an error if restored access and active work cannot be quiesced.

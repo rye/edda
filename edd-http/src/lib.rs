@@ -106,10 +106,12 @@ async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 		}
 	}
 }
+/// Serves a router over HTTP until the shutdown signal, within limits on connections.
+///
 /// One owner accepts sockets and reaps completed tasks before each next accept.
 /// Saturation closes the newly accepted socket. The supplied router retains
-/// responsibility for request limits and workers surviving HTTP cancellation.
-/// Each request has the address of its connection as [`ConnectInfo<SocketAddr>`].
+/// responsibility for request limits and workers surviving HTTP cancellation. Each
+/// request has the address of its connection as [`ConnectInfo<SocketAddr>`].
 ///
 /// # Errors
 /// Returns an error for invalid limits or if the listener cannot accept a connection.

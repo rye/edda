@@ -228,9 +228,11 @@ pub enum Route {
 	ReadLimit(FailedRoute),
 }
 
-/// An ordered, nonempty sequence of stops, beginning at the origin and ending
-/// at the destination. A same-system route contains one stop and no jumps.
-/// Distinct systems at the same position still count as separate stops.
+/// An ordered, nonempty sequence of stops, beginning at the origin and ending at the
+/// destination.
+///
+/// A same-system route contains one stop and no jumps. Distinct systems at the same
+/// position still count as separate stops.
 ///
 /// Itineraries are produced by the route plotter. Callers can inspect the stops
 /// but cannot construct an empty itinerary or alter the stored metrics.
@@ -474,10 +476,11 @@ pub async fn plot_route(
 	Ok(found.legs.remove(0))
 }
 
-/// Looks for a route through some systems in the order in which they are given, 2 to
-/// 64. The tank goes on from leg to leg, and the legs share what was read and the time.
-/// Each leg has the fewest jumps that the search finds. With `scoopable_every`, another
-/// way there could make a later leg shorter.
+/// Looks for a route through some systems in the order in which they are given, 2 to 64.
+///
+/// The tank goes on from leg to leg, and the legs share what was read and the time. Each
+/// leg has the fewest jumps that the search finds. With `scoopable_every`, another way
+/// there could make a later leg shorter.
 ///
 /// # Errors
 /// As [`plot_route`].

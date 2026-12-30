@@ -55,9 +55,10 @@ enum Command {
 }
 
 /// A bounded control mailbox and latest lifecycle state for a capture attempt.
-/// Successful command replies mean accepted, not completed. In particular,
-/// wait for the run future or a terminal state to know whether drain finished.
-/// Dropping a reply receiver does not cancel a command already queued.
+///
+/// Successful command replies mean accepted, not completed. In particular, wait for the
+/// run future or a terminal state to know whether drain finished. Dropping a reply
+/// receiver does not cancel a command already queued.
 ///
 /// A host that already has its own control loop can drive the listener and
 /// send commands concurrently. The command queue is separate from the

@@ -314,10 +314,12 @@ pub fn stream_spansh_checked<E>(
 	)
 	.map(|report| report.accepted)
 }
-/// Continue only past complete grammar-valid objects with semantic failures.
-/// Framing, JSON syntax, byte/depth/key bounds and decoder faults remain fatal.
-/// The consumer owns durable disposition storage and publication; its errors
-/// retain their original type and never become source faults.
+/// Streams a Spansh dump, and passes on objects with semantic failures as quarantined.
+///
+/// Continue only past complete grammar-valid objects with semantic failures. Framing,
+/// JSON syntax, byte/depth/key bounds and decoder faults remain fatal. The consumer owns
+/// durable disposition storage and publication; its errors retain their original type and
+/// never become source faults.
 ///
 /// # Errors
 ///

@@ -1,6 +1,8 @@
-//! Explorer tile formats 1 to 3, quadtree geometry and an in-memory pyramid builder
-//! (docs/design/GALAXY-EXPLORER.md, "Tile pyramid", "Tile format 1", "Tile format 2",
-//! "Tile format 3", "Age buckets" and "Manifest"). Pure except for gzip: no database access.
+//! Explorer tile formats 1 to 3, quadtree geometry and an in-memory pyramid builder.
+//!
+//! docs/design/GALAXY-EXPLORER.md describes them under "Tile pyramid", "Tile format 1",
+//! "Tile format 2", "Tile format 3", "Age buckets" and "Manifest". Pure except for gzip:
+//! no database access.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Months, NaiveDate};
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};

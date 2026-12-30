@@ -38,8 +38,9 @@ pub use framing::{
 };
 
 /// Decode a bounded raw public record without discarding duplicate object keys.
-/// Chunk retention needs the complete provider object, including unknown fields,
-/// while sharing the strict ambiguity checks used by normalized adapters.
+///
+/// Chunk retention needs the complete provider object, including unknown fields, while
+/// sharing the strict ambiguity checks used by normalized adapters.
 ///
 /// # Errors
 ///
@@ -80,9 +81,11 @@ pub fn stream_spansh(
 	}
 }
 
-/// EDSM body response is a single bounded system wrapper. Coordinates come
-/// from the separate public EDSM system response, never a private journal row.
-/// This Value compatibility API cannot attest raw duplicate-key validation.
+/// Reads one system from parsed EDSM responses, without details of their source.
+///
+/// EDSM body response is a single bounded system wrapper. Coordinates come from the
+/// separate public EDSM system response, never a private journal row. This Value
+/// compatibility API cannot attest raw duplicate-key validation.
 ///
 /// # Errors
 ///

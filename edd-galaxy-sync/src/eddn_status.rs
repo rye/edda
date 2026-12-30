@@ -39,11 +39,12 @@ const EXCERPT_BYTES: usize = 6 * 1024;
 const REPORT_BYTES: usize = 4 * 1024;
 const LISTENER_BYTES: usize = 4 * 1024;
 
-/// This host's name, which identifies a worker together with its spool root:
-/// two hosts may use the same spool path. Only the first DNS label is kept,
-/// lowercased: on some systems the full name follows the current network
-/// (`.local`, `.lan`, a VPN domain), which would split one worker's history
-/// across rows.
+/// This host's name, which identifies a worker together with its spool root: two hosts
+/// may use the same spool path.
+///
+/// Only the first DNS label is kept, lowercased: on some systems the full name follows
+/// the current network (`.local`, `.lan`, a VPN domain), which would split one worker's
+/// history across rows.
 #[must_use]
 pub fn worker_host() -> String {
 	let name = whoami::fallible::hostname().unwrap_or_default();

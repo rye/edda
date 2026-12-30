@@ -487,8 +487,9 @@ pub async fn audit_commander_login(
 }
 
 /// Enroll one distinct SQL login into exactly one bound private capability.
-/// PostgreSQL authentication remains externally managed; this never handles a
-/// password, grants CONNECT, changes authority, or activates a service.
+///
+/// PostgreSQL authentication remains externally managed; this never handles a password,
+/// grants CONNECT, changes authority, or activates a service.
 ///
 /// # Errors
 /// Returns an error if authorization preflight or the database role update fails.

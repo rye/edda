@@ -20,11 +20,11 @@ fn idle_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 }
 
 /// Require an idle backend before opening an operation's own transaction.
-/// Two independent autocommit statements have different virtual transaction
-/// IDs; `SQLx` or literal BEGIN retains one. Missing/ambiguous metadata and a
-/// changed backend PID fail closed. Qualified metadata operators do not depend
-/// on the caller's search path. No global XID is assigned and none of the
-/// caller's work is committed or rolled back.
+///
+/// Two independent autocommit statements have different virtual transaction IDs; `SQLx`
+/// or literal BEGIN retains one. Missing/ambiguous metadata and a changed backend PID
+/// fail closed. Qualified metadata operators do not depend on the caller's search path.
+/// No global XID is assigned and none of the caller's work is committed or rolled back.
 ///
 /// # Errors
 /// Returns an error if the connection already has a transaction or the backend probe fails.
@@ -63,10 +63,12 @@ async fn sample(db: &mut PgConnection) -> Result<(i32, String)> {
 	))
 }
 
-/// Component workflows may join an explicitly SQLx-owned transaction.
-/// An untracked literal BEGIN must still be refused before begin/commit could
-/// accidentally commit the caller's work. The component chooses whether this
-/// composition is appropriate; this helper does not open a transaction.
+/// Requires an idle backend, or a transaction that `SQLx` opened.
+///
+/// Component workflows may join an explicitly SQLx-owned transaction. An untracked
+/// literal BEGIN must still be refused before begin/commit could accidentally commit the
+/// caller's work. The component chooses whether this composition is appropriate; this
+/// helper does not open a transaction.
 ///
 /// # Errors
 /// Returns an error if the session is in an unmanaged transaction or the backend probe

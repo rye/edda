@@ -81,8 +81,9 @@ pub async fn find_markets(
 }
 
 /// Like [`find_markets`], with caller-owned [`crate::Execution`] continuation state.
-/// A resumed execution skips alternative search strategies already attempted.
-/// The caller may retrieve a checkpoint after a successful partial answer.
+///
+/// A resumed execution skips alternative search strategies already attempted. The caller
+/// may retrieve a checkpoint after a successful partial answer.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and

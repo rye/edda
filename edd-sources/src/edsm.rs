@@ -21,9 +21,11 @@ fn failure(
 		context,
 	)
 }
-/// Compatibility for already allocated Values. A caller that discarded raw
-/// duplicate keys cannot recover that evidence here; use `read_edsm_pair` for
-/// raw duplicate-key validation and its bounded response/digest evidence.
+/// Reads one system from parsed EDSM responses.
+///
+/// Compatibility for already allocated Values. A caller that discarded raw duplicate keys
+/// cannot recover that evidence here; use `read_edsm_pair` for raw duplicate-key
+/// validation and its bounded response/digest evidence.
 ///
 /// # Errors
 ///

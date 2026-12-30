@@ -51,6 +51,11 @@ fine. Check the list again after a new toolchain, and never switch on the group
 | `clippy::suspicious_operation_groupings`, `clippy::same_name_method` | A mistake in a condition, or a call of the wrong method |
 | `clippy::future_not_send` | A public future that callers cannot spawn; one that is generic over a type can be fine |
 | `clippy::needless_collect`, `clippy::iter_with_drain` | A collection that nothing needs, or a `drain` where `into_iter` is enough |
+| `clippy::too_long_first_doc_paragraph` | A comment without a short summary, which lists of items show; often it doesn't say first what the item does |
+| `rustdoc::missing_crate_level_docs`, `rustdoc::unescaped_backticks`, through `RUSTDOCFLAGS` | A crate that doesn't say what it is for, or broken markup |
+
+`cargo doc --document-private-items` also checks the links in private documentation, such as a
+link to a name that is both a function and a module.
 
 `clippy::struct_field_names` and `clippy::filetype_is_file` say little about code that reads
 and writes given formats or refuses anything but regular files. `clippy::multiple_inherent_impl`,

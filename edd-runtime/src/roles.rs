@@ -458,10 +458,12 @@ pub struct BoundConfiguration {
 	pub reader_can_log_in: bool,
 }
 
-/// Operator-only read audit for backup/restore. Never repairs grants, changes
-/// ownership, migrates schemas, creates roles or enrolls login identities.
-/// Source installations may retain a legacy reader LOGIN; restored targets
-/// additionally require the returned [`BoundConfiguration::reader_can_log_in`] to be false.
+/// Operator-only read audit for backup/restore.
+///
+/// Never repairs grants, changes ownership, migrates schemas, creates roles or enrolls
+/// login identities. Source installations may retain a legacy reader LOGIN; restored
+/// targets additionally require the returned [`BoundConfiguration::reader_can_log_in`] to
+/// be false.
 ///
 /// # Errors
 /// Returns an error if the stored role binding or privileges differ from the requested

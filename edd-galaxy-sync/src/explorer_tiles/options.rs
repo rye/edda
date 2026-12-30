@@ -137,13 +137,6 @@ impl BuildOptions {
 }
 
 /// The value of `--unscanned-check` for a check.
-pub(super) fn check_name(check: UnscannedCheck) -> &'static str {
-	match check {
-		UnscannedCheck::Bodies => "bodies",
-		UnscannedCheck::Totals => "totals",
-	}
-}
-
 fn unscanned_check(name: &str) -> Result<UnscannedCheck, String> {
 	match name {
 		"bodies" => Ok(UnscannedCheck::Bodies),

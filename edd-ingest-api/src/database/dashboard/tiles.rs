@@ -2,14 +2,15 @@
 //! The maintenance service does the work.
 use super::{DashboardDatabase, Requested};
 use anyhow::Result;
+use edd_galaxy::explorer::v3::UnscannedCheck;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
 /// Commands that wait their turn. The names are those of the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TileCommand<'a> {
-	Measure { check: &'a str },
-	Build { check: &'a str },
+pub(crate) enum TileCommand {
+	Measure { check: UnscannedCheck },
+	Build { check: UnscannedCheck },
 	Stop,
 	Discard { generation: i64 },
 	Publish { generation: i64 },
@@ -17,8 +18,8 @@ pub(crate) enum TileCommand<'a> {
 	Remove { generation: i64 },
 }
 
-impl<'a> TileCommand<'a> {
-	fn columns(self) -> (&'static str, Option<i64>, Option<&'a str>) {
+impl TileCommand {
+	fn columns(self) -> (&'static str, Option<i64>, Option<UnscannedCheck>) {
 		match self {
 			Self::Measure { check } => ("measure", None, Some(check)),
 			Self::Build { check } => ("build", None, Some(check)),
@@ -104,7 +105,7 @@ pub(super) async fn read(db: &mut PgConnection) -> Result<Value> {
 impl DashboardDatabase {
 	/// Leaves a command for the maintenance service. Only `Stop` replaces one that waits,
 	/// or withdraws it, so that a second administrator can't change what the first asked.
-	pub(crate) async fn ask_for_tiles(&self, command: TileCommand<'_>) -> Result<Requested> {
+	pub(crate) async fn ask_for_tiles(&self, command: TileCommand) -> Result<Requested> {
 		let mut db = self.0.acquire().await?;
 		if !can_ask(&mut db).await? {
 			return Ok(Requested::Unavailable);
@@ -118,7 +119,7 @@ impl DashboardDatabase {
 		)))
 		.bind(name)
 		.bind(generation)
-		.bind(check)
+		.bind(check.map(UnscannedCheck::as_str))
 		.execute(&mut *db)
 		.await?;
 		if asked.rows_affected() == 1 {

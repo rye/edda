@@ -4,6 +4,7 @@ pub(crate) mod docs;
 mod glob_reexports;
 mod plain_durations;
 mod private_fields;
+pub(crate) mod repeated_enums;
 mod swappable_arguments;
 mod switch_arguments;
 mod text_values;
@@ -13,6 +14,7 @@ mod weak_errors;
 
 use crate::{api::Api, callers::Caller, comparisons::Comparisons, uses::Uses};
 use docs::Inventory;
+use repeated_enums::Enums;
 use rustdoc_types::Item;
 use std::path::Path;
 
@@ -24,6 +26,7 @@ pub(crate) enum Rule {
 	SwitchArguments,
 	TextValues,
 	ClosedValues,
+	RepeatedEnums,
 	PlainDurations,
 	WeakErrors,
 	GlobReexports,
@@ -33,13 +36,14 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 12] = [
+	pub(crate) const ALL: [Self; 13] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
 		Self::SwitchArguments,
 		Self::TextValues,
 		Self::ClosedValues,
+		Self::RepeatedEnums,
 		Self::PlainDurations,
 		Self::WeakErrors,
 		Self::GlobReexports,
@@ -66,6 +70,7 @@ impl Rule {
 			Self::SwitchArguments => "switch-arguments",
 			Self::TextValues => "text-values",
 			Self::ClosedValues => "closed-values",
+			Self::RepeatedEnums => "repeated-enums",
 			Self::PlainDurations => "plain-durations",
 			Self::WeakErrors => "weak-errors",
 			Self::GlobReexports => "glob-reexports",
@@ -99,6 +104,7 @@ impl Rule {
 			Self::ClosedValues => {
 				"Enum whose derived `Deserialize` refuses a name that it does not know"
 			}
+			Self::RepeatedEnums => "Enum with the same names as another one",
 			Self::PlainDurations => {
 				"Number argument with a unit of time in its name (C-NEWTYPE, M-STRONG-TYPES)"
 			}
@@ -120,8 +126,13 @@ impl Rule {
 	pub(crate) fn has_internal_items(self) -> bool {
 		matches!(
 			self,
-			Self::TextValues | Self::ClosedValues | Self::MissingDocs
+			Self::TextValues | Self::ClosedValues | Self::RepeatedEnums | Self::MissingDocs
 		)
+	}
+
+	/// Whether it needs more than one library, so that a review of some of them finds less.
+	pub(crate) fn compares_libraries(self) -> bool {
+		self == Self::RepeatedEnums
 	}
 
 	pub(crate) fn check<'a>(self, library: &Library<'_, 'a>) -> Vec<Finding<'a>> {
@@ -130,6 +141,7 @@ impl Rule {
 			inventory,
 			comparisons,
 			uses,
+			enums,
 		} = *library;
 		match self {
 			Self::PrivateFields => private_fields::check(api),
@@ -138,6 +150,7 @@ impl Rule {
 			Self::SwitchArguments => switch_arguments::check(api),
 			Self::TextValues => text_values::check(api, inventory, comparisons),
 			Self::ClosedValues => closed_values::check(inventory),
+			Self::RepeatedEnums => repeated_enums::check(inventory, enums),
 			Self::PlainDurations => plain_durations::check(api),
 			Self::WeakErrors => weak_errors::check(api),
 			Self::GlobReexports => glob_reexports::check(api),
@@ -153,6 +166,8 @@ pub(crate) struct Library<'l, 'a> {
 	pub(crate) inventory: &'l Inventory<'a>,
 	pub(crate) comparisons: &'l Comparisons,
 	pub(crate) uses: &'l Uses,
+	/// Of all reviewed libraries.
+	pub(crate) enums: &'l Enums,
 }
 
 /// One match.

@@ -3,7 +3,6 @@ use super::{
 	builder::{Builder, Outcome},
 	density::Density,
 	format::Format,
-	options::check_name,
 	pacing::Ranges,
 	scan::{FLUSH_BYTES, Read, classify, read_range},
 	scratch::{self, dedupe},
@@ -241,7 +240,7 @@ impl Builder<'_> {
 				"note":"Sample density, memory and database/WAL overhead vary. Budget headroom before building."
 			});
 			if let Some(check) = codec.unscanned_check() {
-				report["unscanned_check"] = json!(check_name(check));
+				report["unscanned_check"] = json!(check.as_str());
 				report["unscanned"] = json!(unscanned);
 			}
 			if fraction > 0. || blocks == 0 {

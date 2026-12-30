@@ -1,5 +1,5 @@
 //! One codec for a whole generation, from scratch records to the manifest.
-use super::{options::check_name, state::STATE_VERSION};
+use super::state::STATE_VERSION;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use edd_galaxy::explorer::{
@@ -52,8 +52,8 @@ impl Format {
 		{
 			return Some(format!(
 				"it has --unscanned-check {}, and this command --unscanned-check {}",
-				check_name(this),
-				check_name(asked)
+				this.as_str(),
+				asked.as_str()
 			));
 		}
 		(self != asked).then(|| "its height bands are those of another release".into())

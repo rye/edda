@@ -19,6 +19,7 @@ use comparisons::Comparisons;
 use rule::{
 	Finding, Library, Rule,
 	docs::{self, Inventory},
+	repeated_enums::Enums,
 	source,
 };
 use rustdoc_types::{Crate, Item};
@@ -74,7 +75,8 @@ struct Cli {
 	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
-	/// Include authored internal items in `text-values`, `closed-values` and `missing-docs`.
+	/// Include authored internal items in `text-values`, `closed-values`, `repeated-enums`
+	/// and `missing-docs`.
 	#[arg(long)]
 	internal: bool,
 	/// TOML file with findings that stay as they are, and why.
@@ -257,15 +259,27 @@ fn mark_files(
 	}
 }
 
+/// What is the same for every library.
+struct Common<'a> {
+	cli: &'a Cli,
+	workspace: &'a Workspace,
+	policy: &'a BTreeMap<String, Severity>,
+	enums: Enums,
+}
+
 fn diagnostics(
-	cli: &Cli,
+	common: &Common<'_>,
 	api: &Api,
 	inventory: &Inventory<'_>,
-	workspace: &Workspace,
 	description: &Description,
 	modules: &[String],
-	policy: &BTreeMap<String, Severity>,
 ) -> Result<Vec<Diagnostic>> {
+	let Common {
+		cli,
+		workspace,
+		policy,
+		enums,
+	} = common;
 	let in_modules = |path: &str| modules.iter().any(|module| in_module(path, module));
 	let selected = |item: &Item, paths: &[String], scope: &str| {
 		// An internal review of a module includes what is written in it and
@@ -285,6 +299,7 @@ fn diagnostics(
 		inventory,
 		comparisons: &comparisons,
 		uses: &uses,
+		enums,
 	};
 	let mut findings = Vec::new();
 	for rule in Rule::ALL {
@@ -410,7 +425,7 @@ fn accept(
 	cli: &Cli,
 	mut accepted: Accepted,
 	policy: &BTreeMap<String, Severity>,
-	libraries: &[&str],
+	libraries: &[String],
 	findings: &mut [Diagnostic],
 ) -> Result<Vec<Unmatched>> {
 	for finding in findings {
@@ -424,7 +439,8 @@ fn accept(
 			&& policy[rule.name()] != Severity::Off
 			&& (cli.internal || !rule.has_internal_items())
 			// A review of every library also covers those that are gone.
-			&& (cli.packages.is_empty() || libraries.contains(&library))
+			&& (cli.packages.is_empty()
+				|| !rule.compares_libraries() && libraries.iter().any(|name| name == library))
 	});
 	let unmatched = unmatched.into_iter().map(|(rule, subject)| Unmatched {
 		rule: rule.name(),
@@ -433,39 +449,64 @@ fn accept(
 	Ok(unmatched.collect())
 }
 
-fn review(cli: &Cli) -> Result<Report> {
-	let policy = rule_policy(cli)?;
-	check_files(&cli.file)?;
-	// First, because the analysis takes longer than finding a mistake in the file.
-	let accepted = cli.accepted.as_deref().map(Accepted::read).transpose()?;
-	let workspace = Workspace::load(&cli.workspace)?;
+/// Each selected library, and the description of its private items if they are reviewed.
+fn read_libraries(
+	cli: &Cli,
+	workspace: &Workspace,
+) -> Result<Vec<(Description, Api, Option<Crate>)>> {
 	let descriptions = workspace.describe(&cli.packages, false)?;
 	let private = if cli.internal {
 		workspace.describe(&cli.packages, true)?
 	} else {
 		Vec::new()
 	};
+	descriptions
+		.into_iter()
+		.map(|description| {
+			let api = Api::new(api::read(&description.file)?)?;
+			let private = private.iter().find(|p| p.package == description.package);
+			let private = private.map(|p| api::read(&p.file)).transpose()?;
+			Ok((description, api, private))
+		})
+		.collect()
+}
+
+fn review(cli: &Cli) -> Result<Report> {
+	let policy = rule_policy(cli)?;
+	check_files(&cli.file)?;
+	// First, because the analysis takes longer than finding a mistake in the file.
+	let accepted = cli.accepted.as_deref().map(Accepted::read).transpose()?;
+	let workspace = Workspace::load(&cli.workspace)?;
+	let libraries = read_libraries(cli, &workspace)?;
 	let mut modules_seen = vec![false; cli.module.len()];
 	let mut files_seen = vec![false; cli.file.len()];
 	let mut findings = Vec::new();
 	let mut packages = Vec::new();
-	for description in &descriptions {
-		let mut api = Api::new(api::read(&description.file)?)?;
+	let mut enums = Enums::default();
+	for (_, api, private) in &libraries {
+		enums.add(&Inventory::new(api, private.as_ref()));
+	}
+	let names: Vec<_> = libraries
+		.iter()
+		.map(|(description, ..)| description.library.clone())
+		.collect();
+	let common = Common {
+		cli,
+		workspace: &workspace,
+		policy: &policy,
+		enums,
+	};
+	for (description, mut api, private) in libraries {
 		packages.push(AnalyzedPackage {
 			package: description.package.clone(),
 			target: description.library.clone(),
 			features: "those that the workspace uses; library; host",
 		});
-		let private = private
-			.iter()
-			.find(|p| p.package == description.package)
-			.map(|p| api::read(&p.file))
-			.transpose()?;
 		let modules = selected_modules(
 			cli,
 			&mut api,
 			private.as_ref(),
-			description,
+			&description,
 			&mut modules_seen,
 		);
 		let inventory = Inventory::new(&api, private.as_ref());
@@ -474,17 +515,15 @@ fn review(cli: &Cli) -> Result<Report> {
 			&api,
 			&inventory,
 			&workspace,
-			description,
+			&description,
 			&mut files_seen,
 		);
 		findings.extend(diagnostics(
-			cli,
+			&common,
 			&api,
 			&inventory,
-			&workspace,
-			description,
+			&description,
 			&modules,
-			&policy,
 		)?);
 	}
 	for (i, seen) in modules_seen.into_iter().enumerate() {
@@ -498,12 +537,8 @@ fn review(cli: &Cli) -> Result<Report> {
 		);
 	}
 	sort(&mut findings);
-	let libraries: Vec<_> = descriptions
-		.iter()
-		.map(|one| one.library.as_str())
-		.collect();
 	let unmatched = match accepted {
-		Some(accepted) => accept(cli, accepted, &policy, &libraries, &mut findings)?,
+		Some(accepted) => accept(cli, accepted, &policy, &names, &mut findings)?,
 		None => Vec::new(),
 	};
 	let status = if findings.iter().any(is_error) {

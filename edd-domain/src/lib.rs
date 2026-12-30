@@ -8,9 +8,9 @@ pub mod query;
 mod values;
 pub use values::{
 	ArrivalDistanceLs, BodyId, CollectorId, CommanderId, DemandId, EventId, GameBodyId,
-	ImportRunId, MaterialCategory, MaterialCount, MaterialKey, MaterialPercent, ObservationRef,
-	Presence, ProviderKey, RAW_MATERIAL_REGISTRY_VERSION, RAW_MATERIALS, RadiusLy, SnapshotId,
-	SystemAddress, SystemId, TemperatureK,
+	ImportRunId, MaterialCount, MaterialKey, MaterialPercent, ObservationRef, Presence,
+	ProviderKey, RAW_MATERIAL_REGISTRY_VERSION, RAW_MATERIALS, RadiusLy, SnapshotId, SystemAddress,
+	SystemId, TemperatureK,
 };
 mod body_tree;
 pub use body_tree::{BodyTreeValidation, ParentReference, validate_body_tree};

@@ -6,6 +6,7 @@ use crate::backup::AuditMode;
 use crate::commanders::WriterLock;
 use crate::online::{bounded_json, publish};
 use crate::repository::{lock, sha};
+use crate::states::ChangeState;
 use crate::{ApiAuthority, ArchiveIdentity, BackupSnapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -295,7 +296,7 @@ pub(crate) async fn install_rebind_migration(db: &mut PgConnection) -> Result<()
 		}
 	}
 }
-async fn sql_intent(db: &mut PgConnection) -> Result<Option<(RebindIntent, String)>> {
+async fn sql_intent(db: &mut PgConnection) -> Result<Option<(RebindIntent, ChangeState)>> {
 	let mut tx = db.begin().await?;
 	let result = async {
 		lock(&mut tx).await?;
@@ -560,7 +561,7 @@ where
 			matching.context("restore quarantine marker missing for physical rebind")?;
 		intent.validate()?;
 		ensure!(
-			state == "verified" && disk.is_none(),
+			*state == ChangeState::Verified && disk.is_none(),
 			"physical rebind is not durably verified"
 		);
 		let current: ApiAuthority = serde_json::from_slice(&read_file(&root.join(MARKER), 4096)?)?;
@@ -580,7 +581,7 @@ where
 	let intent = if let Some(disk) = disk {
 		disk.validate()?;
 		if let Some((saved, state)) = &saved
-			&& state != "verified"
+			&& *state != ChangeState::Verified
 		{
 			ensure!(saved == &disk, "SQL/filesystem rebind intents conflict");
 		}
@@ -589,7 +590,9 @@ where
 		saved.clone()
 	} else {
 		ensure!(
-			saved.as_ref().is_none_or(|(_, state)| state == "verified"),
+			saved
+				.as_ref()
+				.is_none_or(|(_, state)| *state == ChangeState::Verified),
 			"another physical rebind is pending"
 		);
 		let before = audit(db, root, held, limits, started, q, None).await?;
@@ -656,7 +659,7 @@ where
 	let state = sql_intent(db).await?;
 	let applied = state
 		.as_ref()
-		.is_some_and(|(saved, state)| saved == &intent && state != "prepared");
+		.is_some_and(|(saved, state)| saved == &intent && *state != ChangeState::Prepared);
 	if !applied {
 		let proof = audit(
 			db,

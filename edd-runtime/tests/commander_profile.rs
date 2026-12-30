@@ -121,7 +121,7 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 	let bytes = serde_json::to_vec(&stored)?;
 	write(&root.join("records/00000000000000000001.json"), &bytes)?;
 	let artifact = ArtifactDescriptor {
-		kind: "legacy".into(),
+		kind: ArtifactKind::Legacy,
 		key: "00000000000000000001.json".into(),
 		sha256: format!("{:x}", Sha256::digest(&bytes)),
 		bytes: bytes.len() as u64,

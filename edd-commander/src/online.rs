@@ -3,7 +3,10 @@
 use crate::archive::{OfflineArchive, bootstrap_locked, read_file};
 use crate::commanders::{WriterLock, lock_key, writer_lock_held};
 use crate::repository::{WRITER_LOCK, lock, sha};
-use crate::{ArtifactDescriptor, CommanderProfile, RecordMetadata, StoredRecord, receipt_status};
+use crate::{
+	ArtifactDescriptor, ArtifactKind, CommanderProfile, RecordMetadata, StoredRecord,
+	receipt_status,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -96,8 +99,8 @@ impl ReceiptIntent {
 	fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.token.is_nil()
-				&& self.artifact.kind == "batch"
-				&& crate::archive::valid_key("batch", &self.artifact.key)
+				&& self.artifact.kind == ArtifactKind::Batch
+				&& ArtifactKind::Batch.is_valid_key(&self.artifact.key)
 				&& (1..=8_388_608).contains(&self.artifact.bytes)
 				&& (1..=256).contains(&self.artifact.records)
 				&& self.records.len() == self.artifact.records as usize,
@@ -442,7 +445,7 @@ impl OnlineArchive {
 	fn verify_local(&self) -> Result<()> {
 		self.authority
 			.verify_archive(&self.archive.root, &self.archive.lock)?;
-		for folder in ["records", "batches"] {
+		for folder in ArtifactKind::ALL.map(ArtifactKind::folder) {
 			let metadata = fs::symlink_metadata(self.archive.root.join(folder))?;
 			ensure!(
 				metadata.file_type().is_dir(),
@@ -482,7 +485,10 @@ impl OnlineArchive {
 		self.archive.root.join(INTENT)
 	}
 	fn artifact_path(&self, intent: &ReceiptIntent) -> PathBuf {
-		self.archive.root.join("batches").join(&intent.artifact.key)
+		self.archive
+			.root
+			.join(ArtifactKind::Batch.folder())
+			.join(&intent.artifact.key)
 	}
 	fn clear(&self, intent: &ReceiptIntent) -> Result<()> {
 		let actual: ReceiptIntent =
@@ -500,7 +506,9 @@ impl OnlineArchive {
 	}
 	fn validate_raw(&self, intent: &ReceiptIntent) -> Result<()> {
 		intent.validate()?;
-		let (artifact, records) = self.archive.artifact("batch", &intent.artifact.key)?;
+		let (artifact, records) = self
+			.archive
+			.artifact(ArtifactKind::Batch, &intent.artifact.key)?;
 		let metadata = records
 			.iter()
 			.enumerate()
@@ -631,10 +639,10 @@ impl OnlineArchive {
 			if seq > through {
 				break;
 			}
-			let (kind, key) = (&locator.artifact_kind, &locator.artifact_key);
+			let (kind, key) = (locator.artifact_kind, &locator.artifact_key);
 			if cache
 				.as_ref()
-				.is_none_or(|(a, _)| a.kind != *kind || a.key != *key)
+				.is_none_or(|(a, _)| a.kind != kind || a.key != *key)
 			{
 				cache = Some(self.archive.artifact(kind, key)?);
 			}
@@ -695,10 +703,10 @@ impl OnlineArchive {
 		let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
 		let mut prefix = String::new();
 		for locator in &page {
-			let (kind, key) = (&locator.artifact_kind, &locator.artifact_key);
+			let (kind, key) = (locator.artifact_kind, &locator.artifact_key);
 			let cached = cache
 				.take()
-				.filter(|(a, _)| a.kind == *kind && a.key == *key);
+				.filter(|(a, _)| a.kind == kind && a.key == *key);
 			let (artifact, records) = &*cache.insert(match cached {
 				Some(cached) => cached,
 				None => self.archive.artifact(kind, key)?,
@@ -787,7 +795,7 @@ impl OnlineArchive {
 		let intent = ReceiptIntent {
 			token: Uuid::new_v4(),
 			artifact: ArtifactDescriptor {
-				kind: "batch".into(),
+				kind: ArtifactKind::Batch,
 				key: format!("{}.json", Uuid::new_v4()),
 				sha256: sha(&bytes),
 				bytes: bytes.len() as u64,

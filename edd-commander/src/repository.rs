@@ -1,4 +1,4 @@
-use crate::{CommanderProfile, StoredRecord};
+use crate::{ArtifactKind, CommanderProfile, StoredRecord};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -129,7 +129,7 @@ pub async fn read_profile(db: &mut PgConnection) -> Result<CommanderProfile> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactDescriptor {
-	pub kind: String,
+	pub kind: ArtifactKind,
 	pub key: String,
 	pub sha256: String,
 	pub bytes: u64,
@@ -260,7 +260,7 @@ pub struct Locator {
 	pub raw_bytes: u32,
 	pub record_sha256: String,
 	pub record_index: u32,
-	pub artifact_kind: String,
+	pub artifact_kind: ArtifactKind,
 	pub artifact_key: String,
 	pub prefix_sha256: String,
 	pub artifact_sha256: String,

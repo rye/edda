@@ -1,12 +1,12 @@
 //! Versioned private raw-archive values and bounded codecs. This crate performs
 //! no filesystem mutation, SQL, game interpretation, enrollment or recovery.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use edd_journal_protocol::{JournalRecord, MAX_BATCH_BYTES, MAX_BATCH_RECORDS};
 use serde::{
 	Deserialize, Deserializer, Serialize,
 	de::{IgnoredAny, SeqAccess, Visitor},
 };
-use std::{fmt, io::Read};
+use std::{fmt, io::Read, str::FromStr};
 
 pub const ARCHIVE_VERSION: u32 = 1;
 pub const MAX_ARTIFACT_BYTES: u64 = (MAX_BATCH_BYTES * 2) as u64;
@@ -158,29 +158,71 @@ pub fn read_bytes(reader: &mut impl Read, max_bytes: u64) -> Result<Vec<u8>> {
 	Ok(bytes)
 }
 
-/// Archive locators are filenames, never paths or caller-selected directories.
-#[must_use]
-pub fn valid_artifact_key(kind: &str, key: &str) -> bool {
-	let Some(stem) = key.strip_suffix(".json") else {
-		return false;
-	};
-	match kind {
-		"legacy" => {
-			stem.len() == 20
-				&& stem.bytes().all(|b| b.is_ascii_digit())
-				&& stem.parse::<u64>().is_ok_and(|n| n > 0)
+/// How a file of the archive holds its records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+	/// Several records, received together.
+	Batch,
+	/// One record, as the archive stored them before batches.
+	Legacy,
+}
+
+impl ArtifactKind {
+	pub const ALL: [Self; 2] = [Self::Legacy, Self::Batch];
+
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Batch => "batch",
+			Self::Legacy => "legacy",
 		}
-		"batch" => {
-			stem.len() == 36
-				&& stem.bytes().enumerate().all(|(n, b)| {
-					if [8, 13, 18, 23].contains(&n) {
-						b == b'-'
-					} else {
-						b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-					}
-				})
+	}
+
+	/// The folder of the archive that has these files.
+	#[must_use]
+	pub const fn folder(self) -> &'static str {
+		match self {
+			Self::Batch => "batches",
+			Self::Legacy => "records",
 		}
-		_ => false,
+	}
+
+	/// Whether a file of this kind can have this key. Keys are filenames, never paths or
+	/// folders that a caller selects.
+	#[must_use]
+	pub fn is_valid_key(self, key: &str) -> bool {
+		let Some(stem) = key.strip_suffix(".json") else {
+			return false;
+		};
+		match self {
+			Self::Legacy => {
+				stem.len() == 20
+					&& stem.bytes().all(|b| b.is_ascii_digit())
+					&& stem.parse::<u64>().is_ok_and(|n| n > 0)
+			}
+			Self::Batch => {
+				stem.len() == 36
+					&& stem.bytes().enumerate().all(|(n, b)| {
+						if [8, 13, 18, 23].contains(&n) {
+							b == b'-'
+						} else {
+							b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+						}
+					})
+			}
+		}
+	}
+}
+
+impl FromStr for ArtifactKind {
+	type Err = anyhow::Error;
+
+	fn from_str(kind: &str) -> Result<Self> {
+		let mut kinds = Self::ALL.into_iter();
+		kinds
+			.find(|known| known.as_str() == kind)
+			.context("unsupported raw artifact kind")
 	}
 }
 
@@ -245,19 +287,16 @@ mod tests {
 	}
 	#[test]
 	fn locators_are_canonical_and_cannot_select_paths() {
-		assert!(valid_artifact_key("legacy", "00000000000000000001.json"));
-		assert!(valid_artifact_key(
-			"batch",
-			"00112233-4455-6677-8899-aabbccddeeff.json"
-		));
+		assert!(ArtifactKind::Legacy.is_valid_key("00000000000000000001.json"));
+		assert!(ArtifactKind::Batch.is_valid_key("00112233-4455-6677-8899-aabbccddeeff.json"));
 		for key in [
 			"../00000000000000000001.json",
 			"/a.json",
 			"00000000000000000000.json",
 			"00112233-4455-6677-8899-AABBCCDDEEFF.json",
 		] {
-			assert!(!valid_artifact_key("batch", key));
-			assert!(!valid_artifact_key("legacy", key));
+			assert!(!ArtifactKind::Batch.is_valid_key(key));
+			assert!(!ArtifactKind::Legacy.is_valid_key(key));
 		}
 	}
 }

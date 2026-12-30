@@ -4,7 +4,7 @@
 use super::{absorb, budget};
 use crate::archive::OfflineArchive;
 use crate::repository::sha;
-use crate::{ArtifactDescriptor, RebindLimits, RecordMetadata, record_metadata};
+use crate::{ArtifactDescriptor, ArtifactKind, RebindLimits, RecordMetadata, record_metadata};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sha2::Sha256;
@@ -28,7 +28,7 @@ pub(super) async fn reconcile_artifacts(
 	limits: &RebindLimits,
 	started: Instant,
 ) -> Result<()> {
-	let mut last_kind = String::new();
+	let mut last_kind = None;
 	let mut last_key = String::new();
 	let mut seen_artifacts = 0u64;
 	let mut seen_bytes = 0u64;
@@ -37,18 +37,19 @@ pub(super) async fn reconcile_artifacts(
 	let mut canonical_bytes = 0u64;
 	loop {
 		budget(started, limits.max_seconds)?;
-		let row=sqlx::query("SELECT kind,key,sha256,bytes,records,pg_catalog.to_jsonb(a) AS body FROM edda_commander.artifact a WHERE (kind,key)>($1,$2) ORDER BY kind,key LIMIT 1").bind(&last_kind).bind(&last_key).fetch_optional(&mut *db).await?;
+		let row=sqlx::query("SELECT kind,key,sha256,bytes,records,pg_catalog.to_jsonb(a) AS body FROM edda_commander.artifact a WHERE (kind,key)>($1,$2) ORDER BY kind,key LIMIT 1").bind(last_kind.map_or("", ArtifactKind::as_str)).bind(&last_key).fetch_optional(&mut *db).await?;
 		let Some(row) = row else { break };
-		last_kind = row.get("kind");
+		let kind = row.get::<&str, _>("kind").parse()?;
+		last_kind = Some(kind);
 		last_key = row.get("key");
 		let declared = ArtifactDescriptor {
-			kind: last_kind.clone(),
+			kind,
 			key: last_key.clone(),
 			sha256: row.get("sha256"),
 			bytes: u64::try_from(row.get::<i64, _>("bytes"))?,
 			records: u32::try_from(row.get::<i32, _>("records"))?,
 		};
-		let (actual, records) = archive.artifact(&last_kind, &last_key)?;
+		let (actual, records) = archive.artifact(kind, &last_key)?;
 		ensure!(
 			serde_json::to_value(&declared)? == serde_json::to_value(&actual)?,
 			"commander artifact checksum/count differs from SQL"
@@ -86,14 +87,15 @@ pub(super) async fn reconcile_artifacts(
 				meta.sequence.clone(),
 				(
 					meta,
-					row.get::<String, _>("artifact_kind"),
+					row.get::<&str, _>("artifact_kind")
+						.parse::<ArtifactKind>()?,
 					row.get::<String, _>("artifact_key"),
 				),
 			);
 		}
 		for (slot, record) in records.iter().enumerate() {
 			let expected = record_metadata(record, u32::try_from(slot)?)?;
-			let (stored, kind, key) = index
+			let (stored, stored_kind, key) = index
 				.get(&expected.sequence)
 				.context("raw artifact has no SQL receipt metadata")?;
 			let mut expected_value = serde_json::to_value(&expected)?;
@@ -107,7 +109,9 @@ pub(super) async fn reconcile_artifacts(
 				expected_value == stored_value,
 				"raw record differs from SQL receipt metadata"
 			);
-			if kind == &last_kind && key == &last_key && stored.record_index == u32::try_from(slot)?
+			if *stored_kind == kind
+				&& key == &last_key
+				&& stored.record_index == u32::try_from(slot)?
 			{
 				canonical_records += 1;
 				canonical_bytes += record.record.raw_line.len() as u64;

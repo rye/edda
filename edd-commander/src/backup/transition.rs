@@ -2,6 +2,7 @@
 //! Each has an intent file beside the archive and one SQL row with its state.
 use crate::ApiAuthority;
 use crate::archive::read_file;
+use crate::states::ChangeState;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::path::Path;
@@ -35,22 +36,20 @@ pub(super) fn unfinished(
 	expected: Option<&[u8]>,
 	authority: &ApiAuthority,
 ) -> Result<Option<ApiAuthority>> {
-	let state = row["state"]
-		.as_str()
-		.context("authority change state missing")?;
-	if state == "verified" {
+	let state = ChangeState::of(row).context("authority change state missing or unknown")?;
+	if state == ChangeState::Verified {
 		return Ok(None);
 	}
 	let expected: Value = serde_json::from_slice(
 		expected.context("commander backup refuses unfinished SQL change")?,
 	)?;
 	ensure!(
-		matches!(state, "prepared" | "applied") && row["intent"] == expected,
+		row["intent"] == expected,
 		"authority change SQL intent differs"
 	);
 	let previous: ApiAuthority = serde_json::from_value(expected["previous"].clone())?;
 	let next: ApiAuthority = serde_json::from_value(expected["next"].clone())?;
-	let current = if state == "prepared" {
+	let current = if state == ChangeState::Prepared {
 		&previous
 	} else {
 		&next

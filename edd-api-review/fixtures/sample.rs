@@ -333,3 +333,41 @@ pub mod values {
 	}
 	impl std::error::Error for Failure {}
 }
+
+/// Documentation with and without a summary.
+pub mod summaries {
+	/// Does one thing.
+	///
+	/// # Errors
+	/// Never.
+	pub fn first() -> Result<(), std::fmt::Error> {
+		Ok(())
+	}
+	/// # Errors
+	/// Never.
+	pub fn heading() -> Result<(), std::fmt::Error> {
+		Ok(())
+	}
+	/// Does another thing.
+	/// # Errors
+	/// Never. A heading ends the paragraph before it even without an empty line, so this text does
+	/// not make the summary longer than the 200 characters that it can have, however much is here.
+	pub fn heading_after_text() -> Result<(), std::fmt::Error> {
+		Ok(())
+	}
+	pub struct Parts {
+		/// - A list.
+		pub list: u8,
+		/// A field with a paragraph that is longer than the summary of a function can be. Lists of
+		/// items show it only together with its type, where the whole text of every field is, so that
+		/// nobody has to open a page of its own to read the rest of what it says.
+		pub long: u8,
+	}
+	impl Parts {
+		/// A method with a paragraph that is longer than a summary can be. Lists of items cut it
+		/// off, or show all of it between the short texts of the other methods, and an editor shows
+		/// more of it than anybody wants to read while they choose a method.
+		pub fn long_text(&self) {}
+		pub fn without(&self) {}
+	}
+}

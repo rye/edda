@@ -4,7 +4,7 @@ use crate::{
 	comparisons::Comparisons,
 	rule::{
 		Finding, Library, Rule,
-		docs::{Inventory, coverage},
+		docs::{Inventory, coverage, has_summary},
 		repeated_enums::Enums,
 		source,
 	},
@@ -256,6 +256,76 @@ fn enums_of_plain_names_can_be_copied_and_compared() -> Result<()> {
 		[
 			"sample.rs:318  sample::values::Neither (Copy, Eq)",
 			"sample.rs:315  sample::values::NotCopy (Copy)"
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn only_text_is_a_summary() {
+	let long = "word ".repeat(50);
+	for docs in [
+		"Text.",
+		"\n  Text.",
+		"```f()``` starts this line.",
+		"#[serde(default)] is set.",
+		"|x| x + 1 is the default.",
+		"3.5 is the limit.",
+		"One of:\n- a\n- b",
+	] {
+		assert!(has_summary(docs, "function"), "{docs}");
+	}
+	for block in [
+		"# Heading",
+		"#",
+		"- list",
+		"* list",
+		"+ list",
+		"1. list",
+		"2) list",
+		"> quote",
+		"| a | b |",
+		"```\nf();\n```",
+		"~~~",
+		"<!-- comment -->",
+		"![image](i.png)",
+		"[![badge](b.svg)](l)",
+	] {
+		assert!(!has_summary(block, "function"), "{block}");
+		// It also ends the paragraph before it, which stays short.
+		assert!(
+			has_summary(&format!("Text.\n{block}\n{long}"), "function"),
+			"{block}"
+		);
+	}
+	assert!(!has_summary("    code();", "function"));
+	assert!(!has_summary("", "function"));
+	assert!(!has_summary(&long, "function"));
+	assert!(!has_summary(
+		&format!("Text.\n#[attribute]\n{long}"),
+		"function"
+	));
+	assert!(has_summary(&long, "field"));
+}
+
+#[test]
+fn summaries_are_short_text_before_anything_else() -> Result<()> {
+	let api = sample()?;
+	let inventory = Inventory::new(&api, None);
+	let findings = check(Rule::MissingSummaries, &api, &inventory);
+	let parts = findings.iter().flat_map(|finding| {
+		let subject = finding.subject.as_str();
+		finding
+			.items
+			.iter()
+			.map(move |part| (subject, part.name.as_deref()))
+	});
+	assert_eq!(
+		parts.collect::<Vec<_>>(),
+		[
+			("sample::summaries::heading", None),
+			("sample::summaries::Parts", Some("list")),
+			("sample::summaries::Parts", Some("long_text")),
 		]
 	);
 	Ok(())

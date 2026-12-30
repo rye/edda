@@ -35,12 +35,13 @@ pub(crate) enum Rule {
 	WeakErrors,
 	GlobReexports,
 	UnusedItems,
+	MissingSummaries,
 	MissingDocs,
 	MissingExamples,
 }
 
 impl Rule {
-	pub(crate) const ALL: [Self; 15] = [
+	pub(crate) const ALL: [Self; 16] = [
 		Self::PrivateFields,
 		Self::UntypedJson,
 		Self::SwappableArguments,
@@ -54,6 +55,7 @@ impl Rule {
 		Self::WeakErrors,
 		Self::GlobReexports,
 		Self::UnusedItems,
+		Self::MissingSummaries,
 		Self::MissingDocs,
 		Self::MissingExamples,
 	];
@@ -62,8 +64,8 @@ impl Rule {
 		Self::ALL.into_iter().find(|rule| rule.name() == name)
 	}
 
-	/// Whether it runs when no rule is selected. The documentation rules report
-	/// most of a crate, which would bury the few design leads.
+	/// Whether it runs when no rule is selected. The rules for missing documentation
+	/// report most of a crate, which would bury the few design leads.
 	pub(crate) fn runs_by_default(self) -> bool {
 		!matches!(self, Self::MissingDocs | Self::MissingExamples)
 	}
@@ -83,6 +85,7 @@ impl Rule {
 			Self::WeakErrors => "weak-errors",
 			Self::GlobReexports => "glob-reexports",
 			Self::UnusedItems => "unused-items",
+			Self::MissingSummaries => "missing-summaries",
 			Self::MissingDocs => "missing-docs",
 			Self::MissingExamples => "missing-examples",
 		}
@@ -132,6 +135,10 @@ impl Rule {
 			Self::UnusedItems => {
 				"Public item that no code in the workspace names, or only its tests"
 			}
+			Self::MissingSummaries => {
+				"Public item whose documentation does not start with text, or function whose \
+				 first paragraph is long (M-FIRST-DOC-SENTENCE)"
+			}
 			Self::MissingDocs => "Authored item has no documentation prose outside fences",
 			Self::MissingExamples => "Public item has no nonempty Rust doctest fence",
 		}
@@ -172,7 +179,9 @@ impl Rule {
 			Self::WeakErrors => weak_errors::check(api),
 			Self::GlobReexports => glob_reexports::check(api),
 			Self::UnusedItems => unused_items::check(api, uses),
-			Self::MissingDocs | Self::MissingExamples => inventory.check(self),
+			Self::MissingSummaries | Self::MissingDocs | Self::MissingExamples => {
+				inventory.check(self)
+			}
 		}
 	}
 }

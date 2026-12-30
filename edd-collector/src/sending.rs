@@ -336,7 +336,7 @@ impl Collector {
 					.map(|(_, since)| since),
 			};
 			if let Some(since) = since {
-				store.capture_companions_since(
+				store.capture_companions(
 					&self.args.journal_dir,
 					&self.args.companion_files,
 					self.args.max_spool_bytes,

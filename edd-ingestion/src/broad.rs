@@ -409,23 +409,3 @@ pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> 
 pub fn report(run: &Run) -> Value {
 	json!({"run_id":run.id.to_string(),"state":run.state,"verified_eof":run.state==RunState::Complete,"fence":run.fence,"artifact_sha256":run.artifact_sha256,"normalizer_revision":run.revision,"plan_sha256":run.plan_sha256,"restore_review_required":run.restore_review_required,"progress":run.progress,"limits":run.plan.limits,"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),"original_resource_policy_revision":run.plan.resource_policy_revision,"coverage":"partial","frozen_policy_revision":run.plan.selection["policy_revision"],"frozen_interest_revision":run.plan.selection["interest_revision"],"source_resume":"replay_from_zero_verified_prefix","retained_source_copy":false})
 }
-/// Legacy empty-state predicate. Stateful backups use `broad_restore`'s bounded
-/// snapshot, quarantine and explicit target review instead.
-///
-/// # Errors
-/// Returns an error if the database cannot check for active broad scan runs.
-pub async fn backup_quiescent(db: &mut PgConnection) -> Result<bool> {
-	let present: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.to_regclass('edda_ingestion.broad_scan_run') IS NOT NULL",
-	)
-	.fetch_one(&mut *db)
-	.await?;
-	if !present {
-		return Ok(true);
-	}
-	Ok(
-		sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM edda_ingestion.broad_scan_run)")
-			.fetch_one(db)
-			.await?,
-	)
-}

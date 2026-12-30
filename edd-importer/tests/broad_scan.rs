@@ -47,6 +47,10 @@ async fn setup(db: &mut PgConnection) -> Result<resources::ResourceFixture> {
 	edd_cache::update_interest(db, &interest(0.0, 1)?).await?;
 	Ok(resource)
 }
+async fn never_scanned(db: &mut PgConnection) -> Result<bool> {
+	let query = "SELECT NOT EXISTS(SELECT 1 FROM edda_ingestion.broad_scan_run)";
+	Ok(sqlx::query_scalar(query).fetch_one(db).await?)
+}
 fn row(id: u64, x: f64) -> Value {
 	json!({"id64":id,"name":format!("Public {id}"),"coords":{"x":x,"y":0,"z":0},"bodies":[{"bodyId":1,"name":format!("Public {id} 1"),"isLandable":true,"materials":{"Polonium":1.1}}]})
 }
@@ -181,7 +185,7 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 		let input = resource.policy.source_root.join("artifact.json.gz");
 		let sha = source(&input, &rows, true)?;
 		edd_ingestion::observe_resources(&mut db).await?;
-		ensure!(broad::backup_quiescent(&mut db).await?);
+		ensure!(never_scanned(&mut db).await?);
 		let output = resource.policy.source_root.join("report");
 		let stage = resource.policy.staging_root.join("scan");
 		let result = run(
@@ -220,7 +224,7 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 			!stage.exists()
 				&& fs::read_dir(&output)?.count() == 1
 				&& output.join("scan-report.json").is_file()
-				&& !broad::backup_quiescent(&mut db).await?
+				&& !never_scanned(&mut db).await?
 		);
 		let reservations: i64 =
 			sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.resource_reservation")
@@ -443,7 +447,7 @@ async fn source_failure_never_certifies_eof_or_discards_committed_prefix() -> Re
 		false,
 	)
 	.await?;
-	ensure!(broad::backup_quiescent(&mut db).await? && !stage.exists());
+	ensure!(never_scanned(&mut db).await? && !stage.exists());
 	let input = resource.policy.source_root.join("artifact.json");
 	source(&input, &[row(1, 0.0)], false)?;
 	edd_ingestion::observe_resources(&mut db).await?;

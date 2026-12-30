@@ -12,7 +12,7 @@
 use crate::{Refused, SearchError, place::locate, refuse, refuse_unless};
 use anyhow::Result;
 use edd_galaxy_model::{
-	address::{Cube, SystemAddress},
+	address::{Cube, SECTOR_LY, SystemAddress},
 	names::{RegionId, address_of, cube_name, cube_of, generated_name},
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ use records::{Group, Records, Stored};
 use scope::{Scope, Step};
 
 /// The largest edge of the bounds of a request in light-years.
-const MOST_EDGE: f64 = 1_280.0;
+const MOST_EDGE: f64 = SECTOR_LY;
 /// Addresses that one answer looks up to see which are missing.
 const MOST_LOOKUPS: u64 = 16_384;
 /// Addresses in one lookup.

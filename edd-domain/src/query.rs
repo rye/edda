@@ -651,22 +651,6 @@ impl ConstructionHaulQuery {
 	}
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum CommoditySide {
-	#[default]
-	Buy,
-	Sell,
-}
-
-impl CommoditySide {
-	#[must_use]
-	pub const fn is_buy(&self) -> bool {
-		matches!(self, Self::Buy)
-	}
-}
-
 /// Canonical station service names. Every name that the source mapping in
 /// [`station_service`] produces appears here exactly once.
 pub const STATION_SERVICES: &[&str] = &[
@@ -759,36 +743,6 @@ pub fn station_symbol(value: &str) -> String {
 		.filter(|c| !c.is_ascii_whitespace() && !matches!(c, '-' | '_'))
 		.map(|c| c.to_ascii_lowercase())
 		.collect()
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum PadSize {
-	Small,
-	Medium,
-	Large,
-}
-
-impl PadSize {
-	#[must_use]
-	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Small => "small",
-			Self::Medium => "medium",
-			Self::Large => "large",
-		}
-	}
-}
-
-#[must_use]
-pub const fn default_min_demand() -> u64 {
-	1
-}
-
-#[must_use]
-pub const fn is_default_min_demand(value: &u64) -> bool {
-	*value == default_min_demand()
 }
 
 #[cfg(test)]

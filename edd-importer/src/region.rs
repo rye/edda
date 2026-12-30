@@ -1,6 +1,6 @@
 //! Bounded operator acquisition, separate from ordinary queries and DB loading.
 use crate::{
-	acquisition, extract_edsm_controlled,
+	acquisition, extract_edsm,
 	publication::{Staging, parent},
 };
 use anyhow::{Context, Result, ensure};
@@ -325,7 +325,7 @@ async fn prepare_system(
 	written.write(&bodies_file, &bodies)?;
 	let output = stage.extracts.join(format!("{index:03}"));
 	let (selected, available) = (selection.systems.len(), selection.available);
-	extract_edsm_controlled(
+	extract_edsm(
 		bodies_file,
 		system_file,
 		stage.center_file.to_owned(),

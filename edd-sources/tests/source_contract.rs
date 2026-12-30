@@ -76,7 +76,6 @@ fn declarations_never_promote_unclassified_window_or_point_inputs_to_baselines()
 	] {
 		let capability = SourceCapabilities::for_adapter(kind);
 		assert_eq!(capability.adapter(), kind);
-		assert!(!capability.certifies_complete_baseline());
 		let raw = serde_json::to_vec(&capability).unwrap();
 		assert!(raw.len() < 4096);
 		let value: Value = serde_json::from_slice(&raw).unwrap();

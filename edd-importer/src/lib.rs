@@ -212,29 +212,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 }
 
 /// Reuse the bounded parser and atomic extract writer for acquired public pairs.
-///
-/// # Errors
-/// Returns an error if the source records, extraction parameters, or output publication are
-/// invalid.
-pub fn extract_edsm(
-	input: PathBuf,
-	public_system: PathBuf,
-	center_file: PathBuf,
-	radius_ly: f64,
-	output_dir: PathBuf,
-	source_label: String,
-) -> Result<()> {
-	extract_edsm_controlled(
-		input,
-		public_system,
-		center_file,
-		radius_ly,
-		output_dir,
-		source_label,
-		None,
-	)
-}
-fn extract_edsm_controlled(
+fn extract_edsm(
 	input: PathBuf,
 	public_system: PathBuf,
 	center_file: PathBuf,

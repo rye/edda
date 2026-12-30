@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
 	artifact_kind::ArtifactKind,
+	encoding::Encoding,
 	import::{ImportMode, import_with_shutdown},
 	init,
 	scope::configure_scope,
@@ -182,7 +183,7 @@ fn dump(kind: ArtifactKind, day: u32) -> Artifact {
 		bytes: 1_000,
 		sha256: None,
 		etag: format!("\"{kind} {day}\""),
-		encoding: "gzip".into(),
+		encoding: Encoding::Gzip,
 		kind,
 		coverage_start: end - TimeDelta::days(1),
 		coverage_end: end,

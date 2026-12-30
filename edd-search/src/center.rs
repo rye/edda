@@ -42,10 +42,19 @@ pub struct PublicCenterAlternative {
 	pub name: String,
 	pub position_ly: Option<PositionLy>,
 }
+/// What the catalog knows about a selected system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LookupStatus {
+	Resolved,
+	Ambiguous,
+	NotFound,
+	Unresolved,
+}
 #[derive(Debug)]
 pub struct PublicCenterLookup {
 	generation: i64,
-	status: String,
+	status: LookupStatus,
 	alternatives: Vec<PublicCenterAlternative>,
 	// Preserve legacy unavailable-response omission/null behavior at the JSON adapter.
 	has_more: Value,
@@ -57,9 +66,7 @@ impl TryFrom<&Value> for PublicCenterLookup {
 			.as_i64()
 			.filter(|g| *g >= 0)
 			.context("public center lookup omitted catalog generation")?;
-		let status = lookup["status"]
-			.as_str()
-			.filter(|s| ["resolved", "ambiguous", "not_found", "unresolved"].contains(s))
+		let status = LookupStatus::deserialize(&lookup["status"])
 			.context("invalid public center lookup status")?;
 		let rows = lookup["alternatives"]
 			.as_array()
@@ -91,7 +98,7 @@ impl TryFrom<&Value> for PublicCenterLookup {
 		}
 		Ok(Self {
 			generation,
-			status: status.into(),
+			status,
 			alternatives,
 			has_more: lookup["has_more"].clone(),
 		})
@@ -123,7 +130,7 @@ pub fn resolve_center_evidence(
 		alternatives,
 		has_more,
 	} = lookup;
-	if status == "resolved" {
+	if status == LookupStatus::Resolved {
 		ensure!(
 			alternatives.len() == 1 && has_more == false,
 			"public center was not uniquely resolved"
@@ -137,14 +144,22 @@ pub fn resolve_center_evidence(
 			});
 		}
 	}
-	let reason = match status.as_str() {
-		"ambiguous" => "ambiguous_public_system",
-		"not_found" => "public_system_not_found",
-		"unresolved" => "public_identity_unresolved",
-		_ => "public_position_unknown",
+	let (status, resolution, reason) = match status {
+		LookupStatus::Resolved => (
+			"center_unavailable",
+			"position_unknown",
+			"public_position_unknown",
+		),
+		LookupStatus::Ambiguous => ("center_ambiguous", "ambiguous", "ambiguous_public_system"),
+		LookupStatus::NotFound => ("center_unavailable", "not_found", "public_system_not_found"),
+		LookupStatus::Unresolved => (
+			"center_unavailable",
+			"unresolved",
+			"public_identity_unresolved",
+		),
 	};
 	Ok(PublicCenterResolution::Unavailable(
-		json!({"status":if status=="ambiguous"{"center_ambiguous"}else{"center_unavailable"},"query_executed":false,"results":null,"center_resolution":{"status":if status=="resolved"{"position_unknown"}else{&status},"selector":selector,"catalog_generation":generation,"alternatives":alternatives,"has_more":has_more,"reason":reason},"interpretation":"choose a uniquely resolved public address with known coordinates or supply center_ly; no material query or absence conclusion was made"}),
+		json!({"status":status,"query_executed":false,"results":null,"center_resolution":{"status":resolution,"selector":selector,"catalog_generation":generation,"alternatives":alternatives,"has_more":has_more,"reason":reason},"interpretation":"choose a uniquely resolved public address with known coordinates or supply center_ly; no material query or absence conclusion was made"}),
 	))
 }
 
@@ -178,6 +193,49 @@ mod tests {
 		));
 		resolved["has_more"] = json!(true);
 		ensure!(resolve_public_center(&selector, &resolved).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn an_unavailable_center_says_why() -> Result<()> {
+		let selector = PublicCenterSelector::SystemName {
+			name: "Public".into(),
+		};
+		for (found, status, resolution, reason) in [
+			(
+				"ambiguous",
+				"center_ambiguous",
+				"ambiguous",
+				"ambiguous_public_system",
+			),
+			(
+				"not_found",
+				"center_unavailable",
+				"not_found",
+				"public_system_not_found",
+			),
+			(
+				"unresolved",
+				"center_unavailable",
+				"unresolved",
+				"public_identity_unresolved",
+			),
+		] {
+			let lookup = json!({"status":found,"catalog_generation":7,"alternatives":[]});
+			let PublicCenterResolution::Unavailable(value) =
+				resolve_public_center(&selector, &lookup)?
+			else {
+				anyhow::bail!("{found} center resolved");
+			};
+			ensure!(value["status"] == status, "{value}");
+			ensure!(
+				value["center_resolution"]["status"] == resolution,
+				"{value}"
+			);
+			ensure!(value["center_resolution"]["reason"] == reason, "{value}");
+		}
+		let unknown = json!({"status":"other","catalog_generation":7,"alternatives":[]});
+		ensure!(resolve_public_center(&selector, &unknown).is_err());
 		Ok(())
 	}
 }

@@ -2,6 +2,7 @@ use super::{dumps, requests::Reason};
 use crate::{
 	artifact_kind::ArtifactKind,
 	download::{self, Artifact},
+	encoding::Encoding,
 	guard::ResourceGuard,
 	import::{ImportMode, Progress, import_with_shutdown},
 	import_hold,
@@ -427,7 +428,7 @@ async fn discover_snapshots(
 			Artifact {
 				url,
 				kind,
-				encoding: "gzip".into(),
+				encoding: Encoding::Gzip,
 				bytes: 1,
 				etag: r#""probe""#.into(),
 				sha256: None,
@@ -482,7 +483,7 @@ async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump()
 	let older = Artifact {
 		url: "https://example.invalid/month".into(),
 		kind: ArtifactKind::Month,
-		encoding: "gzip".into(),
+		encoding: Encoding::Gzip,
 		bytes: 7,
 		etag: r#""old""#.into(),
 		sha256: None,

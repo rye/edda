@@ -4,6 +4,7 @@ use crate::{
 	budget,
 	database::{self, Connection, baseline as stored, schema},
 	download::Artifact,
+	encoding::Encoding,
 	guard::ResourceGuard,
 	import::Progress,
 	maintenance,
@@ -67,7 +68,7 @@ fn validate_source(a: &Artifact) -> Result<()> {
 	);
 	ensure!(
 		a.kind == ArtifactKind::Full
-			&& a.encoding == "gzip"
+			&& a.encoding == Encoding::Gzip
 			&& a.coverage_start == DateTime::UNIX_EPOCH,
 		"expected a full gzip Spansh manifest"
 	);

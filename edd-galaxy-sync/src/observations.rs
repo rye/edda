@@ -46,6 +46,7 @@ impl Observations {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::encoding::Encoding;
 	use anyhow::Result;
 	use serde_json::json;
 
@@ -55,7 +56,7 @@ mod tests {
 			bytes: 1,
 			sha256: None,
 			etag: "\"fixture\"".into(),
-			encoding: "raw".into(),
+			encoding: Encoding::Raw,
 			kind,
 			coverage_start: chrono::DateTime::UNIX_EPOCH,
 			coverage_end: at.parse()?,

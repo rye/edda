@@ -38,16 +38,26 @@ pub(crate) fn retry_delay(base_seconds: u64) -> Result<Duration> {
 	reason = "each is a switch of its own on the command line"
 )]
 pub(crate) struct Args {
+	/// The address of the Eddington server. It must begin with https:// unless you use
+	/// --allow-insecure-http.
 	#[arg(long)]
 	pub(crate) server: String,
+	/// The name of this collector, at most 128 characters. Don't change it later, because
+	/// the state directory belongs to it. If the collector isn't paired, the server's
+	/// settings must have the same name.
 	#[arg(long)]
 	pub(crate) collector_id: String,
+	/// The folder where the game writes its journal files (Journal.*.log).
 	#[arg(long)]
 	pub(crate) journal_dir: PathBuf,
+	/// The folder where the collector keeps lines that aren't sent yet, and how far it
+	/// has read. It is created if it doesn't exist. Never delete it or bring back an old
+	/// copy.
 	#[arg(long)]
 	pub(crate) state_dir: PathBuf,
-	/// The credential of a collector that isn't paired. Without it, the collector asks
-	/// for a code that a signed-in user approves.
+	/// A file with the secret of a collector that isn't paired. A paired collector
+	/// doesn't use it. Without it, the collector shows a code that a signed-in user must
+	/// approve.
 	#[arg(long)]
 	pub(crate) token_file: Option<PathBuf>,
 	/// Pair this collector again, then exit. Stop the running collector first.
@@ -57,24 +67,31 @@ pub(crate) struct Args {
 	/// far. Pairing needs it only if the journal files don't tell.
 	#[arg(long, value_name = "FRONTIER_ID")]
 	pub(crate) commander: Option<String>,
-	/// Optional additional private-LAN CA certificate PEM. System roots remain enabled.
+	/// A PEM file with the certificate authority of your own server, if the system
+	/// doesn't know it. Those that the system knows still work.
 	#[arg(long)]
 	ca_file: Option<PathBuf>,
-	/// Development-only HTTP; HTTPS is required otherwise.
+	/// Allow an http:// address. Only for development, since nothing is encrypted then.
 	#[arg(long)]
 	allow_insecure_http: bool,
-	/// Backfill complete lines, drain pending batches, then exit.
+	/// Send the complete lines that are there now, then exit.
 	#[arg(long)]
 	pub(crate) once: bool,
+	/// How long to wait before looking for new lines again, in seconds.
 	#[arg(long, default_value_t = 2)]
 	pub(crate) poll_seconds: u64,
-	/// Captured snapshot budget, 2..64 MiB; one bounded rejection report has a separate allowance.
+	/// How much the collector may keep for sending in the state directory of each
+	/// commander, in bytes: 2 to 64 MiB. When it is full, new lines stay in the journal
+	/// files until the server has received some.
 	#[arg(long, default_value_t = 16 * 1024 * 1024)]
 	pub(crate) max_spool_bytes: usize,
-	/// Additional JSON basenames in the game journal directory; no paths/globs.
+	/// More JSON files from the journal folder to send, as names without a folder,
+	/// separated by commas. The usual ones, such as Cargo.json and Market.json, are sent
+	/// anyway.
 	#[arg(long, value_delimiter = ',')]
 	pub(crate) companion_files: Vec<String>,
-	/// Disable companion-file sampling for compatibility with an older server.
+	/// Send only the journal, not the JSON files beside it. An older server doesn't
+	/// accept those.
 	#[arg(long)]
 	pub(crate) no_companion_files: bool,
 }
@@ -130,8 +147,29 @@ fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
 
 /// Runs the collector until it is interrupted, or only once or only to pair if asked to.
 ///
+/// `input` is the whole command line, including the program name. Settings that it lacks
+/// are taken from the configuration file of Eddington. Wrong arguments and `--help` end
+/// the whole process. Messages for the person at the PC go to standard error.
+///
+/// While the server cannot be reached, the collector tries again at growing intervals and
+/// loses nothing. If the state directory is paused, this says so and returns without an
+/// error.
+///
+/// If several commanders play on the PC, a problem with one of them does not stop the
+/// others. That one waits for the next start. This returns an error when all have
+/// stopped, or at the end if it should run only once. But it returns at once if the server
+/// no longer accepts a paired collector, if the journal folder cannot be read, or if a
+/// journal line is too long.
+///
 /// # Errors
-/// Returns configuration or operation errors from this command.
+///
+/// Returns an error, for example, if
+///
+/// - the address is not HTTPS and that was not allowed,
+/// - the state directory is in use, or belongs to another collector ID,
+/// - the server refuses the credential or a record,
+/// - a journal line cannot be sent, because it is not UTF-8 or too long,
+/// - the server cannot be reached and the collector should run only once.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args: Args = edd_config::parse_from("edd-collector", input)?;
 	ensure!(args.poll_seconds > 0, "poll interval must be positive");

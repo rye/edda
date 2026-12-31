@@ -1,5 +1,69 @@
-//! Optional, private raw-fact mirror of the durable ingestion archive.
-//! No SSE dependency, audio, public-catalog mutation, or second game-state reducer.
+//! An optional copy of the journal archive in PostgreSQL, for queries.
+//!
+//! The Eddington server stores the journal lines of a commander in files, the *archive*.
+//! The crate `edd-journal-archive` explains it. Files are hard to search, so this crate
+//! can copy the lines into a table: the *mirror*. It is meant for looking into one's own
+//! journal with SQL. The server works without it, and the command
+//! `eddington journal-projector` fills it.
+//!
+//! If the archive and the mirror differ, the archive is what counts. The mirror has the
+//! exact bytes of each line, and beside them a few fields such as the event name to
+//! search by. Nothing here works out what the events mean for the commander:
+//! `edd-commander-state` does that, and does not need the mirror.
+//!
+//! # Looking into the mirror
+//!
+//! The table `edda_private.journal_event` has one row for each record. These columns are
+//! the most useful:
+//!
+//! - `event_kind` and `observed_at`: the event name and the time in the line, as text.
+//!   They are null if the line has none, or a very long one.
+//! - `payload`: the line as `json`, or null if it is not valid JSON. `raw_bytes` always
+//!   has the exact line.
+//! - `source_sequence`: the number of the record. Sort by it, since times in a journal
+//!   can repeat.
+//! - `collector_id` and `stream_id`: whose journal it is. Add them to the condition if
+//!   the mirror holds several.
+//!
+//! For example, this finds the latest jumps:
+//!
+//! ```sql
+//! SELECT observed_at, payload->>'StarSystem' AS system
+//! FROM edda_private.journal_event
+//! WHERE event_kind = 'FSDJump'
+//! ORDER BY source_sequence DESC
+//! LIMIT 10;
+//! ```
+//!
+//! The lines are private, as `edd-journal-protocol` explains. So only the database user
+//! who called [`migrate`] can read the tables, and superusers. To let another user in,
+//! grant the rights yourself. The mirror can be in the same database as the tables of
+//! `edd-commander`.
+//!
+//! # Filling the mirror
+//!
+//! 1. [`migrate`] creates the tables. Calling it again does no harm.
+//! 2. [`ArchiveIndex::scan`] reads the archive and remembers where each record is.
+//! 3. [`project_once`] copies the records that the mirror lacks, and returns a
+//!    [`ProjectionReport`]. Names such as this one call the copying *projecting*.
+//!
+//! To follow a server that is running, repeat the last two steps. A scan is a view of one
+//! moment and does not notice later files. It takes no lock, so the server can go on
+//! storing records. Each time, both steps go through all records again, so this takes
+//! longer as the journal grows. With `--follow`, the command waits 5 seconds between two
+//! passes unless it is told otherwise.
+//!
+//! [`status`] tells how far the mirror is, without looking at the archive. A backup uses
+//! [`verify_archive_mirror`] to compare the two.
+//!
+//! # How the mirror stays correct
+//!
+//! The records of a stream are numbered from 1 without gaps, and are copied strictly in
+//! that order. A record that has not reached the archive yet therefore holds back those
+//! after it. [`ProjectionReport::waiting_for_sequence`] names it.
+//!
+//! A copied record is not changed again. If the archive and the mirror disagree about
+//! one, that is an error and neither is corrected.
 use anyhow::{Context, Result, ensure};
 use edd_journal_archive::{ArchiveBatch as StoredBatch, StoredRecord};
 use edd_journal_protocol::{JournalRecord, MAX_BATCH_BYTES, MAX_BATCH_RECORDS, MAX_RECORD_BYTES};
@@ -17,9 +81,15 @@ const MIGRATION: &str = include_str!("../../migrations/0002_private_journal.sql"
 const MAX_ARCHIVE_BYTES: u64 = (MAX_BATCH_BYTES * 2) as u64;
 const MAX_TRANSACTION_RAW_BYTES: usize = 4 * 1024 * 1024;
 
+/// Whose journal is in an archive. The file `enrollment.json` in the archive holds it.
+///
+/// An archive belongs to one collector and one stream for good.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Enrollment {
+	/// The collector that the archive accepts records from: 1 to 128 bytes.
 	pub collector_id: String,
+	/// The stream that the archive holds: 1 to 128 bytes. The collector makes it up once,
+	/// and all numbers of records count within it.
 	pub stream_id: String,
 }
 
@@ -34,9 +104,13 @@ struct Metadata {
 	location: Location,
 }
 
-/// Bounded metadata index plus at most one decoded artifact cache. Raw history is
-/// read from immutable final archive files, never loaded into a whole-history Vec.
+/// Where each record of an archive is, as [`scan`](ArchiveIndex::scan) found it.
+///
+/// It holds the place and a digest of every record in memory, a few hundred bytes for
+/// each, but not the lines: those are read from the files again when they are needed. If
+/// a file was changed in between, reading fails.
 pub struct ArchiveIndex {
+	/// Whose journal it is.
 	pub enrollment: Enrollment,
 	records: BTreeMap<u64, Metadata>,
 	cache: Option<(PathBuf, Vec<StoredRecord>)>,
@@ -101,12 +175,27 @@ fn digest(stored: &StoredRecord) -> Result<String> {
 }
 
 impl ArchiveIndex {
-	/// Reads an archive and indexes its records, of which there can be up to `max_records`.
+	/// Reads the whole archive in `directory`, checks every record, and remembers where
+	/// it is.
+	///
+	/// `max_records` limits the memory that this takes: 1 to 5,000,000. An archive with
+	/// more records is refused, not cut short.
+	///
+	/// The files `batches/*.json` and `records/*.json` are read. Anything else in the two
+	/// folders is ignored, such as a file that the server is still writing. If an archive
+	/// has the same record twice with the same time of arrival, that is fine.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the archive enrollment or records are invalid, the archive is
-	/// incomplete or has too many records, or filesystem access fails.
+	/// Returns an error, for example, if
+	///
+	/// - `max_records` is out of range or too small for the archive,
+	/// - `enrollment.json` is missing or invalid,
+	/// - the archive is a restored backup that has not been released for use yet (it
+	///   still has the file `.restore-incomplete`),
+	/// - a file is not a regular file, is too large, or cannot be decoded,
+	/// - a record does not match its digest, or two different records have the same
+	///   number.
 	pub fn scan(directory: &Path, max_records: usize) -> Result<Self> {
 		match fs::symlink_metadata(directory.join(".restore-incomplete")) {
 			Ok(_) => {
@@ -209,10 +298,15 @@ impl ArchiveIndex {
 		Ok(())
 	}
 
+	/// How many different records the archive had.
 	#[must_use]
 	pub fn source_records(&self) -> usize {
 		self.records.len()
 	}
+	/// The highest number of a record in the archive, or 0 if it is empty.
+	///
+	/// There can be gaps below it, so this can be more than
+	/// [`source_records`](Self::source_records).
 	#[must_use]
 	pub fn highest_sequence(&self) -> u64 {
 		self.records
@@ -311,11 +405,13 @@ impl Facts {
 	}
 }
 
-/// Brings the schema for private journals up to date.
+/// Creates the tables of the mirror in the schema `edda_private`. If they are there
+/// already, it changes nothing.
 ///
 /// # Errors
 ///
-/// Returns an error if a schema migration or database operation fails.
+/// Returns an error if the tables were created by a version of Eddington that defines
+/// them differently, or if a database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT pg_advisory_xact_lock(734781942)")
@@ -344,17 +440,37 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
+/// What one call of [`project_once`] did.
 #[derive(Debug, Serialize)]
 pub struct ProjectionReport {
+	/// The collector of the archive, from its [`Enrollment`].
 	pub collector_id: String,
+	/// The stream of the archive, from its [`Enrollment`].
 	pub stream_id: String,
+	/// The mirror has every record up to this number: a decimal number, or `0` if it has
+	/// none.
+	///
+	/// It is text because the number can be too large for a JSON number.
 	pub projected_through: String,
+	/// How many different records the archive had when it was scanned.
 	pub source_records: usize,
+	/// How many records this call added to the mirror.
 	pub inserted: u64,
+	/// How many records were already in the table although the mirror had not counted
+	/// them as copied. They were compared with the archive and are correct.
+	///
+	/// Normally 0, since a record and the count are saved together.
 	pub duplicates: u64,
+	/// How many records were copied before and compared with the archive again. A call
+	/// does this for all of them.
 	pub verified_existing: u64,
+	/// The number of the missing record that holds back later ones, in decimal. `None` if
+	/// the archive has nothing after `projected_through`.
 	pub waiting_for_sequence: Option<String>,
+	/// Which side counts if the two differ. Always `filesystem_archive`.
 	pub raw_authority: &'static str,
+	/// What the mirror holds. Always `raw_facts_only`: the lines, but no conclusions from
+	/// them.
 	pub projection: &'static str,
 }
 
@@ -426,11 +542,11 @@ async fn verify_prefix(
 	Ok(verified)
 }
 
-/// Presence probe only; no private raw metadata is fetched or verified.
+/// Whether the database has the tables of the mirror. It does not check what is in them.
 ///
 /// # Errors
 ///
-/// Returns an error if the database probe for the archive mirror fails.
+/// Returns an error if the database query fails.
 pub async fn archive_mirror_present(db: &mut PgConnection) -> Result<bool> {
 	Ok(sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_private.journal_stream') IS NOT NULL",
@@ -438,18 +554,36 @@ pub async fn archive_mirror_present(db: &mut PgConnection) -> Result<bool> {
 	.fetch_one(db)
 	.await?)
 }
-/// What [`verify_archive_mirror`] reports when the database has no mirror. A restore compares
-/// this report with the one in the backup.
+/// What [`verify_archive_mirror`] returns when the database has no mirror. A restore
+/// compares this report with the one in the backup.
 #[must_use]
 pub fn no_archive_mirror() -> Value {
 	json!({"present":false,"raw_authority":"filesystem_archive"})
 }
-/// Read-only consistency port for a locked, offline single-archive backup.
-/// Other enrolled streams are refused rather than omitting their raw authority.
+/// Compares every record of the mirror with the archive, for a backup. It changes
+/// nothing.
+///
+/// Nothing should write to the archive or the mirror meanwhile. The caller must see to
+/// that.
+///
+/// A database that is backed up can mirror only one stream. If it has several commanders,
+/// that must be the one who was enrolled first.
+///
+/// The result is a JSON report. `present` tells whether there is a mirror, and
+/// `raw_authority` is as in [`ProjectionReport`]. If there is a mirror, the report also
+/// has `projected_through`, `verified_records`, `source_records` and the `schema_sha256`
+/// of its tables. A mirror that is behind the archive is fine.
 ///
 /// # Errors
 ///
-/// Returns an error if the mirror conflicts with the archive or its verification query fails.
+/// Returns an error, for example, if
+///
+/// - a record differs from the archive or is missing in one of them, below
+///   `projected_through`,
+/// - the mirror holds records above `projected_through`,
+/// - the mirror also holds the journal of another collector or stream, since one archive
+///   cannot confirm that,
+/// - the tables are from another version.
 pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex) -> Result<Value> {
 	if !archive_mirror_present(db).await? {
 		return Ok(no_archive_mirror());
@@ -483,13 +617,26 @@ pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex
 	)
 }
 
-/// Mirrors one frozen source scan using bounded transactions. A failed transaction
-/// cannot advance the cursor, and a source gap is never treated as a deletion.
+/// Copies the records of `archive` that the mirror lacks, in order, until none is left or
+/// one is missing.
+///
+/// First it compares all records that were copied before with the archive, so a call
+/// takes time even if there is nothing new. It then adds up to `batch_size` records per
+/// transaction: 1 to 256, and fewer if their lines are long. If it stops with an error,
+/// the finished transactions stay, and the next call goes on from there.
+///
+/// Two calls for the same stream do not disturb each other: one waits while the other's
+/// transaction runs. The index is mutable only because it keeps the last file that it
+/// read. It can be used for several calls.
 ///
 /// # Errors
 ///
-/// Returns an error if an archive record or SQL stream is inconsistent, the projection
-/// exceeds its limits, or a database write fails.
+/// Returns an error, for example, if
+///
+/// - `batch_size` is out of range,
+/// - [`migrate`] was not called before,
+/// - a record in the mirror differs from the archive, or the archive no longer has it,
+/// - a file of the archive was changed after the scan.
 pub async fn project_once(
 	db: &mut PgConnection,
 	archive: &mut ArchiveIndex,
@@ -577,11 +724,16 @@ pub async fn project_once(
 	}
 }
 
-/// Reports how far the journal of a collector is stored in the database.
+/// Reports how far the mirror of one stream is. It does not look at the archive.
+///
+/// The result is JSON with `collector_id`, `stream_id`, `projected_through` (`null` if
+/// the stream was never copied), `stored_events` (the number of records), and
+/// `raw_authority` and `projection` as in [`ProjectionReport`].
 ///
 /// # Errors
 ///
-/// Returns an error if an identity is invalid or the projection status cannot be read.
+/// Returns an error if an ID is empty, too long or has a NUL character, or if the
+/// database query fails. It also fails if [`migrate`] was not called before.
 pub async fn status(db: &mut PgConnection, collector_id: &str, stream_id: &str) -> Result<Value> {
 	ensure!(
 		identifier(collector_id, 128) && identifier(stream_id, 128),

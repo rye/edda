@@ -10,7 +10,11 @@ pub(crate) const GENERATIONS_V3_DOMAIN: &[u8] = b"edda-commander-generations-v3\
 pub(crate) const AUTHORITY_TRANSITIONS_DOMAIN: &[u8] = b"edda-authority-transitions-v1\0";
 pub(crate) const RESTORE_MARKER_PREFIX: &str = "edda-restore-v1:";
 
-/// Content of the quarantine marker that a restore writes into the raw archive.
+/// The content of the file `.restore-incomplete` in a restored archive.
+///
+/// A restore writes this file, so that no program uses the copy before
+/// [`perform_physical_rebind_with_hook`](crate::perform_physical_rebind_with_hook) has
+/// given it an authority of its own. `backup_id` is the ID of the backup.
 #[must_use]
 pub fn restore_marker(backup_id: Uuid) -> String {
 	format!("{RESTORE_MARKER_PREFIX}{backup_id}\n")

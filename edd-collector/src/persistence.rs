@@ -5,12 +5,12 @@ use super::{
 	sync_directory,
 };
 impl Store {
-	/// Inspect initialized state without creating an enrollment in an empty directory.
+	/// Opens a state directory if a collector has used it before. Otherwise it returns
+	/// `None` and creates nothing.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the snapshot directory or persisted state is unavailable or invalid,
-	/// or a filesystem operation fails.
+	/// Returns an error for the same reasons as [`open`](Self::open).
 	pub fn open_if_initialized(directory: &Path) -> Result<Option<Self>> {
 		if !directory.exists() {
 			return Ok(None);
@@ -25,12 +25,16 @@ impl Store {
 		Ok(Some(Self::open_existing(directory)?))
 	}
 
-	/// Opens the state directory, creates it if necessary, and locks it.
+	/// Opens the state directory, or creates one with a new stream if there is none.
+	///
+	/// If the newest saved state cannot be read, it does not go back to the one before.
+	/// That could give a number to two different records.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the required directory, lock, profile, or persisted state cannot be
-	/// opened or validated.
+	/// Returns an error, for example, if another `Store` has the directory open, if the
+	/// saved state is damaged or larger than allowed, or if the directory cannot be read
+	/// or written.
 	pub fn open(directory: &Path) -> Result<Self> {
 		let mut builder = fs::DirBuilder::new();
 		builder.recursive(true);
@@ -72,12 +76,12 @@ impl Store {
 		Ok(store)
 	}
 
-	/// Offline operator access never creates a new enrollment/state directory.
+	/// Opens a state directory that a collector has used before.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the snapshot directory or persisted state is unavailable or invalid,
-	/// or a filesystem operation fails.
+	/// Returns an error if there is no saved state in the directory, or for the same
+	/// reasons as [`open`](Self::open).
 	pub fn open_existing(directory: &Path) -> Result<Self> {
 		ensure!(
 			directory.is_dir(),
@@ -90,12 +94,15 @@ impl Store {
 		Self::open(directory)
 	}
 
-	/// Sets the collector ID of a new state directory. The same ID again changes nothing.
+	/// Sets the ID under which the server knows the collector.
+	///
+	/// It can be changed until the first line is captured. The same ID again changes
+	/// nothing.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the collector ID is invalid, enrollment conflicts with current state,
-	/// or the snapshot cannot be persisted.
+	/// Returns an error if the ID is not 1 to 128 bytes long, if the store has captured
+	/// lines under another ID or is paused, or if the state cannot be written.
 	pub fn enroll(&mut self, collector_id: &str) -> Result<()> {
 		ensure!(
 			!collector_id.is_empty() && collector_id.len() <= 128,
@@ -145,6 +152,7 @@ impl Store {
 		files.map(|(name, checkpoint)| (name.as_str(), checkpoint.offset))
 	}
 
+	/// What the store remembers at this moment, including the spool.
 	#[must_use]
 	pub fn state(&self) -> &State {
 		&self.state

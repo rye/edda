@@ -76,43 +76,91 @@ fn valid_migrations(migrations: &[BackupMigration]) -> bool {
 			.all(|(m, (v, s))| m.version == *v && m.sha256 == sha(s))
 }
 
+/// A step by which the tables of this crate were created or changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackupMigration {
+	/// The number of the step, as in the name of its SQL file.
 	pub version: i32,
+	/// The SHA-256 of its SQL text, in lowercase hexadecimal.
 	pub sha256: String,
 }
+/// What an archive and its database contained when [`verify_backup_archive`] compared
+/// them.
+///
+/// A backup stores it. After a restore, the same comparison must give an equal snapshot.
+/// It has digests and counts, but no journal lines.
+///
+/// The options are `None` if the setup that they depend on was not done.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackupSnapshot {
+	/// The version of this format. It depends on which setups were done: 1 for none, 2
+	/// for [`setup_generation_lifecycle`](crate::setup_generation_lifecycle), 3 with
+	/// [`setup_generation_abort`](crate::setup_generation_abort), and 4 with
+	/// [`setup_parser_upgrade`](crate::setup_parser_upgrade). After
+	/// [`setup_several_commanders`](crate::setup_several_commanders) it stays 4.
 	pub version: u32,
+	/// The authority of the archive and the database.
 	pub authority: ApiAuthority,
+	/// The profile of the commander.
 	pub profile: CommanderProfile,
+	/// The names of the commander's database roles.
 	pub roles: CommanderRoles,
+	/// The steps by which the tables were created, in the order of their numbers.
 	pub migrations: Vec<BackupMigration>,
+	/// How many records there are.
 	pub indexed_records: u64,
+	/// The size of all journal lines together, in bytes.
 	pub raw_bytes: u64,
+	/// How many archive files hold them.
 	pub artifacts: u64,
+	/// The size of these files together, in bytes.
 	pub archive_bytes: u64,
+	/// The last received record, as a decimal number. A snapshot is only made if
+	/// everything is received without a gap and processed, so it equals
+	/// `indexed_records`.
 	pub receipt_through: String,
+	/// The highest record in the index, as a decimal number. It equals `receipt_through`.
 	pub highest_sequence: String,
+	/// The last record in the chain of prefix hashes, as a decimal number. It equals
+	/// `receipt_through`.
 	pub hashed_through: String,
+	/// The [prefix hash](crate::Locator::prefix_sha256) of that record, or 64 zeros if
+	/// there is none.
 	pub prefix_sha256: String,
+	/// How many generations there are, of every state.
 	pub generation_count: u32,
+	/// The policy for generations. It depends on
+	/// [`setup_generation_lifecycle`](crate::setup_generation_lifecycle), like the next
+	/// two.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub generation_policy: Option<GenerationPolicy>,
+	/// As
+	/// [`GenerationUsage::resident_generations`](crate::GenerationUsage::resident_generations).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub resident_generation_count: Option<u32>,
+	/// As
+	/// [`GenerationUsage::pruned_checkpoints`](crate::GenerationUsage::pruned_checkpoints).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub pruned_checkpoint_count: Option<u32>,
+	/// As
+	/// [`GenerationUsage::aborted_generations`](crate::GenerationUsage::aborted_generations).
+	/// It depends on [`setup_generation_abort`](crate::setup_generation_abort).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub aborted_generation_count: Option<u32>,
+	/// How many rebinds and parser upgrades the database has on record. It depends on
+	/// [`setup_parser_upgrade`](crate::setup_parser_upgrade).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub authority_transition_count: Option<u32>,
+	/// A digest of these records, in lowercase hexadecimal.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub authority_transitions_sha256: Option<String>,
+	/// A digest of the index and the settings in the database, in lowercase hexadecimal.
 	pub metadata_sha256: String,
+	/// A digest of which ranges of records were received, in lowercase hexadecimal.
 	pub extent_sha256: String,
+	/// A digest of all generations and their checkpoints, in lowercase hexadecimal.
 	pub generations_sha256: String,
 }
 fn digest(text: &str) -> bool {
@@ -122,11 +170,12 @@ fn digest(text: &str) -> bool {
 			.all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 impl BackupSnapshot {
-	/// Checks that the parts of the snapshot fit together.
+	/// Checks that the parts of the snapshot fit together. It does not look at the
+	/// archive or the database.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the backup policy or proof falls outside its required scope or bounds.
+	/// Returns an error if a part is invalid or contradicts another.
 	pub fn validate(&self) -> Result<()> {
 		self.profile.validate()?;
 		self.roles.validate()?;
@@ -251,18 +300,34 @@ fn absorb(hash: &mut Sha256, value: &Value) -> Result<()> {
 	Ok(())
 }
 
-/// Checks that a locked raw journal archive and the commander state in the database agree.
+/// Compares the archive in `path` with the database, for a backup or before a larger
+/// change.
 ///
-/// With `expected_restore_marker`, the archive must be a restored copy with that marker.
+/// It reads every archive file, and checks each record, each checkpoint and all settings.
+/// It changes nothing. A backup calls it before and after copying, to see that nothing
+/// changed meanwhile.
 ///
-/// The caller retains its exact store.lock descriptor and controls the outer exported
-/// snapshot. This port adds the commander transaction fence and never changes state,
-/// migrations, files, authority, role grants or activation.
+/// `held_lock` is the open file `store.lock` of the archive, which the caller has locked.
+/// With `expected_restore_marker`, the archive must be a restored copy whose file
+/// `.restore-incomplete` has this content. Without it, there must be no such file. The
+/// connection may be in a transaction that `SQLx` began.
 ///
 /// # Errors
 ///
-/// Returns an error if the backup inventory, checksum, or replay evidence differs from the
-/// archive, or the verification budget is exhausted.
+/// Returns an error if
+///
+/// - `limits` are invalid, or the archive exceeds them,
+/// - something in the archive and the database does not fit together, or there is an
+///   unexpected file,
+/// - a record is missing or not processed, or a batch, a rebind or a parser upgrade is
+///   not finished,
+/// - another connection writes for this commander, or the database user is not an
+///   operator.
+///
+/// Most of these give the same message, which does not say what is wrong. The details
+/// could contain private data. First check that the server is stopped, that `limits` are
+/// large enough, and that [`receipt_status`](crate::receipt_status) shows no gap and
+/// nothing unfinished.
 pub async fn verify_backup_archive(
 	db: &mut PgConnection,
 	path: &Path,

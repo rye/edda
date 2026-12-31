@@ -7,15 +7,36 @@ use super::{
 };
 use crate::survey::Survey;
 impl Store {
-	/// Captures a bounded burst of complete journal lines, and returns how many are new.
+	/// Reads new complete lines from the journal files into the spool, and returns how
+	/// many.
 	///
-	/// It stops earlier if the spool is full or no complete lines remain. Every cursor
-	/// advance is committed in the same snapshot as its raw pending record.
+	/// It reads at most 256 lines, from the oldest journal file to the newest. So call it
+	/// again until it returns 0: then nothing is new, or the spool is full. The files are
+	/// those in `journal_directory` with names like `Journal.*.log`. A last line without
+	/// a line ending is left for a later call.
+	///
+	/// `max_spool_bytes` limits the size of the saved state, which is mostly the spool: 2
+	/// MiB to [`MAX_SPOOL_BYTES`]. If the limit is reached, nothing more is read until
+	/// the server has confirmed some records.
+	///
+	/// If a journal file was cut short or replaced since the last call, it is read again
+	/// from its start, as a new file. If the server has some of the lines already, it
+	/// cannot tell, and their events can count twice. All lines are taken, whoever plays.
+	/// Companion files are not read here.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the source files, spool state, or capture budgets fail validation, or
-	/// capture cannot be persisted.
+	/// Returns an error, for example, if
+	///
+	/// - the store is paused or blocked,
+	/// - `journal_directory` cannot be read, or `max_spool_bytes` is out of range,
+	/// - a line is not UTF-8 or longer than the server accepts,
+	/// - `max_spool_bytes` is too small for even one record,
+	/// - the state cannot be written.
+	///
+	/// Lines that were read before a bad one are kept in the spool. The bad line and all
+	/// after it, also those in newer files, are never read. Each further call returns the
+	/// error again.
 	pub fn capture(&mut self, journal_directory: &Path, max_spool_bytes: usize) -> Result<usize> {
 		self.capture_own(journal_directory, max_spool_bytes, None)
 	}

@@ -24,20 +24,32 @@ const INTENT: &str = ".commander-rebind-intent";
 const MARKER: &str = ".commander-authority";
 const QUARANTINE: &str = ".restore-incomplete";
 const AUTHORITY_SCRATCH: &str = ".commander-rebind-authority.pending";
+/// How much an [audited operation](crate#audited-operations) may read, and for how long.
+///
+/// They keep an operation from running much longer than the operator expects. An archive
+/// beyond them is refused, and there are no defaults. In spite of the name, they are not
+/// only for a rebind.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RebindLimits {
+	/// The most files in the archive, including the small ones beside the artifacts: 1 to
+	/// 32,768. Companion files do not count.
 	pub max_files: u32,
+	/// The most records in the archive: 1 to 1,000,000.
 	pub max_records: u32,
+	/// The most bytes of all these files together: 1 byte to 128 GiB.
 	pub max_archive_bytes: u64,
+	/// How long the comparison may take, in seconds: 1 to 60. For a rebind or a parser
+	/// upgrade, this covers the whole operation. It is checked between the steps, so a
+	/// slow disk can make it take longer.
 	pub max_seconds: u32,
 }
 impl RebindLimits {
-	/// Checks the limits against the supported ranges.
+	/// Checks that every limit is in its range.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the rebind parameters, inventory scope, or timing budget are invalid.
+	/// Returns an error if one is not.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(1..=32768).contains(&self.max_files)
@@ -49,14 +61,25 @@ impl RebindLimits {
 		Ok(())
 	}
 }
+/// What [`perform_physical_rebind_with_hook`] has done so far, in this order.
+///
+/// It can be interrupted after any of these. Calling it again with the same arguments
+/// goes on from there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RebindStage {
+	/// What will be done is written to a file in the archive.
 	IntentSynced,
+	/// It is also in the database. The old authority still applies.
 	Prepared,
+	/// The database has the new authority and the new generation.
 	Applied,
+	/// The archive has the new authority too.
 	AuthoritySynced,
+	/// The archive and the database were compared once more, and fit together.
 	Verified,
+	/// The file from the first stage is deleted.
 	IntentCleared,
+	/// The file `.restore-incomplete` is deleted, so that the archive can be used.
 	QuarantineCleared,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,14 +103,23 @@ pub(crate) struct RebindIntent {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub policy_fence: Option<GenerationPolicyFence>,
 }
+/// What a finished rebind changed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RebindOutcome {
+	/// A random ID of this rebind. It stays the same if the rebind had to be continued.
 	pub operation_id: Uuid,
+	/// The new authority. The server needs it in its settings.
 	pub authority: ApiAuthority,
+	/// The name of the new generation for programs that only read the state: a digest of
+	/// the profile ID and the generation ID, in lowercase hexadecimal. The database's
+	/// views for them have the same value in `source_generation`.
 	pub source_generation: String,
+	/// The last record in the new generation's checkpoint, as a decimal number.
 	pub processed_through: String,
+	/// Whether the archive can be used. Always `true`, since otherwise there is an error.
 	pub quarantine_cleared: bool,
+	/// Whether a server was started. Always `false`: that is up to the operator.
 	pub services_activated: bool,
 }
 fn digest(value: &str) -> bool {
@@ -504,12 +536,38 @@ async fn audit(
 	};
 	crate::backup::verify_archive(db, root, held, &limits, mode).await
 }
-/// Data-owning port; use the runtime wrapper for the required role/ACL preaudit.
+/// Gives a restored copy of an archive and its database an authority of their own.
+///
+/// A backup contains the authority of the original. Without this step, the server refuses
+/// the copy. The function compares the archive in `path` with the database, then creates a
+/// new authority, and a new generation with a copy of the active checkpoint. The journal is
+/// not processed again, and the archive files do not change.
+///
+/// This is also the way to move an archive to another disk: back it up, restore it there,
+/// and rebind the copy. A folder that was only moved to another disk is refused, also by
+/// the next backup.
+///
+/// - `expected` is the authority from the backup.
+/// - `q` is the content of the file `.restore-incomplete`:
+///   [`restore_marker`](crate::restore_marker) of the backup's ID.
+/// - `hook` is only for tests of a crash, and is called after each [`RebindStage`].
+///   Otherwise pass `|_| Ok(())`.
+///
+/// If it is interrupted or fails, call it again with the same arguments, and it goes on.
+/// After it is finished, the same call returns the same outcome again.
+///
+/// It is an [audited operation](crate#audited-operations). The
+/// [policy](crate::GenerationPolicy) must have room for one more generation.
 ///
 /// # Errors
 ///
-/// Returns an error if the rebind intent or authority evidence fails validation, or a
-/// filesystem, database, or hook operation fails.
+/// Returns an error, for example, if
+///
+/// - a requirement of an audited operation is not met,
+/// - `expected` or `q` differs from what the archive has, or another rebind is not
+///   finished,
+/// - there are too many generations,
+/// - `hook` returns an error.
 pub async fn perform_physical_rebind_with_hook<F>(
 	db: &mut PgConnection,
 	path: &Path,

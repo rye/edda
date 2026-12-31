@@ -16,14 +16,19 @@ use uuid::Uuid;
 
 const MIGRATION: &str = include_str!("../../migrations/0090_several_commanders.sql");
 
-/// A commander in this database.
+/// A commander whose profile is in the database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnrolledCommander {
+	/// The name of the commander:
+	/// [`CommanderProfile::commander_id`](crate::CommanderProfile::commander_id).
 	pub commander_id: CommanderId,
+	/// The ID that [`use_commander`] takes:
+	/// [`CommanderProfile::profile_id`](crate::CommanderProfile::profile_id).
 	pub profile_id: Uuid,
 }
 
-/// Whether the database can hold several commanders.
+/// Whether the database can hold several commanders: whether [`setup_several_commanders`]
+/// was done.
 ///
 /// # Errors
 ///
@@ -36,11 +41,13 @@ pub async fn several_commanders(db: &mut PgConnection) -> Result<bool> {
 	.await?)
 }
 
-/// Every commander in the database, in the order of their enrollment.
+/// Every commander in the database, in the order in which they were added.
+///
+/// The list is empty if [`migrate`](crate::migrate) was not called yet.
 ///
 /// # Errors
 ///
-/// Returns an error if the connection has no operator access or the query fails.
+/// Returns an error if the database user is not an operator, or if a query fails.
 pub async fn enrolled_commanders(db: &mut PgConnection) -> Result<Vec<EnrolledCommander>> {
 	let sql = if several_commanders(&mut *db).await? {
 		"SELECT commander_id,id::pg_catalog.text FROM edda_commander.profile_all ORDER BY number"
@@ -67,6 +74,13 @@ pub async fn enrolled_commanders(db: &mut PgConnection) -> Result<Vec<EnrolledCo
 
 /// Makes the connection work with the commander of this profile from now on.
 ///
+/// A database with several commanders shows a connection only one of them. Until this is
+/// called, every function that needs a commander fails there. In a database for one
+/// commander it has no effect.
+///
+/// It does not check that the profile exists, or that the database user may use it. If
+/// not, the next call fails.
+///
 /// # Errors
 ///
 /// Returns an error if the setting cannot be changed.
@@ -78,12 +92,15 @@ pub async fn use_commander(db: &mut PgConnection, profile_id: Uuid) -> Result<()
 	Ok(())
 }
 
-/// Makes the connection work with the named commander, or with the only one.
-/// `None` if the database holds no commander and none is named.
+/// Makes the connection work with the commander whose name is `named`, or with the only
+/// one.
+///
+/// `named` is an [`EnrolledCommander::commander_id`]. The result is the chosen commander,
+/// or `None` if the database holds no commander and none is named.
 ///
 /// # Errors
 ///
-/// Returns an error if the named commander is not enrolled, or if there are
+/// Returns an error if the named commander is not in the database, or if there are
 /// several and none is named.
 pub async fn choose_commander(
 	db: &mut PgConnection,
@@ -120,11 +137,11 @@ fn select(
 	Ok(enrolled.pop())
 }
 
-/// Checks that this profile is enrolled already or that there is room for it.
+/// Checks that this profile is in the database already, or that there is room for it.
 ///
 /// # Errors
 ///
-/// Returns an error if the database holds another commander and can't hold several.
+/// Returns an error if the database holds another commander and cannot hold several.
 pub async fn ensure_enrollable(db: &mut PgConnection, profile_id: Uuid) -> Result<()> {
 	ensure!(
 		several_commanders(&mut *db).await?
@@ -137,11 +154,17 @@ pub async fn ensure_enrollable(db: &mut PgConnection, profile_id: Uuid) -> Resul
 	Ok(())
 }
 
-/// Takes the metadata lock of the connection's commander until the transaction ends.
+/// Keeps other connections from changing this commander's data until the transaction
+/// ends.
+///
+/// The functions of this crate that change something take this lock themselves. Use it
+/// for changes of your own. It only works between programs that take it, and it does not
+/// keep anybody from reading.
 ///
 /// # Errors
 ///
-/// Returns an error if the commander is not clear or the lock is not free in time.
+/// Returns an error if the connection has not chosen one of several commanders, or if the
+/// lock is not free within the `lock_timeout` of the connection.
 pub async fn lock_commander_metadata(db: &mut PgConnection) -> Result<()> {
 	let key = lock_key(&mut *db, METADATA_LOCK).await?;
 	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock($1)")
@@ -199,14 +222,30 @@ impl WriterLock {
 	}
 }
 
-/// Lets the database hold several commanders. Changes only the schema: the
-/// journal history and every answer about the present commander stay the same,
-/// which is checked before the change is committed.
+/// Lets the database hold several commanders. If it can do so already, it changes
+/// nothing.
+///
+/// It changes the tables, but no data: it compares all of it before and after, and undoes
+/// everything if there is a difference.
+/// [`setup_parser_upgrade`](crate::setup_parser_upgrade) must have been done before. The
+/// tables are locked for the whole change and the second comparison, which takes seconds
+/// to minutes for a long history. `limits` apply to each comparison, but not to the
+/// change between them.
+///
+/// Afterwards, [set up](crate#setting-up-a-commander) each new commander with an archive
+/// folder of its own. Each also needs its own [`OnlineArchive`](crate::OnlineArchive) and
+/// connection for writing. The setups for the maintenance are for the whole database, so
+/// do not repeat them for each commander. Generations, the policy for them and everything
+/// else are separate for each commander. A backup fails while one is not completely set up.
+///
+/// It is an [audited operation](crate#audited-operations) on the archive in `path`, that
+/// of the commander who is there already. The result is a JSON report, with `changed` and
+/// the time for which the tables were locked, `locked_ms`.
 ///
 /// # Errors
 ///
-/// Returns an error if the archive or the database fails its audit, a writer is
-/// active, or the change would alter the commander's data.
+/// Returns an error, for example, if a requirement of an audited operation is not met, if
+/// an earlier setup is missing, or if the data would change.
 pub async fn setup_several_commanders(
 	db: &mut PgConnection,
 	path: &Path,

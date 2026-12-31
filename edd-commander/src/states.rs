@@ -2,17 +2,20 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The state of a generation of checkpoints.
+/// What a [generation](crate#terms) is used for.
+///
+/// It begins as `Building`. Then it either becomes `Active` and later `Retired`, or it is
+/// `Aborted`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum GenerationState {
-	/// Its replay is not complete, or nobody has activated it.
+	/// It is on its way through the journal, or waits to be activated.
 	Building,
-	/// The one that readers see.
+	/// The one that the server shows and continues.
 	Active,
-	/// Another one replaced it.
+	/// Another one replaced it. Its checkpoint may have been deleted since.
 	Retired,
-	/// Its replay was given up.
+	/// An operator gave it up before it was active. It cannot be continued.
 	Aborted,
 }
 

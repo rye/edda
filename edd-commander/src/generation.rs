@@ -3,12 +3,13 @@ use anyhow::{Context, Result, ensure};
 use edd_commander_state::{Checkpoint, CheckpointBounds};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
-/// Like [`save_checkpoint`], but only for versions that this program supports.
+/// Like [`save_checkpoint`], but only for a version of the parser that this program
+/// supports.
 ///
 /// # Errors
 ///
-/// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
-/// its generation or prefix.
+/// Returns an error if it does not support the version, or for the same reasons as
+/// `save_checkpoint`.
 pub async fn save_runtime_checkpoint(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -23,18 +24,37 @@ pub async fn save_runtime_checkpoint(
 	)?;
 	save_checkpoint(db, generation, previous, prefix_sha256, checkpoint, bounds).await
 }
+/// The active checkpoint, and whether more of the journal waits.
+///
+/// It contains private data, so do not write it to a log.
 #[derive(Debug)]
 pub struct RuntimeContext {
+	/// The state of the commander after the last processed record.
 	pub checkpoint: Checkpoint,
+	/// The last received record, as in
+	/// [`ReceiptStatus::receipt_through`](crate::ReceiptStatus::receipt_through). If it
+	/// is above
+	/// [`Checkpoint::processed_through`](edd_commander_state::Checkpoint::processed_through),
+	/// the state is behind.
 	pub received_through: u64,
+	/// Whether the state may be incomplete. In spite of the name, this is not only about
+	/// missing records.
+	///
+	/// It has several causes: a record is missing, received records are not processed
+	/// yet, or [`OnlineArchive::append`](crate::OnlineArchive::append), a rebind or a
+	/// parser upgrade was not finished.
 	pub transport_gap: bool,
 }
-/// Reads the active checkpoint, or `None` if no generation is active.
+/// Reads the active checkpoint, or returns `None` if there is no active generation.
+///
+/// `bounds` limits what the checkpoint may hold. Take it from
+/// [`CommanderProfile::checkpoint`](crate::CommanderProfile::checkpoint). For a login
+/// that cannot read the profile, `verify_commander_service` of `edd-runtime` returns it.
 ///
 /// # Errors
 ///
-/// Returns an error if the checkpoint is unavailable, violates its bounds, or cannot be read
-/// or decoded.
+/// Returns an error if this program does not support the parser version of the
+/// generation, if the checkpoint is damaged or exceeds `bounds`, or if the query fails.
 pub async fn read_runtime_context(
 	db: &mut PgConnection,
 	bounds: &CheckpointBounds,
@@ -61,11 +81,29 @@ pub async fn read_runtime_context(
 	}))
 }
 
-/// Creates a generation for a version of the parser and of the reducer.
+/// Begins a generation for a version of the parser and of the reducer, and returns its
+/// new ID.
+///
+/// It has no checkpoint yet and is not active.
+/// [`replay_generation`](crate::replay_generation) fills it.
+///
+/// `reducer` is [`REDUCER_VERSION`](edd_commander_state::REDUCER_VERSION), and `parser`
+/// one of the [parser versions](edd_commander_state#parser-versions). Other numbers up to
+/// 65,535 are possible, but `replay_generation` refuses them. For the first commander in
+/// a database, `parser` must be
+/// [`LEGACY_PARSER_VERSION`](edd_commander_state::LEGACY_PARSER_VERSION), since
+/// [`prepare_api`](crate::prepare_api) refuses all others before
+/// [`setup_parser_upgrade`](crate::setup_parser_upgrade). A parser upgrade can follow at
+/// once.
+///
+/// Only an operator can call it. The [policy](crate::GenerationPolicy) limits how many
+/// generations there can be.
 ///
 /// # Errors
 ///
-/// Returns an error if the database rejects or cannot create the requested generation.
+/// Returns an error, for example, if a version is out of range, if there are too many
+/// generations, if a rebind or a parser upgrade was not finished, or if the database user
+/// is not an operator.
 pub async fn new_generation(
 	db: &mut PgConnection,
 	parser: u32,
@@ -97,10 +135,26 @@ pub async fn new_generation(
 }
 /// Saves the next checkpoint of a generation, if the stored one ends at `previous`.
 ///
+/// `previous` is the last record of the stored checkpoint, or 0 if there is none. So if
+/// two programs move the same generation, only one of them succeeds. The new checkpoint
+/// may be up to 256 records further. `prefix_sha256` is the [prefix
+/// hash](crate::Locator::prefix_sha256) of its last record.
+///
+/// The result is a JSON report. Its `status` is `checkpointed`, or `coalesced` if exactly
+/// this checkpoint was stored already.
+///
+/// The commander's position is saved beside the checkpoint, for the role
+/// [`CommanderRoles::interest`](crate::CommanderRoles::interest).
+///
 /// # Errors
 ///
-/// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
-/// its generation or prefix.
+/// Returns an error, for example, if
+///
+/// - the checkpoint exceeds `bounds`,
+/// - the stored checkpoint does not end at `previous`,
+/// - the prefix hash or the versions do not fit the generation,
+/// - the generation is retired or aborted,
+/// - the generation is still being built and the database user is not an operator.
 pub async fn save_checkpoint(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -132,21 +186,35 @@ pub async fn save_checkpoint(
 		}
 	}
 }
+/// The checkpoint of a generation, and what is known about the generation.
+///
+/// It contains private data, so do not write it to a log.
 #[derive(Debug)]
 pub struct GenerationCheckpoint {
+	/// The ID of the generation.
 	pub id: uuid::Uuid,
+	/// The version of the parser that the generation was created for.
 	pub parser_version: u32,
+	/// The version of the reducer that the generation was created for.
 	pub reducer_version: u32,
+	/// Whether the generation is being built, active or retired. It is never `Aborted`
+	/// here.
 	pub state: GenerationState,
+	/// The [prefix hash](crate::Locator::prefix_sha256) of the last processed record.
 	pub prefix_sha256: String,
+	/// The state of the commander after that record.
 	pub checkpoint: Checkpoint,
 }
-/// Offline operator/rebuild port; service readers receive only the active view.
+/// Reads the checkpoint of any generation, for the operator. The server reads the active
+/// one with [`read_runtime_context`].
+///
+/// `None` means that the generation was just begun and has no checkpoint yet.
 ///
 /// # Errors
 ///
-/// Returns an error if the checkpoint is unavailable, violates its bounds, or cannot be read
-/// or decoded.
+/// Returns an error, for example, if there is no such generation, if it was aborted, if
+/// its checkpoint was deleted to free space, or if the checkpoint is damaged or too
+/// large.
 pub async fn read_generation(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -229,12 +297,25 @@ async fn activate_inner(
 	}
 }
 
-/// Makes a generation the active one, if `expected` is still active.
+/// Makes a generation the active one. The one that was active before is retired.
+///
+/// `expected` is the generation that you believe to be active, or `None` if there should
+/// be none. If that is wrong, nothing changes.
+///
+/// This is for setting up a commander. After [`prepare_api`](crate::prepare_api) it is
+/// refused, and only a parser upgrade or a rebind changes the active generation.
+///
+/// The result is a JSON report.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested generation cannot be activated with the current
-/// checkpoint or database state.
+/// Returns an error, for example, if
+///
+/// - another generation than `expected` is active,
+/// - the generation is not being built, or its checkpoint does not reach the last
+///   received record,
+/// - [`bootstrap_archive`](crate::bootstrap_archive) was not finished,
+/// - the commander has an authority already.
 pub async fn activate_generation(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -242,12 +323,13 @@ pub async fn activate_generation(
 ) -> Result<Value> {
 	activate_inner(db, generation, expected, false).await
 }
-/// Like [`activate_generation`], but only for versions that this program supports.
+/// Like [`activate_generation`], but only for versions of the parser and the reducer that
+/// this program supports. Use this one if the server should work with the generation.
 ///
 /// # Errors
 ///
-/// Returns an error if the requested generation cannot be activated with the current
-/// checkpoint or database state.
+/// Returns an error if this program does not support a version, or for the same reasons
+/// as `activate_generation`.
 pub async fn activate_runtime_generation(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,

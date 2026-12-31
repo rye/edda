@@ -16,7 +16,8 @@ pub(crate) struct Args {
 
 #[derive(Subcommand)]
 pub(super) enum Action {
-	/// Scan the stored systems, write one tile generation and publish it. Rerun to resume.
+	/// Build one generation of tiles from the stored systems and publish it. Run it again to
+	/// resume. Needs --database-volume, except with --dry-run.
 	Build(BuildOptions),
 	/// Withdraw the current generation and restore its immediate predecessor.
 	Rollback {
@@ -37,7 +38,7 @@ pub(super) enum Action {
 		#[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(0..=10_000))]
 		delay_ms: u64,
 	},
-	/// Report the scratch checkpoint and the stored generations.
+	/// Print how far an unfinished build is, and the stored generations.
 	Status {
 		/// Scratch directory (default ROOT/explorer-tiles).
 		#[arg(long)]
@@ -51,7 +52,8 @@ pub(super) enum Action {
 	reason = "each is a flag of the command line"
 )]
 pub(crate) struct BuildOptions {
-	/// Generation format. Formats 2 and 3 stop before publication by default.
+	/// Format of the tiles. A build of format 2 or 3 stops before it publishes them, until
+	/// --publish-generation is given.
 	#[arg(long, default_value_t = FORMAT, value_parser = clap::value_parser!(i16).range(1..=3))]
 	pub(super) format: i16,
 	/// Publish a lower format than the active one, whose readers then lose what the
@@ -63,10 +65,11 @@ pub(crate) struct BuildOptions {
 	/// with scans but no total for unscanned.
 	#[arg(long, default_value = "bodies", value_parser = unscanned_check)]
 	pub(super) unscanned_check: UnscannedCheck,
-	/// Publish this exact staged generation after checking the reader.
+	/// Publish the generation with this number, which an earlier build finished but did not
+	/// publish.
 	#[arg(long, requires = "confirm_compatible_reader", conflicts_with_all = ["restart", "dry_run"])]
 	pub(super) publish_generation: Option<i64>,
-	/// Confirm deployed readers negotiate formats and exclude withdrawn manifests.
+	/// Confirm that every running dashboard can read the format of this generation.
 	#[arg(long, requires = "publish_generation")]
 	pub(super) confirm_compatible_reader: bool,
 	#[cfg(test)]
@@ -75,7 +78,7 @@ pub(crate) struct BuildOptions {
 	/// Scratch directory for partitions and the checkpoint (default ROOT/explorer-tiles).
 	#[arg(long)]
 	pub(super) scratch: Option<PathBuf>,
-	/// Heap blocks read per range transaction (8 KiB each). The default is 128 if bodies
+	/// How many blocks of the system table to read at a time (8 KiB each). The default is 128 if bodies
 	/// are looked up, because each system can then cost a read, and 1,024 otherwise.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(8..=131_072))]
 	pub(super) range_blocks: Option<u64>,
@@ -85,17 +88,17 @@ pub(crate) struct BuildOptions {
 	/// Least delay after each range read and each tile write batch, in milliseconds.
 	#[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(0..=10_000))]
 	pub(super) delay_ms: u64,
-	/// Maximum number of ranges this invocation reads; the build stays resumable.
+	/// Stop after this many reads of blocks. Running the command again goes on.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
 	pub(super) limit_ranges: Option<u64>,
-	/// Sample ranges spread across the heap and report rates and projections.
-	/// Writes no scratch, tiles or generation. Reads 64 ranges unless limited.
+	/// Only estimate the time and space of a build, from samples across the system table.
+	/// Writes nothing. Reads 64 samples unless --limit-ranges is given.
 	#[arg(long)]
 	pub(super) dry_run: bool,
-	/// Discard any unfinished build (its building generation and this scratch) first.
+	/// Discard any unfinished build first, instead of going on with it.
 	#[arg(long, conflicts_with = "dry_run")]
 	pub(super) restart: bool,
-	/// Statement timeout for each range read, below the 30-second shutdown deadline.
+	/// Most seconds that one read may take. After that, fewer blocks are read at a time.
 	#[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u64).range(1..=25))]
 	pub(super) statement_timeout_seconds: u64,
 	/// Leaf capacity; only tests change it.

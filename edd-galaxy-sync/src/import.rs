@@ -156,7 +156,10 @@ impl Import<'_> {
 			return Ok(None);
 		}
 		if typed_import::is_merged(writer, self.artifact).await? {
-			eprintln!("{} is already in the galaxy tables", self.artifact.url);
+			eprintln!(
+				"{} is already imported into this database",
+				self.artifact.url
+			);
 			progress.merged_elsewhere = true;
 			progress.complete = true;
 			atomic(&self.progress_path, &progress)?;

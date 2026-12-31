@@ -13,7 +13,7 @@ use crate::{
 	commanders::Commanders,
 	dashboard::secured,
 	database::GalaxyReader,
-	failure::log_cause,
+	failure::warn,
 	galaxy::{self, Error, error},
 	http_boundary,
 };
@@ -205,7 +205,7 @@ impl DeepSearches {
 			work(&mut shared.book.lock().unwrap_or_else(PoisonError::into_inner))
 		});
 		work.await.map_err(|stopped| {
-			log_cause("deep_searches_stopped", stopped);
+			warn("the list of deep searches could not be used", stopped);
 			Refusal::Unavailable
 		})
 	}

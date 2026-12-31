@@ -366,7 +366,7 @@ impl Outage {
 		if !gone && self.logged.is_none_or(|at| at.elapsed() >= LOG_INTERVAL) {
 			(self.logged, self.announced) = (Some(now), true);
 			eprintln!(
-				"{}: {what} failed; retrying for up to {} more seconds: {error:#}",
+				"warning: {}: {what} failed; retrying for up to {} more seconds: {error:#}",
 				self.name,
 				left.as_secs()
 			);
@@ -386,7 +386,7 @@ impl Outage {
 		let cause = describe(what, error);
 		let name = self.name;
 		let last = self.last_attempts.get_or_insert_with(|| {
-			eprintln!("{name}: the running executable was removed or replaced; restart needed");
+			eprintln!("warning: {name}: the running executable was removed or replaced, so this process has to be restarted");
 			LastAttempts {
 				since: Instant::now(),
 				made: 0,
@@ -400,7 +400,7 @@ impl Outage {
 		}
 		last.made += 1;
 		eprintln!(
-			"{name}: {cause}; last attempt {} of {LAST_ATTEMPTS}",
+			"warning: {name}: {cause}; trying again before giving up, {} of {LAST_ATTEMPTS}",
 			last.made
 		);
 		Some(())

@@ -42,10 +42,18 @@ use clap::Parser;
 use edd_cache_client::InterestClient;
 use edd_pg_session::CauseLog;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use std::{fs::File, io::Read, net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+	fs::File,
+	io::Read,
+	net::SocketAddr,
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 #[derive(Parser)]
-#[command(about = "Private bounded cache demand and policy controller")]
+#[command(
+	about = "Ask for details in the material catalog where the commander or another program needs them"
+)]
 struct Args {
 	/// Database with the material catalog.
 	#[arg(long, default_value = "edda-dev")]
@@ -78,14 +86,21 @@ struct Args {
 	#[arg(long)]
 	allow_operator_credentials_for_development: bool,
 }
-fn secret(path: PathBuf) -> Result<String> {
+fn secret(path: &Path) -> Result<String> {
 	let mut raw = String::new();
-	File::open(path)?.take(4097).read_to_string(&mut raw)?;
-	ensure!(raw.len() <= 4096, "service credential file exceeds limit");
+	File::open(path)
+		.and_then(|file| file.take(4097).read_to_string(&mut raw))
+		.with_context(|| format!("cannot read the token file {}", path.display()))?;
+	ensure!(
+		raw.len() <= 4096,
+		"the token file {} is larger than 4096 bytes",
+		path.display()
+	);
 	let token = raw.trim();
 	ensure!(
 		(24..=4096).contains(&token.len()) && !token.chars().any(char::is_control),
-		"invalid bounded service credential"
+		"the token file {} must have a token of 24 to 4096 characters on one line",
+		path.display()
 	);
 	Ok(token.into())
 }
@@ -105,21 +120,22 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	ensure!(
 		args.bind.ip().is_loopback(),
-		"initial controller binds to loopback; protected remote transport requires the deployment implementation"
+		"--bind must be an address of this computer only, such as 127.0.0.1:8736"
 	);
 	ensure!(
 		!["postgres", "template0", "template1"].contains(&args.database.as_str()),
-		"use a dedicated Eddington database"
+		"the database must be Eddington's own, not postgres, template0 or template1"
 	);
-	let token = secret(args.demand_token_file)?;
+	let token = secret(&args.demand_token_file)?;
 	let client = if let Some(server) = args.interest_server {
 		let interest_token = secret(
 			args.interest_token_file
-				.context("missing interest credential")?,
+				.as_deref()
+				.context("--interest-server needs --interest-token-file")?,
 		)?;
 		ensure!(
 			interest_token != token,
-			"interest and demand credentials must be independent"
+			"--interest-token-file and --demand-token-file must have different tokens"
 		);
 		Some(InterestClient::new(
 			&server,
@@ -159,25 +175,28 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 					let pass=async {
 						if let Some(client)=&client {match client.read().await {
 							Ok(interest)=>{polls.succeeded();edd_cache::update_interest(&mut *background_pool.acquire().await?,&interest).await?;},
-							Err(error)=>if let Some(cause)=polls.failed(&error) {eprintln!("cache_interest_poll_unavailable: {cause}");},
+							Err(error)=>if let Some(cause)=polls.failed(&error) {eprintln!("warning: cannot ask the API server where the commander is; trying again every {} seconds: {cause}",args.tick_seconds);},
 						}}
 						let result=edd_cache::tick(&mut *background_pool.acquire().await?).await?;
 						eprintln!("{}",serde_json::to_string(&result)?);Ok::<_,anyhow::Error>(())
 					};
 					tokio::select! {_=background_stop.changed()=>break,result=pass=>match result {
 						Ok(())=>{passes.succeeded();}
-						Err(error)=>if let Some(cause)=passes.failed(&error) {eprintln!("cache_policy_pass_unavailable: {cause}");}
+						Err(error)=>if let Some(cause)=passes.failed(&error) {eprintln!("warning: a pass of the cache controller failed; trying again every {} seconds: {cause}",args.tick_seconds);}
 					}}
 				}
 			}
 		}
 	});
 	let listener = tokio::net::TcpListener::bind(args.bind).await?;
-	eprintln!(
-		"cache_controller development={} bind={}",
-		args.allow_operator_credentials_for_development,
-		listener.local_addr()?
-	);
+	let address = listener.local_addr()?;
+	if args.allow_operator_credentials_for_development {
+		eprintln!(
+			"warning: the cache controller is listening on http://{address} without a check of its database login, because of --allow-operator-credentials-for-development"
+		);
+	} else {
+		eprintln!("The cache controller is listening on http://{address}");
+	}
 	axum::serve(listener, app)
 		.with_graceful_shutdown(async move {
 			let _ = tokio::signal::ctrl_c().await;

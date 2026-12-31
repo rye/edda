@@ -43,7 +43,8 @@ fn read_source(
 	writer: &mut OutputWriter<'_>,
 ) -> Result<Reading> {
 	let mut input = HashReader::new(
-		File::open(&args.input).context("open source artifact")?,
+		File::open(&args.input)
+			.with_context(|| format!("cannot open the source file {}", args.input.display()))?,
 		guard,
 	);
 	let mut buffered = BufReader::new(&mut input);
@@ -109,7 +110,8 @@ fn read_quarantined(
 			seen += 1;
 			ensure!(
 				seen <= args.max_systems,
-				"source record budget reached; no extract published"
+				"the source has more systems than --max-systems allows ({}); no extract was written",
+				args.max_systems
 			);
 			match record {
 				SourceRecord::Accepted(system) => writer.accept(system),
@@ -209,7 +211,8 @@ pub(crate) fn prepare_extract(
 	acquisition::check(guard)?;
 	ensure!(
 		edd_files::entry_absent(&args.output_dir)?,
-		"output directory already exists; choose a new name"
+		"the output directory {} already exists; choose a new name",
+		args.output_dir.display()
 	);
 	let (json, sha256) = bounded_json(&args.center_file, 1024 * 1024)?;
 	acquisition::check(guard)?;

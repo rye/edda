@@ -31,32 +31,45 @@ const MAX_REQUEST: usize = 16384;
 const MAX_RESPONSE: usize = 1024 * 1024;
 #[derive(Debug, Default, clap::Args)]
 pub(crate) struct Options {
-	/// Opt-in HTTP backend; non-loopback requires explicit direct TLS.
+	/// Listen on this address and port for HTTP, instead of using standard input and output.
+	/// Choose one of --direct-tls, --tls-terminated-at-trusted-local-proxy and
+	/// --allow-loopback-http-for-development with it. Other computers can reach it only with
+	/// --direct-tls.
 	#[arg(long,requires_all=["http_token_file","http_principal_id","http_public_url"])]
 	pub http_bind: Option<SocketAddr>,
+	/// File with the token that clients must send: 24 to 4096 characters. Only you may be
+	/// able to read the file, and it must not be the reader token.
 	#[arg(long, requires = "http_bind")]
 	pub http_token_file: Option<PathBuf>,
-	/// Fixed configured client identity, never selected by an HTTP caller.
+	/// A name for the client that has the token: 1 to 128 letters, digits and
+	/// the characters `_.:-`.
 	#[arg(long, requires = "http_bind")]
 	pub http_principal_id: Option<String>,
+	/// The address that clients use, which ends with /mcp. Requests for another host are
+	/// refused.
 	#[arg(long, requires = "http_bind")]
 	pub http_public_url: Option<String>,
+	/// Say that a proxy on this computer handles HTTPS for --http-bind.
 	#[arg(
 		long,
 		requires = "http_bind",
 		conflicts_with = "allow_loopback_http_for_development"
 	)]
 	pub tls_terminated_at_trusted_local_proxy: bool,
+	/// Serve HTTP without encryption on this computer, for development only.
 	#[arg(long, requires = "http_bind")]
 	pub allow_loopback_http_for_development: bool,
-	/// Explicit direct HTTPS instead of the proxy or development backend.
+	/// Serve HTTPS directly, with --http-tls-cert-file and --http-tls-key-file.
 	#[arg(long,requires_all=["http_bind","http_tls_cert_file","http_tls_key_file"],conflicts_with_all=["tls_terminated_at_trusted_local_proxy","allow_loopback_http_for_development"])]
 	pub direct_tls: bool,
+	/// PEM file with the certificate for --direct-tls.
 	#[arg(long, requires = "direct_tls")]
 	pub http_tls_cert_file: Option<PathBuf>,
+	/// PEM file with the private key for --direct-tls.
 	#[arg(long, requires = "direct_tls")]
 	pub http_tls_key_file: Option<PathBuf>,
-	/// Exact origins including a scheme and explicit/default port. No wildcards/null.
+	/// Website that may use this server from a browser, such as
+	/// `https://example.com`. Repeat the option for up to 8. Without it, requests from websites are refused.
 	#[arg(long, requires = "http_bind")]
 	pub http_allowed_origin: Vec<String>,
 }
@@ -125,14 +138,14 @@ pub(crate) fn validate_secret_file(path: &std::path::Path) -> Result<()> {
 	let meta = std::fs::symlink_metadata(path)?;
 	ensure!(
 		meta.file_type().is_file() && meta.len() <= 4096,
-		"HTTP credentials must be bounded regular files"
+		"a token file must be a regular file of at most 4096 bytes"
 	);
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::{MetadataExt, PermissionsExt};
 		ensure!(
 			meta.permissions().mode().trailing_zeros() >= 6 && meta.nlink() == 1,
-			"HTTP credentials require private, non-linked permissions"
+			"other users must not be able to use a token file, and it must have no second hard link. Set its permissions with chmod 600"
 		);
 	}
 	#[cfg(not(unix))]
@@ -151,14 +164,14 @@ impl Config {
 		};
 		ensure!(
 			bind.ip().is_loopback() || options.direct_tls,
-			"MCP cleartext backend must bind to loopback; non-loopback requires explicit direct TLS"
+			"without --direct-tls, --http-bind must be an address that only this computer can reach, such as 127.0.0.1:8745"
 		);
 		ensure!(
 			usize::from(options.tls_terminated_at_trusted_local_proxy)
 				+ usize::from(options.allow_loopback_http_for_development)
 				+ usize::from(options.direct_tls)
 				== 1,
-			"choose exactly one explicit direct TLS, trusted proxy or isolated loopback mode"
+			"with --http-bind, choose one of --direct-tls, --tls-terminated-at-trusted-local-proxy and --allow-loopback-http-for-development"
 		);
 		let tls = if options.direct_tls {
 			Some(edd_http::TlsConfig::load(
@@ -229,7 +242,7 @@ impl Config {
 				&& url.query().is_none()
 				&& url.fragment().is_none()
 				&& url.path() == "/mcp",
-			"public MCP URL must be a credential-free /mcp endpoint"
+			"--http-public-url must end with /mcp and have no login or query"
 		);
 		ensure!(
 			if options.allow_loopback_http_for_development {
@@ -237,7 +250,7 @@ impl Config {
 			} else {
 				url.scheme() == "https"
 			},
-			"protected MCP requires an HTTPS public URL; development HTTP is loopback-only"
+			"--http-public-url must begin with https://. With --allow-loopback-http-for-development it must begin with http:// and name this computer, such as http://127.0.0.1:8745/mcp"
 		);
 		let host = url
 			.host_str()
@@ -275,14 +288,14 @@ impl Config {
 	pub(crate) fn distinct_from(&self, secret: &str) -> Result<()> {
 		ensure!(
 			!equal(&self.credential, &hash(secret)),
-			"inbound MCP and upstream credentials must be independent"
+			"the token for MCP clients must not be the reader token or the token of the cache controller"
 		);
 		Ok(())
 	}
 	pub(crate) fn validate_upstream(url: &reqwest::Url) -> Result<()> {
 		ensure!(
 			url.scheme() == "https" || (url.scheme() == "http" && loopback(url)),
-			"HTTP MCP upstream plaintext is limited to loopback development"
+			"with --http-bind, --server must begin with https:// unless the API is on this computer"
 		);
 		Ok(())
 	}
@@ -602,10 +615,13 @@ pub(crate) async fn serve(bridge: Bridge, config: Config) -> Result<()> {
 		},
 	)?;
 	if config.tls.is_some() {
-		eprintln!("edd_mcp_https_backend_listening={}", listener.local_addr()?);
+		eprintln!(
+			"The MCP server is listening on {} with HTTPS",
+			listener.local_addr()?
+		);
 	} else {
 		eprintln!(
-			"edd_mcp_http_loopback_backend_listening={}",
+			"The MCP server is listening on {} without encryption, for this computer only",
 			listener.local_addr()?
 		);
 	}

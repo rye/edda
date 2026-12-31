@@ -2,11 +2,16 @@
 //!
 //! Each command calls one function of this crate and reports JSON. Files with input are JSON and
 //! have at most 64 KiB.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs::File, io::Read, path::PathBuf, time::Duration};
+use std::{
+	fs::File,
+	io::Read,
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 /// Which details of a system an eviction plan removes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -124,11 +129,17 @@ pub enum Command {
 		expected_generation: i64,
 	},
 }
-fn read_json(path: PathBuf) -> Result<Value> {
+fn read_json(path: &Path) -> Result<Value> {
 	let mut raw = vec![];
-	File::open(path)?.take(65537).read_to_end(&mut raw)?;
-	ensure!(raw.len() <= 65536, "operator document exceeds limit");
-	Ok(serde_json::from_slice(&raw)?)
+	File::open(path)
+		.and_then(|file| file.take(65537).read_to_end(&mut raw))
+		.with_context(|| format!("cannot read {}", path.display()))?;
+	ensure!(
+		raw.len() <= 65536,
+		"{} is larger than 64 KiB",
+		path.display()
+	);
+	serde_json::from_slice(&raw).with_context(|| format!("{} is not valid JSON", path.display()))
 }
 /// Runs an operator command, and returns its report.
 ///
@@ -146,7 +157,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		} => {
 			crate::configure(
 				db,
-				&serde_json::from_value(read_json(policy_file)?)?,
+				&serde_json::from_value(read_json(&policy_file)?)?,
 				expected_revision,
 			)
 			.await
@@ -173,10 +184,10 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			}))
 		}
 		Command::Interest { projection_file } => {
-			crate::update_interest(db, &serde_json::from_value(read_json(projection_file)?)?).await
+			crate::update_interest(db, &serde_json::from_value(read_json(&projection_file)?)?).await
 		}
 		Command::ReconcileInterest { request_file } => {
-			crate::reconcile_interest(db, &serde_json::from_value(read_json(request_file)?)?).await
+			crate::reconcile_interest(db, &serde_json::from_value(read_json(&request_file)?)?).await
 		}
 		Command::InterestReconciliations { limit } => {
 			crate::interest_reconciliations(db, limit).await
@@ -225,7 +236,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			crate::select_watermark_plan(
 				db,
 				tier.into(),
-				&serde_json::from_value(read_json(limits_file)?)?,
+				&serde_json::from_value(read_json(&limits_file)?)?,
 			)
 			.await
 		}

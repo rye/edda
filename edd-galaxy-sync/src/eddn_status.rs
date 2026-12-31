@@ -106,7 +106,7 @@ impl Publisher {
 			.filter(|path| (1..=4096).contains(&path.len()) && !path.contains('\0'));
 		if canonical.is_none() {
 			eprintln!(
-				"warning: EDDN worker status: root has no canonical UTF-8 path; not published"
+				"warning: the dashboard does not get the status of the EDDN worker, because the path of its root cannot be resolved, is too long or is not UTF-8"
 			);
 		}
 		Self {
@@ -207,7 +207,7 @@ impl Publisher {
 		match result {
 			Ok(()) => {
 				if self.retry_at.take().is_some() {
-					eprintln!("EDDN worker status: publication resumed");
+					eprintln!("The dashboard gets the status of the EDDN worker again");
 				}
 				self.written = Some((ack, now));
 			}
@@ -216,11 +216,11 @@ impl Publisher {
 				if self.retry_at.is_none() {
 					if Cause::of(&error) == Some(Cause::MissingTable) {
 						eprintln!(
-							"warning: EDDN worker status: table missing; run migrate. Projection continues"
+							"warning: the dashboard does not get the status of the EDDN worker, because its table is missing; run `eddington galaxy migrate`. Messages are still merged"
 						);
 					} else {
 						eprintln!(
-							"warning: EDDN worker status: publication failed; projection continues and the write is retried: {error}"
+							"warning: the dashboard does not get the status of the EDDN worker; messages are still merged, and this is tried again: {error}"
 						);
 					}
 				}

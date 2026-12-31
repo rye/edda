@@ -295,7 +295,7 @@ pub async fn configure_commander_profile(
 	roles.validate()?;
 	let mut tx = metadata_scope(db).await?;
 	let result=async {
-  operator(&mut tx).await?;let name:String=sqlx::query_scalar("SELECT current_database()").fetch_one(&mut *tx).await?;ensure!((name.starts_with("edda_") || name.starts_with("edd_"))||(name.starts_with("edda-") || name.starts_with("edd-")),"commander profile requires dedicated Eddington database");
+  operator(&mut tx).await?;let name:String=sqlx::query_scalar("SELECT current_database()").fetch_one(&mut *tx).await?;ensure!((name.starts_with("edda_") || name.starts_with("edd_"))||(name.starts_with("edda-") || name.starts_with("edd-")),"the name of the database must begin with edda_, edda-, edd_ or edd-");
   edd_commander::ensure_enrollable(&mut tx,profile.profile_id).await?;
   if let Some(existing)=bound_roles(&mut tx,profile.profile_id).await? {
     ensure!(existing==*roles,"commander capability identities are immutable");
@@ -620,16 +620,16 @@ pub async fn verify_commander_service(
 		.await?;
 		ensure!(
 			online,
-			"commander runtime requires explicit operator migration27"
+			"the tables for the commander's index are missing, or too old for the server (they need migration 27); \"eddington catalog runtime commander configure\" with the commander's files creates or updates them"
 		);
 		let status = CommanderStatus::read(&mut tx).await?;
 		ensure!(
 			status.physical_rebind_finished(&mut tx).await?,
-			"physical authority rebind must finish before service startup"
+			"the restored copy of this commander is not ready; run \"eddington catalog runtime commander rebind-physical\" again before you start the server"
 		);
 		ensure!(
 			status.authority_upgrade_finished(&mut tx).await?,
-			"parser authority transition must finish before service startup"
+			"the parser upgrade of this commander is not finished; run \"eddington catalog runtime commander parser upgrade\" again with the same plan before you start the server"
 		);
 		let roles = &status.roles;
 		owners(&mut tx, roles).await?;

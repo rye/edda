@@ -57,7 +57,8 @@ pub(crate) struct Options {
 	/// First sequence to select (default: the oldest retained message).
 	#[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
 	from: Option<u64>,
-	/// Last sequence to select (default, and at most: the ACK).
+	/// Last sequence to select (default, and at most: the last message that the worker has
+	/// tried).
 	#[arg(long)]
 	through: Option<u64>,
 	/// Most messages selected in one run.
@@ -67,11 +68,11 @@ pub(crate) struct Options {
 		value_parser = clap::value_parser!(u64).range(1..=10_000_000)
 	)]
 	limit: u64,
-	/// Select every matching message still in the spool, also those already
-	/// projected or without a recorded outcome, to repeat side projections.
+	/// Select every matching message still in the spool, also those already merged and
+	/// those without a recorded outcome.
 	#[arg(long)]
 	include_projected: bool,
-	/// Project the selected messages; without it they are only counted.
+	/// Merge the selected messages. Without it they are only counted.
 	#[arg(long)]
 	apply: bool,
 	/// List the stored error of each rejected message instead of counting
@@ -676,7 +677,7 @@ impl Retry {
 				let settled = totals.projected.saturating_sub(totals.held);
 				if settled > 0 {
 					eprintln!(
-						"deferred messages: settled {settled} of {}",
+						"Tried the deferred messages again: {settled} of {} are settled now",
 						totals.selected
 					);
 				}
@@ -684,7 +685,7 @@ impl Retry {
 			}
 			Err(error) => {
 				self.from = 1;
-				eprintln!("warning: deferred messages were not retried: {error:#}");
+				eprintln!("warning: the deferred messages could not be tried again: {error:#}");
 				false
 			}
 		};
@@ -858,7 +859,7 @@ fn progress(totals: &Totals, started: Instant, sequence: u64) {
 	#[expect(clippy::cast_precision_loss, reason = "a displayed rate")]
 	let rate = totals.projected as f64 / seconds;
 	eprintln!(
-		"replay: {} messages in {seconds:.0} s ({rate:.0}/s), {} still held, through sequence {sequence}",
+		"Replayed {} messages in {seconds:.0} seconds ({rate:.0} per second), up to sequence {sequence}; {} are still held",
 		totals.projected, totals.held
 	);
 }

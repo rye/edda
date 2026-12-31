@@ -373,7 +373,7 @@ fn unavailable() -> Error {
 }
 fn internal(error: impl Into<anyhow::Error>) -> Error {
 	let answer = unavailable();
-	crate::failure::log_cause(answer.1, error);
+	crate::failure::warn("cannot save or read the copies of the game's files", error);
 	answer
 }
 
@@ -433,7 +433,10 @@ async fn upload(
 			plotted_routes::capture(&files.root, &files.collector, &value).map_err(internal)?;
 			// The route is stored either way.
 			if let Err(error) = expeditions::note_plot(&files.root, &files.collector) {
-				crate::failure::log_cause("expedition_plot_unsaved", error);
+				crate::failure::warn(
+					"a plotted route was saved, but could not be added to the expedition",
+					error,
+				);
 			}
 		}
 		let bytes = serde_json::to_vec(&value).map_err(internal)?;
@@ -571,10 +574,7 @@ impl StoredRoutes<'_> {
 		let _lock = self.files.lock.lock().ok()?;
 		plotted_routes::baselines::load(&self.files.root)
 			.inspect_err(|error| {
-				eprintln!(
-					"route_baselines_unreadable: {}",
-					edd_pg_session::safe_cause(error)
-				);
+				plotted_routes::baselines::warn_unreadable(error);
 			})
 			.ok()
 	}

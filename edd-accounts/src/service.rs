@@ -540,7 +540,7 @@ fn require_recent(session: &Session) -> Result<(), Failure> {
 
 fn new_token() -> Result<Token, Failure> {
 	Token::new().map_err(|error| {
-		eprintln!("account_token_error reason={error}");
+		eprintln!("warning: cannot create a secret for an account: {error}");
 		Failure::Unavailable
 	})
 }

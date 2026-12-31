@@ -321,7 +321,8 @@ impl App {
 					fail(FailureKind::Unavailable, "store_restart_required")
 				} else {
 					eprintln!(
-						"journal persistence failed; no successful acknowledgment issued; restart required: {}",
+						"error: cannot save journal records of commander {}, so the collector was not told that they are safe. The API takes no more of them until you restart it: {}",
+						app.commander_id.as_str(),
 						edd_pg_session::safe_cause(&e)
 					);
 					fail(FailureKind::Internal, "persistence_failed")

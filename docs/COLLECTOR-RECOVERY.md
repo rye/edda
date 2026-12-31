@@ -84,9 +84,9 @@ returns an error and rolls back the in-memory flag; existing immutable publicati
 and crash-recovery rules still apply.
 
 Both continuous and `--once` startup inspect initialized state under its lock.
-When paused they print a bounded count-only message and exit successfully before
-opening credentials, CA files or journal sources, or sending HTTP. This exit
-means **paused**, not delivered or fully captured. Status reports `paused`
+When paused they print how many lines wait and the command to resume, and exit
+successfully before opening credentials, CA files or journal sources, or sending
+HTTP. This exit means **paused**, not delivered or fully captured. Status reports `paused`
 separately from the durable rejection `blocked` flag. Library capture, batch
 construction, acknowledgement and enrollment changes also refuse while paused.
 Retain source journals while paused; uncaptured data is not protected by a spool.

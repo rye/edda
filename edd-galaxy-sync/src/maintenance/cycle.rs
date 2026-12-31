@@ -121,7 +121,10 @@ pub(crate) async fn maintain_snapshot(
 		fetched?;
 		// Pin only a verified download. A JSON `null` pin is an operator clear.
 		atomic(&root.join(file), &a)?;
-		eprintln!("Pinned month artifact {}", a.id());
+		eprintln!(
+			"Downloaded the dump of a month, which is used until its import is complete: {}",
+			a.id()
+		);
 	} else {
 		fetched.map_err(policy.because(Reason::DownloadFailed))?;
 	}
@@ -271,7 +274,10 @@ pub(super) async fn prepare_snapshot(
 			MonthMode::Normal => unreachable!("normal maintenance does not pin a month"),
 		}
 		policy.month_mode = mode;
-		eprintln!("Resuming pinned month artifact {}", artifact.id());
+		eprintln!(
+			"Going on with the dump of a month that is already downloaded: {}",
+			artifact.id()
+		);
 		return Ok(MaintenanceSnapshot::Ready {
 			artifact,
 			policy,
@@ -287,7 +293,10 @@ pub(super) async fn prepare_snapshot(
 		&& let Some(artifact) = legacy_month_bootstrap(root, &scope_hash, &state, policy.loopback)
 	{
 		atomic(&root.join(BOOTSTRAP_PIN), &artifact)?;
-		eprintln!("Pinned existing month bootstrap artifact {}", artifact.id());
+		eprintln!(
+			"Going on with the dump of a month whose import had begun: {}",
+			artifact.id()
+		);
 		return Ok(MaintenanceSnapshot::Ready {
 			artifact,
 			policy,
@@ -465,7 +474,7 @@ fn remember(root: &Path, artifact: &Artifact) {
 		&& let Err(error) = dumps::remember(root, artifact)
 	{
 		eprintln!(
-			"Cannot remember the latest Spansh {} dump: {error:#}",
+			"warning: the dashboard may show an old Spansh {} dump as the latest, because the new one could not be noted: {error:#}",
 			artifact.kind
 		);
 	}

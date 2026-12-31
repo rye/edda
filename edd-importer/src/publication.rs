@@ -81,17 +81,17 @@ impl PreparedExtract {
 		acquisition::check(guard)?;
 		ensure!(
 			edd_files::entry_absent(&self.output)?,
-			"output appeared during extraction; refusing overwrite"
+			"the output directory was created by another program in the meantime; it is not overwritten"
 		);
 		self.stage.publish(&self.output)?;
 		#[cfg(unix)]
 		File::open(parent(&self.output))?.sync_all()?;
 		eprintln!(
-			"finished: scanned={} selected={} bodies={} coverage=partial output={}",
-			self.scanned,
+			"Extract written to {}: {} of {} systems, with {} bodies. It is partial, since the source does not know everything.",
+			self.output.display(),
 			self.selected,
-			self.bodies,
-			self.output.display()
+			self.scanned,
+			self.bodies
 		);
 		Ok(())
 	}

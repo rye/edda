@@ -5,7 +5,7 @@
 //! search goes on only for the same caller and commander, and only while nothing
 //! at all has been written to the database server since it began.
 use super::{Error, error, typed::failure};
-use crate::{database::Session, failure::log_cause};
+use crate::{database::Session, failure::warn};
 use axum::{
 	body::Bytes,
 	http::{HeaderMap, StatusCode, header},
@@ -183,7 +183,10 @@ impl Continuations {
 		}
 		let mut secret = [0_u8; 32];
 		if let Err(cause) = getrandom::fill(&mut secret) {
-			log_cause("search_continuation_unavailable", cause);
+			warn(
+				"cannot get random numbers, so a search can't be continued",
+				cause,
+			);
 			return Err("busy");
 		}
 		let token = secret.iter().fold(String::new(), |mut text, byte| {

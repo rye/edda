@@ -10,7 +10,7 @@ use std::path::Path;
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
-	/// Print only the Spansh chain for the configured scope.
+	/// Print only which times the imported Spansh dumps cover.
 	#[arg(long)]
 	spansh_coverage: bool,
 }

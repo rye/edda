@@ -365,7 +365,7 @@ async fn read_station(
 	match timeout(left(deadline), station).await {
 		Ok(Ok(station)) => Ok(station),
 		Ok(Err(error)) => {
-			crate::failure::log_cause("public_station_failed", error);
+			crate::failure::warn("cannot read a station from the galaxy database", error);
 			Err(())
 		}
 		Err(_) => Err(()),
@@ -464,7 +464,10 @@ async fn search_near(
 			}
 			Ok(Err(SearchError::Refused(_))) => "unknown_public_commodity",
 			Ok(Err(SearchError::Execution(cause))) => {
-				crate::failure::log_cause("public_search_failed", cause);
+				crate::failure::warn(
+					"a search for stations that sell construction goods failed",
+					cause,
+				);
 				"public_search_failed"
 			}
 			Err(_) => "public_search_timeout",

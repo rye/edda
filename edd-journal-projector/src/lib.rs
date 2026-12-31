@@ -33,7 +33,7 @@ use std::{path::PathBuf, time::Duration};
 
 #[derive(Parser)]
 #[command(
-	about = "Opt-in private journal archive to PostgreSQL raw-fact mirror (no live SSE dependency)"
+	about = "Copy the journal of a commander from the server's archive to PostgreSQL, to look into it with SQL"
 )]
 struct Args {
 	/// The PostgreSQL database for the copy, other than postgres, template0 and
@@ -89,14 +89,14 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	ensure!(
 		!["postgres", "template0", "template1"].contains(&args.database.as_str()),
-		"use a dedicated Eddington database"
+		"choose a database of your own for the copy, not postgres, template0 or template1"
 	);
 	let options = PgConnectOptions::new()
 		.database(&args.database)
 		.application_name("edd-journal-projector");
 	let mut db = PgConnection::connect_with(&options)
 		.await
-		.context("connect to dedicated Eddington database")?;
+		.context("cannot connect to the database for the copy")?;
 	match args.command {
 		Command::Migrate => {
 			edd_private_journal::migrate(&mut db).await?;
@@ -121,14 +121,17 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			follow,
 			poll_seconds,
 		} => {
-			ensure!((1..=256).contains(&batch_size), "batch size must be 1–256");
+			ensure!(
+				(1..=256).contains(&batch_size),
+				"--batch-size must be 1 to 256"
+			);
 			ensure!(
 				(1..=5_000_000).contains(&max_index_records),
-				"index record limit must be 1–5,000,000"
+				"--max-index-records must be 1 to 5,000,000"
 			);
 			ensure!(
 				(1..=60).contains(&poll_seconds),
-				"poll interval must be 1–60 seconds"
+				"--poll-seconds must be 1 to 60"
 			);
 			// One listener for the whole loop, so that an interrupt during a pass
 			// ends the loop after it.

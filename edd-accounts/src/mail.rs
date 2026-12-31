@@ -137,16 +137,19 @@ impl Mailer {
 			Ok(Err(error)) => error.status().map_or_else(
 				|| {
 					if error.is_tls() {
-						"tls".to_owned()
+						"no encrypted connection to the mail server".to_owned()
 					} else {
-						"connection".to_owned()
+						"the connection to the mail server failed".to_owned()
 					}
 				},
-				|code| format!("refused code={code}"),
+				|code| format!("the mail server refused it with the code {code}"),
 			),
-			Err(_) => "timeout".to_owned(),
+			Err(_) => format!(
+				"the mail server took longer than {} seconds",
+				TIMEOUT.as_secs()
+			),
 		};
-		eprintln!("account_mail_error cause={cause}");
+		eprintln!("warning: an email about an account could not be sent: {cause}");
 		Err(Failure::MailFailed)
 	}
 }

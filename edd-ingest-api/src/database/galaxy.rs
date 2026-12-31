@@ -406,7 +406,7 @@ fn privileged_pool(options: PgConnectOptions) -> PgPool {
 fn audited_pool(options: PgConnectOptions) -> PgPool {
 	edd_catalog::reader_scope::public_reader_pool(
 		options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
-		"galaxy reader capability audit refused",
+		"cannot confirm that the login in galaxy_user may only read",
 		Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
 	)
 }

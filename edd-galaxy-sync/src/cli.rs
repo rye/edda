@@ -35,12 +35,14 @@ use serde_json::json;
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Parser)]
-#[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
+#[command(
+	about = "Keep a database of the whole galaxy: import Spansh dumps, and capture and merge live EDDN messages"
+)]
 pub(super) struct Cli {
-	/// Shared TOML file for `listen` (overrides `EDDINGTON_CONFIG`).
+	/// Shared TOML file with settings for `listen`. Overrides `EDDINGTON_CONFIG`.
 	#[arg(long, global = true, conflicts_with = "no_config")]
 	config: Option<PathBuf>,
-	/// Disable shared TOML settings for listen.
+	/// Do not read the shared TOML file, so that `listen` uses only its options.
 	#[arg(long, global = true)]
 	no_config: bool,
 	/// Directory with the EDDN spool, the downloaded files and the checkpoints. `init`
@@ -59,11 +61,13 @@ pub(super) struct Cli {
 	/// before its free space falls below the reserve.
 	#[arg(long)]
 	database_volume: Option<PathBuf>,
-	/// Import telemetry volume measured on this host.
-	/// Overrides `EDDINGTON_GALAXY_DATABASE_VOLUME_PATH`.
+	/// A directory on the volume whose free space the dashboard shows for the database
+	/// during an import. The default is --database-volume. Overrides
+	/// `EDDINGTON_GALAXY_DATABASE_VOLUME_PATH`.
 	#[arg(long)]
 	database_volume_path: Option<PathBuf>,
-	/// Detail heatmap center X, center Z and half extent in light years.
+	/// Show the systems of an import around a place also in a finer grid on the dashboard.
+	/// The values are X and Z of its center, and half its width, up to 500, in light years.
 	#[arg(long, num_args = 3, allow_hyphen_values = true)]
 	coverage_detail: Option<Vec<f64>>,
 	#[command(subcommand)]
@@ -96,12 +100,15 @@ pub(super) enum Command {
 		#[arg(long)]
 		fill_gaps: bool,
 	},
-	/// Finish an externally verified full load, then run maintenance alongside an existing listener.
+	/// Finish a dump of the whole galaxy that `eddington galaxy-store load` has loaded, then
+	/// do what `maintain` does. `listen` has to run on the same root already.
 	Handoff {
-		/// Affirm verified EOF, no failed upstream pipes or rejects on any run, and this total count of unsampled batches.
+		/// How many batches the load stored: `skipped` and `batches` of its last run together.
+		/// Giving it confirms that the dump was read to its end without a sample, and that no
+		/// run rejected a record or had an input that failed.
 		#[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
 		verified_batches: i64,
-		/// Drain queued messages and perform just one maintenance cycle.
+		/// Merge the waiting messages and look for new dumps once, then end.
 		#[arg(long)]
 		once: bool,
 		/// After each dump cycle, fill recorded capture gaps from the public EDDN
@@ -119,7 +126,7 @@ pub(super) enum Command {
 		#[arg(long)]
 		dashboard_login: Option<String>,
 	},
-	/// Build and publish galaxy explorer tile generations.
+	/// Build, publish and remove the tiles of the galaxy map on the dashboard.
 	ExplorerTiles(explorer_tiles::Args),
 	/// Limit the disk space that the root and the galaxy tables may use together.
 	ConfigureBudget {
@@ -136,10 +143,11 @@ pub(super) enum Command {
 		/// A full dump that is still being downloaded. The bytes that it lacks count as used.
 		#[arg(long)]
 		source_path: Option<PathBuf>,
-		/// Maximum accounted bytes for this root (default 236990713146).
+		/// Most bytes that all of it may use together (default 236990713146).
 		#[arg(long, conflicts_with = "disk_floor_only")]
 		ceiling_bytes: Option<u64>,
-		/// Use the configured disk reserve on the sync and database volumes.
+		/// Set no ceiling, and only keep --disk-reserve-bytes free on the volumes of the root
+		/// and the database. Needs --database-volume.
 		#[arg(long)]
 		disk_floor_only: bool,
 	},
@@ -343,10 +351,11 @@ pub(super) enum Command {
 		#[arg(long)]
 		discard_held: bool,
 	},
-	/// Project selected acknowledged messages again; a dry run unless `--apply`.
+	/// Merge messages of the spool again that the worker has already tried; a dry run unless
+	/// `--apply`.
 	///
-	/// Selects held messages, or with `--include-projected` every matching one
-	/// still in the spool. Can run beside the worker, retention and capture.
+	/// Selects held messages, which could not be merged so far, or with
+	/// `--include-projected` every matching one still in the spool. Can run beside the worker, retention and capture.
 	/// Repeating or interrupting the command is safe; continue a limited or
 	/// interrupted run with `--from` and the reported `next_sequence`.
 	Replay(replay::Options),
@@ -561,13 +570,14 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 	}
 	if matches!(c.command, Command::Init) {
 		init(&c.root)?;
-		println!("initialized {}", c.root.display());
+		println!("Initialized {}", c.root.display());
 		return Ok(());
 	}
 	// The worker looks for itself, and again if storage refuses at first.
 	ensure!(
 		matches!(c.command, Command::Worker(_)) || spool::exists(&c.root)?,
-		"run init first"
+		"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
+		c.root.display()
 	);
 	match c.command {
 		Command::Init
@@ -605,7 +615,11 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			coverage_end,
 			output,
 		} => {
-			ensure!(!output.exists(), "manifest output already exists");
+			ensure!(
+				!output.exists(),
+				"{} already exists; choose another --output",
+				output.display()
+			);
 			let a = download::discover(Artifact {
 				url,
 				kind,
@@ -678,7 +692,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 				download::verified_with_check(&c.root, &a, true, || check_import_interrupt(stop))
 			})
 			.await?;
-			println!("verified {id}");
+			println!("Verified {id}");
 		}
 		Command::Adopt { manifest, input } => {
 			let a: Artifact = load(&manifest)?;
@@ -762,7 +776,10 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			older_than_seconds,
 			discard_held,
 		} => {
-			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
+			ensure!(
+				(1..=100_000).contains(&limit),
+				"--limit must be from 1 to 100000"
+			);
 			let report = retention::cleanup(
 				&c.root,
 				&retention::Cleanup {

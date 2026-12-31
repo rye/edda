@@ -134,7 +134,7 @@ impl ApiAccounts {
 		let exist = ask(proxy, upstream).await.unwrap_or(before);
 		if exist && !before {
 			eprintln!(
-				"edd_ui_refused reason=\"the API has accounts: set accounts = true in [edd-ui]\""
+				"warning: the API has accounts, but this dashboard was started without them, so it refuses all requests for data. Set accounts = true in [edd-ui], and start it again"
 			);
 		}
 		*self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), exist));

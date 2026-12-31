@@ -45,7 +45,7 @@ pub struct ResourceOptions {
 pub async fn connect(database: &str) -> Result<PgConnection> {
 	ensure!(
 		!database.is_empty() && !["postgres", "template0", "template1"].contains(&database),
-		"use a dedicated Eddington resource database"
+		"the database must be Eddington's own, not postgres, template0 or template1"
 	);
 	tokio::time::timeout(
 		Duration::from_secs(3),
@@ -61,8 +61,8 @@ pub async fn connect(database: &str) -> Result<PgConnection> {
 		),
 	)
 	.await
-	.context("resource connection deadline exceeded")?
-	.context("connect to attested acquisition policy database")
+	.context("the database did not answer within 3 seconds")?
+	.context("cannot connect to the database with the resource policy")
 }
 /// Reserves room for a command that will publish its result at `source`.
 ///
@@ -101,7 +101,7 @@ pub async fn begin_with_budget(
 	source: &Path,
 	overall_seconds: Option<u32>,
 ) -> Result<AcquisitionReservation> {
-	let stage=options.resource_staging_dir.as_deref().context("measured acquisition requires --resource-staging-dir beneath the configured staging root; isolated development requires explicit --allow-unmeasured-resources-for-development")?;
+	let stage=options.resource_staging_dir.as_deref().context("--resource-staging-dir is missing: name a new directory below the staging root of the resource policy")?;
 	let guard = match overall_seconds {
 		Some(overall) => {
 			edd_ingestion::begin_renewable_acquisition(
@@ -126,12 +126,20 @@ pub async fn begin_with_budget(
 		}
 	};
 	eprintln!(
-		"resource_acquisition reservation={} ttl_seconds={} reserved_bytes={} failure_retains_reservation=true",
-		guard.id(),
+		"Reserved disk space for {} seconds: {bytes} bytes for unfinished files, and {bytes} bytes for the result. \
+		 The reservation is {}. If the command fails, the reservation stays. Then look for files that were left behind, \
+		 and release it with \"eddington catalog runtime resource-release\".",
 		options.resource_seconds,
-		options.resource_bytes
+		guard.id(),
+		bytes = options.resource_bytes
 	);
 	Ok(guard)
+}
+/// Says that a command works without a reservation, because an option for development allows it.
+pub(crate) fn warn_unmeasured() {
+	eprintln!(
+		"warning: the disk space is neither checked nor reserved, because of --allow-unmeasured-resources-for-development"
+	);
 }
 /// Checks that a reservation is still valid. Without one, there is nothing to check.
 ///

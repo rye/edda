@@ -10,93 +10,121 @@ use std::{
 #[derive(Parser)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[command(
-	about = "Eddington private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
+	about = "The Eddington API server: receives the journals of commanders, and answers questions about them and the galaxy"
 )]
 #[expect(
 	clippy::struct_excessive_bools,
 	reason = "independent switches preserve the established CLI flags"
 )]
 pub(crate) struct Args {
-	/// Local dashboard access without a reader token. Only enable on a trusted network.
+	/// Let everybody who can reach the server use the dashboard without a token. Only turn this
+	/// on in a network that you trust.
 	#[arg(long)]
 	pub(crate) dashboard_trusted_devices: bool,
-	/// Database monitored and maintained by the dashboard (independent of public search).
+	/// PostgreSQL database whose size and maintenance the dashboard shows. Without it, the
+	/// dashboard doesn't show them. It is independent of --galaxy-database.
 	#[arg(long, requires = "dashboard_maintenance_user")]
 	pub(crate) dashboard_database: Option<String>,
-	/// Existing PostgreSQL operator login; no roles or grants are created by the API.
+	/// PostgreSQL login for --dashboard-database. It must exist already: `eddington galaxy
+	/// migrate --dashboard-login` gives it its rights.
 	#[arg(long, requires = "dashboard_database")]
 	pub(crate) dashboard_maintenance_user: Option<String>,
-	/// Optional PostgreSQL host name or address for the dashboard database.
+	/// Host name or address of PostgreSQL for the dashboard database. Without it, PGHOST or a
+	/// local socket.
 	#[arg(long, requires_all = ["dashboard_database", "dashboard_maintenance_user"])]
 	pub(crate) dashboard_database_host: Option<String>,
-	/// Optional PostgreSQL port for the dashboard database.
+	/// Port of PostgreSQL for the dashboard database. Without it, PGPORT or 5432.
 	#[arg(long, requires_all = ["dashboard_database", "dashboard_maintenance_user"], value_parser = clap::value_parser!(u16).range(1..))]
 	pub(crate) dashboard_database_port: Option<u16>,
-	/// Optional read-only EDDN inspector over this galaxy-sync root's acknowledged queue.
+	/// Folder of the EDDN capture and the imports, whose progress the dashboard shows. It is
+	/// only read. Without it, the folder of the EDDN capture in this server, if there is one.
 	#[arg(long)]
 	pub(crate) dashboard_sync_dir: Option<PathBuf>,
-	/// Public galaxy database; uses a separately provisioned restricted reader by default.
+	/// PostgreSQL database for galaxy searches. Without it, there are none.
 	#[arg(long, requires = "galaxy_user")]
 	pub(crate) galaxy_database: Option<String>,
+	/// PostgreSQL login for --galaxy-database. It must exist already, and may only read: see
+	/// docs/GALAXY-SEARCH.md.
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_user: Option<String>,
-	/// Optional PostgreSQL host name or address for the galaxy database.
+	/// Host name or address of PostgreSQL for the galaxy database. Without it, PGHOST or a
+	/// local socket.
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_database_host: Option<String>,
-	/// Optional PostgreSQL port for the galaxy database.
+	/// Port of PostgreSQL for the galaxy database. Without it, PGPORT or 5432.
 	#[arg(long, requires = "galaxy_database", value_parser = clap::value_parser!(u16).range(1..))]
 	pub(crate) galaxy_database_port: Option<u16>,
-	/// Allow a privileged login for galaxy queries, skipping the reader capability audit.
+	/// Accept a login for galaxy searches that may do more than read, for example the owner of
+	/// the database. Without this, such a login is refused.
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_allow_privileged_login: bool,
 	/// Do not count in memory how galaxy searches end and what they cost.
 	#[arg(long)]
 	pub(crate) disable_galaxy_search_metrics: bool,
+	/// Address and port on which the server listens. With the default, only programs on this
+	/// computer can reach it.
 	#[arg(long, default_value = "127.0.0.1:8733")]
 	pub(crate) bind: SocketAddr,
-	/// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.
+	/// PEM file with the certificate for HTTPS. Without it, the server uses HTTP, which is not
+	/// encrypted.
 	#[arg(long, requires = "tls_key_file")]
 	pub(crate) tls_cert_file: Option<PathBuf>,
+	/// PEM file with the private key of the certificate. Only its owner may have access to it.
 	#[arg(long, requires = "tls_cert_file")]
 	pub(crate) tls_key_file: Option<PathBuf>,
+	/// Folder for the commander's journal and the copies of the game's files. No other program
+	/// may write to it.
 	#[arg(long)]
 	pub(crate) data_dir: PathBuf,
-	/// Explicit private SQL commander config. Requires offline prepare-api;
-	/// legacy filesystem-only authority remains the default.
+	/// JSON file that turns on the index of the commander in PostgreSQL. The index must be
+	/// prepared first: see docs/COMMANDER-CHECKPOINTS.md. Without it, the journal is only kept
+	/// in files.
 	#[arg(long)]
 	pub(crate) commander_sql_config: Option<PathBuf>,
-	/// Explicit filesystem replay parser. SQL authorities retain their declared version.
+	/// Version of the rules that read the journal, if the commander has no index in PostgreSQL.
+	/// Without it, version 1, the oldest, which misses some changes of the materials. Commanders
+	/// that paired collectors add get the newest.
 	#[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION)), conflicts_with = "commander_sql_config")]
 	pub(crate) journal_parser_version: Option<u32>,
-	/// Optional source-age policy for private reads. Receipt age never establishes freshness.
+	/// Mark answers about the commander as stale if the game reported their facts longer ago
+	/// than this many seconds. Without it, answers have their age but no such mark.
 	#[arg(long)]
 	pub(crate) private_source_max_age_seconds: Option<std::num::NonZeroU32>,
-	/// Transport-only collector credential. Does not authorize private reads.
+	/// File with the token of the collector, which may only send the journal. `eddington admin
+	/// create-token` makes one.
 	#[arg(long)]
 	pub(crate) token_file: PathBuf,
-	/// Independent private-reader credential for context, inventory, body, opportunities and events.
+	/// File with the token of the programs that read, for example about the commander and the
+	/// events. It must be another token than the collector's.
 	#[arg(
 		long,
 		required_unless_present = "allow_shared_credentials_for_development"
 	)]
 	pub(crate) reader_token_file: Option<PathBuf>,
-	/// Isolated loopback compatibility only: explicitly allow the historical shared collector/reader bearer.
+	/// For tests only: accept the same token for the collector and the programs that read. Only
+	/// with a loopback address in --bind.
 	#[arg(long)]
 	pub(crate) allow_shared_credentials_for_development: bool,
-	/// Independent read-only credential for the minimal cache-interest endpoint.
+	/// File with the token of the cache controller, which may only learn where the commander is.
+	/// Without it, nobody can ask for that alone.
 	#[arg(long)]
 	pub(crate) interest_token_file: Option<PathBuf>,
-	/// Optional private version1 previous-credential overlap document. Maximum grace is 24 hours.
+	/// JSON file with earlier tokens that stay valid for up to 24 hours, while you replace them:
+	/// see docs/HTTP-CREDENTIAL-ROTATION.md.
 	#[arg(long)]
 	pub(crate) credential_overlap_file: Option<PathBuf>,
+	/// ID of the commander.
 	#[arg(long, default_value = "local")]
 	pub(crate) commander_id: String,
-	/// What the dashboard calls this commander. Without it, the ID.
+	/// Name that the dashboard shows for this commander. Without it, the ID.
 	#[arg(long)]
 	pub(crate) commander_name: Option<String>,
+	/// ID of the collector that may send the journal, 1 to 128 characters. You choose it, and
+	/// give the collector the same one.
 	#[arg(long)]
 	pub(crate) collector_id: String,
-	/// Deprecated: speech delivery has moved to the separate edd-events-client.
+	/// No longer supported: the server doesn't start with it. Use `eddington events` to hear
+	/// what happens.
 	#[arg(long)]
 	pub(crate) speak_exploration: bool,
 }
@@ -151,7 +179,7 @@ impl CommanderSettings {
 	pub(crate) fn validate(&self) -> anyhow::Result<()> {
 		ensure!(
 			(1..=128).contains(&self.collector_id.len()),
-			"collector ID must contain 1–128 characters"
+			"collector_id must have 1 to 128 characters"
 		);
 		ensure!(
 			self.name.as_ref().is_none_or(|name| {
@@ -166,7 +194,8 @@ impl CommanderSettings {
 				self.commander_sql_config.is_none()
 					&& (1..=edd_commander_state::MATERIAL_SPEND_PARSER_VERSION).contains(&version)
 			}),
-			"unsupported journal_parser_version, or one beside commander_sql_config"
+			"journal_parser_version must be 1 to {}, and can't be used together with commander_sql_config",
+			edd_commander_state::MATERIAL_SPEND_PARSER_VERSION
 		);
 		Ok(())
 	}

@@ -227,7 +227,7 @@ impl Connections {
 	/// it.
 	fn check(&self) -> Result<()> {
 		if self.leaked(locks::WRITE).unwrap_or(false) {
-			eprintln!("warning: {Leaked}; reopening it");
+			eprintln!("warning: {Leaked}; closing the queue and opening it again");
 			self.release()?;
 		}
 		Ok(())

@@ -1,5 +1,21 @@
 //! Explicit rejected-record recovery.
 use super::{Context, HashSet, MAX_BATCH_RECORDS, Result, Store, Uuid, ensure};
+
+/// The error of a store that somebody has paused. It names the command that ends the
+/// pause.
+#[derive(Debug)]
+pub(crate) struct Paused(String);
+impl std::fmt::Display for Paused {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(
+			f,
+			"the state directory is paused. To end the pause, stop the collector, and start it again after this command: {}",
+			self.0
+		)
+	}
+}
+impl std::error::Error for Paused {}
+
 impl Store {
 	/// Whether somebody paused this store with [`set_paused`](Self::set_paused).
 	#[must_use]
@@ -105,14 +121,12 @@ impl Store {
 	/// Returns an error if the store is not blocked, if `expected` is another ID, or if
 	/// the state cannot be written.
 	pub fn retry_rejections(&mut self, expected: Uuid) -> Result<serde_json::Value> {
-		let report = self
-			.state
-			.rejection
-			.as_ref()
-			.context("no blocked rejection report")?;
+		let report = self.state.rejection.as_ref().context(
+			"the server has not refused anything here, so there is nothing to send again",
+		)?;
 		ensure!(
 			report.id == expected,
-			"rejection report changed; inspect current status"
+			"this is not the ID of the current refusal. Look it up again with \"status\""
 		);
 		let before = self.state.rejection.take();
 		if let Err(error) = self.persist() {
@@ -125,14 +139,22 @@ impl Store {
 	}
 
 	pub(super) fn ensure_unblocked(&self) -> Result<()> {
-		ensure!(
-			!self.state.paused,
-			"collector paused; use eddington collector-admin resume before capture or delivery"
-		);
+		if self.state.paused {
+			return Err(Paused(self.admin_command("resume")).into());
+		}
 		ensure!(
 			self.state.rejection.is_none(),
-			"collector blocked by durable server rejection; inspect with eddington collector-admin status before explicit retry"
+			"nothing more is sent, because the server refused journal lines earlier. To see why, stop the collector and run: {}",
+			self.admin_command("status")
 		);
 		Ok(())
+	}
+
+	/// What to type to use `collector-admin` on this store.
+	pub(crate) fn admin_command(&self, command: &str) -> String {
+		format!(
+			"eddington collector-admin --state-dir \"{}\" {command}",
+			self.directory.display()
+		)
 	}
 }

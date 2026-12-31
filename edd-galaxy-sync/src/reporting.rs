@@ -144,7 +144,8 @@ impl Import {
 			return import;
 		}
 		if import.address.is_none() {
-			import.warn("invalid reporting connection options or canonical root");
+			import
+				.warn("the database address is not valid, or the path of the root cannot be used");
 			return import;
 		}
 		if p.ordinal != 0 {
@@ -256,7 +257,7 @@ impl Import {
 		if success {
 			self.retry = Retry::default();
 			if std::mem::take(&mut self.warned) {
-				eprintln!("galaxy import telemetry: publication recovered");
+				eprintln!("The dashboard gets the progress of the import again");
 			}
 		} else {
 			self.retry.failed(Instant::now());
@@ -338,7 +339,7 @@ impl Import {
 
 	fn warn(&mut self, reason: &str) {
 		if !self.warned {
-			eprintln!("warning: galaxy import telemetry: {reason}");
+			eprintln!("warning: the dashboard does not get the progress of the import: {reason}");
 			self.warned = true;
 		}
 	}
@@ -356,7 +357,7 @@ impl Import {
 			Some(Cause::MissingTable) => {
 				if !self.config.missing.swap(true, Ordering::Relaxed) {
 					eprintln!(
-						"warning: galaxy import telemetry: tables missing; run migrate before the next import"
+						"warning: the dashboard does not get the progress of the import, because its tables are missing; run `eddington galaxy migrate` before the next import"
 					);
 				}
 				self.db = None;
@@ -367,13 +368,13 @@ impl Import {
 				if matches!(cause, Some(Cause::Unreachable | Cause::Protocol)) {
 					self.db = None;
 				}
-				self.warn("publication or restore failed; will retry");
+				self.warn("it could not be written or read; trying again");
 			}
 		}
 	}
 
 	fn timed_out(&mut self) {
-		self.warn("database deadline exceeded; will retry");
+		self.warn("the database took too long; trying again");
 		// A canceled query can leave protocol work queued on this connection.
 		self.db = None;
 	}

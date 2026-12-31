@@ -353,14 +353,14 @@ pub(super) async fn delete_generation(
 		tokio::time::sleep(delay).await;
 	}
 	stored::delete_generation(db, generation).await?;
-	eprintln!("Deleted explorer generation {generation}");
+	eprintln!("Deleted generation {generation} of the map tiles");
 	Ok(true)
 }
 
 pub(super) async fn preflight(db: &mut Connection) -> Result<()> {
 	ensure!(
 		edd_galaxy_store::is_ready(db).await?,
-		"explorer tiles read the galaxy schema, which is missing or out of date; run edd-galaxy-store"
+		"the map tiles are built from the galaxy tables, which are missing or out of date; run `eddington galaxy migrate`"
 	);
 	ensure!(
 		stored::exists(db).await?,

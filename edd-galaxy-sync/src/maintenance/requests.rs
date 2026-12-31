@@ -113,7 +113,7 @@ impl Outcome {
 	pub(super) fn log(self, tier: ArtifactKind, error: Option<&anyhow::Error>) {
 		if let Some(error) = error {
 			eprintln!(
-				"The manual Spansh {tier} request ended as {}: {error:#}",
+				"warning: the requested import of the Spansh {tier} dump ended as {}: {error:#}",
 				self.name()
 			);
 		}
@@ -299,7 +299,7 @@ impl<T: Table> Requests<T> {
 				self.access = Access::Unknown;
 				if !std::mem::replace(&mut self.failing, true) {
 					eprintln!(
-						"Manual Spansh requests are unavailable; retrying beside the schedule: {error:#}"
+						"warning: requests for Spansh dumps cannot be handled; the schedule goes on, and this is tried again: {error:#}"
 					);
 				}
 				Ok(None)
@@ -354,7 +354,9 @@ pub(super) async fn write_status(manual: bool, mut status: impl Write) -> Result
 		Err(error) if !lease_lost(&error) => error,
 		done => return done,
 	};
-	eprintln!("Cannot write the Spansh maintenance status; retrying: {error:#}");
+	eprintln!(
+		"warning: the status of the Spansh maintenance could not be written; trying again: {error:#}"
+	);
 	let second = tokio::time::timeout(RETRY, async {
 		status.reconnect().await?;
 		status.write().await
@@ -362,7 +364,9 @@ pub(super) async fn write_status(manual: bool, mut status: impl Write) -> Result
 	.await;
 	match second.unwrap_or_else(|elapsed| Err(elapsed.into())) {
 		Err(error) if manual && !lease_lost(&error) => {
-			eprintln!("The status of a manual Spansh request was not written: {error:#}");
+			eprintln!(
+				"warning: the status of a requested Spansh import could not be written: {error:#}"
+			);
 			Ok(())
 		}
 		done => done,
@@ -400,7 +404,7 @@ pub(super) fn failed_pass(
 pub(super) fn with_live(result: Result<()>, live: Result<()>) -> Result<()> {
 	match (result, live) {
 		(Err(manual), Err(live)) if manual.is::<ManualPass>() => {
-			eprintln!("{manual:#}");
+			eprintln!("error: {manual:#}");
 			Err(live)
 		}
 		(result, live) => result.and(live),

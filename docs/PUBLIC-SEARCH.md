@@ -223,7 +223,8 @@ Check that every request is one that you want everyone to run, and that nothing 
 private.
 
 The API reads the files and the state of the database every minute. It logs a line that
-starts with `public_search_policy` when the number of requests on offer or a problem changes.
+begins with `Public search` when the number of requests on offer changes, and one that begins
+with `warning: public search` if it can't use the files.
 Requests that ran are among the [search requests](SEARCH-REQUESTS.md). Refused ones are only
 counted, in `load`.
 

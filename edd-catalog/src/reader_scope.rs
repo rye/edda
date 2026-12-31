@@ -70,8 +70,8 @@ fn public_reader_checks(
 /// after [`verify_public_reader`].
 ///
 /// A refused connection looks to the caller like a pool that is busy, because the pool
-/// tries again until the time is up. So the reason goes to standard error, in a line that
-/// starts with `audit_error`.
+/// tries again until the time is up. So the reason goes to standard error, as a warning
+/// that starts with `audit_error`.
 #[must_use]
 pub fn public_reader_pool(
 	options: PgConnectOptions,
@@ -97,7 +97,7 @@ pub fn public_reader_pool(
 					// timeout, so a refusal would look like a busy pool.
 					if let Err(error) = check.verify(db).await {
 						if let Some(cause) = log.failed(&error) {
-							eprintln!("{audit_error}: {cause}");
+							eprintln!("warning: {audit_error}: {cause}");
 						}
 						return Err(sqlx::Error::Protocol(audit_error.into()));
 					}

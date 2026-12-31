@@ -182,7 +182,7 @@ impl Settings {
 		let maintenance = services.maintenance.map(maintenance_config).transpose()?;
 		if args.speak_exploration {
 			bail!(
-				"Speech moved to edd-events-client. Start eddington ingest-api without --speak-exploration, then run eddington events --help for subscriptions and delivery actions."
+				"the API no longer speaks. Remove speak_exploration, and use eddington events to hear what happens: eddington events --help shows how"
 			);
 		}
 		if let Some(public) = &services.public_search {
@@ -214,10 +214,7 @@ impl Settings {
 
 		let network_shutdown = shutdown.clone();
 		let shutdown_services = shutdown_sender.clone();
-		eprintln!(
-			"journal_credentials legacy_shared_development={}",
-			credentials.legacy_shared
-		);
+		credentials.print_sharing();
 		if let Some(galaxy) = &galaxy_db {
 			tokio::spawn(galaxy.clone().keep_marks(shutdown.clone()));
 		}
@@ -432,7 +429,7 @@ impl Opening {
 			let (entry, error) = self.entry(id, settings, credentials).await?;
 			if let Some(error) = &error {
 				eprintln!(
-					"commander {} is unavailable until the API restarts: {}",
+					"error: commander {} is unavailable until you restart the API: {}",
 					entry.id.as_str(),
 					edd_pg_session::safe_cause(error)
 				);
@@ -569,6 +566,9 @@ fn with_accounts(
 	routes
 }
 
+/// How long after a failure the maintenance starts again.
+const MAINTENANCE_RETRY: Duration = Duration::from_secs(30);
+
 type Maintenance = (edd_galaxy_sync::maintenance::Settings, String);
 
 /// Reject invalid settings before serving instead of retrying them forever.
@@ -592,7 +592,7 @@ async fn serve_with_maintenance(
 	let result = serve.await;
 	shutdown.send_replace(true);
 	if let Err(error) = maintenance.await {
-		eprintln!("Spansh maintenance supervisor failed: {error}");
+		eprintln!("error: Spansh maintenance ended unexpectedly: {error}");
 	}
 	result
 }
@@ -619,11 +619,14 @@ async fn supervise_maintenance(
 		match result {
 			Ok(()) => return,
 			Err(_) if *shutdown.borrow() => return,
-			Err(error) => eprintln!("Spansh maintenance stopped: {error:#}"),
+			Err(error) => eprintln!(
+				"warning: Spansh maintenance failed; trying again in {} seconds: {error:#}",
+				MAINTENANCE_RETRY.as_secs()
+			),
 		}
 		tokio::select! {
 			_ = shutdown.wait_for(|stopping| *stopping) => return,
-			() = tokio::time::sleep(Duration::from_secs(30)) => {}
+			() = tokio::time::sleep(MAINTENANCE_RETRY) => {}
 		}
 	}
 }
@@ -668,14 +671,15 @@ fn bind_listener(address: std::net::SocketAddr, https: bool) -> Result<tokio::ne
 			backlog: 16,
 			reuse_address_on_unix: true,
 		},
-	)?;
+	)
+	.with_context(|| format!("cannot listen on {address}"))?;
 	eprintln!(
-		"Eddington journal prototype listening on {} ({})",
+		"Eddington API listening on {} ({})",
 		listener.local_addr()?,
 		if https {
 			"HTTPS"
 		} else {
-			"HTTP; use TLS for protected transport"
+			"HTTP, which is not encrypted"
 		}
 	);
 	Ok(listener)

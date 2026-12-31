@@ -131,7 +131,8 @@ $Config = "$env:LOCALAPPDATA\Eddington\collector.toml"
 The nonexistent token file is deliberate. If `state_dir` is wrong, the collector
 stops there instead of starting a new stream.
 
-Expect `collector paused; pending=N`, with the `pending_records` value you saved.
+Expect `The collector is paused and sends nothing`, with the `pending_records` value
+you saved.
 A credential file error means that `state_dir` does not name the paused state.
 Correct it and repeat the check. This check does not test the token, the
 `collector_id`, the journal path or the connection.
@@ -177,7 +178,7 @@ instead of the shared token file.
    ```
 
 3. Open the page on any device, sign in, enter the code and approve the collector.
-   The program says `paired` and exits.
+   The program says `The collector is paired` and exits.
 4. Start the collector as usual, without `--pair`. You can remove `token_file` from
    the configuration.
 
@@ -198,7 +199,7 @@ directory belongs to.
 commander that the server doesn't have yet waits:
 
 ```text
-commander Jameson (F1234567) is new; its journal stays here until you accept it at https://app.example.com/account
+Commander Jameson (F1234567) is new. Their journal stays on this PC until you accept them at https://app.example.com/account
 ```
 
 Its lines stay in the game's journal files, so don't delete those. The state directory
@@ -223,14 +224,14 @@ pairing if several commanders share the journal folder: it would mix them.
 The collector removes a line from its queue only after the server confirms it:
 
 ```text
-collector ready; stream=STREAM_ID, pending=N
-delivery durable through sequence N; pending=0
-companion delivered: Market.json
+The collector is ready. Stream ID: STREAM_ID. Journal lines waiting to be sent: N
+The server has stored all journal lines up to number N. Still waiting to be sent: 0
+The server has stored Market.json
 ```
 
-The `stream` value must equal the saved `stream_id`. Delivery lines appear only
+The stream ID must equal the saved `stream_id`. The other lines appear only
 when there is something to send, so play until the game writes new journal lines.
-`sending` alone is not an acknowledgement.
+`Sending` alone is not an acknowledgement.
 
 To check the saved state, stop the collector and run `collector-admin status`
 again. Expect the same `collector_id` and `stream_id`, a `next_sequence` that is
@@ -254,8 +255,8 @@ server refuses, and loses the unsent lines. Do not edit snapshots or change
 | `409` | The server is enrolled with another stream. Check that `server` and `state_dir` are the original ones. |
 | `state directory belongs to another collector ID` | `collector_id` or `state_dir` is wrong. Use the saved values. |
 | `another collector is using this state directory` | Stop the other collector. |
-| `collector blocked by durable server rejection` | Follow the steps below. |
-| `companion upload returned ...` with another status | The server may be too old for companion files. Upgrade it, or use `--no-companion-files` until then. |
+| `the server refused ... journal lines`, or `refused journal lines earlier` | Follow the steps below. |
+| `the server refused` a file such as `Market.json`, with another status | The server may be too old for companion files. Upgrade it, or use `--no-companion-files` until then. |
 
 If the values are right and the conflict remains, stop the collector. Give the
 server operator the `collector-admin status` output, which contains no journal
@@ -306,7 +307,7 @@ and the local `next_sequence` counter alone cannot prove server continuity.
    match the certificate. Add `ca_file` if a private authority issued it.
    Remove `allow_insecure_http` and any `--allow-insecure-http` flag.
 4. [Check acknowledgements](#check-acknowledgements) after a new journal line.
-   The first new `delivery durable through sequence N` must show at least the
+   The first new `stored all journal lines up to number N` must show at least the
    saved `next_sequence`. If it falls short, stop immediately. Preserve both
    server archives and current collector state for reconciliation. Do not
    switch back to a stale server or restore an earlier collector snapshot.

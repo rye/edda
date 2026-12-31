@@ -129,6 +129,7 @@ pub mod commander_lifecycle;
 pub mod commander_operator;
 pub mod commander_parser;
 pub mod operator;
+mod operator_file;
 mod storage;
 pub use storage::storage;
 const MIGRATION: &str = include_str!("../../migrations/0015_runtime_role_binding.sql");

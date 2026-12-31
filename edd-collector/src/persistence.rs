@@ -85,11 +85,13 @@ impl Store {
 	pub fn open_existing(directory: &Path) -> Result<Self> {
 		ensure!(
 			directory.is_dir(),
-			"existing collector state directory required"
+			"the state directory {} does not exist",
+			directory.display()
 		);
 		ensure!(
 			!snapshots(directory)?.is_empty(),
-			"existing collector snapshot required"
+			"{} is not the state directory of a collector, because it has no saved state",
+			directory.display()
 		);
 		Self::open(directory)
 	}
@@ -113,7 +115,7 @@ impl Store {
 		}
 		ensure!(
 			!self.is_paused(),
-			"collector paused; resume before changing enrollment"
+			"a paused collector cannot get another ID. Resume it first"
 		);
 		ensure!(
 			self.state.next_sequence == 1

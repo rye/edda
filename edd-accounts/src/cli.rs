@@ -14,22 +14,28 @@ use std::{
 const USAGE: &str = "\
 usage: eddington accounts [--config PATH] <command>
 
-  install [--login NAME]         create or update the accounts schema, and let the
-                                 API's login use it. Needs DATABASE_URL, for the
-                                 login that owns the database
+  install [--login NAME]         create or update the tables for accounts, and let
+                                 the API's login use them: NAME, or else the one
+                                 in the settings. Needs DATABASE_URL, for the login
+                                 that owns the database
   add <email> <name> [--admin]   create an account and print its enrollment link
-  link <email>                   print a new enrollment link, which replaces an
-                                 unused one. Using it ends the account's sessions
+  link <email>                   print a new enrollment link. An older one stops
+                                 working, unless it was sent by email. Using the
+                                 new one ends the account's sessions and its other
+                                 links
   list                           show the accounts
-  disable <email>                refuse sign-in and end the account's sessions
+  disable <email>                refuse sign-in, and end the account's sessions and
+                                 unused links
   enable <email>                 allow sign-in again
   make-admin <email>             let the account manage everything
   remove-admin <email>           make it an ordinary account again
-  sign-out <email>               end the account's sessions
+  sign-out <email>               end the account's sessions and unused links
   history                        show the latest changes to accounts
 
-Run it with sudo on the server. It reads [edd-ingest-api.accounts] from the shared
-configuration, and connects as the API does, or with DATABASE_URL if that is set.
+Run it with sudo on the server. It reads the table [edd-ingest-api.accounts] of the
+configuration file: the one after --config, or else the one in EDDINGTON_CONFIG, or else
+the nearest eddington.toml in this folder or one above. It connects to the database as
+the API does, or with DATABASE_URL if that is set.
 An enrollment link works once, for one day. Whoever has it can sign in, so send it
 privately.";
 
@@ -80,13 +86,13 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 		let login = match login {
 			[] => config(path.as_deref())?.1.user,
 			["--login", login] => (*login).to_owned(),
-			_ => bail!("{USAGE}"),
+			_ => bail!("unknown command, or wrong arguments for it\n\n{USAGE}"),
 		};
 		let url = url.context(
 			"set DATABASE_URL to the database of the accounts, with the login that owns it",
 		)?;
 		install(&mut operator::connect(&url).await?, &login).await?;
-		println!("accounts schema is ready for {login}");
+		println!("The accounts are set up, and the API's login {login} can use them");
 		return Ok(());
 	}
 	let (path, config) = config(path.as_deref())?;
@@ -127,15 +133,15 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 		}
 		["disable", email] => {
 			change(&mut db, email, PersonChange::Disable).await?;
-			println!("disabled {email}");
+			println!("{email} is signed out and can no longer sign in");
 		}
 		["enable", email] => {
 			change(&mut db, email, PersonChange::Enable).await?;
-			println!("enabled {email}");
+			println!("{email} can sign in again");
 		}
 		["make-admin", email] => {
 			change(&mut db, email, PersonChange::MakeAdmin).await?;
-			println!("{email} is an administrator");
+			println!("{email} is an administrator now");
 		}
 		["remove-admin", email] => {
 			change(&mut db, email, PersonChange::RemoveAdmin).await?;
@@ -143,7 +149,7 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 		}
 		["sign-out", email] => {
 			let ended = change(&mut db, email, PersonChange::SignOut).await?;
-			println!("ended {ended} sessions of {email}");
+			println!("{email} is signed out. Sessions ended: {ended}");
 		}
 		["history"] => {
 			for row in operator::history(&mut db).await? {
@@ -157,7 +163,7 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 				);
 			}
 		}
-		_ => bail!("{USAGE}"),
+		_ => bail!("unknown command, or wrong arguments for it\n\n{USAGE}"),
 	}
 	Ok(())
 }
@@ -187,7 +193,7 @@ fn split(mut input: impl Iterator<Item = OsString>) -> Result<(Option<PathBuf>, 
 
 /// The settings, and the absolute path of the file they came from.
 fn config(path: Option<&Path>) -> Result<(PathBuf, Config)> {
-	let missing = "the shared configuration has no [edd-ingest-api.accounts] table";
+	let missing = "found no configuration file with the table [edd-ingest-api.accounts]";
 	let (path, mut api) =
 		edd_config::shared_application("edd-ingest-api", path)?.context(missing)?;
 	let config: Config = api

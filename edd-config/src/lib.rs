@@ -699,7 +699,7 @@ fn config_command<T: Parser>(profile: bool) -> clap::Command {
 				.long("config")
 				.value_name("PATH")
 				.global(profile)
-				.help("Shared or per-application TOML file (overrides EDDINGTON_CONFIG)"),
+				.help("Configuration file. Without it, the one in EDDINGTON_CONFIG, or else the nearest eddington.toml in this folder or one above"),
 		)
 		.arg(
 			Arg::new("no_config")
@@ -707,9 +707,9 @@ fn config_command<T: Parser>(profile: bool) -> clap::Command {
 				.global(profile)
 				.action(ArgAction::SetTrue)
 				.help(if profile {
-					"Disable automatic local config and profile loading"
+					"Read no configuration file, and a connection profile only with --profile"
 				} else {
-					"Disable automatic local config loading"
+					"Read no configuration file"
 				}),
 		);
 	if profile {
@@ -718,7 +718,7 @@ fn config_command<T: Parser>(profile: bool) -> clap::Command {
 				.long("profile")
 				.value_name("PATH")
 				.global(true)
-				.help("Shared Eddington connection profile"),
+				.help("File with servers and token files that several programs share. Without it, the one in EDDINGTON_PROFILE, or else the configuration file"),
 		);
 	}
 	command

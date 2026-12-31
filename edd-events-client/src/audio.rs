@@ -27,6 +27,9 @@ const MAX_PENDING: usize = 64;
 const MAX_LEDGER: usize = 4096;
 #[cfg(any(test, target_os = "macos"))]
 const AUDIO_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(any(test, target_os = "macos"))]
+const NOT_SPOKEN: &str =
+	"warning: macOS could not speak an announcement. The next one is tried as usual";
 
 #[derive(Clone, Debug)]
 pub(crate) struct Utterance {
@@ -238,7 +241,7 @@ impl Ledger {
 			return Ok(Self::default());
 		}
 		if fs::metadata(path)?.len() > 1024 * 1024 {
-			bail!("audio ledger exceeds limit");
+			bail!("the file audio-ledger.json in the state directory is too large");
 		}
 		let mut ledger: Self = serde_json::from_slice(&fs::read(path)?)?;
 		ledger.trim();
@@ -271,7 +274,7 @@ impl Audio {
 		#[cfg(not(target_os = "macos"))]
 		{
 			let _ = (ledger_path, max_age, min_seconds, words_per_minute);
-			bail!("--speak currently requires macOS");
+			bail!("--speak works on macOS only");
 		}
 	}
 
@@ -336,7 +339,9 @@ impl Audio {
 					ledger.attempted.push_back(item.id.clone());
 					ledger.trim();
 					if persist(&path, &ledger).is_err() {
-						eprintln!("event audio disabled: ledger unavailable");
+						eprintln!(
+							"warning: speech is off from now on, because audio-ledger.json cannot be written in the state directory. Events are still printed"
+						);
 						break;
 					}
 					last_attempt = Some(Instant::now());
@@ -359,12 +364,12 @@ impl Audio {
 							Ok(false) => continuation = Continuation::default(),
 							Err(_) => {
 								continuation = Continuation::default();
-								eprintln!("event audio unavailable");
+								eprintln!("{NOT_SPOKEN}");
 							}
 						}
 					} else {
 						continuation = Continuation::default();
-						eprintln!("event audio unavailable");
+						eprintln!("{NOT_SPOKEN}");
 					}
 				}
 				if let Ok(mut state) = worker.pending.lock() {

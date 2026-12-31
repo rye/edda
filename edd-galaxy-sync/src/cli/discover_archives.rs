@@ -31,13 +31,17 @@ pub(crate) struct Args {
 pub(super) async fn run(args: &Args) -> Result<()> {
 	ensure!(
 		args.from < args.until && args.until - args.from <= chrono::Duration::days(31),
-		"range must be 1..31 days (until exclusive)"
+		"--until must be after --from, and at most 31 days later"
 	);
 	ensure!(
 		args.until <= chrono::Utc::now().date_naive(),
-		"only finalized dates before today; current-day gap remains partial"
+		"--until must not be later than today (UTC), because the archives of today are not complete yet"
 	);
-	ensure!(!args.output.exists(), "output already exists");
+	ensure!(
+		!args.output.exists(),
+		"{} already exists; choose another --output",
+		args.output.display()
+	);
 	let mut list = Vec::new();
 	let mut day = args.from;
 	while day < args.until {

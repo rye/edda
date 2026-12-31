@@ -38,7 +38,7 @@ struct Args {
 }
 #[derive(Parser)]
 #[command(
-	about = "Prepare a bounded partial EDSM region with attested resource admission; no journals or public catalog writes"
+	about = "Download the systems around a system from EDSM, and write an extract for each. It does not change the catalog"
 )]
 struct Cli {
 	/// Database with the resource policy.
@@ -116,7 +116,7 @@ impl Api<'_> {
 		acquisition::check(self.guard)?;
 		ensure!(
 			response.status().is_success(),
-			"public source {path} returned HTTP {}; preparation aborted",
+			"EDSM answered {path} with HTTP {}; no region was written",
 			response.status()
 		);
 		ensure!(
@@ -252,11 +252,11 @@ struct Stage<'a> {
 fn validate_args(args: &Args) -> Result<()> {
 	ensure!(
 		args.radius_ly.is_finite() && (0.0..=100.0).contains(&args.radius_ly),
-		"radius must be 0..100 ly (EDSM API limit)"
+		"--radius-ly must be from 0 to 100, which is the limit of EDSM"
 	);
 	ensure!(
 		(1..=64).contains(&args.max_systems),
-		"max-systems must be 1..64"
+		"--max-systems must be from 1 to 64"
 	);
 	Ok(())
 }
@@ -370,7 +370,8 @@ where
 	acquisition::check(guard)?;
 	ensure!(
 		edd_files::entry_absent(&args.output_dir)?,
-		"output exists; refusing overwrite"
+		"the output directory {} already exists; choose a new name",
+		args.output_dir.display()
 	);
 	let mut staging = Staging::beside(&args.output_dir, stage_path, "region")?;
 	let mut written = Written { guard, bytes: 0 };
@@ -411,7 +412,7 @@ where
 	acquisition::check(guard)?;
 	ensure!(
 		edd_files::entry_absent(&args.output_dir)?,
-		"output appeared during preparation; refusing overwrite"
+		"the output directory was created by another program in the meantime; it is not overwritten"
 	);
 	staging.publish(&args.output_dir)?;
 	#[cfg(unix)]
@@ -459,7 +460,7 @@ pub async fn prepare_region_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			&& url.password().is_none()
 			&& url.query().is_none()
 			&& url.fragment().is_none(),
-		"public source URL must omit credentials/query/fragment"
+		"--source-server must be an address without a user name, password, query or fragment"
 	);
 	let loopback = url.host_str().is_some_and(|h| {
 		h == "localhost"
@@ -469,11 +470,11 @@ pub async fn prepare_region_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	ensure!(
 		url.scheme() == "https"
 			|| (loopback && url.scheme() == "http" && allow_source_loopback_http_for_development),
-		"public acquisition requires HTTPS; loopback HTTP fixtures require explicit transport opt-in"
+		"--source-server must begin with https://; only a server on this computer can use HTTP, with --allow-source-loopback-http-for-development"
 	);
 	let mut api = Api::new(&source_server)?;
 	let report = if resources.allow_unmeasured_resources_for_development {
-		eprintln!("resource_acquisition development=true measured=false");
+		acquisition::warn_unmeasured();
 		prepare_controlled(&region, &mut api, None, || async { Ok(()) }).await?
 	} else {
 		let deadline = Instant::now() + Duration::from_secs(u64::from(resources.resource_seconds));

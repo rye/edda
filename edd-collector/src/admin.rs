@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 #[derive(Parser)]
 #[command(
-	about = "Inspect a stopped collector's transport diagnostics or authorize an exact retained retry"
+	about = "Look at a stopped collector, pause it, or let it send again what the server refused"
 )]
 struct Args {
 	/// The state directory of the collector: the same as its --state-dir. If a paired

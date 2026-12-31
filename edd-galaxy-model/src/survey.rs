@@ -220,7 +220,12 @@ impl Survey {
 	}
 }
 
-const USAGE: &str = "usage: eddington galaxy-survey spansh|eddn < one JSON object per line";
+const USAGE: &str = "\
+usage: eddington galaxy-survey spansh|eddn < FILE
+
+Reads records of a Spansh dump, or EDDN messages, from standard input, with one JSON object
+on each line. Prints how much of each kind Eddington found in them, which values and fields
+it does not know, and which lines it could not read. Nothing is stored.";
 
 /// Reads whole lines, about [`BATCH_BYTES`] at a time.
 fn batches(input: &mut impl BufRead, mut send: impl FnMut(Vec<u8>) -> Result<()>) -> Result<()> {

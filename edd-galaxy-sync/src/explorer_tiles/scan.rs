@@ -96,7 +96,9 @@ pub(super) async fn read_range(
 			}
 			Err(_) if end - start > 1 && cause == Some(Cause::Canceled) => {
 				end = start + (end - start) / 2;
-				eprintln!("Explorer range read timed out; retrying blocks {start}..{end}");
+				eprintln!(
+					"Map tiles: reading the systems took too long; reading the smaller block range {start}..{end} instead"
+				);
 			}
 			Err(error)
 				if retries < MAX_RETRIES
@@ -104,7 +106,7 @@ pub(super) async fn read_range(
 			{
 				retries += 1;
 				eprintln!(
-					"Retrying explorer range {start}..{end} ({retries}/{MAX_RETRIES}): {error:#}"
+					"warning: map tiles: the block range {start}..{end} could not be read; trying again, {retries} of {MAX_RETRIES}: {error:#}"
 				);
 				tokio::time::sleep(Duration::from_millis(250 << retries)).await;
 			}

@@ -208,7 +208,10 @@ pub(crate) struct NewSession<'a> {
 
 /// Logs the kind of failure without values or credentials.
 fn unavailable(error: sqlx::Error) -> Failure {
-	eprintln!("account_database_error cause={}", safe_cause(&error.into()));
+	eprintln!(
+		"warning: cannot use the accounts database: {}",
+		safe_cause(&error.into())
+	);
 	Failure::Unavailable
 }
 

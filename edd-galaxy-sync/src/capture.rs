@@ -15,7 +15,11 @@ pub(crate) async fn guarded_listen(url: Option<String>, config: edd_eddn::Config
 			"reading the spool configuration",
 			signals.recv(),
 			async || {
-				ensure!(spool::exists(&root)?, "run init first");
+				ensure!(
+					spool::exists(&root)?,
+					"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
+					root.display()
+				);
 				let limit = StorageLimit::load(&root)?;
 				Ok(limit.disk_floor.is_some()
 					|| (url.is_some() && root.join(CONFIG_FILE).try_exists()?))
@@ -84,7 +88,7 @@ pub(crate) async fn budgeted_capture(
 				"capture budget mode changed during admission; operator restart required"
 			);
 			delay = budget::next_delay(&r, interval);
-			eprintln!("capture budget: {r}");
+			eprintln!("The storage budget lets EDDN capture go on: {r}");
 		}
 	};
 	// The caller owns the capture lifecycle after admission.

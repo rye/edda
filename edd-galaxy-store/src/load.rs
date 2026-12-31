@@ -456,11 +456,16 @@ fn work(
 				Ok(report) if report.position.is_some() => reports.push(report),
 				Ok(report) => {
 					loaded.rejected += 1;
-					eprintln!("batch {number}: system {} has no position", report.address);
+					eprintln!(
+						"warning: batch {number}: left out system {}, because it has no position",
+						report.address
+					);
 				}
 				Err(error) => {
 					loaded.rejected += 1;
-					eprintln!("batch {number}: {error:#}");
+					eprintln!(
+						"warning: batch {number}: left out a record that cannot be read: {error:#}"
+					);
 				}
 			}
 		}

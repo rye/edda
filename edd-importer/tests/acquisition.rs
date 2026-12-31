@@ -146,7 +146,7 @@ async fn extraction_and_registration_require_measurement_and_preserve_owned_clea
 	)
 	.await?;
 	ensure!(
-		!String::from_utf8_lossy(&failure.stderr).contains("open source artifact")
+		!String::from_utf8_lossy(&failure.stderr).contains("cannot open the source file")
 			&& !outside.exists()
 			&& !stage.exists()
 			&& count(&mut admin, "resource_reservation").await? == 0

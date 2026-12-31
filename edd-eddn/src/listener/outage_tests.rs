@@ -181,14 +181,15 @@ impl Fixture {
 			.filter_map(|event| event["detail"].as_str())
 			.find_map(|detail| detail.strip_prefix("abandoned at shutdown: "))
 			.context("no abandoned messages reported")?;
-		let count = |name: &str| -> Result<u64> {
-			Ok(detail
-				.split_whitespace()
-				.find_map(|field| field.strip_prefix(name))
-				.context("missing count")?
-				.parse()?)
+		let numbers = detail
+			.split(|c: char| !c.is_ascii_digit())
+			.filter(|number| !number.is_empty())
+			.map(str::parse)
+			.collect::<Result<Vec<u64>, _>>()?;
+		let [queued, _bytes, pending] = numbers[..] else {
+			anyhow::bail!("expected three counts in {detail:?}");
 		};
-		Ok(count("queued=")? + count("pending_batch=")?)
+		Ok(queued + pending)
 	}
 
 	fn status(&self) -> Result<Value> {

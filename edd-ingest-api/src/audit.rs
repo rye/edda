@@ -18,15 +18,19 @@ use std::{
 
 #[derive(Parser)]
 #[command(
-	about = "Compare calculated engineering materials with later snapshots in copied journals; read-only, no SQL or network"
+	about = "Check how Eddington counts engineering materials: compare its numbers with the lists that the game writes into the journal. Changes nothing, and needs no server"
 )]
 struct Args {
+	/// Folder with copies of the journal files, Journal.*.log.
 	#[arg(long)]
 	journal_dir: PathBuf,
+	/// Give up if the files have more lines than this.
 	#[arg(long, default_value_t=100_000, value_parser=clap::value_parser!(u64).range(1..=5_000_000))]
 	max_records: u64,
+	/// Give up if the files have more bytes than this.
 	#[arg(long, default_value_t=64*1024*1024, value_parser=clap::value_parser!(u64).range(1..=1_099_511_627_776))]
 	max_source_bytes: u64,
+	/// How many differences to show in detail, from 0 to 100.
 	#[arg(long, default_value_t=20, value_parser=clap::value_parser!(u32).range(0..=100))]
 	max_samples: u32,
 }
@@ -41,12 +45,12 @@ fn journal_files(directory: &std::path::Path) -> Result<Vec<PathBuf>> {
 		{
 			ensure!(
 				entry.file_type()?.is_file(),
-				"journal input must be a regular file"
+				"something named like a journal file is not a regular file"
 			);
 			files.push(entry.path());
 			ensure!(
 				files.len() <= 4096,
-				"journal file count exceeds audit bound"
+				"the folder has more than 4,096 journal files"
 			);
 		}
 	}
@@ -214,11 +218,12 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 				.ok_or_else(|| anyhow::anyhow!("source byte counter overflow"))?;
 			ensure!(
 				source_bytes <= args.max_source_bytes,
-				"source bytes exceed audit bound"
+				"the journal files have more than {} bytes, the limit of --max-source-bytes",
+				args.max_source_bytes
 			);
 			ensure!(
 				size <= MAX_RECORD_BYTES,
-				"journal record exceeds audit bound"
+				"a line of the journal has more than {MAX_RECORD_BYTES} bytes"
 			);
 			if !raw.ends_with(b"\n") {
 				partial_tail_bytes += size as u64;
@@ -226,7 +231,8 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 			}
 			ensure!(
 				checkpoint.processed_through() < args.max_records,
-				"records exceed audit bound"
+				"the journal files have more than {} lines, the limit of --max-records",
+				args.max_records
 			);
 			let sequence = checkpoint.processed_through() + 1;
 			let parsed = serde_json::from_slice::<Value>(&raw).ok();

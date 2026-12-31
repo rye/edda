@@ -56,7 +56,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	);
 	ensure!(
 		ledger || !schema,
-		"untracked galaxy schema; refusing to adopt existing objects"
+		"the database has a schema edda_galaxy that Eddington did not create; nothing was changed"
 	);
 	// Requests of running programs would queue behind a statement that waits for a table.
 	sqlx::raw_sql("SET LOCAL lock_timeout = '5s'")

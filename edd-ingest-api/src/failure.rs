@@ -19,7 +19,18 @@ pub(crate) fn fail(kind: FailureKind, code: &'static str) -> Failure {
 }
 /// Prints the cause that a fixed code hides from the client.
 pub(crate) fn log_cause(code: &str, error: impl Into<anyhow::Error>) {
-	eprintln!("{code}: {}", edd_pg_session::safe_cause(&error.into()));
+	warn(
+		&format!("a request failed with the error \"{code}\""),
+		error,
+	);
+}
+/// Prints what could not be done, and why. `what` is a sentence for the operator, without
+/// anything private.
+pub(crate) fn warn(what: &str, error: impl Into<anyhow::Error>) {
+	eprintln!(
+		"warning: {what}: {}",
+		edd_pg_session::safe_cause(&error.into())
+	);
 }
 /// The service is unavailable because of an error whose cause only the log gets.
 pub(crate) fn unavailable(code: &'static str, error: impl Into<anyhow::Error>) -> Failure {

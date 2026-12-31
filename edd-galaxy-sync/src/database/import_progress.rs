@@ -75,7 +75,7 @@ async fn classify(db: &mut Connection) -> Result<Vec<Row>> {
 			.await?;
 	ensure!(
 		exists,
-		"edda_galaxy.import_progress is missing; run migrate"
+		"the table edda_galaxy.import_progress is missing; run `eddington galaxy migrate`"
 	);
 	let status: Option<String> = if sqlx::query_scalar::<_, bool>(
 		"SELECT to_regclass('edda_galaxy.maintenance_status') IS NOT NULL",
@@ -111,7 +111,10 @@ pub(crate) async fn prune(
 	apply: bool,
 ) -> Result<Value> {
 	ensure!((1..=10_000).contains(&samples), "samples must be 1..10000");
-	ensure!((1..=1_000_000).contains(&limit), "limit must be 1..1000000");
+	ensure!(
+		(1..=1_000_000).contains(&limit),
+		"--limit must be from 1 to 1000000"
+	);
 	let mut remaining = limit;
 	let mut sources = Vec::new();
 	for (root, scope_hash, source, classification, first, last, count) in classify(db).await? {

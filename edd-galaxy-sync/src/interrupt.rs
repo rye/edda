@@ -71,13 +71,13 @@ pub(crate) async fn finish_work<T>(
 		biased;
 		signal = shutdown => {
 			stop.store(true, Ordering::Relaxed);
-			eprintln!("{operation} shutdown requested; waiting for active work");
+			eprintln!("{operation} shutdown requested; finishing the current step first");
 			let result = if hosted {
 				work.await
 			} else if let Ok(result) = tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
 				result
 			} else {
-				eprintln!("{operation} shutdown timed out after 30 seconds; resume from the last published checkpoint");
+				eprintln!("error: {operation} did not finish the current step within 30 seconds, so it ends now. Run the command again to go on from the last checkpoint");
 				// Dropping the runtime would wait for the blocking worker.
 				std::process::exit(124);
 			};
@@ -93,7 +93,7 @@ pub(crate) struct ImportInterrupted;
 
 impl std::fmt::Display for ImportInterrupted {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("import interrupted; durable checkpoint retained")
+		f.write_str("interrupted before the work was complete; run the command again to go on")
 	}
 }
 

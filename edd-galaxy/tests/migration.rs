@@ -71,7 +71,11 @@ async fn the_schema_is_created_once_and_checked_afterwards() -> Result<()> {
 	raw_sql("CREATE SCHEMA edda_galaxy")
 		.execute(&mut other)
 		.await?;
-	assert!(refusal(&mut other).await.contains("untracked"));
+	assert!(
+		refusal(&mut other)
+			.await
+			.contains("that Eddington did not create")
+	);
 	pg.stop().await
 }
 

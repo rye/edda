@@ -149,7 +149,7 @@ async fn stream(
 	let _cancel = Cancel(source.canceller());
 	let handle = tokio::runtime::Handle::current();
 	eprintln!(
-		"Streaming {} compressed bytes. Replaying committed batches is safe.",
+		"Downloading and loading the dump of the whole galaxy, {} compressed bytes. If this is interrupted, run the same command again; it skips what is stored",
 		pin.manifest.bytes
 	);
 	let identity = pin.identity()?;
@@ -167,7 +167,7 @@ async fn stream(
 			result = &mut work => break result??,
 			() = tokio::time::sleep(Duration::from_secs(30)) => {
 				let batches = stored::batches(db).await?;
-				eprintln!("Full sync: {batches} batches committed");
+				eprintln!("Full sync: {batches} batches are stored");
 			}
 		}
 	};
@@ -230,7 +230,7 @@ pub(super) async fn stopped(rx: &mut watch::Receiver<bool>) -> io::Result<()> {
 
 pub(super) fn setup_failure(error: anyhow::Error, drain: Result<()>) -> anyhow::Error {
 	if let Err(failure) = drain {
-		eprintln!("EDDN capture also failed while draining: {failure:#}");
+		eprintln!("error: EDDN capture also failed while it was stopping: {failure:#}");
 	}
 	error
 }
@@ -317,7 +317,7 @@ pub(super) async fn supervise(
 		// A finished mirror can drain the queue and reconcile rolling dumps
 		// during a network outage. A first load must wait for live capture.
 		if !guard.root.join(RECEIPT).try_exists()? || !spansh_chain::State::exists(&guard.root)? {
-			eprintln!("Waiting for the EDDN subscription before starting full sync");
+			eprintln!("Waiting for the connection to EDDN before loading the dump");
 			while !status.snapshot().connected {
 				tokio::time::sleep(Duration::from_millis(100)).await;
 			}

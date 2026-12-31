@@ -252,7 +252,7 @@ impl Tunnel {
 			status == reqwest::StatusCode::OK || status == reqwest::StatusCode::NO_CONTENT,
 			"reader rejected; check the private reader credential"
 		);
-		eprintln!("ingest-api ready, reader verified");
+		eprintln!("The API is ready and accepts the reader token");
 		Ok(())
 	}
 

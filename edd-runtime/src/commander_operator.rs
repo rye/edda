@@ -78,18 +78,14 @@
 //! limits.validate()?;
 //! # Ok::<(), anyhow::Error>(())
 //! ```
+use crate::operator_file::read;
 use anyhow::{Result, ensure};
 use clap::Subcommand;
 use edd_commander::{CommanderProfile, CommanderRoles};
 use edd_commander_state::REDUCER_VERSION;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{
-	fs::File,
-	io::Read,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 /// A command for the index of a commander's journal.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -244,15 +240,6 @@ pub enum Command {
 		expected_active: Option<String>,
 	},
 }
-fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
-	let mut bytes = vec![];
-	File::open(path)?.take(16385).read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() <= 16384,
-		"commander configuration document exceeds16KiB"
-	);
-	Ok(serde_json::from_slice(&bytes)?)
-}
 /// Makes the connection work with the commander that the operator named. A
 /// command that expects a profile or an authority names the commander too.
 async fn choose(db: &mut PgConnection, named: Option<&str>, command: &Command) -> Result<()> {
@@ -272,7 +259,7 @@ async fn choose(db: &mut PgConnection, named: Option<&str>, command: &Command) -
 		Command::RebindPhysical {
 			expected_authority_file,
 			..
-		} => Some(read::<edd_commander::ApiAuthority>(expected_authority_file.clone())?.profile_id),
+		} => Some(read::<edd_commander::ApiAuthority>(expected_authority_file)?.profile_id),
 		_ => None,
 	};
 	if let (None, Some(profile_id)) = (named, expected) {
@@ -290,7 +277,7 @@ async fn list(db: &mut PgConnection) -> Result<Value> {
 async fn setup_several(
 	db: &mut PgConnection,
 	archive_dir: &Path,
-	limits_file: PathBuf,
+	limits_file: &Path,
 ) -> Result<Value> {
 	crate::audit_commander_profile(db).await?;
 	let limits = read(limits_file)?;
@@ -301,8 +288,8 @@ async fn setup_several(
 async fn configure(
 	db: &mut PgConnection,
 	named: Option<&str>,
-	profile_file: PathBuf,
-	role_file: Option<PathBuf>,
+	profile_file: &Path,
+	role_file: Option<&Path>,
 ) -> Result<Value> {
 	let profile: CommanderProfile = read(profile_file)?;
 	ensure!(
@@ -337,13 +324,13 @@ pub async fn execute(
 		Command::SetupSeveral {
 			archive_dir,
 			limits_file,
-		} => setup_several(db, &archive_dir, limits_file).await,
+		} => setup_several(db, &archive_dir, &limits_file).await,
 		Command::Parser { command } => crate::commander_parser::execute(db, command).await,
 		Command::Lifecycle { command } => crate::commander_lifecycle::execute(db, command).await,
 		Command::Configure {
 			profile_file,
 			role_file,
-		} => configure(db, named, profile_file, role_file).await,
+		} => configure(db, named, &profile_file, role_file.as_deref()).await,
 		Command::Audit => Ok(serde_json::to_value(
 			crate::audit_commander_profile(db).await?,
 		)?),
@@ -388,8 +375,8 @@ pub async fn execute(
 			expected_backup_id,
 			limits_file,
 		} => {
-			let expected: edd_commander::ApiAuthority = read(expected_authority_file)?;
-			let limits: edd_commander::RebindLimits = read(limits_file)?;
+			let expected: edd_commander::ApiAuthority = read(&expected_authority_file)?;
+			let limits: edd_commander::RebindLimits = read(&limits_file)?;
 			let id = uuid::Uuid::parse_str(&expected_backup_id)?;
 			let marker = edd_commander::restore_marker(id);
 			Ok(serde_json::to_value(

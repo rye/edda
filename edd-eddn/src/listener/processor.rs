@@ -269,7 +269,7 @@ impl Processor {
 			self.events.record_at(
 				CaptureEventKind::CaptureLoss,
 				&format!(
-					"receive buffer overflow: dropped_messages={} total_dropped_messages={total}",
+					"receive buffer overflow; messages lost: {}, and {total} since capture started",
 					total - self.reported_drops,
 				),
 				first,
@@ -311,7 +311,7 @@ impl Processor {
 		match written {
 			Ok(()) => {
 				if self.status_failure.take().is_some() {
-					eprintln!("listener.json is writable again");
+					eprintln!("listener.json can be written again");
 				}
 			}
 			Err(error) => {
@@ -322,9 +322,9 @@ impl Processor {
 				{
 					self.status_failure = Some(Instant::now());
 					eprintln!(
-						"warning: listener.json cannot be written; capture continues: {error:#}{}",
+						"warning: listener.json cannot be written, so it shows an old state; capture goes on: {error:#}{}",
 						if retry::is_refusal(&error) && executable::is_gone() {
-							"; the running executable was removed or replaced; restart needed"
+							"; the running executable was removed or replaced, so this process has to be restarted"
 						} else {
 							""
 						}
@@ -371,14 +371,16 @@ impl Processor {
 				if retry::is_transient(&error) && self.outage.elapsed() < STATUS_PATIENCE {
 					return Err(error);
 				}
-				eprintln!("warning: the last durable receipt time may be too early: {error:#}");
+				eprintln!(
+					"warning: the recorded time of the last stored message may be too early: {error:#}"
+				);
 				None
 			}
 		};
 		self.last_durable_at = retained.max(reported);
 		self.events.record_at(
 			CaptureEventKind::CaptureStart,
-			"possible gap since prior capture; reconciliation required",
+			"messages may be missing since the last stored one; `eddington galaxy fill-gaps` can import them later",
 			at,
 			self.last_durable_at,
 		);
@@ -393,7 +395,7 @@ impl Processor {
 		{
 			self.events.record_at(
 				CaptureEventKind::CaptureReceipt,
-				"first durable receipt after interruption",
+				"the first message after the interruption is stored",
 				record.captured_at,
 				None,
 			);
@@ -414,7 +416,7 @@ impl Processor {
 		})?;
 		self.events.record(
 			CaptureEventKind::Rejected,
-			&format!("{error}; retained {}", path.display()),
+			&format!("{error}; kept in {}", path.display()),
 		);
 		Ok(())
 	}
@@ -430,12 +432,12 @@ impl Processor {
 				self.retain_rejected(
 					shared,
 					&part[..part.len().min(self.bound)],
-					"multipart/oversized: diagnostic first frame prefix only; incomplete",
+					"the message came in several parts or was too large, so only the beginning of its first part is kept",
 				)?;
 			}
 			self.events.record(
 				CaptureEventKind::Rejected,
-				"multipart/oversized compressed record; record lost",
+				"a message came in several parts or was too large; it is lost",
 			);
 			return Ok(None);
 		};
@@ -455,7 +457,7 @@ impl Processor {
 		if let Some((last, reason)) = lifecycle.reconnect {
 			let (first, first_reason) = lifecycle.first_reconnect.unwrap_or((last, reason));
 			let detail = format!(
-				"{reason}, reconnects={}, last_reconnect_at={}, first_reason={first_reason}",
+				"{reason}. Attempts to reconnect: {}, the last at {}. First reason: {first_reason}",
 				lifecycle.reconnects,
 				last.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 			);
@@ -511,7 +513,7 @@ impl Processor {
 			self.events.record_at(
 				CaptureEventKind::CaptureLoss,
 				&format!(
-					"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
+					"abandoned at shutdown: {queued} received messages ({bytes} bytes) and {pending} messages of an unfinished batch were not stored"
 				),
 				oldest,
 				None,

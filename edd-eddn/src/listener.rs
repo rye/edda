@@ -312,7 +312,7 @@ where
 		};
 		if let Err(error) = forced {
 			shared.close(Some(format!("{error:#}")));
-			eprintln!("EDDN capture drain cancelled: {error:#}");
+			eprintln!("warning: EDDN capture stops without waiting until everything it received is stored: {error:#}");
 			worker.await??;
 			return Err(error);
 		}
@@ -322,7 +322,7 @@ where
 	receiver.shutdown().await;
 	report_receive_losses(&events, &shared.stats);
 	match &outcome {
-		Ok(()) => events.record(CaptureEventKind::CaptureStop, "operator interrupt"),
+		Ok(()) => events.record(CaptureEventKind::CaptureStop, "capture was told to stop"),
 		Err(error) => events.record(CaptureEventKind::CaptureFailed, &format!("{error:#}")),
 	}
 	events.finish(FINAL_EVENTS);
@@ -420,15 +420,18 @@ async fn command_shutdown(
 
 fn report_receive_losses(events: &EventLog, stats: &Stats) {
 	for (reason, drops) in [
-		("received after input closed", &stats.closed_input_drops),
-		("capture processor exited", &stats.processor_drops),
+		(
+			"received while capture was stopping",
+			&stats.closed_input_drops,
+		),
+		("received after storing had ended", &stats.processor_drops),
 	] {
 		let dropped = drops.load(Relaxed);
 		if dropped > 0 {
 			stats.loss_events.fetch_add(1, Relaxed);
 			events.record(
 				CaptureEventKind::CaptureLoss,
-				&format!("{reason}: dropped_messages={dropped}"),
+				&format!("{reason}; messages lost: {dropped}"),
 			);
 		}
 	}

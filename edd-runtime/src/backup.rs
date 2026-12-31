@@ -432,7 +432,7 @@ async fn alone(db: &mut PgConnection) -> Result<()> {
 	let count:i64=sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname=pg_catalog.current_database() AND pid<>pg_catalog.pg_backend_pid() AND backend_type='client backend'").fetch_one(&mut *tx).await?;
 	ensure!(
 		count == 0,
-		"quiesced backup/restore requires all other database clients to be disconnected"
+		"another program is connected to the database; stop the services and close other connections before a backup or a restore"
 	);
 	tx.commit().await?;
 	Ok(())
@@ -442,8 +442,9 @@ fn archive_lock(path: &Path) -> Result<File> {
 	let path = path.join("store.lock");
 	files::regular(&path, 0)?;
 	let file = OpenOptions::new().read(true).write(true).open(path)?;
-	file.try_lock()
-		.context("raw archive is active; stop it explicitly before backup")?;
+	file.try_lock().context(
+		"a program such as the API server is using the archive; stop it before the backup",
+	)?;
 	Ok(file)
 }
 
@@ -615,7 +616,8 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		.context("backup requires its own idle SQL connection")?;
 	ensure!(
 		files::absent(&options.output_dir)?,
-		"backup output already exists; never replaced"
+		"the output folder {} already exists; choose a new name",
+		options.output_dir.display()
 	);
 	let endpoint = tools::Endpoint::read(db, &options.local).await?;
 	let has_commander = commander_present(db).await?;
@@ -691,7 +693,7 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		)?;
 		ensure!(
 			readiness.is_quiescent(),
-			"backup has active leases/attempts/acquisition commitments"
+			"an import is running, or disk space is still reserved; finish or release that before the backup"
 		);
 		let mut services = if let Some(authorization) = service_connect {
 			service_connect::audit(
@@ -1159,7 +1161,8 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		.context("restore requires its own idle SQL connection")?;
 	ensure!(
 		files::absent(&options.archive_dir)?,
-		"restore raw directory already exists; never replaced"
+		"the archive folder {} already exists; choose a new name",
+		options.archive_dir.display()
 	);
 	let manifest = read_manifest(&options.bundle_dir, &options.limits)?;
 	let further_ids: Vec<_> = manifest
@@ -1171,7 +1174,9 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	let endpoint = tools::Endpoint::read(db, &options.local).await?;
 	ensure!(
 		endpoint.operator == manifest.source_operator && endpoint.major == manifest.postgres_major,
-		"restore requires same PostgreSQL major and an existing matching operator identity"
+		"the restore needs PostgreSQL {} and the database user {}, as the backup had them",
+		manifest.postgres_major,
+		manifest.source_operator
 	);
 	let mut check = metadata_scope(db).await?;
 	roles::empty_target(&mut check, &endpoint).await?;

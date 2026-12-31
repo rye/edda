@@ -181,7 +181,7 @@ impl Harness {
 					.split_inclusive('\n')
 					.filter(|line| line.ends_with('\n'))
 					.find_map(|line| {
-						line.strip_prefix("Eddington journal prototype listening on ")
+						line.strip_prefix("Eddington API listening on ")
 							.and_then(|rest| rest.split_whitespace().next())
 					}) {
 					return Ok::<_, anyhow::Error>(address.parse::<SocketAddr>()?);
@@ -386,7 +386,7 @@ async fn journal_raw_fidelity_offline_spool_restart_and_live_event_privacy() -> 
 	ensure!(test.records()?.len() == 6);
 	let initial = test.archive_times()?;
 	ensure!(
-		!test.collect(true).await?.contains("captured "),
+		!test.collect(true).await?.contains("Read "),
 		"ordinary collector restart recaptured source bytes"
 	);
 	ensure!(
@@ -449,7 +449,7 @@ async fn journal_raw_fidelity_offline_spool_restart_and_live_event_privacy() -> 
 	ensure!(
 		test.collect(false)
 			.await?
-			.contains("delivery durable through sequence 8"),
+			.contains("stored all journal lines up to number 8"),
 		"pending spool did not deliver before later invalid source input"
 	);
 	OpenOptions::new()
@@ -463,9 +463,9 @@ async fn journal_raw_fidelity_offline_spool_restart_and_live_event_privacy() -> 
 	);
 	test.start_events()?;
 	ensure!(
-		test.wait_events("event stream connected;", 1)
+		test.wait_events("Connected to the server.", 1)
 			.await?
-			.contains("speech=false")
+			.contains("Speech is off")
 	);
 	for event in [
 		json!({"event":"Bounty","TotalReward":1234}),
@@ -517,7 +517,7 @@ async fn journal_raw_fidelity_offline_spool_restart_and_live_event_privacy() -> 
 		test.request("/v1/commander/opportunities", None).await?["opportunities"][0]["evidence_key"]
 			== opportunity["evidence_key"]
 	);
-	test.wait_events("event stream connected;", 2).await?;
+	test.wait_events("Connected to the server.", 2).await?;
 	test.append_event(json!({"event":"Bounty","TotalReward":5678}))?;
 	test.collect(true).await?;
 	let log = test

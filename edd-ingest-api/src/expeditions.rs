@@ -138,10 +138,7 @@ fn plots(root: &Path, collector: &str) -> anyhow::Result<Vec<reconnaissance::Plo
 	// Without them the routes are still known.
 	let baselines = baselines::load(root)
 		.inspect_err(|error| {
-			eprintln!(
-				"route_baselines_unreadable: {}",
-				edd_pg_session::safe_cause(error)
-			);
+			baselines::warn_unreadable(error);
 		})
 		.unwrap_or_default();
 	Ok(reconnaissance::plots(&history, &baselines))

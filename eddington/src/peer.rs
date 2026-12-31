@@ -30,10 +30,11 @@ const MAX_TIMEOUT_SECONDS: u64 = 30;
 #[command(
 	name = "eddington peer",
 	bin_name = "eddington peer",
-	about = "Ask one configured Eddington peer to run a read-only catalog search"
+	about = "Search the galaxy of another Eddington, which a table [peers.NAME] in eddington.toml names"
 )]
 struct Args {
-	/// Shared configuration with the [peers.NAME] tables.
+	/// Settings file with the tables [peers.NAME]. Without it, the one in
+	/// `EDDINGTON_CONFIG`, or else the nearest eddington.toml in this folder or one above.
 	#[arg(long, global = true)]
 	config: Option<PathBuf>,
 	#[command(subcommand)]
@@ -42,7 +43,7 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Search {
-	/// Find bodies near a place in the peer's catalog.
+	/// Find bodies near a place.
 	Bodies(Bodies),
 }
 
@@ -52,16 +53,18 @@ struct Bodies {
 	peer: String,
 	#[command(flatten)]
 	start: Start,
-	/// Light-years around the start, 0 to 100000. The peer uses 100 if left out.
+	/// How far around the start to search, in light-years: 0 to 100000. Without it, 100.
 	#[arg(long)]
 	radius_ly: Option<f64>,
-	/// Most rows to answer with.
+	/// Most bodies to answer with: 1 to 100.
 	#[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=100))]
 	limit: u8,
-	/// Body filter as JSON, with the fields of the typed body search.
+	/// What the bodies must be like, as JSON. docs/GALAXY-SEARCH.md lists the fields. Without
+	/// it, any body.
 	#[arg(long, default_value = "{}", value_parser = body_filter)]
 	filter: BodySearch,
-	/// Override the peer's deadline for the whole request.
+	/// Longest time to wait for the answer, in seconds: 1 to 30. Without it, `timeout_seconds`
+	/// of the table [peers.NAME], or 8.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECONDS))]
 	timeout_seconds: Option<u64>,
 }
@@ -70,10 +73,10 @@ struct Bodies {
 #[derive(ClapArgs)]
 #[group(required = true, multiple = false)]
 struct Start {
-	/// Light-years from Sol.
+	/// Start at this point, in light-years from Sol. Use either this or --near-system.
 	#[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_negative_numbers = true)]
 	center: Option<Vec<f64>>,
-	/// Name or address of a system that the peer knows.
+	/// Start at the system with this name or address, which the other Eddington must know.
 	#[arg(long)]
 	near_system: Option<String>,
 }

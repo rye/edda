@@ -124,7 +124,7 @@ def main():
         while time.monotonic() < deadline:
             require(server.poll() is None, 'Owned API failed startup; see private log')
             for line in log_path.read_text().splitlines(keepends=True):
-                prefix = 'Eddington journal prototype listening on '
+                prefix = 'Eddington API listening on '
                 if line.endswith('\n') and line.startswith(prefix):
                     return 'http://' + line[len(prefix):].split()[0]
             time.sleep(0.05)

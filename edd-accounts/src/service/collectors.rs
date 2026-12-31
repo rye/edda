@@ -207,7 +207,7 @@ impl Accounts {
 		collector: NewCollector,
 	) -> Result<Option<Started>, Failure> {
 		self.0.devices.start(collector).map_err(|error| {
-			eprintln!("account_token_error reason={error}");
+			eprintln!("warning: cannot create a secret to pair a collector: {error}");
 			Failure::Unavailable
 		})
 	}

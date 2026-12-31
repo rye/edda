@@ -265,7 +265,7 @@ mod roles;
 
 fn commands() -> Command {
 	let app = Command::new("eddington")
-		.about("Elite Dangerous journal and galaxy services")
+		.about("Eddington, a server for players of Elite Dangerous, and its tools")
 		.version(concat!(
 			env!("CARGO_PKG_VERSION"),
 			" (",
@@ -275,47 +275,85 @@ fn commands() -> Command {
 		.subcommand_required(true);
 	#[cfg(feature = "clients")]
 	let app = app.subcommands([
-		Command::new("mcp").about("Run Edwin over stdio or authenticated HTTP"),
-		Command::new("mcp-preflight").about("Check Edwin's reader dependencies"),
-		Command::new("events").about("Subscribe to commander events"),
+		Command::new("mcp").about("Let an AI assistant ask Eddington questions (MCP server)"),
+		Command::new("mcp-preflight")
+			.about("Check whether mcp can read the API and the material catalog"),
+		Command::new("events").about("Show and speak a commander's live events"),
 	]);
 	#[cfg(feature = "services")]
 	let app = app.subcommands(
 		[
 			(
 				"run",
-				"Start a named role (bare eddington runs the configured default)",
+				"Start the parts that a role in eddington.toml names (without any command: the default role)",
 			),
-			("roles", "List configured roles with roles list"),
-			("peer", "Search one configured peer catalog"),
-			("ui", "Serve the bundled React dashboard"),
+			(
+				"roles",
+				"Show the names of the roles in eddington.toml, with `roles list`",
+			),
+			("peer", "Search the galaxy of another Eddington"),
+			("ui", "Serve the dashboard"),
 			(
 				"ingest-api",
-				"Serve journal ingestion and authenticated reads",
+				"Serve the API, and store the journals that collectors send",
 			),
-			("accounts", "Manage dashboard accounts and sign-in"),
-			("admin", "Manage API credentials and query private views"),
-			("journal-audit", "Audit copied journal records"),
-			("journal-projector", "Project journal records"),
-			("catalog", "Query and manage the catalog"),
-			("import", "Import a prepared source"),
-			("import-work", "Manage import work"),
-			("broad-scan", "Scan a source for candidate systems"),
-			("region-prepare", "Prepare a bounded source region"),
-			("cache-controller", "Manage catalog cache demand"),
 			(
-				"galaxy",
-				"Run galaxy sync tools including worker, import, preflight and sizing",
+				"accounts",
+				"Set up accounts for the dashboard, and help people who cannot sign in",
 			),
-			("galaxy-store", "Load and maintain the typed galaxy schema"),
-			("galaxy-survey", "Survey a galaxy source from stdin"),
+			(
+				"admin",
+				"Create token files, and read what a running server knows about the commander",
+			),
+			(
+				"journal-audit",
+				"Check how Eddington counts materials in copied journal files",
+			),
+			(
+				"journal-projector",
+				"Copy the journal of a commander to PostgreSQL",
+			),
+			(
+				"catalog",
+				"Manage the material catalog, and the journal indexes and backups of commanders",
+			),
+			(
+				"import",
+				"Select systems from a local Spansh or EDSM file for the material catalog",
+			),
+			(
+				"import-work",
+				"Run and manage the jobs that merge extracts into the material catalog",
+			),
+			(
+				"broad-scan",
+				"Merge all systems of a Spansh file into the material catalog",
+			),
+			(
+				"region-prepare",
+				"Download the systems around a system from EDSM for the material catalog",
+			),
+			(
+				"cache-controller",
+				"Ask for details in the material catalog where they are needed",
+			),
+			("galaxy", "Import the galaxy and keep it up to date"),
+			(
+				"galaxy-store",
+				"Work on the tables of the galaxy by hand, for example to load a dump",
+			),
+			(
+				"galaxy-survey",
+				"Report whether galaxy data from standard input can be read, and what is unknown in it",
+			),
 		]
 		.map(|(name, about)| Command::new(name).about(about)),
 	);
 	#[cfg(feature = "collector")]
 	let app = app.subcommands([
-		Command::new("collector").about("Forward journal records"),
-		Command::new("collector-admin").about("Inspect a stopped collector"),
+		Command::new("collector").about("Send the game's journal from this PC to the server"),
+		Command::new("collector-admin")
+			.about("Look at a stopped collector, pause it, or let it go on after a refusal"),
 	]);
 	app
 }

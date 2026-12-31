@@ -111,7 +111,11 @@ impl Worker {
 				Ok(true) => Some(EVERY),
 				Ok(false) => None,
 				Err(error) => {
-					crate::failure::log_cause("expedition_check_unavailable", error);
+					let what = format!(
+						"cannot check what is known about the systems of an expedition; trying again in {} seconds",
+						RETRY.as_secs()
+					);
+					crate::failure::warn(&what, error);
 					Some(RETRY)
 				}
 			};

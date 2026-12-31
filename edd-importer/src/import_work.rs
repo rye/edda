@@ -17,7 +17,7 @@ use clap::Parser;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 
 #[derive(Parser)]
-#[command(about = "Bounded durable public ingestion with restricted worker credentials")]
+#[command(about = "Manage the jobs that merge extracts into the material catalog, and run them")]
 struct Args {
 	/// Database of the catalog and the queue.
 	#[arg(long, default_value = "edda-dev")]
@@ -48,7 +48,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	ensure!(
 		!["postgres", "template0", "template1"].contains(&args.database.as_str()),
-		"use a dedicated Eddington database"
+		"the database must be Eddington's own, not postgres, template0 or template1"
 	);
 	let measured_registration = matches!(
 		&args.command,
@@ -66,13 +66,14 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		.await?
 	};
 	if matches!(&args.command, edd_ingestion::operator::Command::Work { .. }) {
-		if !args.allow_operator_credentials_for_development {
+		if args.allow_operator_credentials_for_development {
+			eprintln!(
+				"warning: the import worker starts without a check of its database login, because of --allow-operator-credentials-for-development"
+			);
+		} else {
 			edd_runtime::verify_importer_service(&mut db).await?;
+			eprintln!("The import worker starts. Its database login has only the rights it needs.");
 		}
-		eprintln!(
-			"import_worker development={}",
-			args.allow_operator_credentials_for_development
-		);
 	}
 	let result = match args.command {
 		edd_ingestion::operator::Command::Register { extract_dir }

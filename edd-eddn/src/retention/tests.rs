@@ -439,8 +439,12 @@ fn trouble_is_repeated_and_ends_only_with_a_real_pass() {
 	let repeated = report(ran(Next::Skipped("reason")), 20).unwrap();
 	assert!(repeated.contains("reason") && repeated.contains("1200 seconds"));
 	assert_eq!(report(ran(Next::More), 21), None);
-	assert!(report(ran(Next::More), 30).unwrap().contains("every pass"));
-	assert!(report(ran(Next::Slow), 31).unwrap().contains("resumed"));
+	assert!(
+		report(ran(Next::More), 30)
+			.unwrap()
+			.contains("every attempt")
+	);
+	assert!(report(ran(Next::Slow), 31).unwrap().contains("works again"));
 	assert_eq!(report(ran(Next::Idle), 32), None);
 	// A short skip or search is normal; a long one is not.
 	for next in [Next::Skipped("reason"), Next::More] {

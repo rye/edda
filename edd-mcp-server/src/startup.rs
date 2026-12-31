@@ -45,7 +45,7 @@ pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 				help.exit();
 			}
 			anyhow::anyhow!(
-				"invalid MCP configuration: check --config, --profile, --server, --token-file and paired catalog options"
+				"invalid MCP configuration: check --config, --profile, --server and --token-file, and give --catalog-database and --catalog-user together. To see the exact problem, run `eddington mcp` with the same options"
 			)
 		})?
 	} else {
@@ -60,7 +60,7 @@ pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 	let config_error = |error| {
 		if preflight {
 			anyhow::anyhow!(
-				"invalid MCP configuration: check upstream URL, transport settings and catalog database/user"
+				"invalid MCP configuration: check --server, the --http options, --catalog-database and --catalog-user. To see the exact problem, run `eddington mcp` with the same options"
 			)
 		} else {
 			error
@@ -70,7 +70,7 @@ pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 	let token = reader_token(&args).map_err(|error| {
 		if preflight {
 			anyhow::anyhow!(
-				"invalid reader credential: check --token-file contents, path and permissions"
+				"invalid reader credential: check the path, the content and the permissions of --token-file"
 			)
 		} else {
 			error
@@ -106,10 +106,12 @@ fn reader_token(args: &Args) -> Result<ReaderToken> {
 		http::validate_secret_file(&args.token_file)?;
 	}
 	edd_reader_client::read_token_file(&args.token_file).map_err(|error| match error {
-		TokenFileError::Open(error) => anyhow::Error::new(error).context("read token file"),
+		TokenFileError::Open(error) => {
+			anyhow::Error::new(error).context("cannot read the token file")
+		}
 		TokenFileError::Read(error) => error.into(),
 		TokenFileError::TooLarge | TokenFileError::Empty => {
-			anyhow::anyhow!("token file must contain 1–4096 bytes")
+			anyhow::anyhow!("the token file must have 1 to 4096 bytes")
 		}
 	})
 }
@@ -119,10 +121,12 @@ fn server_url(args: &Args) -> Result<reqwest::Url> {
 		match error {
 			ServerUrlError::Parse(error) => anyhow::Error::new(error).context("invalid server URL"),
 			ServerUrlError::PrivateComponents => {
-				anyhow::anyhow!("server URL must not contain credentials/query/fragment")
+				anyhow::anyhow!("the address in --server must have no login, query or fragment")
 			}
 			ServerUrlError::Scheme => {
-				anyhow::anyhow!("HTTPS required; development LAN HTTP needs --allow-insecure-http")
+				anyhow::anyhow!(
+					"HTTPS required; use --allow-insecure-http only for local development"
+				)
 			}
 		}
 	})
@@ -155,7 +159,7 @@ fn configure(
 		.read_to_string(&mut secret)?;
 		ensure!(
 			secret.len() <= 4096 && secret.trim() != token.expose_secret(),
-			"demand and ingestion credentials must be independent and bounded"
+			"the token of the cache controller must not be the reader token, and have at most 4096 bytes"
 		);
 		if let Some(config) = &inbound {
 			config.distinct_from(secret.trim())?;

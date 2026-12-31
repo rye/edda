@@ -164,7 +164,7 @@ impl Catalog {
 			.application_name("edd-mcp-catalog");
 		let pool = edd_catalog::reader_scope::public_reader_pool(
 			options,
-			"catalog requires a restricted read-only role; unsafe reachable capabilities refused",
+			"cannot confirm that the login for the material catalog may only read",
 			None,
 		);
 		Ok(Self { pool })

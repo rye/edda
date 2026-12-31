@@ -149,14 +149,14 @@ impl Backend {
 		let status = verify_commander_service(&mut db, CommanderCapability::Ingest).await?;
 		ensure!(
 			status.commander_id == commander,
-			"configured HTTP commander differs from immutable SQL profile"
+			"the commander's ID in the settings is not the one in the index"
 		);
 		let bounds = status.checkpoint_bounds;
 		bounds.validate()?;
 		let profile = CommanderDatabase::ingest_profile(&mut db).await?;
 		ensure!(
 			profile.collector_id.as_str() == collector,
-			"configured collector differs from SQL profile"
+			"the collector_id in the settings is not the one in the index"
 		);
 		let stream = profile.stream_id;
 		drop(db);
@@ -172,8 +172,8 @@ impl Backend {
 		});
 		let (hub, journal) = tokio::time::timeout(Duration::from_secs(10), ready)
 			.await
-			.context("SQL commander writer startup timed out")??
-			.context("SQL commander writer startup refused")?;
+			.context("the index of the commander was not ready after 10 seconds")??
+			.context("cannot open the index of the commander")?;
 		Ok((
 			Arc::new(Self {
 				generation_id,
@@ -276,17 +276,18 @@ impl Drop for Availability {
 	}
 }
 /// The writer runs every second, so it prints only a change.
-fn log_writer(log: &CauseLog, result: &Result<bool>) {
+fn log_writer(log: &CauseLog, commander: &CommanderId, result: &Result<bool>) {
+	let commander = commander.as_str();
 	match result {
 		Ok(_) => {
 			if log.succeeded() {
-				eprintln!("commander_writer unavailable=false");
+				eprintln!("The journal of commander {commander} is saved and processed again");
 			}
 		}
 		Err(error) => {
 			if let Some(cause) = log.failed(error) {
 				eprintln!(
-					"commander_writer unavailable=true; retained input/intent requires recovery: {cause}"
+					"warning: the journal of commander {commander} can't be saved or processed. The API keeps what it has already taken, and tries again every second: {cause}"
 				);
 			}
 		}
@@ -387,7 +388,7 @@ async fn worker(
 		}
 		.await;
 		available.store(result.is_ok(), Ordering::Release);
-		log_writer(&log, &result);
+		log_writer(&log, &archive.profile().commander_id, &result);
 		delay = if matches!(result, Ok(true)) {
 			Duration::from_millis(1)
 		} else {

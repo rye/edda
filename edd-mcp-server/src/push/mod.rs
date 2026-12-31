@@ -308,10 +308,23 @@ impl Push {
 		.await
 		.map_or(0, |reply| reply.status);
 		let state = self.store().delivered(&due, status, unix_now())?;
-		eprintln!(
-			"event delivery {state}: HTTP {status}, attempt {}",
-			due.attempts + 1
-		);
+		let answer = if status == 0 {
+			"no answer".to_owned()
+		} else {
+			format!("HTTP {status}")
+		};
+		let attempt = due.attempts + 1;
+		match state {
+			"accepted" => {
+				eprintln!("A subscriber received an event ({answer}, attempt {attempt})");
+			}
+			"retry" => eprintln!(
+				"warning: a subscriber did not take an event ({answer}, attempt {attempt}). It is sent again later"
+			),
+			_ => eprintln!(
+				"error: a subscriber did not take an event ({answer}, attempt {attempt}). It is not sent again"
+			),
+		}
 		Ok(true)
 	}
 
@@ -322,7 +335,7 @@ impl Push {
 			if let Err(error) =
 				std::fs::write(&temporary, state).and_then(|()| std::fs::rename(&temporary, file))
 			{
-				eprintln!("cannot report event stream state: {error}");
+				eprintln!("warning: cannot write the file for --event-status-file: {error}");
 			}
 		}
 	}
@@ -350,7 +363,9 @@ async fn deliver(push: &Push) -> ! {
 			Ok(true) => {}
 			Ok(false) => tokio::time::sleep(Duration::from_millis(250)).await,
 			Err(error) => {
-				eprintln!("event store failed: {error:#}");
+				eprintln!(
+					"warning: cannot deliver events, because of a problem with the folder for --event-state-dir: {error:#}. Trying again in 2 s"
+				);
 				tokio::time::sleep(Duration::from_secs(2)).await;
 			}
 		}
@@ -371,7 +386,9 @@ async fn follow(bridge: &Bridge, push: &Push) -> ! {
 			"disconnected"
 		});
 		if let Some(error) = error {
-			eprintln!("event stream interrupted, without replay: {error}");
+			eprintln!(
+				"warning: no connection to the API for journal events: {error}. Connecting again in 2 s. Events that happen until then are not delivered"
+			);
 		}
 		tokio::time::sleep(Duration::from_secs(2)).await;
 	}

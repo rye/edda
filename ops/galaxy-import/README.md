@@ -199,7 +199,8 @@ The commands need `DATABASE_URL` with the owner of the database.
    Check **every** run, also those that were interrupted:
 
    - It rejected no record. `rejected` counts only the records of one run. Each
-     rejected record is also a line on standard error that starts with `batch`.
+     rejected record is also a line on standard error that starts with
+     `warning: batch`.
    - Its input did not end early. The load refuses a dump that ends without its
      closing `]` and does not store the incomplete last batch, so it can go on
      with the complete file. It cannot notice this for a file with only the

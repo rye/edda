@@ -110,7 +110,7 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 	// delivery alone leaves the writer free to drain once the lock is released.
 	time::timeout(Duration::from_secs(5), async {
 		while let Some(line) = logs.next_line().await? {
-			if line == "EDDN capture drain cancelled: second operator interrupt" {
+			if line == "warning: EDDN capture stops without waiting until everything it received is stored: second operator interrupt" {
 				return Ok(());
 			}
 		}
@@ -148,11 +148,12 @@ fn assert_abandoned_backlog(events: &str) -> Result<()> {
 		})
 		.with_context(|| format!("missing shutdown loss event: {events}"))?;
 	let detail = loss["detail"].as_str().context("missing loss detail")?;
-	for field in ["queued=", "bytes="] {
+	// How many messages were waiting, and their bytes.
+	for unit in [" received messages", " bytes)"] {
 		let count = detail
-			.split_whitespace()
-			.find_map(|part| part.strip_prefix(field))
-			.with_context(|| format!("missing {field} in {detail}"))?
+			.split_once(unit)
+			.and_then(|(before, _)| before.rsplit([' ', '(']).next())
+			.with_context(|| format!("missing the number of{unit} in {detail}"))?
 			.parse::<usize>()?;
 		assert!(count > 0, "{detail}");
 	}
@@ -210,7 +211,7 @@ async fn listen_address(logs: &mut Lines<impl AsyncBufRead + Unpin>) -> Result<S
 	time::timeout(Duration::from_secs(15), async {
 		while let Some(line) = logs.next_line().await? {
 			if let Some((addr, _)) = line
-				.strip_prefix("Eddington journal prototype listening on ")
+				.strip_prefix("Eddington API listening on ")
 				.and_then(|line| line.split_once(' '))
 			{
 				return Ok::<SocketAddr, anyhow::Error>(addr.parse()?);

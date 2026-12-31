@@ -48,7 +48,9 @@ impl Outcomes {
 				self.ledger = None;
 				if !self.warned {
 					self.warned = true;
-					eprintln!("warning: EDDN outcome totals are unavailable: {error:#}");
+					eprintln!(
+						"warning: the dashboard does not get the numbers of merged and rejected EDDN messages, because they cannot be read: {error:#}"
+					);
 				}
 				None
 			}
@@ -85,7 +87,9 @@ impl Outcomes {
 		// An unavailable diagnostic must not hide the ordinary outcome totals.
 		let diagnostics = self.rejections.read(ledger);
 		if diagnostics.is_err() && !self.warned_rejections {
-			eprintln!("warning: EDDN rejection details could not be read from the outcome ledger");
+			eprintln!(
+				"warning: the dashboard does not get the details of rejected EDDN messages, because they cannot be read from outcomes.sqlite"
+			);
 		}
 		self.warned_rejections = diagnostics.is_err();
 		let rejections = diagnostics.ok().map(|(held, sample)| {

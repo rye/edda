@@ -43,7 +43,7 @@ impl CommanderDatabase {
 			config.writer.username != config.reader.username
 				&& config.writer.username != config.interest.username
 				&& config.reader.username != config.interest.username,
-			"SQL API requires three distinct scoped logins"
+			"commander_sql_config needs three different logins: writer, reader and interest"
 		);
 		Ok(Self {
 			writer: config
@@ -153,14 +153,14 @@ fn private_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 	let metadata = fs::symlink_metadata(path)?;
 	ensure!(
 		metadata.file_type().is_file() && metadata.len() <= max,
-		"SQL configuration/credential must be a bounded regular private file"
+		"commander_sql_config and its password files must be regular files, of at most 16 KiB and 4 KiB"
 	);
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::{MetadataExt, PermissionsExt};
 		ensure!(
 			metadata.nlink() == 1 && metadata.permissions().mode().trailing_zeros() >= 6,
-			"SQL configuration/credential must be private and not hard-linked"
+			"commander_sql_config and its password files must be accessible only to their owner, and have no hard links"
 		);
 	}
 	let mut options = OpenOptions::new();
@@ -177,14 +177,14 @@ fn private_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 		let opened = file.metadata()?;
 		ensure!(
 			opened.ino() == metadata.ino() && opened.dev() == metadata.dev() && opened.nlink() == 1,
-			"SQL private file changed during open"
+			"commander_sql_config or a password file changed while it was opened"
 		);
 	}
 	let mut bytes = Vec::new();
 	file.take(max + 1).read_to_end(&mut bytes)?;
 	ensure!(
 		bytes.len() as u64 <= max && bytes.len() as u64 == metadata.len(),
-		"SQL private file changed during bounded read"
+		"commander_sql_config or a password file changed while it was read"
 	);
 	Ok(bytes)
 }
@@ -193,7 +193,7 @@ impl Config {
 		let options = PgConnectOptions::new_without_pgpass();
 		ensure!(
 			options.get_options().is_none_or(|v| v.trim().is_empty()),
-			"SQL API refuses ambient PGOPTIONS"
+			"the index of a commander can't be used while the environment variable PGOPTIONS is set"
 		);
 		ensure!(
 			self.version == 1
@@ -201,7 +201,7 @@ impl Config {
 				&& self.port > 0
 				&& self.socket_dir.is_absolute()
 				&& fs::symlink_metadata(&self.socket_dir)?.file_type().is_dir(),
-			"SQL API requires explicit supported private Unix-socket configuration"
+			"commander_sql_config needs version 1, a port above 0, and in socket_dir the absolute path of a folder"
 		);
 		ensure!(
 			!self.database.is_empty()
@@ -212,7 +212,7 @@ impl Config {
 					.username
 					.bytes()
 					.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-			"SQL database/login configuration is invalid"
+			"commander_sql_config has an invalid database or username. A username begins with edd_ or edda_, and has only a-z, 0-9 and _"
 		);
 		let password = match &login.password_file {
 			None => String::new(),
@@ -263,7 +263,14 @@ impl Config {
 					// timeout, so a refusal would look like a busy pool.
 					if let Err(error) = audit(db, cap, &expected).await {
 						if let Some(cause) = log.failed(&error) {
-							eprintln!("commander SQL {cap:?} connection refused: {cause}");
+							let login = match cap {
+								CommanderCapability::Ingest => "writer",
+								CommanderCapability::Reader => "reader",
+								CommanderCapability::Interest => "interest",
+							};
+							eprintln!(
+								"warning: the login \"{login}\" in the file of commander_sql_config cannot use the index of a commander: {cause}"
+							);
 						}
 						return Err(sqlx::Error::Protocol(
 							"commander SQL connection refused".into(),
@@ -284,13 +291,13 @@ async fn audit(
 	cap: CommanderCapability,
 	expected: &ApiAuthority,
 ) -> Result<()> {
-	let status = verify_commander_service(db, cap)
-		.await
-		.context("commander SQL role/profile audit refused")?;
+	let status = verify_commander_service(db, cap).await.context(
+		"cannot confirm that the login has the right access and that the index is ready for the server",
+	)?;
 	ensure!(
 		status.profile_id == expected.profile_id
 			&& status.active_generation == Some(expected.generation_id),
-		"commander SQL authority/profile differs"
+		"the authority in commander_sql_config is not the one in the database"
 	);
 	Ok(())
 }

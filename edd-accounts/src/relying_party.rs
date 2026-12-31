@@ -204,12 +204,12 @@ fn options_json(options: &impl serde::Serialize) -> Result<Value, Failure> {
 }
 
 fn refused(error: impl std::fmt::Display) -> Failure {
-	eprintln!("account_passkey_refused reason={error}");
+	eprintln!("warning: a passkey was refused: {error}");
 	Failure::Refused
 }
 
 fn internal(error: impl std::fmt::Display) -> Failure {
-	eprintln!("account_passkey_error reason={error}");
+	eprintln!("warning: a request about a passkey failed: {error}");
 	Failure::Unavailable
 }
 

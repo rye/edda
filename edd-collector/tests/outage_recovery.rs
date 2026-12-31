@@ -305,7 +305,7 @@ async fn empty_matching_receipt_is_retryable_without_dropping_or_rejecting_recor
 	let mut child = fixture.command(&server.base, false).spawn()?;
 	server.wait_calls(3, &mut child).await?;
 	let output = stop(child, true).await?;
-	ensure!(String::from_utf8_lossy(&output.stderr).contains("pending lines retained"));
+	ensure!(String::from_utf8_lossy(&output.stderr).contains("They stay on this PC"));
 	let (again, pending, status) = fixture.pending()?;
 	ensure!(
 		again == stream && pending == original && status["blocked"] == false,
@@ -422,7 +422,11 @@ async fn full_spool() -> Result<()> {
 		missing.status.success(),
 		"missing source blocked durable pending delivery"
 	);
-	ensure!(String::from_utf8_lossy(&missing.stderr).contains("1 checkpointed journal files unavailable; checkpoints retained; uncaptured history cannot be verified"),"missing source was silently treated as complete history");
+	ensure!(
+		String::from_utf8_lossy(&missing.stderr)
+			.contains("the journal folder no longer has 1 file that the collector read earlier"),
+		"missing source was silently treated as complete history"
+	);
 	let (_, pending, status) = fixture.pending()?;
 	ensure!(
 		pending.is_empty() && status["checkpoint_files"] == 1 && status["next_sequence"] == 3,

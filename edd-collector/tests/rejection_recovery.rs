@@ -87,7 +87,7 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 		);
 		let text = String::from_utf8(output.stderr)?;
 		ensure!(
-			text.contains("collector paused")
+			text.contains("The collector is paused")
 				&& !text.contains(PRIVATE_LINE)
 				&& !text.contains(TOKEN)
 		);
@@ -242,7 +242,8 @@ async fn transient_retry_keeps_identity_and_sigint_stops_a_long_poll() -> Result
 					&& !text.contains(PRIVATE_LINE)
 					&& !text.contains(TOKEN)
 			);
-			if text.contains("delivery durable through sequence 2; pending=0") {
+			if text.contains("stored all journal lines up to number 2. Still waiting to be sent: 0")
+			{
 				break;
 			}
 			ensure!(
@@ -350,7 +351,7 @@ async fn exact_admin_retry_retains_rejected_raw_identity_and_never_reuploads_acc
 		"rejection must stop the collector"
 	);
 	let logs = String::from_utf8(output.stderr)?;
-	ensure!(logs.contains("eddington collector-admin status"));
+	ensure!(logs.contains("eddington collector-admin --state-dir"));
 	ensure!(!logs.contains(PRIVATE_LINE) && !logs.contains(SERVER_TEXT) && !logs.contains(TOKEN));
 	let output = fixture.admin().arg("status").output()?;
 	ensure!(output.status.success());
@@ -429,7 +430,7 @@ async fn credential_bounds_fail_before_state_creation_or_network_use() -> Result
 	command.args(["--once", "--max-spool-bytes", "67108865"]);
 	let output = command.output().await?;
 	ensure!(!output.status.success() && !f.0.join("state").exists());
-	ensure!(String::from_utf8(output.stderr)?.contains("spool cap must be 2..64 MiB"));
+	ensure!(String::from_utf8(output.stderr)?.contains("--max-spool-bytes must be"));
 	Ok(())
 }
 
@@ -563,7 +564,7 @@ async fn interrupted_receipt_retries_and_sigint_cancels_an_active_request_withou
 		.context("collector did not cancel active request")??;
 	ensure!(output.status.success());
 	let logs = String::from_utf8(output.stderr)?;
-	ensure!(logs.contains("receipt unavailable; pending lines retained"));
+	ensure!(logs.contains("the connection broke before the server confirmed the journal lines"));
 	ensure!(!logs.contains(PRIVATE_LINE) && !logs.contains(TOKEN));
 	{
 		let calls = calls.lock().unwrap();

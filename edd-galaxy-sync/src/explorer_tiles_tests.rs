@@ -603,7 +603,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	.err()
 	.context("built without the galaxy schema")?;
 	ensure!(
-		format!("{error:#}").contains("run edd-galaxy-store"),
+		format!("{error:#}").contains("run `eddington galaxy migrate`"),
 		"{error:#}"
 	);
 	edd_galaxy_store::install(&mut db).await?;

@@ -104,7 +104,7 @@ impl Pairing {
 			if let Err(error) = self.0.open(id, commander).await {
 				// Its collector's next question tries again.
 				eprintln!(
-					"commander {name} is unavailable: {}",
+					"warning: commander {name} is unavailable. The API tries again when the collector asks: {}",
 					edd_pg_session::safe_cause(&error)
 				);
 			}

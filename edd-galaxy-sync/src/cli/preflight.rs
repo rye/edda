@@ -45,7 +45,7 @@ pub(super) async fn run(args: &Args, root: &Path, database_url: Option<&str>) ->
 	floor?;
 	ensure!(
 		free >= args.required_bytes.saturating_add(args.reserve_bytes),
-		"resource admission failed"
+		"the volume of the root has {free} bytes free, which is less than --required-bytes and --reserve-bytes together"
 	);
 	Ok(())
 }

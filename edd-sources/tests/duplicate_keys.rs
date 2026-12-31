@@ -1,3 +1,5 @@
+//! JSON records that contain the same key twice, or too many keys, are refused.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_sources::{
 	ArtifactContext, DigestScope, EdsmPairContext, FailureReason, FailureStage,

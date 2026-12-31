@@ -1,3 +1,5 @@
+//! How the center of a search is chosen, with and without the commander's position.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 mod support;

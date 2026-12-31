@@ -1,3 +1,5 @@
+//! The index while the server runs, and after a crash between two steps.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;

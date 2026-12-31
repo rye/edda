@@ -1,3 +1,5 @@
+//! Paths and measurements of the old computer do not count after a restore.
+
 #![cfg(unix)]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;

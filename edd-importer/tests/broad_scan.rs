@@ -1,3 +1,5 @@
+//! The scan of a whole source: choice of systems, resuming, and failures.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-test-support/src/eddington.rs"]

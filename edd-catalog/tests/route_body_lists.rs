@@ -1,3 +1,5 @@
+//! The lists of bodies for a route: subtypes, the limit for each system, and what is incomplete.
+
 mod common;
 
 use anyhow::Result;

@@ -1,3 +1,5 @@
+//! The maintenance of the galaxy inside the API.
+
 #![cfg(unix)]
 
 #[path = "../../edd-test-support/src/eddington.rs"]

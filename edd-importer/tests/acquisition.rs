@@ -1,3 +1,5 @@
+//! Limits of time and space while data is prepared and registered.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-test-support/src/eddington.rs"]

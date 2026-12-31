@@ -1,3 +1,5 @@
+//! Making a commander's index from an existing archive, and again with a corrected parser.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;

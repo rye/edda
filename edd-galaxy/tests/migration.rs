@@ -1,3 +1,5 @@
+//! Creating and updating the schema `edda_galaxy`, and which logins may do what.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::Result;
 use edd_galaxy::{grant_reader, migrate};

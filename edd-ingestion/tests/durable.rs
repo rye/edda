@@ -1,3 +1,5 @@
+//! The queue of imports: leases, retries, limits and priorities.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 use anyhow::{Result, ensure};

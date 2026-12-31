@@ -1,3 +1,5 @@
+//! The check for an idle connection refuses one that is in a transaction.
+
 #![cfg(unix)]
 use anyhow::{Result, ensure};
 use edd_pg_session::ensure_idle_connection as ensure_idle_rebind_connection;

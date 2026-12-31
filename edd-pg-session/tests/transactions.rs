@@ -1,3 +1,5 @@
+//! The checks that refuse a connection with an open transaction, and leave that transaction alone.
+
 #![cfg(unix)]
 use anyhow::{Result, ensure};
 use edd_pg_session::{ensure_idle_connection, ensure_typed_or_idle_connection};

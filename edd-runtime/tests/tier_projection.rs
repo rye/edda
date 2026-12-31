@@ -1,3 +1,5 @@
+//! An import by the importer's login gives bodies the same hashes as an import by the owner.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]

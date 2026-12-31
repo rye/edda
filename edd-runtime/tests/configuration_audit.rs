@@ -1,3 +1,5 @@
+//! The check of the database roles finds rights that were changed by hand, and repairs nothing.
+
 #![cfg(unix)]
 use anyhow::{Result, ensure};
 use edd_runtime::{

@@ -1,3 +1,5 @@
+//! A search refuses a center that was looked up before the catalog changed.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 use anyhow::{Result, ensure};

@@ -1,3 +1,5 @@
+//! Removing details and importing them again, and what protects them.
+
 mod common;
 use anyhow::{Context, Result, ensure};
 use common::{Extract, body, counts};

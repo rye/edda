@@ -1,3 +1,5 @@
+//! An operator approves a new build of the commander's data for the cache.
+
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;
 #[path = "../../edd-catalog/tests/common/mod.rs"]

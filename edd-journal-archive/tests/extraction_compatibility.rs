@@ -1,3 +1,5 @@
+//! Archive files keep the bytes of older versions; also strict reading and the size limit.
+
 use anyhow::Result;
 use edd_journal_archive::{
 	ArchiveBatch, DecodeMode, StoredRecord, batch_value, decode_batch, decode_record, read_bytes,

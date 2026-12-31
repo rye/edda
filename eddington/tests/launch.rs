@@ -1,3 +1,5 @@
+//! The commands and their options, as somebody types them.
+
 #![cfg(feature = "clients")]
 use std::{fs, process::Command};
 

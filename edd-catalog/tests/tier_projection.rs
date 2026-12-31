@@ -1,3 +1,5 @@
+//! Which of several reports of a body is shown, with and without its materials.
+
 mod common;
 #[path = "common/tier.rs"]
 mod tier;

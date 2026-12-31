@@ -1,3 +1,5 @@
+//! The list of records that were set apart is checked, and a changed list is refused.
+
 use anyhow::Result;
 use edd_prepared_source::{
 	PreparedSource, QuarantineReason, QuarantineRecord, QuarantineSummary, encode_record,

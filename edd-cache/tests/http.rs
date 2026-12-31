@@ -1,3 +1,5 @@
+//! The client and the routes: refused addresses, who may request what, and a lost database.
+
 #[path = "support/mod.rs"]
 mod policy;
 use anyhow::{Result, ensure};

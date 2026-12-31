@@ -1,3 +1,5 @@
+//! Comparing the counted materials with a list that the game wrote.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_commander_state::{Checkpoint, MaterialCategory::Raw, ReconciliationStatus as Status};
 use edd_journal_archive::StoredRecord;

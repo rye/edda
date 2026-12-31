@@ -1,3 +1,5 @@
+//! Several runs of `maintain`, from the first month on, and taking over from a killed process.
+
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 use anyhow::{Context, Result, ensure};

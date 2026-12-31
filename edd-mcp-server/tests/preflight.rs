@@ -1,3 +1,5 @@
+//! `mcp-preflight` never prints settings or errors that could contain secrets.
+
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 use std::fs;

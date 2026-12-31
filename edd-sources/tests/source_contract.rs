@@ -1,3 +1,5 @@
+//! What the readers of Spansh and EDSM accept, with examples of the records.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_sources::{
 	AdapterKind, ArtifactContext, DigestScope, EdsmPairContext, FailureReason, FailureStage,

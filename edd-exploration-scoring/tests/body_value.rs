@@ -1,3 +1,5 @@
+//! The estimated credits for scanning and mapping a body.
+
 use edd_exploration_scoring::body_value::{BodyValueInput, MappingBonus, estimate_body_value};
 use serde_json::json;
 

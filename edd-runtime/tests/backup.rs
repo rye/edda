@@ -1,3 +1,5 @@
+//! Backup and restore of the catalog with its journal archive, and what is refused.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-test-support/src/eddington.rs"]

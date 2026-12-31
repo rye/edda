@@ -1,3 +1,5 @@
+//! `--version` works without settings.
+
 use std::process::Command;
 
 #[test]

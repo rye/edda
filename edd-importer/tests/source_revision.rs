@@ -1,3 +1,5 @@
+//! What a newer Spansh reader finds is shown instead of the older result; EDSM's data stays.
+
 use anyhow::{Result, ensure};
 use edd_catalog::{
 	load_extract,

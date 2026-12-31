@@ -1,3 +1,5 @@
+//! Measurements of the database and disk space, and what is refused without them.
+
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};

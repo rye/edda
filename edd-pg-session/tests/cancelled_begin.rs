@@ -1,3 +1,5 @@
+//! A `BEGIN` that is canceled leaves no transaction open.
+
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;

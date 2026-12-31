@@ -1,3 +1,5 @@
+//! Which bad records are set apart, and which end the reading.
+
 use edd_sources::{
 	ArtifactContext, DigestScope, FailureReason, QuarantineLimits, SourceDigest, SourceFailureCode,
 	SourceRecord, StreamFailure, stream_spansh_checked, stream_spansh_quarantined,

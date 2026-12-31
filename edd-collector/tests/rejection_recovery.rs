@@ -1,3 +1,5 @@
+//! The collector's program: pause, retries, refused records, credentials and signals.
+
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 use anyhow::{Context, Result, ensure};

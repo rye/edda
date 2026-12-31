@@ -1,3 +1,5 @@
+//! Processed records are compared with the archive each time they are read.
+
 #![cfg(unix)]
 
 use anyhow::{Context, Result, ensure};

@@ -1,3 +1,5 @@
+//! Bodies without an ID from the game are not matched by name, nor with bodies of other systems.
+
 mod common;
 use anyhow::{Result, ensure};
 use common::{Extract, body};

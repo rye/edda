@@ -1,3 +1,5 @@
+//! The search for materials: filters, unknown values and pages.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 use anyhow::{Result, ensure};

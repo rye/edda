@@ -1,3 +1,5 @@
+//! The migration to separate levels of detail, with data from before.
+
 mod common;
 #[path = "common/tier.rs"]
 mod tier;

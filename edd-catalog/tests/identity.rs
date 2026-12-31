@@ -1,3 +1,5 @@
+//! How systems and bodies of several imports are matched or kept apart, and which position is used.
+
 mod common;
 use anyhow::{Result, ensure};
 use common::{Extract, body, counts};

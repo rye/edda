@@ -1,3 +1,5 @@
+//! What a restart or crash of PostgreSQL leaves of an import, and the cleanup of the test server.
+
 #![cfg(unix)]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;

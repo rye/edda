@@ -1,3 +1,5 @@
+//! Backup and restore of a commander's index.
+
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-test-support/src/eddington.rs"]

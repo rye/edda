@@ -1,3 +1,5 @@
+//! Measuring how much space tables, indexes and sources need.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 use anyhow::{Result, ensure};

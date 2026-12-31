@@ -1,3 +1,5 @@
+//! The command line from the import of a sample to a search, with its failures.
+
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-test-support/src/eddington.rs"]

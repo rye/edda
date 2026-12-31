@@ -1,3 +1,5 @@
+//! Which report of a system wins if an importer was corrected.
+
 mod common;
 use anyhow::{Result, ensure};
 use common::{Extract, body};

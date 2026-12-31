@@ -1,3 +1,5 @@
+//! The service with a restricted login, and what is left after it is killed while it works.
+
 #![cfg(unix)]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;

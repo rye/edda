@@ -1,3 +1,5 @@
+//! The MCP server as a process: the handshake, its tools, and failures of the API.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "support/bridge_check.rs"]
 mod bridge_check;

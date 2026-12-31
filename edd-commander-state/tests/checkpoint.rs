@@ -1,3 +1,5 @@
+//! Saving a state and reading it back, its size limit, and damaged data.
+
 use anyhow::{Result, ensure};
 use edd_commander_state::MaterialCategory::Raw;
 use edd_commander_state::*;

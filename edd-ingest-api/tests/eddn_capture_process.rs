@@ -1,3 +1,5 @@
+//! A second signal ends the API although messages of EDDN still wait.
+
 #![cfg(unix)]
 
 #[path = "../../edd-test-support/src/eddington.rs"]

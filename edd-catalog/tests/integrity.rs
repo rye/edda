@@ -1,3 +1,5 @@
+//! What an import stores, what is refused, and that a failed import leaves nothing behind.
+
 use anyhow::{Context, Result, ensure};
 use edd_domain::{RAW_MATERIAL_REGISTRY_VERSION, RAW_MATERIALS};
 use edd_test_support::TestDatabase;

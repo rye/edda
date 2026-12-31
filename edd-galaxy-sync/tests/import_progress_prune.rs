@@ -1,3 +1,5 @@
+//! Thinning the progress records of finished and replaced imports; those of others stay.
+
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 use anyhow::{Context, Result, ensure};

@@ -1,3 +1,5 @@
+//! The command `journal-audit`: what it finds in copied journals, and its limits.
+
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;

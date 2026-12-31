@@ -1,88 +1,263 @@
-//! Community-formula estimates for individual Universal Cartographics scans.
+//! Estimates how many credits a scan or a map of a body is worth.
+//!
+//! A commander sells exploration data to Universal Cartographics, a service in the game.
+//! This module computes the price with formulas that players worked out. They are not
+//! official.
+//!
+//! # What goes in
+//!
+//! The class of the body, its mass, and whether it can be terraformed come from the game.
+//! So does whether somebody had discovered or mapped it before. [`BodyValueInput`] holds
+//! these facts. All other numbers, such as the value of each class and the multipliers,
+//! are estimates of the community. They come from the [forum thread by
+//! MattG](https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/) and
+//! from the programs EDDI and EDMC-Pioneer.
+//!
+//! # The formula
+//!
+//! `k` is the coefficient of the class.
+//!
+//! - A **star** is worth `k + mass × k / 66.25`, with the mass in masses of the Sun.
+//! - A **planet** has the base value `k + 0.56591828 × k × mass^0.2`, with the mass in
+//!   masses of the Earth. If it can be terraformed, `k` is higher for some classes.
+//! - A **scan** of a planet pays the base value, and at least 500 credits.
+//! - A **map** of a planet pays the base value times a [`MappingBonus`], and at least 500
+//!   credits. Another 30 percent of that are added, or 555 credits if that is more. This
+//!   includes the scan. Efficient mapping pays another 25 percent of all.
+//! - The **first discovery** of a planet multiplies all of this by 2.6. There is one
+//!   exception, [`EstimateAssumptions::pre_odyssey_bubble_rule`].
+//!
+//! [`EstimateAssumptions`] tells which of these rules were used for a planet.
+//!
+//! | Class | `k` | Added if terraformable |
+//! | --- | --- | --- |
+//! | [`StarClass::Ordinary`] | 1,200 | |
+//! | [`StarClass::WhiteDwarf`] | 14,057 | |
+//! | [`StarClass::Neutron`], [`StarClass::BlackHole`] | 22,628 | |
+//! | [`StarClass::SupermassiveBlackHole`] | 33.5678 | |
+//! | [`PlanetClass::Ammonia`] | 96,932 | |
+//! | [`PlanetClass::EarthLike`] | 64,831 | 116,295, always |
+//! | [`PlanetClass::Water`] | 64,831 | 116,295 |
+//! | [`PlanetClass::MetalRich`] | 21,790 | |
+//! | [`PlanetClass::HighMetalContent`], [`PlanetClass::ClassIIGasGiant`] | 9,654 | 100,677 |
+//! | [`PlanetClass::ClassIGasGiant`] | 1,656 | |
+//! | [`PlanetClass::Other`] | 300 | 93,328 |
+//!
+//! # What it leaves out
+//!
+//! - For a star, the bonus for the first discovery. The estimate for an undiscovered star
+//!   is too low.
+//! - The credits for the discovery scan of a system, and the bonus for scanning or
+//!   mapping all of its bodies.
+//! - Belts and rings.
+//! - Life on the body, which is sold elsewhere.
 
 use serde_json::Value;
 
-/// Bump when formula results or source mappings change.
+/// The version of the formulas and of the names that are recognized.
+///
+/// It is raised when the same input would give another result. A program that stores
+/// estimates can compare it to find those that must be computed again.
 pub const FORMULA_REVISION: i32 = 2;
 
+/// The kinds of stars that the formula values differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StarClass {
+	/// Every other star, from the hottest to brown dwarfs. A scan pays little.
 	Ordinary,
+	/// A white dwarf, whose codes begin with `D`.
 	WhiteDwarf,
+	/// A neutron star, with the code `N`.
 	Neutron,
+	/// A black hole, with the code `H`. It is worth as much as a neutron star of the same
+	/// mass.
 	BlackHole,
+	/// A supermassive black hole. Its coefficient is a guess of the program EDDI that nobody
+	/// has confirmed.
 	SupermassiveBlackHole,
 }
 
+/// The kinds of planets that the formula values differently, gas giants included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanetClass {
+	/// An ammonia world. Terraforming adds nothing to its value.
 	Ammonia,
+	/// A world like Earth. It always counts as terraformable.
 	EarthLike,
+	/// A water world.
 	Water,
+	/// A metal rich body.
 	MetalRich,
+	/// A high metal content body.
 	HighMetalContent,
+	/// A class I gas giant.
 	ClassIGasGiant,
+	/// A class II gas giant.
 	ClassIIGasGiant,
-	/// Recognized low-value classes sharing the default coefficient.
+	/// One of the other known classes, for example rocky and icy bodies. They share the
+	/// lowest value.
 	Other,
 }
 
+/// The star or planet to value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Body {
+	/// A star.
 	Star {
+		/// What kind of star it is.
 		class: StarClass,
+		/// The mass in masses of the Sun, as the game gives it in `StellarMass`.
 		solar_masses: f64,
 	},
+	/// A planet or a moon.
 	Planet {
+		/// What kind of planet it is.
 		class: PlanetClass,
+		/// The mass in masses of the Earth, as the game gives it in `MassEM`.
 		earth_masses: f64,
+		/// Whether the game says that the body can be terraformed, or already is.
+		///
+		/// It adds to the value of a water world, a high metal content body, a class II
+		/// gas giant and of [`PlanetClass::Other`]. For the other classes it changes
+		/// nothing.
 		terraformable: bool,
 	},
 }
 
+/// What the formula needs to know about a body.
+///
+/// Fill it in by hand, or with [`from_journal_scan`](Self::from_journal_scan) or
+/// [`from_spansh`](Self::from_spansh).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyValueInput {
+	/// The body with its mass.
 	pub body: Body,
-	/// Flags describe prior discovery and mapping by any commander.
+	/// Whether somebody had already discovered the body before this commander.
+	///
+	/// `None` means that it is not known. The estimate then assumes that somebody had.
 	pub was_discovered: Option<bool>,
+	/// Whether somebody had already mapped the body before this commander.
+	///
+	/// `None` means that it is not known. The estimate then assumes that somebody had. For
+	/// a body that is not discovered, this leaves out the bonus for the first discovery
+	/// too: see [`EstimateAssumptions::pre_odyssey_bubble_rule`].
 	pub was_mapped: Option<bool>,
 }
 
+/// Which multiplier the estimate for a mapped body uses.
+///
+/// It stands for the bonus of being the first. It follows from the flags of the
+/// [`BodyValueInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingBonus {
+	/// Somebody had already mapped the body, or it is not known: about 3.33.
 	PreviouslyMapped,
+	/// The commander is the first to map it, but not known to be the first to discover
+	/// it: about 8.10.
 	FirstMappedOnly,
+	/// The commander is the first to discover and to map it: about 3.70.
+	///
+	/// The bonus for the discovery, a factor of 2.6, is multiplied on top of it.
 	FirstDiscoveredAndMapped,
 }
 
+/// Which rules went into an estimate, so that a program can explain the number.
+///
+/// For a star, everything is false or `None`, even if the input did not say whether it
+/// had been discovered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
 	clippy::struct_excessive_bools,
 	reason = "Multiple formula assumptions can apply to the same estimate"
 )]
 pub struct EstimateAssumptions {
-	/// The estimate includes the full terraforming component for this class.
+	/// The body counts as terraformable, and the estimate has the full addition for its
+	/// class.
+	///
+	/// The input tells only whether a body can be terraformed, and not how well. So the
+	/// estimate always has the whole addition.
 	pub full_terraform_bonus: bool,
+	/// The estimates include the factor of 2.6 for the first discovery.
 	pub first_discovery_bonus: bool,
-	/// Applies to both mapped estimates.
+	/// The multiplier of both estimates for a mapped body.
+	///
+	/// `None` means that the body is a star, which can't be mapped.
 	pub mapping_bonus: Option<MappingBonus>,
+	/// The estimates for a mapped body include the bonus that came with the Odyssey
+	/// expansion.
+	///
+	/// It is 30 percent of the value of the map, or 555 credits if that is more, before
+	/// the factors for efficiency and the first discovery.
 	pub odyssey_mapping_bonus: bool,
+	/// The body counts as one that was known before the Odyssey expansion.
+	///
+	/// The rule is used if [`was_discovered`](BodyValueInput::was_discovered) is
+	/// `Some(false)`, but [`was_mapped`](BodyValueInput::was_mapped) is `Some(true)` or
+	/// `None`. The program EDDI takes a mapped body that nobody discovered as a sign of the
+	/// *Bubble*, the inhabited space around Earth. The estimate then has neither the bonus
+	/// for the first discovery nor the Odyssey bonus.
 	pub pre_odyssey_bubble_rule: bool,
+	/// The input did not say whether the body had been discovered, so the bonus for the
+	/// first discovery is not included.
 	pub assumed_previously_discovered: bool,
+	/// The input did not say whether the body had been mapped, so the bonuses for the first
+	/// mapping and the first discovery are not included.
 	pub assumed_previously_mapped: bool,
 }
 
+/// What one body is worth in credits, by the formulas of the community.
+///
+/// The three numbers are totals for different ways to explore the body. They replace each
+/// other and are not to be added up. They are estimates, and no promise of what the game
+/// pays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BodyValueEstimate {
+	/// The value of the body if it is only scanned and not mapped.
 	pub scan_credits: u64,
+	/// The value of the body if it is scanned and mapped, without the bonus for
+	/// efficiency.
+	///
+	/// `None` means that the body is a star, which can't be mapped.
 	pub mapped_credits: Option<u64>,
-	/// Includes the 1.25 efficiency multiplier. Stars have no mapping estimates.
+	/// The value of the body if it is scanned and mapped efficiently.
+	///
+	/// The game calls it efficient if the commander used no more probes than its target
+	/// for the body. The bonus is 25 percent. `None` means that the body is a star.
 	pub efficient_mapped_credits: Option<u64>,
+	/// Which rules went into the numbers.
 	pub assumptions: EstimateAssumptions,
 }
 
-/// Estimates total per-body credits for each observation scenario.
-/// Returns unknown for invalid mass or a result outside the credit range.
+/// Estimates what a body is worth to a commander who scans or maps it.
+///
+/// The result is `None` if the mass is not a finite number above zero, or if the value is
+/// too large for a `u64`. The [module](self) explains the formula and what it leaves out.
+///
+/// ```
+/// use edd_exploration_scoring::body_value::{
+///     Body, BodyValueInput, PlanetClass, estimate_body_value,
+/// };
+///
+/// let water_world = BodyValueInput {
+///     body: Body::Planet {
+///         class: PlanetClass::Water,
+///         earth_masses: 1.0,
+///         terraformable: false,
+///     },
+///     was_discovered: Some(false),
+///     was_mapped: Some(false),
+/// };
+/// let first = estimate_body_value(water_world).expect("the mass is valid");
+/// assert_eq!(first.scan_credits, 263_952);
+/// assert_eq!(first.mapped_credits, Some(1_269_480));
+/// assert_eq!(first.efficient_mapped_credits, Some(1_586_850));
+///
+/// // Without the flags, the estimate has no bonus for being the first, and says so.
+/// let unknown = BodyValueInput { was_discovered: None, was_mapped: None, ..water_world };
+/// let cautious = estimate_body_value(unknown).expect("the mass is valid");
+/// assert_eq!(cautious.scan_credits, 101_520);
+/// assert!(cautious.assumptions.assumed_previously_discovered);
+/// ```
 #[must_use]
 pub fn estimate_body_value(input: BodyValueInput) -> Option<BodyValueEstimate> {
 	// Formula: MattG's community research and EDDI's implementation.
@@ -196,7 +371,14 @@ fn credits(value: f64) -> Option<u64> {
 }
 
 impl BodyValueInput {
-	/// Maps a Spansh dump body. Discovery and mapping history are unknown.
+	/// Reads a body from a galaxy dump of the website Spansh.
+	///
+	/// `body` is one entry of the `bodies` list of a system. The dump does not say
+	/// whether a body had been discovered or mapped, so both flags are `None`.
+	///
+	/// The result is `None` if the type or the subtype is missing or not known, for
+	/// example for a barycenter, or if there is no mass. The mass itself is checked by
+	/// [`estimate_body_value`].
 	#[must_use]
 	pub fn from_spansh(body: &Value) -> Option<Self> {
 		let subtype = body.get("subType")?.as_str()?;
@@ -219,7 +401,14 @@ impl BodyValueInput {
 		})
 	}
 
-	/// Maps a raw journal Scan, preserving absent discovery and mapping flags.
+	/// Reads a body from a `Scan` event of a commander's journal.
+	///
+	/// The flags `WasDiscovered` and `WasMapped` are copied, and stay `None` if they are
+	/// missing.
+	///
+	/// The result is `None` if it is another event, if the class of the star or planet is
+	/// missing or not known, for example for a belt cluster, or if there is no mass. The
+	/// mass itself is checked by [`estimate_body_value`].
 	#[must_use]
 	pub fn from_journal_scan(scan: &Value) -> Option<Self> {
 		if scan.get("event")?.as_str()? != "Scan" {

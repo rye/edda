@@ -1,17 +1,83 @@
-//! Bounded, private journal observations; never a selected-target or POI catalogue.
+//! What a commander's journal says about the system and the bodies around them.
+//!
+//! Elite Dangerous writes a journal: one JSON event for each thing that happens to a
+//! commander. This crate reads the events in order and answers: which system are they in,
+//! which body are they at, which one did they scan last, and what did the game say about
+//! these bodies? Each fact comes with the event that reported it, its [`Evidence`].
+//!
+//! [`BodyContextState`] does the work. The server gives it every event of a commander,
+//! and turns its [`BodyContext`] into the answer of `GET /v1/commander/body-context`.
+//!
+//! - It knows one system at a time. An arrival in another one empties it, and nothing is
+//!   read before the first arrival.
+//! - It knows only what the journal says. It does not look into the public database, and
+//!   it does not know which body the commander has selected as a target.
+//! - An unknown fact stays `None`. It is not replaced by "no" or zero.
+//! - Names and other texts are cut after 128 characters, and control characters are
+//!   removed.
+//!
+//! The result is private, because it shows where a commander is. This crate reads no
+//! files and opens no connection. The crates `edd-exploration` and
+//! `edd-exploration-scoring` read the same journal to suggest what to do. The page of
+//! `edd-exploration` compares the three.
+//!
+//! ```
+//! use edd_body_context::BodyContextState;
+//! use serde_json::json;
+//!
+//! let mut state = BodyContextState::default();
+//! let events = [
+//!     json!({"event": "FSDJump", "SystemAddress": 42, "StarSystem": "Synthetic",
+//!         "StarPos": [1.0, 2.0, 3.0]}),
+//!     json!({"event": "Scan", "SystemAddress": 42, "BodyID": 7, "BodyName": "Synthetic 1",
+//!         "PlanetClass": "Rocky body"}),
+//!     json!({"event": "ApproachBody", "SystemAddress": 42, "BodyID": 7}),
+//! ];
+//! for (sequence, event) in (1..).zip(&events) {
+//!     state.apply(event, sequence);
+//! }
+//!
+//! let context = state.snapshot();
+//! let body = context.current_body.expect("the ship is close to it");
+//! assert_eq!(body.reference.basis, "approach");
+//! assert_eq!(body.reference.evidence.sequence, 3);
+//! assert_eq!(body.reference.body_name.as_deref(), Some("Synthetic 1"));
+//!
+//! // The scan did not say whether a ship can land.
+//! let scan = body.dossier.unwrap().scan.unwrap();
+//! assert_eq!(scan.landable, None);
+//!
+//! // Leaving the body ends that it is the current one. It is still the last scanned one.
+//! state.apply(&json!({"event": "LeaveBody", "SystemAddress": 42, "BodyID": 7}), 4);
+//! assert!(state.snapshot().current_body.is_none());
+//! assert!(state.snapshot().last_scanned_body.is_some());
+//! ```
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// The most bodies of one system that are kept.
+///
+/// An event about another body is then not used, and [`JournalCoverage::truncated`]
+/// becomes true.
 pub const MAX_BODIES: usize = 128;
 const MAX_SIGNALS: usize = 32;
 
 /// The journal event that a fact comes from.
+///
+/// With it a reader can judge how old the fact is, and find the event again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Evidence {
+	/// Where the event was read: always `private_journal` if this crate made the
+	/// evidence.
 	pub source: String,
+	/// The name of the event, for example `Scan`.
 	pub event_kind: String,
+	/// The number of the event, as the caller of [`BodyContextState::apply`] gave it.
 	pub sequence: u64,
+	/// When it happened, by the `timestamp` of the event.
+	///
+	/// The text is not checked. `None` means that the event had none.
 	pub observed_at: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	receipt: Option<ReceiptEvidence>,
@@ -33,7 +99,9 @@ impl Evidence {
 	fn receipt_within_bounds(&self) -> bool {
 		self.receipt.as_ref().is_none_or(ReceiptEvidence::is_known)
 	}
-	/// When the event arrived, or `None` if that was not kept.
+	/// When the server received the event: seconds since 1970, by the server's clock.
+	///
+	/// `None` means that the time is not known, because the caller did not give it.
 	#[must_use]
 	pub fn received_at_unix(&self) -> Option<u64> {
 		self.receipt
@@ -46,80 +114,177 @@ impl Evidence {
 // Checkpoints keep these types with their evidence. A read turns the evidence into what it
 // shows of it, with `map_evidence`.
 
-/// The system that the commander is in.
+/// The system that the commander arrived in last, as far as the journal shows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct System<E = Evidence> {
-	/// Decimal, because it can be greater than what a JSON reader keeps exactly.
+	/// The game's address of the system, in decimal.
+	///
+	/// It is a text, because many JSON readers round such large numbers.
 	pub system_address: String,
+	/// The name of the system, if the event had one.
 	pub system_name: Option<String>,
+	/// The latest event that reported the commander in this system.
 	pub evidence: E,
 }
-/// Why a body is the current or the last scanned one.
+/// Which body is meant, and the event that makes it the current or the last scanned one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reference<E = Evidence> {
+	/// The number of the body within its system, `BodyID` in the journal.
 	pub body_id: u64,
+	/// The name of the body.
+	///
+	/// If the event did not name it, this is the name from an earlier event. `None` means
+	/// that no event has named it.
 	pub body_name: Option<String>,
+	/// What happened there.
+	///
+	/// - `scanned`: the body was scanned. The last scanned body has only this one.
+	/// - `approach`: the ship came close to the body in supercruise.
+	/// - `arrived`: the ship left supercruise near the body.
+	/// - `reported_location`: the game named the body when it said where the commander
+	///   is, for example at the start of a session.
+	/// - `landed`: the ship touched down on the body.
 	pub basis: String,
+	/// The event that this comes from.
 	pub evidence: E,
 }
+/// What the latest scan of a body said.
+///
+/// Everything but the evidence is copied from the event. `None` means that the event did
+/// not say, or not in the usual form, and never that the answer is no or zero. A later
+/// scan replaces the whole earlier one, even if it says less.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scan<E = Evidence> {
+	/// The `Scan` event.
 	pub evidence: E,
+	/// The class of a planet in the game's words, for example `Rocky body`.
 	pub planet_class: Option<String>,
+	/// The class of a star in the game's code, for example `G` or `N`.
 	pub star_type: Option<String>,
+	/// Whether a ship can land there.
 	pub landable: Option<bool>,
+	/// The atmosphere in the game's code, for example `CarbonDioxide`.
 	pub atmosphere_type: Option<String>,
+	/// The surface temperature in kelvins.
 	pub temperature_k: Option<f64>,
+	/// The distance from the star where ships arrive, in light-seconds.
 	pub distance_from_arrival_ls: Option<f64>,
+	/// Whether somebody had already discovered the body, when it was scanned.
+	///
+	/// This and the next two fields are what the game knew at that moment, and may have
+	/// changed.
 	pub was_discovered: Option<bool>,
+	/// Whether somebody had already mapped the body, when it was scanned.
 	pub was_mapped: Option<bool>,
+	/// Whether somebody had already walked on the body, when it was scanned.
+	///
+	/// In an inhabited system, `Some(false)` can't be trusted. This crate does not know
+	/// whether the system is inhabited, but `edd-exploration` does.
 	pub was_footfalled: Option<bool>,
 }
+/// One kind of signal on a body, such as biological ones, and how many there are.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Signal {
+	/// The game's symbol for the kind, for example `$SAA_SignalType_Biological;`.
+	///
+	/// It is the same in every language. For a hotspot in a ring it is the name of a
+	/// material.
 	pub canonical_type: Option<String>,
+	/// The name that the game shows for the kind, in the language of the player.
 	pub display_name: Option<String>,
+	/// A plain word for the kind, made from [`canonical_type`](Self::canonical_type).
+	///
+	/// It is `biological`, `geological`, `human` or `planetary_mining`, which stands for
+	/// places to mine on the surface. For every other symbol, such as one for Guardian
+	/// signals, it is `other`, and without a symbol it is `unknown`.
 	pub category: String,
+	/// How many signals of the kind there are. `None` means that the event did not say.
 	pub count: Option<u64>,
 }
+/// The signals that one event reported for a body.
+///
+/// Two kinds of events do so: `FSSBodySignals` from the full spectrum scanner, which
+/// works from afar, and `SAASignalsFound` after mapping. They can count the same signals,
+/// so don't add them up.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignalReport<E = Evidence> {
+	/// The event. Its name tells which of the two kinds it is.
 	pub evidence: E,
-	/// `None` if the event has no list of signals.
+	/// The signals in the order of the event, at most 32.
+	///
+	/// `None` means that the event had no list. An empty list is an answer: the event
+	/// reported none.
 	pub signals: Option<Vec<Signal>>,
+	/// Whether the event had more than 32 signals. The others are left out.
 	pub truncated: bool,
 }
 /// What the journal says about one body.
+///
+/// It holds only what was seen since the commander arrived in the system. Another visit
+/// starts again with nothing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Dossier<E = Evidence> {
+	/// The number of the body within its system.
 	pub body_id: u64,
+	/// The latest name that an event gave the body, or `None` if no event did.
 	pub body_name: Option<String>,
+	/// The event that gave the name.
 	pub name_evidence: Option<E>,
+	/// The latest scan, or `None` if there was no scan during this stay.
 	pub scan: Option<Scan<E>>,
+	/// The latest report of each kind, the older one first.
+	///
+	/// There are at most two: see [`SignalReport`].
 	pub signal_reports: Vec<SignalReport<E>>,
 }
-/// A body that the commander is or was at, with what is known about it.
+/// The current or the last scanned body, with what is known about it.
 #[derive(Debug, Serialize)]
 pub struct Body<E = Evidence> {
+	/// Which body it is and why. In JSON its fields stand beside the dossier.
 	#[serde(flatten)]
 	pub reference: Reference<E>,
+	/// What the journal says about the body. It is missing only if a state that was read
+	/// back lacks it.
 	pub dossier: Option<Dossier<E>>,
 }
-/// How much of the current system the journal events cover.
+/// How much of the current system the answer can cover.
+///
+/// The journal reports what the commander did and scanned. It can't show that nothing
+/// else is there.
 #[derive(Debug, Serialize)]
 pub struct JournalCoverage {
+	/// What is covered: always `current_confirmed_system`, the one in
+	/// [`BodyContext::system`].
 	pub scope: &'static str,
+	/// How many bodies are kept.
 	pub bodies_retained: usize,
+	/// The most that are kept: [`MAX_BODIES`].
 	pub max_bodies: usize,
+	/// Whether an event was not used because too many bodies were kept.
 	pub truncated: bool,
+	/// Always false: the journal can't prove that all bodies of a system are known.
 	pub complete: bool,
 }
-/// What is known around the commander at one position in the journal.
+/// What is known about the commander's surroundings after the last event that was read.
+///
+/// `E` is the form of the evidence. It is [`Evidence`], unless
+/// [`map_evidence`](Self::map_evidence) has changed it.
 #[derive(Debug, Serialize)]
 pub struct BodyContext<E = Evidence> {
+	/// The system, or `None` as long as no event has reported one with its position. The
+	/// position itself is not kept.
 	pub system: Option<System<E>>,
+	/// The body that the commander is at or near.
+	///
+	/// `None` means that it is not known. That is so, for example, after a jump or
+	/// entering supercruise, after a takeoff even though the planet is still near, and at
+	/// a station.
 	pub current_body: Option<Body<E>>,
+	/// The body that was scanned last in this system, or `None` if there is none.
+	///
+	/// It need not be near. The game also scans bodies by itself.
 	pub last_scanned_body: Option<Body<E>>,
+	/// How much of the system this can cover.
 	pub journal_coverage: JournalCoverage,
 }
 
@@ -176,7 +341,9 @@ impl<E> Body<E> {
 	}
 }
 impl<E> BodyContext<E> {
-	/// Replaces every piece of evidence, for a read that shows it in another form.
+	/// Converts every piece of evidence with `change`, and leaves the rest as it is.
+	///
+	/// The server uses it to show the events in the form that all of its answers have.
 	#[must_use]
 	pub fn map_evidence<F>(self, change: impl Fn(E) -> F) -> BodyContext<F> {
 		BodyContext {
@@ -190,6 +357,14 @@ impl<E> BodyContext<E> {
 	}
 }
 
+/// Collects what the journal says about the current system and its bodies.
+///
+/// Give it the events of one commander in the order of the journal, with
+/// [`apply`](Self::apply) or [`apply_with_receipt`](Self::apply_with_receipt), and read
+/// the result with [`snapshot`](Self::snapshot). It starts empty.
+///
+/// It can be saved with serde and read back. The saved form is a *checkpoint*. Check one
+/// that was read with [`checkpoint_within_bounds`](Self::checkpoint_within_bounds).
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct BodyContextState {
 	system: Option<System>,
@@ -290,6 +465,12 @@ fn apply_signals(body: &mut Dossier, v: &Value, kind: &str, ev: Evidence) {
 }
 
 impl BodyContextState {
+	/// Whether a state that was read back has a size and form that this crate can
+	/// produce.
+	///
+	/// It is false if there are too many bodies, reports or signals, or if a time of
+	/// receipt has a form that this version does not know. It does not check that the
+	/// facts are right. A state that was only filled with [`apply`](Self::apply) passes.
 	#[must_use]
 	pub fn checkpoint_within_bounds(&self) -> bool {
 		self.bodies.len() <= MAX_BODIES
@@ -320,15 +501,37 @@ impl BodyContextState {
 					})
 			})
 	}
+	/// Reads the next event of the journal, when nobody knows when it was received.
+	///
+	/// It is the same as [`apply_with_receipt`](Self::apply_with_receipt) with `None`.
 	pub fn apply(&mut self, v: &Value, sequence: u64) {
 		self.apply_with_receipt(v, sequence, None);
 	}
-	/// Original durable receipt belongs to this event only. Existing callers
-	/// without receipt metadata retain the legacy unknown-receipt encoding.
+	/// Reads the next event of the journal.
 	///
-	/// # Panics
+	/// `v` is the event as JSON. `sequence` is its number in the journal, and
+	/// `received_at_unix` the time when the server received it, in seconds since 1970.
+	/// Both are only copied into the [`Evidence`]. A time of 0 counts as not known. The
+	/// order of the numbers is not checked.
 	///
-	/// Panics if the body inserted for the incoming event is missing from the context map.
+	/// Any event may be passed. It is ignored without a word if this crate has no use for
+	/// it, if it names another system than the current one, or if it lacks what is
+	/// needed.
+	///
+	/// - `Location`, `FSDJump` and `CarrierJump` say which system the commander is in. If
+	///   it is another one, everything about the old one is forgotten. Without a position
+	///   or an address such an event is ignored, and so is what follows about the new
+	///   system.
+	/// - `Scan`, `FSSBodySignals` and `SAASignalsFound` add facts about a body.
+	/// - `ApproachBody`, `SupercruiseExit`, `Touchdown` and `Location` can name the
+	///   current body.
+	/// - `StartJump`, `Liftoff` and `LeaveBody` end that. The first two do so whatever
+	///   system they name. The game writes `StartJump` for entering supercruise too.
+	/// - A `SupercruiseExit` at a station ends it too, and so does a `Location` at a station
+	///   or without a body. `Docked` is not read.
+	///
+	/// An event without a `SystemAddress` counts for the current system. Nothing counts
+	/// before the first arrival.
 	pub fn apply_with_receipt(&mut self, v: &Value, sequence: u64, received_at_unix: Option<u64>) {
 		let kind = v.get("event").and_then(Value::as_str).unwrap_or_default();
 		if matches!(kind, "Location" | "FSDJump" | "CarrierJump")
@@ -459,6 +662,7 @@ impl BodyContextState {
 			dossier: self.bodies.get(&reference.body_id).cloned(),
 		}
 	}
+	/// Everything that is known now, with the evidence of each fact.
 	#[must_use]
 	pub fn snapshot(&self) -> BodyContext {
 		BodyContext {

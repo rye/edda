@@ -1,6 +1,68 @@
-//! Wire requests shared by HTTP and MCP.
+//! What a program with read access can ask the server.
+//!
+//! Each struct whose name ends with `Query` holds the parameters of one HTTP address,
+//! which its comment names. They are sent in the URL, as in
+//! `GET /v1/commander/trades?view=cargo&limit=10`. The MCP server has a tool for each of
+//! them except [`ConstructionSourcesQuery`]. The answers are not defined here.
+//!
+//! # Whose data
+//!
+//! The requests under `/v1/commander/` are about one commander. The program that asks
+//! names them with one more parameter, `commander`, which is their
+//! [`CommanderId`](crate::CommanderId). It is not in these structs, because it is the same
+//! for all of them. It may be left out if the server knows only one commander. If there
+//! are several, the server refuses the request. `GET /v1/commanders` lists them.
+//!
+//! # Rules for all requests
+//!
+//! - **Fields.** A field that does not exist is refused, so that a typing error can't
+//!   change the question unnoticed. Most fields may be left out, and their comments say
+//!   what then applies.
+//! - **Views.** A request with a `view` can list different things. If the view is an
+//!   enum, the first variant is the default, and the text is the name of the variant in
+//!   lowercase with underscores, such as `former_ships`.
+//! - **Pages.** `limit` is the number of rows on a page, and `offset` how many rows to
+//!   skip. A limit that is too high is refused and not lowered. The answer says where the
+//!   next page starts, in `next_offset`, which is null on the last one.
+//!   [`ConstructionQuery`] pages by sequence instead.
+//! - **Times.** *Game time* is the time that the journal gives an event. Times are texts
+//!   in the format RFC 3339, such as `2026-12-01T00:00:00Z`.
+//! - **Large numbers.** IDs and sequences are decimal texts, because many JSON readers
+//!   round large numbers.
+//!
+//! Reading a request from JSON checks only its fields and types. The methods, such as
+//! `rows`, `range`, `bounds` and `validate`, check the values. Two things are checked only
+//! by the server: all of [`ConstructionQuery`], and [`OwnedShipsQuery::ship_id`].
+//!
+//! ```
+//! use edd_domain::query::{UnsoldDataQuery, UnsoldDataView};
+//!
+//! let query: UnsoldDataQuery = serde_json::from_str(r#"{"view": "sales"}"#)?;
+//! assert_eq!(query.view, UnsoldDataView::Sales);
+//! assert_eq!(query.rows(), Some(10));
+//!
+//! let too_many = UnsoldDataQuery { limit: Some(51), ..Default::default() };
+//! assert_eq!(too_many.rows(), None);
+//!
+//! assert!(serde_json::from_str::<UnsoldDataQuery>(r#"{"veiw": "sales"}"#).is_err());
+//! # Ok::<(), serde_json::Error>(())
+//! ```
 use serde::{Deserialize, Serialize};
 
+/// Asks about the depots of construction sites: what each one still needs, and earlier
+/// reports.
+///
+/// The address is `GET /v1/commander/construction`.
+///
+/// A depot is chosen with a market ID or a station name, not both. The name must be
+/// complete, but its case does not matter. If several depots have it, the answer lists
+/// their market IDs instead. With neither, it is the depot where the commander is docked.
+///
+/// Some filters belong to one view, and the server refuses them in the others. The view
+/// latest takes `remaining_only`, and `at_sequence` or `at_time` but not both. The view
+/// history takes `changes_only` and `before_sequence`. The view sites lists all depots, so
+/// none can be chosen. A sequence is the number of a journal record, as a decimal string.
+/// For the next page of the history, pass the `next_before_sequence` of the answer.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -31,28 +93,40 @@ pub struct ConstructionQuery {
 	pub limit: Option<usize>,
 }
 
-/// The rows that one unsold-data page lists.
+/// What a page about unsold exploration data lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum UnsoldDataView {
+	/// Systems with unsold scans, the one held longest first.
 	#[default]
 	Systems,
+	/// Completed samples of organisms that are not sold, oldest first.
 	Organisms,
+	/// Past sales of scans and samples, newest first.
 	Sales,
+	/// Deaths and the unsold data that each one cost, newest first.
 	Losses,
+	/// Systems whose scans were lost, the latest death first.
 	LostSystems,
+	/// Samples of organisms that were lost, the latest death first.
 	LostOrganisms,
 }
 
 impl UnsoldDataView {
-	/// Sales list the systems sold, so a page of sales holds fewer rows.
+	/// The most rows that a page of this view may have: 10 sales, or 50 of anything else.
+	///
+	/// A sale lists the systems that were sold, so its row is much longer.
 	#[must_use]
 	pub fn max_rows(self) -> usize {
 		if self == Self::Sales { 10 } else { 50 }
 	}
 }
 
+/// Asks for exploration and exobiology data that the commander holds, has sold or has
+/// lost.
+///
+/// The address is `GET /v1/commander/unsold-data`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -63,13 +137,13 @@ pub struct UnsoldDataQuery {
 	pub view: UnsoldDataView,
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..50 and default 20. The sales view allows and defaults to 10.
+	/// Rows on a page, from 1 to 50; default 20. The sales view allows at most 10, which
+	/// is also its default.
 	pub limit: Option<usize>,
 	/// Optional start of a realized-earnings window, inclusive: an RFC 3339 game
-	/// time such as 2026-12-01T00:00:00Z. Requires `earnings_to`. With both,
-	/// the response adds `realized_earnings`: the credits that every retained
-	/// sale in the window reported, and credits per hour of the window's
-	/// length, independent of the page.
+	/// time such as 2026-12-01T00:00:00Z. Requires `earnings_to`. With both, the
+	/// answer adds `realized_earnings` in every view: the credits of all known sales
+	/// in the window, and the credits per hour of its length.
 	pub earnings_from: Option<String>,
 	/// Optional end of the realized-earnings window, exclusive: an RFC 3339
 	/// game time at least one second after `earnings_from`. Requires
@@ -79,6 +153,8 @@ pub struct UnsoldDataQuery {
 
 impl UnsoldDataQuery {
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 20, or 10 for sales.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let max = self.view.max_rows();
@@ -86,13 +162,13 @@ impl UnsoldDataQuery {
 		(1..=max).contains(&rows).then_some(rows)
 	}
 
-	/// The requested realized-earnings window. `Ok(None)` when neither bound
-	/// is given.
+	/// The time range for which realized earnings are asked, or `Ok(None)` if they are
+	/// not.
 	///
 	/// # Errors
 	///
-	/// When only one bound is given, a bound is not an RFC 3339 time, or the
-	/// window is shorter than one second.
+	/// Returns an error if only one bound is given, if a bound is not an RFC 3339 time or
+	/// longer than 64 bytes, or if the range is shorter than one second.
 	pub fn earnings_window(&self) -> Result<Option<EarningsWindow>, InvalidEarningsWindow> {
 		let (from, to) = match (&self.earnings_from, &self.earnings_to) {
 			(None, None) => return Ok(None),
@@ -116,44 +192,59 @@ impl UnsoldDataQuery {
 	}
 }
 
-/// A realized-earnings window: from inclusive, to exclusive.
+/// A range of game time in which sales are counted.
+///
+/// [`UnsoldDataQuery::earnings_window`] makes one that is at least a second long. A range
+/// that is built by hand is not checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EarningsWindow {
+	/// The start, which belongs to the range.
 	pub from: chrono::DateTime<chrono::FixedOffset>,
+	/// The end, which does not belong to the range.
 	pub to: chrono::DateTime<chrono::FixedOffset>,
 }
 
 impl EarningsWindow {
-	/// The window's length; negative when it ends before it starts.
+	/// The length in whole milliseconds. It is negative if the range ends before it
+	/// starts.
 	#[must_use]
 	pub fn elapsed_milliseconds(&self) -> i64 {
 		(self.to - self.from).num_milliseconds()
 	}
 
-	/// Whether a game time falls inside the window.
+	/// Whether a time falls into the range. Times in different time zones are compared
+	/// correctly.
 	#[must_use]
 	pub fn contains(&self, time: &chrono::DateTime<chrono::FixedOffset>) -> bool {
 		self.from <= *time && *time < self.to
 	}
 }
 
-/// The earnings bounds of an unsold-data query are incomplete or invalid.
+/// The time range for realized earnings is incomplete or invalid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the earnings window needs two RFC 3339 times that are at least a second apart")]
 pub struct InvalidEarningsWindow;
 
-/// The rows that one owned-ships page lists.
+/// What a page about the commander's ships lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum OwnedShipsView {
+	/// Owned ships, the active one first. That is the ship that the commander is in, or
+	/// was in last.
 	#[default]
 	Ships,
+	/// The modules that were fitted to one ship when the game last listed them.
 	Modules,
+	/// Modules in storage, as the game last listed them.
 	StoredModules,
+	/// Ships that were sold, lost or left out of a later list, newest first.
 	FormerShips,
 }
 
+/// Asks for the ships and modules that the commander owns or owned.
+///
+/// The address is `GET /v1/commander/ships`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -162,18 +253,22 @@ pub struct OwnedShipsQuery {
 	/// what is fitted to one ship. `stored_modules` lists modules in storage.
 	/// `former_ships` lists ships sold, lost or no longer listed, newest first.
 	pub view: OwnedShipsView,
-	/// Decimal ship ID for the modules view only; default the active ship.
+	/// The game's decimal ID of the ship, for the modules view only; default the active
+	/// ship. It is refused with another view.
 	pub ship_id: Option<String>,
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..50 and default 20.
+	/// Rows on a page, from 1 to 50; default 20.
 	pub limit: Option<usize>,
 }
 
 impl OwnedShipsQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 50;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 20.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(20);
@@ -181,20 +276,26 @@ impl OwnedShipsQuery {
 	}
 }
 
+/// Asks for the commander's reputation with minor factions, the latest change first.
+///
+/// The address is `GET /v1/commander/factions`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct FactionReputationQuery {
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..100 and default 50.
+	/// Rows on a page, from 1 to 100; default 50.
 	pub limit: Option<usize>,
 }
 
 impl FactionReputationQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 100;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 50.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(50);
@@ -202,20 +303,27 @@ impl FactionReputationQuery {
 	}
 }
 
+/// Asks for the commander's credits and wealth at each start of the game, the latest
+/// first.
+///
+/// The address is `GET /v1/commander/wealth`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct WealthQuery {
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..250 and default 100.
+	/// Rows on a page, from 1 to 250; default 100.
 	pub limit: Option<usize>,
 }
 
 impl WealthQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 250;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 100.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(100);
@@ -223,16 +331,22 @@ impl WealthQuery {
 	}
 }
 
-/// The rows that one missions page lists.
+/// What a page about missions lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MissionsView {
+	/// Missions that have not ended. The soonest expiry comes first, then missions
+	/// without a known expiry, then expired ones.
 	#[default]
 	Open,
+	/// Missions that ended recently, newest first.
 	Ended,
 }
 
+/// Asks for the commander's missions.
+///
+/// The address is `GET /v1/commander/missions`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -242,14 +356,17 @@ pub struct MissionsQuery {
 	pub view: MissionsView,
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..50 and default 20.
+	/// Rows on a page, from 1 to 50; default 20.
 	pub limit: Option<usize>,
 }
 
 impl MissionsQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 50;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 20.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(20);
@@ -257,34 +374,43 @@ impl MissionsQuery {
 	}
 }
 
-/// The rows that one vouchers page lists.
+/// What a page about vouchers lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VouchersView {
+	/// Bounty vouchers and combat bonds that are not redeemed.
 	#[default]
 	Held,
+	/// Vouchers taken off that list at a death. The game never says what a death cost, so
+	/// some of them may not be lost. The field `loss_is_certain` of a row tells.
 	Lost,
 }
 
+/// Asks for the bounty vouchers and combat bonds that the commander earned.
+///
+/// The address is `GET /v1/commander/vouchers`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct VouchersQuery {
-	/// held (default) lists vouchers that are not redeemed, by type and faction,
-	/// the largest amount first. lost lists what deaths took off that list, the
-	/// latest death first.
+	/// held (default) lists vouchers that are not redeemed, one row for each type and
+	/// faction: bounties before combat bonds, the largest known amount first. lost lists
+	/// what deaths took off that list, the latest death first.
 	pub view: VouchersView,
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..50 and default 20.
+	/// Rows on a page, from 1 to 50; default 20.
 	pub limit: Option<usize>,
 }
 
 impl VouchersQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 50;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 20.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(20);
@@ -292,33 +418,43 @@ impl VouchersQuery {
 	}
 }
 
-/// The rows that one crime debts page lists.
+/// What a page about the commander's crimes lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CrimeDebtsView {
+	/// What is owed to each faction or power.
 	#[default]
 	Debts,
+	/// The crimes behind those debts. Old ones can be missing, but still count in the
+	/// debts.
 	Crimes,
 }
 
+/// Asks for the fines and bounties that the commander has to pay.
+///
+/// The address is `GET /v1/commander/crime-debts`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct CrimeDebtsQuery {
-	/// debts (default) lists what is owed to each faction or power, confirmed
-	/// debts first. crimes lists the crimes behind them, the latest first.
+	/// debts (default) lists what is owed to each faction or power, confirmed debts
+	/// first. A debt is confirmed once the authorities have the crime on record. crimes
+	/// lists the crimes behind them, the latest first.
 	pub view: CrimeDebtsView,
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..50 and default 20.
+	/// Rows on a page, from 1 to 50; default 20.
 	pub limit: Option<usize>,
 }
 
 impl CrimeDebtsQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 50;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 20.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(20);
@@ -326,16 +462,22 @@ impl CrimeDebtsQuery {
 	}
 }
 
-/// The rows that one trades page lists.
+/// What a page about trades lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TradesView {
+	/// Purchases and sales in the time range, the latest first.
 	#[default]
 	Trades,
+	/// What is aboard now and what it cost. The time range does not matter, but an
+	/// invalid one is still refused.
 	Cargo,
 }
 
+/// Asks what the commander bought and sold, and what the cargo aboard cost.
+///
+/// The address is `GET /v1/commander/trades`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -352,11 +494,11 @@ pub struct TradesQuery {
 	pub to: Option<String>,
 	/// Rows to skip; default 0.
 	pub offset: usize,
-	/// Page size, 1..50 and default 20.
+	/// Rows on a page, from 1 to 50; default 20.
 	pub limit: Option<usize>,
 }
 
-/// The time range of trades is not usable.
+/// A bound of the time range is not an RFC 3339 time, or the range is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the time range needs RFC 3339 times, the first before the second")]
 pub struct InvalidTradeRange;
@@ -364,20 +506,27 @@ pub struct InvalidTradeRange;
 type GameTime = chrono::DateTime<chrono::FixedOffset>;
 
 impl TradesQuery {
+	/// The largest page that [`rows`](Self::rows) allows.
 	pub const MAX_ROWS: usize = 50;
 
 	/// The page size, or `None` when the requested one is out of range.
+	///
+	/// Without a [`limit`](Self::limit), it is 20.
 	#[must_use]
 	pub fn rows(&self) -> Option<usize> {
 		let rows = self.limit.unwrap_or(20);
 		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
 	}
 
-	/// The start and the end of the time range, as far as they are given.
+	/// The start and the end of the time range. `None` means that the bound was not
+	/// given.
+	///
+	/// The start belongs to the range, and the end does not.
 	///
 	/// # Errors
 	///
-	/// When a bound is not an RFC 3339 time, or the range holds no time.
+	/// Returns an error if a bound is not an RFC 3339 time or is longer than 64 bytes, or
+	/// if the start is not before the end.
 	pub fn range(&self) -> Result<(Option<GameTime>, Option<GameTime>), InvalidTradeRange> {
 		let time = |bound: &Option<String>| {
 			bound
@@ -398,27 +547,41 @@ impl TradesQuery {
 	}
 }
 
-/// A check that can open a query performance finding.
+/// A check that can report a finding about the database's performance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PerformanceRule {
+	/// A statement takes a large part of all execution time. That alone is not a fault.
 	TopTotalTime,
+	/// A statement is slow on average, or one call of it took very long.
 	SlowStatement,
+	/// A statement ran long and was probably canceled, or is still running.
 	IncompleteStatement,
+	/// A statement has become much slower than it was in the last days.
 	Regression,
+	/// A statement writes large temporary files.
 	TempSpill,
+	/// A transaction stays open for long, or is idle in between.
 	LongTransaction,
+	/// A session waits for a lock that another one holds.
 	LockWait,
+	/// Several sessions wait for storage at the same time.
 	IoStall,
+	/// A large table is read without an index.
 	SequentialScan,
+	/// An index takes space, but no use of it has been recorded.
 	UnusedIndex,
+	/// Another index starts with the same columns and covers the same rows.
 	RedundantIndex,
+	/// Much of a table is rows that were deleted or replaced and not cleaned up yet.
 	DeadTuples,
+	/// Much of a table has changed since PostgreSQL last analyzed it, or it never did.
 	StaleStatistics,
 }
 
 impl PerformanceRule {
+	/// Every rule once, in the order of the variants.
 	pub const ALL: [Self; 13] = [
 		Self::TopTotalTime,
 		Self::SlowStatement,
@@ -435,7 +598,7 @@ impl PerformanceRule {
 		Self::StaleStatistics,
 	];
 
-	/// The name stored with a finding and used on the wire.
+	/// The name of the rule, as in JSON and in the database.
 	#[must_use]
 	pub fn name(self) -> &'static str {
 		match self {
@@ -456,14 +619,22 @@ impl PerformanceRule {
 	}
 }
 
+/// Asks which SQL statements cost the database the most time, and what looks wrong with
+/// them.
+///
+/// The address is `GET /v1/dashboard/galaxy/query-performance`. It is about the server's
+/// own database and no commander.
+///
+/// The answer comes from measurements that were stored earlier. The question itself
+/// measures nothing.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct QueryPerformanceQuery {
-	/// Hours of five-minute windows behind the totals, 1..336 and default 24.
+	/// How many hours back the totals go, from 1 to 336; default 24.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 336)))]
 	pub hours: Option<i32>,
-	/// Most findings and most statements to list, 1..50 and default 30.
+	/// Most findings and most statements to list, from 1 to 50; default 30.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 50)))]
 	pub limit: Option<i64>,
 	/// List and count only findings of this rule. Statements are not filtered.
@@ -474,7 +645,11 @@ pub struct QueryPerformanceQuery {
 }
 
 impl QueryPerformanceQuery {
-	/// What it asks for, or `None` when a part is out of range.
+	/// The checked request with its defaults, or `None` when a part is not usable.
+	///
+	/// It is `None` if [`hours`](Self::hours) or [`limit`](Self::limit) is out of range,
+	/// or if [`query_id`](Self::query_id) is not a signed 64-bit number.
+	/// [`rule`](Self::rule) needs no check and is not part of the result.
 	#[must_use]
 	pub fn bounds(&self) -> Option<QueryPerformanceBounds> {
 		let hours = self.hours.unwrap_or(24);
@@ -493,14 +668,23 @@ impl QueryPerformanceQuery {
 	}
 }
 
-/// A [`QueryPerformanceQuery`] that was checked, with its defaults.
+/// A [`QueryPerformanceQuery`] that was checked, with its defaults filled in.
+///
+/// [`QueryPerformanceQuery::bounds`] makes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueryPerformanceBounds {
+	/// How many hours back to look, from 1 to 336.
 	pub hours: i32,
+	/// The most findings and the most statements to list, from 1 to 50.
 	pub limit: i64,
+	/// The PostgreSQL query ID of the only statement to report, or `None` for all.
 	pub query_id: Option<i64>,
 }
 
+/// Asks what to load next for a construction site, and where to buy it.
+///
+/// The address is `GET /v1/commander/construction/haul`. The depot is chosen as in
+/// `ConstructionQuery`.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -536,8 +720,11 @@ pub struct ConstructionHaulQuery {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LandingPad {
+	/// Every landing pad will do.
 	Small,
+	/// A medium or large pad.
 	Medium,
+	/// A large pad.
 	Large,
 }
 
@@ -583,8 +770,11 @@ fn validate_depot_selector(
 	Ok(())
 }
 
-/// Where each remaining construction requirement can be bought, from the
-/// commander's own market snapshots and public market reports near the depot.
+/// Asks where each remaining construction requirement can be bought.
+///
+/// The address is `GET /v1/commander/construction/sources`. The answer uses the
+/// commander's own market snapshots and public market reports near the depot. The depot is
+/// chosen as in `ConstructionQuery`.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -595,22 +785,27 @@ pub struct ConstructionSourcesQuery {
 	)]
 	/// Exact market ID as a decimal string. Cannot be combined with station_name.
 	pub market_id: Option<String>,
-	/// Exact station label. With neither selector, use only the explicitly docked depot.
+	/// Complete name of the station. Without a market ID or a name, it is the depot where
+	/// the commander is docked.
 	pub station_name: Option<String>,
 	/// Only this requirement, by canonical commodity name or display name.
 	pub commodity: Option<String>,
-	/// Maximum age of a market observation in seconds, 60..604800; default 3600.
+	/// Maximum age of a market report in seconds, from 60 to 604800; default 3600. It
+	/// applies to private and public reports.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 60, max = 604_800)))]
 	pub max_market_age_seconds: Option<u64>,
-	/// Search radius around the depot in light-years, 1..250; default 50.
+	/// Search radius around the depot in light-years, from 1 to 250; default 50.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 250)))]
 	pub radius_ly: Option<f64>,
-	/// Smallest landing pad the ship needs.
+	/// Smallest landing pad the ship needs. Markets without a known pad that large are
+	/// excluded.
 	pub min_pad: Option<LandingPad>,
-	/// Farthest station distance from the arrival star in light-seconds.
+	/// Farthest station distance from the arrival star in light-seconds. Markets with an
+	/// unknown distance are excluded.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 1_000_000)))]
 	pub max_arrival_ls: Option<f64>,
-	/// Most candidates of each source for each requirement, 1..10; default 5.
+	/// Most private and most public markets to list for each requirement, from 1 to 10;
+	/// default 5.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 10)))]
 	pub limit: Option<u64>,
 }
@@ -618,8 +813,14 @@ pub struct ConstructionSourcesQuery {
 impl ConstructionSourcesQuery {
 	/// Checks the limits, the filters and the depot of the query.
 	///
+	/// [`ConstructionHaulQuery::validate`] explains the rules for the depot.
+	///
 	/// # Errors
-	/// Returns an error if a bound, filter or depot selector is invalid.
+	///
+	/// Returns an error if a number is out of range, if [`commodity`](Self::commodity) is
+	/// blank or longer than 128 bytes, or if the depot is not chosen correctly. The
+	/// distance from the arrival star may be 1 to 1,000,000, and the other fields name
+	/// their range.
 	pub fn validate(&self) -> anyhow::Result<()> {
 		use anyhow::ensure;
 		ensure!(
@@ -645,8 +846,19 @@ impl ConstructionSourcesQuery {
 impl ConstructionHaulQuery {
 	/// Checks the cargo capacity, the limits and the depot of the query.
 	///
+	/// A depot is chosen correctly if [`market_id`](Self::market_id) and
+	/// [`station_name`](Self::station_name) are not both given, the ID is a decimal
+	/// number without leading zeros, and the name is neither empty nor longer than 512
+	/// bytes. Whether such a depot exists is not checked.
+	///
 	/// # Errors
-	/// Returns an error if the cargo capacity, freshness bound, or depot selector is invalid.
+	///
+	/// Returns an error if [`cargo_capacity`](Self::cargo_capacity) is not from 1 to
+	/// 4096, if [`max_market_age_seconds`](Self::max_market_age_seconds) is not from 60
+	/// to 604,800, if the radius is not from 1 to 250, if the distance from the star is
+	/// not from 1 to 1,000,000, or if the depot is not chosen correctly. The radius, the
+	/// pad and the distance are also refused if [`public_supply`](Self::public_supply) is
+	/// not true.
 	pub fn validate(&self) -> anyhow::Result<()> {
 		use anyhow::ensure;
 		ensure!(
@@ -668,8 +880,9 @@ impl ConstructionHaulQuery {
 	}
 }
 
-/// Canonical station service names. Every name that the source mapping in
-/// [`station_service`] produces appears here exactly once.
+/// The names that Eddington uses for the services of stations, in alphabetical order.
+///
+/// They are exactly the names that [`station_service`] can return.
 pub const STATION_SERVICES: &[&str] = &[
 	"Apex Interstellar",
 	"Auto Dock",
@@ -706,7 +919,20 @@ pub const STATION_SERVICES: &[&str] = &[
 	"Vista Genomics",
 ];
 
-/// Resolve a known station service spelling or source alias.
+/// Finds the name of a station service from the way that a source writes it.
+///
+/// It knows the names of [`STATION_SERVICES`] and the words of the game's journal, for
+/// example `exploration` for `Universal Cartographics`. Capitals, spaces, hyphens and
+/// underscores do not matter. `None` means that the text is not known: it can be a
+/// service that a game update added.
+///
+/// ```
+/// use edd_domain::query::station_service;
+///
+/// assert_eq!(station_service("techBroker"), Some("Technology Broker"));
+/// assert_eq!(station_service("black-market"), Some("Black Market"));
+/// assert_eq!(station_service("something new"), None);
+/// ```
 #[must_use]
 pub fn station_service(value: &str) -> Option<&'static str> {
 	Some(match station_symbol(value).as_str() {
@@ -749,7 +975,11 @@ pub fn station_service(value: &str) -> Option<&'static str> {
 	})
 }
 
-/// Normalize a station capability label for comparison.
+/// Reduces a name to a form in which different spellings are the same.
+///
+/// It removes spaces, hyphens, underscores, and the `$` and `;` that the game puts around
+/// its symbols, and turns capitals into small letters. The result is for comparing, not
+/// for showing. [`station_service`] uses it.
 #[must_use]
 pub fn station_symbol(value: &str) -> String {
 	value

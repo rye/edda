@@ -11,7 +11,41 @@ struct Body {
 	announced: Vec<(Category, u8, Action)>,
 }
 
-/// Bounded, current-system evidence join. Callers own freshness and delivery.
+/// Collects what the journal says about the bodies of the current system, and finds
+/// alerts.
+///
+/// It keeps one system at a time, and up to 128 bodies of it. An event that it reads
+/// about another system forgets everything about the old one, except the material that
+/// was asked for.
+///
+/// It can't be saved. After a restart, give it the events since the last arrival again. It
+/// then has the same facts, but acknowledged alerts come again, which step 2 catches.
+///
+/// 1. Give it each event of the journal, in order, with [`observe`](Self::observe).
+/// 2. If the [`Observation`] has alerts, check with [`Observation::required_times`] that
+///    they are not old news. This matters when a program reads a journal from an earlier
+///    day.
+/// 3. Tell the commander, and then call [`acknowledge`](Self::acknowledge). Until then,
+///    each new event about the body returns the same alerts again.
+///
+/// ```
+/// use edd_exploration_scoring::{Category, ScoringState};
+/// use serde_json::json;
+///
+/// let mut state = ScoringState::default();
+/// let scan = json!({
+///     "event": "Scan", "timestamp": "2026-01-01T00:00:00Z",
+///     "SystemAddress": 42, "BodyID": 7, "BodyName": "Synthetic 1",
+///     "PlanetClass": "Earthlike body", "TerraformState": "", "Landable": false,
+/// });
+/// let seen = state.observe(&scan).expect("a scan is about a body");
+/// assert_eq!(seen.alerts[0].category, Category::Cartography);
+/// assert_eq!(seen.required_times, [Some("2026-01-01T00:00:00Z".to_owned())]);
+///
+/// state.acknowledge(seen.body_id, &seen.alerts);
+/// let again = state.observe(&scan).expect("a scan is about a body");
+/// assert!(again.alerts.is_empty());
+/// ```
 #[derive(Debug, Default)]
 pub struct ScoringState {
 	system: Option<String>,
@@ -19,13 +53,35 @@ pub struct ScoringState {
 	material_target: Option<String>,
 }
 
+/// What is known about a body after an event, and what to tell the commander.
 #[derive(Debug)]
 pub struct Observation {
+	/// The number of the body within its system.
 	pub body_id: u64,
+	/// The judgment of the body, with everything that is known about it by now.
 	pub assessment: Assessment,
+	/// What to tell the commander, the highest score first.
+	///
+	/// An alert that was [acknowledged](ScoringState::acknowledge) is missing here,
+	/// unless its score has risen by 20 or more.
 	pub alerts: Vec<Alert>,
-	/// Every component must be fresh before speaking the associated alerts.
+	/// When the facts behind the alerts were seen, as the `timestamp` texts of their
+	/// events.
+	///
+	/// Tell the commander only if every one of them is recent enough. The caller decides
+	/// what that means. `None` means that a time is not known, which counts as not
+	/// recent. The first is the time of the scan. A second one follows if there is an
+	/// alert about life. The list is empty if there are no alerts.
 	pub required_times: Vec<Option<String>>,
+	/// Identifies what there is to tell about the body, including alerts that were
+	/// acknowledged.
+	///
+	/// It is made from the system, the body and its alerts, so a new scan with the same
+	/// facts does not change it. A body without alerts has a key too, but it is never among
+	/// the [`ScoringState::eligible_keys`].
+	///
+	/// A program that queues an announcement can keep this key. The announcement is out
+	/// of date once [`ScoringState::eligible_keys`] no longer has it.
 	pub eligibility_key: String,
 }
 
@@ -177,6 +233,11 @@ fn percentages(event: &Value, key: &str) -> Option<BTreeMap<String, f64>> {
 }
 
 impl ScoringState {
+	/// Sets the material that the commander is looking for, or `None` for no material.
+	///
+	/// [`assess_with_target`](crate::assess_with_target) says what a name may look like.
+	/// If the material changes, all acknowledged alerts may be given again. A name that can't
+	/// be used is no error: it replaces the old one, and then nothing is looked for.
 	pub fn set_material_target(&mut self, target: Option<&str>) {
 		let target = target.map(|target| target.trim().to_ascii_lowercase());
 		if self.material_target != target {
@@ -187,6 +248,10 @@ impl ScoringState {
 		}
 	}
 
+	/// The keys of all bodies that there is something to tell about now.
+	///
+	/// They are the [`Observation::eligibility_key`]s of the bodies with at least one
+	/// alert, acknowledged or not.
 	#[must_use]
 	pub fn eligible_keys(&self) -> Vec<String> {
 		self.bodies
@@ -209,11 +274,19 @@ impl ScoringState {
 				.collect::<Vec<_>>()
 		)
 	}
+	/// Forgets the system with all of its bodies and acknowledged alerts.
+	///
+	/// The material that the commander is looking for stays.
 	pub fn clear(&mut self) {
 		self.system = None;
 		self.bodies.clear();
 	}
 
+	/// Whether the number of biological signals of a body is known. True does not mean that
+	/// there is life, because the number may be zero: [`evidence`](Self::evidence) has it.
+	///
+	/// `system` is the address of the system in decimal. The answer is false for another
+	/// system than the current one.
 	#[must_use]
 	pub fn has_biology(&self, system: &str, body_id: u64) -> bool {
 		self.system.as_deref() == Some(system)
@@ -223,12 +296,27 @@ impl ScoringState {
 				.is_some_and(|b| b.evidence.biological_signals.is_some())
 	}
 
+	/// What is known about a body of the current system, or `None` if there is nothing.
 	#[must_use]
 	pub fn evidence(&self, body_id: u64) -> Option<&BodyEvidence> {
 		self.bodies.get(&body_id).map(|b| &b.evidence)
 	}
 
-	/// Observing does not acknowledge alerts. Only acknowledge after delivery.
+	/// Reads the next event of the journal.
+	///
+	/// `event` is the event as JSON. The result is `None` if there is nothing to say
+	/// about a body: for an event of another kind, for an arrival in a system, for an
+	/// event without the address of the system or the number of the body, and for a new
+	/// body if there are already 128.
+	///
+	/// - `Scan` replaces the facts of an earlier scan of the body.
+	/// - `FSSBodySignals` and `SAASignalsFound` give the number of signals and the
+	///   genera.
+	/// - `SAAScanComplete` shows that the commander has mapped the body.
+	/// - `ScanOrganic` shows which species the commander is sampling.
+	///
+	/// This does not mark the alerts as told. Call [`acknowledge`](Self::acknowledge) for
+	/// that.
 	pub fn observe(&mut self, event: &Value) -> Option<Observation> {
 		let kind = event.get("event")?.as_str()?;
 		if !matches!(
@@ -302,6 +390,11 @@ impl ScoringState {
 		})
 	}
 
+	/// Remembers that the commander was told these alerts about a body.
+	///
+	/// Call it after they were delivered. An alert with the same category and action is
+	/// given again only if its score has risen by 20 or more. A body that is not known is
+	/// ignored.
 	pub fn acknowledge(&mut self, body_id: u64, alerts: &[Alert]) {
 		if let Some(body) = self.bodies.get_mut(&body_id) {
 			for alert in alerts {

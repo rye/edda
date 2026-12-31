@@ -1,17 +1,50 @@
-//! Decode confirmed movement evidence from a commander context response.
+//! Reads where a commander is from the server's answer about them.
+//!
+//! The answer describes a commander's *context*. Its `confirmed_location` is the last
+//! place that a journal event of the game named together with coordinates, for example
+//! after a jump. A destination does not count.
+//!
+//! ```
+//! use edd_domain::confirmed_location::{DecodeError, decode};
+//! use serde_json::json;
+//!
+//! let context = json!({"confirmed_location": {
+//!     "system_address": "42",
+//!     "star_pos_ly": [3.0, 0.0, 4.0],
+//!     "observed_at": "1970-01-01T00:16:40Z",
+//!     "received_at_unix": 1002,
+//! }});
+//! let location = decode(&context, 1060).unwrap();
+//! assert_eq!(location.position.x, 3.0);
+//! assert_eq!(location.source_age.seconds(), Some(60));
+//! assert_eq!(location.receipt_age.seconds(), Some(58));
+//!
+//! // Before the first jump, nothing is known.
+//! let empty = json!({"confirmed_location": null});
+//! let unknown = decode(&empty, 1060);
+//! assert_eq!(unknown.unwrap_err(), DecodeError::InvalidLocation);
+//! ```
 use crate::{PositionLy, SystemAddress};
 use serde_json::{Map, Value};
 use std::fmt;
 
-/// Why a commander context has no usable confirmed position.
+/// Why the answer has no position that can be used.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DecodeError {
+	/// The answer has no field `confirmed_location`.
 	MissingLocation,
+	/// `confirmed_location` is not an object. It is null as long as no location is known.
 	InvalidLocation,
+	/// The location has no list `star_pos_ly`.
 	MissingCoordinates,
+	/// `star_pos_ly` does not have exactly three entries.
 	WrongCoordinateCount,
-	/// The named axis has no number.
-	InvalidCoordinate(&'static str),
+	/// An entry of `star_pos_ly` is not a usable number.
+	InvalidCoordinate(
+		/// The axis: `x`, `y` or `z`.
+		&'static str,
+	),
+	/// A coordinate is infinite or undefined.
 	NonFiniteCoordinates,
 }
 
@@ -30,10 +63,20 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
+/// How long ago something was, compared with the time that the caller gave.
+///
+/// The two times can come from different clocks, so an event that has just happened can
+/// seem to lie in the future.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ObservationAge {
-	Known(u64),
+	/// The time has passed.
+	Known(
+		/// The age in whole seconds.
+		u64,
+	),
+	/// The time is later than the caller's.
 	FutureTimestamp,
+	/// There is no time, or it could not be read.
 	#[default]
 	Unknown,
 }
@@ -47,6 +90,7 @@ impl ObservationAge {
 		}
 	}
 
+	/// The age in seconds, if the time has passed.
 	#[must_use]
 	pub fn seconds(self) -> Option<u64> {
 		match self {
@@ -55,6 +99,7 @@ impl ObservationAge {
 		}
 	}
 
+	/// A word for an answer in JSON: `known`, `future_timestamp` or `unknown`.
 	#[must_use]
 	pub fn status(self) -> &'static str {
 		match self {
@@ -65,19 +110,36 @@ impl ObservationAge {
 	}
 }
 
+/// Where the commander was when the game last said so.
 #[derive(Debug)]
 pub struct ConfirmedLocation<'a> {
+	/// The position of the system, not of the ship within it. It is finite.
 	pub position: PositionLy,
+	/// When the game says that it happened, in the text of the journal event.
+	///
+	/// The text is not checked. If it is not an RFC 3339 time,
+	/// [`source_age`](Self::source_age) is unknown.
 	pub observed_at: Option<&'a str>,
+	/// How long ago [`observed_at`](Self::observed_at) was.
 	pub source_age: ObservationAge,
+	/// When the server received that journal event: seconds since 1970, by the server's
+	/// clock.
+	///
+	/// After an interruption this can be much later than
+	/// [`observed_at`](Self::observed_at).
 	pub received_at_unix: Option<u64>,
+	/// How long ago [`received_at_unix`](Self::received_at_unix) was.
 	pub receipt_age: ObservationAge,
-	/// Original metadata for adapters that retain the response's JSON representation.
+	/// The whole `confirmed_location` object, with fields that this type does not have.
+	///
+	/// For example, it has the name of the system in `system_name`.
 	pub fields: &'a Map<String, Value>,
 }
 
 impl ConfirmedLocation<'_> {
-	/// Accept both decimal strings and unsigned JSON integers without losing precision.
+	/// The address of the system, or `None` if it is missing or not a valid address.
+	///
+	/// It is read exactly, whether the answer has it as text or as a number.
 	#[must_use]
 	pub fn system_address(&self) -> Option<SystemAddress> {
 		let address = self.fields.get("system_address")?;
@@ -89,10 +151,17 @@ impl ConfirmedLocation<'_> {
 	}
 }
 
-/// Read only confirmed coordinates. The caller supplies Unix time in seconds.
+/// Reads the position from the answer of `GET /v1/commander/context`.
+///
+/// `now` is the caller's time in seconds since 1970, and is used only for the ages. An
+/// old position is not refused: the caller decides what is too old. Only
+/// `confirmed_location.star_pos_ly` is read as the position. A target or a plotted route
+/// in the same answer is ignored.
 ///
 /// # Errors
-/// Returns an error when confirmed coordinates are missing or invalid.
+///
+/// Returns an error if there is no confirmed location, or its coordinates are missing or
+/// invalid. A missing or invalid time or address is not an error.
 pub fn decode(value: &Value, now: u64) -> Result<ConfirmedLocation<'_>, DecodeError> {
 	let fields = value
 		.get("confirmed_location")

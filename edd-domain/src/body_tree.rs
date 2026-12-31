@@ -4,29 +4,52 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// One entry of a body's list of parents.
 #[derive(Debug, Clone, Serialize)]
 pub struct ParentReference {
+	/// The body whose list it is.
 	pub child: GameBodyId,
+	/// A body that the child orbits, directly or through the parents before it.
 	pub parent: GameBodyId,
+	/// What the list calls the parent, for example `Planet`, `Star` or `Null`.
+	///
+	/// It is copied from [`BodyObservation::parents`], where the kinds are explained.
 	pub kind: String,
+	/// The place in the list. 0 is the nearest parent.
 	pub depth: usize,
+	/// Whether the parent is among the bodies that were checked.
+	///
+	/// If not, it may still exist: sources often leave out barycenters, and may lack
+	/// bodies.
 	pub resolved_in_batch: bool,
 }
+/// What [`validate_body_tree`] found in a system whose lists of parents are consistent.
 #[derive(Debug, Serialize)]
 pub struct BodyTreeValidation {
+	/// All entries of all lists, ordered by the child's number and then by depth.
 	pub references: Vec<ParentReference>,
+	/// How many of the [`references`](Self::references) name a parent that is not among
+	/// the bodies.
+	///
+	/// It counts entries. A missing parent that five bodies name counts five times.
 	pub unresolved_parents: usize,
+	/// How many bodies came without a list of parents.
 	pub unknown_parent_lists: usize,
 }
 
-/// Checks the parent chains of a system's bodies for cycles, and returns their references.
+/// Checks who orbits whom among the bodies of one system, and returns the relations.
 ///
-/// A parent that is not among the bodies is no error, but an unresolved reference.
+/// Pass all known bodies of the system together. A parent that is not among them is no
+/// error: it is reported as unresolved. The kinds of the parents are not compared with
+/// the bodies that they name. The lists of different bodies may contradict each other, as
+/// long as they form no circle.
 ///
 /// # Errors
 ///
-/// Returns an error if a body has no ID or shares one, a parent entry is malformed or
-/// repeated, or there is a cycle.
+/// Returns an error if a body has no [`game_body_id`](BodyObservation::game_body_id) or
+/// shares it with another one, if an entry does not have exactly one kind and number, if
+/// a body names itself or the same parent twice, or if bodies orbit each other in a
+/// circle.
 pub fn validate_body_tree(bodies: &[BodyObservation]) -> Result<BodyTreeValidation> {
 	let mut by_id = BTreeMap::new();
 	for body in bodies {

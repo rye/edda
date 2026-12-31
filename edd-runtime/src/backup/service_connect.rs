@@ -1,11 +1,11 @@
 //! Explicit source-only CONNECT exclusions. These principals never join the
 //! ownership/object-ACL allowlist or restored role manifest.
 use super::{
-	BackupSnapshot, Deserialize, OpenOptions, Path, PgConnection, Read, Result, RoleSet, Serialize,
+	BackupSnapshot, Deserialize, OpenOptions, Path, PgConnection, Result, RoleSet, Serialize,
 	ensure, fs, malformed, roles, tools::Endpoint,
 };
 use crate::CommanderCapability;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, io::Read};
 
 /// The logins of one commander's services that may connect to the original database.
 ///

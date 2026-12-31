@@ -1,4 +1,4 @@
-use super::{BackupLimits, Entry};
+use super::{BackupLimits, manifest::Entry};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{

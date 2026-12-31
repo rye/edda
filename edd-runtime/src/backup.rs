@@ -130,28 +130,32 @@
 //! assert_eq!(limits.max_files, BackupLimits::default().max_files);
 //! # Ok::<(), serde_json::Error>(())
 //! ```
-use crate::RoleSet;
+use crate::{RoleSet, roles::finish};
 use anyhow::{Context, Result, ensure};
-use edd_commander::{BackupSnapshot, CommanderRoles, EnrolledCommander, RebindLimits};
-use edd_domain::CommanderId;
-use edd_private_journal::ArchiveIndex;
+use edd_commander::{BackupSnapshot, EnrolledCommander, RebindLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 use std::{
-	collections::BTreeSet,
 	collections::HashSet,
 	fs::{self, File, OpenOptions},
-	io::{Read, Write},
+	io::Write,
 	path::{Path, PathBuf},
 };
+mod capture;
 mod companion;
 mod files;
 mod further;
+mod manifest;
+mod restoring;
 mod roles;
 mod service_connect;
 mod tools;
+use capture::Capture;
 pub use further::CommanderArchive;
+pub(crate) use manifest::bundled_commanders;
+use manifest::{MAX_FURTHER, Manifest, Migration, read_manifest};
+use restoring::Restored;
 pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
 /// Says where retained JSON is invalid. The parser's own message can quote it.
 fn malformed(message: &'static str, error: serde_json::Error) -> anyhow::Error {
@@ -336,68 +340,6 @@ pub struct RestoreOptions {
 	/// The limits. The bundle must fit into them, whichever were used to make it.
 	pub limits: BackupLimits,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-	path: String,
-	bytes: u64,
-	sha256: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Migration {
-	version: i32,
-	sha256: String,
-}
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-	format_version: u32,
-	backup_id: uuid::Uuid,
-	source_database: String,
-	source_operator: String,
-	source_system_identifier: String,
-	postgres_major: u32,
-	exported_snapshot: String,
-	roles: RoleSet,
-	source_reader_login: bool,
-	database_bytes: u64,
-	catalog_generation: i64,
-	migrations: Vec<Migration>,
-	#[serde(default)]
-	broad: Option<edd_ingestion::broad_restore::Snapshot>,
-	#[serde(default)]
-	commander: Option<BackupSnapshot>,
-	mirror: Value,
-	raw_records: u64,
-	database: Entry,
-	archive: Vec<Entry>,
-	limits: BackupLimits,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	source_service_connect: Option<CommanderServiceConnect>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	companion: Option<companion::Snapshot>,
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	further: Vec<further::Further>,
-}
-impl Manifest {
-	fn commander_roles(&self) -> Vec<&CommanderRoles> {
-		self.commander
-			.iter()
-			.chain(self.further.iter().map(|further| &further.commander))
-			.map(|commander| &commander.roles)
-			.collect()
-	}
-	fn service_logins(&self) -> usize {
-		let first = self.source_service_connect.as_ref();
-		first.map_or(0, |authorization| authorization.logins.len())
-			+ self
-				.further
-				.iter()
-				.map(further::Further::service_logins)
-				.sum::<usize>()
-	}
-}
 fn digest(value: &str) -> bool {
 	value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -498,16 +440,6 @@ async fn commander_role_audit(db: &mut PgConnection, expected: &BackupSnapshot) 
 	);
 	Ok(())
 }
-async fn mirror_snapshot(
-	db: &mut PgConnection,
-	path: &Path,
-	limits: &BackupLimits,
-) -> Result<(u64, Value)> {
-	let archive = ArchiveIndex::scan(path, limits.max_records as usize)?;
-	let count = archive.source_records() as u64;
-	let mirror = edd_private_journal::verify_archive_mirror(db, &archive).await?;
-	Ok((count, mirror))
-}
 async fn verify_copied_commander(
 	db: &mut PgConnection,
 	path: &Path,
@@ -546,6 +478,17 @@ async fn verify_copied_commander(
 	fs::remove_file(lock_path)?;
 	files::sync(path)?;
 	Ok(())
+}
+
+/// Reads the companion files of an archive, if it has any. They must be from the collector of
+/// the commander, if there is one.
+fn companion_of(
+	archive: &Path,
+	limits: &BackupLimits,
+	commander: Option<&BackupSnapshot>,
+) -> Result<Option<companion::Snapshot>> {
+	let collector = commander.map(|commander| commander.profile.collector_id.as_str());
+	companion::snapshot(archive, limits, collector)
 }
 
 /// Locks the archive of every commander but the first.
@@ -611,10 +554,6 @@ fn further_sources<'a>(
 /// - a login has the right to connect by name and is not in
 ///   [`BackupOptions::service_connect`],
 /// - something exceeds [`BackupOptions::limits`].
-#[expect(
-	clippy::too_many_lines,
-	reason = "locks, one exported snapshot, artifact checks, and durable publication share a single backup workflow"
-)]
 pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
 	for authorization in &options.service_connect {
 		authorization.validate()?;
@@ -634,502 +573,78 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		options.service_connect.is_empty() || has_commander,
 		"service-CONNECT capture requires a prepared commander authority"
 	);
+
+	// The locks keep the archives unchanged until the bundle is published.
 	let enrolled = edd_commander::enrolled_commanders(db).await?;
-	let sources = further_sources(&enrolled, options)?;
-	let service_connect = match enrolled.first() {
-		Some(first) => options
-			.service_connect
-			.iter()
-			.find(|authorization| authorization.profile_id == first.profile_id),
-		None => None,
-	};
+	let further = further_sources(&enrolled, options)?;
 	let archive_lock = archive_lock(&options.archive_dir)?;
 	files::paths(&options.archive_dir, &options.limits, has_commander)?;
-	let mut total = options.limits.clone();
-	total.max_archive_bytes = total
+
+	let output_parent = parent(&options.output_dir)?;
+	let mut all_archives = options.limits.clone();
+	all_archives.max_archive_bytes = all_archives
 		.max_archive_bytes
-		.saturating_mul(1 + u64::try_from(sources.len())?);
-	files::space_preflight(parent(&options.output_dir)?, None, &total)?;
-	let temp = files::Temp::new(parent(&options.output_dir)?)?;
+		.saturating_mul(1 + u64::try_from(further.len())?);
+	files::space_preflight(output_parent, None, &all_archives)?;
+	let temp = files::Temp::new(output_parent)?;
 	tools::versions(&endpoint, &temp.path).await?;
 	alone(db).await?;
-	let backup_id = uuid::Uuid::new_v4();
+
 	let bundle = temp.path.join("bundle");
-	let mut snapshot = db.begin().await?;
-	let capture = async {
-		sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-			.execute(&mut *snapshot)
-			.await?;
-		sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
-			.execute(&mut *snapshot)
-			.await?;
-		sqlx::query("SET LOCAL statement_timeout='30s'")
-			.execute(&mut *snapshot)
-			.await?;
-		sqlx::query("SET LOCAL lock_timeout='2s'")
-			.execute(&mut *snapshot)
-			.await?;
-		sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
-			.execute(&mut *snapshot)
-			.await?;
-		let readiness = edd_ingestion::restore_source_readiness(&mut snapshot).await?;
-		let broad = edd_ingestion::broad_restore::snapshot(&mut snapshot).await?;
-		let commander = if has_commander {
-			let first = enrolled
-				.first()
-				.context("the commander schema has no profile")?;
-			Some(
-				commander_snapshot(
-					&mut snapshot,
-					first.profile_id,
-					&options.archive_dir,
-					&archive_lock,
-					&options.limits,
-					None,
-				)
-				.await
-				.with_context(|| further::named(&first.commander_id))?,
-			)
-		} else {
-			None
-		};
-		let companion = companion::snapshot(
-			&options.archive_dir,
-			&options.limits,
-			commander
-				.as_ref()
-				.map(|snapshot| snapshot.profile.collector_id.as_str()),
-		)?;
-		ensure!(
-			readiness.is_quiescent(),
-			"an import is running, or disk space is still reserved; finish or release that before the backup"
-		);
-		let mut services = if let Some(authorization) = service_connect {
-			service_connect::audit(
-				&mut snapshot,
-				authorization,
-				commander
-					.as_ref()
-					.context("service-CONNECT authorization needs a commander snapshot")?,
-				&endpoint,
-			)
-			.await?
-		} else {
-			Vec::new()
-		};
-		let mut further = Vec::new();
-		for source in &sources {
-			let (state, logins) = source
-				.audit(&mut snapshot, &options.limits, &endpoint)
-				.await
-				.with_context(|| further::named(source.commander_id()))?;
-			further.push(state);
-			services.extend(logins);
-		}
-		let commander_roles: Vec<_> = commander
-			.iter()
-			.chain(further.iter().map(|further| &further.commander))
-			.map(|commander| &commander.roles)
-			.collect();
-		let (roles, reader_login) =
-			roles::read(&mut snapshot, &endpoint, &commander_roles, &services).await?;
-		let audit = crate::verify_bound_configuration(&mut snapshot, &roles).await?;
-		ensure!(
-			audit.reader_can_log_in == reader_login,
-			"backup role audit changed"
-		);
-		if let Some(commander) = &commander {
-			commander_role_audit(&mut snapshot, commander).await?;
-			if let Some(authorization) = service_connect {
-				authorization.validate_manifest(commander, &roles, &endpoint.operator)?;
-			}
-		}
-		let needs_index = commander.is_none()
-			|| edd_private_journal::archive_mirror_present(&mut snapshot).await?;
-		let unmirrored = commander.as_ref().filter(|_| !needs_index);
-		let (raw_records, mirror) = if let Some(commander) = unmirrored {
-			(
-				commander.indexed_records,
-				edd_private_journal::no_archive_mirror(),
-			)
-		} else {
-			let (count, mirror) =
-				mirror_snapshot(&mut snapshot, &options.archive_dir, &options.limits).await?;
-			if let Some(commander) = &commander {
-				ensure!(
-					count == commander.indexed_records,
-					"commander raw/mirror record count differs"
-				);
-			}
-			(count, mirror)
-		};
-		ensure!(
-			serde_json::to_vec(&mirror)?.len() <= 16384,
-			"mirror report exceeds bound"
-		);
-		let database_bytes: i64 =
-			sqlx::query_scalar("SELECT pg_catalog.pg_database_size(pg_catalog.current_database())")
-				.fetch_one(&mut *snapshot)
-				.await?;
-		let database_bytes =
-			u64::try_from(database_bytes).context("database exceeds explicit backup bound")?;
-		ensure!(
-			database_bytes <= options.limits.max_database_bytes,
-			"database exceeds explicit backup bound"
-		);
-		let generation = edd_catalog::catalog_generation(&mut snapshot).await?;
-		let migration_list = migrations(&mut snapshot).await?;
-		let exported: String = sqlx::query_scalar("SELECT pg_catalog.pg_export_snapshot()")
-			.fetch_one(&mut *snapshot)
-			.await?;
-		ensure!(
-			exported.len() <= 128 && exported.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
-			"invalid exported snapshot identity"
-		);
-		files::private_dir(&bundle)?;
-		let entries = files::copy_archive(
-			&options.archive_dir,
-			&bundle.join("archive"),
-			&options.limits,
-			has_commander,
-		)?;
-		ensure!(
-			companion::snapshot(
-				&bundle.join("archive"),
-				&options.limits,
-				commander
-					.as_ref()
-					.map(|snapshot| snapshot.profile.collector_id.as_str())
-			)? == companion,
-			"copied companion authority differs from source"
-		);
-		if let Some(commander) = &commander {
-			verify_copied_commander(
-				&mut snapshot,
-				&bundle.join("archive"),
-				&options.limits,
-				commander,
-				backup_id,
-			)
-			.await?;
-		}
-		for (source, further) in sources.iter().zip(&mut further) {
-			source
-				.copy(&mut snapshot, further, &bundle, &options.limits, backup_id)
-				.await
-				.with_context(|| further::named(source.commander_id()))?;
-		}
-		if needs_index {
-			let (count, copied) =
-				mirror_snapshot(&mut snapshot, &bundle.join("archive"), &options.limits).await?;
-			ensure!(
-				count == raw_records && copied == mirror,
-				"copied raw authority does not match SQL snapshot"
-			);
-		}
-		let mut command = endpoint.command("pg_dump")?;
-		command
-			.arg("--format=custom")
-			.arg("--no-password")
-			.arg("--lock-wait-timeout=2s")
-			.arg("--snapshot")
-			.arg(&exported)
-			.arg("--dbname")
-			.arg(&endpoint.database);
-		if endpoint.major >= 17 {
-			command
-				.arg("--exclude-extension")
-				.arg(roles::UNDUMPED_EXTENSION);
-		}
-		let dump = bundle.join("database.dump");
-		tools::run(
-			command,
-			&dump,
-			&temp.path.join("dump.err"),
-			options.limits.max_dump_bytes,
-			u64::from(options.limits.tool_seconds),
-		)
-		.await?;
-		files::verify_archive(
-			&options.archive_dir,
-			&entries,
-			&options.limits,
-			has_commander,
-		)?;
-		let (bytes, sha256) = files::hash(&dump, options.limits.max_dump_bytes)?;
-		ensure!(bytes > 0, "empty database backup refused");
-		ensure!(
-			companion::snapshot(
-				&options.archive_dir,
-				&options.limits,
-				commander
-					.as_ref()
-					.map(|snapshot| snapshot.profile.collector_id.as_str())
-			)? == companion,
-			"source companion authority changed during capture"
-		);
-		for (source, further) in sources.iter().zip(&further) {
-			source
-				.verify_unchanged(further, &options.limits)
-				.with_context(|| further::named(source.commander_id()))?;
-		}
-		let manifest = Manifest {
-			format_version: if !further.is_empty() {
-				6
-			} else if companion.is_some() {
-				5
-			} else if service_connect.is_some() {
-				4
-			} else {
-				3
-			},
-			backup_id,
-			source_database: endpoint.database,
-			source_operator: endpoint.operator,
-			source_system_identifier: endpoint.system,
-			postgres_major: endpoint.major,
-			exported_snapshot: exported,
-			roles,
-			source_reader_login: reader_login,
-			database_bytes,
-			catalog_generation: generation,
-			migrations: migration_list,
-			broad: Some(broad),
-			commander,
-			mirror,
-			raw_records,
-			database: Entry {
-				path: "database.dump".into(),
-				bytes,
-				sha256,
-			},
-			archive: entries,
-			limits: options.limits.clone(),
-			source_service_connect: service_connect.cloned(),
-			companion,
-			further,
-		};
-		let bytes = serde_json::to_vec_pretty(&manifest)?;
-		ensure!(
-			bytes.len() <= manifest_bound(manifest.further.len()),
-			"backup manifest exceeds bound"
-		);
-		let mut file = files::private_file(&bundle.join("manifest.json"))?;
-		file.write_all(&bytes)?;
-		file.sync_all()?;
-		files::sync(&bundle)?;
-		Ok::<Manifest, anyhow::Error>(manifest)
-	}
-	.await;
-	let manifest = match capture {
-		Ok(manifest) => {
-			snapshot.commit().await?;
-			manifest
-		}
-		Err(error) => {
-			snapshot.rollback().await?;
-			return Err(error);
-		}
+	let capture = Capture {
+		options,
+		endpoint: &endpoint,
+		backup_id: uuid::Uuid::new_v4(),
+		has_commander,
+		first: enrolled.first(),
+		archive_lock: &archive_lock,
+		further: &further,
+		temp: &temp.path,
+		bundle: &bundle,
 	};
+	let mut snapshot = db.begin().await?;
+	let captured = capture.run(&mut snapshot).await;
+	let manifest = finish(snapshot, captured).await?;
+
 	ensure!(
 		files::absent(&options.output_dir)?,
 		"backup output appeared during capture"
 	);
 	files::publish(&bundle, &options.output_dir)?;
-	files::sync(parent(&options.output_dir)?)?;
-	Ok(
-		json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.iter().filter(|entry|!entry.path.starts_with("companion/")).count(),"archive_files":manifest.archive.len(),"further_commanders":manifest.further.len(),"quiesced":true,"ownership_and_acl_preserved":manifest.service_logins()==0,"managed_object_ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false,
-            "source_service_connect_excluded":manifest.service_logins(),
-            "source_service_connect_restored":false,
-            "companion_directory_included":manifest.companion.is_some(),"companion_files":manifest.companion.as_ref().map_or(0,|state|state.files),"companion_bytes":manifest.companion.as_ref().map_or(0,|state|state.bytes),"market_history_files":manifest.companion.as_ref().and_then(|state|state.market_history.as_ref()).map_or(0,|history|history.files)}),
-	)
+	files::sync(output_parent)?;
+	Ok(backup_report(&manifest))
 }
 
-/// The most commanders in one bundle beside the first one.
-const MAX_FURTHER: usize = 15;
-
-/// The size limit of a manifest, which lists the files of every archive.
-const fn manifest_bound(further: usize) -> usize {
-	8 * 1024 * 1024 * (1 + further)
-}
-
-fn parse_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
-	files::directory(root)?;
-	let path = root.join("manifest.json");
-	// How many commanders the bundle has is known only after reading it.
-	let most = u64::try_from(manifest_bound(MAX_FURTHER))?;
-	files::regular(&path, most)?;
-	let mut bytes = vec![];
-	File::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() <= manifest_bound(MAX_FURTHER),
-		"backup manifest exceeds bound"
-	);
-	let m: Manifest = serde_json::from_slice(&bytes)?;
-	ensure!(
-		bytes.len() <= manifest_bound(m.further.len()),
-		"backup manifest exceeds bound"
-	);
-	validate_manifest_metadata(&m, limits)?;
-	Ok(m)
-}
-
-fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
-	let m = parse_manifest(root, limits)?;
-	let names = fs::read_dir(root)?
-		.map(|entry| entry.map(|e| e.file_name()))
-		.collect::<std::io::Result<Vec<_>>>()?;
-	ensure!(
-		names.len() == 3 + m.further.len()
-			&& names
-				.iter()
-				.all(|n| ["manifest.json", "database.dump", "archive"]
-					.iter()
-					.any(|v| n == v)
-					|| m.further.iter().any(|further| *n == *further.folder())),
-		"unexpected backup bundle entry"
-	);
-	let (bytes, sha) = files::hash(&root.join("database.dump"), limits.max_dump_bytes)?;
-	ensure!(
-		bytes == m.database.bytes && sha == m.database.sha256,
-		"database backup checksum mismatch"
-	);
-	files::verify_archive(
-		&root.join("archive"),
-		&m.archive,
-		limits,
-		m.commander.is_some(),
-	)?;
-	if let Some(commander) = &m.commander {
-		let path = root.join("archive/.commander-authority");
-		files::regular(&path, 4096)?;
-		let marker: edd_commander::ApiAuthority = serde_json::from_slice(&fs::read(path)?)?;
-		ensure!(
-			marker == commander.authority,
-			"commander manifest/marker authority differs"
-		);
-	}
-	ensure!(
-		companion::snapshot(
-			&root.join("archive"),
-			limits,
-			m.commander
-				.as_ref()
-				.map(|snapshot| snapshot.profile.collector_id.as_str())
-		)? == m.companion,
-		"companion authority differs from explicit manifest"
-	);
-	for further in &m.further {
-		further
-			.verify_bundle(root, limits)
-			.with_context(|| further::named(further.commander_id()))?;
-	}
-	Ok(m)
-}
-
-/// The commanders in a bundle, the first one first.
-pub(crate) fn bundled_commanders(root: &Path, limits: &BackupLimits) -> Result<Vec<CommanderId>> {
-	let manifest = parse_manifest(root, limits)?;
-	Ok(manifest
-		.commander
+/// What [`backup`] returns.
+fn backup_report(manifest: &Manifest) -> Value {
+	let raw_files = manifest
+		.archive
 		.iter()
-		.chain(manifest.further.iter().map(|further| &further.commander))
-		.map(|commander| commander.profile.commander_id.clone())
-		.collect())
-}
-
-fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()> {
-	ensure!(
-		((m.format_version == 1 && m.broad.is_none() && m.commander.is_none())
-			|| (m.format_version == 2 && m.broad.is_some() && m.commander.is_none())
-			|| (m.format_version == 3 && m.broad.is_some())
-			|| (m.format_version == 4
-				&& m.broad.is_some()
-				&& m.commander.is_some()
-				&& m.source_service_connect.is_some())
-			|| (m.format_version == 5 && m.broad.is_some() && m.companion.is_some())
-			|| (m.format_version == 6 && m.broad.is_some() && m.commander.is_some()))
-			&& (m.format_version == 6) != m.further.is_empty()
-			&& (matches!(m.format_version, 4..=6) || m.source_service_connect.is_none())
-			&& (m.source_service_connect.is_none() || m.commander.is_some())
-			&& (matches!(m.format_version, 5 | 6) || m.companion.is_none())
-			&& tools::name(&m.source_database)
-			&& tools::name(&m.source_operator)
-			&& m.source_system_identifier.len() <= 20
-			&& !m.source_system_identifier.is_empty()
-			&& m.source_system_identifier
-				.bytes()
-				.all(|b| b.is_ascii_digit())
-			&& m.raw_records <= u64::from(limits.max_records),
-		"unsupported or out-of-bound backup manifest"
-	);
-	m.roles.validate()?;
-	m.limits.validate()?;
-	if let Some(companion) = &m.companion {
-		companion.validate(limits)?;
-	}
-	if let Some(broad) = &m.broad {
-		broad.validate()?;
-	}
-	if let Some(commander) = &m.commander {
-		commander.validate()?;
-		ensure!(
-			commander.indexed_records == m.raw_records
-				&& commander.indexed_records <= u64::from(limits.max_records)
-				&& commander.artifacts <= u64::from(limits.max_files)
-				&& commander.archive_bytes <= limits.max_archive_bytes,
-			"commander snapshot exceeds restore bounds"
-		);
-	}
-	for further in &m.further {
-		further.validate(&m.roles, &m.source_operator, limits)?;
-	}
-	let profiles: BTreeSet<_> = m
-		.commander
-		.iter()
-		.chain(m.further.iter().map(|further| &further.commander))
-		.map(|commander| commander.profile.profile_id)
-		.collect();
-	ensure!(
-		profiles.len() == m.further.len() + usize::from(m.commander.is_some()),
-		"backup manifest names a commander twice"
-	);
-	roles::names(&m.roles, &m.commander_roles())?;
-	if let Some(authorization) = &m.source_service_connect {
-		authorization.validate_manifest(
-			m.commander
-				.as_ref()
-				.context("service-CONNECT authorization needs a commander snapshot")?,
-			&m.roles,
-			&m.source_operator,
-		)?;
-	}
-	ensure!(
-		m.database.path == "database.dump"
-			&& m.database.bytes > 0
-			&& m.database.bytes <= limits.max_dump_bytes
-			&& digest(&m.database.sha256)
-			&& m.database_bytes <= limits.max_database_bytes
-			&& m.migrations.len() <= 64,
-		"backup manifest exceeds explicit restore limits"
-	);
-	validate_entries(&m.archive, m.companion.is_some(), limits)
-}
-
-fn validate_entries(entries: &[Entry], companion: bool, limits: &BackupLimits) -> Result<()> {
-	ensure!(
-		entries.len() <= limits.max_files as usize,
-		"backup manifest exceeds explicit restore limits"
-	);
-	ensure!(
-		entries.windows(2).all(|v| v[0].path < v[1].path)
-			&& entries.iter().all(|e| files::valid_path(&e.path)
-				&& (!e.path.starts_with("companion/") || companion)
-				&& e.bytes <= limits.max_file_bytes
-				&& digest(&e.sha256)),
-		"invalid or duplicate archive manifest entry"
-	);
-	Ok(())
+		.filter(|entry| !entry.path.starts_with("companion/"))
+		.count();
+	let service_logins = manifest.service_logins();
+	let companion = manifest.companion.as_ref();
+	let market_history = companion.and_then(|state| state.market_history.as_ref());
+	json!({
+		"status": "backed_up",
+		"backup_id": manifest.backup_id,
+		"database_bytes": manifest.database.bytes,
+		"raw_records": manifest.raw_records,
+		"raw_files": raw_files,
+		"archive_files": manifest.archive.len(),
+		"further_commanders": manifest.further.len(),
+		"quiesced": true,
+		"ownership_and_acl_preserved": service_logins == 0,
+		"managed_object_ownership_and_acl_preserved": true,
+		"credentials_copied": false,
+		"activated": false,
+		"source_service_connect_excluded": service_logins,
+		"source_service_connect_restored": false,
+		"companion_directory_included": companion.is_some(),
+		"companion_files": companion.map_or(0, |state| state.files),
+		"companion_bytes": companion.map_or(0, |state| state.bytes),
+		"market_history_files": market_history.map_or(0, |history| history.files),
+	})
 }
 
 /// Restores a bundle into an empty database and new archive folders.
@@ -1159,10 +674,6 @@ fn validate_entries(entries: &[Entry], companion: bool, limits: &BackupLimits) -
 /// - a role of the bundle exists already and can log in, has a special right such as
 ///   creating databases, or belongs to another role,
 /// - the result differs from the bundle.
-#[expect(
-	clippy::too_many_lines,
-	reason = "the restore quarantine stays in force across preflight, database restore, and durable postflight"
-)]
 pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<Value> {
 	options.limits.validate()?;
 	edd_pg_session::ensure_idle_connection(db)
@@ -1177,7 +688,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	let further_ids: Vec<_> = manifest
 		.further
 		.iter()
-		.map(|further| &further.commander.profile.commander_id)
+		.map(further::Further::commander_id)
 		.collect();
 	let further_paths = further::directories(&further_ids, &options.further)?;
 	let endpoint = tools::Endpoint::read(db, &options.local).await?;
@@ -1187,69 +698,24 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		manifest.postgres_major,
 		manifest.source_operator
 	);
-	let mut check = metadata_scope(db).await?;
-	roles::empty_target(&mut check, &endpoint).await?;
-	alone(&mut check).await?;
-	check.commit().await?;
+	restoring::check_target(db, &endpoint).await?;
+	let archive_parent = parent(&options.archive_dir)?;
 	files::space_preflight(
-		parent(&options.archive_dir)?,
+		archive_parent,
 		Some((&endpoint.data_dir, manifest.database_bytes)),
 		&options.limits,
 	)?;
-	let temp = files::Temp::new(parent(&options.archive_dir)?)?;
+
+	// Prepare everything in temporary folders beside the new archives.
+	let temp = files::Temp::new(archive_parent)?;
 	tools::versions(&endpoint, &temp.path).await?;
 	let dump = temp.path.join("database.dump");
-	let copied = files::copy(
-		&options.bundle_dir.join("database.dump"),
-		&dump,
-		options.limits.max_dump_bytes,
-	)?;
-	ensure!(
-		copied.bytes == manifest.database.bytes && copied.sha256 == manifest.database.sha256,
-		"backup changed while preparing restore"
-	);
-	let raw = temp.path.join("archive");
-	let copied = files::copy_archive(
-		&options.bundle_dir.join("archive"),
-		&raw,
-		&options.limits,
-		manifest.commander.is_some(),
-	)?;
-	ensure!(
-		serde_json::to_vec(&copied)? == serde_json::to_vec(&manifest.archive)?,
-		"raw backup changed while preparing restore"
-	);
-	ensure!(
-		companion::snapshot(
-			&raw,
-			&options.limits,
-			manifest
-				.commander
-				.as_ref()
-				.map(|snapshot| snapshot.profile.collector_id.as_str())
-		)? == manifest.companion,
-		"companion authority changed while preparing restore"
-	);
-	let archive = if manifest.commander.is_none() || manifest.mirror["present"] == true {
-		Some(ArchiveIndex::scan(
-			&options.bundle_dir.join("archive"),
-			options.limits.max_records as usize,
-		)?)
-	} else {
-		None
-	};
-	if let Some(archive) = &archive {
-		ensure!(
-			archive.source_records() as u64 == manifest.raw_records,
-			"restored raw record count mismatch"
-		);
-	}
-	let lock = files::private_file(&raw.join("store.lock"))?;
-	lock.try_lock()?;
+	restoring::copy_dump(options, &manifest, &dump)?;
+	let archive = temp.path.join("archive");
+	restoring::copy_first_archive(options, &manifest, &archive)?;
+	let index = restoring::index_first_archive(options, &manifest)?;
 	let marker = edd_commander::restore_marker(manifest.backup_id);
-	let mut marker_file = files::private_file(&raw.join(".restore-incomplete"))?;
-	marker_file.write_all(marker.as_bytes())?;
-	marker_file.sync_all()?;
+	let lock = restoring::quarantine(&archive, &marker)?;
 	let targets = manifest
 		.further
 		.iter()
@@ -1260,190 +726,32 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		})
 		.collect::<Result<Vec<_>>>()?;
 	let list = tools::restore_list(&endpoint, &dump, &temp.path).await?;
-	let commander_roles = manifest.commander_roles();
-	let mut preparation = metadata_scope(db).await?;
-	let prepared = async {
-		roles::empty_target(&mut preparation, &endpoint).await?;
-		roles::prepare(&mut preparation, &manifest.roles, &commander_roles).await?;
-		roles::close_connect(
-			&mut preparation,
-			&endpoint,
-			&manifest.roles,
-			&commander_roles,
-		)
-		.await?;
-		alone(&mut preparation).await?;
-		Ok::<(), anyhow::Error>(())
-	}
-	.await;
-	match prepared {
-		Ok(()) => preparation.commit().await?,
-		Err(error) => {
-			preparation.rollback().await?;
-			return Err(error);
-		}
-	}
+	restoring::prepare_roles(db, &endpoint, &manifest).await?;
+
 	// Publish durable raw input before the SQL transaction can commit; its store
 	// lock remains held and target DB CONNECT remains closed throughout.
-	ensure!(
-		files::absent(&options.archive_dir)?,
-		"restore archive appeared during preparation"
-	);
-	files::sync(&raw)?;
-	files::publish(&raw, &options.archive_dir)?;
-	files::sync(parent(&options.archive_dir)?)?;
+	restoring::publish_first_archive(&archive, &options.archive_dir)?;
 	for target in &targets {
 		target
 			.publish()
 			.with_context(|| further::named(target.commander_id()))?;
 	}
-	let mut command = endpoint.command("pg_restore")?;
-	command
-		.arg("--no-password")
-		.arg("--single-transaction")
-		.arg("--exit-on-error")
-		.arg("--dbname")
-		.arg(&endpoint.database)
-		.arg("--use-list")
-		.arg(&list)
-		.arg(&dump);
-	tools::run(
-		command,
-		&temp.path.join("restore.out"),
-		&temp.path.join("restore.err"),
-		65536,
-		u64::from(options.limits.tool_seconds),
-	)
-	.await?;
+	restoring::load_database(&endpoint, &dump, &list, &temp.path, &options.limits).await?;
+
 	// Database-wide TOC entries are excluded and access is closed again before
 	// any operator inspection; no service enrollment/activation is performed.
-	let mut postflight = metadata_scope(db).await?;
-	let checked = async {
-		roles::close_connect(
-			&mut postflight,
-			&endpoint,
-			&manifest.roles,
-			&commander_roles,
-		)
-		.await?;
-		let audit = crate::verify_bound_configuration(&mut postflight, &manifest.roles).await?;
-		ensure!(
-			!audit.reader_can_log_in,
-			"restored reader unexpectedly permits direct login"
-		);
-		roles::audit(
-			&mut postflight,
-			&manifest.roles,
-			&endpoint,
-			&commander_roles,
-			&[],
-		)
-		.await?;
-		ensure!(
-			commander_present(&mut postflight).await? == manifest.commander.is_some(),
-			"restored commander profile differs from explicit manifest"
-		);
-		if let Some(commander) = &manifest.commander {
-			let verified = commander_snapshot(
-				&mut postflight,
-				commander.profile.profile_id,
-				&options.archive_dir,
-				&lock,
-				&options.limits,
-				Some(marker.as_bytes()),
-			)
-			.await?;
-			ensure!(
-				verified == *commander,
-				"restored commander checkpoint differs from backup"
-			);
-			commander_role_audit(&mut postflight, commander).await?;
-		}
-		for target in &targets {
-			target
-				.verify(&mut postflight, &options.limits, &marker)
-				.await
-				.with_context(|| further::named(target.commander_id()))?;
-		}
-		ensure!(
-			migrations(&mut postflight).await? == manifest.migrations
-				&& edd_catalog::catalog_generation(&mut postflight).await?
-					== manifest.catalog_generation,
-			"restored migration/catalog checkpoint mismatch"
-		);
-		let mirror = if let Some(archive) = &archive {
-			edd_private_journal::verify_archive_mirror(&mut postflight, archive).await?
-		} else {
-			ensure!(
-				!edd_private_journal::archive_mirror_present(&mut postflight).await?,
-				"unexpected private mirror requires explicit archive verification"
-			);
-			edd_private_journal::no_archive_mirror()
-		};
-		ensure!(
-			mirror == manifest.mirror,
-			"restored raw mirror checkpoint differs from backup"
-		);
-		let broad_snapshot = edd_ingestion::broad_restore::snapshot(&mut postflight).await?;
-		ensure!(
-			manifest
-				.broad
-				.as_ref()
-				.map_or(broad_snapshot.runs == 0, |expected| expected
-					== &broad_snapshot),
-			"restored Broad snapshot differs from backup"
-		);
-		let readiness = edd_ingestion::quiesce_restored_sources(&mut postflight).await?;
-		let broad_recovery = edd_ingestion::broad_restore::quiesce(&mut postflight).await?;
-		files::verify_marked_archive(
-			&options.archive_dir,
-			&manifest.archive,
-			&options.limits,
-			manifest.commander.is_some(),
-		)?;
-		ensure!(
-			companion::snapshot(
-				&options.archive_dir,
-				&options.limits,
-				manifest
-					.commander
-					.as_ref()
-					.map(|snapshot| snapshot.profile.collector_id.as_str())
-			)? == manifest.companion,
-			"restored companion authority differs from backup"
-		);
-		Ok::<_, anyhow::Error>((readiness, broad_recovery))
-	}
-	.await;
-	let (readiness, broad_recovery) = match checked {
-		Ok(value) => {
-			postflight.commit().await?;
-			value
-		}
-		Err(error) => {
-			postflight.rollback().await?;
-			return Err(error);
-		}
+	let restored = Restored {
+		options,
+		manifest: &manifest,
+		endpoint: &endpoint,
+		lock: &lock,
+		marker: &marker,
+		index: index.as_ref(),
+		targets: &targets,
 	};
-	files::regular(&options.archive_dir.join(".restore-incomplete"), 128)?;
-	ensure!(
-		fs::read(options.archive_dir.join(".restore-incomplete"))? == marker.as_bytes(),
-		"restore quarantine marker changed"
-	);
-	if manifest.commander.is_none() {
-		fs::remove_file(options.archive_dir.join(".restore-incomplete"))?;
-		files::sync(&options.archive_dir)?;
-	}
+	let imports = restored.check(db).await?;
+	restored.end_quarantine()?;
 	drop(targets);
 	drop(lock);
-	Ok(
-		json!({"status":if manifest.commander.is_some(){"restored_commander_quarantined"}else{"restored_offline"},"backup_id":manifest.backup_id,"raw_records":manifest.raw_records,"further_commanders":manifest.further.len(),"catalog_generation":manifest.catalog_generation,"ownership_and_acl_preserved":manifest.service_logins()==0,"managed_object_ownership_and_acl_preserved":true,
-        "service_connect_open":false,"reader_login":false,"credentials_copied":false,"automatic_enrollment":false,"activated":false,"source_readiness":readiness,"fresh_resource_host_review_required":true,
-        "owner_metadata_connect_activation_required":true,"service_enrollment_requires_explicit_target_connect":true,
-        "source_service_connect_excluded":manifest.service_logins(),"source_service_connect_restored":false,
-        "companion_directory_included":manifest.companion.is_some(),"companion_files":manifest.companion.as_ref().map_or(0,|state|state.files),"companion_bytes":manifest.companion.as_ref().map_or(0,|state|state.bytes),"market_history_files":manifest.companion.as_ref().and_then(|state|state.market_history.as_ref()).map_or(0,|history|history.files),"companion_receipts_preserved":manifest.companion.is_some(),
-        "broad_recovery":broad_recovery,
-        "commander_rebind_required":manifest.commander.is_some(),"quarantine_marker_retained":manifest.commander.is_some(),
-        "replay_authority":"restored_filesystem_archive","collector_reupload_required":false}),
-	)
+	Ok(restoring::report(&manifest, &imports))
 }

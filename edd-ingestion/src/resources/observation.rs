@@ -3,35 +3,70 @@ use super::{
 	Connection, Context, Deserialize, HostIdentity, Json, Path, PathBuf, PgConnection,
 	ResourceAdmission, Result, Row, Serialize, ensure,
 };
-/// Explicit operator policy. No production defaults or inferred host locality.
+/// The limits that an operator sets for the disk and the database.
+///
+/// There is one policy per database. It covers three places, which have to be on one volume:
+/// the *source root*, where finished files are, the *staging root*, where programs write
+/// files that aren't finished, and the data directory of PostgreSQL. The roots may not
+/// contain each other. There are no defaults, so an operator has to choose each value.
+///
+/// Work that is planned counts as if it had already used its space: the unfinished jobs of
+/// the queue, and the reservations.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourcePolicy {
+	/// The largest size of the database in bytes, from 1 MiB to 1 TiB. The next two fields
+	/// are percentages of it.
 	pub max_database_bytes: u64,
+	/// The high mark, from 2 to 99. New work is refused if the database would reach it.
 	pub high_percent: u32,
+	/// The low mark, from 1 to less than the high mark.
+	///
+	/// If a measurement finds the database at its high mark, or another limit reached, new
+	/// work stays refused until a later measurement finds the limits kept and the database
+	/// not above its low mark.
 	pub low_percent: u32,
+	/// The largest size of all files under the source root in bytes, from 1 to 1 TiB.
 	pub max_source_bytes: u64,
+	/// The largest size of all files under the staging root in bytes, from 1 to 64 GiB.
 	pub max_staging_bytes: u64,
+	/// How many bytes have to stay free on the volume, from 1 to 1 TiB.
 	pub min_free_bytes: u64,
+	/// How many more bytes have to stay free, for example for the write-ahead log, temporary
+	/// files and backups: up to 1 TiB.
 	pub wal_temp_backup_reserve_bytes: u64,
+	/// How many bytes the database grows for each byte of a source, from 1 to 128. It is an
+	/// estimate of the operator.
 	pub database_growth_factor: u32,
+	/// The largest reservation in bytes, from 1 to 64 MiB.
 	pub max_acquisition_bytes: u64,
+	/// How many reservations there may be at the same time: 1 or 2.
 	pub max_reservations: u32,
+	/// How long a measurement counts, in seconds: 1 to 300.
 	pub observation_max_age_seconds: u32,
+	/// How many files and directories a root may have, from 1 to 100,000. Measuring one with
+	/// more fails.
 	pub max_tree_entries: u32,
+	/// The directory for finished sources: an absolute path without symbolic links.
 	pub source_root: PathBuf,
+	/// The directory for unfinished files, by the same rules.
 	pub staging_root: PathBuf,
+	/// The data directory of PostgreSQL. See [`HostIdentity::pg_data_directory`].
 	pub pg_data_directory: PathBuf,
+	/// Which PostgreSQL it is. See [`HostIdentity::pg_system_identifier`].
 	pub pg_system_identifier: String,
+	/// Which volume it is. See [`HostIdentity::volume_device`].
 	pub volume_device: String,
-	/// The operator attests this socket is not forwarded to another host.
+	/// The operator's word that PostgreSQL runs on this machine, and that its socket is not a
+	/// tunnel to another one. It has to be true.
 	pub same_host_untunneled_unix_socket: bool,
 }
 impl ResourcePolicy {
-	/// Checks the limits and the paths of the policy.
+	/// Checks that each value is in its range. It doesn't look at the disk.
 	///
 	/// # Errors
-	/// Returns an error if resource thresholds or measurement limits are invalid.
+	///
+	/// Returns an error if one is not.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(1_048_576..=1_099_511_627_776).contains(&self.max_database_bytes)
@@ -73,11 +108,13 @@ impl ResourcePolicy {
 	}
 }
 
-/// Operator-only host metadata. A local path alone never proves server locality.
+/// Finds out which PostgreSQL and which volume the connection is about, for a new policy.
 ///
 /// # Errors
-/// Returns an error if the connection cannot establish the required local database
-/// identity.
+///
+/// Returns an error if the connection isn't over a Unix socket, the login may not read the
+/// settings, the data directory can't be found on this machine, or a tablespace is on another
+/// volume. It also fails on systems other than Unix.
 pub async fn local_resource_identity(db: &mut PgConnection) -> Result<HostIdentity> {
 	let row=sqlx::query("SELECT inet_server_addr() IS NULL AS unix_socket,current_setting('data_directory') AS data_directory,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system_identifier").fetch_one(&mut *db).await?;
 	ensure!(
@@ -101,13 +138,14 @@ pub async fn local_resource_identity(db: &mut PgConnection) -> Result<HostIdenti
 	})
 }
 
-/// Replaces the policy and returns its new revision. Work stays paused until the
-/// next [`observe_resources`].
+/// Sets or replaces the policy, and returns its revision, which counts up from 1.
+///
+/// New work stays refused until the next [`observe_resources`].
 ///
 /// # Errors
-/// Returns an error if the policy is invalid, if one of its directories does not exist or
-/// is not given by its canonical path, if an acquisition reservation is still open, or if
-/// the database update fails.
+///
+/// Returns an error if a value is out of its range, a directory doesn't exist or isn't given
+/// by its path without symbolic links, a reservation is still open, or the database fails.
 pub async fn configure_resource_policy(
 	db: &mut PgConnection,
 	policy: &ResourcePolicy,
@@ -141,12 +179,18 @@ pub async fn configure_resource_policy(
 	Ok(revision)
 }
 
-/// Measure actual local filesystem availability and bounded source/staging trees.
-/// Invalidate before attempting IO: a failed scan cannot leave a usable old sample.
+/// Measures the free space and the two roots, and says whether new work is allowed.
+///
+/// It reads the whole directory trees. The result counts for as long as
+/// [`ResourcePolicy::observation_max_age_seconds`] says, so somebody has to call it again and
+/// again while work goes on. The old measurement stops counting when the call begins. If the
+/// call fails, there is none.
 ///
 /// # Errors
-/// Returns an error if the measurement workflow fails; resource refusal can be returned in
-/// the receipt.
+///
+/// Returns an error if there is no policy, the machine or volume is not that of the policy, a
+/// root has a symbolic link, a special file, another volume or too many entries, or the
+/// database fails.
 pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmission> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
@@ -277,18 +321,26 @@ pub(super) fn tree_bytes(root: &Path, max_entries: u32) -> Result<u64> {
 	}
 	Ok(bytes)
 }
-/// How many bytes planned work would add to each storage area. The default is
-/// no growth, which asks about the resources as they are.
+/// How many bytes some planned work would add to each place.
+///
+/// The default is 0 for each, which asks whether new work is allowed at all.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ResourceGrowth {
+	/// Growth of the database.
 	pub database_bytes: u64,
+	/// Growth of the source root.
 	pub source_bytes: u64,
+	/// Growth of the staging root.
 	pub staging_bytes: u64,
 }
-/// Whether the resource policy admits work that adds `growth`.
+/// Asks whether work that needs `growth` more bytes is allowed now.
+///
+/// It reserves nothing, and measures only the size of the database.
 ///
 /// # Errors
-/// Returns an error if input resource values or the database admission query fail.
+///
+/// Returns an error if a value is over 1 TiB, or the database fails. A refusal is not an
+/// error.
 pub async fn resource_admission(
 	db: &mut PgConnection,
 	growth: ResourceGrowth,
@@ -304,11 +356,19 @@ pub async fn resource_admission(
 	tx.commit().await?;
 	Ok(value)
 }
-/// Asks for a reservation of up to `max_bytes` for some seconds.
+/// Reserves room for up to `max_bytes` in the source root and as much in the staging root.
+///
+/// Programs that write files should use [`begin_acquisition`](super::begin_acquisition)
+/// instead, which also checks the paths.
+///
+/// `seconds` is from 1 to 300. The ID is in [`ResourceAdmission::reservation_id`]. A
+/// reservation that has run out doesn't go away by itself. It blocks new work until somebody
+/// calls [`release_resources`], because its files may still be there.
 ///
 /// # Errors
-/// Returns an error if the requested reservation exceeds bounds or the database cannot
-/// evaluate it.
+///
+/// Returns an error if a value is out of its range, or the database fails. A refusal is not
+/// an error.
 pub async fn reserve_resources(
 	db: &mut PgConnection,
 	max_bytes: u64,
@@ -324,11 +384,14 @@ pub async fn reserve_resources(
 	tx.commit().await?;
 	Ok(value)
 }
-/// Returns whether the reservation existed. If so, the next admission needs a new
-/// observation.
+/// Gives a reservation back, and returns whether it existed.
+///
+/// If it did, the last measurement stops counting, because nobody knows which files were left
+/// behind. Call [`observe_resources`] before new work.
 ///
 /// # Errors
-/// Returns an error if the database cannot release the reservation.
+///
+/// Returns an error if the database fails.
 pub async fn release_resources(db: &mut PgConnection, id: uuid::Uuid) -> Result<bool> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
@@ -342,17 +405,27 @@ pub async fn release_resources(db: &mut PgConnection, id: uuid::Uuid) -> Result<
 	Ok(released)
 }
 
-/// Room that one acquisition holds until it is released.
+/// Room that one program has reserved. It counts until it is released, even after it has run
+/// out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResourceReservation {
+	/// The ID, for [`release_resources`].
 	pub id: uuid::Uuid,
+	/// The reserved bytes, for the source root and once more for the staging root.
 	pub source_bytes: u64,
+	/// When it was made, as text from PostgreSQL in the time zone of the connection.
 	pub created_at: String,
+	/// When it runs out, in the same form.
 	pub expires_at: String,
+	/// Whether it had run out at the time of the query.
 	pub expired: bool,
+	/// Whether its owner can extend it. See
+	/// [`begin_renewable_acquisition`](super::begin_renewable_acquisition).
 	pub renewable: bool,
+	/// The time after which it can't be extended any more, in the same form. `None` if it is
+	/// not renewable.
 	pub overall_deadline: Option<String>,
-	/// Counts the extensions of the reservation.
+	/// How often it was extended.
 	pub renewal_fence: i64,
 }
 impl ResourceReservation {
@@ -370,10 +443,13 @@ impl ResourceReservation {
 	}
 }
 
-/// Bounded operator recovery inventory; no source paths or manifests.
+/// Lists the reservations, the oldest first.
+///
+/// An operator uses it to find one that a crashed program has left behind.
 ///
 /// # Errors
-/// Returns an error if the reservations query fails.
+///
+/// Returns an error if the database fails, or has more than the 2 that can exist.
 pub async fn resource_reservations(db: &mut PgConnection) -> Result<Vec<ResourceReservation>> {
 	let rows=sqlx::query("SELECT id::text,source_bytes,created_at::text,expires_at::text,expires_at<=clock_timestamp() AS expired,pg_catalog.to_jsonb(r)->>'overall_deadline' AS overall_deadline,coalesce((pg_catalog.to_jsonb(r)->>'renewal_fence')::pg_catalog.int8,0) AS renewal_fence,coalesce(pg_catalog.to_jsonb(r)->>'renewal_policy_revision','')<>'' AS renewable FROM edda_ingestion.resource_reservation r ORDER BY created_at LIMIT 3").fetch_all(db).await?;
 	ensure!(

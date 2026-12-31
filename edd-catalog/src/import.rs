@@ -10,14 +10,27 @@ pub use extract::{
 };
 pub use receipt::{ImportCoverage, ImportReceipt};
 
-/// The systems that a caller asked for, and the limits it set. The ingestion owner
-/// freezes both before the import starts.
+/// Which systems of an extract to import, and the limits for it.
+///
+/// An import fails if a limit is exceeded or a system is missing. It never imports a
+/// part.
 #[derive(Debug, Clone)]
 pub struct ExtractSelection {
+	/// The systems, from 1 to 64. The extract must have all of them.
+	///
+	/// The extract itself can't have more than 64 systems either.
 	pub systems: BTreeSet<SystemAddress>,
+	/// The most detail to import. What the extract has beyond that is left out.
 	pub tier: DetailTier,
+	/// The SHA-256 digest of the bytes of `manifest.json`, in 64 hex digits.
+	///
+	/// It ensures that the extract is still the one that the caller chose.
 	pub manifest_sha256: String,
+	/// The most bytes that `systems.jsonl` may have, up to 64 MiB.
 	pub max_bytes: u64,
+	/// The most bodies that the extract may have, up to 100,000.
+	///
+	/// Bodies of systems that are not selected count too.
 	pub max_bodies: u64,
 }
 impl ExtractSelection {

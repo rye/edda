@@ -1,6 +1,71 @@
-//! SQL-free prepared extract format, finite IO and immutable inspection.
-//! Admission, registration, public privacy, identity and tier projection stay
-//! with their owning components. Callbacks are generic cooperative checks.
+//! The file format of prepared sources: small, checked extracts of public galaxy data.
+//!
+//! A *prepared source* (or *extract*) is a directory with facts about star systems from one
+//! public provider, Spansh or EDSM. `edd-importer` writes it, with one normalized record per
+//! system. `edd-ingestion` registers it, and has its facts merged into the material catalog,
+//! the database schema `edda_catalog`. This crate is what the two sides share. It reads, checks
+//! and encodes the files, and needs no database.
+//!
+//! An extract for the queue of `edd-ingestion` has 1 to 64 systems, each with an address, and
+//! [`PreparedSource::inspect`] refuses any other. `eddington import` can write extracts that do
+//! not fit. Those can only be imported directly, for example with `eddington catalog load`.
+//!
+//! A prepared source has nothing to do with the schema `galaxy`. `edd-galaxy-sync` fills that
+//! one, directly from the published dumps and messages.
+//!
+//! # The files
+//!
+//! | File | Content |
+//! | --- | --- |
+//! | `manifest.json` | One JSON object about the extract, up to [`MAX_MANIFEST_BYTES`]: for example its provider, the SHA-256 of the provider's file and of `systems.jsonl`, and how many systems and bodies it has |
+//! | `systems.jsonl` | One [`RegionalSystem`](edd_domain::RegionalSystem) as JSON per line, together up to [`MAX_PREPARED_BYTES`] |
+//! | `quarantine.jsonl` | Only if the producer left out faulty records: one [`QuarantineRecord`] per line, which says where the record was, but not what it had |
+//!
+//! The `format_version` of the manifest is 1, 2 or 3. Formats 1 and 2 promise that every
+//! record of the provider's file could be read (`source_scan_complete`). Format 3 is for a
+//! Spansh dump with quarantined records.
+//!
+//! # Reading
+//!
+//! - [`PreparedSource::inspect`] reads and checks the whole directory. Its result says which
+//!   systems and tiers of detail the source can supply. Start here.
+//! - [`read_manifest`], [`normalizer_revision`], [`projection_families`] and
+//!   [`manifest_quarantine`] answer single questions from the manifest alone.
+//! - [`JsonlReader`] reads JSON lines with a limit on their size, and computes their
+//!   checksum.
+//!
+//! The files are not locked, and nothing here copies them. A caller that uses them later has
+//! to check them again, for example by inspecting the directory and comparing
+//! [`PreparedSource::id`].
+//!
+//! Functions with a `check` parameter are for programs with a deadline or a way to cancel.
+//! They call it around each read, and an error from it stops them. It can't interrupt a read
+//! that hangs.
+//!
+//! # Writing
+//!
+//! Only `edd-importer` writes extracts, so the fields of the manifest are not described here.
+//! [`encode_record`] and [`encode_manifest`] give it the exact bytes of a line and of the
+//! manifest. It enforces the limits of the format itself.
+//!
+//! ```
+//! use edd_prepared_source::{JsonlReader, encode_record, sha256_hex};
+//! use serde_json::json;
+//!
+//! let mut file = encode_record(&json!({"name": "A"}))?;
+//! file.extend(encode_record(&json!({"name": "B"}))?);
+//!
+//! // At most 1,000 bytes per line, and 4,000 for all of them.
+//! let mut reader = JsonlReader::new(file.as_slice(), 1_000, Some(4_000))?;
+//! let mut records = 0;
+//! while let Some(_line) = reader.read_record()? {
+//!     records += 1;
+//! }
+//! let digest = reader.finish()?;
+//! assert_eq!(records, 2);
+//! assert_eq!(digest.sha256, sha256_hex(&file));
+//! # anyhow::Ok(())
+//! ```
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::Value;
@@ -20,13 +85,23 @@ pub use quarantine::{
 	QuarantineSummary, manifest_quarantine, verify_quarantine,
 };
 
+/// The size limit of `manifest.json` in bytes: 1 MiB.
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+/// The size limit of one line in `systems.jsonl` in bytes, with its line feed: 32 MiB.
+///
+/// It is also the highest `record_limit` that a [`JsonlReader`] accepts.
 pub const MAX_RECORD_BYTES: usize = 32 * 1024 * 1024;
+/// The size limit of the whole `systems.jsonl` in bytes: 64 MiB.
 pub const MAX_PREPARED_BYTES: u64 = 64 * 1024 * 1024;
+/// Returns the SHA-256 of some bytes as 64 lowercase hexadecimal digits.
 pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
 	format!("{:x}", Sha256::digest(bytes))
 }
 
+/// The manifest of an extract: its bytes, its JSON and its checksum.
+///
+/// [`read_manifest`] makes it. It has valid JSON, but nothing else about it is checked. Its
+/// `Debug` output shows only the checksum.
 pub struct ManifestDocument {
 	bytes: Vec<u8>,
 	value: Value,
@@ -42,24 +117,32 @@ impl std::fmt::Debug for ManifestDocument {
 }
 
 impl ManifestDocument {
+	/// The bytes of `manifest.json` as they were read.
 	#[must_use]
 	pub fn bytes(&self) -> &[u8] {
 		&self.bytes
 	}
+	/// The manifest as JSON.
 	#[must_use]
 	pub fn value(&self) -> &Value {
 		&self.value
 	}
+	/// The SHA-256 of [`bytes`](Self::bytes) in lowercase hexadecimal.
+	///
+	/// Another layout of the same JSON has another checksum.
 	#[must_use]
 	pub fn sha256(&self) -> &str {
 		&self.sha256
 	}
+	/// Takes the JSON and drops the bytes and the checksum.
 	#[must_use]
 	pub fn into_value(self) -> Value {
 		self.value
 	}
 }
-/// Reads the manifest of a prepared source.
+/// Reads `manifest.json` in the directory of an extract.
+///
+/// The JSON is parsed, but its fields aren't checked. [`PreparedSource::inspect`] does that.
 ///
 /// # Errors
 ///
@@ -117,6 +200,12 @@ impl<R: Read, F: Fn() -> Result<()>> Read for Checked<R, F> {
 fn ready() -> Result<()> {
 	Ok(())
 }
+/// Reads JSON lines from an untrusted file with size limits, and computes their SHA-256.
+///
+/// It returns the lines as bytes and does not parse them. Call
+/// [`read_record`](Self::read_record) until it returns `None`, and then
+/// [`finish`](Self::finish) for the size and the checksum. Records that were returned before
+/// an error are not covered by any checksum, so don't keep them without `finish`.
 pub struct JsonlReader<R, F = fn() -> Result<()>> {
 	reader: BufReader<Checked<R, F>>,
 	record_limit: usize,
@@ -137,17 +226,25 @@ impl<R, F> std::fmt::Debug for JsonlReader<R, F> {
 	}
 }
 
+/// What a [`JsonlReader`] measured over a file that it read to its end.
 #[derive(Debug)]
 pub struct StreamDigest {
+	/// The size of all lines in bytes, with their line feeds.
 	pub bytes: u64,
+	/// The SHA-256 of the same bytes in lowercase hexadecimal.
 	pub sha256: String,
 }
 impl<R: Read> JsonlReader<R, fn() -> Result<()>> {
-	/// Creates a reader with a limit for each record, and one for all if given.
+	/// Creates a reader that limits the size of the lines.
+	///
+	/// `record_limit` is the most bytes of one line with its line feed, and `total_limit` the
+	/// most of all lines together. Without a `total_limit` the size of the file is not
+	/// limited.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the record byte limit is invalid.
+	/// Returns an error if `record_limit` is 0 or more than [`MAX_RECORD_BYTES`], or
+	/// `total_limit` is 0.
 	pub fn new(input: R, record_limit: usize, total_limit: Option<u64>) -> Result<Self> {
 		Self::with_check(
 			input,
@@ -160,9 +257,12 @@ impl<R: Read> JsonlReader<R, fn() -> Result<()>> {
 impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 	/// Like [`new`](JsonlReader::new), with a check that can stop the reader.
 	///
+	/// The reader calls `check` before each record, and before and after each read from
+	/// `input`.
+	///
 	/// # Errors
 	///
-	/// Returns an error if the record byte limit is invalid.
+	/// Returns an error for the same limits as [`new`](JsonlReader::new).
 	pub fn with_check(
 		input: R,
 		record_limit: usize,
@@ -186,12 +286,13 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 			failed: false,
 		})
 	}
-	/// Reads the next record, or `None` at the end.
+	/// Reads the next line with its line feed, or returns `None` at the end of the file.
 	///
 	/// # Errors
 	///
-	/// Returns an error if a record cannot be read, exceeds a byte budget, or is refused by the
-	/// check callback.
+	/// Returns an error if the line or the file is over its limit, the last line has no line
+	/// feed, `input` can't be read, or the check fails. After an error the reader can't go
+	/// on, and each further call fails too.
 	pub fn read_record(&mut self) -> Result<Option<Vec<u8>>> {
 		ensure!(!self.failed, "prepared stream previously failed");
 		self.eof = false;
@@ -224,14 +325,16 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 		self.hash.update(&line);
 		Ok(Some(line))
 	}
+	/// How many bytes the reader has taken in so far, as whole lines with their line feeds.
 	pub fn bytes(&self) -> u64 {
 		self.bytes
 	}
-	/// Returns the size and the checksum of the stream, once it was read to its end.
+	/// Returns the size and the checksum of the file, once it was read to its end.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the stream was not read to its end, or an earlier read failed.
+	/// Returns an error unless the last call of [`read_record`](Self::read_record) returned
+	/// `None`.
 	pub fn finish(self) -> Result<StreamDigest> {
 		ensure!(self.eof && !self.failed, "prepared stream EOF not verified");
 		Ok(StreamDigest {
@@ -240,8 +343,9 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 		})
 	}
 }
-/// Exact existing producer encoding; each producer retains its own admission
-/// and output limits before committing the returned bounded record.
+/// Encodes one line of a JSON-lines file: compact JSON and a line feed.
+///
+/// It checks no limits.
 ///
 /// # Errors
 ///
@@ -251,7 +355,9 @@ pub fn encode_record(value: &impl Serialize) -> Result<Vec<u8>> {
 	bytes.push(b'\n');
 	Ok(bytes)
 }
-/// Encodes a manifest as its file has it.
+/// Encodes a manifest as `manifest.json` has it: indented JSON and a line feed.
+///
+/// It checks neither the fields nor the size.
 ///
 /// # Errors
 ///

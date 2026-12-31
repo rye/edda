@@ -4,20 +4,28 @@ use edd_catalog::ImportReceipt;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// The answer to a request for work.
+/// The answer to a request for systems.
+///
+/// As JSON it has the `status` `accepted` or `coalesced` beside the fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Enqueued {
-	/// A new job.
-	Accepted { job_id: String },
+	/// There is a new job for the request.
+	Accepted {
+		/// The new job.
+		job_id: String,
+	},
 	/// A job for the same systems and tier existed, and now covers this request too.
 	Coalesced {
+		/// The job that existed before.
 		job_id: String,
-		/// Whether the request asked for more than the job had, so that it starts over.
+		/// Whether the job starts over, for example because the request asks for more. If it
+		/// is false, a job that is complete or failed stays so.
 		reopened: bool,
 	},
 }
 impl Enqueued {
+	/// The job that now covers the request.
 	#[must_use]
 	pub fn job_id(&self) -> &str {
 		match self {
@@ -26,22 +34,32 @@ impl Enqueued {
 	}
 }
 
-/// A job whose source is now in the catalog.
+/// A job whose systems are now in the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletedWork {
+	/// The job.
 	pub job_id: String,
+	/// The [`Lease::fence`](crate::Lease::fence) of the attempt.
 	pub fence: i64,
+	/// What the merge did, for example how many systems it merged.
+	///
+	/// The database keeps it with the job.
 	pub checkpoint: ImportReceipt,
 }
 
-/// An attempt that ended without publishing anything.
+/// An attempt that ended without changing the catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoppedWork {
+	/// The job.
 	pub job_id: String,
+	/// The [`Lease::fence`](crate::Lease::fence) of the attempt.
 	pub fence: i64,
+	/// What happens to the job now.
 	pub state: StoppedState,
+	/// The code that was given to [`retry`](crate::retry).
 	pub error_code: String,
-	/// How long the job waits before the next attempt, unless it failed.
+	/// How long the job waits before the next attempt, in seconds. It means nothing if the
+	/// job failed.
 	pub backoff_seconds: i32,
 }
 
@@ -51,7 +69,10 @@ pub struct StoppedWork {
 pub enum StoppedState {
 	/// No more attempts.
 	Failed,
+	/// The job is tried again after a pause.
 	RetryWait,
+	/// The source is missing. The job waits for another one, or for the same one to be
+	/// registered again.
 	WaitingForSource,
 }
 impl StoppedState {
@@ -66,18 +87,29 @@ impl StoppedState {
 	}
 }
 
-/// What one worker step did.
+/// What one step of a worker did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkOutcome {
-	/// No job was ready.
+	/// No job could be claimed.
+	///
+	/// None was ready, none of the first 32 ready ones had a source, or two jobs were already
+	/// leased.
 	Idle,
-	/// Measured resources refuse new leases, for this reason code.
+	/// The admission refuses new leases, for example `resource_observation_stale`.
+	///
+	/// The text is the [`ResourceAdmission::reason`](crate::ResourceAdmission::reason), or
+	/// `resource_unavailable` for a reason that this version doesn't know.
 	ResourcePaused(&'static str),
+	/// A job was merged.
 	Complete(CompletedWork),
+	/// A job was claimed, but the attempt failed.
 	Stopped(StoppedWork),
 }
 impl WorkOutcome {
-	/// The progress line that the worker prints.
+	/// The outcome as JSON, as the command line of the worker prints it.
+	///
+	/// `state` is `idle`, `complete` or a [`StoppedState`]. A pause of the admission has the
+	/// state `idle` too, but with `resource_paused` and the `reason`.
 	///
 	/// # Errors
 	/// Returns an error if the outcome cannot be written as JSON.

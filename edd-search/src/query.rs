@@ -1,20 +1,36 @@
-//! Validated material filters and bounded continuation data. Cursors grant no scope.
+//! What a caller asks for, and the cursor that continues a search. A cursor grants no
+//! access.
 use anyhow::{Context, Result, ensure};
 use edd_domain::{PositionLy, SystemAddress};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// The longest cursor that [`search_material`](crate::search_material) accepts, in bytes.
+///
+/// It also never returns a longer one.
 pub const MAX_CURSOR_BYTES: usize = 2048;
 
+/// Limits on the bodies of a [`MaterialQuery`].
+///
+/// Bounds are inclusive. A body whose value is not known does not match a bound on that
+/// value. In JSON a missing field means `None`, also for [`landable`](Self::landable).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialFilters {
+	/// The least share of the material in the surface, in percent from 0 to 100.
 	pub min_material_percent: Option<f64>,
-	/// Some(true) is the default. None includes known false and unknown values.
+	/// Whether a ship can land on the body.
+	///
+	/// [`Default`] sets `Some(true)`. `Some(false)` finds only bodies that are known not
+	/// to be landable. `None` finds all, also those of which it is not known.
 	pub landable: Option<bool>,
+	/// The lowest surface temperature in kelvins.
 	pub min_temperature_k: Option<f64>,
+	/// The highest surface temperature in kelvins.
 	pub max_temperature_k: Option<f64>,
+	/// The least distance from the star at which ships arrive, in light-seconds.
 	pub min_arrival_distance_ls: Option<f64>,
+	/// The greatest distance from the star at which ships arrive, in light-seconds.
 	pub max_arrival_distance_ls: Option<f64>,
 }
 impl Default for MaterialFilters {
@@ -30,12 +46,12 @@ impl Default for MaterialFilters {
 	}
 }
 impl MaterialFilters {
-	/// Checks the filters against the supported ranges.
+	/// Checks the filters without a database. The search does this too.
 	///
 	/// # Errors
 	///
-	/// Returns an error if a bound is negative, not finite or too large, or a minimum
-	/// exceeds its maximum.
+	/// Returns an error if a bound is negative or not finite, if the percentage is above
+	/// 100, or if a minimum exceeds its maximum.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.min_material_percent
@@ -77,19 +93,43 @@ impl MaterialFilters {
 		}
 	}
 }
+/// A search for bodies with one material around a point.
+///
+/// Any values can be put in. [`search_material`](crate::search_material) checks them.
 #[derive(Debug, Clone)]
 pub struct MaterialQuery {
+	/// The middle of the search, in the game's galactic coordinates.
 	pub center: PositionLy,
+	/// How far a system may be from the center, in light-years from 0 to 1,000.
 	pub radius_ly: f64,
+	/// The name of the material as in the journal of the game, for example `polonium`.
+	///
+	/// The search ignores case. It accepts 1 to 64 ASCII letters and underscores, and
+	/// does not check that such a material exists. An unknown one finds nothing.
 	pub material: String,
+	/// How many bodies a page has at most, from 1 to 100.
 	pub limit: u32,
+	/// What else a body must be like.
 	pub filters: MaterialFilters,
+	/// Where to go on: the [`next_cursor`](crate::MaterialPage::next_cursor) of the page
+	/// before.
+	///
+	/// `None` starts at the first page. Apart from this field and
+	/// [`resolved_center_generation`](Self::resolved_center_generation), the query must
+	/// be the same as for the page before, also in its page size.
 	pub cursor: Option<String>,
-	/// Catalog read generation that supplied explicit public coordinates. None
-	/// for caller-supplied/private centers; it never changes hydration identity.
+	/// The catalog generation in which the position of the center was looked up.
+	///
+	/// Set it if the center is a system of the catalog. The search then fails with
+	/// [`QueryError::CenterResolutionStale`](crate::QueryError::CenterResolutionStale) if
+	/// the catalog has changed since the lookup. `None` means that the center came from
+	/// somewhere else, and nothing is checked.
 	pub resolved_center_generation: Option<i64>,
 }
 impl MaterialQuery {
+	/// Makes a query for the first page, for landable bodies and without other filters.
+	///
+	/// Nothing is checked here.
 	#[must_use]
 	pub fn new(center: PositionLy, radius_ly: f64, material: &str, limit: u32) -> Self {
 		Self {

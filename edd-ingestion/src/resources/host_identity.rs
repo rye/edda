@@ -4,15 +4,21 @@ use anyhow::Result;
 use serde::Serialize;
 use std::path::PathBuf;
 
-/// Printed for the operator, who copies it into the policy.
+/// Which PostgreSQL instance and which volume the measurements would be about.
+///
+/// [`local_resource_identity`](super::local_resource_identity) prepares it for the operator,
+/// who copies the values into the [`ResourcePolicy`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HostIdentity {
-	/// Canonical path.
+	/// The data directory of PostgreSQL, without symbolic links.
 	pub pg_data_directory: PathBuf,
+	/// The number that PostgreSQL gave to this database cluster when it was created, in
+	/// decimal.
 	pub pg_system_identifier: String,
+	/// The device number of the volume that has the data directory, in decimal.
 	pub volume_device: String,
-	/// Always true: a Unix socket can be a tunnel, so only the operator can attest
-	/// that the server is on this host.
+	/// A reminder, which is true in each result: only the operator can say that the server is
+	/// on this machine, because a Unix socket can be a tunnel to another one.
 	pub requires_operator_same_host_untunneled_socket_attestation: bool,
 }
 impl HostIdentity {

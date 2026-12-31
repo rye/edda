@@ -1,12 +1,18 @@
-//! Database copy of the EDDN worker's published checkpoint and its recent
-//! outcomes, for readers that cannot see the spool.
+//! How the worker that merges live EDDN messages shows its state in the database.
 //!
-//! Writes happen only after the ACK file is published, on the worker's own
-//! connection, once per checkpoint (plus an idle heartbeat). The status is
-//! diagnostic: a failed write is logged and retried later, and never stops
-//! projection. The ACK file is already published when the write starts; the
-//! next record waits for the status transaction, whose statements are bounded
-//! by `statement_timeout`.
+//! A *worker* takes captured messages from the spool and merges them. Its progress is in
+//! files beside the spool, which other hosts cannot see. So it also writes its position to a
+//! row of the table `edda_galaxy.eddn_worker_status`, and its latest outcomes to
+//! `edda_galaxy.eddn_recent_outcome`.
+//!
+//! In both tables, the columns `host` and `root` say which worker it is: [`worker_host`], and
+//! the path of its root without symbolic links. A reader can tell from `updated_at`
+//! of the status row and [`HEARTBEAT`] whether the worker still runs: a row that is much older
+//! belongs to a worker that stopped or cannot reach the database.
+//!
+//! The status is for information only. The worker writes it after it has published its
+//! position in the spool. If the write fails, it logs that, tries again later and goes on
+//! merging.
 use crate::database::{
 	self, Cause, Connection,
 	worker_status::{Status, save},
@@ -22,8 +28,9 @@ use std::{
 
 /// Newest outcomes retained per worker, in memory and in the database.
 pub(crate) const RECENT_OUTCOMES: u64 = 256;
-/// An idle worker refreshes `updated_at` this often so readers can tell an
-/// idle queue from a stopped worker.
+/// How often a worker without new messages refreshes its status row: every 15 seconds.
+///
+/// This lets a reader tell a worker that has nothing to do from one that stopped.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// A failed write is retried after one heartbeat, well inside the readers'
 /// stale threshold, so one transient failure does not report a stale worker.
@@ -39,12 +46,13 @@ const EXCERPT_BYTES: usize = 6 * 1024;
 const REPORT_BYTES: usize = 4 * 1024;
 const LISTENER_BYTES: usize = 4 * 1024;
 
-/// This host's name, which identifies a worker together with its spool root: two hosts
-/// may use the same spool path.
+/// The name of this host, as in the status row of a worker that runs here.
 ///
-/// Only the first DNS label is kept, lowercased: on some systems the full name follows
-/// the current network (`.local`, `.lan`, a VPN domain), which would split one worker's
-/// history across rows.
+/// Two hosts may use the same path for their spool, so a worker is identified by both.
+///
+/// It is the part of the host name before the first dot, in lowercase. On some systems the
+/// rest follows the current network, for example `.local` or `.lan`, and one worker would get
+/// several rows. If the name cannot be read, the result is `unknown-host`.
 #[must_use]
 pub fn worker_host() -> String {
 	let name = whoami::fallible::hostname().unwrap_or_default();

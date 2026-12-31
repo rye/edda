@@ -1,4 +1,56 @@
-//! The commands that prepare extracts of public sources and import them.
+//! Commands that turn public data into extracts, and bring them into the material catalog.
+//!
+//! The *material catalog* is the database schema `edda_catalog`, with the bodies and raw
+//! materials of a chosen part of the galaxy. This crate reads the files of two public
+//! providers, Spansh and EDSM. It does not fill the schema `galaxy`. That is the work of
+//! `edd-galaxy-sync`.
+//!
+//! # The commands
+//!
+//! The program `eddington` calls one function per command, with the whole command line:
+//!
+//! | Command | Function | What it does |
+//! | --- | --- | --- |
+//! | `import` | [`run_cli`] | Reads a local Spansh dump, or the answers of EDSM for one system, and writes an extract of the systems around a place |
+//! | `region-prepare` | [`prepare_region_cli`] | Downloads a few systems from EDSM, and writes one extract for each |
+//! | `import-work` | [`import_work::run_cli`] | Registers extracts, queues jobs, and runs the jobs that merge them into the catalog |
+//! | `broad-scan` | [`broad::run_cli`] | Reads one Spansh dump of up to 1 GiB, and merges it into the catalog part by part |
+//!
+//! Each function parses its arguments and does the work. For wrong arguments, or `--help`, it
+//! prints a text and ends the process.
+//!
+//! A Spansh dump is a JSON array of systems, plain or gzip, such as `galaxy_1day.json.gz`. From
+//! EDSM, `import` reads the answer of `/api-system-v1/bodies`, and with `--public-system` the
+//! one of `/api-v1/system` for the same system.
+//!
+//! # From a file to the catalog
+//!
+//! 1. `import` or `region-prepare` writes a *prepared extract*: a directory in the format of
+//!    [`edd_prepared_source`]. The directory appears at its final place only when it is
+//!    complete.
+//! 2. `import-work register` makes the extract known. It accepts at most 64 systems per
+//!    extract, and each needs an address. `import` can write others.
+//! 3. `import-work enqueue` asks for systems, and `import-work work` merges them. See
+//!    [`edd_ingestion`], which does this part. A job needs one extract that has all its
+//!    systems, so after `region-prepare` ask for one system per job.
+//!
+//! `broad-scan` needs none of these steps.
+//!
+//! # What goes on after an interruption
+//!
+//! `import` and `region-prepare` start over. The jobs of `import-work` are tried again as a
+//! whole. Only `broad-scan` keeps what it has merged, with `--resume-run`, but it reads the
+//! file from its start again.
+//!
+//! # What a person has to provide
+//!
+//! - The files. Only `region-prepare` downloads something, and only when a person runs it. No
+//!   program looks at the waiting jobs and gets the data for them.
+//! - A PostgreSQL database for this purpose, named by `--database`. The other connection
+//!   settings are those of `libpq` in the environment, such as `PGHOST` and `PGUSER`.
+//! - A resource policy and a recent measurement. The commands that write or register files
+//!   reserve room under them, and refuse to work without, except with a flag for development.
+//!   See [`acquisition`].
 mod output_writer;
 mod preparation;
 mod publication;
@@ -37,28 +89,35 @@ impl Source {
 
 #[derive(clap::Args)]
 struct Args {
+	/// Which provider the file is from.
 	#[arg(long, value_enum)]
 	source: Source,
-	/// Spansh array (JSON/gzip) or EDSM bodies response.
+	/// Spansh file with systems (JSON, plain or gzip), or a response of the EDSM bodies API.
 	#[arg(long)]
 	input: PathBuf,
-	/// Required for EDSM: the matching public system identity/coordinate response.
+	/// The EDSM response with the name and position of the same system. Required for EDSM.
 	#[arg(long)]
 	public_system: Option<PathBuf>,
-	/// Saved commander context, EDSM system response, or {x,y,z} position.
+	/// JSON file with the center: {x,y,z}, an EDSM system response, or saved commander
+	/// context.
 	#[arg(long)]
 	center_file: PathBuf,
+	/// Select the systems within this distance of the center, in light-years.
 	#[arg(long, default_value_t = 150.0, allow_hyphen_values = true)]
 	radius_ly: f64,
-	/// New output directory; existing directories are never overwritten.
+	/// New directory for the extract. An existing one is refused.
 	#[arg(long)]
 	output_dir: PathBuf,
+	/// Text for the manifest that says what the file is.
 	#[arg(long, default_value = "sample")]
 	source_label: String,
+	/// Largest record in the source in bytes, up to 256 MiB.
 	#[arg(long, default_value_t=DEFAULT_MAX_RECORD_BYTES)]
 	max_record_bytes: usize,
+	/// Largest size of the extract in bytes. The resource reservation can lower it.
 	#[arg(long, default_value_t=128*1024*1024)]
 	max_output_bytes: u64,
+	/// Fail if the source has more records than this.
 	#[arg(long, default_value_t = 100_000_000)]
 	max_systems: u64,
 }
@@ -68,17 +127,21 @@ struct Args {
 	about = "Stream a bounded public extract with attested resource admission; no source downloads or public catalog writes"
 )]
 struct Cli {
+	/// Database with the resource policy.
 	#[arg(long, default_value = "edda-dev")]
 	database: String,
 	#[command(flatten)]
 	resources: acquisition::ResourceOptions,
 	#[command(flatten)]
 	extract: Args,
-	/// Recover only complete grammar-valid Spansh objects with semantic faults.
+	/// Leave out Spansh records with invalid values instead of failing, and list them in the
+	/// extract.
 	#[arg(long)]
 	quarantine_complete_records: bool,
+	/// Fail if more records than this would be left out, from 1 to 1,024.
 	#[arg(long, default_value_t = 128)]
 	max_quarantined_records: u32,
+	/// Fail if the list of these records gets larger than this many bytes, up to 1 MiB.
 	#[arg(long, default_value_t = 1048576)]
 	max_quarantine_bytes: u64,
 }
@@ -165,10 +228,18 @@ fn validate_args(args: &Args) -> Result<()> {
 fn run(args: &Args) -> Result<()> {
 	prepare_extract(args, None, None, 0, None)?.publish(None)
 }
-/// Prepares an extract of a public source file, as the arguments say.
+/// Runs `eddington import`: writes an extract of a local source file.
+///
+/// It selects the systems within a radius around a center. Systems without a position are
+/// counted, but not selected. It downloads nothing, and uses the database only for the
+/// reservation. If it fails, the reservation stays. See [`acquisition::begin`].
+///
+/// `input` is the whole command line, with the name of the program first.
 ///
 /// # Errors
-/// Returns an error if the requested import operation or its prerequisites fail.
+///
+/// Returns an error if an argument is out of its range, the reservation is refused or runs
+/// out, the source is not valid, the extract gets too large, or the output exists.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let Cli {
 		database,

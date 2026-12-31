@@ -8,9 +8,12 @@ use sqlx::{PgConnection, Row};
 const MAX_SOURCES: usize = 16;
 const MAX_SYSTEMS_PER_SOURCE: i64 = 100_000;
 
+/// A region of the galaxy to ask [`coverage_for_region`] about.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 pub struct CoverageSphere {
+	/// The middle of the region, in the game's galactic coordinates.
 	pub center_ly: PositionLy,
+	/// The radius of the region in light-years.
 	pub radius_ly: f64,
 }
 
@@ -191,13 +194,29 @@ impl Verdict {
 	}
 }
 
-/// Check an operator-owned sphere proof against the current catalog snapshot.
+/// Checks whether the catalog has all of a region that one source had, as JSON.
 ///
-/// Checks up to 16 candidates and 100,001 membership rows per candidate. An extra
-/// candidate row detects truncation without checking its membership.
+/// That is proved only if a single extract from Spansh covers a larger sphere around the
+/// region, was imported with [`load_extract`](crate::load_extract), and still has all its
+/// systems with complete coverage of `tier`. The provider's file must have had no faulty
+/// or unidentified records, and a position for each system. An extract with more than
+/// 100,000 systems proves nothing.
+///
+/// The `status` is one of these, and `reason` says why it is not complete:
+///
+/// - `complete`: proved. This is about the source, not about the game.
+/// - `partial`: an extract that was imported like that has a larger sphere, but it is not
+///   known to contain the region, or some of its data is missing.
+/// - `unknown`: no such extract has a larger sphere.
+///
+/// At most 16 extracts are checked. If there were more, `candidates_truncated` is true.
+///
+/// The table behind this is not readable for the role of
+/// [`configure_material_reader`](crate::configure_material_reader).
 ///
 /// # Errors
-/// Returns an error for an invalid request sphere or a failed catalog read.
+///
+/// Returns an error if the sphere is invalid or the database fails.
 pub async fn coverage_for_region(
 	db: &mut PgConnection,
 	request: CoverageSphere,

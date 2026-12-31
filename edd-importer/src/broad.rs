@@ -1,4 +1,9 @@
-//! Real bounded operator scan. No downloads, query linkage or retained source copy.
+//! The command `eddington broad-scan`: merges one Spansh file into the material catalog, part by
+//! part.
+//!
+//! It downloads nothing and keeps no copy of the file. The file can have up to 1 GiB on disk
+//! and 262,144 systems, so the dump of the whole galaxy is too large. For more than 64 MiB,
+//! set `--max-input-bytes`.
 mod witness;
 use crate::{acquisition, publication::Staging};
 use anyhow::{Context, Result, ensure};
@@ -31,6 +36,7 @@ use uuid::Uuid;
 	about = "Operator-only bounded Spansh scan with frozen admission, authenticated source bytes and atomic durable chunk progress"
 )]
 struct Args {
+	/// Database of the catalog.
 	#[arg(long, default_value = "edda-dev")]
 	database: String,
 	#[command(subcommand)]
@@ -38,18 +44,25 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+	/// Read a Spansh file and merge its systems into the catalog, or go on with an earlier
+	/// run.
 	Run(ScanArgs),
+	/// Show how far a run is.
 	Status {
+		/// ID of the run, as the scan printed it.
 		#[arg(long)]
 		run_id: Uuid,
 	},
-	/// Review an inactive restored run against freshly attested target resources.
-	/// Preserves the frozen plan and does not start scanning or reserve resources.
+	/// Approve a run after the database was restored, so that it can be resumed. This does
+	/// not start it.
 	ReviewRestored {
+		/// ID of the run.
 		#[arg(long)]
 		run_id: Uuid,
+		/// The fence that status shows for the run.
 		#[arg(long)]
 		expected_fence: i64,
+		/// The `plan_sha256` that `status` shows for the run.
 		#[arg(long)]
 		expected_plan_sha256: String,
 	},
@@ -58,33 +71,45 @@ enum Command {
 struct ScanArgs {
 	#[command(flatten)]
 	resources: acquisition::ResourceOptions,
+	/// Spansh file with systems (JSON, plain or gzip), below the source root of the resource
+	/// policy.
 	#[arg(long)]
 	input: PathBuf,
+	/// SHA-256 of the file as it is on disk. The scan fails if the file has another one.
 	#[arg(long)]
 	artifact_sha256: String,
-	/// New source-root directory for the final compact report, never a source copy.
+	/// New directory below the source root for the report. It gets no copy of the file.
 	#[arg(long)]
 	output_dir: PathBuf,
+	/// Go on with this run. The file and all limits have to be the same as before.
 	#[arg(long)]
 	resume_run: Option<Uuid>,
-	/// Opt-in renewable execution budget, including witness and parsing. The
-	/// short resource TTL remains <=300s; this absolute budget is never renewed.
+	/// Let the reservation be extended until this many seconds from the start, up to 86,400.
+	/// Without it, the scan has to be done within --resource-seconds.
 	#[arg(long,value_parser=clap::value_parser!(u32).range(1..=86400))]
 	overall_resource_seconds: Option<u32>,
+	/// Fail if the file has more systems than this, at most 262,144.
 	#[arg(long, default_value_t = 262144)]
 	max_records: u64,
+	/// Largest size of the file in bytes, at most 1 GiB.
 	#[arg(long,default_value_t=64*1024*1024)]
 	max_input_bytes: u64,
+	/// Largest record in bytes when decompressed, at most 16 MiB.
 	#[arg(long,default_value_t=16*1024*1024)]
 	max_record_bytes: u64,
+	/// Records per transaction, at most 64.
 	#[arg(long, default_value_t = 32)]
 	chunk_records: u64,
+	/// Bytes per transaction, from 1 KiB to 4 MiB.
 	#[arg(long,default_value_t=1024*1024)]
 	chunk_bytes: u64,
+	/// Add the bodies of at most this many systems, up to 262,144.
 	#[arg(long, default_value_t = 4096)]
 	max_detail_systems: u64,
+	/// Add at most this many bodies, up to 1,000,000.
 	#[arg(long, default_value_t = 100000)]
 	max_detail_bodies: u64,
+	/// Largest size of all added bodies in bytes, at most 64 MiB.
 	#[arg(long,default_value_t=64*1024*1024)]
 	max_detail_bytes: u64,
 }
@@ -624,10 +649,25 @@ async fn stopped(db: &mut PgConnection, mut run: Run, error: &anyhow::Error) -> 
 		run.id
 	)
 }
-/// Runs a command for a broad scan, and prints its report.
+/// Runs `eddington broad-scan`, and prints a report as one line of JSON.
+///
+/// `run` reads the file twice: first to check its SHA-256, and then to merge it. It adds the
+/// name, address and position of each system to the catalog, and the bodies of those that the
+/// settings of `edd-cache` choose at the start of the run. `status` shows a run, and
+/// `review-restored` approves one after a restore.
+///
+/// If a scan fails, the parts that it has merged stay in the catalog, and `run --resume-run`
+/// can go on. The reservation stays too, so an operator has to release it first. See
+/// [`edd_ingestion::broad`].
+///
+/// The login needs the rights of the database owner, unlike `import-work work`.
+///
+/// `input` is the whole command line, with the name of the program first.
 ///
 /// # Errors
-/// Returns an error if setup, source verification, normalization, or publication fails.
+///
+/// Returns an error if an argument is not valid, the reservation or the resources don't allow
+/// the work, the file is not the expected one or not valid, or the database fails.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	let mut db = acquisition::connect(&args.database).await?;

@@ -6,8 +6,11 @@ use std::{path::Path, time::Duration};
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
+	/// End once everything that is captured so far is merged. Otherwise it waits for more.
 	#[arg(long)]
 	once: bool,
+	/// Go back to the message with this number and merge from there again. It has to be in
+	/// the spool still.
 	#[arg(long)]
 	replay_from: Option<u64>,
 	/// Publish the ACK after this many completed records.

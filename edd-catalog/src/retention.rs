@@ -1,5 +1,25 @@
-//! Catalog-owned bounded SQL mutation ports. Runtime callers receive EXECUTE,
-//! never direct mutation rights on permanent or retained catalog relations.
+//! Eviction: deletes details of systems to save space, but not those that are still
+//! needed.
+//!
+//! **A program should go through `edd-cache`**, which applies the policy of the operator.
+//! Its `refresh_protection`, `plan_eviction` and `execute_eviction` are the three steps
+//! below, each of which can fail without harm:
+//!
+//! 1. The *guards* say which systems must keep their details, and why. They are valid for
+//!    a few minutes at most. `edd-cache` computes them from the pins, the position of the
+//!    commander and the running imports. [`replace_guards`] sets them by hand.
+//! 2. [`plan_eviction`] saves a plan for some systems. It leaves out guarded ones, and is
+//!    refused if the guards are not valid.
+//! 3. [`execute_eviction`] deletes what the plan says. It is refused if the catalog or
+//!    the guards have changed since, or if the plan has expired.
+//!
+//! Names, identities and positions stay. Only the details of bodies go, and a new import
+//! of the same extract brings them back.
+//!
+//! [`prune_plan_history`] removes old plans, because only 1,024 can be saved.
+//!
+//! A login needs only the right to run these database functions. It needs no right to
+//! delete from the tables.
 use anyhow::{Result, ensure};
 use edd_domain::SystemId;
 use serde::{Deserialize, Serialize};
@@ -7,14 +27,17 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction, types::Json};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// Which details an eviction deletes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionTier {
+	/// All details of bodies, with their materials.
 	BodyDetails,
+	/// Only the materials of bodies.
 	BodyMaterials,
 }
 impl EvictionTier {
-	/// The name in the database.
+	/// The name in the database and in JSON.
 	#[must_use]
 	pub fn as_str(self) -> &'static str {
 		match self {
@@ -23,11 +46,15 @@ impl EvictionTier {
 		}
 	}
 }
+/// Why a system must keep its details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GuardReason {
+	/// Somebody pinned it.
 	Pin,
+	/// It is near the last known position of the commander.
 	CommanderProtected,
+	/// An import job is working on it.
 	ActiveLease,
 }
 impl GuardReason {
@@ -39,53 +66,95 @@ impl GuardReason {
 		}
 	}
 }
+/// One system that no eviction may touch.
+///
+/// A system can have several guards, with different reasons.
 #[derive(Debug, Clone)]
 pub struct SystemGuard {
+	/// The number of the system in the catalog.
 	pub system_id: SystemId,
+	/// Why it is guarded.
 	pub reason: GuardReason,
 }
+/// The guards that [`replace_guards`] has set.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GuardSnapshot {
+	/// The new revision of the guards. See [`protection_revision`].
 	pub revision: i64,
+	/// The catalog generation that the guards were computed for.
 	pub catalog_generation: i64,
+	/// The name of the rules that chose the guards, as the caller gave it.
 	pub policy_version: String,
+	/// Until when the guards are valid, by the clock of the database.
+	///
+	/// It is PostgreSQL's text form of a time.
 	pub valid_until: String,
 }
 /// A saved plan. Nothing is removed until it is executed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvictionPlan {
+	/// The ID to pass to [`execute_eviction`].
 	pub plan_id: Uuid,
-	/// The plan can only be executed while the catalog has this generation.
+	/// The catalog generation for which the plan is valid.
+	///
+	/// Pass it to [`execute_eviction`].
 	pub catalog_generation: i64,
+	/// The revision of the guards that the plan was made with.
+	///
+	/// The plan can't be executed after they change. See [`protection_revision`].
 	pub protection_revision: i64,
+	/// The [`GuardSnapshot::policy_version`] of those guards.
 	pub policy_version: String,
+	/// Which details would be deleted.
 	pub tier: EvictionTier,
+	/// The systems whose details would be deleted, in ascending order.
+	///
+	/// It is empty if all requested systems are guarded.
 	pub system_ids: Vec<SystemId>,
-	/// Requested systems that the plan leaves alone.
+	/// The requested systems that the plan leaves alone because they are guarded.
 	pub protected_system_ids: Vec<SystemId>,
+	/// How many rows the eviction would delete or change.
 	pub estimated_rows: i64,
+	/// The most rows that the eviction may touch, as requested.
 	pub max_rows: i64,
+	/// Until when the plan can be executed, by the clock of the database.
+	///
+	/// It is PostgreSQL's text form of a time, and never later than the guards are valid.
 	pub expires_at: String,
+	/// Always true, because a plan deletes nothing.
 	pub dry_run: bool,
 }
 /// The result of an executed plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Eviction {
+	/// The plan that was executed.
 	pub plan_id: Uuid,
-	/// The plan had been executed before, and this is what it did then.
+	/// Whether an earlier call had executed the plan. The other fields then say what it
+	/// did.
 	pub already_complete: bool,
+	/// How many rows were deleted or changed.
 	pub affected_rows: i64,
+	/// The catalog generation after the eviction. It stays the same if there was nothing
+	/// to do.
 	pub catalog_generation: i64,
-	/// Only given when this call executed the plan.
+	/// True if this call executed the plan, and `None` if an earlier one had.
+	///
+	/// It states that names, identities and positions were kept.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub permanent_identities_preserved: Option<bool>,
 }
+/// Which old plans were or would be removed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanPrune {
+	/// Whether this only lists the plans, as [`prunable_plan_history`] does.
 	pub dry_run: bool,
+	/// The plans that are old enough, the oldest first.
 	pub candidate_plan_ids: Vec<Uuid>,
+	/// How many of them were removed.
 	pub removed_plans: u32,
+	/// The requested age in seconds.
 	pub minimum_age_seconds: u32,
+	/// The most plans that one call takes, as requested.
 	pub limit: u32,
 }
 
@@ -98,16 +167,21 @@ async fn bounded(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
-/// Replaces the whole set of guards, which name the systems that eviction must keep.
+/// Replaces all guards by a new set.
 ///
-/// Only for an operator or the owner of the cache. The runtime cache principal is
-/// deliberately not granted this function: it certifies guards through the cache-owned
-/// function that reads current pins/interest/leases itself.
+/// `expected_generation` and `expected_revision` are the catalog generation and the
+/// [`protection_revision`] from before the guards were computed. `policy_version` is a
+/// name for the rules that chose them: up to 128 letters, digits, dots, hyphens and
+/// underscores. The guards are valid for `valid_seconds`, from 1 to 300.
+///
+/// This is for an operator. The login of the cache is not allowed to call it, because it
+/// could leave out a system. It uses a database function of `edd-cache` that computes the
+/// guards itself.
 ///
 /// # Errors
 ///
-/// Returns an error if the guard projection or validity is out of range, the expected
-/// generation or revision differs, or the database rejects the replacement.
+/// Returns an error if an argument is out of range, if there are more than 100,000
+/// guards, if the generation or the revision has changed, or if the database fails.
 pub async fn replace_guards(
 	db: &mut PgConnection,
 	expected_generation: i64,
@@ -142,7 +216,9 @@ pub async fn replace_guards(
 	tx.commit().await?;
 	Ok(snapshot)
 }
-/// Reads the revision of the guards.
+/// Reads the revision of the guards, a number that grows with each change of them.
+///
+/// This starts no transaction.
 ///
 /// # Errors
 ///
@@ -158,23 +234,33 @@ pub async fn protection_revision(db: &mut PgConnection) -> Result<i64> {
 			.await?;
 	Ok(status.revision)
 }
-/// Cross-owner invalidation remains inside the caller's transaction.
+/// Makes the guards invalid, so that nothing is evicted until there are new ones.
+///
+/// Call it in the transaction of a change that can make more systems worth keeping, for
+/// example when a system is pinned or an import job starts.
 ///
 /// # Errors
 ///
-/// Returns an error if the database rejects or cannot execute guard invalidation.
+/// Returns an error if the database fails or the login has no right to do this.
 pub async fn invalidate_guards_in_transaction(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	sqlx::query("SELECT edda_retention.invalidate_guards()")
 		.execute(&mut **tx)
 		.await?;
 	Ok(())
 }
-/// Saves a plan to evict the details of up to 100 systems.
+/// Saves a plan to delete details of some systems. It deletes nothing itself.
+///
+/// `systems` has 1 to 100 systems, by their number in the catalog. For one that
+/// [`resolve_system`](crate::read::resolve_system) found, that is
+/// `SystemId::new(found.system_id)?`. The plan can be executed for `valid_for`, from one
+/// second to five minutes, but not longer than the guards are valid. `max_rows`, up to
+/// 250,000, limits how much the eviction may touch.
 ///
 /// # Errors
 ///
-/// Returns an error if the system scope, row limit, or validity is out of range, or the
-/// database rejects the plan.
+/// Returns an error if an argument is out of range, a system is unknown, the guards are
+/// not valid, the plan needs more rows than `max_rows`, 1,024 plans are saved already, or
+/// the database fails.
 pub async fn plan_eviction(
 	db: &mut PgConnection,
 	systems: &[SystemId],
@@ -204,11 +290,16 @@ pub async fn plan_eviction(
 	tx.commit().await?;
 	Ok(plan)
 }
-/// Carries out a saved plan, if the catalog still has the expected generation.
+/// Deletes what a saved plan says.
+///
+/// `expected_generation` is [`EvictionPlan::catalog_generation`]. It is safe to repeat a
+/// call: if the plan was executed before, this returns what it did then.
 ///
 /// # Errors
 ///
-/// Returns an error if the generation fence fails, or the eviction fails in the database.
+/// Returns an error if the plan is unknown, if it or its guards have expired, if the
+/// catalog or the guards have changed since it was made, if `expected_generation` is
+/// another one, or if the database fails. Nothing was deleted then.
 pub async fn execute_eviction(
 	db: &mut PgConnection,
 	plan_id: Uuid,
@@ -226,11 +317,11 @@ pub async fn execute_eviction(
 	tx.commit().await?;
 	Ok(eviction)
 }
-/// What [`prune_plan_history`] would remove.
+/// Lists the plans that [`prune_plan_history`] would remove, and removes nothing.
 ///
 /// # Errors
 ///
-/// Returns an error if the age or row limit is out of range, or the database query fails.
+/// Returns an error if an argument is out of range, or if the database fails.
 pub async fn prunable_plan_history(
 	db: &mut PgConnection,
 	min_age: Duration,
@@ -246,11 +337,13 @@ pub async fn prunable_plan_history(
 	tx.commit().await?;
 	Ok(prune)
 }
-/// Removes the history of eviction plans that are this old.
+/// Removes old plans that were executed or have expired, the oldest first.
+///
+/// `min_age` is from one hour to 30 days, and `limit` from 1 to 256 plans.
 ///
 /// # Errors
 ///
-/// Returns an error if the age or row limit is out of range, or the database query fails.
+/// Returns an error if an argument is out of range, or if the database fails.
 pub async fn prune_plan_history(
 	db: &mut PgConnection,
 	min_age: Duration,

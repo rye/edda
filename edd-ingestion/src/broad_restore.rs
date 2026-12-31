@@ -1,5 +1,12 @@
-//! Explicit offline snapshot/recovery of private Broad progress. No file access,
-//! reservations, scan execution, schema migration or service grants occur here.
+//! The [`broad`] runs in a backup, and after a restore.
+//!
+//! A backup has the runs, but not the files that they read, and a restored database can be on
+//! another machine. So [`snapshot`] describes the runs for the backup, [`quiesce`] stops them
+//! all after the restore, and [`review_restored`] lets a person approve each run that should
+//! go on. Nothing here reads files, or starts or resumes a run.
+//!
+//! The functions need a login with the rights of the database owner. They give up after 10
+//! seconds.
 use crate::broad::{self, Run, RunState};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -9,15 +16,25 @@ use sqlx::{Connection, PgConnection, Row};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// How many runs a database has, and a checksum over them.
+///
+/// Two databases with the same snapshot have the same runs, with the same plans and progress.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
+	/// The version of this structure: 1.
 	pub version: u32,
+	/// Whether the table of the runs exists. It is missing in a database of an old version.
 	pub present: bool,
+	/// How many runs there are, at most 128.
 	pub runs: u32,
+	/// How many of them have the state [`Running`](RunState::Running).
 	pub running: u32,
+	/// How many of them have the state [`Failed`](RunState::Failed).
 	pub failed: u32,
+	/// How many of them have the state [`Complete`](RunState::Complete).
 	pub complete: u32,
+	/// The checksum over all columns of all runs, in lowercase hexadecimal.
 	pub sha256: String,
 }
 impl Snapshot {
@@ -160,10 +177,12 @@ async fn snapshot_inner(db: &mut PgConnection) -> Result<Snapshot> {
 	result.validate()?;
 	Ok(result)
 }
-/// Counts the runs, and hashes their metadata for a backup.
+/// Counts the runs and computes their checksum. It changes nothing.
 ///
 /// # Errors
-/// Returns an error if scan metadata cannot be read or fails snapshot validation.
+///
+/// Returns an error if a run is not consistent, the login doesn't have the rights, or the
+/// database fails or takes too long.
 pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
 	let mut tx = scope(db).await?;
 	let result = tokio::time::timeout(Duration::from_secs(10), snapshot_inner(&mut tx))
@@ -181,12 +200,17 @@ pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
 		}
 	}
 }
-/// Restored targets stay inactive. Completed EOF history is byte-for-byte
-/// untouched; unfinished work loses its old execution identity and requires review.
+/// Stops all runs that are not complete, after a restore.
+///
+/// They become [`Failed`](RunState::Failed) and need a review by [`review_restored`].
+/// Whatever attempt they had can't commit any more. Their plan and progress stay, and
+/// complete runs are not changed. It returns a JSON report with the counts.
 ///
 /// # Errors
-/// Returns an error if an acquisition reservation is still open, or if the database update
-/// fails or times out.
+///
+/// Returns an error if a [reservation](crate::ResourceReservation) is still open, a run is
+/// not consistent, the login doesn't have the rights, or the database fails or takes too
+/// long.
 pub async fn quiesce(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = scope(db).await?;
 	let result=tokio::time::timeout(Duration::from_secs(10),async {
@@ -209,12 +233,19 @@ pub async fn quiesce(db: &mut PgConnection) -> Result<Value> {
 		}
 	}
 }
-/// Explicit operator acknowledgement of the target's freshly attested resource
-/// policy. Original plan/selection/limits/hash and committed prefix remain fixed.
+/// Approves a run after a restore, so that it can be resumed.
+///
+/// The operator says which run and plan they have looked at, with the fence and the plan's
+/// checksum from [`report`](crate::broad::report). The approval holds for the resource policy
+/// that is in force now, and needs a fresh measurement that allows new work. It does not
+/// resume the run. For that, call [`begin`](crate::broad::begin), which reads the file from
+/// the start again.
 ///
 /// # Errors
-/// Returns an error if evidence, restore review, resource policy checks, or the database
-/// update fail.
+///
+/// Returns an error if the run doesn't wait for a review, its fence or plan is another one,
+/// the resources don't allow new work, the login doesn't have the rights, or the database
+/// fails or takes too long.
 pub async fn review_restored(
 	db: &mut PgConnection,
 	id: Uuid,

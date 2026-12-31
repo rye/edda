@@ -1,4 +1,48 @@
-//! Scheduled Spansh maintenance shared by the CLI and service hosts.
+//! Keeps the schema `galaxy` current for as long as it runs.
+//!
+//! [`run`] does the following until it is told to stop:
+//!
+//! - It looks for a new Spansh dump at a fixed interval, downloads it and imports it.
+//! - It merges the live EDDN messages that wait in the spool of its root.
+//! - With [`Settings::fill_gaps`], it imports public archives for days on which messages were
+//!   missed.
+//! - It does what the dashboard asks for through the database, such as importing a certain
+//!   dump.
+//! - It builds the galaxy map, when the dashboard asks for it or at the interval that was set
+//!   there. An import alone does not start a build. This needs the option
+//!   `--database-volume` of `eddington galaxy`, so it does not work with [`Config::new`].
+//!
+//! It does not capture live messages. Another task or program has to do that with `edd-eddn`
+//! and the same root.
+//!
+//! One maintenance works on a database at a time. It holds a *lease*, a row in the database
+//! that it renews. Another one waits until the lease is free.
+//!
+//! # Order of calls
+//!
+//! 1. Prepare the root and the database once, with `init`, `configure-scope --all` and
+//!    `migrate` of `eddington galaxy`.
+//! 2. Read [`Settings`] from a file, and call [`Settings::rebased`] with the directory of
+//!    that file.
+//! 3. Call [`Settings::validate`] to report mistakes early.
+//! 4. Call [`run`] with a [`Config`], and call it again after an error if the service should
+//!    go on.
+//!
+//! ```
+//! use edd_galaxy_sync::maintenance::Settings;
+//! use std::path::Path;
+//!
+//! let settings = Settings {
+//!     root: "galaxy-sync".into(),
+//!     bootstrap_month: true,
+//!     ..Settings::default()
+//! };
+//! let settings = settings.rebased(Path::new("/srv/eddington"));
+//! assert_eq!(settings.root, Path::new("/srv/eddington/galaxy-sync"));
+//! assert_eq!(settings.interval_seconds, 6 * 60 * 60);
+//! settings.validate()?;
+//! # Ok::<_, anyhow::Error>(())
+//! ```
 
 pub(crate) mod cycle;
 mod dumps;
@@ -53,7 +97,11 @@ const DUMPS: &str = if cfg!(test) {
 };
 const RENEW: Duration = Duration::from_secs(TTL.unsigned_abs() / 3);
 
-/// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
+/// What maintenance does and where it keeps its files.
+///
+/// It can be read from a table of a settings file. Fields that are left out have the value of
+/// [`Settings::default`], and unknown fields are refused. Only [`root`](Self::root) has no
+/// usable default.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[expect(
@@ -61,19 +109,62 @@ const RENEW: Duration = Duration::from_secs(TTL.unsigned_abs() / 3);
 	reason = "each is an independent switch of the settings file"
 )]
 pub struct Settings {
+	/// The directory with the spool, the downloaded files and the checkpoints.
+	///
+	/// `eddington galaxy init` and `configure-scope --all` have to prepare it first. Live
+	/// messages are merged only if they are captured into the same root.
 	pub root: PathBuf,
+	/// The address of the dump of the whole galaxy. The default is the one of Spansh.
+	///
+	/// It is used only with [`allow_full`](Self::allow_full).
 	pub full_url: String,
+	/// The address of the dump with the changes of one day. The default is the one of Spansh.
 	pub day_url: String,
+	/// The address of the dump with the changes of 7 days. The default is the one of Spansh.
 	pub week_url: String,
+	/// The address of the dump with the changes of 30 days. The default is the one of Spansh.
 	pub month_url: String,
+	/// The seconds from the end of one look for new dumps to the next: 3,600 to 604,800.
+	///
+	/// The default is 21,600, which is six hours. A failed look or import is also repeated
+	/// after this time.
 	pub interval_seconds: u64,
+	/// The free bytes to leave on the disk of the root. The default is 10 GiB.
+	///
+	/// A download or import that would leave less fails. This covers only the disk of the root.
+	/// To protect the disk of the database too, set a floor with `eddington galaxy
+	/// configure-budget --disk-floor-only`. `full-sync` sets one itself. Imports then check
+	/// that floor on both disks instead of this value.
 	pub reserve_bytes: u64,
+	/// The longest record of a dump to accept, in bytes. The default is 16 MiB.
+	///
+	/// It can be 1 byte to 256 MiB. One record has everything about one system, and it is held
+	/// in memory.
 	pub max_record_bytes: usize,
+	/// Whether the dump of the whole galaxy may be downloaded. The default is false.
+	///
+	/// It is taken only if no rolling dump continues what is already imported.
 	pub allow_full: bool,
+	/// Whether an empty store may start with the dump of a month. The default is false.
+	///
+	/// Systems that did not change in that month are then missing until something reports
+	/// them. It has no effect once a dump has been imported, and it cannot be combined with
+	/// [`allow_full`](Self::allow_full).
 	pub bootstrap_month: bool,
-	/// Fill recorded capture gaps from public EDDN archives after each dump cycle.
+	/// Whether to fill gaps in the captured live messages from public archives. The default
+	/// is false.
+	///
+	/// After each look for dumps, it imports at most one UTC day that has a gap and whose
+	/// archives are complete.
 	pub fill_gaps: bool,
+	/// How many imported dumps to keep on disk of each rolling kind: day, week and month.
+	///
+	/// At least 1, which is the default. Older ones are deleted.
 	pub retain_completed_per_tier: usize,
+	/// Whether dumps may come from this computer without encryption, for tests. The default
+	/// is false.
+	///
+	/// Without it, an address has to begin with `https`.
 	pub allow_loopback_http: bool,
 }
 
@@ -98,7 +189,10 @@ impl Default for Settings {
 }
 
 impl Settings {
-	/// Resolve a configured root relative to its TOML file.
+	/// Makes a relative [`root`](Self::root) relative to `directory`, which is where the
+	/// settings file is.
+	///
+	/// An absolute root stays as it is, and so does an empty one.
 	#[must_use]
 	pub fn rebased(mut self, directory: &Path) -> Self {
 		if !self.root.as_os_str().is_empty() {
@@ -107,11 +201,14 @@ impl Settings {
 		self
 	}
 
-	/// Check settings that do not depend on the root or database.
+	/// Checks the values without looking at the disk or the database.
+	///
+	/// [`run`] does the same check first.
 	///
 	/// # Errors
-	/// Returns an error if the interval, retention, root, tier policy or record bound is
-	/// invalid.
+	/// Returns an error if a number is outside its range, if there is no root, or if both
+	/// [`bootstrap_month`](Self::bootstrap_month) and [`allow_full`](Self::allow_full) are
+	/// set.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(3600..=604_800).contains(&self.interval_seconds),
@@ -133,7 +230,9 @@ impl Settings {
 	}
 }
 
-/// A maintenance host's settings and writer connection.
+/// What [`run`] needs: the settings and the address of the database.
+///
+/// Its `Debug` output leaves out the address, which can contain a password.
 pub struct Config {
 	settings: Settings,
 	database_url: Option<String>,
@@ -151,7 +250,10 @@ impl std::fmt::Debug for Config {
 }
 
 impl Config {
-	/// Construct a service instance without taking ownership of process signals.
+	/// Combines settings with the address of the database, for a service.
+	///
+	/// `database_url` is a PostgreSQL connection string. Its login has to be able to write to
+	/// the schemas `galaxy` and `edda_galaxy`. Nothing is checked or connected yet.
 	#[must_use]
 	pub fn new(settings: Settings, database_url: String) -> Self {
 		let guard = ResourceGuard {
@@ -226,10 +328,23 @@ impl Invocation {
 	}
 }
 
-/// Run scheduled maintenance until shutdown.
+/// Runs maintenance until `shutdown` completes.
+///
+/// If another maintenance has the lease of the database, this waits and tries again every few
+/// seconds. A dump that cannot be downloaded or imported does not end it. The error is shown
+/// in the status and in `maintenance.json` in the root, and the next look for dumps tries
+/// again.
+///
+/// Let `shutdown` return `Ok` to stop without an error. An import then stops at a point from
+/// which it can go on later.
+///
+/// This does not listen to signals of the operating system.
 ///
 /// # Errors
-/// Returns an error if configuration, lease operations, or local state fail.
+/// Returns an error if the settings are not valid, or if `shutdown` returns one. Other
+/// reasons are, for example, that the root is not prepared, that the database cannot be
+/// reached at the start, or that the lease is lost. The caller can call it again with a new
+/// [`Config`].
 pub async fn run(
 	config: Config,
 	shutdown: impl Future<Output = std::io::Result<()>>,

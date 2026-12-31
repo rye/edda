@@ -4,10 +4,13 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde_json::Value;
 
-/// Normalize an observation clock to canonical UTC with nanosecond precision.
+/// Reads a time in the forms that sources use, and writes it in one that can be compared.
+///
+/// It accepts RFC 3339, and `2026-01-31 12:00:00`, which it takes as UTC. The result is
+/// in UTC with nine digits of fractional seconds, so that texts sort by time.
 ///
 /// # Errors
-/// Returns an error when the value has no parseable timestamp.
+/// Returns an error if the value is no text, or not such a time.
 pub fn timestamp(v: &Value) -> Result<String> {
 	let raw = v.as_str().context("missing observation timestamp")?;
 	// Spansh exports may use a UTC space separator without an offset.
@@ -18,10 +21,15 @@ pub fn timestamp(v: &Value) -> Result<String> {
 		.to_rfc3339_opts(SecondsFormat::Nanos, true))
 }
 
+/// What [`spansh_system_observed_at`] returns for a record without a date.
+///
+/// It is no real time, so compare with it before using the result as one.
 pub const UNKNOWN_SPANSH_TIME: &str = "0001-01-01T00:00:00.000000000Z";
 
-/// When Spansh last learned about the system itself: its date, or the oldest clock
-/// of its fields if that is at most an hour older.
+/// When Spansh last learned about the system itself.
+///
+/// This is the record's date, or the oldest clock of its fields if that is at most an
+/// hour older. Without a date it is [`UNKNOWN_SPANSH_TIME`].
 ///
 /// # Errors
 /// Returns an error when the system date is present but invalid.
@@ -53,8 +61,11 @@ pub fn spansh_system_observed_at(system: &Value) -> Result<String> {
 	})
 }
 
-/// Whether a message is only about a station, a carrier or a route, so that it
-/// observes no system and says no station type.
+/// Whether coverage reports skip a message, because it is about a station, a carrier or a
+/// route and not about one system.
+///
+/// `envelope` is the whole EDDN message, with `$schemaRef`, `header` and `message`. Only
+/// the schema decides. Market prices, which also name a station, are not skipped.
 #[must_use]
 pub fn is_without_system(envelope: &Value) -> bool {
 	let schema = eddn_short_schema(envelope["$schemaRef"].as_str().unwrap_or(""));
@@ -71,12 +82,14 @@ pub fn is_without_system(envelope: &Value) -> bool {
 	.contains(&schema)
 }
 
-/// Resolve the system identity field defined by the EDDN message contract.
-/// Dedicated discovery schemas use `SystemName`, while journal/body schemas use
-/// `StarSystem` and Codex uses System.
+/// Reads the name of the system that an EDDN message is about.
+///
+/// `envelope` is the whole EDDN message, with `$schemaRef`, `header` and `message`. The
+/// schema decides which field has the name. Some messages that [`is_without_system`]
+/// finds have one too.
 ///
 /// # Errors
-/// Returns an error if the envelope does not carry a supported, non-empty system name.
+/// Returns an error if the message has no such field, or an empty name in it.
 pub fn eddn_system_name(envelope: &Value) -> Result<&str> {
 	let schema = envelope["$schemaRef"]
 		.as_str()

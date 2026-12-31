@@ -1,4 +1,11 @@
-//! Operator-only command composition shared by the importer and maintenance CLI.
+//! Commands for an operator, for the program `eddington`.
+//!
+//! They are there twice. Use `eddington import-work`, from `edd-importer`: it also checks the
+//! login and that extracts are below the source root. `eddington catalog ingest`, from
+//! `edd-catalog-cli`, does neither, and its `register` works only with a flag for development.
+//!
+//! [`Command`] is what clap parses, and [`execute`] runs it on a connection that the caller
+//! has opened.
 use crate::WorkOutcome;
 use anyhow::{Result, ensure};
 use clap::Subcommand;
@@ -6,46 +13,67 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
+/// Queue import jobs for the material catalog, and run them.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+	/// Create or update the database schemas of the catalog and of its import jobs.
 	Migrate,
-	/// Register verified prepared bytes, without downloading or moving source files.
+	/// Register a prepared extract, so that jobs can use it. Its files are checked, but not
+	/// moved or copied.
 	Register {
+		/// Directory of the extract, which import or region-prepare wrote.
 		#[arg(long)]
 		extract_dir: PathBuf,
 	},
-	/// Read a bounded operator request document; no raw journal/private payloads.
+	/// Ask for systems. This adds a job, or changes the job for the same systems and tier.
 	Enqueue {
+		/// JSON file with the request, up to 64 KiB.
 		#[arg(long)]
 		request_file: PathBuf,
 	},
+	/// Show how many jobs are in each state, and the jobs that changed last.
 	Status {
+		/// How many jobs to list, from 1 to 100.
 		#[arg(long, default_value_t = 20)]
 		limit: u32,
 	},
-	/// Mark a source missing before operator removal; active leases refuse this.
+	/// Tell the queue that you are going to remove the files of a source. Refused while a
+	/// worker uses it. No files are deleted.
 	SourceMissing {
+		/// ID of the source, as register printed it.
 		#[arg(long)]
 		source_id: String,
 	},
-	/// Bounded worker process. Defaults to one unit; Ctrl-C cancels/rolls back work.
+	/// Run jobs until a limit is reached. Ctrl-C stops: an unfinished job is rolled back, and
+	/// is free again when its lease has run out.
 	Work {
+		/// Name of this worker in the database: letters, digits, "_", "." and "-".
 		#[arg(long, default_value = "operator-worker")]
 		worker_id: String,
+		/// Stop after this many steps, from 1 to 10,000. A look at the queue without a job
+		/// counts too. With 1, the command doesn't wait for a job.
 		#[arg(long, default_value_t = 1)]
 		max_jobs: u32,
+		/// Stop after this many seconds, from 1 to 86,400.
 		#[arg(long, default_value_t = 3600)]
 		max_seconds: u32,
+		/// Seconds to wait before looking again when no job is ready, from 1 to 30.
 		#[arg(long, default_value_t = 5)]
 		idle_seconds: u32,
+		/// Seconds that a job may take before another worker can have it, from 1 to 300.
 		#[arg(long, default_value_t=120, value_parser=clap::value_parser!(u32).range(1..=300))]
 		lease_seconds: u32,
 	},
 }
-/// Runs an operator command, and returns its report.
+/// Runs a command, and returns its report as JSON.
+///
+/// [`Command::Work`] also prints one line of JSON to the standard output after each step. It
+/// returns when a limit is reached or on Ctrl-C.
 ///
 /// # Errors
-/// Returns an error if the selected ingestion operation rejects its arguments or fails.
+///
+/// Returns an error if an argument is out of its range, or the operation fails. An attempt of
+/// a job that fails is not an error of [`Command::Work`], but is in its output.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
 		Command::Migrate => {

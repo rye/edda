@@ -6,23 +6,41 @@ use edd_prepared_source::{JsonlReader, MAX_RECORD_BYTES, read_manifest};
 use sqlx::{Connection, Postgres, Transaction, types::Json};
 use std::{collections::BTreeSet, fs::File, path::Path};
 
+/// The proof that a worker still holds an import job of `edd-ingestion`.
+///
+/// Only that crate makes one, for [`load_leased_extract`]. A worker *leases* a job for a
+/// limited time. If the time runs out, another worker can take the job over.
 #[derive(Debug, Clone)]
 pub struct ImportLease {
+	/// The ID of the job.
 	pub job_id: String,
-	/// Must equal the current fence of the job, so a worker that lost its lease
-	/// cannot publish.
+	/// A number that grows each time the job changes hands.
+	///
+	/// It must be the current one of the job, so that a worker that lost its lease can't
+	/// write.
 	pub fence: i64,
+	/// The name of the worker that holds the lease.
 	pub worker_id: String,
+	/// The ID under which `edd-ingestion` registered the extract.
+	///
+	/// It is not the [`artifact_key`](crate::ImportReceipt::artifact_key) of the import.
 	pub source_id: String,
 }
 
-/// Requires ingestion's outer checkpoint transaction. The nested savepoint can
-/// never publish independently: SQL also checks completion at outer commit.
+/// Imports the selected systems of an extract as a part of an import job.
+///
+/// Only `edd-ingestion` can use this. It calls it in the transaction in which it completes
+/// the job, so that both happen or neither does. When that transaction commits, the
+/// database checks that the job was completed with the returned receipt.
+///
+/// A login needs no right to write the tables for this, only to run the import functions
+/// of the database. Unlike [`load_scoped_extract`](crate::load_scoped_extract), it
+/// refuses records of systems without a game address.
 ///
 /// # Errors
 ///
-/// Returns an error if the prepared source or lease evidence is invalid, or the catalog
-/// import fails.
+/// Returns an error if the lease is not current, if the extract does not fit the
+/// selection or is damaged, or if the database fails.
 pub async fn load_leased_extract(
 	outer: &mut Transaction<'_, Postgres>,
 	directory: &Path,

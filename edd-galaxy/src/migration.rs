@@ -23,12 +23,16 @@ const SCHEMA: &str = "edda_galaxy";
 /// earlier build with them.
 const EXPECTED: &str = "edd_galaxy_expected";
 
-/// Creates the `edda_galaxy` schema, or checks it and adds what is new. Programs that use
-/// the schema can keep running. If a newer program has updated it, nothing is changed.
+/// Creates the schema `edda_galaxy`, or checks it and adds what is new.
+///
+/// It does not create the schema `galaxy`, which `edd-galaxy-store` does. Programs that
+/// use `edda_galaxy` can keep running. If a newer program has updated it, nothing is
+/// changed.
 ///
 /// # Errors
-/// Returns an error if the schema is not one that this created or can take over,
-/// or if the database fails. Nothing is changed then.
+/// Returns an error if the schema is not one that this created or can take over, if a
+/// newer program changed it in a way that this one can't work with, or if the database
+/// fails. Nothing is changed then.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	// Two programs can start with an empty database at once.

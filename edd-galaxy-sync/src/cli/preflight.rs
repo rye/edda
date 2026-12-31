@@ -9,8 +9,10 @@ use std::{fs, path::Path};
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
+	/// Bytes that the planned work will need on the volume of the root.
 	#[arg(long)]
 	required_bytes: u64,
+	/// Free bytes that have to remain afterwards.
 	#[arg(long, default_value_t = 10_737_418_240)]
 	reserve_bytes: u64,
 }

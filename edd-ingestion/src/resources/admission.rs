@@ -1,59 +1,104 @@
-//! The receipt that every resource SQL function returns.
+//! The answer of the database to the question whether there is room.
 use super::Measured;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
-/// A refusal can hold only `allowed` and `reason`, so the other fields are optional.
-/// `details` keeps every key that Rust does not read, so a printed receipt is complete.
+/// Whether the database allows new work now, and the numbers behind the answer.
+///
+/// Look at [`allowed`](Self::allowed) first: a function that returns this type gives a
+/// refusal as `Ok`, and not as an error. A field is missing if it doesn't apply. For example,
+/// without a policy there are only `allowed` and `reason`.
+///
+/// The size of the database is that of the moment of the question. The free space and the
+/// size of the directories are from the last [`observe_resources`](super::observe_resources).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceAdmission {
+	/// Whether the work may go on.
 	pub allowed: bool,
+	/// A code for the answer.
+	///
+	/// Work is allowed with `resource_available`. The refusals are, for example:
+	///
+	/// | Code | Meaning |
+	/// | --- | --- |
+	/// | `resource_policy_unconfigured` | There is no policy |
+	/// | `resource_observation_unknown` | Nothing was measured since the policy was set, a reservation was released, or a measurement failed |
+	/// | `resource_observation_stale` | The last measurement is older than the policy allows |
+	/// | `resource_database_host_unverified` | PostgreSQL has restarted since the last measurement |
+	/// | `resource_reservation_expired` | A reservation has run out, and nobody has released it |
+	/// | `resource_reservation_cap` | There are already as many reservations as the policy allows |
+	/// | `resource_database_high` | The database would reach its high mark |
+	/// | `resource_pressure_latched` | A limit was reached earlier, and the database is not yet below its low mark |
+	/// | `resource_source_cap`, `resource_staging_cap` | The source or the staging directory would become too large |
+	/// | `resource_disk_headroom` | Too little space would stay free on the volume |
 	pub reason: String,
+	/// The revision of the policy that was applied.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub policy_revision: Option<i64>,
+	/// [`ResourcePolicy::database_growth_factor`](super::ResourcePolicy::database_growth_factor).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub database_growth_factor: Option<u64>,
+	/// The size of the database in bytes, at the time of the question.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub database_bytes: Option<u64>,
+	/// The high mark of the database in bytes:
+	/// [`high_percent`](super::ResourcePolicy::high_percent) of the largest allowed size.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub high_database_bytes: Option<u64>,
-	/// Bytes to remove before the database is back at its low mark.
+	/// How many bytes the database is over its low mark, or 0.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub target_to_low_bytes: Option<u64>,
+	/// [`ResourcePolicy::observation_max_age_seconds`](super::ResourcePolicy::observation_max_age_seconds).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub observation_max_age_seconds: Option<u32>,
+	/// `same_host_attested_single_volume` if the last measurement is valid and recent enough,
+	/// and otherwise `unknown_or_stale`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub measurement_scope: Option<String>,
+	/// Whether a limit was reached at the last measurement, or at an earlier one and the
+	/// database has not come down to its low mark since. See
+	/// [`ResourcePolicy::low_percent`](super::ResourcePolicy::low_percent).
 	#[serde(default, skip_serializing_if = "Measured::is_absent")]
 	pub pressure_latched: Measured<bool>,
+	/// How old the last measurement is, in seconds.
+	///
 	/// A [`Number`] keeps all the decimals that PostgreSQL reports.
 	#[serde(default, skip_serializing_if = "Measured::is_absent")]
 	pub observation_age_seconds: Measured<Number>,
+	/// The free space on the volume, in bytes.
 	#[serde(default, skip_serializing_if = "Measured::is_absent")]
 	pub filesystem_available_bytes: Measured<u64>,
+	/// The size of all files under the source root, in bytes.
 	#[serde(default, skip_serializing_if = "Measured::is_absent")]
 	pub source_used_bytes: Measured<u64>,
+	/// The size of all files under the staging root, in bytes.
 	#[serde(default, skip_serializing_if = "Measured::is_absent")]
 	pub staging_used_bytes: Measured<u64>,
-	/// Only after a reservation.
+	/// The ID of the reservation that was made. `None` in an answer that made none.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub reservation_id: Option<String>,
-	/// Only for a renewable reservation.
+	/// How often the reservation was extended. Only in answers about a renewable reservation.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub renewal_fence: Option<i64>,
-	/// Only after a renewal.
+	/// Whether the renewal extended the reservation. Only in the answer to a renewal.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub extended: Option<bool>,
+	/// All other keys of the answer, for example `low_database_bytes` and `max_source_bytes`.
+	///
+	/// So JSON written from this value has all that the database said.
 	#[serde(flatten)]
 	pub details: Map<String, Value>,
 }
 impl ResourceAdmission {
-	/// Database bytes to expect for each source byte. Without a policy there is no
-	/// factor to apply, and the refusal itself stops the work.
+	/// How many bytes the database is expected to grow for each byte of a source.
+	///
+	/// Without a policy it is 1, and then `allowed` is false anyway.
 	///
 	/// # Errors
-	/// Returns an error if a configured policy reports no factor or one outside 1..128.
+	///
+	/// Returns an error if the answer has no factor although there is a policy, or the factor
+	/// is not in 1 to 128.
 	pub fn growth_factor(&self) -> Result<u64> {
 		let factor = match self.database_growth_factor {
 			Some(factor) => factor,

@@ -20,8 +20,10 @@ pub(super) enum Action {
 	Build(BuildOptions),
 	/// Withdraw the current generation and restore its immediate predecessor.
 	Rollback {
+		/// Number of the generation that is published now.
 		#[arg(long)]
 		from: i64,
+		/// Number of the generation before it, to publish again.
 		#[arg(long)]
 		to: i64,
 	},

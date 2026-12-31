@@ -1,8 +1,79 @@
-//! Explorer tile formats 1 to 3, quadtree geometry and an in-memory pyramid builder.
+//! The tiles of the galaxy map: their geometry, their three formats, and how to build
+//! them.
 //!
-//! docs/design/GALAXY-EXPLORER.md describes them under "Tile pyramid", "Tile format 1",
-//! "Tile format 2", "Tile format 3", "Age buckets" and "Manifest". Pure except for gzip:
-//! no database access.
+//! The dashboard draws a map with all systems whose position is known. It can't load them
+//! all, so they are stored in *tiles*. A tile is a square of the map as seen from above,
+//! with its systems or a summary of them. `edd-galaxy-sync` builds the tiles from the
+//! database, and the browser decodes them. This module is what both must agree on. It
+//! uses no database.
+//! `docs/design/GALAXY-EXPLORER.md` describes the bytes.
+//!
+//! # How the map is divided
+//!
+//! - The *root* tile covers the whole map: [`ROOT_EDGE`] light-years in X and in Z. The
+//!   height Y does not divide anything.
+//! - Each tile can have four *children*, the quarters of its square. The root has *level*
+//!   0, and its children have level 1. [`MAX_LEVEL`] is the deepest. A [`TileId`] names a
+//!   tile.
+//! - A tile with few systems is a *leaf*. It has a record of each system.
+//! - Any other tile is an *aggregate*. It has a grid of 64 × 64 *cells*, with counts for
+//!   each cell that is not empty. The systems themselves are further down.
+//! - A *fine cell* is a cell of the deepest level, 0.25 light-years wide. See [`Fine`].
+//!
+//! A *generation* is a complete set of tiles from one build. Its tiles have the same
+//! format, and one manifest describes them.
+//!
+//! # Formats
+//!
+//! | Format | Module | What it has |
+//! |---|---|---|
+//! | 1 | this one | Counts of systems, populated ones and ages, with the mean height |
+//! | 2 | [`v2`] | Also how the systems of a cell are spread over the height |
+//! | 3 | [`v3`] | Also which systems nobody has shared a scan of |
+//!
+//! New tiles should have format 3. The others are here because stored generations can
+//! still have them. Leaves are nearly the same in all formats, but each format has its
+//! own functions to encode and decode. **Those in this module, such as [`decode`],
+//! [`leaf_tile`] and [`coarsen`], are for format 1.** New code uses the ones of [`v3`].
+//!
+//! # Build and read tiles
+//!
+//! [`Pyramid`] turns a list of systems into a tile and everything below it. If there are
+//! too many systems for one list, build the tiles of each *partition* on its own. That is
+//! a tile of [`PARTITION_LEVEL`]. Then make the aggregates of the lower levels from
+//! summaries, with [`v3::coarsen`] and [`v3::aggregate_tile`].
+//!
+//! ```
+//! use chrono::NaiveDate;
+//! use edd_galaxy::explorer::{
+//!     AgeEdges, Kind, Pyramid, System, TileId, day_number, decompress,
+//!     v3::{self, UNSCANNED},
+//! };
+//!
+//! let midnight = NaiveDate::from_ymd_opt(2026, 1, 31).ok_or("no such day")?;
+//! let pyramid = Pyramid::new(AgeEdges::new(midnight)?);
+//! let systems = [System {
+//!     address: 42,
+//!     x: 1.5,
+//!     y: -20.0,
+//!     z: 300.0,
+//!     day: day_number(midnight),
+//!     flags: UNSCANNED,
+//! }];
+//!
+//! let mut tiles = Vec::new();
+//! pyramid.subtree_v3(TileId::ROOT, &systems, &mut |tile| {
+//!     tiles.push(tile);
+//!     Ok(())
+//! })?;
+//!
+//! // So few systems fit into one leaf.
+//! assert_eq!(tiles.len(), 1);
+//! assert_eq!(tiles[0].kind, Kind::Leaf);
+//! let tile = v3::decode(&decompress(&tiles[0].payload)?)?;
+//! assert_eq!(tile.systems(), 1);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Months, NaiveDate};
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
@@ -13,55 +84,90 @@ use std::io::{Read, Write};
 pub mod v2;
 pub mod v3;
 
+/// The number of this format.
 pub const FORMAT: i16 = 1;
+/// The length of the header at the start of a tile, in bytes.
 pub const HEADER_BYTES: usize = 32;
+/// How many cells an aggregate has along each side.
 pub const GRID: u32 = 64;
+/// How many cells an aggregate can have in all.
 pub const GRID_CELLS: usize = 4096;
+/// How many age buckets a cell has. See [`AgeEdges`].
 pub const BUCKETS: usize = 13;
+/// The age bucket of systems whose [`System::day`] is not known.
 pub const UNKNOWN_BUCKET: usize = 12;
+/// The value of [`System::day`] if it is not known.
 pub const UNKNOWN_DAY: u16 = u16::MAX;
+/// The deepest level, where a cell is 0.25 light-years wide.
 pub const MAX_LEVEL: u8 = 13;
-/// A node with more systems than this is split, unless it is at [`MAX_LEVEL`].
+/// The most systems of a leaf at a level lower than [`MAX_LEVEL`].
+///
+/// A tile with more has children.
 pub const LEAF_CAP: usize = 4096;
-/// The most records that the format allows in a leaf. A leaf at [`MAX_LEVEL`]
-/// with more systems counts them all, but keeps only the lowest addresses.
+/// The most records that the format allows in a leaf.
+///
+/// A leaf at [`MAX_LEVEL`] with more systems counts them all, but keeps only the lowest
+/// addresses.
 pub const MAX_LEAF_RECORDS: usize = 262_144;
+/// The bytes that a leaf needs for each system.
 pub const LEAF_RECORD_BYTES: usize = 23;
+/// The bytes that an aggregate of format 1 needs for each cell, without its index.
 pub const AGGREGATE_RECORD_BYTES: usize = 16 + 4 * BUCKETS;
+/// The west edge of the root tile: its lowest X, in light-years.
 pub const ROOT_X0: f64 = -65_536.;
+/// The south edge of the root tile: its lowest Z, in light-years.
 pub const ROOT_Z0: f64 = -32_768.;
+/// The length of each side of the root tile, in light-years.
 pub const ROOT_EDGE: f64 = 131_072.;
+/// The ages in months that separate the age buckets. See [`AgeEdges`].
 pub const AGE_MONTHS: [u32; BUCKETS - 2] = [1, 2, 3, 4, 6, 9, 12, 18, 24, 36, 60];
+/// Day 0 of [`System::day`].
 pub const DAY_EPOCH: &str = "2014-01-01T00:00:00Z";
-/// Level 13 cells are 0.25 ly, so the root square is 2^19 fine cells wide.
+/// How many bits a coordinate of a [`Fine`] cell has.
+///
+/// The root tile is 2^19 fine cells wide.
 pub const FINE_BITS: u32 = 19;
-/// The scan partitions systems by level-6 tile (2,048 ly squares).
+/// The level of the tiles into which a build divides the systems.
+///
+/// Such a tile is 2,048 light-years wide.
 pub const PARTITION_LEVEL: u8 = 6;
+/// How many tiles the [`PARTITION_LEVEL`] has.
 pub const PARTITIONS: usize = 1 << (2 * PARTITION_LEVEL);
-/// Largest uncompressed tile: a full leaf at the record limit.
+/// The length of the largest tile before compression: a leaf with [`MAX_LEAF_RECORDS`].
 pub const MAX_RAW_BYTES: usize = HEADER_BYTES + LEAF_RECORD_BYTES * MAX_LEAF_RECORDS;
-/// One gzip member with headroom for DEFLATE overhead on incompressible leaves.
+/// The most bytes of a compressed tile that [`decompress`] accepts.
+///
+/// It leaves room for data that compression makes a little longer.
 pub const MAX_PAYLOAD_BYTES: usize = MAX_RAW_BYTES + 65_536;
 const MAGIC: &[u8; 4] = b"EGT1";
 /// The leaf flags of formats 1 and 2.
 const POPULATION_FLAGS: u8 = 3;
 
-/// Tile `(level, x, z)` of the X/Z quadtree.
+/// Names a tile by its level and its place in that level.
+///
+/// [`ROOT`](Self::ROOT) is the whole map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TileId {
+	/// From 0 for the root to [`MAX_LEVEL`].
 	pub level: u8,
+	/// The column, counted from the west edge.
 	pub x: u32,
+	/// The row, counted from the south edge.
 	pub z: u32,
 }
 
 impl TileId {
+	/// The tile that covers the whole map.
 	pub const ROOT: Self = Self {
 		level: 0,
 		x: 0,
 		z: 0,
 	};
 
-	/// Child `i = dz·2 + dx`.
+	/// One of the four children. `i` is 0 to 3: add 1 for the east half and 2 for the
+	/// north half.
+	///
+	/// It does not check that the tile can have children. One at [`MAX_LEVEL`] has none.
 	#[must_use]
 	pub fn child(self, i: u8) -> Self {
 		Self {
@@ -71,7 +177,9 @@ impl TileId {
 		}
 	}
 
-	/// The tile at `level` holding a fine cell.
+	/// The tile at `level` that a fine cell lies in.
+	///
+	/// `level` must be at most [`MAX_LEVEL`].
 	#[must_use]
 	pub fn of_fine(level: u8, fine: Fine) -> Self {
 		let shift = FINE_BITS - u32::from(level);
@@ -82,14 +190,17 @@ impl TileId {
 		}
 	}
 
-	/// Index of the level-6 partition this tile lies in, for levels 6 and deeper.
+	/// The number of the partition that the tile lies in.
+	///
+	/// It is `None` for a level lower than [`PARTITION_LEVEL`], where a tile is larger than
+	/// a partition.
 	#[must_use]
 	pub fn partition(self) -> Option<u16> {
 		let shift = self.level.checked_sub(PARTITION_LEVEL)?;
 		u16::try_from(((self.z >> shift) << PARTITION_LEVEL) | (self.x >> shift)).ok()
 	}
 
-	/// Level-6 tile of a partition index.
+	/// The tile that a partition covers.
 	#[must_use]
 	pub fn of_partition(partition: u16) -> Self {
 		let side = 1u32 << PARTITION_LEVEL;
@@ -105,15 +216,17 @@ impl TileId {
 	}
 }
 
-/// Global coordinates of a level-13 (0.25 ly) cell.
+/// The place of a cell of the deepest level, counted over the whole map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fine {
+	/// The column, counted from the west edge.
 	pub x: u32,
+	/// The row, counted from the south edge.
 	pub z: u32,
 }
 
 impl Fine {
-	/// The fine cell holding X/Z, or `None` outside the root square.
+	/// The fine cell at X and Z in light-years, or `None` outside the root tile.
 	#[must_use]
 	pub fn locate(x: f32, z: f32) -> Option<Self> {
 		let axis = |value: f32, origin: f64| {
@@ -131,14 +244,16 @@ impl Fine {
 		})
 	}
 
-	/// Global cell coordinates at the 64 × 64 grid of tiles at `level`.
+	/// The cell that this one lies in, for tiles at `level`, counted over the whole map.
+	///
+	/// `level` must be at most [`MAX_LEVEL`].
 	#[must_use]
 	pub fn cell(self, level: u8) -> (u32, u32) {
 		let shift = u32::from(MAX_LEVEL - level);
 		(self.x >> shift, self.z >> shift)
 	}
 
-	/// Level-6 partition index.
+	/// The number of the partition that the cell lies in.
 	#[must_use]
 	pub fn partition(self) -> u16 {
 		let shift = FINE_BITS - u32::from(PARTITION_LEVEL);
@@ -151,42 +266,64 @@ impl Fine {
 	}
 }
 
-/// One system in a leaf, and in the scan's scratch records.
+/// A system in a leaf. The builder also keeps such records in its working files.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct System {
+	/// The game's number of the system.
 	pub address: u64,
+	/// The X coordinate in light-years, from west to east.
 	pub x: f32,
+	/// The Y coordinate in light-years, the height above the middle plane of the galaxy.
 	pub y: f32,
+	/// The Z coordinate in light-years, from south to north.
 	pub z: f32,
-	/// Whole days from 2014-01-01, or `UNKNOWN_DAY`.
+	/// The day of the newest report about the system, or [`UNKNOWN_DAY`].
+	///
+	/// It is the number of whole days in UTC since [`DAY_EPOCH`]. [`day_number`] computes
+	/// it.
 	pub day: u16,
-	/// Bit 0 population known, bit 1 population ≥ 1. Bit 2 is only in format 3: nobody's
-	/// scan of the system is on file.
+	/// What else is known, as bits.
+	///
+	/// Add 1 if the population is known, 2 if somebody lives there, and in format 3
+	/// [`v3::UNSCANNED`] if nobody's scan of the system is on file.
 	pub flags: u8,
 }
 
 impl System {
+	/// The fine cell of the system, or `None` if it is outside the root tile.
 	#[must_use]
 	pub fn fine(&self) -> Option<Fine> {
 		Fine::locate(self.x, self.z)
 	}
 
+	/// Whether somebody is known to live there.
+	///
+	/// It is also false if the population is not known. See
+	/// [`population_known`](Self::population_known).
 	#[must_use]
 	pub fn populated(&self) -> bool {
 		self.flags & 2 != 0
 	}
 
+	/// Whether the population is known, which can be none.
 	#[must_use]
 	pub fn population_known(&self) -> bool {
 		self.flags & 1 != 0
 	}
 
+	/// Whether nobody's scan of the system is on file.
+	///
+	/// Formats 1 and 2 can't store this, so it means something only for a system of
+	/// format 3.
 	#[must_use]
 	pub fn unscanned(&self) -> bool {
 		self.flags & v3::UNSCANNED != 0
 	}
 
-	/// Row-wise scratch encoding, `LEAF_RECORD_BYTES` long.
+	/// The record of the system in the working files of a build, `LEAF_RECORD_BYTES`
+	/// long.
+	///
+	/// A leaf has the same fields in another order.
 	#[must_use]
 	pub fn to_bytes(self) -> [u8; LEAF_RECORD_BYTES] {
 		let mut out = [0; LEAF_RECORD_BYTES];
@@ -199,7 +336,7 @@ impl System {
 		out
 	}
 
-	/// Reads a system from its record in a leaf.
+	/// Reads a system from a record of [`to_bytes`](Self::to_bytes).
 	///
 	/// # Panics
 	/// Panics if `bytes` is shorter than `LEAF_RECORD_BYTES`.
@@ -217,20 +354,27 @@ impl System {
 	}
 }
 
-/// One nonempty aggregate cell as stored.
+/// A cell of an aggregate of format 1, as stored. Empty cells are not stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell {
-	/// `cz·64 + cx` within the tile.
+	/// The place in the tile: 64 times the row, counted from the south, plus the column.
 	pub index: u16,
+	/// The mean height Y of the systems, in light-years.
 	pub mean_y: f32,
+	/// The standard deviation of the height, in light-years.
 	pub std_y: f32,
+	/// How many systems the cell has.
 	pub systems: u32,
+	/// In how many of them somebody is known to live.
 	pub populated: u32,
+	/// How many systems each age bucket has. See [`AgeEdges`].
 	pub ages: [u32; BUCKETS],
 }
 
-/// Mergeable cell statistics: counts and a running mean and sum of squared
-/// deviations of Y (Chan et al.), so parents can be summed from children.
+/// The counts of a cell while a build adds systems to it.
+///
+/// [`Default`] is an empty cell. The sums of four cells can be merged into the one of the
+/// larger cell around them, without another look at the systems.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CellSum {
 	systems: u64,
@@ -240,26 +384,32 @@ pub struct CellSum {
 	m2: f64,
 }
 
-/// Serialized `CellSum` with global cell coordinates, as kept in summaries.
+/// The length of a record of [`CellSum::to_bytes`].
 pub const SUMMARY_RECORD_BYTES: usize = 8 + 8 + 8 + 8 * BUCKETS + 8 + 8;
 
 impl CellSum {
+	/// How many systems were added.
 	#[must_use]
 	pub fn systems(&self) -> u64 {
 		self.systems
 	}
 
+	/// How many of them were populated.
 	#[must_use]
 	pub fn populated(&self) -> u64 {
 		self.populated
 	}
 
-	/// Systems in each age bucket.
+	/// How many of them each age bucket has.
 	#[must_use]
 	pub fn ages(&self) -> &[u64; BUCKETS] {
 		&self.ages
 	}
 
+	/// Adds a system at height `y` whose age is in `bucket`. See [`AgeEdges::bucket`].
+	///
+	/// # Panics
+	/// Panics if `bucket` is not below [`BUCKETS`].
 	pub fn add(&mut self, y: f32, populated: bool, bucket: usize) {
 		self.systems += 1;
 		self.populated += u64::from(populated);
@@ -272,6 +422,7 @@ impl CellSum {
 		self.m2 += delta * (y - self.mean);
 	}
 
+	/// Adds the systems of another part of the cell.
 	pub fn merge(&mut self, other: &Self) {
 		if other.systems == 0 {
 			return;
@@ -293,6 +444,9 @@ impl CellSum {
 	}
 
 	/// The stored form of the sums, for the cell with this index.
+	///
+	/// The cell must have a system. The height of an empty one is no number, and no tile
+	/// accepts it.
 	///
 	/// # Errors
 	/// Returns an error if a count exceeds the format's 32-bit cell fields.
@@ -318,6 +472,9 @@ impl CellSum {
 		})
 	}
 
+	/// A record of the sums for the working files of a build.
+	///
+	/// `gx` and `gz` are the cell's key in a [`Summary`].
 	#[must_use]
 	pub fn to_bytes(self, gx: u32, gz: u32) -> [u8; SUMMARY_RECORD_BYTES] {
 		let mut out = [0; SUMMARY_RECORD_BYTES];
@@ -334,7 +491,8 @@ impl CellSum {
 		out
 	}
 
-	/// Reads a cell and its sums from a summary record.
+	/// Reads the key of a cell and its sums from a record of
+	/// [`to_bytes`](Self::to_bytes).
 	///
 	/// # Panics
 	/// Panics if `bytes` is shorter than `SUMMARY_RECORD_BYTES`.
@@ -363,10 +521,12 @@ impl CellSum {
 	}
 }
 
-/// Cells keyed by global `(cx, cz)` at one level's cell size.
+/// The cells of tiles at one level, by column and row counted over the whole map.
 pub type Summary = BTreeMap<(u32, u32), CellSum>;
 
-/// Halves the resolution of a summary: each output cell merges 2 × 2 inputs.
+/// Turns the cells of one level into those of the level above.
+///
+/// Each cell of the result merges 2 × 2 of the input.
 #[must_use]
 pub fn coarsen(summary: &Summary) -> Summary {
 	let mut out = Summary::new();
@@ -376,12 +536,24 @@ pub fn coarsen(summary: &Summary) -> Summary {
 	out
 }
 
-/// The build's age edges: `midnight − m` calendar months.
+/// The days that separate the *age buckets* of a build.
+///
+/// A cell counts its systems by the age of their newest report. Bucket 0 has those of the
+/// last month, bucket 1 those of the month before, and so on with the ages of
+/// [`AGE_MONTHS`]. Bucket 11 has all that are older, and [`UNKNOWN_BUCKET`] those of
+/// unknown age.
+///
+/// A build uses the same days from start to end, however long it takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgeEdges {
+	/// The day from which the ages are counted back.
+	///
+	/// A build takes the UTC date on which it started.
 	pub midnight: NaiveDate,
+	/// The first day of each bucket from 0 to 10, the newest first.
 	pub dates: [NaiveDate; BUCKETS - 2],
-	/// Day numbers of the edges; a day `d` is older than edge `k` when `d < days[k]`.
+	/// The same days as [`dates`](Self::dates), as numbers that compare with
+	/// [`System::day`].
 	pub days: [i64; BUCKETS - 2],
 }
 
@@ -390,10 +562,10 @@ fn epoch() -> NaiveDate {
 }
 
 impl AgeEdges {
-	/// The days that separate the age buckets, counted back in months from a midnight.
+	/// Counts the ages back from midnight at the start of a day.
 	///
 	/// # Errors
-	/// Returns an error if an edge falls before the day epoch.
+	/// Returns an error if a day falls before [`DAY_EPOCH`].
 	pub fn new(midnight: NaiveDate) -> Result<Self> {
 		let mut dates = [midnight; BUCKETS - 2];
 		let mut days = [0; BUCKETS - 2];
@@ -411,7 +583,7 @@ impl AgeEdges {
 		})
 	}
 
-	/// Bucket 0–12 of a leaf day.
+	/// The age bucket of a [`System::day`].
 	#[must_use]
 	pub fn bucket(&self, day: u16) -> usize {
 		if day == UNKNOWN_DAY {
@@ -421,7 +593,7 @@ impl AgeEdges {
 		self.days.iter().take_while(|&&edge| day < edge).count()
 	}
 
-	/// Edges as RFC 3339 instants for the manifest.
+	/// The days as RFC 3339 times, for [`Manifest::age_edges`].
 	#[must_use]
 	pub fn instants(&self) -> Vec<String> {
 		self.dates
@@ -431,8 +603,10 @@ impl AgeEdges {
 	}
 }
 
-/// Day number of a UTC date: whole days from 2014-01-01. Earlier dates clamp to
-/// day 0 (older than every edge); dates past the representable range are unknown.
+/// The number of a UTC day for [`System::day`].
+///
+/// A day before [`DAY_EPOCH`] counts as day 0. One that is too late for the format gives
+/// [`UNKNOWN_DAY`].
 #[must_use]
 pub fn day_number(date: NaiveDate) -> u16 {
 	u16::try_from((date - epoch()).num_days().max(0))
@@ -491,13 +665,15 @@ fn validate_leaf(id: TileId, systems: u64, records: &[System], flags: u8) -> Res
 	Ok(())
 }
 
-/// Uncompressed leaf bytes. `systems` counts every system in the tile; a value
-/// above `records.len()` marks the tile truncated.
+/// The bytes of a leaf of format 1, before compression.
+///
+/// `systems` counts every system in the tile. A value above `records.len()` marks the
+/// tile truncated.
 ///
 /// # Errors
-/// Returns an error if records are not strictly ascending by address, exceed
-/// the record limit, carry a non-finite coordinate or reserved flag bits, or
-/// if `systems` is below the record count. Only an empty root may have no records.
+/// Returns an error if records are not strictly ascending by address, exceed the record
+/// limit, carry a non-finite coordinate or reserved flag bits, or if `systems` is below
+/// the record count. Only an empty root may have no records.
 pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u8>> {
 	encode_leaf_as(id, systems, records, POPULATION_FLAGS)
 }
@@ -531,13 +707,16 @@ fn encode_leaf_as(id: TileId, systems: u64, records: &[System], flags: u8) -> Re
 	Ok(out)
 }
 
-/// Offset of the first aggregate f32 column: `32 + 2n` rounded up to 4.
+/// Where the heights begin in an aggregate with `count` cells, in bytes from its start.
+///
+/// The indexes of the cells are before them, and a gap that makes the offset a multiple
+/// of 4.
 #[must_use]
 pub fn aligned_aggregate_offset(count: usize) -> usize {
 	(HEADER_BYTES + 2 * count + 3) & !3
 }
 
-/// Quadrant (child index) of an in-tile cell index.
+/// The child that has the systems of a cell, from the cell's [`index`](Cell::index).
 #[must_use]
 pub fn quadrant_of_cell(index: u16) -> u8 {
 	let (cx, cz) = (u32::from(index) % GRID, u32::from(index) / GRID);
@@ -580,11 +759,14 @@ fn validate_cell(cell: &Cell, previous: Option<u16>, child_mask: u8) -> Result<(
 	Ok(())
 }
 
-/// Uncompressed aggregate bytes.
+/// The bytes of an aggregate of format 1, before compression.
+///
+/// Bit `i` of `child_mask` says that the tile has child `i`. See [`TileId::child`]. The
+/// cells are sorted by their index.
 ///
 /// # Errors
-/// Returns an error if cells are empty, unordered, inconsistent or in a
-/// quadrant outside `child_mask`.
+/// Returns an error if cells are empty, unordered, inconsistent or in a quadrant outside
+/// `child_mask`.
 pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Vec<u8>> {
 	let n = cells.len();
 	validate_aggregate(id, child_mask, n)?;
@@ -623,14 +805,18 @@ pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Ve
 	Ok(out)
 }
 
+/// Whether a tile has systems or counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+	/// The tile has counts for each cell.
 	Aggregate,
+	/// The tile has a record of each system.
 	Leaf,
 }
 
 impl Kind {
+	/// The number in the tile's header and in the database.
 	#[must_use]
 	pub fn code(self) -> i16 {
 		match self {
@@ -643,24 +829,36 @@ impl Kind {
 /// A decoded format-1 tile.
 pub type Tile = Decoded<Cell>;
 
-/// All versions have the same leaf layout and different aggregate cell types.
+/// A decoded tile of any format. `C` is the format's own type for a cell.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decoded<C> {
+	/// A tile with its systems.
 	Leaf {
+		/// Which tile it is.
 		id: TileId,
+		/// How many systems the tile has, also those without a record.
 		systems: u64,
+		/// Whether some systems have no record, because there were more than
+		/// [`MAX_LEAF_RECORDS`].
 		truncated: bool,
+		/// The systems by ascending address.
 		records: Vec<System>,
 	},
+	/// A tile with counts.
 	Aggregate {
+		/// Which tile it is.
 		id: TileId,
+		/// How many systems the tile has.
 		systems: u64,
+		/// Which children exist: bit `i` is set for child `i`. See [`TileId::child`].
 		child_mask: u8,
+		/// The cells that are not empty, by ascending index.
 		cells: Vec<C>,
 	},
 }
 
 impl<C> Decoded<C> {
+	/// Which tile it is.
 	#[must_use]
 	pub fn id(&self) -> TileId {
 		match self {
@@ -668,6 +866,7 @@ impl<C> Decoded<C> {
 		}
 	}
 
+	/// How many systems the tile has, also those that a truncated leaf left out.
 	#[must_use]
 	pub fn systems(&self) -> u64 {
 		match self {
@@ -709,11 +908,12 @@ impl Reader<'_> {
 	}
 }
 
-/// Decodes and validates uncompressed format-1 bytes, with the same checks as
-/// the browser decoder.
+/// Reads and checks a tile of format 1, after [`decompress`].
+///
+/// It makes the same checks as the decoder in the browser.
 ///
 /// # Errors
-/// Returns an error for any malformed input.
+/// Returns an error for any malformed input, and for a tile of another format.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {
 	decode_as(bytes, *MAGIC, POPULATION_FLAGS, 0..=0, |cell, _| Ok(cell))
 }
@@ -824,7 +1024,7 @@ fn decode_as<C>(
 	}
 }
 
-/// Gzip a raw tile into its stored payload.
+/// Compresses the bytes of a tile with gzip, as the database stores them.
 ///
 /// # Errors
 /// Returns an error if compression fails.
@@ -834,7 +1034,7 @@ pub fn compress(raw: &[u8]) -> Result<Vec<u8>> {
 	Ok(encoder.finish()?)
 }
 
-/// Inflate a stored payload, bounded by the largest valid tile.
+/// Undoes [`compress`]. It stops at the length of the largest valid tile.
 ///
 /// # Errors
 /// Returns an error for invalid gzip or an oversized tile.
@@ -854,17 +1054,23 @@ pub fn decompress(payload: &[u8]) -> Result<Vec<u8>> {
 	Ok(raw)
 }
 
-/// A tile ready to store.
+/// A tile that is ready to store.
 #[derive(Clone, Debug)]
 pub struct Encoded {
+	/// Which tile it is.
 	pub id: TileId,
+	/// Whether it is a leaf.
 	pub kind: Kind,
+	/// How many systems it has, also those that a truncated leaf left out.
 	pub systems: u64,
-	/// Gzip payload.
+	/// The compressed bytes of the tile.
 	pub payload: Vec<u8>,
 }
 
-/// Encodes an aggregate from a summary at `id`'s cell size.
+/// Makes an aggregate of format 1 from a summary.
+///
+/// The summary must have the cells of `id` and no others. [`encode_aggregate`] explains
+/// `child_mask`.
 ///
 /// # Errors
 /// Returns an error if a summary cell lies outside `id` or encoding fails.
@@ -889,8 +1095,10 @@ pub fn aggregate_tile(id: TileId, summary: &Summary, child_mask: u8) -> Result<E
 	})
 }
 
-/// Encodes a leaf. `systems` must be sorted by ascending unique address;
-/// at most `MAX_LEAF_RECORDS` of the lowest addresses are kept.
+/// Makes a leaf of format 1.
+///
+/// `systems` must be sorted by ascending unique address. At most [`MAX_LEAF_RECORDS`] of
+/// the lowest addresses are kept.
 ///
 /// # Errors
 /// Returns an error if encoding fails.
@@ -904,16 +1112,22 @@ pub fn leaf_tile(id: TileId, systems: &[System]) -> Result<Encoded> {
 	})
 }
 
-/// Builds tiles from systems. Leaf and aggregate decisions follow the design:
-/// a node with at most `leaf_cap` systems, or at `max_level`, is a leaf.
+/// Builds a tile and all tiles below it from a list of systems.
+///
+/// A tile with at most `leaf_cap` systems, or at `max_level`, becomes a leaf. Any other
+/// one becomes an aggregate, and its children are built too.
 #[derive(Clone, Debug)]
 pub struct Pyramid {
+	/// The days that separate the age buckets.
 	pub edges: AgeEdges,
+	/// The most systems of a leaf at a level lower than [`max_level`](Self::max_level).
 	pub leaf_cap: usize,
+	/// The level at which a tile is a leaf in any case, at most [`MAX_LEVEL`].
 	pub max_level: u8,
 }
 
 impl Pyramid {
+	/// Uses [`LEAF_CAP`] and [`MAX_LEVEL`].
 	#[must_use]
 	pub fn new(edges: AgeEdges) -> Self {
 		Self {
@@ -923,7 +1137,10 @@ impl Pyramid {
 		}
 	}
 
-	/// Cell summary of systems at the cell size of tiles at `level`.
+	/// Counts systems in the cells of tiles at `level`, for format 1.
+	///
+	/// It leaves out systems outside the root tile. `level` must be at most
+	/// [`MAX_LEVEL`].
 	#[must_use]
 	pub fn summarize(&self, systems: &[System], level: u8) -> Summary {
 		let mut out = Summary::new();
@@ -938,8 +1155,11 @@ impl Pyramid {
 		out
 	}
 
-	/// Encodes `id` and every descendant over `systems`, which must lie inside
-	/// `id` and be sorted by ascending unique address.
+	/// Builds the tile `id` and all tiles below it in format 1, and passes each to
+	/// `emit`.
+	///
+	/// `systems` must lie inside `id` and be sorted by ascending unique address. A tile
+	/// comes before its children. Without systems there are no tiles.
 	///
 	/// # Errors
 	/// Returns an error if encoding or `emit` fails.
@@ -988,48 +1208,77 @@ impl Pyramid {
 	}
 }
 
-/// The `manifest` column of a generation.
+/// Describes a generation of format 1 to its readers.
+///
+/// The database stores it as JSON with the generation. [`new`](Self::new) fills in what
+/// is the same for each build, and the builder adds what it counted. Large counts are
+/// decimal text, because not every reader of JSON can keep them exact.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
+	/// Where the root tile is.
 	pub root: Root,
+	/// How many cells an aggregate has along each side.
 	pub grid: u32,
+	/// The deepest level that a tile can have.
 	pub max_level: u8,
+	/// The most systems of a leaf at any level but the deepest.
 	pub leaf_cap: u32,
+	/// Day 0 of [`System::day`].
 	pub day_epoch: String,
+	/// The ages in months that separate the age buckets.
 	pub age_months: Vec<u32>,
+	/// The days that separate the age buckets as RFC 3339 times, the newest first.
 	pub age_edges: Vec<String>,
-	/// Placed systems after duplicate removal, decimal.
+	/// How many systems the tiles have, as decimal text.
 	pub systems: String,
-	/// System rows read outside the root square, decimal.
+	/// How many systems were left out because they are outside the root tile, as decimal
+	/// text.
 	pub outside: String,
-	/// Always 0: every stored system has coordinates.
+	/// How many systems were left out because their position is not known, as decimal
+	/// text.
 	pub without_coordinates: String,
+	/// The lowest and the highest system.
 	pub y: YRange,
+	/// How many tiles there are.
 	pub tiles: TileCounts,
+	/// How many bytes the compressed tiles take, as decimal text.
 	pub payload_bytes: String,
+	/// What the build read from the database.
 	pub scan: ScanStats,
 }
 
+/// Where the root tile is, in light-years.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Root {
+	/// The west edge: the lowest X.
 	pub x0: i64,
+	/// The south edge: the lowest Z.
 	pub z0: i64,
+	/// The length of each side.
 	pub edge_ly: i64,
 }
 
+/// The heights between which the systems of a generation are, in light-years.
+///
+/// Both are 0 if there are no systems.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct YRange {
+	/// The lowest Y.
 	pub min: f64,
+	/// The highest Y.
 	pub max: f64,
 }
 
+/// How many tiles of each kind a generation has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TileCounts {
+	/// Tiles with counts.
 	pub aggregate: u64,
+	/// Tiles with systems.
 	pub leaf: u64,
 }
 
-/// What the scan read, for operators. Counts are decimal strings.
+/// What the build read from the database, for operators. Counts are decimal text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanStats {
 	/// System rows read, including duplicates and unplaced rows.
@@ -1038,12 +1287,12 @@ pub struct ScanStats {
 	pub duplicates: String,
 	/// Rows whose address is negative.
 	pub invalid_keys: String,
-	/// Heap blocks walked.
+	/// The PostgreSQL pages of the table of systems that were read.
 	pub blocks: String,
 }
 
 impl Manifest {
-	/// The constant part of a manifest for a build with these edges.
+	/// A manifest for a build with these edges, with all counts still at zero.
 	#[must_use]
 	pub fn new(edges: &AgeEdges) -> Self {
 		#[expect(clippy::cast_possible_truncation, reason = "exact constants")]

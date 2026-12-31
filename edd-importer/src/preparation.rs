@@ -178,7 +178,7 @@ fn new_file(path: &Path) -> std::io::Result<File> {
 	OpenOptions::new().create_new(true).write(true).open(path)
 }
 
-/// Its diagnostics can quote the source.
+/// Creates a file that only its owner may read, where the system has such permissions.
 fn new_private_file(path: &Path) -> std::io::Result<File> {
 	let mut options = OpenOptions::new();
 	options.create_new(true).write(true);

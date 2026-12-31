@@ -1,4 +1,4 @@
-//! Catalog read adapter. Rows, generation and coverage share one snapshot.
+//! Reads a page from the catalog. Rows, generation and coverage come from one snapshot.
 use crate::{
 	MaterialBody, MaterialCoverage, MaterialPage, MaterialQuery, QueryError, query::Cursor,
 };
@@ -6,6 +6,21 @@ use anyhow::{Result, ensure};
 use edd_domain::{DetailTier, HydrationSuggestion};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
+/// The SQL of the search, for tools and tests that measure it.
+///
+/// [`search_material`] runs it with these parameters. Those from `$7` on may be null.
+///
+/// | Parameter | Value |
+/// |---|---|
+/// | `$1` to `$3` | The center: X, Y and Z |
+/// | `$4` | The radius in light-years |
+/// | `$5` | The material in lowercase |
+/// | `$6` | The most rows to return, one more than the page size |
+/// | `$7` | Whether the body is landable |
+/// | `$8` | The least percentage |
+/// | `$9`, `$10` | The lowest and the highest temperature |
+/// | `$11`, `$12` | The least and the greatest arrival distance |
+/// | `$13` to `$16` | The last result of the page before: distance, percentage, system address and body ID |
 pub const MATERIAL_SEARCH_SQL: &str = "
 WITH near AS MATERIALIZED (
  SELECT system_id,
@@ -43,12 +58,17 @@ ORDER BY n.distance_ly,m.percent DESC,sc.system_address,b.game_body_id
 LIMIT $6
 ";
 
-/// Bodies near a place with a material, nearest first.
+/// Finds bodies near a point that have a material, the nearest first.
+///
+/// This reads one page in a transaction of its own, which changes nothing. PostgreSQL
+/// ends a statement that takes longer than five seconds, and the search then fails.
 ///
 /// # Errors
 ///
-/// Returns an error if the query or continuation cursor is invalid, the catalog generation
-/// differs from the cursor, or the database read fails.
+/// Returns a [`QueryError`] inside the error if the query does not fit its cursor or the
+/// catalog changed since. Other errors mean that the query is invalid, that the cursor is
+/// malformed, that the connection is inside a transaction already, or that the database
+/// failed.
 pub async fn search_material(db: &mut PgConnection, query: &MaterialQuery) -> Result<MaterialPage> {
 	let prepared = Prepared::new(query)?;
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
@@ -58,8 +78,10 @@ pub async fn search_material(db: &mut PgConnection, query: &MaterialQuery) -> Re
 	Ok(page)
 }
 
-/// The same page with PostgreSQL's plan and timing of the search, which runs once more for
-/// it.
+/// Does the same as [`search_material`], and adds PostgreSQL's plan of the search.
+///
+/// It runs the search a second time to measure it. [`MaterialPage::query_plan`] has the
+/// result.
 ///
 /// # Errors
 ///

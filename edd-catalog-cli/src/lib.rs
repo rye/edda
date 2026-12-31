@@ -1,4 +1,32 @@
-//! Catalog operator command line.
+//! The command line `eddington catalog`, with which an operator looks after the material
+//! catalog.
+//!
+//! The *material catalog* is the PostgreSQL schema `edda_catalog`: some systems with
+//! their bodies and raw materials, imported from public sources. The crate `edd-catalog`
+//! explains it. It is not the much larger schema `galaxy` that the dashboard searches.
+//! For that one there are the crate `edd-galaxy-search` and the commands `eddington
+//! galaxy` and `eddington galaxy-store`.
+//!
+//! [`run_cli`] is all that other crates can use. The program `eddington` calls it. To do
+//! the same from Rust, call the crate behind a command:
+//!
+//! | Commands | Crate |
+//! |---|---|
+//! | `load`, `reconcile-extract`, `get-system`, `get-body`, `coverage`, `select-position`, `resume-position-policy`, `prune-retention-plans`, `configure-reader` | `edd-catalog` |
+//! | `search` | `edd-search` |
+//! | `migrate`, `runtime` | `edd-runtime` |
+//! | `cache` | `edd-cache` |
+//! | `ingest` | `edd-ingestion` |
+//!
+//! `migrate` creates the tables of the catalog and also those of the import jobs, of the
+//! cache and of the role names. `runtime` sets up database roles, makes and restores
+//! backups, and measures storage.
+//!
+//! Prefer `eddington import-work` to `ingest`. It has the same commands, and also checks
+//! the directory of the extracts, the database login and the free space.
+//!
+//! A command prints its result as JSON to standard output. `eddington catalog COMMAND
+//! --help` lists the options.
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edd_domain::PositionLy;
@@ -37,7 +65,8 @@ struct Args {
 	/// Target database; defaults to PGDATABASE, then edda-dev.
 	#[arg(long)]
 	database: Option<String>,
-	/// Explicit legacy registration bypass for isolated development only.
+	/// Let "ingest register" run without measured resource limits. Only for development
+	/// in a database of its own; otherwise use "eddington import-work register".
 	#[arg(long, global = true)]
 	allow_unmeasured_resources_for_development: bool,
 	#[command(subcommand)]
@@ -45,87 +74,122 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+	/// Create the tables of the material catalog, or bring them up to date.
 	Migrate,
+	/// Set up the database roles, make and restore backups, and measure storage.
 	Runtime {
 		#[command(subcommand)]
 		command: edd_runtime::operator::Command,
 	},
-	/// Private cache policy, bounded demand and retention operator ports.
+	/// Manage which systems get details and which can lose them.
 	Cache {
 		#[command(subcommand)]
 		command: edd_cache::operator::Command,
 	},
-	/// Operator-only bounded public ingestion and durable job maintenance.
+	/// Register prepared sources and manage import jobs.
 	Ingest {
 		#[command(subcommand)]
 		command: edd_ingestion::operator::Command,
 	},
-	/// Operator-only: configure the restricted public catalog reader role.
+	/// Create the restricted database role that can only read the public catalog.
 	ConfigureReader,
-	/// Explicitly reprocess quarantined public identities after exact aliases are known.
+	/// Import a prepared extract again, also the systems that the catalog still has. Use
+	/// it when records had no game identity before and a later import has made it known.
 	ReconcileExtract {
+		/// Directory of the prepared extract, with manifest.json and systems.jsonl.
 		#[arg(long)]
 		extract_dir: PathBuf,
 	},
+	/// Show what the catalog knows about a system, with its bodies and the sources.
 	GetSystem {
+		/// The game's number of the system. Give this or --name.
 		#[arg(long, conflicts_with = "name")]
 		system_address: Option<String>,
+		/// The whole name of the system, in any case. Several systems can have the same
+		/// one.
 		#[arg(long, conflicts_with = "system_address")]
 		name: Option<String>,
+		/// Most bodies, and most systems of the same name, to show (1 to 100).
 		#[arg(long, default_value_t = 20)]
 		limit: u32,
 	},
+	/// Show what the catalog knows about one body, with its materials and their source.
 	GetBody {
+		/// The game's number of the system.
 		#[arg(long)]
 		system_address: String,
+		/// The game's number of the body within its system.
 		#[arg(long)]
 		game_body_id: u64,
 	},
-	/// Select existing public coordinate evidence with a generation check and audit reason.
+	/// Make a system take its position from a certain artifact, against the usual rule.
+	/// Use it if the newest observation is wrong.
 	SelectPosition {
+		/// The game's number of the system.
 		#[arg(long)]
 		system_address: String,
+		/// Key of the artifact, as "coverage" shows it. It must have a position for the
+		/// system.
 		#[arg(long)]
 		artifact_key: String,
+		/// Catalog generation that "get-system" showed. If the catalog has changed since,
+		/// nothing happens.
 		#[arg(long)]
 		expected_generation: i64,
+		/// Why, in up to 500 bytes. It is saved with the choice.
 		#[arg(long)]
 		reason: String,
 	},
+	/// End a choice of select-position, so that the newest observation counts again.
 	ResumePositionPolicy {
+		/// The game's number of the system.
 		#[arg(long)]
 		system_address: String,
+		/// Catalog generation that "get-system" showed. If the catalog has changed since,
+		/// nothing happens.
 		#[arg(long)]
 		expected_generation: i64,
 	},
-	/// Bounded operator maintenance; defaults to a dry run and keeps recent receipts.
+	/// List old plans to delete details, and remove them with --execute. Only plans that
+	/// were carried out or have expired count.
 	PruneRetentionPlans {
+		/// Least age of a plan in seconds, from one hour to 30 days.
 		#[arg(long, default_value_t = 86400)]
 		older_than_seconds: u32,
+		/// Most plans to take, the oldest first (1 to 256).
 		#[arg(long, default_value_t = 100)]
 		limit: u32,
+		/// Remove the plans. Without this they are only listed.
 		#[arg(long)]
 		execute: bool,
 	},
-	/// Read source-relative retained tiers for one public system address.
+	/// Show how much detail each import has given for a system.
 	Coverage {
+		/// The game's number of the system.
 		#[arg(long)]
 		system_address: String,
+		/// Most entries to show, one for each import and tier (1 to 100).
 		#[arg(long, default_value_t = 100)]
 		limit: u32,
 	},
+	/// Import a prepared extract. Systems that the catalog still has from it are skipped.
 	Load {
+		/// Directory of the prepared extract, with manifest.json and systems.jsonl.
 		#[arg(long)]
 		extract_dir: PathBuf,
 	},
+	/// Find landable bodies near a point that have a raw material, the nearest first.
 	Search {
+		/// JSON file with the center: x, y and z, the same within "coords", or a saved
+		/// commander context with a confirmed location.
 		#[arg(
 			long,
 			required_unless_present = "commander_server",
 			conflicts_with = "commander_server"
 		)]
 		center_file: Option<PathBuf>,
-		/// Use the last confirmed private commander position, including when old/offline.
+		/// Address of the API server. The center is then the last confirmed position of
+		/// the commander, even if it is old.
 		#[arg(
 			long,
 			required_unless_present = "center_file",
@@ -133,21 +197,27 @@ enum Command {
 			requires = "token_file"
 		)]
 		commander_server: Option<String>,
+		/// File with the token to read from that server.
 		#[arg(long, requires = "commander_server")]
 		token_file: Option<PathBuf>,
 		/// ID of the commander whose position is the center. Needed only if the
 		/// server has several.
 		#[arg(long, requires = "commander_server")]
 		commander: Option<String>,
-		/// Explicit trusted-LAN development opt-in; otherwise HTTPS is required.
+		/// Allow HTTP instead of HTTPS, which sends the token unprotected. Only for a
+		/// trusted network.
 		#[arg(long, requires = "commander_server")]
 		allow_insecure_http: bool,
+		/// Radius around the center in light-years, from 0 to 1000.
 		#[arg(long, default_value_t = 150.0, allow_hyphen_values = true)]
 		radius_ly: f64,
+		/// Name of the raw material, as in the journal of the game.
 		#[arg(long, default_value = "polonium")]
 		material: String,
+		/// Most bodies to show (1 to 100).
 		#[arg(long, default_value_t = 50)]
 		limit: u32,
+		/// Also show how PostgreSQL ran the search. This runs it twice.
 		#[arg(long)]
 		explain: bool,
 	},
@@ -326,10 +396,15 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 		.application_name("edd-sample"))
 }
 
-/// Runs the catalog command line. `command_line` includes the program name.
+/// Runs one command. `command_line` includes the program name.
 ///
-/// It loads `.env` into the process environment and starts its own Tokio runtime,
-/// so call it before starting another runtime or thread.
+/// It connects to the database that `--database` or `PGDATABASE` names, or to `edda-dev`.
+/// The other connection settings are those of PostgreSQL, such as `PGHOST` and a password
+/// file.
+///
+/// It loads `.env` from the current directory into the process environment and starts its
+/// own Tokio runtime, so call it before starting another runtime or thread. Wrong
+/// arguments and `--help` end the process.
 ///
 /// # Errors
 /// Returns an error if the configuration is invalid or the selected command fails.

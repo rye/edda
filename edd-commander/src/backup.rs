@@ -1104,3 +1104,5 @@ async fn generations(
 		format!("{:x}", hash.finalize()),
 	))
 }
+#[cfg(test)]
+mod tests;

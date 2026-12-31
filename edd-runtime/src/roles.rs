@@ -37,6 +37,74 @@ const IMPORTER_RUNTIME_FUNCTIONS: &[&str] = &[
 	"edda_ingestion.release_resources(pg_catalog.uuid)",
 	"edda_ingestion.validate_resource_reservation(pg_catalog.uuid)",
 ];
+/// What the owner of the cache needs from the other two owners: to protect data that is in
+/// use, to remove data, and to ask for imports.
+const CACHE_OWNER_FUNCTIONS: &[&str] = &[
+	"edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])",
+	"edda_retention.guard_status()",
+	"edda_retention.execute_eviction(uuid,bigint)",
+	"edda_retention.completed_eviction(pg_catalog.uuid,pg_catalog.int8)",
+	"edda_retention.invalidate_guards()",
+	"edda_retention.select_watermark_plan(\
+		pg_catalog.text,pg_catalog.int8,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,\
+		pg_catalog.int4,pg_catalog.int8,pg_catalog.int8,pg_catalog.int4,pg_catalog.float8[],\
+		pg_catalog.int8,pg_catalog.int8,pg_catalog.text)",
+	"edda_ingestion.enqueue_interest(jsonb,text,integer,timestamp with time zone)",
+	"edda_ingestion.withdraw_interests(text[])",
+	"edda_ingestion.retain_interest_jobs(text,text[])",
+	"edda_ingestion.work_states(text[])",
+	"edda_ingestion.active_lease_systems()",
+	"edda_ingestion.resource_admission(pg_catalog.int8,pg_catalog.int8,pg_catalog.int8)",
+	"edda_ingestion.watermark_resource_snapshot()",
+];
+/// What the owner of the catalog needs from that of the jobs, to import for a job.
+const CATALOG_OWNER_FUNCTIONS: &[&str] = &[
+	"edda_ingestion.catalog_import_claim(\
+		pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.text)",
+	"edda_ingestion.catalog_import_commit(pg_catalog.jsonb,pg_catalog.jsonb)",
+];
+/// What the owner of the jobs needs from that of the catalog, to finish a job.
+const INGESTION_OWNER_FUNCTIONS: &[&str] = &[
+	"edda_catalog.import_completion_ready(\
+		pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.jsonb)",
+	"edda_catalog.prepared_manifest_usable(pg_catalog.jsonb)",
+];
+
+/// What one of the managed roles is for. [`safe_role`] accepts different things for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoleKind {
+	/// Owns tables and functions. It may have no members, since they would have all its
+	/// rights.
+	Owner,
+	/// Has the rights of a service, whose login is a member of it.
+	Capability,
+	/// As [`Capability`](Self::Capability), for the role that reads the public data. Only
+	/// this one may log in itself.
+	Reader,
+}
+
+/// The six roles, in the order in which they are checked and created.
+fn managed_roles(roles: &RoleSet) -> [(&str, RoleKind); 6] {
+	[
+		(&roles.catalog_owner, RoleKind::Owner),
+		(&roles.ingestion_owner, RoleKind::Owner),
+		(&roles.cache_owner, RoleKind::Owner),
+		(&roles.cache_runtime, RoleKind::Capability),
+		(&roles.importer_runtime, RoleKind::Capability),
+		(&roles.public_reader, RoleKind::Reader),
+	]
+}
+
+/// The schemas that the owner roles own, each with its owner.
+fn managed_schemas(roles: &RoleSet) -> [(&'static str, &str); 5] {
+	[
+		("edda_catalog", &roles.catalog_owner),
+		("edda_read", &roles.catalog_owner),
+		("edda_retention", &roles.catalog_owner),
+		("edda_ingestion", &roles.ingestion_owner),
+		("edda_cache", &roles.cache_owner),
+	]
+}
 
 pub(crate) async fn verify_parameter_grants(
 	db: &mut PgConnection,
@@ -153,6 +221,11 @@ pub(crate) async fn verify_nondelegating(
 	Ok(())
 }
 
+/// Checks that a role has the rights of one capability, and no others.
+///
+/// `role` is `bound_role`, which is the role of the capability, or a login that is a member
+/// of it. All functions of the capability must be installed.
+///
 /// Evaluate effective grants, including column-only and inherited grants,
 /// without relying on current schema USAGE. Dormant private grants must not
 /// become active merely because later enrollment supplies schema access.
@@ -162,8 +235,19 @@ async fn verify_capability_grants(
 	capability: ServiceCapability,
 	bound_role: &str,
 ) -> Result<()> {
-	verify_capability_grants_mode(db, role, capability, bound_role, true).await
+	verify_capability_grants_mode(db, role, capability, bound_role, MissingFunctions::Refuse).await
 }
+
+/// What a check does if the database does not have all functions of a capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MissingFunctions {
+	/// Startup and post-migrate verification require the complete current set.
+	Refuse,
+	/// An old bound profile is audited before installing new migrations. Only
+	/// that preflight permits not-yet-installed ports.
+	Accept,
+}
+
 struct CapabilityRestrictions {
 	/// Schemas whose tables the role must not read.
 	unreadable: &'static [&'static str],
@@ -247,27 +331,19 @@ fn capability_restrictions(capability: ServiceCapability) -> CapabilityRestricti
 	}
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "Its statements are more than its lines used to show; it should be split"
-)]
+/// The steps of [`verify_capability_grants`].
+///
+/// Each step is one rule with an error of its own, and the first broken rule decides which
+/// error the operator sees.
 async fn verify_capability_grants_mode(
 	db: &mut PgConnection,
 	role: &str,
 	capability: ServiceCapability,
 	bound_role: &str,
-	require_all_functions: bool,
+	missing: MissingFunctions,
 ) -> Result<()> {
 	if capability != ServiceCapability::Reader {
-		let can_login: bool =
-			sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
-				.bind(bound_role)
-				.fetch_one(&mut *db)
-				.await?;
-		ensure!(
-			!can_login,
-			"service capabilities must be NOLOGIN; enroll a distinct service login"
-		);
+		require_no_login(db, bound_role).await?;
 	}
 	let CapabilityRestrictions {
 		unreadable,
@@ -275,159 +351,278 @@ async fn verify_capability_grants_mode(
 		unusable,
 		functions,
 	} = capability_restrictions(capability);
-	// An old bound profile is audited before installing new migrations. Only
-	// that preflight permits not-yet-installed ports; startup and post-migrate
-	// verification require the complete current set. NULL OIDs must never
-	// weaken the unexpected-function predicate through SQL three-valued logic.
+	let functions = installed_functions(db, functions, missing).await?;
+	refuse_other_memberships(db, role, bound_role).await?;
+	verify_nondelegating(db, role, bound_role).await?;
+	verify_parameter_grants(db, role, bound_role).await?;
+	refuse_private_reads(db, role, capability, unreadable).await?;
+	refuse_private_schemas(db, role, unusable).await?;
+	refuse_table_changes(db, role, unwritable).await?;
+	match capability {
+		ServiceCapability::Importer => refuse_resource_changes(db, role).await?,
+		ServiceCapability::Cache => refuse_cache_administration(db, role).await?,
+		ServiceCapability::Reader => {}
+	}
+	refuse_creating_objects(db, role).await?;
+	refuse_other_functions(db, role, &functions).await?;
+	require_functions(db, role, &functions).await
+}
+
+/// Nobody may log in as the capability role itself, only as a member of it.
+async fn require_no_login(db: &mut PgConnection, bound_role: &str) -> Result<()> {
+	let can_login: bool =
+		sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
+			.bind(bound_role)
+			.fetch_one(db)
+			.await?;
+	ensure!(
+		!can_login,
+		"service capabilities must be NOLOGIN; enroll a distinct service login"
+	);
+	Ok(())
+}
+
+/// Those of the `functions` that the database has.
+///
+/// The later rules use only these, because [`refuse_other_functions`] compares the IDs of
+/// functions. NULL OIDs must never weaken the unexpected-function predicate through SQL
+/// three-valued logic.
+async fn installed_functions(
+	db: &mut PgConnection,
+	functions: &[&str],
+	missing: MissingFunctions,
+) -> Result<Vec<String>> {
 	let installed: Vec<String> = sqlx::query_scalar(
 		"SELECT signature \
 		FROM pg_catalog.unnest($1::pg_catalog.text[]) signature \
 		WHERE pg_catalog.to_regprocedure(signature) IS NOT NULL",
 	)
 	.bind(functions)
-	.fetch_all(&mut *db)
+	.fetch_all(db)
 	.await?;
 	ensure!(
-		!require_all_functions || installed.len() == functions.len(),
+		missing == MissingFunctions::Accept || installed.len() == functions.len(),
 		"service profile lacks a required installed function"
 	);
-	let installed_refs: Vec<&str> = installed.iter().map(String::as_str).collect();
-	let functions = installed_refs.as_slice();
+	Ok(installed)
+}
+
+/// The role may be a member of its own capability only, also not through another role.
+async fn refuse_other_memberships(
+	db: &mut PgConnection,
+	role: &str,
+	bound_role: &str,
+) -> Result<()> {
 	let extra_membership: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname<>$1 AND \
-		r.rolname<>$2 AND pg_catalog.pg_has_role($1,r.oid,'MEMBER'))",
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r \
+			WHERE r.rolname<>$1 AND r.rolname<>$2 \
+			AND pg_catalog.pg_has_role($1,r.oid,'MEMBER'))",
 	)
 	.bind(role)
 	.bind(bound_role)
-	.fetch_one(&mut *db)
+	.fetch_one(db)
 	.await?;
 	ensure!(
 		!extra_membership,
 		"service role has unrelated transitive capabilities"
 	);
-	verify_nondelegating(db, role, bound_role).await?;
-	verify_parameter_grants(db, role, bound_role).await?;
+	Ok(())
+}
+
+/// The role may read no table in the `unreadable` schemas, not even a single column.
+///
+/// Some tables in other schemas are private too. The query names them, or the only ones in
+/// a schema that are not.
+async fn refuse_private_reads(
+	db: &mut PgConnection,
+	role: &str,
+	capability: ServiceCapability,
+	unreadable: &[&str],
+) -> Result<()> {
 	let private_read: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
-		ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND \
-		(n.nspname=ANY($2::pg_catalog.text[]) OR (n.nspname='edda_catalog' AND \
-		c.relname='source_sphere') OR ($3='cache' AND n.nspname='edda_cache' AND \
-		c.relname NOT IN ('policy','interest','pin','demand','demand_key',\
-		'demand_work')) OR ($3='importer' AND n.nspname='edda_ingestion' AND c.relname \
-		NOT IN ('source_reference','source_access','source_scope','work','attempt',\
-		'work_interest')) OR ($3<>'reader' AND n.nspname='edda_runtime' AND \
-		c.relname<>'role_binding')) AND pg_catalog.has_any_column_privilege($1,c.oid,\
-		'SELECT'))",
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c \
+			JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+			WHERE c.relkind IN ('r','p','v','m','f') \
+			AND (n.nspname=ANY($2::pg_catalog.text[]) \
+				OR (n.nspname='edda_catalog' AND c.relname='source_sphere') \
+				OR ($3='cache' AND n.nspname='edda_cache' AND c.relname NOT IN \
+					('policy','interest','pin','demand','demand_key','demand_work')) \
+				OR ($3='importer' AND n.nspname='edda_ingestion' AND c.relname NOT IN \
+					('source_reference','source_access','source_scope','work','attempt',\
+					'work_interest')) \
+				OR ($3<>'reader' AND n.nspname='edda_runtime' AND c.relname<>'role_binding')) \
+			AND pg_catalog.has_any_column_privilege($1,c.oid,'SELECT'))",
 	)
 	.bind(role)
 	.bind(unreadable)
 	.bind(capability.as_str())
-	.fetch_one(&mut *db)
+	.fetch_one(db)
 	.await?;
 	ensure!(
 		!private_read,
 		"service role has forbidden private table/column reads"
 	);
+	Ok(())
+}
+
+/// The role may not use the `unusable` schemas at all.
+async fn refuse_private_schemas(
+	db: &mut PgConnection,
+	role: &str,
+	unusable: &[&str],
+) -> Result<()> {
 	let private_usage: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE \
-		n.nspname=ANY($2::pg_catalog.text[]) AND pg_catalog.has_schema_privilege($1,\
-		n.oid,'USAGE'))",
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n \
+			WHERE n.nspname=ANY($2::pg_catalog.text[]) \
+			AND pg_catalog.has_schema_privilege($1,n.oid,'USAGE'))",
 	)
 	.bind(role)
 	.bind(unusable)
-	.fetch_one(&mut *db)
+	.fetch_one(db)
 	.await?;
 	ensure!(
 		!private_usage,
 		"service role has forbidden private schema access"
 	);
+	Ok(())
+}
+
+/// The role may change no table in the `unwritable` schemas, not even a single column.
+async fn refuse_table_changes(
+	db: &mut PgConnection,
+	role: &str,
+	unwritable: &[&str],
+) -> Result<()> {
 	let cross_owner_write: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
-		ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND \
-		(n.nspname=ANY($2::pg_catalog.text[]) OR (n.nspname='edda_catalog' AND \
-		c.relname='source_sphere')) AND (pg_catalog.has_table_privilege($1,c.oid,\
-		'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR \
-		pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))",
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c \
+			JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+			WHERE c.relkind IN ('r','p','v','m','f') \
+			AND (n.nspname=ANY($2::pg_catalog.text[]) \
+				OR (n.nspname='edda_catalog' AND c.relname='source_sphere')) \
+			AND (pg_catalog.has_table_privilege($1,c.oid,\
+					'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+				OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))",
 	)
 	.bind(role)
 	.bind(unwritable)
-	.fetch_one(&mut *db)
+	.fetch_one(db)
 	.await?;
 	ensure!(
 		!cross_owner_write,
 		"service role has forbidden table/column mutation rights"
 	);
-	if capability == ServiceCapability::Importer {
-		let resource_write: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
-			ON n.oid=c.relnamespace WHERE n.nspname='edda_ingestion' AND c.relname IN \
-			('resource_policy','resource_observation','resource_reservation') AND \
-			(pg_catalog.has_table_privilege($1,c.oid,\
-			'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR \
-			pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))",
-		)
-		.bind(role)
-		.fetch_one(&mut *db)
-		.await?;
-		ensure!(
-			!resource_write,
-			"importer role has operator-only resource mutation rights"
-		);
-	}
-	if capability == ServiceCapability::Cache {
-		let administrative: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
-			ON n.oid=c.relnamespace WHERE n.nspname='edda_cache' AND c.relkind IN ('r','p',\
-			'v','m','f') AND ((c.relname NOT IN ('demand','demand_key') AND \
-			(pg_catalog.has_table_privilege($1,c.oid,\
-			'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR \
-			pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES'))) OR \
-			(c.relname IN ('demand','demand_key') AND pg_catalog.has_table_privilege($1,\
-			c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) OR (c.relname='demand_key' \
-			AND pg_catalog.has_any_column_privilege($1,c.oid,'UPDATE,REFERENCES')) OR \
-			(c.relname='demand' AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE \
-			a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND ((a.attname NOT IN \
-			('state','phase','checked_at','systems') AND pg_catalog.has_column_privilege($1,\
-			c.oid,a.attnum,'UPDATE')) OR pg_catalog.has_column_privilege($1,c.oid,a.attnum,\
-			'REFERENCES'))))))",
-		)
-		.bind(role)
-		.fetch_one(&mut *db)
-		.await?;
-		ensure!(
-			!administrative,
-			"cache role has operator-only or unfrozen demand mutation rights"
-		);
-	}
+	Ok(())
+}
+
+/// The import worker may change tables of the jobs, but not those that decide how much
+/// space imports may use. The operator sets these limits.
+async fn refuse_resource_changes(db: &mut PgConnection, role: &str) -> Result<()> {
+	let resource_write: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c \
+			JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+			WHERE n.nspname='edda_ingestion' \
+			AND c.relname IN \
+				('resource_policy','resource_observation','resource_reservation') \
+			AND (pg_catalog.has_table_privilege($1,c.oid,\
+					'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+				OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))",
+	)
+	.bind(role)
+	.fetch_one(db)
+	.await?;
+	ensure!(
+		!resource_write,
+		"importer role has operator-only resource mutation rights"
+	);
+	Ok(())
+}
+
+/// In its own schema, the cache controller may only add demands and their keys, and change
+/// the progress of a demand: the four columns that the query names.
+async fn refuse_cache_administration(db: &mut PgConnection, role: &str) -> Result<()> {
+	let administrative: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c \
+			JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+			WHERE n.nspname='edda_cache' AND c.relkind IN ('r','p','v','m','f') \
+			AND ((c.relname NOT IN ('demand','demand_key') \
+					AND (pg_catalog.has_table_privilege($1,c.oid,\
+							'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+						OR pg_catalog.has_any_column_privilege($1,c.oid,\
+							'INSERT,UPDATE,REFERENCES'))) \
+				OR (c.relname IN ('demand','demand_key') \
+					AND pg_catalog.has_table_privilege($1,c.oid,\
+						'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) \
+				OR (c.relname='demand_key' \
+					AND pg_catalog.has_any_column_privilege($1,c.oid,'UPDATE,REFERENCES')) \
+				OR (c.relname='demand' AND EXISTS(\
+					SELECT 1 FROM pg_catalog.pg_attribute a \
+					WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped \
+					AND ((a.attname NOT IN ('state','phase','checked_at','systems') \
+							AND pg_catalog.has_column_privilege($1,c.oid,a.attnum,'UPDATE')) \
+						OR pg_catalog.has_column_privilege($1,c.oid,a.attnum,\
+							'REFERENCES'))))))",
+	)
+	.bind(role)
+	.fetch_one(db)
+	.await?;
+	ensure!(
+		!administrative,
+		"cache role has operator-only or unfrozen demand mutation rights"
+	);
+	Ok(())
+}
+
+/// The role may not create schemas in the database, or anything in `public` or in one of
+/// Eddington's schemas.
+async fn refuse_creating_objects(db: &mut PgConnection, role: &str) -> Result<()> {
 	let ddl: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),\
-		'CREATE') \
-		OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public',\
-		'edda_catalog','edda_read','edda_retention','edda_ingestion','edda_cache',\
-		'edda_runtime','edda_private','edda_commander') AND \
-		pg_catalog.has_schema_privilege($1,n.oid,'CREATE'))",
+			'CREATE') \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n \
+			WHERE n.nspname IN ('public','edda_catalog','edda_read','edda_retention',\
+				'edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander') \
+			AND pg_catalog.has_schema_privilege($1,n.oid,'CREATE'))",
 	)
 	.bind(role)
-	.fetch_one(&mut *db)
+	.fetch_one(db)
 	.await?;
 	ensure!(!ddl, "service role has managed schema/database DDL rights");
+	Ok(())
+}
+
+/// The role may call no other function of Eddington than the `allowed` ones.
+///
+/// In the catalog, this is only about functions that run with the rights of their owner.
+/// All of `allowed` must be installed, see [`installed_functions`].
+async fn refuse_other_functions(
+	db: &mut PgConnection,
+	role: &str,
+	allowed: &[String],
+) -> Result<()> {
 	let unexpected_function: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n \
-		ON n.oid=p.pronamespace WHERE (n.nspname IN ('edda_retention','edda_ingestion',\
-		'edda_cache','edda_runtime','edda_private','edda_commander') OR \
-		(n.nspname='edda_catalog' AND p.prosecdef)) AND \
-		pg_catalog.has_function_privilege($1,p.oid,'EXECUTE') AND \
-		NOT(p.oid=ANY(ARRAY(SELECT pg_catalog.to_regprocedure(signature)::pg_catalog.oid \
-		FROM pg_catalog.unnest($2::pg_catalog.text[]) signature))))",
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p \
+			JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+			WHERE (n.nspname IN ('edda_retention','edda_ingestion','edda_cache',\
+					'edda_runtime','edda_private','edda_commander') \
+				OR (n.nspname='edda_catalog' AND p.prosecdef)) \
+			AND pg_catalog.has_function_privilege($1,p.oid,'EXECUTE') \
+			AND NOT(p.oid=ANY(ARRAY(\
+				SELECT pg_catalog.to_regprocedure(signature)::pg_catalog.oid \
+				FROM pg_catalog.unnest($2::pg_catalog.text[]) signature))))",
 	)
 	.bind(role)
-	.bind(functions)
-	.fetch_one(&mut *db)
+	.bind(allowed)
+	.fetch_one(db)
 	.await?;
 	ensure!(
 		!unexpected_function,
 		"service role has a function outside its closed capability allowlist"
 	);
+	Ok(())
+}
+
+/// The role must be able to call each of the functions.
+async fn require_functions(db: &mut PgConnection, role: &str, functions: &[String]) -> Result<()> {
 	for function in functions {
 		let granted: bool =
 			sqlx::query_scalar("SELECT pg_catalog.has_function_privilege($1,$2,'EXECUTE')")
@@ -440,12 +635,11 @@ async fn verify_capability_grants_mode(
 	Ok(())
 }
 
-pub(crate) async fn safe_role(
-	db: &mut PgConnection,
-	name: &str,
-	owner: bool,
-	allow_login: bool,
-) -> Result<bool> {
+/// Whether a managed role exists. Refuses one that has too much power for its kind, or
+/// that is a member of another role.
+///
+/// The rights of the role on tables and functions are not checked here.
+pub(crate) async fn safe_role(db: &mut PgConnection, name: &str, kind: RoleKind) -> Result<bool> {
 	let row = sqlx::query(
 		"SELECT oid,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,\
 		rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1",
@@ -468,13 +662,13 @@ pub(crate) async fn safe_role(
 		.any(|key| row.get::<bool, _>(*key)),
 		"managed role has elevated cluster capabilities"
 	);
-	if !allow_login {
+	if kind != RoleKind::Reader {
 		ensure!(
 			!row.get::<bool, _>("rolcanlogin"),
 			"managed owner/capability roles must not log in"
 		);
 	}
-	if owner {
+	if kind == RoleKind::Owner {
 		// Definers run with this identity, so its privileged GUC grants are
 		// part of the service boundary even though no login inherits it.
 		verify_parameter_grants(db, name, name).await?;
@@ -484,7 +678,7 @@ pub(crate) async fn safe_role(
 		WHERE member=$1 OR ($2 AND roleid=$1)",
 	)
 	.bind(row.get::<sqlx::postgres::types::Oid, _>("oid"))
-	.bind(owner)
+	.bind(kind == RoleKind::Owner)
 	.fetch_one(&mut *db)
 	.await?;
 	ensure!(
@@ -493,6 +687,7 @@ pub(crate) async fn safe_role(
 	);
 	Ok(true)
 }
+
 async fn exec(db: &mut PgConnection, sql: String) -> Result<()> {
 	sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(db).await?;
 	Ok(())
@@ -502,8 +697,8 @@ async fn public_reads(db: &mut PgConnection, role: &str) -> Result<()> {
 	exec(
 		db,
 		format!(
-			"GRANT USAGE ON SCHEMA edda_catalog,edda_read TO {role};GRANT \
-			SELECT ON {PUBLIC_READS} TO {role};"
+			"GRANT USAGE ON SCHEMA edda_catalog,edda_read TO {role};\
+			GRANT SELECT ON {PUBLIC_READS} TO {role};"
 		),
 	)
 	.await
@@ -621,6 +816,79 @@ pub(crate) async fn metadata_scope(
 	Ok(tx)
 }
 
+/// Ends a transaction of [`metadata_scope`]: keeps the changes if the work in it succeeded,
+/// and undoes them otherwise.
+///
+/// Returns the result of the work, or the error of ending the transaction. It waits for the
+/// rollback, because the caller can use the connection again. The rollback also restores
+/// the settings that were changed for this transaction only.
+pub(crate) async fn finish<T>(
+	tx: sqlx::Transaction<'_, sqlx::Postgres>,
+	result: Result<T>,
+) -> Result<T> {
+	match result {
+		Ok(value) => {
+			tx.commit().await?;
+			Ok(value)
+		}
+		Err(error) => {
+			tx.rollback().await?;
+			Err(error)
+		}
+	}
+}
+
+/// Takes the one lock that all changes of the public data share: those of the catalog, the
+/// jobs, the cache, their tables and their roles. It lasts until the end of the transaction.
+pub(crate) async fn lock_public_data(db: &mut PgConnection) -> Result<()> {
+	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
+		.execute(db)
+		.await?;
+	Ok(())
+}
+
+/// Whether the current and the original user of the connection are both operators:
+/// superusers, or members of the role that owns the database.
+pub(crate) async fn is_operator(db: &mut PgConnection) -> Result<bool> {
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.bool_and(r.rolsuper \
+			OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) \
+		FROM pg_catalog.pg_roles r \
+		WHERE r.rolname IN (current_user,session_user)",
+	)
+	.fetch_one(db)
+	.await?)
+}
+
+/// Refuses a database that is not named as one of Eddington's, so that nobody changes an
+/// unrelated one by mistake.
+pub(crate) fn ensure_database_name(name: &str) -> Result<()> {
+	ensure!(
+		["edda_", "edda-", "edd_", "edd-"]
+			.iter()
+			.any(|prefix| name.starts_with(prefix)),
+		"the name of the database must begin with edda_, edda-, edd_ or edd-"
+	);
+	Ok(())
+}
+
+/// The roles of the public services, if [`configure_roles`] was done in this database.
+pub(crate) async fn public_roles(db: &mut PgConnection) -> Result<Option<RoleSet>> {
+	let has_binding: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	if !has_binding {
+		return Ok(None);
+	}
+	let roles: Option<Value> =
+		sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
+			.fetch_optional(db)
+			.await?;
+	Ok(roles.map(serde_json::from_value).transpose()?)
+}
+
 /// Sets up the tables and the roles of the material catalog.
 ///
 /// It brings the tables up to date as [`migrate`](crate::migrate) does, creates the roles
@@ -644,16 +912,7 @@ pub(crate) async fn metadata_scope(
 pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	let mut scope = metadata_scope(db).await?;
 	let result = configure_roles_checked(&mut scope, roles).await;
-	match result {
-		Ok(value) => {
-			scope.commit().await?;
-			Ok(value)
-		}
-		Err(error) => {
-			scope.rollback().await?;
-			Err(error)
-		}
-	}
+	finish(scope, result).await
 }
 
 /// What [`verify_bound_configuration`] found.
@@ -683,157 +942,140 @@ pub async fn verify_bound_configuration(
 	db: &mut PgConnection,
 	roles: &RoleSet,
 ) -> Result<BoundConfiguration> {
-	verify_bound_configuration_mode(db, roles, true).await
+	verify_bound_configuration_mode(db, roles, MissingFunctions::Refuse).await
 }
-#[expect(
-	clippy::too_many_lines,
-	reason = "Its statements are more than its lines used to show; it should be split"
-)]
+
 async fn verify_bound_configuration_mode(
 	db: &mut PgConnection,
 	roles: &RoleSet,
-	require_all_functions: bool,
+	missing: MissingFunctions,
 ) -> Result<BoundConfiguration> {
 	roles.validate()?;
 	let mut tx = metadata_scope(db).await?;
-	let result = async {
-		sqlx::query("SET LOCAL statement_timeout='5s'")
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query("SET LOCAL lock_timeout='2s'")
-			.execute(&mut *tx)
-			.await?;
-		let operator: bool = sqlx::query_scalar(
-			"SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,\
-			'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r \
-			WHERE r.rolname IN (current_user,session_user)",
-		)
-		.fetch_one(&mut *tx)
+	let result = check_bound_configuration(&mut tx, roles, missing).await;
+	finish(tx, result).await
+}
+
+/// The steps of [`verify_bound_configuration`], in a transaction of the caller.
+async fn check_bound_configuration(
+	db: &mut PgConnection,
+	roles: &RoleSet,
+	missing: MissingFunctions,
+) -> Result<BoundConfiguration> {
+	sqlx::query("SET LOCAL statement_timeout='5s'")
+		.execute(&mut *db)
 		.await?;
+	sqlx::query("SET LOCAL lock_timeout='2s'")
+		.execute(&mut *db)
+		.await?;
+	ensure!(
+		is_operator(db).await?,
+		"bound configuration audit requires current and session database operator \
+		authority"
+	);
+	lock_public_data(db).await?;
+	let binding =
+		sqlx::query("SELECT version,roles FROM edda_runtime.role_binding WHERE singleton")
+			.fetch_one(&mut *db)
+			.await?;
+	ensure!(
+		binding.get::<i32, _>("version") == 1
+			&& serde_json::from_value::<RoleSet>(binding.get("roles"))? == *roles,
+		"bound role identities/version do not match requested audit"
+	);
+	for (name, kind) in managed_roles(roles) {
 		ensure!(
-			operator,
-			"bound configuration audit requires current and session database operator \
-			authority"
+			safe_role(db, name, kind).await?,
+			"bound configuration references a missing role"
 		);
-		sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
-			.execute(&mut *tx)
+	}
+	for capability in ServiceCapability::ALL {
+		let role = capability.role(roles);
+		verify_capability_grants_mode(db, role, capability, role, missing).await?;
+		require_public_reads(db, role).await?;
+	}
+	for (schema, owner) in managed_schemas(roles) {
+		verify_schema_owner(db, schema, owner).await?;
+	}
+	let reader_can_log_in: bool =
+		sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
+			.bind(&roles.public_reader)
+			.fetch_one(db)
 			.await?;
-		let binding =
-			sqlx::query("SELECT version,roles FROM edda_runtime.role_binding WHERE singleton")
-				.fetch_one(&mut *tx)
+	Ok(BoundConfiguration { reader_can_log_in })
+}
+
+/// Every capability needs to read all of [`PUBLIC_READS`].
+async fn require_public_reads(db: &mut PgConnection, role: &str) -> Result<()> {
+	for relation in PUBLIC_READS.split(',') {
+		let granted: bool =
+			sqlx::query_scalar("SELECT pg_catalog.has_table_privilege($1,$2,'SELECT')")
+				.bind(role)
+				.bind(relation)
+				.fetch_one(&mut *db)
 				.await?;
 		ensure!(
-			binding.get::<i32, _>("version") == 1
-				&& serde_json::from_value::<RoleSet>(binding.get("roles"))? == *roles,
-			"bound role identities/version do not match requested audit"
+			granted,
+			"bound capability lacks a required public read grant"
 		);
-		for (name, owner, allow_login) in [
-			(&roles.catalog_owner, true, false),
-			(&roles.ingestion_owner, true, false),
-			(&roles.cache_owner, true, false),
-			(&roles.cache_runtime, false, false),
-			(&roles.importer_runtime, false, false),
-			(&roles.public_reader, false, true),
-		] {
-			ensure!(
-				safe_role(&mut tx, name, owner, allow_login).await?,
-				"bound configuration references a missing role"
-			);
-		}
-		for capability in ServiceCapability::ALL {
-			let role = capability.role(roles);
-			verify_capability_grants_mode(&mut tx, role, capability, role, require_all_functions)
-				.await?;
-			for relation in PUBLIC_READS.split(',') {
-				let granted: bool =
-					sqlx::query_scalar("SELECT pg_catalog.has_table_privilege($1,$2,'SELECT')")
-						.bind(role)
-						.bind(relation)
-						.fetch_one(&mut *tx)
-						.await?;
-				ensure!(
-					granted,
-					"bound capability lacks a required public read grant"
-				);
-			}
-		}
-		for (schema, owner) in [
-			("edda_catalog", &roles.catalog_owner),
-			("edda_read", &roles.catalog_owner),
-			("edda_retention", &roles.catalog_owner),
-			("edda_ingestion", &roles.ingestion_owner),
-			("edda_cache", &roles.cache_owner),
-		] {
-			let schema_owner: bool = sqlx::query_scalar(
-				"SELECT pg_catalog.pg_get_userbyid(nspowner)::pg_catalog.text=$2 \
-				FROM pg_catalog.pg_namespace WHERE nspname=$1",
-			)
-			.bind(schema)
-			.bind(owner)
-			.fetch_one(&mut *tx)
-			.await?;
-			ensure!(schema_owner, "managed schema has an unexpected owner");
-			let unsafe_objects: bool = sqlx::query_scalar(
-				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
-				ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m',\
-				'S','f') AND pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text<>$2) \
-				OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON \
-				n.oid=p.pronamespace WHERE n.nspname=$1 AND \
-				(pg_catalog.pg_get_userbyid(p.proowner)::pg_catalog.text<>$2 OR (p.prosecdef AND \
-				NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) setting WHERE \
-				setting~'^search_path=pg_catalog, ?pg_temp$'))))",
-			)
-			.bind(schema)
-			.bind(owner)
-			.fetch_one(&mut *tx)
-			.await?;
-			ensure!(
-				!unsafe_objects,
-				"managed table/function ownership or security-definer metadata is unsafe"
-			);
-		}
-		let reader_can_log_in: bool =
-			sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
-				.bind(&roles.public_reader)
-				.fetch_one(&mut *tx)
-				.await?;
-		Ok::<_, anyhow::Error>(BoundConfiguration { reader_can_log_in })
 	}
-	.await;
-	match result {
-		Ok(value) => {
-			tx.commit().await?;
-			Ok(value)
-		}
-		Err(error) => {
-			tx.rollback().await?;
-			Err(error)
-		}
-	}
+	Ok(())
+}
+
+/// The schema, and all tables and functions in it, must belong to `owner`.
+///
+/// A function that runs with the rights of its owner must also have a fixed search path.
+/// Otherwise its caller could make it use other tables or functions than it was written for.
+async fn verify_schema_owner(db: &mut PgConnection, schema: &str, owner: &str) -> Result<()> {
+	let schema_owner: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_get_userbyid(nspowner)::pg_catalog.text=$2 \
+		FROM pg_catalog.pg_namespace WHERE nspname=$1",
+	)
+	.bind(schema)
+	.bind(owner)
+	.fetch_one(&mut *db)
+	.await?;
+	ensure!(schema_owner, "managed schema has an unexpected owner");
+	let unsafe_objects: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c \
+			JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+			WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','S','f') \
+			AND pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text<>$2) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p \
+			JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+			WHERE n.nspname=$1 \
+			AND (pg_catalog.pg_get_userbyid(p.proowner)::pg_catalog.text<>$2 \
+				OR (p.prosecdef AND NOT EXISTS(\
+					SELECT 1 FROM pg_catalog.unnest(p.proconfig) setting \
+					WHERE setting~'^search_path=pg_catalog, ?pg_temp$'))))",
+	)
+	.bind(schema)
+	.bind(owner)
+	.fetch_one(db)
+	.await?;
+	ensure!(
+		!unsafe_objects,
+		"managed table/function ownership or security-definer metadata is unsafe"
+	);
+	Ok(())
+}
+
+fn ensure_same_roles(bound: &RoleSet, requested: &RoleSet) -> Result<()> {
+	ensure!(
+		bound == requested,
+		"role binding is immutable; changing identities requires an explicit migration"
+	);
+	Ok(())
 }
 
 /// Refuses to configure other roles than before, or roles whose rights have changed.
 async fn check_bound_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
-	let existing_binding: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL",
-	)
-	.fetch_one(&mut *db)
-	.await?;
-	if existing_binding {
-		let previous: Option<Value> =
-			sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
-				.fetch_optional(&mut *db)
-				.await?;
-		if let Some(previous) = previous {
-			ensure!(
-				serde_json::from_value::<RoleSet>(previous)? == *roles,
-				"role binding is immutable; changing identities requires an explicit migration"
-			);
-			// Initial setup deliberately closes PUBLIC access. Reconfiguration
-			// must instead refuse stale capabilities before migrations/ownership
-			// work can silently revoke and conceal them.
-			verify_bound_configuration_mode(db, roles, false).await?;
-		}
+	if let Some(bound) = public_roles(db).await? {
+		ensure_same_roles(&bound, roles)?;
+		// Initial setup deliberately closes PUBLIC access. Reconfiguration
+		// must instead refuse stale capabilities before migrations/ownership
+		// work can silently revoke and conceal them.
+		verify_bound_configuration_mode(db, roles, MissingFunctions::Accept).await?;
 	}
 	Ok(())
 }
@@ -859,10 +1101,8 @@ async fn check_commander_roles(db: &mut PgConnection, roles: &RoleSet) -> Result
 	Ok(())
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "Its statements are more than its lines used to show; it should be split"
-)]
+/// Gives the roles their rights: what the services may do, and what the owners need from
+/// each other.
 async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	for role in [
 		&roles.public_reader,
@@ -881,19 +1121,20 @@ async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	exec(
 		db,
 		format!(
-			"GRANT USAGE ON SCHEMA edda_cache TO {cache};GRANT \
-			SELECT ON {CACHE_TABLE_READS} TO {cache};GRANT \
-			INSERT ON edda_cache.demand,edda_cache.demand_key TO {cache};GRANT UPDATE(state,\
-			phase,checked_at,systems) ON edda_cache.demand TO {cache};"
+			"GRANT USAGE ON SCHEMA edda_cache TO {cache};\
+			GRANT SELECT ON {CACHE_TABLE_READS} TO {cache};\
+			GRANT INSERT ON edda_cache.demand,edda_cache.demand_key TO {cache};\
+			GRANT UPDATE(state,phase,checked_at,systems) ON edda_cache.demand TO {cache};"
 		),
 	)
 	.await?;
 	exec(
 		db,
 		format!(
-			"GRANT USAGE ON SCHEMA edda_ingestion TO {catalog_owner},{cache_owner},{cache},\
-			{importer};GRANT USAGE ON SCHEMA edda_retention TO {cache_owner},{cache},\
-			{ingestion_owner},{importer};"
+			"GRANT USAGE ON SCHEMA edda_ingestion \
+				TO {catalog_owner},{cache_owner},{cache},{importer};\
+			GRANT USAGE ON SCHEMA edda_retention \
+				TO {cache_owner},{cache},{ingestion_owner},{importer};"
 		),
 	)
 	.await?;
@@ -902,59 +1143,19 @@ async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	exec(
 		db,
 		format!(
-			"GRANT \
-			SELECT ON edda_ingestion.source_reference,edda_ingestion.source_access,\
-			edda_ingestion.source_scope,edda_ingestion.work,edda_ingestion.attempt,\
-			edda_ingestion.work_interest TO {importer};GRANT \
-			INSERT ON edda_ingestion.source_reference,edda_ingestion.source_scope TO \
-			{importer};GRANT INSERT,UPDATE ON edda_ingestion.source_access,\
-			edda_ingestion.work,edda_ingestion.attempt TO {importer};"
+			"GRANT SELECT ON edda_ingestion.source_reference,edda_ingestion.source_access,\
+				edda_ingestion.source_scope,edda_ingestion.work,edda_ingestion.attempt,\
+				edda_ingestion.work_interest TO {importer};\
+			GRANT INSERT ON edda_ingestion.source_reference,edda_ingestion.source_scope \
+				TO {importer};\
+			GRANT INSERT,UPDATE ON edda_ingestion.source_access,edda_ingestion.work,\
+				edda_ingestion.attempt TO {importer};"
 		),
 	)
 	.await?;
-	function_grants(
-		db,
-		&roles.cache_owner,
-		&[
-			"edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])",
-			"edda_retention.guard_status()",
-			"edda_retention.execute_eviction(uuid,bigint)",
-			"edda_retention.completed_eviction(pg_catalog.uuid,pg_catalog.int8)",
-			"edda_retention.invalidate_guards()",
-			"edda_retention.select_watermark_plan(\
-			pg_catalog.text,pg_catalog.int8,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,\
-			pg_catalog.int4,pg_catalog.int8,pg_catalog.int8,pg_catalog.int4,pg_catalog.float8[],\
-			pg_catalog.int8,pg_catalog.int8,pg_catalog.text)",
-			"edda_ingestion.enqueue_interest(jsonb,text,integer,timestamp with time zone)",
-			"edda_ingestion.withdraw_interests(text[])",
-			"edda_ingestion.retain_interest_jobs(text,text[])",
-			"edda_ingestion.work_states(text[])",
-			"edda_ingestion.active_lease_systems()",
-			"edda_ingestion.resource_admission(pg_catalog.int8,pg_catalog.int8,pg_catalog.int8)",
-			"edda_ingestion.watermark_resource_snapshot()",
-		],
-	)
-	.await?;
-	function_grants(
-		db,
-		&roles.catalog_owner,
-		&[
-			"edda_ingestion.catalog_import_claim(\
-			pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.text)",
-			"edda_ingestion.catalog_import_commit(pg_catalog.jsonb,pg_catalog.jsonb)",
-		],
-	)
-	.await?;
-	function_grants(
-		db,
-		&roles.ingestion_owner,
-		&[
-			"edda_catalog.import_completion_ready(\
-			pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.jsonb)",
-			"edda_catalog.prepared_manifest_usable(pg_catalog.jsonb)",
-		],
-	)
-	.await?;
+	function_grants(db, &roles.cache_owner, CACHE_OWNER_FUNCTIONS).await?;
+	function_grants(db, &roles.catalog_owner, CATALOG_OWNER_FUNCTIONS).await?;
+	function_grants(db, &roles.ingestion_owner, INGESTION_OWNER_FUNCTIONS).await?;
 	function_grants(db, &roles.cache_runtime, CACHE_RUNTIME_FUNCTIONS).await?;
 	function_grants(
 		db,
@@ -966,18 +1167,14 @@ async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	exec(
 		db,
 		format!(
-			"GRANT USAGE ON SCHEMA edda_runtime TO {cache},{importer};GRANT \
-			SELECT ON edda_runtime.role_binding TO {cache},{importer};"
+			"GRANT USAGE ON SCHEMA edda_runtime TO {cache},{importer};\
+			GRANT SELECT ON edda_runtime.role_binding TO {cache},{importer};"
 		),
 	)
-	.await?;
-	Ok(())
+	.await
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "Its statements are more than its lines used to show; it should be split"
-)]
+/// The steps of [`configure_roles`]. If one fails, the caller must undo all.
 async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	roles.validate()?;
 	check_bound_roles(db, roles).await?;
@@ -992,58 +1189,25 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	sqlx::query("SET LOCAL statement_timeout='30s'")
 		.execute(&mut *tx)
 		.await?;
-	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
-		.execute(&mut *tx)
-		.await?;
+	lock_public_data(&mut tx).await?;
 	let database: String = sqlx::query_scalar("SELECT pg_catalog.current_database()")
 		.fetch_one(&mut *tx)
 		.await?;
-	ensure!(
-		(database.starts_with("edda-") || database.starts_with("edd-"))
-			|| (database.starts_with("edda_") || database.starts_with("edd_")),
-		"the name of the database must begin with edda_, edda-, edd_ or edd-"
-	);
-	let previous: Option<Value> = sqlx::query_scalar(
+	ensure_database_name(&database)?;
+	// Another setup can have finished before this one got the lock.
+	let bound: Option<Value> = sqlx::query_scalar(
 		"SELECT roles FROM edda_runtime.role_binding WHERE singleton FOR UPDATE",
 	)
 	.fetch_optional(&mut *tx)
 	.await?;
-	if let Some(previous) = previous {
-		ensure!(
-			serde_json::from_value::<RoleSet>(previous)? == *roles,
-			"role binding is immutable; changing identities requires an explicit migration"
-		);
+	if let Some(bound) = bound {
+		ensure_same_roles(&serde_json::from_value(bound)?, roles)?;
 	}
-	for (name, owner, allow_login) in [
-		(&roles.catalog_owner, true, false),
-		(&roles.ingestion_owner, true, false),
-		(&roles.cache_owner, true, false),
-		(&roles.cache_runtime, false, false),
-		(&roles.importer_runtime, false, false),
-		(&roles.public_reader, false, true),
-	] {
-		if !safe_role(&mut tx, name, owner, allow_login).await? {
-			exec(
-				&mut tx,
-				format!(
-					"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE \
-					NOREPLICATION NOBYPASSRLS",
-					quote(name)?
-				),
-			)
-			.await?;
-		}
-	}
+	create_missing_roles(&mut tx, roles).await?;
 	// PUBLIC cannot be excluded with per-role revokes. In this dedicated DB,
 	// remove its CREATE privilege so runtime callers cannot add public objects.
 	exec(&mut tx, "REVOKE CREATE ON SCHEMA public FROM PUBLIC".into()).await?;
-	for (schema, owner) in [
-		("edda_catalog", &roles.catalog_owner),
-		("edda_read", &roles.catalog_owner),
-		("edda_retention", &roles.catalog_owner),
-		("edda_ingestion", &roles.ingestion_owner),
-		("edda_cache", &roles.cache_owner),
-	] {
+	for (schema, owner) in managed_schemas(roles) {
 		own_schema(&mut tx, schema, owner).await?;
 	}
 	grant(&mut tx, roles).await?;
@@ -1059,24 +1223,7 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	.bind(serde_json::to_value(roles)?)
 	.execute(&mut *tx)
 	.await?;
-	// All definers must be scoped NOLOGIN owners with fixed catalog-first lookup.
-	let unsafe_count: i64 = sqlx::query_scalar(
-		"SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p \
-		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
-		JOIN pg_catalog.pg_roles r ON r.oid=p.proowner \
-		WHERE n.nspname IN ('edda_catalog','edda_retention','edda_ingestion',\
-		'edda_cache') AND p.prosecdef \
-		AND (r.rolsuper OR r.rolcanlogin OR r.rolcreatedb OR r.rolcreaterole OR \
-		r.rolreplication OR r.rolbypassrls OR NOT EXISTS(SELECT 1 FROM \
-		pg_catalog.unnest(p.proconfig) setting WHERE \
-		setting~'^search_path=pg_catalog, ?pg_temp$'))",
-	)
-	.fetch_one(&mut *tx)
-	.await?;
-	ensure!(
-		unsafe_count == 0,
-		"security-definer ownership/search path audit failed"
-	);
+	refuse_unsafe_definers(&mut tx).await?;
 	tx.commit().await?;
 	Ok(json!({
 		"status":"configured",
@@ -1084,6 +1231,48 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 		"login_roles_created":false,
 		"importer_public_projection":"closed_leased_import_ports"
 	}))
+}
+
+/// Creates those of the six roles that do not exist, and checks the others.
+async fn create_missing_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
+	for (name, kind) in managed_roles(roles) {
+		if !safe_role(db, name, kind).await? {
+			exec(
+				db,
+				format!(
+					"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE \
+					NOREPLICATION NOBYPASSRLS",
+					quote(name)?
+				),
+			)
+			.await?;
+		}
+	}
+	Ok(())
+}
+
+/// All definers must be scoped NOLOGIN owners with fixed catalog-first lookup.
+///
+/// A definer is a function that runs with the rights of its owner, whoever calls it.
+async fn refuse_unsafe_definers(db: &mut PgConnection) -> Result<()> {
+	let unsafe_count: i64 = sqlx::query_scalar(
+		"SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		JOIN pg_catalog.pg_roles r ON r.oid=p.proowner \
+		WHERE n.nspname IN ('edda_catalog','edda_retention','edda_ingestion','edda_cache') \
+		AND p.prosecdef \
+		AND (r.rolsuper OR r.rolcanlogin OR r.rolcreatedb OR r.rolcreaterole \
+			OR r.rolreplication OR r.rolbypassrls \
+			OR NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) setting \
+				WHERE setting~'^search_path=pg_catalog, ?pg_temp$'))",
+	)
+	.fetch_one(db)
+	.await?;
+	ensure!(
+		unsafe_count == 0,
+		"security-definer ownership/search path audit failed"
+	);
+	Ok(())
 }
 
 /// Gives a login one capability for the public data, and creates the login if it is
@@ -1112,22 +1301,11 @@ pub async fn authorize_login(
 	capability: ServiceCapability,
 ) -> Result<Value> {
 	let mut scope = metadata_scope(db).await?;
-	match authorize_login_checked(&mut scope, login, capability).await {
-		Ok(value) => {
-			scope.commit().await?;
-			Ok(value)
-		}
-		Err(error) => {
-			scope.rollback().await?;
-			Err(error)
-		}
-	}
+	let result = authorize_login_checked(&mut scope, login, capability).await;
+	finish(scope, result).await
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "Its statements are more than its lines used to show; it should be split"
-)]
+/// The steps of [`authorize_login`]. If one fails, the caller must undo all.
 async fn authorize_login_checked(
 	db: &mut PgConnection,
 	login: &str,
@@ -1135,9 +1313,7 @@ async fn authorize_login_checked(
 ) -> Result<Value> {
 	identifier(login)?;
 	let mut tx = db.begin().await?;
-	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
-		.execute(&mut *tx)
-		.await?;
+	lock_public_data(&mut tx).await?;
 	let value: Value =
 		sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
 			.fetch_one(&mut *tx)
@@ -1147,61 +1323,27 @@ async fn authorize_login_checked(
 		!roles.names().iter().any(|r| r == login),
 		"login must be distinct from owner/capability roles"
 	);
-	let target = capability.role(&roles);
 	for owner in [
 		&roles.catalog_owner,
 		&roles.ingestion_owner,
 		&roles.cache_owner,
 	] {
 		ensure!(
-			safe_role(&mut tx, owner, true, false).await?,
+			safe_role(&mut tx, owner, RoleKind::Owner).await?,
 			"bound service owner does not exist"
 		);
 	}
+	let target = capability.role(&roles);
+	let kind = match capability {
+		ServiceCapability::Cache | ServiceCapability::Importer => RoleKind::Capability,
+		ServiceCapability::Reader => RoleKind::Reader,
+	};
 	ensure!(
-		safe_role(
-			&mut tx,
-			target,
-			false,
-			capability == ServiceCapability::Reader
-		)
-		.await?,
+		safe_role(&mut tx, target, kind).await?,
 		"bound service capability does not exist"
 	);
 	verify_capability_grants(&mut tx, target, capability, target).await?;
-	let old = sqlx::query(
-		"SELECT oid,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,\
-		rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1",
-	)
-	.bind(login)
-	.fetch_optional(&mut *tx)
-	.await?;
-	if let Some(old) = old {
-		ensure!(
-			old.get::<bool, _>("rolcanlogin")
-				&& ![
-					"rolsuper",
-					"rolcreatedb",
-					"rolcreaterole",
-					"rolreplication",
-					"rolbypassrls"
-				]
-				.iter()
-				.any(|k| old.get::<bool, _>(*k)),
-			"existing login is not restricted"
-		);
-		let unexpected: i64 = sqlx::query_scalar(
-			"SELECT pg_catalog.count(*) \
-			FROM pg_catalog.pg_auth_members m \
-			JOIN pg_catalog.pg_roles r ON r.oid=m.roleid \
-			WHERE m.member=$1 AND r.rolname<>$2",
-		)
-		.bind(old.get::<sqlx::postgres::types::Oid, _>("oid"))
-		.bind(target)
-		.fetch_one(&mut *tx)
-		.await?;
-		ensure!(unexpected == 0, "existing login has unrelated capabilities");
-	} else {
+	if !safe_login(&mut tx, login, target).await? {
 		exec(
 			&mut tx,
 			format!(
@@ -1218,21 +1360,7 @@ async fn authorize_login_checked(
 	)
 	.await?;
 	verify_capability_grants(&mut tx, login, capability, target).await?;
-	let database: String = sqlx::query_scalar("SELECT pg_catalog.current_database()")
-		.fetch_one(&mut *tx)
-		.await?;
-	let database = database.replace('"', "\"\"");
-	exec(
-		&mut tx,
-		format!(
-			"ALTER ROLE {} IN DATABASE \"{database}\" \
-			SET statement_timeout='5s';ALTER ROLE {} IN DATABASE \"{database}\" \
-			SET lock_timeout='2s'",
-			quote(login)?,
-			quote(login)?
-		),
-	)
-	.await?;
+	limit_login(&mut tx, login).await?;
 	tx.commit().await?;
 	Ok(json!({
 		"login":login,
@@ -1240,20 +1368,69 @@ async fn authorize_login_checked(
 		"credentials":"use existing PostgreSQL authentication; no password was created or exposed"
 	}))
 }
+
+/// Whether a login exists. Refuses one that cannot log in, that has more power than a
+/// service needs, or that is a member of another role than `target`.
+async fn safe_login(db: &mut PgConnection, login: &str, target: &str) -> Result<bool> {
+	let existing = sqlx::query(
+		"SELECT oid,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,\
+		rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1",
+	)
+	.bind(login)
+	.fetch_optional(&mut *db)
+	.await?;
+	let Some(existing) = existing else {
+		return Ok(false);
+	};
+	ensure!(
+		existing.get::<bool, _>("rolcanlogin")
+			&& ![
+				"rolsuper",
+				"rolcreatedb",
+				"rolcreaterole",
+				"rolreplication",
+				"rolbypassrls"
+			]
+			.iter()
+			.any(|attribute| existing.get::<bool, _>(*attribute)),
+		"existing login is not restricted"
+	);
+	let unexpected: i64 = sqlx::query_scalar(
+		"SELECT pg_catalog.count(*) \
+		FROM pg_catalog.pg_auth_members m \
+		JOIN pg_catalog.pg_roles r ON r.oid=m.roleid \
+		WHERE m.member=$1 AND r.rolname<>$2",
+	)
+	.bind(existing.get::<sqlx::postgres::types::Oid, _>("oid"))
+	.bind(target)
+	.fetch_one(db)
+	.await?;
+	ensure!(unexpected == 0, "existing login has unrelated capabilities");
+	Ok(true)
+}
+
+/// Limits how long the statements of a login may run and wait for locks in this database.
+async fn limit_login(db: &mut PgConnection, login: &str) -> Result<()> {
+	let database: String = sqlx::query_scalar("SELECT pg_catalog.current_database()")
+		.fetch_one(&mut *db)
+		.await?;
+	let database = database.replace('"', "\"\"");
+	exec(
+		db,
+		format!(
+			"ALTER ROLE {} IN DATABASE \"{database}\" SET statement_timeout='5s';\
+			ALTER ROLE {} IN DATABASE \"{database}\" SET lock_timeout='2s'",
+			quote(login)?,
+			quote(login)?
+		),
+	)
+	.await
+}
+
 async fn verify_service(db: &mut PgConnection, capability: ServiceCapability) -> Result<()> {
 	let mut scope = metadata_scope(db).await?;
-	match verify_service_checked(&mut scope, capability).await {
-		Ok(()) => {
-			scope.commit().await?;
-			Ok(())
-		}
-		Err(error) => {
-			// Restore transaction-local metadata settings before returning a
-			// reusable connection, including when verification itself failed.
-			scope.rollback().await?;
-			Err(error)
-		}
-	}
+	let result = verify_service_checked(&mut scope, capability).await;
+	finish(scope, result).await
 }
 
 async fn verify_service_checked(
@@ -1306,7 +1483,7 @@ async fn verify_service_checked(
 			.await?;
 	ensure!(member, "database login lacks bound service capability");
 	ensure!(
-		safe_role(db, target, false, false).await?,
+		safe_role(db, target, RoleKind::Capability).await?,
 		"bound service capability does not exist"
 	);
 	// NOINHERIT membership can hide grants from current_user while SET ROLE
@@ -1338,7 +1515,7 @@ async fn verify_service_checked(
 		&roles.cache_owner,
 	] {
 		ensure!(
-			safe_role(db, owner, true, false).await?,
+			safe_role(db, owner, RoleKind::Owner).await?,
 			"bound service owner does not exist"
 		);
 		let inherited: bool =

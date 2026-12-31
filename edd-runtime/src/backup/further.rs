@@ -2,10 +2,13 @@
 //! manifest's own fields, as in a bundle that holds only one. Each further one has
 //! its own archive, which is quarantined after a restore until its own rebind.
 use super::{
-	BackupLimits, BackupSnapshot, CommanderServiceConnect, Context, Deserialize, Entry, File, Path,
+	BackupLimits, BackupSnapshot, CommanderServiceConnect, Context, Deserialize, File, Path,
 	PathBuf, PgConnection, Result, RoleSet, Serialize, Write, archive_lock, commander_role_audit,
-	commander_snapshot, companion, ensure, files, fs, parent, service_connect, tools::Endpoint,
-	validate_entries, verify_copied_commander,
+	commander_snapshot, companion, companion_of, ensure, files, fs,
+	manifest::{Entry, validate_entries},
+	parent, service_connect,
+	tools::Endpoint,
+	verify_copied_commander,
 };
 use edd_commander::EnrolledCommander;
 use edd_domain::CommanderId;
@@ -32,14 +35,6 @@ pub(super) struct Further {
 	companion: Option<companion::Snapshot>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	source_service_connect: Option<CommanderServiceConnect>,
-}
-
-fn companion_of(
-	path: &Path,
-	limits: &BackupLimits,
-	commander: &BackupSnapshot,
-) -> Result<Option<companion::Snapshot>> {
-	companion::snapshot(path, limits, Some(commander.profile.collector_id.as_str()))
 }
 
 /// Says in an error whose archive or rows it is about.
@@ -93,7 +88,7 @@ impl Further {
 			"commander manifest/marker authority differs"
 		);
 		ensure!(
-			companion_of(&path, limits, &self.commander)? == self.companion,
+			companion_of(&path, limits, Some(&self.commander))? == self.companion,
 			"companion authority differs from explicit manifest"
 		);
 		Ok(())
@@ -179,7 +174,7 @@ impl<'a> Source<'a> {
 		};
 		commander_role_audit(db, &commander).await?;
 		let further = Further {
-			companion: companion_of(self.path, limits, &commander)?,
+			companion: companion_of(self.path, limits, Some(&commander))?,
 			commander,
 			archive: Vec::new(),
 			source_service_connect: self.authorization.cloned(),
@@ -197,7 +192,7 @@ impl<'a> Source<'a> {
 		let target = bundle.join(further.folder());
 		further.archive = files::copy_archive(self.path, &target, limits, true)?;
 		ensure!(
-			companion_of(&target, limits, &further.commander)? == further.companion,
+			companion_of(&target, limits, Some(&further.commander))? == further.companion,
 			"copied companion authority differs from source"
 		);
 		verify_copied_commander(db, &target, limits, &further.commander, backup_id).await
@@ -206,7 +201,7 @@ impl<'a> Source<'a> {
 	pub(super) fn verify_unchanged(&self, further: &Further, limits: &BackupLimits) -> Result<()> {
 		files::verify_archive(self.path, &further.archive, limits, true)?;
 		ensure!(
-			companion_of(self.path, limits, &further.commander)? == further.companion,
+			companion_of(self.path, limits, Some(&further.commander))? == further.companion,
 			"source companion authority changed during capture"
 		);
 		Ok(())
@@ -243,7 +238,7 @@ impl<'a> Target<'a> {
 			"raw backup changed while preparing restore"
 		);
 		ensure!(
-			companion_of(&raw, limits, &further.commander)? == further.companion,
+			companion_of(&raw, limits, Some(&further.commander))? == further.companion,
 			"companion authority changed while preparing restore"
 		);
 		let lock = files::private_file(&raw.join("store.lock"))?;
@@ -294,7 +289,7 @@ impl<'a> Target<'a> {
 		commander_role_audit(db, expected).await?;
 		files::verify_marked_archive(self.path, &self.further.archive, limits, true)?;
 		ensure!(
-			companion_of(self.path, limits, expected)? == self.further.companion,
+			companion_of(self.path, limits, Some(expected))? == self.further.companion,
 			"restored companion authority differs from backup"
 		);
 		Ok(())

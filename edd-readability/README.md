@@ -40,7 +40,8 @@ of both and is easy to read.
 
 A part is a row of neighboring statements with variables that nothing outside of it uses.
 As a function of its own, it takes them out of the way of the reader. The report lists what
-it would need (its arguments), what it would give back (its result), and what only it uses:
+it would need (its arguments), what it would give back (its result), and what only it uses.
+This is what it said about a function that was split later:
 
 ```text
 edd-runtime/src/backup.rs:618 backup

@@ -1,7 +1,7 @@
 //! Separate latest-file authority; never part of journal replay or SQL reduction.
 use super::{
-	BackupLimits, Context, Deserialize, Path, Read, Result, Serialize, Value, digest, ensure,
-	files, fs, malformed,
+	BackupLimits, Context, Deserialize, Path, Result, Serialize, Value, digest, ensure, files, fs,
+	malformed,
 };
 use edd_journal_protocol::expeditions::{EXPEDITIONS_FILE, Expeditions, MAX_EXPEDITIONS_BYTES};
 use edd_journal_protocol::route_history::{
@@ -10,6 +10,7 @@ use edd_journal_protocol::route_history::{
 };
 use edd_journal_protocol::{CompanionSnapshot, MAX_BATCH_BYTES, valid_companion_name};
 use sha2::{Digest, Sha256};
+use std::io::Read;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

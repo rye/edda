@@ -816,8 +816,8 @@ pub(crate) async fn metadata_scope(
 	Ok(tx)
 }
 
-/// Ends a transaction of [`metadata_scope`]: keeps the changes if the work in it succeeded,
-/// and undoes them otherwise.
+/// Ends a transaction, such as one of [`metadata_scope`]: keeps the changes if the work in it
+/// succeeded, and undoes them otherwise.
 ///
 /// Returns the result of the work, or the error of ending the transaction. It waits for the
 /// rollback, because the caller can use the connection again. The rollback also restores

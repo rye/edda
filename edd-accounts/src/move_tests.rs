@@ -26,6 +26,10 @@ async fn code(browser: &mut Browser) -> Result<String> {
 
 #[tokio::test]
 #[ignore = "disposable PostgreSQL database"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn an_account_moves_to_a_new_domain_with_its_passkey() -> Result<()> {
 	let mut fixture = Fixture::new().await?;
 	let site = Site {
@@ -75,7 +79,10 @@ async fn an_account_moves_to_a_new_domain_with_its_passkey() -> Result<()> {
 		.await?;
 	assert!(refused.is(StatusCode::GONE, "link_invalid"));
 	let lifetime: Vec<i32> = fixture
-		.column("SELECT extract(epoch FROM expires_at - created_at)::integer FROM edd_account.link")
+		.column(
+			"SELECT extract(epoch FROM expires_at - created_at)::integer \
+			FROM edd_account.link",
+		)
 		.await?;
 	assert_eq!(lifetime, [60]);
 	fixture

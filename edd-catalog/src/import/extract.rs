@@ -280,7 +280,8 @@ impl<'a> Import<'a> {
 		if extract.quarantine.is_some() {
 			ensure!(
 				sqlx::query_scalar::<_, bool>(
-					"SELECT EXISTS(SELECT 1 FROM edda_catalog.schema_migration WHERE version=34)"
+					"SELECT EXISTS(SELECT 1 FROM edda_catalog.schema_migration WHERE \
+					version=34)"
 				)
 				.fetch_one(&mut *db)
 				.await?,
@@ -297,8 +298,23 @@ impl<'a> Import<'a> {
 			..
 		} = extract;
 		// Preserve pre-revision artifact references while separating future parser runs.
-		let prior: Option<String> = sqlx::query_scalar("SELECT artifact_key FROM edda_catalog.source_artifact WHERE provider=$1 AND source_sha256=$2 AND output_sha256=$3 AND normalizer_revision=$4 AND source_snapshot_key=$5 AND (SELECT jsonb_agg(v ORDER BY v) FROM (SELECT DISTINCT v FROM jsonb_array_elements(coalesce(manifest->'projection_families','[\"system\",\"body\"]'::jsonb)) v) family_set)=$6 ORDER BY artifact_key LIMIT 1")
-			.bind(provider).bind(source).bind(output).bind(revision).bind(snapshot).bind(families).fetch_optional(&mut *db).await?;
+		let prior: Option<String> = sqlx::query_scalar(
+			"SELECT artifact_key FROM edda_catalog.source_artifact \
+			WHERE provider=$1 AND source_sha256=$2 AND output_sha256=$3 \
+			AND normalizer_revision=$4 AND source_snapshot_key=$5 \
+			AND (SELECT jsonb_agg(v ORDER BY v) FROM (SELECT DISTINCT v FROM \
+			jsonb_array_elements(coalesce(manifest->'projection_families',\
+			'[\"system\",\"body\"]'::jsonb)) v) family_set)=$6 \
+			ORDER BY artifact_key LIMIT 1",
+		)
+		.bind(provider)
+		.bind(source)
+		.bind(output)
+		.bind(revision)
+		.bind(snapshot)
+		.bind(families)
+		.fetch_optional(&mut *db)
+		.await?;
 		let already_loaded = prior.is_some();
 		let key = prior.unwrap_or_else(|| {
 			format!(
@@ -310,8 +326,21 @@ impl<'a> Import<'a> {
 		});
 		let generation = increment_catalog_generation(catalog_generation(db).await?)?;
 		if !already_loaded {
-			sqlx::query("INSERT INTO edda_catalog.source_artifact(artifact_key,provider,source_sha256,output_sha256,manifest,coverage_status,normalizer_revision,source_snapshot_key) VALUES($1,$2,$3,$4,edda_catalog.public_source_manifest($5),'partial',$6,$7)")
-				.bind(&key).bind(provider).bind(source).bind(output).bind(Json(&extract.manifest)).bind(revision).bind(snapshot).execute(&mut *db).await?;
+			sqlx::query(
+				"INSERT INTO edda_catalog.source_artifact(artifact_key,provider,\
+				source_sha256,output_sha256,manifest,coverage_status,normalizer_revision,\
+				source_snapshot_key) \
+				VALUES($1,$2,$3,$4,edda_catalog.public_source_manifest($5),'partial',$6,$7)",
+			)
+			.bind(&key)
+			.bind(provider)
+			.bind(source)
+			.bind(output)
+			.bind(Json(&extract.manifest))
+			.bind(revision)
+			.bind(snapshot)
+			.execute(&mut *db)
+			.await?;
 		}
 		Ok(Self {
 			extract,
@@ -396,8 +425,19 @@ impl<'a> Import<'a> {
 		if !self.already_loaded || matches!(self.mode, Mode::Reconcile) {
 			return Ok(EarlierImport::None);
 		}
-		let retained = sqlx::query("SELECT count(*) AS tiers,coalesce(bool_or(c.status='evicted'),false) AS evicted,coalesce(bool_or(c.selection_policy='legacy-exact-source-system-v1'),false) AS legacy FROM edda_catalog.source_system_coverage c JOIN edda_catalog.system_catalog s ON s.id=c.system_id WHERE c.artifact_key=$1 AND s.system_address=($2::text)::numeric AND c.tier=$3")
-			.bind(&self.key).bind(address.to_string()).bind(self.tier.as_str()).fetch_one(db).await?;
+		let retained = sqlx::query(
+			"SELECT count(*) AS tiers,coalesce(bool_or(c.status='evicted'),false) AS evicted,\
+			coalesce(bool_or(c.selection_policy='legacy-exact-source-system-v1'),false) \
+			AS legacy FROM edda_catalog.source_system_coverage c \
+			JOIN edda_catalog.system_catalog s ON s.id=c.system_id \
+			WHERE c.artifact_key=$1 \
+			AND s.system_address=($2::text)::numeric AND c.tier=$3",
+		)
+		.bind(&self.key)
+		.bind(address.to_string())
+		.bind(self.tier.as_str())
+		.fetch_one(db)
+		.await?;
 		Ok(if retained.get("evicted") {
 			EarlierImport::Evicted
 		} else if retained.get::<i64, _>("tiers") > 0 && !retained.get::<bool, _>("legacy") {
@@ -416,10 +456,26 @@ impl<'a> Import<'a> {
 		record: &Value,
 		original: &Value,
 	) -> Result<()> {
-		let id: i64 = sqlx::query_scalar("INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) VALUES(($1::text)::numeric,$2) ON CONFLICT(system_address) DO UPDATE SET system_address=EXCLUDED.system_address RETURNING id")
-			.bind(address.to_string()).bind(&system.name).fetch_one(&mut *db).await?;
-		sqlx::query("INSERT INTO edda_catalog.system_name_alias(system_id,normalized_name,observed_name,artifact_key) VALUES($1,lower($2),$2,$3) ON CONFLICT DO NOTHING")
-			.bind(id).bind(&system.name).bind(&self.key).execute(&mut *db).await?;
+		let id: i64 = sqlx::query_scalar(
+			"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) \
+			VALUES(($1::text)::numeric,$2) ON CONFLICT(system_address) \
+			DO UPDATE SET system_address=EXCLUDED.system_address \
+			RETURNING id",
+		)
+		.bind(address.to_string())
+		.bind(&system.name)
+		.fetch_one(&mut *db)
+		.await?;
+		sqlx::query(
+			"INSERT INTO edda_catalog.system_name_alias(system_id,normalized_name,\
+			observed_name,artifact_key) VALUES($1,lower($2),$2,$3) \
+			ON CONFLICT DO NOTHING",
+		)
+		.bind(id)
+		.bind(&system.name)
+		.bind(&self.key)
+		.execute(&mut *db)
+		.await?;
 		identity::record_system(db, &self.key, id, &system).await?;
 		identity::resolve_quarantine(db, &self.key, record, id, None).await?;
 
@@ -450,8 +506,25 @@ impl<'a> Import<'a> {
 		for body in &bodies {
 			self.merge_body(db, id, body).await?;
 		}
-		sqlx::query("INSERT INTO edda_catalog.body_parent_observation(artifact_key,system_id,child_body_id,depth,parent_kind,parent_game_body_id,parent_body_id) SELECT o.artifact_key,b.system_id,b.id,p.ordinality::integer-1,e.key,e.value::numeric,parent.id FROM edda_catalog.body_observation o JOIN edda_catalog.body_catalog b ON b.id=o.body_id CROSS JOIN LATERAL jsonb_array_elements(o.source_parent_chain) WITH ORDINALITY p(value,ordinality) CROSS JOIN LATERAL jsonb_each_text(p.value) e(key,value) LEFT JOIN edda_catalog.body_catalog parent ON parent.system_id=b.system_id AND parent.game_body_id::numeric=e.value::numeric WHERE o.artifact_key=$1 AND b.system_id=$2 ON CONFLICT DO NOTHING")
-			.bind(&self.key).bind(id).execute(&mut *db).await?;
+		sqlx::query(
+			"INSERT INTO edda_catalog.body_parent_observation(artifact_key,system_id,\
+			child_body_id,depth,parent_kind,parent_game_body_id,parent_body_id) \
+			SELECT o.artifact_key,b.system_id,b.id,p.ordinality::integer-1,e.key,\
+			e.value::numeric,parent.id \
+			FROM edda_catalog.body_observation o \
+			JOIN edda_catalog.body_catalog b ON b.id=o.body_id \
+			CROSS JOIN LATERAL jsonb_array_elements(o.source_parent_chain) WITH ORDINALITY \
+			p(value,ordinality) \
+			CROSS JOIN LATERAL jsonb_each_text(p.value) e(key,value) \
+			LEFT JOIN edda_catalog.body_catalog parent ON parent.system_id=b.system_id \
+			AND parent.game_body_id::numeric=e.value::numeric \
+			WHERE o.artifact_key=$1 AND b.system_id=$2 \
+			ON CONFLICT DO NOTHING",
+		)
+		.bind(&self.key)
+		.bind(id)
+		.execute(&mut *db)
+		.await?;
 		let position_observed_at = system.position_ly.and(system.observed_at.as_deref());
 		coverage::record(
 			db,
@@ -521,6 +594,10 @@ impl<'a> Import<'a> {
 		Ok(identified)
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Its statements are more than its lines used to show; it should be split"
+	)]
 	async fn merge_body(
 		&self,
 		db: &mut PgConnection,
@@ -556,8 +633,15 @@ impl<'a> Import<'a> {
 			!body.name.is_empty() && body.name.len() <= 512,
 			"invalid public body name"
 		);
-		sqlx::query("INSERT INTO edda_catalog.body_name_alias(body_id,observed_name,artifact_key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
-			.bind(id).bind(&body.name).bind(&self.key).execute(&mut *db).await?;
+		sqlx::query(
+			"INSERT INTO edda_catalog.body_name_alias(body_id,observed_name,artifact_key) \
+			VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+		)
+		.bind(id)
+		.bind(&body.name)
+		.bind(&self.key)
+		.execute(&mut *db)
+		.await?;
 		identity::record_body(db, &self.key, system, id, &self.extract.provider, body).await?;
 		identity::resolve_quarantine(db, &self.key, admitted, system, Some(id)).await?;
 		let parents = body
@@ -566,16 +650,59 @@ impl<'a> Import<'a> {
 			.map(serde_json::to_value)
 			.transpose()?
 			.map(Json);
-		sqlx::query("INSERT INTO edda_catalog.body_observation(artifact_key,body_id,observed_name,landable,arrival_distance_ls,temperature_k,observed_at,source_parent_chain,materials_supplied,body_type,sub_type,materials_retained,normalized_body_sha256) VALUES($1,$2,$3,$4,$5,$6,($7::text)::timestamptz,$8,$9,$10,$11,$12,encode(sha256(convert_to('normalized-body-v1:'||edda_retention.import_body_shape($13::jsonb,'body_materials')::text,'UTF8')),'hex')) ON CONFLICT(artifact_key,body_id) DO UPDATE SET normalized_body_sha256=COALESCE(edda_catalog.body_observation.normalized_body_sha256,EXCLUDED.normalized_body_sha256),materials_retained=edda_catalog.body_observation.materials_retained OR EXCLUDED.materials_retained,materials_supplied=CASE WHEN EXCLUDED.materials_retained THEN EXCLUDED.materials_supplied ELSE edda_catalog.body_observation.materials_supplied END,body_type=COALESCE(edda_catalog.body_observation.body_type,EXCLUDED.body_type),sub_type=COALESCE(edda_catalog.body_observation.sub_type,EXCLUDED.sub_type) WHERE edda_catalog.body_observation.normalized_body_sha256 IS NULL OR NOT edda_catalog.body_observation.materials_retained OR edda_catalog.body_observation.body_type IS NULL OR edda_catalog.body_observation.sub_type IS NULL")
-			.bind(&self.key).bind(id).bind(&body.name).bind(body.landable).bind(body.arrival_distance_ls.map(edd_domain::ArrivalDistanceLs::get)).bind(body.surface_temperature_k.map(edd_domain::TemperatureK::get)).bind(&body.observed_at).bind(parents).bind(body.material_percent.is_some()).bind(&body.body_type).bind(&body.sub_type).bind(self.tier==DetailTier::BodyMaterials).bind(complete).execute(&mut *db).await?;
+		sqlx::query(
+			"INSERT INTO edda_catalog.body_observation(artifact_key,body_id,observed_name,\
+			landable,arrival_distance_ls,temperature_k,observed_at,source_parent_chain,\
+			materials_supplied,body_type,sub_type,materials_retained,normalized_body_sha256) \
+			VALUES($1,$2,$3,$4,$5,$6,($7::text)::timestamptz,$8,$9,$10,$11,$12,\
+			encode(sha256(convert_to('normalized-body-v1:'||edda_retention.import_body_shape($13::jsonb,\
+			'body_materials')::text,'UTF8')),'hex')) ON CONFLICT(artifact_key,body_id) \
+			DO UPDATE SET \
+			normalized_body_sha256=COALESCE(edda_catalog.body_observation.normalized_body_sha256,\
+			EXCLUDED.normalized_body_sha256),\
+			materials_retained=edda_catalog.body_observation.materials_retained \
+			OR EXCLUDED.materials_retained,materials_supplied=CASE WHEN \
+			EXCLUDED.materials_retained THEN EXCLUDED.materials_supplied ELSE \
+			edda_catalog.body_observation.materials_supplied END,\
+			body_type=COALESCE(edda_catalog.body_observation.body_type,EXCLUDED.body_type),\
+			sub_type=COALESCE(edda_catalog.body_observation.sub_type,EXCLUDED.sub_type) \
+			WHERE edda_catalog.body_observation.normalized_body_sha256 IS NULL \
+			OR NOT edda_catalog.body_observation.materials_retained \
+			OR edda_catalog.body_observation.body_type IS NULL \
+			OR edda_catalog.body_observation.sub_type IS NULL",
+		)
+		.bind(&self.key)
+		.bind(id)
+		.bind(&body.name)
+		.bind(body.landable)
+		.bind(
+			body.arrival_distance_ls
+				.map(edd_domain::ArrivalDistanceLs::get),
+		)
+		.bind(
+			body.surface_temperature_k
+				.map(edd_domain::TemperatureK::get),
+		)
+		.bind(&body.observed_at)
+		.bind(parents)
+		.bind(body.material_percent.is_some())
+		.bind(&body.body_type)
+		.bind(&body.sub_type)
+		.bind(self.tier == DetailTier::BodyMaterials)
+		.bind(complete)
+		.execute(&mut *db)
+		.await?;
 		for (material, percent) in body.material_percent.iter().flatten() {
 			let statement = if edd_domain::MaterialKey::new(material)?
 				.raw_grade()
 				.is_some()
 			{
-				"INSERT INTO edda_catalog.body_material_observation VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING"
+				"INSERT INTO edda_catalog.body_material_observation \
+				VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING"
 			} else {
-				"INSERT INTO edda_catalog.unresolved_material_observation(artifact_key,body_id,provider_material_key,percent) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING"
+				"INSERT INTO edda_catalog.unresolved_material_observation(artifact_key,\
+				body_id,provider_material_key,percent) VALUES($1,$2,$3,$4) \
+				ON CONFLICT DO NOTHING"
 			};
 			sqlx::query(statement)
 				.bind(&self.key)
@@ -609,8 +736,16 @@ impl<'a> Import<'a> {
 				.execute(&mut *db)
 				.await?;
 		}
-		let pending = sqlx::query("SELECT count(*) FILTER(WHERE entity_kind='system' AND resolved_system_id IS NULL) AS systems,count(*) FILTER(WHERE entity_kind='body' AND resolved_body_id IS NULL) AS bodies FROM edda_catalog.unresolved_public_entity WHERE artifact_key=$1")
-			.bind(&self.key).fetch_one(&mut *db).await?;
+		let pending = sqlx::query(
+			"SELECT count(*) FILTER(WHERE entity_kind='system' AND resolved_system_id IS \
+			NULL) AS systems,count(*) FILTER(WHERE entity_kind='body' AND resolved_body_id \
+			IS NULL) AS bodies \
+			FROM edda_catalog.unresolved_public_entity \
+			WHERE artifact_key=$1",
+		)
+		.bind(&self.key)
+		.fetch_one(&mut *db)
+		.await?;
 		let unresolved_systems = u64::try_from(pending.get::<i64, _>("systems"))?;
 		let unresolved_bodies = u64::try_from(pending.get::<i64, _>("bodies"))?;
 		if !self.already_loaded

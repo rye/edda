@@ -85,15 +85,34 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 	let bodies = raw.join("bodies.json");
 	fs::write(
 		&public,
-		serde_json::to_vec(
-			&json!({"id64":u64::MAX,"id":7,"name":"Synthetic EDSM","coords":{"x":-1,"y":2,"z":3},"date":"2099-01-02T03:04:05Z"}),
-		)?,
+		serde_json::to_vec(&json!({
+			"id64":u64::MAX,
+			"id":7,
+			"name":"Synthetic EDSM",
+			"coords":{"x":-1,"y":2,"z":3},
+			"date":"2099-01-02T03:04:05Z"
+		}))?,
 	)?;
 	fs::write(
 		&bodies,
-		serde_json::to_vec(
-			&json!({"id64":u64::MAX,"id":7,"name":"Synthetic EDSM","date":"2099-02-03T04:05:06Z","bodies":[{"id":700,"bodyId":1,"name":"Synthetic EDSM 1","distanceToArrival":42.5,"surfaceTemperature":150,"parents":[],"materials":{"Polonium":1.25},"updateTime":"2026-10-25T06:00:00Z"}]}),
-		)?,
+		serde_json::to_vec(&json!({
+			"id64":u64::MAX,
+			"id":7,
+			"name":"Synthetic EDSM",
+			"date":"2099-02-03T04:05:06Z",
+			"bodies":[
+				{
+					"id":700,
+					"bodyId":1,
+					"name":"Synthetic EDSM 1",
+					"distanceToArrival":42.5,
+					"surfaceTemperature":150,
+					"parents":[],
+					"materials":{"Polonium":1.25},
+					"updateTime":"2026-10-25T06:00:00Z"
+				}
+			]
+		}))?,
 	)?;
 	let modern = resources.policy.source_root.join("edsm5");
 	let staging = resources.policy.staging_root.join("edsm5-stage");
@@ -201,7 +220,14 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 	for path in &legacy {
 		edd_catalog::load_extract(&mut admin, path).await?;
 	}
-	let before:(i64,i64)=sqlx::query_as("SELECT s.id,b.id FROM edda_catalog.system_catalog s JOIN edda_catalog.body_catalog b ON b.system_id=s.id WHERE s.system_address=18446744073709551615 AND b.game_body_id=1").fetch_one(&mut admin).await?;
+	let before: (i64, i64) = sqlx::query_as(
+		"SELECT s.id,b.id FROM edda_catalog.system_catalog s \
+		JOIN edda_catalog.body_catalog b ON b.system_id=s.id \
+		WHERE s.system_address=18446744073709551615 \
+		AND b.game_body_id=1",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	let login = format!("{}_edsm5", database.name());
 	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
@@ -238,7 +264,14 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		.fetch_one(&mut admin)
 		.await?;
 	ensure!(waiting == "waiting_for_source");
-	let available:Vec<i32>=sqlx::query_scalar("SELECT s.normalizer_revision FROM edda_ingestion.source_reference s JOIN edda_ingestion.source_access a ON a.source_id=s.id WHERE a.state='available' ORDER BY s.normalizer_revision").fetch_all(&mut admin).await?;
+	let available: Vec<i32> = sqlx::query_scalar(
+		"SELECT s.normalizer_revision \
+		FROM edda_ingestion.source_reference s \
+		JOIN edda_ingestion.source_access a ON a.source_id=s.id \
+		WHERE a.state='available' ORDER BY s.normalizer_revision",
+	)
+	.fetch_all(&mut admin)
+	.await?;
 	ensure!(
 		available
 			== (1..i32::try_from(required_revision).expect("bounded fixture value"))
@@ -250,18 +283,32 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		.context("valid EDSM5 did not wake source-waiting work")?;
 	ensure!(lease.source_id == prepared[modern_index].id() && lease.job_id == job);
 	edd_ingestion::finish(&mut importer, &lease).await?;
-	let after:(i64,i64)=sqlx::query_as("SELECT s.id,b.id FROM edda_catalog.system_catalog s JOIN edda_catalog.body_catalog b ON b.system_id=s.id WHERE s.system_address=18446744073709551615 AND b.game_body_id=1").fetch_one(&mut admin).await?;
+	let after: (i64, i64) = sqlx::query_as(
+		"SELECT s.id,b.id FROM edda_catalog.system_catalog s \
+		JOIN edda_catalog.body_catalog b ON b.system_id=s.id \
+		WHERE s.system_address=18446744073709551615 \
+		AND b.game_body_id=1",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		before == after,
 		"revision activation changed permanent identities"
 	);
-	let revisions:Vec<i32>=sqlx::query_scalar("SELECT normalizer_revision FROM edda_catalog.source_artifact WHERE provider='edsm' ORDER BY normalizer_revision").fetch_all(&mut admin).await?;
+	let revisions: Vec<i32> = sqlx::query_scalar(
+		"SELECT normalizer_revision \
+		FROM edda_catalog.source_artifact WHERE provider='edsm' \
+		ORDER BY normalizer_revision",
+	)
+	.fetch_all(&mut admin)
+	.await?;
 	let expected = (1..i32::try_from(required_revision).expect("bounded fixture value"))
 		.chain([5])
 		.collect::<Vec<_>>();
 	ensure!(revisions == expected);
 	let selected: i32 = sqlx::query_scalar(
-		"SELECT o.normalizer_revision FROM edda_read.latest_body_observation o WHERE o.body_id=$1",
+		"SELECT o.normalizer_revision \
+		FROM edda_read.latest_body_observation o WHERE o.body_id=$1",
 	)
 	.bind(before.1)
 	.fetch_one(&mut admin)
@@ -291,7 +338,9 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 				&& manifest.get("center").is_none())
 	);
 	let stored: Vec<i32> = sqlx::query_scalar(
-		"SELECT normalizer_revision FROM edda_ingestion.source_reference ORDER BY normalizer_revision",
+		"SELECT normalizer_revision \
+		FROM edda_ingestion.source_reference \
+		ORDER BY normalizer_revision",
 	)
 	.fetch_all(&mut admin)
 	.await?;
@@ -317,7 +366,15 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 				&& scope["unknown_observation_times"] == 1
 				&& scope["earliest_observed_at"].is_null())
 	);
-	let old_times:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_identity_observation o JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE a.provider='edsm' AND a.normalizer_revision<5 AND o.observed_at IS NOT NULL").fetch_one(&mut admin).await?;
+	let old_times: i64 = sqlx::query_scalar(
+		"SELECT count(*) \
+		FROM edda_catalog.system_identity_observation o \
+		JOIN edda_catalog.source_artifact a USING(artifact_key) \
+		WHERE a.provider='edsm' AND a.normalizer_revision<5 \
+		AND o.observed_at IS NOT NULL",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(old_times == i64::from(required_revision - 1));
 	if required_revision == 5 {
 		let coordinate_request = Request {

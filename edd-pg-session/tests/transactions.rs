@@ -103,7 +103,15 @@ async fn idle_and_typed_guards_preserve_transaction_ownership_without_global_xid
 			== 0,
 		"session guard committed the caller's work"
 	);
-	sqlx::raw_sql("CREATE SCHEMA edd_probe;CREATE FUNCTION edd_probe.mask(text,text) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $$ BEGIN RAISE EXCEPTION 'caller operator was evaluated';END $$;CREATE OPERATOR edd_probe.= (LEFTARG=pg_catalog.text,RIGHTARG=pg_catalog.text,FUNCTION=edd_probe.mask)").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA edd_probe;CREATE FUNCTION edd_probe.mask(text,text) RETURNS \
+		boolean LANGUAGE plpgsql \
+		SET search_path=pg_catalog AS $$ BEGIN RAISE EXCEPTION \
+		'caller operator was evaluated';END $$;CREATE OPERATOR edd_probe.= \
+		(LEFTARG=pg_catalog.text,RIGHTARG=pg_catalog.text,FUNCTION=edd_probe.mask)",
+	)
+	.execute(&mut db)
+	.await?;
 	sqlx::query("SET search_path=edd_probe,pg_catalog")
 		.execute(&mut db)
 		.await?;

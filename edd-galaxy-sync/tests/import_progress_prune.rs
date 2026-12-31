@@ -178,7 +178,8 @@ async fn append_during_prune(
 	tokio::time::timeout(Duration::from_secs(20), async {
 		loop {
 			let waiting: i64 = sqlx::query_scalar(
-				"SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+				"SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' \
+				AND NOT granted",
 			)
 			.fetch_one(&mut *db)
 			.await?;

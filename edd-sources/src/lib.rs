@@ -395,7 +395,11 @@ mod tests {
 	#[test]
 	fn provider_only_identities_remain_unresolved_and_never_use_names_as_keys() {
 		let public = json!({"id":7,"name":"Same Name","coords":{"x":1,"y":2,"z":3}});
-		let bodies = json!({"id":7,"name":"Same Name","bodies":[{"id":88,"name":"Same Name 1","isLandable":true}]});
+		let bodies = json!({
+			"id":7,
+			"name":"Same Name",
+			"bodies":[{"id":88,"name":"Same Name 1","isLandable":true}]
+		});
 		let parsed = edsm_system(&public, &bodies).unwrap();
 		assert!(parsed.system_address.is_none());
 		assert_eq!(parsed.provider_id.as_deref(), Some("7"));
@@ -426,7 +430,7 @@ mod tests {
 	}
 	#[test]
 	fn array_framing_handles_tiny_chunks_nested_strings_and_unsigned_ids() {
-		let input=br#"[ {"id64":18446744073709551615,"name":"braces } [ and escaped \" quote","coords":{"x":-2,"y":3,"z":4},"bodies":[]}, {"id64":"42","name":"unlocated"} ]"#;
+		let input = br#"[ {"id64":18446744073709551615,"name":"braces } [ and escaped \" quote","coords":{"x":-2,"y":3,"z":4},"bodies":[]}, {"id64":"42","name":"unlocated"} ]"#;
 		let mut records = Vec::new();
 		assert_eq!(
 			stream_spansh(&mut Chunks(input), 4096, |v| {
@@ -470,7 +474,15 @@ mod tests {
 	#[test]
 	fn edsm_identity_missingness_and_material_normalization_are_explicit() {
 		let public = json!({"id64":7,"name":"s","coords":{"x":-1,"y":0,"z":1}});
-		let bodies = json!({"id64":7,"name":"s","bodies":[{"name":"s 1","bodyId":1,"materials":{"Polonium":1.1},"isLandable":true},{"name":"s 2","materials":{}},{"name":"s 3"}]});
+		let bodies = json!({
+			"id64":7,
+			"name":"s",
+			"bodies":[
+				{"name":"s 1","bodyId":1,"materials":{"Polonium":1.1},"isLandable":true},
+				{"name":"s 2","materials":{}},
+				{"name":"s 3"}
+			]
+		});
 		let result = edsm_system(&public, &bodies).unwrap();
 		let bodies = result.bodies.unwrap();
 		assert_eq!(

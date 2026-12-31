@@ -209,87 +209,109 @@ pub struct SourceCapabilities {
 	raw_object_policy: Option<RawObjectPolicy>,
 	primary_references: Vec<&'static str>,
 }
+const COMPRESSION: CompressionBoundary =
+	CompressionBoundary::DecodedReaderCallerOwnsContainerVerification;
+
+/// The descriptions of the source by those who publish it.
+fn primary_references(adapter: AdapterKind) -> Vec<&'static str> {
+	macro_rules! spansh {
+		($file:literal) => {
+			concat!(
+				"https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/",
+				$file
+			)
+		};
+	}
+	match adapter {
+		AdapterKind::SpanshSystemArray => vec![
+			spansh!("galaxy.downloads.openapi.json"),
+			spansh!("model.openapi.json"),
+		],
+		AdapterKind::EdsmSystemBodyPair => vec![
+			"https://www.edsm.net/en_GB/api-v1",
+			"https://www.edsm.net/en_GB/api-system-v1",
+		],
+		AdapterKind::Unknown => vec![],
+	}
+}
+
 impl SourceCapabilities {
 	/// The declaration of an adapter. For [`AdapterKind::Unknown`] it says that nothing
 	/// is supported.
 	#[must_use]
 	pub fn for_adapter(adapter: AdapterKind) -> Self {
+		use TimestampPolicy as Time;
+
 		let supported = adapter != AdapterKind::Unknown;
 		Self {
-            contract_version: 2,
-            adapter,
-            mapping_revision: crate::normalizer_revision(adapter),
-            framing: match adapter {
-                AdapterKind::SpanshSystemArray => Framing::JsonArrayOfSystems,
-                AdapterKind::EdsmSystemBodyPair => Framing::PairedJsonObjects,
-                AdapterKind::Unknown => Framing::Unknown,
-            },
-            supported,
-            compression_boundary: CompressionBoundary::DecodedReaderCallerOwnsContainerVerification,
-            identity: if supported {
-                IdentityPolicy::ExactGameIdsWhenSuppliedOtherwiseProviderOrUnresolved
-            } else {
-                IdentityPolicy::Unsupported
-            },
-            fields: if supported {
-                let mut fields = vec![
-                    PublicField::SystemIdentity,
-                    PublicField::CoordinatesLy,
-                    PublicField::BodyIdentity,
-                    PublicField::BodyType,
-                    PublicField::Landability,
-                    PublicField::TemperatureKelvin,
-                    PublicField::ParentChain,
-                    PublicField::RawMaterialPercent,
-                    PublicField::SourceObservationTime,
-                ];
-                if adapter == AdapterKind::EdsmSystemBodyPair {
-                    fields.push(PublicField::ArrivalDistanceLs);
-                }
-                fields
-            } else {
-                vec![]
-            },
-            missing_fields: MissingFieldPolicy::PreserveUnknownDistinctFromEmpty,
-            source_time: match adapter {
-                AdapterKind::SpanshSystemArray => TimestampPolicy::ProviderDateAndBodyUpdateTimePreservedNoReceiptFallback,
-                AdapterKind::EdsmSystemBodyPair => TimestampPolicy::EdsmCoordinateTimeUnknownBodyUpdateTimePreservedNoReceiptFallback,
-                AdapterKind::Unknown => TimestampPolicy::Unsupported,
-            },
-            arrival_unit_evidence: match adapter {
-                AdapterKind::SpanshSystemArray => {
-                    ArrivalUnitEvidence::SpanshUnitConflictValueOmitted
-                }
-                AdapterKind::EdsmSystemBodyPair => {
-                    ArrivalUnitEvidence::EdsmLegacyLsMappingPrimaryVerificationIncomplete
-                }
-                AdapterKind::Unknown => ArrivalUnitEvidence::Unsupported,
-            },
-            input_scope: match adapter {
-                AdapterKind::SpanshSystemArray => InputScope::UnclassifiedArtifact,
-                AdapterKind::EdsmSystemBodyPair => InputScope::PointObservations,
-                AdapterKind::Unknown => InputScope::Unknown,
-            },
-            complete_baseline: Guarantee::NotEstablished,
-            deletion_guarantee: Guarantee::NotEstablished,
-            terms_evidence: TermsEvidence::NotVerifiedNoRedistributionGrant,
-            raw_object_policy: supported.then_some(RawObjectPolicy {
-                duplicate_decoded_names_rejected: true,
-                max_keys_per_object: crate::MAX_KEYS_PER_OBJECT,
-                max_keys_per_record: crate::MAX_KEYS_PER_RECORD,
-            }),
-            primary_references: match adapter {
-                AdapterKind::SpanshSystemArray => vec![
-                    "https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/galaxy.downloads.openapi.json",
-                    "https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/model.openapi.json",
-                ],
-                AdapterKind::EdsmSystemBodyPair => vec![
-                    "https://www.edsm.net/en_GB/api-v1",
-                    "https://www.edsm.net/en_GB/api-system-v1",
-                ],
-                AdapterKind::Unknown => vec![],
-            },
-        }
+			contract_version: 2,
+			adapter,
+			mapping_revision: crate::normalizer_revision(adapter),
+			framing: match adapter {
+				AdapterKind::SpanshSystemArray => Framing::JsonArrayOfSystems,
+				AdapterKind::EdsmSystemBodyPair => Framing::PairedJsonObjects,
+				AdapterKind::Unknown => Framing::Unknown,
+			},
+			supported,
+			compression_boundary: COMPRESSION,
+			identity: if supported {
+				IdentityPolicy::ExactGameIdsWhenSuppliedOtherwiseProviderOrUnresolved
+			} else {
+				IdentityPolicy::Unsupported
+			},
+			fields: if supported {
+				let mut fields = vec![
+					PublicField::SystemIdentity,
+					PublicField::CoordinatesLy,
+					PublicField::BodyIdentity,
+					PublicField::BodyType,
+					PublicField::Landability,
+					PublicField::TemperatureKelvin,
+					PublicField::ParentChain,
+					PublicField::RawMaterialPercent,
+					PublicField::SourceObservationTime,
+				];
+				if adapter == AdapterKind::EdsmSystemBodyPair {
+					fields.push(PublicField::ArrivalDistanceLs);
+				}
+				fields
+			} else {
+				vec![]
+			},
+			missing_fields: MissingFieldPolicy::PreserveUnknownDistinctFromEmpty,
+			source_time: match adapter {
+				AdapterKind::SpanshSystemArray => {
+					Time::ProviderDateAndBodyUpdateTimePreservedNoReceiptFallback
+				}
+				AdapterKind::EdsmSystemBodyPair => {
+					Time::EdsmCoordinateTimeUnknownBodyUpdateTimePreservedNoReceiptFallback
+				}
+				AdapterKind::Unknown => Time::Unsupported,
+			},
+			arrival_unit_evidence: match adapter {
+				AdapterKind::SpanshSystemArray => {
+					ArrivalUnitEvidence::SpanshUnitConflictValueOmitted
+				}
+				AdapterKind::EdsmSystemBodyPair => {
+					ArrivalUnitEvidence::EdsmLegacyLsMappingPrimaryVerificationIncomplete
+				}
+				AdapterKind::Unknown => ArrivalUnitEvidence::Unsupported,
+			},
+			input_scope: match adapter {
+				AdapterKind::SpanshSystemArray => InputScope::UnclassifiedArtifact,
+				AdapterKind::EdsmSystemBodyPair => InputScope::PointObservations,
+				AdapterKind::Unknown => InputScope::Unknown,
+			},
+			complete_baseline: Guarantee::NotEstablished,
+			deletion_guarantee: Guarantee::NotEstablished,
+			terms_evidence: TermsEvidence::NotVerifiedNoRedistributionGrant,
+			raw_object_policy: supported.then_some(RawObjectPolicy {
+				duplicate_decoded_names_rejected: true,
+				max_keys_per_object: crate::MAX_KEYS_PER_OBJECT,
+				max_keys_per_record: crate::MAX_KEYS_PER_RECORD,
+			}),
+			primary_references: primary_references(adapter),
+		}
 	}
 	/// The adapter that this describes.
 	#[must_use]

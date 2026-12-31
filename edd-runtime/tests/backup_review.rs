@@ -112,7 +112,8 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	)?;
 	// A table added to the extension would silently be missing from the dump.
 	sqlx::raw_sql(
-		"CREATE TABLE public.kept(); ALTER EXTENSION pg_stat_statements ADD TABLE public.kept",
+		"CREATE TABLE public.kept(); ALTER EXTENSION pg_stat_statements ADD TABLE \
+		public.kept",
 	)
 	.execute(&mut db)
 	.await?;
@@ -136,7 +137,8 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 		"{refused:#}"
 	);
 	sqlx::raw_sql(
-		"ALTER EXTENSION pg_stat_statements DROP TABLE public.kept; DROP TABLE public.kept",
+		"ALTER EXTENSION pg_stat_statements DROP TABLE public.kept; DROP TABLE \
+		public.kept",
 	)
 	.execute(&mut db)
 	.await?;
@@ -170,7 +172,16 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	)
 	.await?;
 	ensure!(result["status"] == "restored_offline" && !raw.join(".restore-incomplete").exists());
-	let acl=sqlx::query("SELECT datconnlimit,pg_catalog.has_database_privilege($1,oid,'CONNECT') AS reader_connect,coalesce((SELECT array_to_string(setconfig,',') FROM pg_catalog.pg_db_role_setting WHERE setdatabase=d.oid AND setrole=0),'') AS defaults FROM pg_catalog.pg_database d WHERE datname=current_database()").bind(&roles.public_reader).fetch_one(&mut restored).await?;
+	let acl = sqlx::query(
+		"SELECT datconnlimit,pg_catalog.has_database_privilege($1,oid,'CONNECT') \
+		AS reader_connect,coalesce((SELECT array_to_string(setconfig,',') FROM \
+		pg_catalog.pg_db_role_setting WHERE setdatabase=d.oid AND setrole=0),'') \
+		AS defaults FROM pg_catalog.pg_database d \
+		WHERE datname=current_database()",
+	)
+	.bind(&roles.public_reader)
+	.fetch_one(&mut restored)
+	.await?;
 	ensure!(
 		acl.get::<i32, _>("datconnlimit") == -1
 			&& !acl.get::<bool, _>("reader_connect")
@@ -178,7 +189,8 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 		"source database properties/access escaped TOC filtering"
 	);
 	let extension: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname='pg_stat_statements')",
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE \
+		extname='pg_stat_statements')",
 	)
 	.fetch_one(&mut restored)
 	.await?;

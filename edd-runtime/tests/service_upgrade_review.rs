@@ -134,7 +134,17 @@ async fn functions(db: &mut PgConnection, role: &str, signatures: &[&str]) -> Re
 async fn own(db: &mut PgConnection, schema: &str, owner: &str) -> Result<()> {
 	let owner = quote(owner);
 	execute(db, &format!("ALTER SCHEMA {schema} OWNER TO {owner}")).await?;
-	let rows=sqlx::query("SELECT c.relname,c.relkind::text AS kind FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','S','f') ORDER BY CASE WHEN c.relkind='S' THEN 1 ELSE 0 END,c.relname").bind(schema).fetch_all(&mut *db).await?;
+	let rows = sqlx::query(
+		"SELECT c.relname,c.relkind::text AS kind \
+		FROM pg_catalog.pg_class c \
+		JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+		WHERE n.nspname=$1 \
+		AND c.relkind IN ('r','p','v','m','S','f') \
+		ORDER BY CASE WHEN c.relkind='S' THEN 1 ELSE 0 END,c.relname",
+	)
+	.bind(schema)
+	.fetch_all(&mut *db)
+	.await?;
 	for row in rows {
 		let kind = match row.get::<String, _>("kind").as_str() {
 			"v" => "VIEW",
@@ -152,7 +162,15 @@ async fn own(db: &mut PgConnection, schema: &str, owner: &str) -> Result<()> {
 		)
 		.await?;
 	}
-	let rows=sqlx::query("SELECT p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS args FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.prokind='f'").bind(schema).fetch_all(&mut *db).await?;
+	let rows = sqlx::query(
+		"SELECT p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS args \
+		FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname=$1 AND p.prokind='f'",
+	)
+	.bind(schema)
+	.fetch_all(&mut *db)
+	.await?;
 	for row in rows {
 		execute(
 			db,
@@ -164,7 +182,16 @@ async fn own(db: &mut PgConnection, schema: &str, owner: &str) -> Result<()> {
 		)
 		.await?;
 	}
-	execute(db,&format!("REVOKE ALL ON SCHEMA {schema} FROM PUBLIC;REVOKE ALL ON ALL TABLES IN SCHEMA {schema} FROM PUBLIC;REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {schema} FROM PUBLIC")).await
+	execute(
+		db,
+		&format!(
+			"REVOKE ALL ON SCHEMA {schema} \
+			FROM PUBLIC;REVOKE ALL ON ALL TABLES IN SCHEMA {schema} \
+			FROM PUBLIC;REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {schema} \
+			FROM PUBLIC"
+		),
+	)
+	.await
 }
 struct Fixture {
 	db: PgConnection,
@@ -182,7 +209,12 @@ impl Fixture {
 		let cluster = IsolatedPostgres::start().await?;
 		let database = cluster.create_database().await?;
 		let mut db = database.connect().await?;
-		execute(&mut db,"CREATE SCHEMA edda_catalog;CREATE TABLE edda_catalog.schema_migration(version integer PRIMARY KEY,sha256 text NOT NULL)").await?;
+		execute(
+			&mut db,
+			"CREATE SCHEMA edda_catalog;CREATE TABLE edda_catalog.schema_migration(version \
+			integer PRIMARY KEY,sha256 text NOT NULL)",
+		)
+		.await?;
 		for (n, sql) in MIGRATIONS.iter().filter(|(n, _)| *n <= version) {
 			execute(&mut db, sql).await?;
 			sqlx::query("INSERT INTO edda_catalog.schema_migration VALUES($1,$2)")
@@ -197,7 +229,8 @@ impl Fixture {
 			execute(
 				&mut db,
 				&format!(
-					"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+					"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE \
+					NOREPLICATION NOBYPASSRLS",
 					quote(&role)
 				),
 			)
@@ -223,7 +256,8 @@ impl Fixture {
 			execute(
 				&mut db,
 				&format!(
-					"GRANT USAGE ON SCHEMA edda_catalog,edda_read TO {};GRANT SELECT ON {PUBLIC_READS} TO {}",
+					"GRANT USAGE ON SCHEMA edda_catalog,edda_read TO {};GRANT \
+					SELECT ON {PUBLIC_READS} TO {}",
 					quote(role),
 					quote(role)
 				),
@@ -232,7 +266,26 @@ impl Fixture {
 		}
 		let cache = quote(&roles.cache_runtime);
 		let importer = quote(&roles.importer_runtime);
-		execute(&mut db,&format!("GRANT USAGE ON SCHEMA edda_cache TO {cache};GRANT SELECT ON edda_cache.policy,edda_cache.interest,edda_cache.pin,edda_cache.demand,edda_cache.demand_key,edda_cache.demand_work TO {cache};GRANT INSERT ON edda_cache.demand,edda_cache.demand_key TO {cache};GRANT UPDATE(state,phase,checked_at,systems) ON edda_cache.demand TO {cache};GRANT USAGE ON SCHEMA edda_ingestion,edda_retention TO {cache},{importer};GRANT USAGE ON SCHEMA edda_runtime TO {cache},{importer};GRANT SELECT ON edda_runtime.role_binding TO {cache},{importer};GRANT SELECT ON edda_ingestion.source_reference,edda_ingestion.source_access,edda_ingestion.source_scope,edda_ingestion.work,edda_ingestion.attempt,edda_ingestion.work_interest TO {importer};GRANT INSERT ON edda_ingestion.source_reference,edda_ingestion.source_scope TO {importer};GRANT INSERT,UPDATE ON edda_ingestion.source_access,edda_ingestion.work,edda_ingestion.attempt TO {importer}")).await?;
+		execute(
+			&mut db,
+			&format!(
+				"GRANT USAGE ON SCHEMA edda_cache TO {cache};GRANT \
+				SELECT ON edda_cache.policy,edda_cache.interest,edda_cache.pin,\
+				edda_cache.demand,edda_cache.demand_key,edda_cache.demand_work TO {cache};GRANT \
+				INSERT ON edda_cache.demand,edda_cache.demand_key TO {cache};GRANT UPDATE(state,\
+				phase,checked_at,systems) ON edda_cache.demand TO {cache};GRANT USAGE ON SCHEMA \
+				edda_ingestion,edda_retention TO {cache},{importer};GRANT USAGE ON SCHEMA \
+				edda_runtime TO {cache},{importer};GRANT \
+				SELECT ON edda_runtime.role_binding TO {cache},{importer};GRANT \
+				SELECT ON edda_ingestion.source_reference,edda_ingestion.source_access,\
+				edda_ingestion.source_scope,edda_ingestion.work,edda_ingestion.attempt,\
+				edda_ingestion.work_interest TO {importer};GRANT \
+				INSERT ON edda_ingestion.source_reference,edda_ingestion.source_scope TO \
+				{importer};GRANT INSERT,UPDATE ON edda_ingestion.source_access,\
+				edda_ingestion.work,edda_ingestion.attempt TO {importer}"
+			),
+		)
+		.await?;
 		for (schema, role) in [
 			("edda_ingestion", &roles.catalog_owner),
 			("edda_ingestion", &roles.cache_owner),
@@ -282,7 +335,8 @@ impl Fixture {
 		)
 		.await?;
 		sqlx::query(
-			"INSERT INTO edda_runtime.role_binding(singleton,version,roles) VALUES(true,1,$1)",
+			"INSERT INTO edda_runtime.role_binding(singleton,version,roles) \
+			VALUES(true,1,$1)",
 		)
 		.bind(serde_json::to_value(&roles)?)
 		.execute(&mut db)
@@ -311,7 +365,13 @@ async fn migration19_profile_upgrades_with_missing_new_ports_and_preserves_legac
 -> Result<()> {
 	let mut f = Fixture::old(19).await?;
 	ensure!(f.versions().await? == MIGRATIONS.iter().map(|(n, _)| *n).collect::<Vec<_>>());
-	let absent:bool=sqlx::query_scalar("SELECT pg_catalog.to_regprocedure('edda_ingestion.resource_admission(bigint,bigint,bigint)') IS NULL").fetch_one(&mut f.db).await?;
+	let absent: bool = sqlx::query_scalar(
+		"SELECT \
+		pg_catalog.to_regprocedure('edda_ingestion.resource_admission(bigint,bigint,bigint)') \
+		IS NULL",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(absent);
 	ensure!(
 		verify_bound_configuration(&mut f.db, &f.roles)
@@ -324,13 +384,30 @@ async fn migration19_profile_upgrades_with_missing_new_ports_and_preserves_legac
 		&format!("ALTER ROLE {} LOGIN", quote(&f.roles.public_reader)),
 	)
 	.await?;
-	execute(&mut f.db,"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) VALUES(18446744073709551615,'Synthetic permanent identity')").await?;
-	let before:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(t) FROM edda_catalog.system_catalog t WHERE system_address=18446744073709551615").fetch_one(&mut f.db).await?;
+	execute(
+		&mut f.db,
+		"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) \
+		VALUES(18446744073709551615,'Synthetic permanent identity')",
+	)
+	.await?;
+	let before: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(t) \
+		FROM edda_catalog.system_catalog t \
+		WHERE system_address=18446744073709551615",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	let configured = configure_roles(&mut f.db, &f.roles).await?;
 	ensure!(configured["status"] == "configured");
 	let verified = verify_bound_configuration(&mut f.db, &f.roles).await?;
 	ensure!(verified.reader_can_log_in);
-	let after:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(t) FROM edda_catalog.system_catalog t WHERE system_address=18446744073709551615").fetch_one(&mut f.db).await?;
+	let after: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(t) \
+		FROM edda_catalog.system_catalog t \
+		WHERE system_address=18446744073709551615",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(after == before, "upgrade rewrote permanent public identity");
 	for (role, signature) in [
 		(
@@ -382,7 +459,9 @@ async fn missing_allowlist_ports_never_mask_unexpected_functions_during_upgrade(
 		let mut f = Fixture::old(version).await?;
 		let before = f.versions().await?;
 		let signature = "edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])";
-		let unknown:Option<bool>=sqlx::query_scalar("SELECT NOT(pg_catalog.to_regprocedure($1)::pg_catalog.oid=ANY(ARRAY[pg_catalog.to_regprocedure('edda_ingestion.resource_admission(bigint,bigint,bigint)')::pg_catalog.oid,pg_catalog.to_regprocedure('edda_cache.accept_interest(jsonb)')::pg_catalog.oid]))").bind(signature).fetch_one(&mut f.db).await?;
+		let unknown:Option<bool>=sqlx::query_scalar("SELECT \
+			NOT(pg_catalog.to_regprocedure($1)::pg_catalog.oid=ANY(ARRAY[pg_catalog.to_regprocedure('edda_ingestion.resource_admission(bigint,bigint,bigint)')::pg_catalog.oid,\
+			pg_catalog.to_regprocedure('edda_cache.accept_interest(jsonb)')::pg_catalog.oid]))").bind(signature).fetch_one(&mut f.db).await?;
 		ensure!(
 			unknown.is_none(),
 			"fixture did not reach the old three-valued allowlist boundary"
@@ -451,7 +530,8 @@ async fn preflight_requires_installed_grants_and_refuses_direct_publication_with
 	ensure!(format!("{error:#}").contains("lacks a required closed capability"));
 	ensure!(f.versions().await? == before);
 	let restored: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.has_function_privilege($1,'edda_cache.consume_rate(text)','EXECUTE')",
+		"SELECT pg_catalog.has_function_privilege($1,'edda_cache.consume_rate(text)',\
+		'EXECUTE')",
 	)
 	.bind(&f.roles.cache_runtime)
 	.fetch_one(&mut f.db)
@@ -484,7 +564,13 @@ async fn preflight_requires_installed_grants_and_refuses_direct_publication_with
 		.expect_err("preflight accepted direct public column publication rights");
 	ensure!(format!("{error:#}").contains("forbidden table/column mutation rights"));
 	ensure!(f.versions().await? == before);
-	let preserved:bool=sqlx::query_scalar("SELECT pg_catalog.has_column_privilege($1,'edda_catalog.system_catalog','system_address','INSERT')").bind(&f.roles.importer_runtime).fetch_one(&mut f.db).await?;
+	let preserved: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.has_column_privilege($1,'edda_catalog.system_catalog',\
+		'system_address','INSERT')",
+	)
+	.bind(&f.roles.importer_runtime)
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(
 		preserved,
 		"preflight silently revoked incompatible old publication rights"
@@ -511,8 +597,22 @@ async fn bound_pre29_profile_migrates_new_operator_ports_without_breaking_servic
 	configure_roles(&mut f.db, &f.roles).await?;
 	// Explicit fixture downgrade: preserve all real pre29 tables/functions and
 	// ACLs, remove exactly29's additive objects and compiled checksum.
-	execute(&mut f.db,"DROP FUNCTION edda_ingestion.reserve_renewable_resources(bigint,integer,integer,bigint),edda_ingestion.renew_resources(uuid,bigint,bigint);ALTER TABLE edda_ingestion.resource_reservation DROP CONSTRAINT bounded_resource_renewal,DROP COLUMN renewal_policy_revision,DROP COLUMN overall_deadline,DROP COLUMN renewal_ttl_seconds,DROP COLUMN renewal_observed_at,DROP COLUMN renewal_fence;DELETE FROM edda_catalog.schema_migration WHERE version=29").await?;
-	let before:Vec<Value>=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('oid',p.oid,'owner',p.proowner,'acl',p.proacl) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN('edda_catalog','edda_read','edda_retention','edda_ingestion','edda_cache') ORDER BY p.oid").fetch_all(&mut f.db).await?;
+	execute(&mut f.db,"DROP FUNCTION \
+		edda_ingestion.reserve_renewable_resources(bigint,integer,integer,bigint),edda_ingestion.renew_resources(uuid,bigint,bigint);ALTER \
+		TABLE edda_ingestion.resource_reservation DROP CONSTRAINT \
+		bounded_resource_renewal,DROP COLUMN renewal_policy_revision,DROP COLUMN \
+		overall_deadline,DROP COLUMN renewal_ttl_seconds,DROP COLUMN \
+		renewal_observed_at,DROP COLUMN renewal_fence;DELETE FROM \
+		edda_catalog.schema_migration WHERE version=29").await?;
+	let before: Vec<Value> = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('oid',p.oid,'owner',p.proowner,'acl',\
+		p.proacl) FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname IN('edda_catalog','edda_read','edda_retention','edda_ingestion',\
+		'edda_cache') ORDER BY p.oid",
+	)
+	.fetch_all(&mut f.db)
+	.await?;
 	verify_bound_configuration(&mut f.db, &f.roles).await?;
 	ensure!(
 		edd_ingestion::resource_reservations(&mut f.db)
@@ -521,14 +621,33 @@ async fn bound_pre29_profile_migrates_new_operator_ports_without_breaking_servic
 		"pre29 reservation recovery inventory required a new migration"
 	);
 	edd_runtime::migrate(&mut f.db).await?;
-	let after:Vec<Value>=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('oid',p.oid,'owner',p.proowner,'acl',p.proacl) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN('edda_catalog','edda_read','edda_retention','edda_ingestion','edda_cache') AND NOT(n.nspname='edda_ingestion' AND p.proname IN('reserve_renewable_resources','renew_resources')) ORDER BY p.oid").fetch_all(&mut f.db).await?;
+	let after: Vec<Value> = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('oid',p.oid,'owner',p.proowner,'acl',\
+		p.proacl) FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname IN('edda_catalog','edda_read','edda_retention','edda_ingestion',\
+		'edda_cache') \
+		AND NOT(n.nspname='edda_ingestion' AND p.proname \
+		IN('reserve_renewable_resources','renew_resources')) \
+		ORDER BY p.oid",
+	)
+	.fetch_all(&mut f.db)
+	.await?;
 	ensure!(
 		after == before,
 		"renewal migration altered existing function ownership or grants"
 	);
 	verify_bound_configuration(&mut f.db, &f.roles).await?;
 	configure_roles(&mut f.db, &f.roles).await?;
-	let owners:Vec<String>=sqlx::query_scalar("SELECT pg_catalog.pg_get_userbyid(p.proowner)::text FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_ingestion' AND p.proname IN('reserve_renewable_resources','renew_resources')").fetch_all(&mut f.db).await?;
+	let owners: Vec<String> = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_get_userbyid(p.proowner)::text \
+		FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname='edda_ingestion' \
+		AND p.proname IN('reserve_renewable_resources','renew_resources')",
+	)
+	.fetch_all(&mut f.db)
+	.await?;
 	ensure!(owners.len() == 2 && owners.iter().all(|owner| owner == &f.roles.ingestion_owner));
 	f.cluster.assert_storage_bound()?;
 	Ok(())

@@ -62,7 +62,14 @@ impl Fixture {
 		.await
 	}
 	async fn row(&mut self, id: uuid::Uuid) -> Result<Value> {
-		Ok(sqlx::query_scalar("SELECT pg_catalog.to_jsonb(r) FROM edda_ingestion.resource_reservation r WHERE id=$1::text::uuid").bind(id.to_string()).fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(
+			"SELECT pg_catalog.to_jsonb(r) \
+			FROM edda_ingestion.resource_reservation r \
+			WHERE id=$1::text::uuid",
+		)
+		.bind(id.to_string())
+		.fetch_one(&mut self.db)
+		.await?)
 	}
 	async fn release_all(&mut self) -> Result<()> {
 		let ids: Vec<String> =
@@ -77,33 +84,83 @@ impl Fixture {
 	}
 }
 #[tokio::test]
-#[ignore = "owned isolated renewal CAS, actual expiry/late acknowledgement, terminal cancellation and retained commitments"]
+#[ignore = "owned isolated renewal CAS, actual expiry/late acknowledgement, terminal \
+	cancellation and retained commitments"]
 async fn renewable_lease_never_resurrects_after_stale_cas_expiry_or_late_ack() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(25),async {
-        let mut f=Fixture::new().await?;let guard=f.guard(2,8).await?;let id=guard.id();
-        let renewal=renew_acquisition(&mut f.db,&guard).await?;ensure!(renewal.fence==1);
-        let before=f.row(id).await?;
-        observe_resources(&mut f.db).await?;
-        let stale:Value=sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::text::uuid,0,$2)").bind(id.to_string()).bind(guard.policy_revision()).fetch_one(&mut f.db).await?;
-        ensure!(stale["allowed"]==false&&stale["reason"]=="resource_renewal_fence_changed");ensure!(f.row(id).await?==before);
-        guard.cancel();ensure!(renew_acquisition(&mut f.db,&guard).await.is_err());ensure!(guard.check_live().is_err());ensure!(f.row(id).await?==before);
-        f.release_all().await?;
-        let guard=f.guard(1,4).await?;let id=guard.id();tokio::time::sleep(Duration::from_millis(1100)).await;
-        ensure!(renew_acquisition(&mut f.db,&guard).await.is_err());ensure!(guard.check_live().is_err());
-        let before=f.row(id).await?;observe_resources(&mut f.db).await?;
-        let expired:Value=sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::text::uuid,0,$2)").bind(id.to_string()).bind(guard.policy_revision()).fetch_one(&mut f.db).await?;
-        ensure!(expired["reason"]=="resource_renewal_expired"&&f.row(id).await?==before);f.release_all().await?;
-        // This fixture trigger delays only the renewal acknowledgement. The
-        // SQL extension succeeds while the old local lease expires; local work
-        // must remain terminal despite a still-live extended server row.
-        let guard=f.guard(2,8).await?;let id=guard.id();
-        sqlx::raw_sql("CREATE FUNCTION edda_ingestion.test_delay_renewal_ack() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.1);RETURN NEW;END $$;CREATE TRIGGER test_delay_renewal_ack AFTER UPDATE ON edda_ingestion.resource_reservation FOR EACH ROW WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION edda_ingestion.test_delay_renewal_ack()").execute(&mut f.db).await?;
-        tokio::time::sleep(Duration::from_millis(1100)).await;
-        ensure!(renew_acquisition(&mut f.db,&guard).await.is_err(),"late renewal acknowledgement revived an expired local lease");ensure!(guard.check_live().is_err());
-        let live:bool=sqlx::query_scalar("SELECT expires_at>clock_timestamp() AND renewal_fence=1 FROM edda_ingestion.resource_reservation WHERE id=$1::text::uuid").bind(id.to_string()).fetch_one(&mut f.db).await?;ensure!(live,"fixture did not preserve a successful server extension after late ACK");
-        ensure!(renew_acquisition(&mut f.db,&guard).await.is_err());ensure!(f.row(id).await?["renewal_fence"]==1);
-        f.cluster.assert_storage_bound()?;Ok::<_,anyhow::Error>(())
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(25), async {
+		let mut f = Fixture::new().await?;
+		let guard = f.guard(2, 8).await?;
+		let id = guard.id();
+		let renewal = renew_acquisition(&mut f.db, &guard).await?;
+		ensure!(renewal.fence == 1);
+		let before = f.row(id).await?;
+		observe_resources(&mut f.db).await?;
+		let stale: Value =
+			sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::text::uuid,0,$2)")
+				.bind(id.to_string())
+				.bind(guard.policy_revision())
+				.fetch_one(&mut f.db)
+				.await?;
+		ensure!(stale["allowed"] == false && stale["reason"] == "resource_renewal_fence_changed");
+		ensure!(f.row(id).await? == before);
+		guard.cancel();
+		ensure!(renew_acquisition(&mut f.db, &guard).await.is_err());
+		ensure!(guard.check_live().is_err());
+		ensure!(f.row(id).await? == before);
+		f.release_all().await?;
+		let guard = f.guard(1, 4).await?;
+		let id = guard.id();
+		tokio::time::sleep(Duration::from_millis(1100)).await;
+		ensure!(renew_acquisition(&mut f.db, &guard).await.is_err());
+		ensure!(guard.check_live().is_err());
+		let before = f.row(id).await?;
+		observe_resources(&mut f.db).await?;
+		let expired: Value =
+			sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::text::uuid,0,$2)")
+				.bind(id.to_string())
+				.bind(guard.policy_revision())
+				.fetch_one(&mut f.db)
+				.await?;
+		ensure!(expired["reason"] == "resource_renewal_expired" && f.row(id).await? == before);
+		f.release_all().await?;
+		// This fixture trigger delays only the renewal acknowledgement. The
+		// SQL extension succeeds while the old local lease expires; local work
+		// must remain terminal despite a still-live extended server row.
+		let guard = f.guard(2, 8).await?;
+		let id = guard.id();
+		sqlx::raw_sql(
+			"CREATE FUNCTION edda_ingestion.test_delay_renewal_ack() RETURNS trigger LANGUAGE \
+			plpgsql AS $$ BEGIN PERFORM pg_sleep(1.1);RETURN NEW;END $$;CREATE TRIGGER \
+			test_delay_renewal_ack AFTER UPDATE ON edda_ingestion.resource_reservation FOR \
+			EACH ROW WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION \
+			edda_ingestion.test_delay_renewal_ack()",
+		)
+		.execute(&mut f.db)
+		.await?;
+		tokio::time::sleep(Duration::from_millis(1100)).await;
+		ensure!(
+			renew_acquisition(&mut f.db, &guard).await.is_err(),
+			"late renewal acknowledgement revived an expired local lease"
+		);
+		ensure!(guard.check_live().is_err());
+		let live: bool = sqlx::query_scalar(
+			"SELECT expires_at>clock_timestamp() AND renewal_fence=1 \
+			FROM edda_ingestion.resource_reservation \
+			WHERE id=$1::text::uuid",
+		)
+		.bind(id.to_string())
+		.fetch_one(&mut f.db)
+		.await?;
+		ensure!(
+			live,
+			"fixture did not preserve a successful server extension after late ACK"
+		);
+		ensure!(renew_acquisition(&mut f.db, &guard).await.is_err());
+		ensure!(f.row(id).await?["renewal_fence"] == 1);
+		f.cluster.assert_storage_bound()?;
+		Ok::<_, anyhow::Error>(())
+	})
+	.await??;
 	Ok(())
 }
 
@@ -198,7 +255,8 @@ async fn renewal_requires_idle_operator_and_cannot_broaden_its_capability_or_bou
 		"UPDATE edda_ingestion.resource_reservation SET renewal_policy_revision=NULL",
 		"UPDATE edda_ingestion.resource_reservation SET overall_deadline=NULL",
 		"UPDATE edda_ingestion.resource_reservation SET renewal_ttl_seconds=301",
-		"UPDATE edda_ingestion.resource_reservation SET overall_deadline=created_at+interval '86401 seconds'",
+		"UPDATE edda_ingestion.resource_reservation \
+		SET overall_deadline=created_at+interval '86401 seconds'",
 		"UPDATE edda_ingestion.resource_reservation SET source_bytes=67108865",
 	] {
 		ensure!(
@@ -261,7 +319,9 @@ async fn renewal_requires_idle_operator_and_cannot_broaden_its_capability_or_bou
 			PgConnection::connect_with(&f.database.options().username(&login)).await?;
 		for statement in [
 			"SELECT edda_ingestion.reserve_renewable_resources(1,1,2,1)",
-			"SELECT edda_ingestion.renew_resources('00000000-0000-0000-0000-000000000000'::uuid,0,1)",
+			"SELECT \
+			edda_ingestion.renew_resources('00000000-0000-0000-0000-000000000000'::uuid,\
+			0,1)",
 			"SELECT overall_deadline FROM edda_ingestion.resource_reservation",
 		] {
 			ensure!(
@@ -335,73 +395,252 @@ async fn source(f: &mut Fixture) -> Result<(PathBuf, String)> {
 		},
 	)
 	.await?;
-	let rows=(1..=12).map(|id|json!({"id64":id,"name":format!("Synthetic {id}"),"coords":{"x":id,"y":0,"z":0},"bodies":[]})).collect::<Vec<_>>();
+	let rows = (1..=12)
+		.map(|id| {
+			json!({
+				"id64":id,
+				"name":format!("Synthetic {id}"),
+				"coords":{"x":id,"y":0,"z":0},
+				"bodies":[]
+			})
+		})
+		.collect::<Vec<_>>();
 	let raw = serde_json::to_vec(&rows)?;
 	let input = f.resource.policy.source_root.join("source.json");
 	fs::write(&input, &raw)?;
 	// Delays are fixture-only and recorded, never a production pacing option.
 	// Fence equality across each actual transaction and separate transaction IDs
 	// establish sequential renewal/commit ownership without wall-clock spoofing.
-	sqlx::raw_sql("CREATE TABLE edda_ingestion.test_phase(kind text,tx bigint,fence bigint);CREATE FUNCTION edda_ingestion.test_chunk_phase() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE before_fence bigint;after_fence bigint;BEGIN SELECT renewal_fence INTO before_fence FROM edda_ingestion.resource_reservation WHERE id=NEW.execution_token;PERFORM pg_sleep(0.35);SELECT renewal_fence INTO after_fence FROM edda_ingestion.resource_reservation WHERE id=NEW.execution_token;IF before_fence IS DISTINCT FROM after_fence THEN RAISE EXCEPTION 'renewal overlapped a chunk commit';END IF;INSERT INTO edda_ingestion.test_phase VALUES('chunk',txid_current(),after_fence);RETURN NEW;END $$;CREATE TRIGGER test_chunk_phase BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN(NEW.committed_records>OLD.committed_records) EXECUTE FUNCTION edda_ingestion.test_chunk_phase();CREATE FUNCTION edda_ingestion.test_renewal_phase() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO edda_ingestion.test_phase VALUES('renew',txid_current(),NEW.renewal_fence);RETURN NEW;END $$;CREATE TRIGGER test_renewal_phase AFTER UPDATE ON edda_ingestion.resource_reservation FOR EACH ROW WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION edda_ingestion.test_renewal_phase()").execute(&mut f.db).await?;
+	sqlx::raw_sql(
+		"CREATE TABLE edda_ingestion.test_phase(kind text,tx bigint,fence bigint);CREATE \
+		FUNCTION edda_ingestion.test_chunk_phase() RETURNS trigger LANGUAGE plpgsql \
+		AS $$ DECLARE before_fence bigint;after_fence bigint;BEGIN \
+		SELECT renewal_fence INTO before_fence \
+		FROM edda_ingestion.resource_reservation \
+		WHERE id=NEW.execution_token;PERFORM pg_sleep(0.35);SELECT renewal_fence INTO \
+		after_fence FROM edda_ingestion.resource_reservation \
+		WHERE id=NEW.execution_token;IF before_fence IS DISTINCT \
+		FROM after_fence THEN RAISE EXCEPTION 'renewal overlapped a chunk commit';END \
+		IF;INSERT INTO edda_ingestion.test_phase \
+		VALUES('chunk',txid_current(),after_fence);RETURN NEW;END $$;CREATE TRIGGER \
+		test_chunk_phase BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW \
+		WHEN(NEW.committed_records>OLD.committed_records) EXECUTE FUNCTION \
+		edda_ingestion.test_chunk_phase();CREATE FUNCTION \
+		edda_ingestion.test_renewal_phase() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+		INSERT INTO edda_ingestion.test_phase \
+		VALUES('renew',txid_current(),NEW.renewal_fence);RETURN NEW;END $$;CREATE \
+		TRIGGER test_renewal_phase AFTER UPDATE ON edda_ingestion.resource_reservation \
+		FOR EACH ROW WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION \
+		edda_ingestion.test_renewal_phase()",
+	)
+	.execute(&mut f.db)
+	.await?;
 	observe_resources(&mut f.db).await?;
 	Ok((input, format!("{:x}", Sha256::digest(raw))))
 }
 #[tokio::test]
-#[ignore = "owned actual BroadScan process renews2sTTL across fixture-controlled >4s preparation without changing frozen source/selection/caps"]
+#[ignore = "owned actual BroadScan process renews2sTTL across fixture-controlled >4s \
+	preparation without changing frozen source/selection/caps"]
 async fn broad_process_renews_between_chunks_and_overall_deadline_stays_absolute() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(25),async {
-        for (overall,success) in [(Some(10),true),(Some(3),false),(None,false)] {
-            let mut f=Fixture::new().await?;let (input,sha)=source(&mut f).await?;
-            let output=f.resource.policy.source_root.join("report");let stage=f.resource.policy.staging_root.join("stage");let started=Instant::now();
-            let child=scan(&f,&input,&sha,&output,&stage,overall).output().await?;
-            ensure!(child.stdout.len()<65536&&child.stderr.len()<65536);ensure!(child.status.success()==success,"unexpected short-TTL BroadScan outcome: {}",String::from_utf8_lossy(&child.stderr));
-            let row=sqlx::query("SELECT id::text,frozen_plan,plan_sha256,committed_records,state,execution_token::text FROM edda_ingestion.broad_scan_run").fetch_one(&mut f.db).await?;
-            let renewals:i64=sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.test_phase WHERE kind='renew'").fetch_one(&mut f.db).await?;ensure!(if overall.is_some(){renewals>=1}else{renewals==0},"process renewal did not match explicit opt-in");
-            let overlap:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_ingestion.test_phase a JOIN edda_ingestion.test_phase b USING(tx) WHERE a.kind<>b.kind)").fetch_one(&mut f.db).await?;ensure!(!overlap);
-            let records:i64=row.get("committed_records");let systems:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_catalog").fetch_one(&mut f.db).await?;ensure!(records==systems);
-            if success {ensure!(records==12&&started.elapsed()>Duration::from_secs(4)&&output.is_dir());ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_ingestion.resource_reservation").fetch_one(&mut f.db).await?==0);}else{ensure!(records<12&&records>0&&!output.exists());ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_ingestion.resource_reservation").fetch_one(&mut f.db).await?==1);}
-            ensure!(!stage.exists());ensure!(format!("{:x}",Sha256::digest(fs::read(&input)?))==sha);
-            f.cluster.assert_storage_bound()?;
-        }Ok::<_,anyhow::Error>(())
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(25), async {
+		for (overall, success) in [(Some(10), true), (Some(3), false), (None, false)] {
+			let mut f = Fixture::new().await?;
+			let (input, sha) = source(&mut f).await?;
+			let output = f.resource.policy.source_root.join("report");
+			let stage = f.resource.policy.staging_root.join("stage");
+			let started = Instant::now();
+			let child = scan(&f, &input, &sha, &output, &stage, overall)
+				.output()
+				.await?;
+			ensure!(child.stdout.len() < 65536 && child.stderr.len() < 65536);
+			ensure!(
+				child.status.success() == success,
+				"unexpected short-TTL BroadScan outcome: {}",
+				String::from_utf8_lossy(&child.stderr)
+			);
+			let row = sqlx::query(
+				"SELECT id::text,frozen_plan,plan_sha256,committed_records,state,\
+				execution_token::text FROM edda_ingestion.broad_scan_run",
+			)
+			.fetch_one(&mut f.db)
+			.await?;
+			let renewals: i64 = sqlx::query_scalar(
+				"SELECT count(*) FROM edda_ingestion.test_phase WHERE kind='renew'",
+			)
+			.fetch_one(&mut f.db)
+			.await?;
+			ensure!(
+				if overall.is_some() {
+					renewals >= 1
+				} else {
+					renewals == 0
+				},
+				"process renewal did not match explicit opt-in"
+			);
+			let overlap: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM edda_ingestion.test_phase a JOIN \
+				edda_ingestion.test_phase b USING(tx) WHERE a.kind<>b.kind)",
+			)
+			.fetch_one(&mut f.db)
+			.await?;
+			ensure!(!overlap);
+			let records: i64 = row.get("committed_records");
+			let systems: i64 =
+				sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_catalog")
+					.fetch_one(&mut f.db)
+					.await?;
+			ensure!(records == systems);
+			if success {
+				ensure!(
+					records == 12 && started.elapsed() > Duration::from_secs(4) && output.is_dir()
+				);
+				ensure!(
+					sqlx::query_scalar::<_, i64>(
+						"SELECT count(*) FROM edda_ingestion.resource_reservation"
+					)
+					.fetch_one(&mut f.db)
+					.await?
+						== 0
+				);
+			} else {
+				ensure!(records < 12 && records > 0 && !output.exists());
+				ensure!(
+					sqlx::query_scalar::<_, i64>(
+						"SELECT count(*) FROM edda_ingestion.resource_reservation"
+					)
+					.fetch_one(&mut f.db)
+					.await?
+						== 1
+				);
+			}
+			ensure!(!stage.exists());
+			ensure!(format!("{:x}", Sha256::digest(fs::read(&input)?)) == sha);
+			f.cluster.assert_storage_bound()?;
+		}
+		Ok::<_, anyhow::Error>(())
+	})
+	.await??;
 	Ok(())
 }
 
 #[tokio::test]
-#[ignore = "owned actual BroadScan pressure after renewal stops publication, retains token and resumes with exact frozen plan after explicit review"]
+#[ignore = "owned actual BroadScan pressure after renewal stops publication, retains token \
+	and resumes with exact frozen plan after explicit review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resumes_from_zero()
 -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(25),async {
-        let mut f=Fixture::new().await?;
-        let mut policy=f.resource.policy.clone();policy.max_staging_bytes=8*1_048_576;configure_resource_policy(&mut f.db,&policy).await?;
-        let (input,sha)=source(&mut f).await?;let output=policy.source_root.join("report");let stage=policy.staging_root.join("stage");
-        let mut child=scan(&f,&input,&sha,&output,&stage,Some(10)).spawn()?;
-        let (run,plan,before)=tokio::time::timeout(Duration::from_secs(6),async {
-            loop {
-                ensure!(child.try_wait()?.is_none(),"owned scan ended before pressure boundary");
-                if let Some(row)=sqlx::query_as::<_,(String,String,i64)>("SELECT b.id::text,b.plan_sha256,b.committed_records FROM edda_ingestion.broad_scan_run b JOIN edda_ingestion.resource_reservation r ON r.id=b.execution_token WHERE r.renewal_fence>=1 AND b.committed_records>=3").fetch_optional(&mut f.db).await? {break Ok::<_,anyhow::Error>(row);}
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }).await??;
-        // This is an owned real file, not a forged SQL observation. A current
-        // bounded transaction may finish; the next measured phase must refuse.
-        fs::write(policy.staging_root.join("pressure.bin"),vec![0u8;9*1_048_576])?;
-        let failed=child.wait_with_output().await?;ensure!(!failed.status.success());ensure!(failed.stdout.len()<65536&&failed.stderr.len()<65536);
-        let run_state=broad::read(&mut f.db,run.parse()?).await?;
-        ensure!(run_state.state==broad::RunState::Failed&&run_state.progress.committed_records>=u64::try_from(before).expect("bounded fixture value")&&run_state.progress.committed_records<=u64::try_from(before).expect("bounded fixture value")+1&&run_state.progress.committed_records<12);
-        ensure!(run_state.plan_sha256==plan&&!output.exists()&&!stage.exists());
-        ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_ingestion.resource_reservation").fetch_one(&mut f.db).await?==1);
-        fs::remove_file(policy.staging_root.join("pressure.bin"))?;f.release_all().await?;
-        // Change live private interest only after the failed execution. Resume
-        // must replay/verify the saved prefix under the original frozen plan.
-        edd_cache::update_interest(&mut f.db,&CoarseInterest{schema_version:1,commander_id:CommanderId::new("synthetic")?,source_generation:"b".repeat(64),source_revision:2,confirmed_position:Some(PositionLy{x:9000.0,y:0.0,z:0.0}),observed_at:None,received_at_unix:Some(100),transport_gap:false}).await?;
-        let mut resumed=scan(&f,&input,&sha,&output,&stage,Some(10));resumed.arg("--resume-run").arg(&run);
-        let done=resumed.output().await?;ensure!(done.status.success(),"owned scan failed explicit same-plan resume: {}",String::from_utf8_lossy(&done.stderr));
-        let done=broad::read(&mut f.db,run.parse()?).await?;
-        ensure!(done.state==broad::RunState::Complete&&done.progress.committed_records==12&&done.plan_sha256==plan&&serde_json::to_value(&done.plan)?==serde_json::to_value(&run_state.plan)?);
-        ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_catalog.system_catalog").fetch_one(&mut f.db).await?==12,"zero replay duplicated public identities");
-        ensure!(format!("{:x}",Sha256::digest(fs::read(&input)?))==sha&&output.is_dir()&&!stage.exists());
-        f.cluster.assert_storage_bound()?;Ok::<_,anyhow::Error>(())
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(25), async {
+		let mut f = Fixture::new().await?;
+		let mut policy = f.resource.policy.clone();
+		policy.max_staging_bytes = 8 * 1_048_576;
+		configure_resource_policy(&mut f.db, &policy).await?;
+		let (input, sha) = source(&mut f).await?;
+		let output = policy.source_root.join("report");
+		let stage = policy.staging_root.join("stage");
+		let mut child = scan(&f, &input, &sha, &output, &stage, Some(10)).spawn()?;
+		let (run, plan, before) = tokio::time::timeout(Duration::from_secs(6), async {
+			loop {
+				ensure!(
+					child.try_wait()?.is_none(),
+					"owned scan ended before pressure boundary"
+				);
+				if let Some(row) = sqlx::query_as::<_, (String, String, i64)>(
+					"SELECT b.id::text,b.plan_sha256,b.committed_records \
+					FROM edda_ingestion.broad_scan_run b \
+					JOIN edda_ingestion.resource_reservation r ON r.id=b.execution_token \
+					WHERE r.renewal_fence>=1 AND b.committed_records>=3",
+				)
+				.fetch_optional(&mut f.db)
+				.await?
+				{
+					break Ok::<_, anyhow::Error>(row);
+				}
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await??;
+		// This is an owned real file, not a forged SQL observation. A current
+		// bounded transaction may finish; the next measured phase must refuse.
+		fs::write(
+			policy.staging_root.join("pressure.bin"),
+			vec![0u8; 9 * 1_048_576],
+		)?;
+		let failed = child.wait_with_output().await?;
+		ensure!(!failed.status.success());
+		ensure!(failed.stdout.len() < 65536 && failed.stderr.len() < 65536);
+		let run_state = broad::read(&mut f.db, run.parse()?).await?;
+		ensure!(
+			run_state.state == broad::RunState::Failed
+				&& run_state.progress.committed_records
+					>= u64::try_from(before).expect("bounded fixture value")
+				&& run_state.progress.committed_records
+					<= u64::try_from(before).expect("bounded fixture value") + 1
+				&& run_state.progress.committed_records < 12
+		);
+		ensure!(run_state.plan_sha256 == plan && !output.exists() && !stage.exists());
+		ensure!(
+			sqlx::query_scalar::<_, i64>(
+				"SELECT count(*) FROM edda_ingestion.resource_reservation"
+			)
+			.fetch_one(&mut f.db)
+			.await?
+				== 1
+		);
+		fs::remove_file(policy.staging_root.join("pressure.bin"))?;
+		f.release_all().await?;
+		// Change live private interest only after the failed execution. Resume
+		// must replay/verify the saved prefix under the original frozen plan.
+		edd_cache::update_interest(
+			&mut f.db,
+			&CoarseInterest {
+				schema_version: 1,
+				commander_id: CommanderId::new("synthetic")?,
+				source_generation: "b".repeat(64),
+				source_revision: 2,
+				confirmed_position: Some(PositionLy {
+					x: 9000.0,
+					y: 0.0,
+					z: 0.0,
+				}),
+				observed_at: None,
+				received_at_unix: Some(100),
+				transport_gap: false,
+			},
+		)
+		.await?;
+		let mut resumed = scan(&f, &input, &sha, &output, &stage, Some(10));
+		resumed.arg("--resume-run").arg(&run);
+		let done = resumed.output().await?;
+		ensure!(
+			done.status.success(),
+			"owned scan failed explicit same-plan resume: {}",
+			String::from_utf8_lossy(&done.stderr)
+		);
+		let done = broad::read(&mut f.db, run.parse()?).await?;
+		ensure!(
+			done.state == broad::RunState::Complete
+				&& done.progress.committed_records == 12
+				&& done.plan_sha256 == plan
+				&& serde_json::to_value(&done.plan)? == serde_json::to_value(&run_state.plan)?
+		);
+		ensure!(
+			sqlx::query_scalar::<_, i64>("SELECT count(*) FROM edda_catalog.system_catalog")
+				.fetch_one(&mut f.db)
+				.await?
+				== 12,
+			"zero replay duplicated public identities"
+		);
+		ensure!(
+			format!("{:x}", Sha256::digest(fs::read(&input)?)) == sha
+				&& output.is_dir()
+				&& !stage.exists()
+		);
+		f.cluster.assert_storage_bound()?;
+		Ok::<_, anyhow::Error>(())
+	})
+	.await??;
 	Ok(())
 }

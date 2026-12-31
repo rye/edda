@@ -123,7 +123,12 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 	let mut admin = database.connect().await?;
 	let roles = RoleSet::with_prefix(database.name());
 	configure_roles(&mut admin, &roles).await?;
-	sqlx::raw_sql("CREATE SCHEMA edda_private;CREATE TABLE edda_private.secret(value text);REVOKE ALL ON SCHEMA edda_private FROM PUBLIC").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA edda_private;CREATE TABLE edda_private.secret(value text);REVOKE \
+		ALL ON SCHEMA edda_private FROM PUBLIC",
+	)
+	.execute(&mut admin)
+	.await?;
 	let secret: sqlx::postgres::types::Oid =
 		sqlx::query_scalar("SELECT 'edda_private.secret'::pg_catalog.regclass::pg_catalog.oid")
 			.fetch_one(&mut admin)
@@ -136,9 +141,24 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 		authorize_login(&mut admin, &login, capability).await?;
 		// Direct minimum startup grants make the capability's hidden private
 		// column the only difference. No raw/private data is used by this test.
-		sqlx::raw_sql(AssertSqlSafe(format!("GRANT {target} TO {login} WITH INHERIT FALSE, SET TRUE;GRANT USAGE ON SCHEMA edda_runtime TO {login};GRANT SELECT ON edda_runtime.role_binding TO {login}"))).execute(&mut admin).await?;
-		let functions = sqlx::query("SELECT n.nspname,p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS arguments FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a JOIN pg_catalog.pg_roles r ON r.oid=a.grantee WHERE r.rolname=$1 AND a.privilege_type='EXECUTE'")
-            .bind(target).fetch_all(&mut admin).await?;
+		sqlx::raw_sql(AssertSqlSafe(format!(
+			"GRANT {target} TO {login} WITH INHERIT FALSE, \
+			SET TRUE;GRANT USAGE ON SCHEMA edda_runtime TO {login};GRANT \
+			SELECT ON edda_runtime.role_binding TO {login}"
+		)))
+		.execute(&mut admin)
+		.await?;
+		let functions = sqlx::query(
+			"SELECT n.nspname,p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) \
+			AS arguments FROM pg_catalog.pg_proc p \
+			JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+			CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a \
+			JOIN pg_catalog.pg_roles r ON r.oid=a.grantee \
+			WHERE r.rolname=$1 AND a.privilege_type='EXECUTE'",
+		)
+		.bind(target)
+		.fetch_all(&mut admin)
+		.await?;
 		for function in functions {
 			let schema: String = function.get("nspname");
 			let name: String = function.get("proname");
@@ -149,7 +169,8 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 			.execute(&mut admin)
 			.await?;
 			sqlx::query(AssertSqlSafe(format!(
-				"GRANT EXECUTE ON FUNCTION \"{schema}\".\"{name}\"({arguments}) TO {login}"
+				"GRANT EXECUTE ON FUNCTION \"{schema}\".\"{name}\"({arguments}) TO \
+				{login}"
 			)))
 			.execute(&mut admin)
 			.await?;
@@ -212,7 +233,8 @@ async fn reconfiguration_rejects_existing_public_grants_without_silently_repairi
 		(
 			"GRANT SELECT(directory) ON edda_ingestion.source_access TO PUBLIC",
 			"REVOKE SELECT(directory) ON edda_ingestion.source_access FROM PUBLIC",
-			"SELECT pg_catalog.has_column_privilege($1,'edda_ingestion.source_access','directory','SELECT')",
+			"SELECT pg_catalog.has_column_privilege($1,'edda_ingestion.source_access',\
+			'directory','SELECT')",
 		),
 		(
 			"GRANT USAGE ON SCHEMA edda_ingestion TO PUBLIC",
@@ -220,9 +242,13 @@ async fn reconfiguration_rejects_existing_public_grants_without_silently_repairi
 			"SELECT pg_catalog.has_schema_privilege($1,'edda_ingestion','USAGE')",
 		),
 		(
-			"GRANT EXECUTE ON FUNCTION edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[]) TO PUBLIC",
-			"REVOKE EXECUTE ON FUNCTION edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[]) FROM PUBLIC",
-			"SELECT pg_catalog.has_function_privilege($1,'edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])','EXECUTE')",
+			"GRANT EXECUTE ON FUNCTION edda_retention.replace_guards(bigint,bigint,text,\
+			integer,bigint[],text[]) TO PUBLIC",
+			"REVOKE EXECUTE ON FUNCTION edda_retention.replace_guards(bigint,bigint,text,\
+			integer,bigint[],text[]) FROM PUBLIC",
+			"SELECT pg_catalog.has_function_privilege($1,\
+			'edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],\
+			text[])','EXECUTE')",
 		),
 	] {
 		sqlx::query(grant).execute(&mut admin).await?;

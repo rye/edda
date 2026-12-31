@@ -101,7 +101,12 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 		),
 		record(
 			2,
-			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+			&json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":13}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
 		),
 	] {
 		write(
@@ -143,7 +148,17 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 		new_generation(&mut db, 1, 1).await.is_err(),
 		"legacy4limit was silently expanded"
 	);
-	ensure!(sqlx::query("INSERT INTO edda_commander.generation VALUES($1::text::uuid,1,1,'building',pg_catalog.clock_timestamp())").bind(uuid::Uuid::new_v4().to_string()).execute(&mut db).await.is_err(),"direct SQL bypassed metadata/resident admission");
+	ensure!(
+		sqlx::query(
+			"INSERT INTO edda_commander.generation \
+			VALUES($1::text::uuid,1,1,'building',pg_catalog.clock_timestamp())"
+		)
+		.bind(uuid::Uuid::new_v4().to_string())
+		.execute(&mut db)
+		.await
+		.is_err(),
+		"direct SQL bypassed metadata/resident admission"
+	);
 	let status = commander_generation_lifecycle_status(&mut db, &root, &limits).await?;
 	let request = GenerationPolicyRequest {
 		version: 1,
@@ -183,7 +198,15 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 	);
 	let plan =
 		commander_plan_generation_reclaim(&mut db, &root, &limits, &generations[..2]).await?;
-	let old_meta:Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' ORDER BY generation_id) FROM edda_commander.checkpoint c WHERE generation_id IN($1::text::uuid,$2::text::uuid)").bind(generations[0].to_string()).bind(generations[1].to_string()).fetch_one(&mut db).await?;
+	let old_meta: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+		ORDER BY generation_id) FROM edda_commander.checkpoint c \
+		WHERE generation_id IN($1::text::uuid,$2::text::uuid)",
+	)
+	.bind(generations[0].to_string())
+	.bind(generations[1].to_string())
+	.fetch_one(&mut db)
+	.await?;
 	let archive = OnlineArchive::open(&mut db, &root, &authority).await?;
 	archive
 		.append(
@@ -223,7 +246,15 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 		retry["status"] == "coalesced" && retry["newly_pruned"] == 0,
 		"retry pruned twice"
 	);
-	let after_meta:Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' ORDER BY generation_id) FROM edda_commander.checkpoint c WHERE generation_id IN($1::text::uuid,$2::text::uuid)").bind(generations[0].to_string()).bind(generations[1].to_string()).fetch_one(&mut db).await?;
+	let after_meta: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+		ORDER BY generation_id) FROM edda_commander.checkpoint c \
+		WHERE generation_id IN($1::text::uuid,$2::text::uuid)",
+	)
+	.bind(generations[0].to_string())
+	.bind(generations[1].to_string())
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		after_meta == old_meta,
 		"reclamation rewrote retained checkpoint metadata"
@@ -234,7 +265,8 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 	);
 	ensure!(
 		sqlx::query(
-			"UPDATE edda_commander.generation SET state='building' WHERE id=$1::text::uuid"
+			"UPDATE edda_commander.generation SET state='building' \
+			WHERE id=$1::text::uuid"
 		)
 		.bind(generations[0].to_string())
 		.execute(&mut db)

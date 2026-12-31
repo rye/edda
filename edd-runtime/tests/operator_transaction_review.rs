@@ -66,7 +66,9 @@ async fn fixture() -> Result<Fixture> {
 		fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
 	}
 	private::private_write(&archive.path.join("store.lock"), b"")?;
-	let raw_line="{\"event\":\"Location\",\"StarSystem\":\"PRIVATE operator review\",\"SystemAddress\":42,\"StarPos\":[1,2,3]}\n".to_owned();
+	let raw_line = "{\"event\":\"Location\",\"StarSystem\":\"PRIVATE operator \
+		review\",\"SystemAddress\":42,\"StarPos\":[1,2,3]}\n"
+		.to_owned();
 	let stored = StoredRecord {
 		record: JournalRecord {
 			sequence: 1,
@@ -140,7 +142,23 @@ async fn action(
 	Ok(())
 }
 async fn inventory(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('runtime_binding',(SELECT pg_catalog.to_jsonb(t) FROM edda_runtime.role_binding t),'authority',(SELECT pg_catalog.to_jsonb(t) FROM edda_commander.api_authority t),'progress',(SELECT pg_catalog.to_jsonb(t) FROM edda_commander.progress t),'checkpoint',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY generation_id) FROM edda_commander.checkpoint t),'functions',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(n.nspname,p.proname,p.proowner,p.proacl,p.proconfig) ORDER BY n.nspname,p.proname,p.oid) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname LIKE 'edd_%'),'roles',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig) ORDER BY rolname) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'))").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('runtime_binding',(SELECT \
+		pg_catalog.to_jsonb(t) FROM edda_runtime.role_binding t),'authority',(SELECT \
+		pg_catalog.to_jsonb(t) FROM edda_commander.api_authority t),'progress',(SELECT \
+		pg_catalog.to_jsonb(t) FROM edda_commander.progress t),'checkpoint',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY generation_id) FROM \
+		edda_commander.checkpoint t),'functions',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(n.nspname,p.proname,\
+		p.proowner,p.proacl,p.proconfig) ORDER BY n.nspname,p.proname,p.oid) FROM \
+		pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname LIKE 'edd_%'),'roles',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(rolname,rolcanlogin,rolsuper,\
+		rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig) ORDER BY \
+		rolname) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 async fn rows(db: &mut PgConnection) -> Result<i64> {
 	Ok(
@@ -150,7 +168,16 @@ async fn rows(db: &mut PgConnection) -> Result<i64> {
 	)
 }
 async fn raw_transaction(db: &mut PgConnection) -> Result<(String, bool)> {
-	Ok(sqlx::query_as("SELECT l.virtualtransaction::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')='on' FROM pg_catalog.pg_locks l WHERE l.pid=pg_catalog.pg_backend_pid() AND l.locktype='virtualxid' AND l.mode='ExclusiveLock' AND l.granted").fetch_one(db).await?)
+	Ok(sqlx::query_as(
+		"SELECT l.virtualtransaction::pg_catalog.text,\
+		pg_catalog.current_setting('transaction_read_only')='on' \
+		FROM pg_catalog.pg_locks l \
+		WHERE l.pid=pg_catalog.pg_backend_pid() \
+		AND l.locktype='virtualxid' AND l.mode='ExclusiveLock' \
+		AND l.granted",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 #[tokio::test]

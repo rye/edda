@@ -65,7 +65,13 @@ fn latency(values: &[f64]) -> Value {
 	let mut values = values.to_vec();
 	values.sort_by(f64::total_cmp);
 	let percentile = |percent: usize| values[((values.len() - 1) * percent).div_ceil(100)];
-	json!({"samples":values.len(),"min_ms":values[0],"median_ms":percentile(50),"p95_ms":percentile(95),"max_ms":values[values.len()-1]})
+	json!({
+		"samples":values.len(),
+		"min_ms":values[0],
+		"median_ms":percentile(50),
+		"p95_ms":percentile(95),
+		"max_ms":values[values.len()-1]
+	})
 }
 fn secret_file(path: &Path, bytes: &[u8]) -> Result<()> {
 	OpenOptions::new()
@@ -153,9 +159,16 @@ async fn prepare_sql(
 	let config = root.join("commander-sql.json");
 	secret_file(
 		&config,
-		&serde_json::to_vec(
-			&json!({"version":1,"authority":authority,"socket_dir":cluster.socket_dir(),"port":database.options().get_port(),"database":database.name(),"writer":{"username":writer,"password_file":null},"reader":{"username":reader,"password_file":null},"interest":{"username":interest,"password_file":null}}),
-		)?,
+		&serde_json::to_vec(&json!({
+			"version":1,
+			"authority":authority,
+			"socket_dir":cluster.socket_dir(),
+			"port":database.options().get_port(),
+			"database":database.name(),
+			"writer":{"username":writer,"password_file":null},
+			"reader":{"username":reader,"password_file":null},
+			"interest":{"username":interest,"password_file":null}
+		}))?,
 	)?;
 	secret_file(&root.join("interest.token"), INTEREST.as_bytes())?;
 	Ok(config)
@@ -179,7 +192,17 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	let initial_journal_bytes = fs::metadata(&journal)?.len();
 	secret_file(&root.join("collector.token"), COLLECTOR.as_bytes())?;
 	secret_file(&root.join("reader.token"), READER.as_bytes())?;
-	let systems:Vec<Value>=(0..SYSTEMS).map(|number|json!({"system_address":(100+number).to_string(),"name":format!("Synthetic Public {number}"),"provider":"edsm","position_ly":{"x":f64::from(u32::try_from(number).expect("bounded synthetic system count")),"y":0,"z":0},"bodies":(0..BODIES).map(|body|common::body(body as u64,&format!("Synthetic Public {number} {body}"),json!([]),json!({"polonium":0.5}))).collect::<Vec<_>>()})).collect();
+	let systems:Vec<Value>=(0..SYSTEMS).map(|number|json!({
+		"system_address":(100+number).to_string(),
+		"name":format!("Synthetic Public {number}"),
+		"provider":"edsm",
+		"position_ly":{
+			"x":f64::from(u32::try_from(number).expect("bounded synthetic system count")),
+			"y":0,
+			"z":0
+		},
+		"bodies":(0..BODIES).map(|body|common::body(body as u64,&format!("Synthetic Public {number} {body}"),json!([]),json!({"polonium":0.5}))).collect::<Vec<_>>()
+	})).collect();
 	let mut source = common::Extract::from_systems(&systems, "combined-workload-synthetic")?;
 	let prepared = root.join("sources/prepared");
 	fs::rename(&source.0, &prepared)?;
@@ -246,12 +269,22 @@ async fn sample(sql_authority: bool) -> Result<()> {
 		.await?;
 	let started = Instant::now();
 	children.start_importer(&cluster, database.name(), &importer_login)?;
-	tokio::time::timeout(Duration::from_secs(5),async {loop {
-        let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE application_name='edd-import-work' AND datname=current_database())").fetch_one(&mut admin).await?;
-        if active{return Ok::<_,anyhow::Error>(());}
-        children.check()?;
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }}).await??;
+	tokio::time::timeout(Duration::from_secs(5), async {
+		loop {
+			let active: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+				application_name='edd-import-work' AND datname=current_database())",
+			)
+			.fetch_one(&mut admin)
+			.await?;
+			if active {
+				return Ok::<_, anyhow::Error>(());
+			}
+			children.check()?;
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await??;
 	// Bounded writer future is polled alongside search/sampling, so cancellation
 	// cannot leave a detached task touching a dropped fixture.
 	let appended = Arc::new(Mutex::new(Vec::<(u64, Instant)>::new()));
@@ -312,10 +345,11 @@ async fn sample(sql_authority: bool) -> Result<()> {
 			query_ms.push(query_started.elapsed().as_secs_f64() * 1000.0);
 			ensure!(result.coverage.status == "partial" && result.results.len() <= 10);
 			let work = sqlx::query(
-                "SELECT count(*) FILTER (WHERE state='complete') AS complete,count(*) FILTER (WHERE state='leased') AS leased FROM edda_ingestion.work",
-            )
-            .fetch_one(&mut admin)
-            .await?;
+				"SELECT count(*) FILTER (WHERE state='complete') AS complete,count(*) FILTER \
+				(WHERE state='leased') AS leased FROM edda_ingestion.work",
+			)
+			.fetch_one(&mut admin)
+			.await?;
 			let complete: i64 = work.get("complete");
 			let leased: i64 = work.get("leased");
 			for completion in completed_at
@@ -489,14 +523,60 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	ensure!(tree_bytes(&root.join("staging"))? == 0);
 	let mut artifact = json!({
 		"schema_version":2,"scope":"owned_isolated_synthetic_warm_sample","commander_authority":if sql_authority{"optional_sql_receipt"}else{"legacy_filesystem"},"recorded_unix_seconds":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-		"fixture":{"systems":SYSTEMS,"bodies":SYSTEMS*BODIES,"prepared_jobs":JOBS,"journal_records":2+BATCHES*EVENTS_PER_BATCH,"appended_journal_events":BATCHES*EVENTS_PER_BATCH,"journal_batches":BATCHES,"injected_delays":false,"fsync":true,"synchronous_commit":true,"postgres_max_connections":12,"postgres_shared_buffers_bytes":8_388_608,"postgres_autovacuum":false},
+		"fixture":{
+			"systems":SYSTEMS,
+			"bodies":SYSTEMS*BODIES,
+			"prepared_jobs":JOBS,
+			"journal_records":2+BATCHES*EVENTS_PER_BATCH,
+			"appended_journal_events":BATCHES*EVENTS_PER_BATCH,
+			"journal_batches":BATCHES,
+			"injected_delays":false,
+			"fsync":true,
+			"synchronous_commit":true,
+			"postgres_max_connections":12,
+			"postgres_shared_buffers_bytes":8_388_608,
+			"postgres_autovacuum":false
+		},
 		"elapsed_seconds":elapsed,
-		"latency":{"bounded_material_search":latency(&query_ms),"private_context_lookup":latency(&context_ms),"journal_append_to_observed_processed_prefix":latency(&receipt_ms),"job_completion_since_workload_start_ms":job_completion_ms},
-		"throughput":{"searches_per_second":f64::from(u32::try_from(query_ms.len())?)/elapsed,"journal_events_per_second":f64::from(u32::try_from(BATCHES*EVENTS_PER_BATCH)?)/elapsed,"systems_per_second":f64::from(u32::try_from(SYSTEMS)?)/elapsed,"body_observations_per_second":f64::from(u32::try_from(SYSTEMS*BODIES)?)/elapsed},
-		"overlap":{"receipt_progress_while_import_leased":true,"searches_while_import_incomplete":overlap_searches,"searches_while_import_leased":leased_searches,"max_observed_received_minus_processed":max_pipeline_lag},
+		"latency":{
+			"bounded_material_search":latency(&query_ms),
+			"private_context_lookup":latency(&context_ms),
+			"journal_append_to_observed_processed_prefix":latency(&receipt_ms),
+			"job_completion_since_workload_start_ms":job_completion_ms
+		},
+		"throughput":{
+			"searches_per_second":f64::from(u32::try_from(query_ms.len())?)/elapsed,
+			"journal_events_per_second":f64::from(u32::try_from(BATCHES*EVENTS_PER_BATCH)?)/elapsed,
+			"systems_per_second":f64::from(u32::try_from(SYSTEMS)?)/elapsed,
+			"body_observations_per_second":f64::from(u32::try_from(SYSTEMS*BODIES)?)/elapsed
+		},
+		"overlap":{
+			"receipt_progress_while_import_leased":true,
+			"searches_while_import_incomplete":overlap_searches,
+			"searches_while_import_leased":leased_searches,
+			"max_observed_received_minus_processed":max_pipeline_lag
+		},
 		"owned_process_samples":samples.report(elapsed),
-		"storage":{"before":before.report(),"after":after.report(),"delta":{"managed_table_bytes_including_toast_and_forks":after.heap_bytes-before.heap_bytes,"managed_index_bytes":after.index_bytes-before.index_bytes,"database_bytes":after.database_bytes-before.database_bytes,"wal_insert_lsn_bytes":wal_bytes,"journal_input_bytes":fs::metadata(&journal)?.len()-initial_journal_bytes}},
-		"limits":{"outer_deadline_seconds":75,"workload_deadline_seconds":25,"query_count_max":700,"owned_cluster_byte_cap":268_435_456,"ps_output_byte_cap":8192,"ps_deadline_seconds":1,"pid_count_max":64},
+		"storage":{
+			"before":before.report(),
+			"after":after.report(),
+			"delta":{
+				"managed_table_bytes_including_toast_and_forks":after.heap_bytes-before.heap_bytes,
+				"managed_index_bytes":after.index_bytes-before.index_bytes,
+				"database_bytes":after.database_bytes-before.database_bytes,
+				"wal_insert_lsn_bytes":wal_bytes,
+				"journal_input_bytes":fs::metadata(&journal)?.len()-initial_journal_bytes
+			}
+		},
+		"limits":{
+			"outer_deadline_seconds":75,
+			"workload_deadline_seconds":25,
+			"query_count_max":700,
+			"owned_cluster_byte_cap":268_435_456,
+			"ps_output_byte_cap":8192,
+			"ps_deadline_seconds":1,
+			"pid_count_max":64
+		},
 		"caveats":["Warm modest synthetic sample, not a quota, SLA, galaxy-scale fit or platform acceptance.","RSS sums sampled resident sets; shared PostgreSQL pages are double counted and short peaks may be missed.","CPU is cumulative owned-process time sampled by ps; exited descendants and setup between samples can be missed; ps subprocess overhead is not included.","Includes the test runner, API, collector, importer, owned PostgreSQL postmaster and pg_stat_activity PIDs only; no global process inspection or command lines.","Raw content remains filesystem-authoritative in both modes; optional SQL receipt mode uses separate private writer/reader/interest sessions, not the nonauthoritative raw SQL mirror.","Receipt latency is append-to-polled-prefix latency including collector polling and measurement delay, not HTTP acknowledgement latency.","Import throughput uses the whole concurrent workload interval; job completion times are polling observations, not service-only timings.","WAL delta includes all writes in this isolated cluster during the interval. Filesystem available space is volume-wide and can change for unrelated activity.","No cold-cache, pressure, backup/temp spill, full-spool, power-loss or Windows acceptance; no comparison baseline or regression threshold."]
 	});
 	children.stop_all().await?;

@@ -556,7 +556,8 @@ impl Ledger {
 			.collect();
 		recorded.extend(
 			tx.prepare_cached(
-				"SELECT first, last FROM recorded WHERE first > ?1 AND first <= ?2 ORDER BY first",
+				"SELECT first, last FROM recorded WHERE first > ?1 \
+				AND first <= ?2 ORDER BY first",
 			)?
 			.query_map([from, through], |r| Ok((unsigned(r, 0)?, unsigned(r, 1)?)))?
 			.collect::<rusqlite::Result<Vec<_>>>()?,
@@ -606,7 +607,8 @@ impl Ledger {
 	pub fn totals(&self) -> Result<Totals> {
 		let mut totals = Totals::default();
 		let mut statement = self.db.prepare_cached(
-			"SELECT classification, sum(messages), sum(held), sum(held_bytes) FROM kind GROUP BY classification",
+			"SELECT classification, sum(messages), sum(held), sum(held_bytes) \
+			FROM kind GROUP BY classification",
 		)?;
 		let mut rows = statement.query([])?;
 		while let Some(row) = rows.next()? {
@@ -654,7 +656,8 @@ impl Ledger {
 fn range_before(db: &Connection, sequence: i64) -> Result<Option<(i64, i64)>> {
 	Ok(db
 		.prepare_cached(
-			"SELECT first, last FROM recorded WHERE first <= ?1 ORDER BY first DESC LIMIT 1",
+			"SELECT first, last FROM recorded WHERE first <= ?1 \
+			ORDER BY first DESC LIMIT 1",
 		)?
 		.query_row([sequence], |r| Ok((r.get(0)?, r.get(1)?)))
 		.optional()?)
@@ -671,7 +674,8 @@ struct HeldRow {
 fn held_row(tx: &Transaction<'_>, sequence: i64) -> Result<Option<HeldRow>> {
 	Ok(tx
 		.prepare_cached(
-			"SELECT kind, bytes, counted, classification, reason FROM held WHERE sequence = ?1",
+			"SELECT kind, bytes, counted, classification, reason \
+			FROM held WHERE sequence = ?1",
 		)?
 		.query_row([sequence], |r| {
 			Ok(HeldRow {
@@ -714,7 +718,8 @@ fn record(tx: &Transaction<'_>, sequence: i64) -> Result<bool> {
 		.filter(|range| range.1 + 1 == sequence)
 		.map_or(sequence, |range| range.0);
 	tx.prepare_cached(
-		"INSERT INTO recorded VALUES(?1, ?2) ON CONFLICT(first) DO UPDATE SET last = excluded.last",
+		"INSERT INTO recorded VALUES(?1, ?2) ON CONFLICT(first) \
+		DO UPDATE SET last = excluded.last",
 	)?
 	.execute([first, after.unwrap_or(sequence)])?;
 	Ok(true)
@@ -735,7 +740,8 @@ fn kind_id(tx: &Transaction<'_>, entry: &Entry) -> Result<i64> {
 	let find = |schema: &str, event: &str, reason: &str| -> Result<Option<i64>> {
 		Ok(tx
 			.prepare_cached(
-				"SELECT id FROM kind WHERE schema = ?1 AND event = ?2 AND classification = ?3 AND reason = ?4",
+				"SELECT id FROM kind WHERE schema = ?1 AND event = ?2 \
+				AND classification = ?3 AND reason = ?4",
 			)?
 			.query_row([schema, event, classification, reason], |r| r.get(0))
 			.optional()?)

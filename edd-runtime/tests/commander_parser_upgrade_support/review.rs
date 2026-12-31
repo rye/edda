@@ -28,8 +28,17 @@ fn copy_archive(source: &Path, target: &Path) -> Result<()> {
 }
 
 async fn authority_facts(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('authority',(SELECT pg_catalog.to_jsonb(a) FROM edda_commander.api_authority a WHERE singleton),'progress',(SELECT pg_catalog.to_jsonb(p) FROM edda_commander.progress p WHERE singleton),'upgrade',(SELECT pg_catalog.to_jsonb(u) FROM edda_commander.parser_upgrade u WHERE singleton),'history',(SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(h) ORDER BY ordinal),'[]'::pg_catalog.jsonb) FROM edda_commander.authority_transition h))")
-        .fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('authority',(SELECT pg_catalog.to_jsonb(a) \
+		FROM edda_commander.api_authority a WHERE singleton),'progress',(SELECT \
+		pg_catalog.to_jsonb(p) FROM edda_commander.progress p WHERE singleton),\
+		'upgrade',(SELECT pg_catalog.to_jsonb(u) FROM edda_commander.parser_upgrade u \
+		WHERE singleton),'history',(SELECT \
+		coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(h) ORDER BY ordinal),\
+		'[]'::pg_catalog.jsonb) FROM edda_commander.authority_transition h))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 #[tokio::test]

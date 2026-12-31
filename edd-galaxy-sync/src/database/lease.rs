@@ -87,11 +87,15 @@ impl Fence {
 
 	pub(crate) async fn release(&self, db: &mut Connection) -> Result<()> {
 		let mut tx = db.begin().await?;
-		let released = sqlx::query("UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() WHERE holder = $1 AND fencing_token = $2")
-			.bind(self.holder)
-			.bind(self.token)
-			.execute(&mut *tx)
-			.await?;
+		let released = sqlx::query(
+			"UPDATE edda_galaxy.maintenance_lease \
+			SET expires_at = clock_timestamp() WHERE holder = $1 \
+			AND fencing_token = $2",
+		)
+		.bind(self.holder)
+		.bind(self.token)
+		.execute(&mut *tx)
+		.await?;
 		if released.rows_affected() == 1 {
 			sqlx::query(
 				"UPDATE edda_galaxy.maintenance_status SET lease_holder = NULL, next_poll = NULL,

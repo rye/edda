@@ -61,7 +61,7 @@ pub enum Command {
 		#[arg(long, default_value_t = 5)]
 		idle_seconds: u32,
 		/// Seconds that a job may take before another worker can have it, from 1 to 300.
-		#[arg(long, default_value_t=120, value_parser=clap::value_parser!(u32).range(1..=300))]
+		#[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u32).range(1..=300))]
 		lease_seconds: u32,
 	},
 }
@@ -126,9 +126,15 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			tokio::pin!(interrupt);
 			for _ in 0..max_jobs {
 				let outcome = tokio::select! {
-					_=&mut interrupt=>{stopped="shutdown";break;},
-					()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
-					result=crate::run_one_with_lease(db,&worker_id,lease_seconds)=>result?,
+					_ = &mut interrupt => {
+						stopped = "shutdown";
+						break;
+					}
+					() = tokio::time::sleep_until(deadline) => {
+						stopped = "time_budget";
+						break;
+					}
+					result = crate::run_one_with_lease(db, &worker_id, lease_seconds) => result?,
 				};
 				if matches!(outcome, WorkOutcome::Complete(_)) {
 					completed += 1;
@@ -142,15 +148,25 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 						break;
 					}
 					tokio::select! {
-						_=&mut interrupt=>{stopped="shutdown";break;},
-						()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
-						()=tokio::time::sleep(Duration::from_secs(u64::from(idle_seconds)))=>{},
+						_ = &mut interrupt => {
+							stopped = "shutdown";
+							break;
+						}
+						() = tokio::time::sleep_until(deadline) => {
+							stopped = "time_budget";
+							break;
+						}
+						() = tokio::time::sleep(Duration::from_secs(u64::from(idle_seconds))) => {},
 					}
 				}
 			}
-			Ok(
-				json!({"state":"stopped","reason":stopped,"completed_jobs":completed,"elapsed_seconds":started.elapsed().as_secs(),"recovery":"cancelled active work rolls back and its finite lease is reclaimed on expiry"}),
-			)
+			Ok(json!({
+				"state":"stopped",
+				"reason":stopped,
+				"completed_jobs":completed,
+				"elapsed_seconds":started.elapsed().as_secs(),
+				"recovery":"cancelled active work rolls back and its finite lease is reclaimed on expiry"
+			}))
 		}
 	}
 }

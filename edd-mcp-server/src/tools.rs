@@ -525,11 +525,17 @@ impl Bridge {
 			self.get(&path).await
 		};
 		json_result(
-			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
+			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
 		)
 	}
 	#[tool(
-		description = "Compare two private retained market snapshots of one station market: stock, demand, buy and sell price before and after, with exact changes, plus commodities that appeared or disappeared. Defaults to the latest two snapshots of market_id by reported game time, ties broken by snapshot ID as in list_market_snapshots. Snapshots of different markets are refused; fewer than two report insufficient_history. Both snapshots' game timestamps and IDs are returned. These are historical observations, not live prices.",
+		description = "Compare two private retained market snapshots of one station market: stock, \
+			demand, buy and sell price before and after, with exact changes, plus \
+			commodities that appeared or disappeared. Defaults to the latest two snapshots \
+			of market_id by reported game time, ties broken by snapshot ID as in \
+			list_market_snapshots. Snapshots of different markets are refused; fewer than \
+			two report insufficient_history. Both snapshots' game timestamps and IDs are \
+			returned. These are historical observations, not live prices.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -550,11 +556,14 @@ impl Bridge {
 			self.get_relaying(url, &crate::market_diff::CODES).await
 		};
 		json_result(
-			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
+			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
 		)
 	}
 	#[tool(
-		description = "Look up a public reported system by exact address, exact name or provider key. Ambiguous names return alternatives and are never silently resolved. Returns selected public coordinate evidence, bounded body identities and source-relative coverage; no commander/target inference or source download.",
+		description = "Look up a public reported system by exact address, exact name or provider key. \
+			Ambiguous names return alternatives and are never silently resolved. Returns \
+			selected public coordinate evidence, bounded body identities and source-relative \
+			coverage; no commander/target inference or source download.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -578,11 +587,14 @@ impl Bridge {
 				.await
 		};
 		json_result(
-			tokio::select! {()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
+			tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
 		)
 	}
 	#[tool(
-		description = "Read a public body by explicit system address and system-scoped game body ID. Returns retained attributes, composition/provenance, unknowns or an unavailable identity stub. This is not selected-body detection, a private journal dossier, a farming site, yield or route.",
+		description = "Read a public body by explicit system address and system-scoped game body ID. \
+			Returns retained attributes, composition/provenance, unknowns or an unavailable \
+			identity stub. This is not selected-body detection, a private journal dossier, a \
+			farming site, yield or route.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -606,11 +618,16 @@ impl Bridge {
 				.await
 		};
 		json_result(
-			tokio::select! {()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
+			tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
 		)
 	}
 	#[tool(
-		description = "Read retained public source/tier coverage for one explicit system address, including partial, unhydrated and evicted data, source age and catalog generation. Optional demand_id reads your authenticated receipt's aggregate work status, independently of this system's retained coverage. Unavailable status preserves coverage. Complete source-point fields or processed work do not prove complete regional or game coverage. Does not request hydration.",
+		description = "Read retained public source/tier coverage for one explicit system address, \
+			including partial, unhydrated and evicted data, source age and catalog \
+			generation. Optional demand_id reads your authenticated receipt's aggregate work \
+			status, independently of this system's retained coverage. Unavailable status \
+			preserves coverage. Complete source-point fields or processed work do not prove \
+			complete regional or game coverage. Does not request hydration.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -652,11 +669,21 @@ impl Bridge {
 			.await)
 		};
 		json_result(
-			tokio::select! {()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result},
+			tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result},
 		)
 	}
 	#[tool(
-		description = "Find nearby bodies, landable by default, containing a requested raw material in retained public data. Supports composition, temperature and arrival-distance bounds plus generation-fenced cursor pages. Choose center_ly, center_system_address or exact center_system_name to override the last confirmed commander position. Public names may return bounded alternatives without running a query; public selectors need no private API. Returns exact distances in ly, composition percentages, provenance and partial coverage. When configured, submits bounded background hydration intent after a completed query; request_hydration=false suppresses it. Receipt is not data availability. Controller failure preserves results. No source downloads, full scans, farming-site/yield claims or route planning.",
+		description = "Find nearby bodies, landable by default, containing a requested raw material in \
+			retained public data. Supports composition, temperature and arrival-distance \
+			bounds plus generation-fenced cursor pages. Choose center_ly, \
+			center_system_address or exact center_system_name to override the last confirmed \
+			commander position. Public names may return bounded alternatives without running \
+			a query; public selectors need no private API. Returns exact distances in ly, \
+			composition percentages, provenance and partial coverage. When configured, \
+			submits bounded background hydration intent after a completed query; \
+			request_hydration=false suppresses it. Receipt is not data availability. \
+			Controller failure preserves results. No source downloads, full scans, \
+			farming-site/yield claims or route planning.",
 		annotations(
 			read_only_hint = false,
 			destructive_hint = false,
@@ -683,8 +710,8 @@ impl Bridge {
 		// Dropping this future on cancellation also cancels the demand HTTP call.
 		let result = match result {
 			Ok(value) => tokio::select! {
-				()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),
-				value=hydration::finish(value,args.request_hydration,self.hydration.as_deref())=>Ok(value),
+				() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+				value = hydration::finish(value, args.request_hydration, self.hydration.as_deref()) => Ok(value),
 			},
 			Err(error) => Err(error),
 		};
@@ -703,7 +730,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/context")=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.get("/v1/commander/context") => result};
 		json_result(result.map(|v| commander_context_view(&v)))
 	}
 
@@ -720,7 +747,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/inventory")=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.get("/v1/commander/inventory") => result};
 		json_result(result.map(|v| private_views::inventory(&v)))
 	}
 
@@ -754,7 +781,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/opportunities")=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.get("/v1/commander/opportunities") => result};
 		json_result(result.map(|v| opportunities_view(&v)))
 	}
 
@@ -795,7 +822,7 @@ impl Bridge {
 			let page = self.get_limit(url.as_str(), MAX_HTTP_BYTES + 1024).await?;
 			crate::event_wait::compact_recent_page(page)
 		};
-		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result};
 		json_result(result)
 	}
 
@@ -813,7 +840,7 @@ impl Bridge {
 		Parameters(args): Parameters<crate::eddn_events::NearbyArgs>,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.read_eddn_inspector(args)=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.read_eddn_inspector(args) => result};
 		json_result(result)
 	}
 
@@ -838,11 +865,12 @@ impl Bridge {
 			|| args.types.iter().any(|kind| !valid_event_type(kind))
 		{
 			return Err(McpError::invalid_params(
-				"types must contain 1–16 bounded event names; timeout_seconds and max_events must be 1–20",
+				"types must contain 1–16 bounded event names; timeout_seconds and \
+				max_events must be 1–20",
 				None,
 			));
 		}
-		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.wait(args)=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.wait(args) => result};
 		json_result(result)
 	}
 }

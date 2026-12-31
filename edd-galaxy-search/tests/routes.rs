@@ -606,7 +606,9 @@ async fn region(
 	.execute(&mut db)
 	.await?;
 	for statement in [
-		"UPDATE galaxy.system SET star_class = CASE WHEN address % 200 = 0 THEN 60 ELSE 41 END WHERE address % 100 = 0",
+		"UPDATE galaxy.system \
+		SET star_class = CASE WHEN address % 200 = 0 THEN 60 ELSE 41 END \
+		WHERE address % 100 = 0",
 		"VACUUM (ANALYZE) galaxy.system",
 	] {
 		sqlx::raw_sql(statement).execute(&mut db).await?;

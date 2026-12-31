@@ -108,7 +108,8 @@ pub(crate) async fn batches(db: &mut Connection) -> Result<i64> {
 /// The receipt and the batches of a dump that was loaded completely.
 pub(crate) async fn sealed_stream(db: &mut Connection) -> Result<Option<(String, i64)>> {
 	Ok(sqlx::query_as(
-		"SELECT task, step FROM galaxy.progress WHERE task LIKE 'verified-stream %' LIMIT 1",
+		"SELECT task, step FROM galaxy.progress \
+		WHERE task LIKE 'verified-stream %' LIMIT 1",
 	)
 	.fetch_optional(db)
 	.await?)

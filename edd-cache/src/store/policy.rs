@@ -63,20 +63,37 @@ pub async fn configure(
 	};
 	// Existing demands freeze their policy; replacing configuration expires that
 	// intent and withdraws pending priority in the same cross-owner transaction.
-	let expired:Vec<String>=sqlx::query_scalar("UPDATE edda_cache.demand SET state='expired',expires_at=least(expires_at,clock_timestamp()) WHERE state='active' RETURNING id").fetch_all(&mut *tx).await?;
+	let expired: Vec<String> = sqlx::query_scalar(
+		"UPDATE edda_cache.demand \
+		SET state='expired',expires_at=least(expires_at,clock_timestamp()) \
+		WHERE state='active' RETURNING id",
+	)
+	.fetch_all(&mut *tx)
+	.await?;
 	let mut keys = expired
 		.iter()
 		.map(|id| demand_interest(id))
 		.collect::<Vec<_>>();
 	keys.push(background_interest(policy));
 	edd_ingestion::withdraw_interests(&mut tx, &keys).await?;
-	sqlx::query("INSERT INTO edda_cache.policy(singleton,revision,config) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET revision=EXCLUDED.revision,config=EXCLUDED.config,changed_at=clock_timestamp()")
-        .bind(revision).bind(serde_json::to_value(policy)?).execute(&mut *tx).await?;
+	sqlx::query(
+		"INSERT INTO edda_cache.policy(singleton,revision,config) \
+		VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE \
+		SET revision=EXCLUDED.revision,config=EXCLUDED.config,\
+		changed_at=clock_timestamp()",
+	)
+	.bind(revision)
+	.bind(serde_json::to_value(policy)?)
+	.execute(&mut *tx)
+	.await?;
 	retention::invalidate_guards_in_transaction(&mut tx).await?;
 	tx.commit().await?;
-	Ok(
-		json!({"policy_revision":revision,"policy_version":policy.version,"expired_demands":expired.len(),"eviction_enabled":policy.allow_eviction}),
-	)
+	Ok(json!({
+		"policy_revision":revision,
+		"policy_version":policy.version,
+		"expired_demands":expired.len(),
+		"eviction_enabled":policy.allow_eviction
+	}))
 }
 pub(super) fn demand_interest(id: &str) -> String {
 	digest(format!("cache-demand:{id}").as_bytes())

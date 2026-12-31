@@ -51,7 +51,16 @@ impl Client {
 			output,
 			id: 0,
 		};
-		client.request("initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"edd-rust-public-proof","version":"1"}})).await?;
+		client
+			.request(
+				"initialize",
+				json!({
+					"protocolVersion":"2025-11-25",
+					"capabilities":{},
+					"clientInfo":{"name":"edd-rust-public-proof","version":"1"}
+				}),
+			)
+			.await?;
 		client
 			.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
 			.await?;

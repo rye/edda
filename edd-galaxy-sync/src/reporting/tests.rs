@@ -157,7 +157,8 @@ async fn coverage_reporting_postgres_reconnect_preserves_tallies() -> Result<()>
 		.fetch_one(import.db.as_mut().context("reporting connection")?)
 		.await?;
 	let terminated: bool = sqlx::query_scalar(
-		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid=$1",
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+		WHERE datname=current_database() AND pid=$1",
 	)
 	.bind(pid)
 	.fetch_one(&mut db)

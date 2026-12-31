@@ -97,7 +97,7 @@ pub fn edsm_system_checked(
 	}
 	let conflict = common
 		.iter()
-		.any(|(left, right)| matches!((left,right),(Some(left),Some(right)) if left!=right));
+		.any(|(left, right)| matches!((left, right), (Some(left), Some(right)) if left!=right));
 	if conflict || system.get("name") != bodies.get("name") {
 		return Err(failure(
 			context,

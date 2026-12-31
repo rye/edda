@@ -436,7 +436,9 @@ impl Drop for Running {
 	}
 }
 fn batch() -> JournalBatch {
-	let raw_line="{\"event\":\"Location\",\"StarSystem\":\"Synthetic Private\",\"SystemAddress\":42,\"StarPos\":[1,2,3]}\n".to_owned();
+	let raw_line = "{\"event\":\"Location\",\"StarSystem\":\"Synthetic \
+		Private\",\"SystemAddress\":42,\"StarPos\":[1,2,3]}\n"
+		.to_owned();
 	JournalBatch {
 		schema_version: 1,
 		collector_id: "synthetic".into(),
@@ -808,15 +810,40 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
 	let http = client()?;
 	let mut input = batch();
 	input.records = [
-        json!({"event":"Location","SystemAddress":18_446_744_073_709_551_615_u64,"StarPos":[-1,2,3],"timestamp":"invalid-source-time"}),
-        json!({"event":"Scan","SystemAddress":18_446_744_073_709_551_615_u64,"BodyID":9_007_199_254_740_993_u64,"Landable":false,"timestamp":"invalid-source-time"}),
-        json!({"event":"ApproachBody","SystemAddress":18_446_744_073_709_551_615_u64,"BodyID":9_007_199_254_740_993_u64,"timestamp":"invalid-source-time"}),
-    ].into_iter().enumerate().map(|(n, event)| {
-        let sequence = n as u64 + 1;
-        let raw_line = format!("{event}\n");
-        JournalRecord {sequence,file_id:"synthetic-read-time".into(),byte_offset:sequence * 4096,
-            event_id:event_id("synthetic-read-time",sequence * 4096,&raw_line),raw_line}
-    }).collect();
+		json!({
+			"event":"Location",
+			"SystemAddress":18_446_744_073_709_551_615_u64,
+			"StarPos":[-1,2,3],
+			"timestamp":"invalid-source-time"
+		}),
+		json!({
+			"event":"Scan",
+			"SystemAddress":18_446_744_073_709_551_615_u64,
+			"BodyID":9_007_199_254_740_993_u64,
+			"Landable":false,
+			"timestamp":"invalid-source-time"
+		}),
+		json!({
+			"event":"ApproachBody",
+			"SystemAddress":18_446_744_073_709_551_615_u64,
+			"BodyID":9_007_199_254_740_993_u64,
+			"timestamp":"invalid-source-time"
+		}),
+	]
+	.into_iter()
+	.enumerate()
+	.map(|(n, event)| {
+		let sequence = n as u64 + 1;
+		let raw_line = format!("{event}\n");
+		JournalRecord {
+			sequence,
+			file_id: "synthetic-read-time".into(),
+			byte_offset: sequence * 4096,
+			event_id: event_id("synthetic-read-time", sequence * 4096, &raw_line),
+			raw_line,
+		}
+	})
+	.collect();
 	http.post(format!("{}/v1/collector/events", service.base))
 		.bearer_auth(COLLECTOR)
 		.json(&input)
@@ -858,7 +885,11 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
 	ensure!(
 		body["schema_version"] == 2
 			&& body["current_body"]["identity"]
-				== json!({"version":1,"system_address":"18446744073709551615","body_id":"9007199254740993"})
+				== json!({
+					"version":1,
+					"system_address":"18446744073709551615",
+					"body_id":"9007199254740993"
+				})
 			&& body["current_body"]["dossier"]["identity"] == body["current_body"]["identity"]
 			&& body["current_body"]["evidence"]["observation"]["source_time_status"] == "invalid"
 			&& body["current_body"]["evidence"]["observation"]["received_at_unix"]
@@ -908,6 +939,10 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn configured_source_freshness_is_per_evidence_and_does_not_change_retained_counts()
 -> Result<()> {
 	let files = Files::new()?;
@@ -926,18 +961,41 @@ async fn configured_source_freshness_is_per_evidence_and_does_not_change_retaine
 	let http = client()?;
 	let mut input = batch();
 	input.records = [
-        json!({"event":"Location","SystemAddress":10,"StarPos":[-1,2,3],"timestamp":"2000-01-01T00:00:00Z"}),
-        json!({"event":"Materials","Raw":[{"Name":"iron","Count":9}],"timestamp":"2000-01-01T00:00:00Z"}),
-        json!({"event":"Materials","Encoded":[],"timestamp":"2999-01-01T00:00:00Z"}),
-        json!({"event":"Scan","BodyID":7,"Landable":false}),
-        json!({"event":"ApproachBody","BodyID":7,"timestamp":"2000-01-01T00:00:00Z"}),
-        json!({"event":"FSSBodySignals","BodyID":7,"Signals":[],"timestamp":"2999-01-01T00:00:00Z"}),
-    ].into_iter().enumerate().map(|(n,event)| {
-        let sequence=n as u64+1;
-        let raw_line=format!("{event}\n");
-        JournalRecord {sequence,file_id:"source-freshness".into(),byte_offset:sequence*4096,
-            event_id:event_id("source-freshness",sequence*4096,&raw_line),raw_line}
-    }).collect();
+		json!({
+			"event":"Location",
+			"SystemAddress":10,
+			"StarPos":[-1,2,3],
+			"timestamp":"2000-01-01T00:00:00Z"
+		}),
+		json!({
+			"event":"Materials",
+			"Raw":[{"Name":"iron","Count":9}],
+			"timestamp":"2000-01-01T00:00:00Z"
+		}),
+		json!({"event":"Materials","Encoded":[],"timestamp":"2999-01-01T00:00:00Z"}),
+		json!({"event":"Scan","BodyID":7,"Landable":false}),
+		json!({"event":"ApproachBody","BodyID":7,"timestamp":"2000-01-01T00:00:00Z"}),
+		json!({
+			"event":"FSSBodySignals",
+			"BodyID":7,
+			"Signals":[],
+			"timestamp":"2999-01-01T00:00:00Z"
+		}),
+	]
+	.into_iter()
+	.enumerate()
+	.map(|(n, event)| {
+		let sequence = n as u64 + 1;
+		let raw_line = format!("{event}\n");
+		JournalRecord {
+			sequence,
+			file_id: "source-freshness".into(),
+			byte_offset: sequence * 4096,
+			event_id: event_id("source-freshness", sequence * 4096, &raw_line),
+			raw_line,
+		}
+	})
+	.collect();
 	http.post(format!("{}/v1/collector/events", service.base))
 		.bearer_auth(COLLECTOR)
 		.json(&input)

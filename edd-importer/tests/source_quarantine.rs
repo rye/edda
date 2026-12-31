@@ -110,7 +110,26 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 	fs::create_dir(&raw)?;
 	let center = raw.join("center.json");
 	fs::write(&center, br#"{"x":0,"y":0,"z":0}"#)?;
-	let good = |id: u64, x: f64| json!({"id64":id,"name":format!("Synthetic {id}"),"coords":{"x":x,"y":0,"z":0},"date":"2026-10-25T00:00:00Z","bodies":[{"name":format!("Synthetic {id} 1"),"bodyId":1,"type":"Planet","subType":"Rocky body","isLandable":true,"parents":[],"materials":{"Polonium":1.25},"updateTime":"2026-10-25T00:00:00Z"}]});
+	let good = |id: u64, x: f64| {
+		json!({
+			"id64":id,
+			"name":format!("Synthetic {id}"),
+			"coords":{"x":x,"y":0,"z":0},
+			"date":"2026-10-25T00:00:00Z",
+			"bodies":[
+				{
+					"name":format!("Synthetic {id} 1"),
+					"bodyId":1,
+					"type":"Planet",
+					"subType":"Rocky body",
+					"isLandable":true,
+					"parents":[],
+					"materials":{"Polonium":1.25},
+					"updateTime":"2026-10-25T00:00:00Z"
+				}
+			]
+		})
+	};
 	let valid = [good(42, 0.0), good(44, 10.0)];
 	let input = raw.join("mixed.json");
 	let bad =
@@ -179,7 +198,8 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 	fs::write(output.join("quarantine.jsonl"), &diagnostics)?;
 	edd_ingestion::register_prepared_source(&mut importer, &source).await?;
 	let error = sqlx::query(
-		"INSERT INTO edda_ingestion.source_scope VALUES($1,42,'body_materials','2026-10-25T00:00:00Z',0)",
+		"INSERT INTO edda_ingestion.source_scope \
+		VALUES($1,42,'body_materials','2026-10-25T00:00:00Z',0)",
 	)
 	.bind(source.id())
 	.execute(&mut importer)
@@ -294,7 +314,15 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 		.context("clean source did not wake freshness wait")?;
 	ensure!(clean_lease.source_id == clean_source.id());
 	edd_ingestion::finish(&mut importer, &clean_lease).await?;
-	let still_partial:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE a.manifest->>'format_version'='3' AND (c.status='complete' OR c.unknown_observation_times=0 OR NOT(c.reasons ? 'source_records_quarantined'))").fetch_one(&mut admin).await?;
+	let still_partial: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_catalog.source_system_coverage c \
+		JOIN edda_catalog.source_artifact a USING(artifact_key) \
+		WHERE a.manifest->>'format_version'='3' \
+		AND (c.status='complete' OR c.unknown_observation_times=0 OR NOT(c.reasons ? \
+		'source_records_quarantined'))",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(still_partial == 0);
 	importer.close().await?;
 	cluster.assert_storage_bound()?;

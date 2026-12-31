@@ -98,11 +98,14 @@ impl Region {
 		.execute(&mut self.db)
 		.await?;
 		for body in 0..bodies.map_or(0, |(_, known)| known) {
-			sqlx::query("INSERT INTO galaxy.body (system_address, body_id, kind, class, scanned_at) VALUES ($1, $2, 2, 5, now() - interval '9 days')")
-				.bind(address)
-				.bind(body)
-				.execute(&mut self.db)
-				.await?;
+			sqlx::query(
+				"INSERT INTO galaxy.body (system_address, body_id, kind, class, scanned_at) \
+				VALUES ($1, $2, 2, 5, now() - interval '9 days')",
+			)
+			.bind(address)
+			.bind(body)
+			.execute(&mut self.db)
+			.await?;
 		}
 		Ok(address)
 	}
@@ -111,27 +114,38 @@ impl Region {
 	async fn planet(&mut self, x: f64, credits: i32, arrival_ls: f32) -> Result<i64> {
 		let at = beside(x);
 		let address = self.system(2, at, "Rich", Some((2, 1))).await?;
-		sqlx::query("INSERT INTO galaxy.body (system_address, body_id, kind, class, arrival_ls, landable, scanned_at) VALUES ($1, 1, 3, 107, $2, true, now() - interval '9 days')")
-			.bind(address)
-			.bind(arrival_ls)
-			.execute(&mut self.db)
-			.await?;
-		sqlx::query("INSERT INTO galaxy.body_value (system_address, x, y, z, value_cr, body_id) VALUES ($1, $2, $3, $4, $5, 1)")
-			.bind(address)
-			.bind(at[0])
-			.bind(at[1])
-			.bind(at[2])
-			.bind(credits)
-			.execute(&mut self.db)
-			.await?;
+		sqlx::query(
+			"INSERT INTO galaxy.body (system_address, body_id, kind, class, arrival_ls, \
+			landable, scanned_at) \
+			VALUES ($1, 1, 3, 107, $2, true, now() - interval '9 days')",
+		)
+		.bind(address)
+		.bind(arrival_ls)
+		.execute(&mut self.db)
+		.await?;
+		sqlx::query(
+			"INSERT INTO galaxy.body_value (system_address, x, y, z, value_cr, body_id) \
+			VALUES ($1, $2, $3, $4, $5, 1)",
+		)
+		.bind(address)
+		.bind(at[0])
+		.bind(at[1])
+		.bind(at[2])
+		.bind(credits)
+		.execute(&mut self.db)
+		.await?;
 		Ok(address)
 	}
 
 	async fn claim(&mut self, address: i64) -> Result<()> {
-		sqlx::query("INSERT INTO galaxy.body_claim (system_address, observed_at, body_id, mapped, footfall) VALUES ($1, now() - interval '9 days', 1, false, false)")
-			.bind(address)
-			.execute(&mut self.db)
-			.await?;
+		sqlx::query(
+			"INSERT INTO galaxy.body_claim (system_address, observed_at, body_id, mapped, \
+			footfall) \
+			VALUES ($1, now() - interval '9 days', 1, false, false)",
+		)
+		.bind(address)
+		.execute(&mut self.db)
+		.await?;
 		Ok(())
 	}
 
@@ -414,10 +428,13 @@ async fn a_scenic_route_is_about_sights_of_different_kinds() -> Result<()> {
 			.execute(&mut region.db)
 			.await?;
 	}
-	sqlx::query("INSERT INTO galaxy.ring (system_address, body_id, ordinal, outer_radius_km) VALUES ($1, 2, 1, 6000)")
-		.bind(rings)
-		.execute(&mut region.db)
-		.await?;
+	sqlx::query(
+		"INSERT INTO galaxy.ring (system_address, body_id, ordinal, outer_radius_km) \
+		VALUES ($1, 2, 1, 6000)",
+	)
+	.bind(rings)
+	.execute(&mut region.db)
+	.await?;
 	let scenic = |extra: u32| json!({"aim": "scenic_route", "to_system": "there", "extra_jumps": extra, "rules": {"jump_range_ly": 20}});
 	let tour = region.plan(scenic(4), Traveler::default()).await?;
 	check(&tour);

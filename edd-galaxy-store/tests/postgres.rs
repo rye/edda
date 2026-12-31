@@ -197,11 +197,13 @@ async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
 	for (table, query) in [
 		(
 			"system",
-			"SELECT s.*, (SELECT name FROM galaxy.faction WHERE id = controlling_faction) AS owner FROM galaxy.system AS s",
+			"SELECT s.*, (SELECT name FROM galaxy.faction WHERE id = controlling_faction) \
+			AS owner FROM galaxy.system AS s",
 		),
 		(
 			"system_faction",
-			"SELECT f.name, s.* FROM galaxy.system_faction AS s JOIN galaxy.faction AS f ON f.id = faction_id",
+			"SELECT f.name, s.* FROM galaxy.system_faction AS s \
+			JOIN galaxy.faction AS f ON f.id = faction_id",
 		),
 		("system_conflict", "SELECT * FROM galaxy.system_conflict"),
 		("system_power", "SELECT * FROM galaxy.system_power"),
@@ -591,7 +593,8 @@ async fn a_footfall_is_never_taken_back() -> Result<()> {
 				.await?;
 		}
 		let claim: (Option<bool>, String) = sqlx::query_as(
-			"SELECT footfall, (observed_at AT TIME ZONE 'UTC')::date::text FROM galaxy.body_claim",
+			"SELECT footfall, (observed_at AT TIME ZONE 'UTC')::date::text \
+			FROM galaxy.body_claim",
 		)
 		.fetch_one(&mut db)
 		.await?;
@@ -627,19 +630,35 @@ async fn only_changes_make_history() -> Result<()> {
 		.await?;
 	let hours = |query: &'static str| sqlx::query_as::<_, (String, f64)>(query);
 	assert_eq!(
-		hours("SELECT to_char(changed_at AT TIME ZONE 'UTC', 'HH24'), population::float8 FROM galaxy.population_history ORDER BY 1")
-			.fetch_all(&mut db).await?,
+		hours(
+			"SELECT to_char(changed_at AT TIME ZONE 'UTC', 'HH24'), population::float8 \
+			FROM galaxy.population_history ORDER BY 1"
+		)
+		.fetch_all(&mut db)
+		.await?,
 		[("02".into(), 1000.0), ("03".into(), 1100.0)]
 	);
 	assert_eq!(
-		hours("SELECT to_char(changed_at AT TIME ZONE 'UTC', 'HH24'), influence::float8 FROM galaxy.influence_history ORDER BY 1")
-			.fetch_all(&mut db).await?,
+		hours(
+			"SELECT to_char(changed_at AT TIME ZONE 'UTC', 'HH24'), influence::float8 \
+			FROM galaxy.influence_history ORDER BY 1"
+		)
+		.fetch_all(&mut db)
+		.await?,
 		[("03".into(), 0.5), ("04".into(), 0.25)]
 	);
 	assert_eq!(
-		hours("SELECT to_char(changed_at AT TIME ZONE 'UTC', 'HH24'), sell_price::float8 FROM galaxy.price_history ORDER BY 1")
-			.fetch_all(&mut db).await?,
-		[("02".into(), 10.0), ("03".into(), 12.0), ("05".into(), 10.0)]
+		hours(
+			"SELECT to_char(changed_at AT TIME ZONE 'UTC', 'HH24'), sell_price::float8 \
+			FROM galaxy.price_history ORDER BY 1"
+		)
+		.fetch_all(&mut db)
+		.await?,
+		[
+			("02".into(), 10.0),
+			("03".into(), 12.0),
+			("05".into(), 10.0)
+		]
 	);
 	Ok(())
 }
@@ -1034,7 +1053,8 @@ async fn a_station_in_space_never_lands() -> Result<()> {
 		writer.messages(vec![message]).await?;
 	}
 	let kinds: Vec<(i64, i16, String)> = sqlx::query_as(
-		"SELECT id, kind, extract(day FROM docked_at AT TIME ZONE 'UTC')::text FROM galaxy.station ORDER BY id",
+		"SELECT id, kind, extract(day FROM docked_at AT TIME ZONE 'UTC')::text \
+		FROM galaxy.station ORDER BY id",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -1166,7 +1186,9 @@ async fn a_held_message_is_merged_when_its_place_is_stored() -> Result<()> {
 	let docked = [in_system(2, "Twin", dock)];
 	assert_eq!(writer.lines(&docked, eddn::read).await?.released, 1);
 	let traded: bool = sqlx::query_scalar(
-		"SELECT market_at IS NOT NULL AND market_system = system_address FROM galaxy.station WHERE id = 2",
+		"SELECT market_at IS NOT NULL \
+		AND market_system = system_address FROM galaxy.station \
+		WHERE id = 2",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -1327,7 +1349,8 @@ async fn a_list_of_materials_does_not_place_the_carrier() -> Result<()> {
 		assert_eq!(found, (2, "03".into(), "02".into()), "{order:?}");
 		// The carrier may have left both systems since somebody docked.
 		let seen: Vec<String> = sqlx::query_scalar(
-			"SELECT to_char(updated_at AT TIME ZONE 'UTC', 'DD') FROM galaxy.system ORDER BY address",
+			"SELECT to_char(updated_at AT TIME ZONE 'UTC', 'DD') \
+			FROM galaxy.system ORDER BY address",
 		)
 		.fetch_all(&mut db)
 		.await?;
@@ -1642,7 +1665,8 @@ async fn only_a_complete_load_is_finished() -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	sqlx::raw_sql(
-		"UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'galaxy.system_name'::regclass",
+		"UPDATE pg_index SET indisvalid = false \
+		WHERE indexrelid = 'galaxy.system_name'::regclass",
 	)
 	.execute(&mut db)
 	.await?;

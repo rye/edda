@@ -137,9 +137,20 @@ async fn fake_context(
 	{
 		return Err(StatusCode::UNAUTHORIZED);
 	}
-	Ok(Json(
-		json!({"confirmed_location":location.read().unwrap().map(|position|json!({"star_pos_ly":position,"system_name":"Synthetic Private Location","system_address":"18446744073709551615","observed_at":"2001-01-01T00:00:00Z","received_at_unix":100,"sequence":40,"private_chat":PRIVATE})),"target":{"star_pos_ly":[0,0,0]},"transport_gap":false,"private_chat":PRIVATE}),
-	))
+	Ok(Json(json!({
+		"confirmed_location":location.read().unwrap().map(|position|json!({
+			"star_pos_ly":position,
+			"system_name":"Synthetic Private Location",
+			"system_address":"18446744073709551615",
+			"observed_at":"2001-01-01T00:00:00Z",
+			"received_at_unix":100,
+			"sequence":40,
+			"private_chat":PRIVATE
+		})),
+		"target":{"star_pos_ly":[0,0,0]},
+		"transport_gap":false,
+		"private_chat":PRIVATE
+	})))
 }
 async fn failed(client: &mut Client, args: Value, expected: Option<&str>) -> Result<()> {
 	let result = client
@@ -279,11 +290,23 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 	let initial = [
 		record(
 			1,
-			json!({"event":"Location","timestamp":"2001-01-01T00:00:00Z","SystemAddress":18_446_744_073_709_551_615u64,"StarSystem":"Synthetic Private Origin","StarPos":[0,0,0],"private_chat":PRIVATE}),
+			json!({
+				"event":"Location",
+				"timestamp":"2001-01-01T00:00:00Z",
+				"SystemAddress":18_446_744_073_709_551_615u64,
+				"StarSystem":"Synthetic Private Origin",
+				"StarPos":[0,0,0],
+				"private_chat":PRIVATE
+			}),
 		),
 		record(
 			2,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":12}],"Manufactured":[],"Encoded":[]}),
+			json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":12}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
 		),
 		record(
 			3,
@@ -397,7 +420,13 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 		.spawn()?;
 	let moved = record(
 		5,
-		json!({"event":"FSDJump","timestamp":chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339(),"SystemAddress":88,"StarSystem":"Synthetic Private Arrival","StarPos":[1000,0,0]}),
+		json!({
+			"event":"FSDJump",
+			"timestamp":chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339(),
+			"SystemAddress":88,
+			"StarSystem":"Synthetic Private Arrival",
+			"StarPos":[1000,0,0]
+		}),
 	);
 	let receipt: Value = http
 		.post(format!("{}/v1/collector/events", api.base))
@@ -415,13 +444,28 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 		.json()
 		.await?;
 	ensure!(receipt["accepted"] == json!([moved.record.event_id]));
-	tokio::time::timeout(Duration::from_secs(8),async {
-        loop {
-            ensure!(follow.try_wait()?.is_none(),"projector follow exited before API-generated movement");
-            let cursor:String=sqlx::query_scalar("SELECT projected_through::text FROM edda_private.journal_stream WHERE collector_id=$1 AND stream_id=$2").bind(&archive.collector).bind(&archive.stream).fetch_one(&mut db).await?;
-            if cursor=="5" {return Ok::<_,anyhow::Error>(());}tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(8), async {
+		loop {
+			ensure!(
+				follow.try_wait()?.is_none(),
+				"projector follow exited before API-generated movement"
+			);
+			let cursor: String = sqlx::query_scalar(
+				"SELECT projected_through::text \
+				FROM edda_private.journal_stream WHERE collector_id=$1 \
+				AND stream_id=$2",
+			)
+			.bind(&archive.collector)
+			.bind(&archive.stream)
+			.fetch_one(&mut db)
+			.await?;
+			if cursor == "5" {
+				return Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
 	follow.start_kill()?;
 	tokio::time::timeout(Duration::from_secs(5), follow.wait()).await??;
 	let moved_result = client

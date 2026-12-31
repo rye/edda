@@ -68,8 +68,13 @@ pub async fn tick(db: &mut PgConnection) -> Result<Tick> {
 	lock(&mut tx).await?;
 	let (policy, _) = read_policy(&mut tx).await?;
 	let expired_demands = expire(&mut tx).await?;
-	let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.interest WHERE commander_id=$1 AND pending_generation IS NOT NULL)")
-		.bind(policy.commander_id.as_str()).fetch_one(&mut *tx).await?;
+	let pending: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM edda_cache.interest WHERE commander_id=$1 AND \
+		pending_generation IS NOT NULL)",
+	)
+	.bind(policy.commander_id.as_str())
+	.fetch_one(&mut *tx)
+	.await?;
 	let resources = crate::resources::gate(&mut tx, 0).await?;
 	let (checked_demands, deferred_demands) = if resources.allowed {
 		(reconcile_demands(&mut tx).await?, 0)
@@ -106,14 +111,25 @@ pub async fn tick(db: &mut PgConnection) -> Result<Tick> {
 }
 
 async fn defer_demands(db: &mut PgConnection) -> Result<u64> {
-	Ok(sqlx::query("UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE state='active' AND expires_at>clock_timestamp()")
-		.execute(db).await?.rows_affected())
+	Ok(sqlx::query(
+		"UPDATE edda_cache.demand \
+		SET phase='budget_deferred',checked_at=clock_timestamp() \
+		WHERE state='active' AND expires_at>clock_timestamp()",
+	)
+	.execute(db)
+	.await?
+	.rows_affected())
 }
 
 /// Checks the active demands that have waited longest, and returns how many.
 async fn reconcile_demands(db: &mut PgConnection) -> Result<usize> {
-	let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp() ORDER BY checked_at,id LIMIT 32")
-		.fetch_all(&mut *db).await?;
+	let ids: Vec<String> = sqlx::query_scalar(
+		"SELECT id FROM edda_cache.demand WHERE state='active' \
+		AND expires_at>clock_timestamp() ORDER BY checked_at,id \
+		LIMIT 32",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	for id in &ids {
 		reconcile_demand(db, id).await?;
 	}
@@ -236,13 +252,24 @@ pub async fn status(db: &mut PgConnection) -> Result<Value> {
 	if !configured {
 		let generation = edd_catalog::catalog_generation(&mut tx).await?;
 		tx.commit().await?;
-		return Ok(
-			json!({"status":"unconfigured","ready":false,"eviction_enabled":false,"catalog_generation":generation,"reason":"finite_cache_policy_required"}),
-		);
+		return Ok(json!({
+			"status":"unconfigured",
+			"ready":false,
+			"eviction_enabled":false,
+			"catalog_generation":generation,
+			"reason":"finite_cache_policy_required"
+		}));
 	}
 	let (policy, revision) = read_policy(&mut tx).await?;
 	let resources = crate::resources::gate(&mut tx, 0).await?;
-	let totals=sqlx::query("SELECT count(*) AS history,count(*) FILTER(WHERE state='active' AND expires_at>clock_timestamp()) AS active,coalesce(sum(reserved_bytes) FILTER(WHERE state='active' AND expires_at>clock_timestamp()),0)::bigint AS reserved FROM edda_cache.demand").fetch_one(&mut *tx).await?;
+	let totals = sqlx::query(
+		"SELECT count(*) AS history,count(*) FILTER(WHERE state='active' AND \
+		expires_at>clock_timestamp()) AS active,coalesce(sum(reserved_bytes) \
+		FILTER(WHERE state='active' AND expires_at>clock_timestamp()),0)::bigint \
+		AS reserved FROM edda_cache.demand",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
 	let pins: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_cache.pin")
 		.fetch_one(&mut *tx)
 		.await?;
@@ -252,9 +279,37 @@ pub async fn status(db: &mut PgConnection) -> Result<Value> {
 			.bind(policy.commander_id.as_str())
 			.fetch_optional(&mut *tx)
 			.await?;
-	let pending: Option<Value> = sqlx::query_scalar("SELECT CASE WHEN pending_generation IS NOT NULL THEN jsonb_build_object('source_generation',pending_generation,'source_revision',pending_source_revision::text,'detected_at',pending_detected_at::text) ELSE NULL END FROM edda_cache.interest WHERE commander_id=$1")
-        .bind(policy.commander_id.as_str()).fetch_optional(&mut *tx).await?.flatten();
-	let result = json!({"status":if pending.is_some(){"reconciliation_required"}else{"configured"},"resources":resources,"admission_ready":resources.allowed,"reconciliation_required":pending.is_some(),"pending_generation":pending,"policy_version":policy.version,"policy_revision":revision,"active_demands":totals.get::<i64,_>("active"),"demand_history":totals.get::<i64,_>("history"),"reserved_demand_bytes":totals.get::<i64,_>("reserved"),"reserved_background_bytes":policy.max_job_bytes*u64::from(policy.background_job_slots),"pins":pins,"interest_known":value.as_ref().is_some_and(|v|v.confirmed_position.is_some()),"interest_stale":value.as_ref().map(|v|stale(v,&policy)),"interest_revision":interest_revision,"interest_source_generation":value.as_ref().map(|v|&v.source_generation),"interest_source_revision":value.as_ref().map(|v|v.source_revision),"eviction_enabled":policy.allow_eviction,"privacy":"operator status excludes private centers and raw event payloads"});
+	let pending: Option<Value> = sqlx::query_scalar(
+		"SELECT CASE WHEN pending_generation IS NOT NULL THEN \
+		jsonb_build_object('source_generation',pending_generation,'source_revision',\
+		pending_source_revision::text,'detected_at',pending_detected_at::text) ELSE NULL \
+		END FROM edda_cache.interest WHERE commander_id=$1",
+	)
+	.bind(policy.commander_id.as_str())
+	.fetch_optional(&mut *tx)
+	.await?
+	.flatten();
+	let result = json!({
+		"status":if pending.is_some(){"reconciliation_required"}else{"configured"},
+		"resources":resources,
+		"admission_ready":resources.allowed,
+		"reconciliation_required":pending.is_some(),
+		"pending_generation":pending,
+		"policy_version":policy.version,
+		"policy_revision":revision,
+		"active_demands":totals.get::<i64, _>("active"),
+		"demand_history":totals.get::<i64, _>("history"),
+		"reserved_demand_bytes":totals.get::<i64, _>("reserved"),
+		"reserved_background_bytes":policy.max_job_bytes*u64::from(policy.background_job_slots),
+		"pins":pins,
+		"interest_known":value.as_ref().is_some_and(|v|v.confirmed_position.is_some()),
+		"interest_stale":value.as_ref().map(|v|stale(v,&policy)),
+		"interest_revision":interest_revision,
+		"interest_source_generation":value.as_ref().map(|v|&v.source_generation),
+		"interest_source_revision":value.as_ref().map(|v|v.source_revision),
+		"eviction_enabled":policy.allow_eviction,
+		"privacy":"operator status excludes private centers and raw event payloads"
+	});
 	tx.commit().await?;
 	Ok(result)
 }

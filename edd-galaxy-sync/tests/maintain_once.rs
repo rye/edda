@@ -348,8 +348,12 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	);
 	success(command(&rolling_root, url.as_str()).args(["explorer-tiles", "build"])).await?;
 	let snapshot: Value = sqlx::query_scalar(
-		"SELECT data->'spansh_coverage' FROM edda_galaxy.coverage_snapshot WHERE kind='store' ORDER BY id DESC LIMIT 1",
-	).fetch_one(&mut db).await?;
+		"SELECT data->'spansh_coverage' \
+		FROM edda_galaxy.coverage_snapshot WHERE kind='store' \
+		ORDER BY id DESC LIMIT 1",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	assert_eq!(snapshot, status);
 
 	let before = cycle().args(["--rebootstrap", "month"]).output().await?;
@@ -523,7 +527,8 @@ async fn standby_takes_over_after_killed_process_lease_expires() -> Result<()> {
 	// Keep the expiry in the future while checking that killing the process
 	// alone does not transfer ownership. Shorten the fixture's remaining wait.
 	sqlx::query(
-		"UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() + interval '1 second'",
+		"UPDATE edda_galaxy.maintenance_lease \
+		SET expires_at = clock_timestamp() + interval '1 second'",
 	)
 	.execute(&mut db)
 	.await?;

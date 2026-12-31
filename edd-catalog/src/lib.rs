@@ -192,7 +192,12 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
 		.execute(&mut *tx)
 		.await?;
-	sqlx::raw_sql("CREATE SCHEMA IF NOT EXISTS edda_catalog; CREATE TABLE IF NOT EXISTS edda_catalog.schema_migration(version integer PRIMARY KEY,sha256 text NOT NULL);").execute(&mut *tx).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA IF NOT EXISTS edda_catalog; CREATE TABLE IF NOT EXISTS \
+		edda_catalog.schema_migration(version integer PRIMARY KEY,sha256 text NOT NULL);",
+	)
+	.execute(&mut *tx)
+	.await?;
 	for (version, migration) in [
 		(1, MIGRATION),
 		(3, INTEGRITY_MIGRATION),

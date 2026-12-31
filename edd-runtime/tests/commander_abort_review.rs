@@ -29,8 +29,12 @@ async fn contents(db: &mut PgConnection) -> Result<Value> {
 		"generation_policy",
 		"active_interest",
 	] {
-		let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text")))
-            .fetch_all(&mut *db).await?;
+		let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+			"SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t \
+			ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"
+		)))
+		.fetch_all(&mut *db)
+		.await?;
 		body.insert(table.into(), json!(rows));
 	}
 	Ok(Value::Object(body))
@@ -164,7 +168,13 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		),
 	] {
 		let sql = format!(
-			"INSERT INTO edda_commander.checkpoint(generation_id,processed_through,prefix_sha256,state_bytes,state_sha256,confirmed_position,observed_at,received_at_unix,updated_at,payload_state,state_bytes_length) SELECT $1::text::uuid,processed_through,prefix_sha256,{bytes},state_sha256,confirmed_position,observed_at,received_at_unix,updated_at,'{payload}',state_bytes_length FROM edda_commander.checkpoint WHERE generation_id='{active}'::uuid"
+			"INSERT INTO edda_commander.checkpoint(generation_id,processed_through,\
+			prefix_sha256,state_bytes,state_sha256,confirmed_position,observed_at,\
+			received_at_unix,updated_at,payload_state,state_bytes_length) \
+			SELECT $1::text::uuid,processed_through,prefix_sha256,{bytes},state_sha256,\
+			confirmed_position,observed_at,received_at_unix,updated_at,'{payload}',\
+			state_bytes_length FROM edda_commander.checkpoint \
+			WHERE generation_id='{active}'::uuid"
 		);
 		refused(&mut db, &sql, empty, expected).await?;
 		ensure!(contents(&mut db).await? == before);
@@ -181,7 +191,8 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		refused(
 			&mut db,
 			&format!(
-				"UPDATE edda_commander.checkpoint SET {change} WHERE generation_id=$1::text::uuid"
+				"UPDATE edda_commander.checkpoint SET {change} \
+				WHERE generation_id=$1::text::uuid"
 			),
 			partial,
 			"discarding derived payload cannot alter checkpoint metadata",
@@ -189,8 +200,17 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		.await?;
 		ensure!(contents(&mut db).await? == before);
 	}
-	refused(&mut db, &format!("UPDATE edda_commander.checkpoint SET generation_id='{empty}'::uuid WHERE generation_id=$1::text::uuid"), partial,
-        "checkpoint identity cannot be moved").await?;
+	refused(
+		&mut db,
+		&format!(
+			"UPDATE edda_commander.checkpoint \
+			SET generation_id='{empty}'::uuid \
+			WHERE generation_id=$1::text::uuid"
+		),
+		partial,
+		"checkpoint identity cannot be moved",
+	)
+	.await?;
 	for id in [empty, partial] {
 		for change in [
 			"state='building'",

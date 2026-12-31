@@ -55,7 +55,24 @@ fn archive(pg: &IsolatedPostgres) -> Result<PathBuf> {
 	Ok(raw.path)
 }
 fn input(path: &Path, ids: &[u64]) -> Result<String> {
-	let rows:Vec<Value>=ids.iter().map(|id|json!({"id64":id,"name":format!("Public {id}"),"coords":{"x":0,"y":0,"z":0},"bodies":[{"bodyId":1,"name":format!("Public {id} 1"),"isLandable":true,"materials":{"Polonium":1.25}}]})).collect();
+	let rows: Vec<Value> = ids
+		.iter()
+		.map(|id| {
+			json!({
+				"id64":id,
+				"name":format!("Public {id}"),
+				"coords":{"x":0,"y":0,"z":0},
+				"bodies":[
+					{
+						"bodyId":1,
+						"name":format!("Public {id} 1"),
+						"isLandable":true,
+						"materials":{"Polonium":1.25}
+					}
+				]
+			})
+		})
+		.collect();
 	let bytes = serde_json::to_vec(&rows)?;
 	fs::write(path, &bytes)?;
 	Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -124,7 +141,8 @@ async fn scan(
 }
 async fn latest(db: &mut PgConnection) -> Result<broad::Run> {
 	let id: String = sqlx::query_scalar(
-		"SELECT id::text FROM edda_ingestion.broad_scan_run ORDER BY created_at DESC,id DESC LIMIT 1",
+		"SELECT id::text FROM edda_ingestion.broad_scan_run \
+		ORDER BY created_at DESC,id DESC LIMIT 1",
 	)
 	.fetch_one(&mut *db)
 	.await?;
@@ -150,7 +168,13 @@ async fn row(db: &mut PgConnection, id: Uuid) -> Result<Value> {
 	.await?)
 }
 async fn projection(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.body_id),'[]'::jsonb) FROM(SELECT o.*,b.normalized_body_sha256 FROM edda_read.latest_body_observation o JOIN edda_catalog.body_observation b USING(artifact_key,body_id))q").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.body_id),'[]'::jsonb) \
+		FROM(SELECT o.*,b.normalized_body_sha256 FROM edda_read.latest_body_observation \
+		o JOIN edda_catalog.body_observation b USING(artifact_key,body_id))q",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 #[tokio::test]
@@ -189,7 +213,16 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	.await?;
 	let input_path = source_resources.policy.source_root.join("original.json");
 	let sha = input(&input_path, &[42, 43])?;
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.inject_broad_interruption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned checkpoint interruption';END $$;REVOKE ALL ON FUNCTION edda_ingestion.inject_broad_interruption() FROM PUBLIC;CREATE TRIGGER inject_broad_interruption BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN(NEW.committed_records>1) EXECUTE FUNCTION edda_ingestion.inject_broad_interruption()").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.inject_broad_interruption() RETURNS trigger \
+		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned checkpoint interruption';END \
+		$$;REVOKE ALL ON FUNCTION edda_ingestion.inject_broad_interruption() \
+		FROM PUBLIC;CREATE TRIGGER inject_broad_interruption BEFORE UPDATE ON \
+		edda_ingestion.broad_scan_run FOR EACH ROW WHEN(NEW.committed_records>1) EXECUTE \
+		FUNCTION edda_ingestion.inject_broad_interruption()",
+	)
+	.execute(&mut db)
+	.await?;
 	scan(
 		&source,
 		&source_db,
@@ -225,16 +258,52 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	let selected_before = projection(&mut db).await?;
 	let snapshot_before = broad_restore::snapshot(&mut db).await?;
 	let mut excess = db.begin().await?;
-	sqlx::query("INSERT INTO edda_ingestion.broad_scan_run SELECT (pg_catalog.jsonb_populate_record(NULL::edda_ingestion.broad_scan_run,pg_catalog.to_jsonb(r)||pg_catalog.jsonb_build_object('id',pg_catalog.gen_random_uuid()))).* FROM edda_ingestion.broad_scan_run r CROSS JOIN pg_catalog.generate_series(1,127) WHERE r.id=$1::pg_catalog.text::pg_catalog.uuid").bind(partial.id.to_string()).execute(&mut *excess).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.broad_scan_run \
+		SELECT (pg_catalog.jsonb_populate_record(NULL::edda_ingestion.broad_scan_run,\
+		pg_catalog.to_jsonb(r)||pg_catalog.jsonb_build_object('id',\
+		pg_catalog.gen_random_uuid()))).* \
+		FROM edda_ingestion.broad_scan_run r \
+		CROSS JOIN pg_catalog.generate_series(1,127) \
+		WHERE r.id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(partial.id.to_string())
+	.execute(&mut *excess)
+	.await?;
 	ensure!(
 		broad_restore::snapshot(&mut excess).await.is_err(),
 		"over-capacity Broad history was aggregated into a backup"
 	);
 	excess.rollback().await?;
-	sqlx::raw_sql("CREATE TEMP TABLE oversized_plan(v jsonb);INSERT INTO oversized_plan SELECT jsonb_build_object('schema_version',1,'selection',jsonb_build_object('schema_version',1,'opaque',repeat('x',600000)),'limits','{}'::jsonb,'resource_policy_revision',1)").execute(&mut db).await?;
-	let size=sqlx::query("SELECT pg_catalog.pg_column_size(v) AS physical,pg_catalog.octet_length(v::pg_catalog.text) AS logical FROM pg_temp.oversized_plan").fetch_one(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE TEMP TABLE oversized_plan(v jsonb);INSERT INTO oversized_plan \
+		SELECT jsonb_build_object('schema_version',1,'selection',\
+		jsonb_build_object('schema_version',1,'opaque',repeat('x',600000)),'limits',\
+		'{}'::jsonb,'resource_policy_revision',1)",
+	)
+	.execute(&mut db)
+	.await?;
+	let size = sqlx::query(
+		"SELECT pg_catalog.pg_column_size(v) AS physical,\
+		pg_catalog.octet_length(v::pg_catalog.text) AS logical \
+		FROM pg_temp.oversized_plan",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(size.get::<i32, _>("physical") < 524_288 && size.get::<i32, _>("logical") > 524_288);
-	let oversized=sqlx::query("INSERT INTO edda_ingestion.broad_scan_run SELECT (pg_catalog.jsonb_populate_record(NULL::edda_ingestion.broad_scan_run,pg_catalog.to_jsonb(r)||pg_catalog.jsonb_build_object('id',pg_catalog.gen_random_uuid(),'frozen_plan',p.v))).* FROM edda_ingestion.broad_scan_run r CROSS JOIN pg_temp.oversized_plan p WHERE r.id=$1::pg_catalog.text::pg_catalog.uuid").bind(partial.id.to_string()).execute(&mut db).await.unwrap_err();
+	let oversized = sqlx::query(
+		"INSERT INTO edda_ingestion.broad_scan_run \
+		SELECT (pg_catalog.jsonb_populate_record(NULL::edda_ingestion.broad_scan_run,\
+		pg_catalog.to_jsonb(r)||pg_catalog.jsonb_build_object('id',\
+		pg_catalog.gen_random_uuid(),'frozen_plan',p.v))).* \
+		FROM edda_ingestion.broad_scan_run r \
+		CROSS JOIN pg_temp.oversized_plan p \
+		WHERE r.id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(partial.id.to_string())
+	.execute(&mut db)
+	.await
+	.unwrap_err();
 	ensure!(
 		oversized
 			.as_database_error()
@@ -325,7 +394,14 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		"completed history/catalog25 changed during recovery"
 	);
 	let caller = format!("{}_review_caller", target_db.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {caller} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {caller};GRANT CONNECT ON DATABASE {} TO {caller}",roles.importer_runtime,target_db.name()))).execute(&mut restored).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {caller} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;GRANT {} TO {caller};GRANT CONNECT ON DATABASE {} TO {caller}",
+		roles.importer_runtime,
+		target_db.name()
+	)))
+	.execute(&mut restored)
+	.await?;
 	let mut restricted = PgConnection::connect_with(&target_db.options().username(&caller)).await?;
 	edd_runtime::verify_importer_service(&mut restricted).await?;
 	ensure!(
@@ -388,11 +464,14 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	let target_resources = resources::ResourceFixture::install(&mut restored).await?;
 	for (mutation, reason) in [
 		(
-			"UPDATE edda_ingestion.resource_observation SET observed_at=clock_timestamp()-interval '301 seconds' WHERE singleton",
+			"UPDATE edda_ingestion.resource_observation \
+			SET observed_at=clock_timestamp()-interval '301 seconds' \
+			WHERE singleton",
 			"resource_observation_stale",
 		),
 		(
-			"UPDATE edda_ingestion.resource_observation SET pressure_latched=true WHERE singleton",
+			"UPDATE edda_ingestion.resource_observation \
+			SET pressure_latched=true WHERE singleton",
 			"resource_pressure_latched",
 		),
 	] {
@@ -536,7 +615,14 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		row(&mut restored, complete.id).await? == complete_before
 			&& projection(&mut restored).await?.as_array().unwrap().len() == 3
 	);
-	let first:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_observation o JOIN edda_catalog.body_catalog b ON b.id=o.body_id JOIN edda_catalog.system_catalog s ON s.id=b.system_id WHERE s.system_address=42").fetch_one(&mut restored).await?;
+	let first: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_catalog.body_observation o \
+		JOIN edda_catalog.body_catalog b ON b.id=o.body_id \
+		JOIN edda_catalog.system_catalog s ON s.id=b.system_id \
+		WHERE s.system_address=42",
+	)
+	.fetch_one(&mut restored)
+	.await?;
 	ensure!(first == 1, "zero replay duplicated committed body detail");
 	let closed: bool = sqlx::query_scalar(
 		"SELECT NOT pg_catalog.has_database_privilege($1,current_database(),'CONNECT')",
@@ -594,7 +680,13 @@ async fn old_format1_empty_broad22_restores_without_silent_migration() -> Result
 	edd_runtime::migrate(&mut db).await?;
 	let roles = RoleSet::with_prefix(source_db.name());
 	edd_runtime::configure_roles(&mut db, &roles).await?;
-	sqlx::raw_sql("ALTER TABLE edda_ingestion.broad_scan_run DROP COLUMN restore_review_required,DROP COLUMN resume_resource_policy_revision;DELETE FROM edda_catalog.schema_migration WHERE version=26").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"ALTER TABLE edda_ingestion.broad_scan_run DROP COLUMN restore_review_required,\
+		DROP COLUMN resume_resource_policy_revision;DELETE \
+		FROM edda_catalog.schema_migration WHERE version=26",
+	)
+	.execute(&mut db)
+	.await?;
 	let bundle = source.root().join("legacy-bundle");
 	backup::backup(
 		&mut db,
@@ -627,7 +719,14 @@ async fn old_format1_empty_broad22_restores_without_silent_migration() -> Result
 	)
 	.await?;
 	ensure!(result["status"] == "restored_offline" && result["broad_recovery"]["runs"] == 0);
-	let row=sqlx::query("SELECT EXISTS(SELECT 1 FROM edda_catalog.schema_migration WHERE version=26) AS migrated,EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='edda_ingestion.broad_scan_run'::pg_catalog.regclass AND attname='restore_review_required' AND NOT attisdropped) AS added").fetch_one(&mut db).await?;
+	let row = sqlx::query(
+		"SELECT EXISTS(SELECT 1 FROM edda_catalog.schema_migration WHERE version=26) \
+		AS migrated,EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE \
+		attrelid='edda_ingestion.broad_scan_run'::pg_catalog.regclass AND \
+		attname='restore_review_required' AND NOT attisdropped) AS added",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(!row.get::<bool, _>("migrated") && !row.get::<bool, _>("added"));
 	Ok(())
 }

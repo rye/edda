@@ -43,7 +43,16 @@ impl Drop for Temp {
 fn fixture(format: u32, revision: Option<u32>) -> Result<Temp> {
 	let t = Temp::new()?;
 	fs::write(t.0.join("systems.jsonl"), LINE)?;
-	let mut manifest = json!({"format_version":format,"source":"edsm","source_sha256":"a".repeat(64),"output_sha256":sha256_hex(LINE),"source_scan_complete":true,"coverage":{"status":"partial"},"systems_selected":1,"bodies_selected":0});
+	let mut manifest = json!({
+		"format_version":format,
+		"source":"edsm",
+		"source_sha256":"a".repeat(64),
+		"output_sha256":sha256_hex(LINE),
+		"source_scan_complete":true,
+		"coverage":{"status":"partial"},
+		"systems_selected":1,
+		"bodies_selected":0
+	});
 	if let Some(revision) = revision {
 		manifest["normalizer_revision"] = json!(revision);
 	}

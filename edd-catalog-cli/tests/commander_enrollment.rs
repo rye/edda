@@ -62,9 +62,24 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
 	let file = cluster.root().join("profile.json");
 	fs::write(
 		&file,
-		serde_json::to_vec(
-			&json!({"profile_id":profile_id,"commander_id":"synthetic-cli","collector_id":"synthetic-cli","stream_id":"synthetic-cli-stream","max_history_records":100,"max_raw_bytes":1_048_576,"max_archive_bytes":2_097_152,"max_artifacts":100,"checkpoint":{"max_bytes":1_048_576,"max_material_items_per_category":32,"max_material_name_bytes":128,"max_exploration_systems":32,"max_exploration_bodies_per_system":32,"max_warning_codes":64}}),
-		)?,
+		serde_json::to_vec(&json!({
+			"profile_id":profile_id,
+			"commander_id":"synthetic-cli",
+			"collector_id":"synthetic-cli",
+			"stream_id":"synthetic-cli-stream",
+			"max_history_records":100,
+			"max_raw_bytes":1_048_576,
+			"max_archive_bytes":2_097_152,
+			"max_artifacts":100,
+			"checkpoint":{
+				"max_bytes":1_048_576,
+				"max_material_items_per_category":32,
+				"max_material_name_bytes":128,
+				"max_exploration_systems":32,
+				"max_exploration_bodies_per_system":32,
+				"max_warning_codes":64
+			}
+		}))?,
 	)?;
 	edd_runtime::commander_operator::execute(
 		&mut db,
@@ -289,9 +304,24 @@ async fn rust_cli_aborts_an_empty_build_only_after_explicit_setup_and_reviewed_p
 	let profile = cluster.root().join("profile.json");
 	fs::write(
 		&profile,
-		serde_json::to_vec(
-			&json!({"profile_id":uuid::Uuid::new_v4(),"commander_id":"cli-abort","collector_id":"cli-abort","stream_id":"cli-abort-stream","max_history_records":100,"max_raw_bytes":1_048_576,"max_archive_bytes":2_097_152,"max_artifacts":100,"checkpoint":{"max_bytes":1_048_576,"max_material_items_per_category":32,"max_material_name_bytes":128,"max_exploration_systems":32,"max_exploration_bodies_per_system":32,"max_warning_codes":64}}),
-		)?,
+		serde_json::to_vec(&json!({
+			"profile_id":uuid::Uuid::new_v4(),
+			"commander_id":"cli-abort",
+			"collector_id":"cli-abort",
+			"stream_id":"cli-abort-stream",
+			"max_history_records":100,
+			"max_raw_bytes":1_048_576,
+			"max_archive_bytes":2_097_152,
+			"max_artifacts":100,
+			"checkpoint":{
+				"max_bytes":1_048_576,
+				"max_material_items_per_category":32,
+				"max_material_name_bytes":128,
+				"max_exploration_systems":32,
+				"max_exploration_bodies_per_system":32,
+				"max_warning_codes":64
+			}
+		}))?,
 	)?;
 	edd_runtime::commander_operator::execute(
 		&mut db,
@@ -405,7 +435,8 @@ async fn rust_cli_aborts_an_empty_build_only_after_explicit_setup_and_reviewed_p
 	ensure!(current == active);
 	ensure!(
 		sqlx::query_scalar::<_, i64>(
-			"SELECT count(*) FROM edda_commander.checkpoint WHERE generation_id=$1::text::uuid"
+			"SELECT count(*) FROM edda_commander.checkpoint \
+			WHERE generation_id=$1::text::uuid"
 		)
 		.bind(building)
 		.fetch_one(&mut db)
@@ -469,7 +500,12 @@ async fn rust_cli_aborts_an_empty_build_only_after_explicit_setup_and_reviewed_p
 		upgraded["authority"]["generation_id"] == target && upgraded["services_activated"] == false
 	);
 	ensure!(operator_command(&cluster, &database, upgrade_args).await?["coalesced"] == true);
-	let parser:i32=sqlx::query_scalar("SELECT g.parser_version FROM edda_commander.generation g JOIN edda_commander.progress p ON p.active_generation=g.id").fetch_one(&mut db).await?;
+	let parser: i32 = sqlx::query_scalar(
+		"SELECT g.parser_version FROM edda_commander.generation g \
+		JOIN edda_commander.progress p ON p.active_generation=g.id",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(parser == 2);
 	cluster.assert_storage_bound()?;
 	Ok(())

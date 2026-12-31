@@ -213,7 +213,13 @@ pub(crate) fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
 	Ok(())
 }
 async fn durable(db: &mut PgConnection) -> Result<()> {
-	let safe: bool=sqlx::query_scalar("SELECT pg_catalog.current_setting('fsync')='on' AND pg_catalog.current_setting('full_page_writes')='on' AND NOT pg_catalog.pg_is_in_recovery()") .fetch_one(db).await?;
+	let safe: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.current_setting('fsync')='on' \
+		AND pg_catalog.current_setting('full_page_writes')='on' \
+		AND NOT pg_catalog.pg_is_in_recovery()",
+	)
+	.fetch_one(db)
+	.await?;
 	ensure!(
 		safe,
 		"SQL receipt authority requires durable writable PostgreSQL"
@@ -403,7 +409,14 @@ pub async fn prepare_api(
 			&bounded_json(&expected, 4096)?,
 		)?;
 	}
-	write_port(db,"SELECT edda_commander.bind_api_authority($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid,$3)", &[expected.authority_id.to_string(),generation.to_string()], &[serde_json::to_value(&expected.filesystem)?]).await?;
+	write_port(
+		db,
+		"SELECT edda_commander.bind_api_authority($1::pg_catalog.text::pg_catalog.uuid,\
+		$2::pg_catalog.text::pg_catalog.uuid,$3)",
+		&[expected.authority_id.to_string(), generation.to_string()],
+		&[serde_json::to_value(&expected.filesystem)?],
+	)
+	.await?;
 	Ok(expected)
 }
 /// The archive of a commander while the server adds records to it.
@@ -598,7 +611,17 @@ impl OnlineArchive {
 		Ok(())
 	}
 	async fn commit(&self, db: &mut PgConnection, intent: &ReceiptIntent) -> Result<Value> {
-		write_port(db,"SELECT edda_commander.commit_receipt($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid)",&[self.authority.authority_id.to_string(),intent.token.to_string()],&[]).await
+		write_port(
+			db,
+			"SELECT edda_commander.commit_receipt($1::pg_catalog.text::pg_catalog.uuid,\
+			$2::pg_catalog.text::pg_catalog.uuid)",
+			&[
+				self.authority.authority_id.to_string(),
+				intent.token.to_string(),
+			],
+			&[],
+		)
+		.await
 	}
 	fn validate_raw(&self, intent: &ReceiptIntent) -> Result<()> {
 		intent.validate()?;
@@ -653,9 +676,21 @@ impl OnlineArchive {
 			if absent(&self.artifact_path(&pending))? {
 				ensure!(
 					absent(&scratch_path(&self.artifact_path(&pending))?)?,
-					"unfinished raw artifact publication retained; explicit recovery required"
+					"unfinished raw artifact publication retained; explicit recovery \
+					required"
 				);
-				write_port(db,"SELECT pg_catalog.jsonb_build_object('aborted',true,'result',edda_commander.abort_receipt($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid))",&[self.authority.authority_id.to_string(),pending.token.to_string()],&[]).await?;
+				write_port(
+					db,
+					"SELECT pg_catalog.jsonb_build_object('aborted',true,'result',\
+					edda_commander.abort_receipt($1::pg_catalog.text::pg_catalog.uuid,\
+					$2::pg_catalog.text::pg_catalog.uuid))",
+					&[
+						self.authority.authority_id.to_string(),
+						pending.token.to_string(),
+					],
+					&[],
+				)
+				.await?;
 				if disk.is_some() {
 					self.clear(&pending)?;
 				}
@@ -672,7 +707,8 @@ impl OnlineArchive {
 			disk.validate()?;
 			self.validate_raw(&disk)?;
 			let outcome: Value = sqlx::query_scalar(
-				"SELECT edda_commander.receipt_outcome($1::pg_catalog.text::pg_catalog.uuid)",
+				"SELECT \
+				edda_commander.receipt_outcome($1::pg_catalog.text::pg_catalog.uuid)",
 			)
 			.bind(disk.token.to_string())
 			.fetch_one(&mut *db)
@@ -718,9 +754,11 @@ impl OnlineArchive {
 	/// Returns an error for the same reasons as `tick_with_records`.
 	pub async fn tick(&self, db: &mut PgConnection) -> Result<Value> {
 		let tick = self.tick_with_records(db).await?;
-		Ok(
-			json!({"processed":tick.records.len(),"processed_through":tick.processed_through.to_string(),"receipt":receipt_status(db).await?}),
-		)
+		Ok(json!({
+			"processed":tick.records.len(),
+			"processed_through":tick.processed_through.to_string(),
+			"receipt":receipt_status(db).await?
+		}))
 	}
 	/// Reads the next records after number `after` that the active checkpoint contains
 	/// already.
@@ -937,7 +975,20 @@ impl OnlineArchive {
 			records: metadata,
 		};
 		intent.validate()?;
-		write_port(db,"SELECT edda_commander.prepare_receipt($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid,$3,$4)",&[self.authority.authority_id.to_string(),intent.token.to_string()],&[serde_json::to_value(&intent.artifact)?,serde_json::to_value(&intent.records)?]).await?;
+		write_port(
+			db,
+			"SELECT edda_commander.prepare_receipt($1::pg_catalog.text::pg_catalog.uuid,\
+			$2::pg_catalog.text::pg_catalog.uuid,$3,$4)",
+			&[
+				self.authority.authority_id.to_string(),
+				intent.token.to_string(),
+			],
+			&[
+				serde_json::to_value(&intent.artifact)?,
+				serde_json::to_value(&intent.records)?,
+			],
+		)
+		.await?;
 		hook(ReceiptStage::Prepared)?;
 		publish(&self.intent_path(), &bounded_json(&intent, 270_336)?)?;
 		hook(ReceiptStage::IntentSynced)?;

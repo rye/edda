@@ -56,17 +56,36 @@ fn archive(root: &Path) -> Result<private::Archive> {
 		&archive.path.join("processing.jsonl"),
 		b"synthetic retained parser metadata\n",
 	)?;
-	archive.legacy(&private::raw_record(1,"{\"event\":\"Location\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"Synthetic Private Origin\",\"StarPos\":[1,2,3]}\r\n".into()))?;
+	archive.legacy(&private::raw_record(1,"{\"event\":\"Location\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"Synthetic \
+		Private Origin\",\"StarPos\":[1,2,3]}\r\n".into()))?;
 	archive.batch(&[
-        private::record(2,json!({"event":"Materials","Raw":[{"Name":"polonium","Count":12}],"Manufactured":[],"Encoded":[]})),
-        private::record(3,json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3})),
+        private::record(2,json!({
+        	"event":"Materials",
+        	"Raw":[{"Name":"polonium","Count":12}],
+        	"Manufactured":[],
+        	"Encoded":[]
+        })),
+        private::record(3,json!({
+        	"event":"MaterialCollected",
+        	"Category":"Raw",
+        	"Name":"polonium",
+        	"Count":3
+        })),
         private::raw_record(4,"{\"event\":\"FutureUnknown\",\"number\":18446744073709551615,\"escaped\":\"\\u0000\"}\n".into()),
         private::raw_record(5,"malformed\0journal\n".into()),
     ])?;
 	Ok(archive)
 }
 async fn raw_rows(db: &mut PgConnection) -> Result<Vec<(String, Vec<u8>)>> {
-	Ok(sqlx::query("SELECT source_sequence::text AS sequence,raw_bytes FROM edda_private.journal_event ORDER BY source_sequence").fetch_all(db).await?.into_iter().map(|r|(r.get("sequence"),r.get("raw_bytes"))).collect())
+	Ok(sqlx::query(
+		"SELECT source_sequence::text AS sequence,raw_bytes \
+		FROM edda_private.journal_event ORDER BY source_sequence",
+	)
+	.fetch_all(db)
+	.await?
+	.into_iter()
+	.map(|r| (r.get("sequence"), r.get("raw_bytes")))
+	.collect())
 }
 fn request(policy: &str) -> Request {
 	Request {
@@ -277,7 +296,13 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		.await?
 		.unwrap();
 	edd_ingestion::finish(&mut db, &lease).await?;
-	let complete_before:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) FROM edda_ingestion.work WHERE id=$1").bind(complete.job_id()).fetch_one(&mut db).await?;
+	let complete_before: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) \
+		FROM edda_ingestion.work WHERE id=$1",
+	)
+	.bind(complete.job_id())
+	.fetch_one(&mut db)
+	.await?;
 	let mut expired_request = request("backup-expired-v1");
 	expired_request.tier = DetailTier::BodyDetails;
 	let expired = edd_ingestion::enqueue(&mut db, &expired_request).await?;
@@ -314,7 +339,9 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	);
 	// Explicit isolated crash fixture, avoiding a two-minute wall-clock wait.
 	sqlx::query(
-		"UPDATE edda_ingestion.work SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+		"UPDATE edda_ingestion.work \
+		SET lease_until=clock_timestamp()-interval '1 second' \
+		WHERE id=$1",
 	)
 	.bind(&expired_lease.job_id)
 	.execute(&mut db)
@@ -392,7 +419,13 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 			&& raw_rows(&mut destination).await? == expected_raw
 	);
 	ensure!(raw_rows(&mut destination).await?[4].1 == b"malformed\0journal\n");
-	let complete_after:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) FROM edda_ingestion.work WHERE id=$1").bind(complete.job_id()).fetch_one(&mut destination).await?;
+	let complete_after: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) \
+		FROM edda_ingestion.work WHERE id=$1",
+	)
+	.bind(complete.job_id())
+	.fetch_one(&mut destination)
+	.await?;
 	ensure!(
 		complete_after == complete_before,
 		"completed receipt/fence was not preserved"
@@ -440,9 +473,22 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 			&& replayed.projected_through == "5",
 		"replay requested reupload or duplicated facts"
 	);
-	let owner:String=sqlx::query_scalar("SELECT pg_catalog.pg_get_userbyid(proowner) FROM pg_catalog.pg_proc WHERE oid='edda_cache.accept_interest(jsonb)'::pg_catalog.regprocedure").fetch_one(&mut destination).await?;
+	let owner: String = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_get_userbyid(proowner) \
+		FROM pg_catalog.pg_proc \
+		WHERE oid='edda_cache.accept_interest(jsonb)'::pg_catalog.regprocedure",
+	)
+	.fetch_one(&mut destination)
+	.await?;
 	ensure!(owner == roles.cache_owner, "definer ownership was lost");
-	let public_exec:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a WHERE p.oid='edda_cache.accept_interest(jsonb)'::pg_catalog.regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')").fetch_one(&mut destination).await?;
+	let public_exec: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL \
+		pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) \
+		a WHERE p.oid='edda_cache.accept_interest(jsonb)'::pg_catalog.regprocedure AND \
+		a.grantee=0 AND a.privilege_type='EXECUTE')",
+	)
+	.fetch_one(&mut destination)
+	.await?;
 	ensure!(!public_exec, "restore reopened PUBLIC EXECUTE");
 	let readers: bool =
 		sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
@@ -451,7 +497,8 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 			.await?;
 	ensure!(!readers, "legacy reader login was copied to target");
 	let connect: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')",
+		"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),\
+		'CONNECT')",
 	)
 	.bind(&roles.cache_runtime)
 	.fetch_one(&mut destination)
@@ -549,8 +596,18 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		restored_raw.hashes()? == expected_hashes,
 		"duplicate receipt rewrote authoritative raw bytes"
 	);
-	sqlx::query("INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,prefix_sha256) VALUES(pg_catalog.gen_random_uuid(),$1,3,'{}'::jsonb,$2,pg_catalog.gen_random_uuid(),1,'failed','synthetic_failed',$3)")
-        .bind("b".repeat(64)).bind("c".repeat(64)).bind("d".repeat(64)).execute(&mut db).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,\
+		normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,\
+		prefix_sha256) \
+		VALUES(pg_catalog.gen_random_uuid(),$1,3,'{}'::jsonb,$2,\
+		pg_catalog.gen_random_uuid(),1,'failed','synthetic_failed',$3)",
+	)
+	.bind("b".repeat(64))
+	.bind("c".repeat(64))
+	.bind("d".repeat(64))
+	.execute(&mut db)
+	.await?;
 	let broad = BackupOptions {
 		further: Vec::new(),
 		local: local(&source),

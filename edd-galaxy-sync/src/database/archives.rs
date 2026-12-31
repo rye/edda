@@ -48,14 +48,17 @@ pub(crate) async fn save_receipt(
 	if let Some(fence) = fence {
 		fence.check(&mut tx).await?;
 	}
-	sqlx::query("INSERT INTO edda_galaxy.archive_receipt (scope_hash,day,family,artifact_id,duplicate_messages) VALUES ($1,$2,$3,$4,$5)")
-		.bind(scope_hash)
-		.bind(day)
-		.bind(family)
-		.bind(artifact)
-		.bind(duplicates)
-		.execute(&mut *tx)
-		.await?;
+	sqlx::query(
+		"INSERT INTO edda_galaxy.archive_receipt (scope_hash,day,family,artifact_id,\
+		duplicate_messages) VALUES ($1,$2,$3,$4,$5)",
+	)
+	.bind(scope_hash)
+	.bind(day)
+	.bind(family)
+	.bind(artifact)
+	.bind(duplicates)
+	.execute(&mut *tx)
+	.await?;
 	tx.commit().await?;
 	Ok(())
 }

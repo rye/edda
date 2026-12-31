@@ -90,7 +90,13 @@ async fn setup_profile(profile: CommanderProfile) -> Result<Setup> {
 	let roles = CommanderRoles::with_prefix(database.name());
 	edd_runtime::configure_commander_profile(&mut admin, &profile, &roles).await?;
 	let login = format!("{}_review", database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.ingest))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;GRANT {} TO {login}",
+		roles.ingest
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut writer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_commander_service(&mut writer, edd_runtime::CommanderCapability::Ingest)
 		.await?;
@@ -247,7 +253,13 @@ async fn exact_receipt_extents_match_sparse_set_across_unsigned_boundaries() -> 
 		if let Some(first) = first {
 			expected.push((first.to_string(), last.to_string()));
 		}
-		let actual:Vec<(String,String)>=sqlx::query_as("SELECT e.first_sequence::text,e.last_sequence::text FROM edda_commander.receipt_extent e ORDER BY e.first_sequence").fetch_all(&mut admin).await?;
+		let actual: Vec<(String, String)> = sqlx::query_as(
+			"SELECT e.first_sequence::text,e.last_sequence::text \
+			FROM edda_commander.receipt_extent e \
+			ORDER BY e.first_sequence",
+		)
+		.fetch_all(&mut admin)
+		.await?;
 		ensure!(
 			actual == expected,
 			"receipt extent did not represent the exact sparse received set"
@@ -313,7 +325,14 @@ async fn simulate_old_24_profile(db: &mut PgConnection, roles: &CommanderRoles) 
 	})
 	.filter_map(|line| line.split_once('(').map(|(name, _)| name))
 	.collect();
-	let functions=sqlx::query("SELECT p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS args FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_commander' ORDER BY p.oid").fetch_all(&mut *db).await?;
+	let functions = sqlx::query(
+		"SELECT p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS args \
+		FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname='edda_commander' ORDER BY p.oid",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	for function in functions {
 		let name: String = function.get("proname");
 		if !legacy.contains(name.as_str()) {
@@ -327,9 +346,13 @@ async fn simulate_old_24_profile(db: &mut PgConnection, roles: &CommanderRoles) 
 		}
 	}
 	sqlx::query(sqlx::AssertSqlSafe(format!(
-        "GRANT EXECUTE ON FUNCTION edda_commander.index_artifact(jsonb,jsonb),edda_commander.advance_receipt(integer),edda_commander.save_checkpoint(uuid,numeric,numeric,text,bytea,jsonb,integer,integer) TO {}",roles.ingest)))
-    .execute(db)
-    .await?;
+		"GRANT EXECUTE ON FUNCTION edda_commander.index_artifact(jsonb,jsonb),\
+		edda_commander.advance_receipt(integer),edda_commander.save_checkpoint(uuid,\
+		numeric,numeric,text,bytea,jsonb,integer,integer) TO {}",
+		roles.ingest
+	)))
+	.execute(db)
+	.await?;
 	Ok(())
 }
 
@@ -353,7 +376,8 @@ async fn old_bound_profile_can_upgrade_without_silently_repairing_existing_grant
 		"upgrade silently repaired or accepted an old unrelated mutation grant"
 	);
 	let dangerous: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.has_any_column_privilege($1,'edda_commander.checkpoint','UPDATE')",
+		"SELECT pg_catalog.has_any_column_privilege($1,'edda_commander.checkpoint',\
+		'UPDATE')",
 	)
 	.bind(&roles.ingest)
 	.fetch_one(&mut admin)
@@ -409,9 +433,17 @@ async fn old_profile_public_grants_are_not_silently_repaired_by_upgrade() -> Res
 	let result = edd_runtime::configure_commander_profile(&mut admin, &profile, &roles).await;
 	ensure!(
 		result.is_err(),
-		"upgrade silently repaired a preexisting PUBLIC raw-column grant and accepted the profile"
+		"upgrade silently repaired a preexisting PUBLIC raw-column grant and accepted the \
+		profile"
 	);
-	let retained:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) acl WHERE a.attrelid='edda_commander.raw_index'::regclass AND a.attname='record_sha256' AND acl.grantee=0 AND acl.privilege_type='SELECT')").fetch_one(&mut admin).await?;
+	let retained: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a CROSS JOIN LATERAL \
+		pg_catalog.aclexplode(a.attacl) acl WHERE \
+		a.attrelid='edda_commander.raw_index'::regclass AND a.attname='record_sha256' \
+		AND acl.grantee=0 AND acl.privilege_type='SELECT')",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		retained,
 		"refused upgrade mutated preexisting PUBLIC column ACL"
@@ -429,7 +461,11 @@ async fn prepared_intent_contains_no_raw_content_and_validation_has_no_receipt_s
 	let mut secret = record(1);
 	secret.record.raw_line = format!(
 		"{}\n",
-		json!({"event":"ReceiveText","Message":"PRIVATE_INTENT_REVIEW_SENTINEL","StarPos":[987_654,345_678,456_789]})
+		json!({
+			"event":"ReceiveText",
+			"Message":"PRIVATE_INTENT_REVIEW_SENTINEL",
+			"StarPos":[987_654,345_678,456_789]
+		})
 	);
 	secret.record.event_id = secret.record.expected_event_id();
 	let stopped = archive
@@ -467,7 +503,12 @@ async fn prepared_intent_contains_no_raw_content_and_validation_has_no_receipt_s
 			);
 		}
 	}
-	let rows:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_commander.raw_index),(SELECT count(*) FROM edda_commander.artifact),(SELECT count(*) FROM edda_commander.receipt_extent)").fetch_one(&mut admin).await?;
+	let rows: (i64, i64, i64) = sqlx::query_as(
+		"SELECT (SELECT count(*) FROM edda_commander.raw_index),(SELECT count(*) FROM \
+		edda_commander.artifact),(SELECT count(*) FROM edda_commander.receipt_extent)",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		rows == (0, 0, 0) && status.receipt_through == 0 && status.pending.is_some(),
 		"validation-only preparation published receipt facts"
@@ -517,7 +558,12 @@ async fn online_receipt_capacity_failure_preserves_prior_raw_and_leaves_no_new_i
 				&& !root.join(".commander-receipt-intent").exists(),
 			"capacity failure changed receipt progress or left new acquisition intent"
 		);
-		let rows:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_commander.raw_index),(SELECT count(*) FROM edda_commander.artifact)").fetch_one(&mut admin).await?;
+		let rows: (i64, i64) = sqlx::query_as(
+			"SELECT (SELECT count(*) FROM edda_commander.raw_index),(SELECT count(*) FROM \
+			edda_commander.artifact)",
+		)
+		.fetch_one(&mut admin)
+		.await?;
 		ensure!(
 			rows == (1, 1) && fs::read_dir(root.join("batches"))?.count() == 1,
 			"capacity failure published or discarded a raw artifact"

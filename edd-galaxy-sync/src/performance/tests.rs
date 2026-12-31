@@ -104,7 +104,8 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 	sampled(
 		&mut session,
 		&mut worker,
-		"SELECT pg_sleep(0.8) AS unplannable, (SELECT count(*) FROM pg_temp.work WHERE name = 'planted-six')",
+		"SELECT pg_sleep(0.8) AS unplannable, (SELECT count(*) FROM pg_temp.work WHERE \
+		name = 'planted-six')",
 	)
 	.await?;
 	worker.execute("SET statement_timeout = '900ms'").await?;
@@ -487,7 +488,8 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 	assert!(longest.is_some_and(|ms| ms >= 900.));
 	let outcome = async |db: &mut PgConnection, text: &str| -> Result<(bool, Option<String>)> {
 		Ok(sqlx::query_as(
-			"SELECT plan IS NOT NULL, plan_note FROM edda_galaxy.query_statement WHERE text LIKE $1",
+			"SELECT plan IS NOT NULL, plan_note \
+			FROM edda_galaxy.query_statement WHERE text LIKE $1",
 		)
 		.bind(format!("%{text}%"))
 		.fetch_one(db)
@@ -584,7 +586,8 @@ async fn findings_resolve_and_reopen_and_old_rows_expire() -> Result<()> {
 	let holds = [finding("public.item", Severity::Warning)];
 	let state = async |db: &mut PgConnection| -> Result<(bool, i32, DateTime<Utc>)> {
 		Ok(sqlx::query_as(
-			"SELECT resolved_at IS NULL, occurrences, first_seen FROM edda_galaxy.query_finding",
+			"SELECT resolved_at IS NULL, occurrences, first_seen \
+			FROM edda_galaxy.query_finding",
 		)
 		.fetch_one(db)
 		.await?)
@@ -671,7 +674,8 @@ async fn a_failing_collector_stays_inside_its_task() -> Result<()> {
 		.await?;
 	wait(
 		&mut admin,
-		"SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'edd-performance')",
+		"SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = \
+		'edd-performance')",
 	)
 	.await?;
 	assert!(

@@ -137,7 +137,13 @@ async fn run() -> Result<()> {
 	secret_file(&root.join("collector.token"), COLLECTOR.as_bytes())?;
 	secret_file(&root.join("reader.token"), READER.as_bytes())?;
 	let seed = common::Extract::from_system(
-		json!({"system_address":"999","name":"Protected storage identity","provider":"edsm","position_ly":{"x":10000,"y":0,"z":0},"bodies":[]}),
+		json!({
+			"system_address":"999",
+			"name":"Protected storage identity",
+			"provider":"edsm",
+			"position_ly":{"x":10000,"y":0,"z":0},
+			"bodies":[]
+		}),
 		"storage-protected-seed",
 	)?;
 	edd_catalog::load_extract(&mut admin, &seed.0).await?;
@@ -192,7 +198,17 @@ async fn run() -> Result<()> {
 		failed.try_wait()?.is_none(),
 		"extractor did not overlap private receipt/public reads"
 	);
-	let system = json!({"id64":42,"name":"Storage retry public","coords":{"x":0,"y":0,"z":0},"bodies":(0..128).map(|b|json!({"bodyId":b,"name":format!("Storage body {b}"),"isLandable":true,"materials":{"Polonium":1.1}})).collect::<Vec<_>>()});
+	let system = json!({
+		"id64":42,
+		"name":"Storage retry public",
+		"coords":{"x":0,"y":0,"z":0},
+		"bodies":(0..128).map(|b|json!({
+			"bodyId":b,
+			"name":format!("Storage body {b}"),
+			"isLandable":true,
+			"materials":{"Polonium":1.1}
+		})).collect::<Vec<_>>()
+	});
 	let payload = format!("{}\n]", serde_json::to_string(&system)?);
 	write_gate(&mut gate, payload.as_bytes()).await?;
 	drop(gate);
@@ -274,7 +290,8 @@ async fn run() -> Result<()> {
 			children.check()?;
 			ensure!(worker.try_wait()?.is_none(), "recovery worker exited");
 			let done: bool = sqlx::query_scalar(
-				"SELECT state='complete' AND attempts=1 AND fence=1 FROM edda_ingestion.work WHERE id=$1",
+				"SELECT state='complete' AND attempts=1 AND fence=1 \
+				FROM edda_ingestion.work WHERE id=$1",
 			)
 			.bind(&job)
 			.fetch_one(&mut admin)

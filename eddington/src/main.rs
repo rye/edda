@@ -410,8 +410,12 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 			let server = settings.run(stop, None);
 			tokio::pin!(server);
 			tokio::select! {
-				result=&mut server=>result?,
-				signal=signals.recv()=>{ owner.send_replace(true);server.await?;signal?; }
+				result = &mut server => result?,
+				signal = signals.recv() => {
+					owner.send_replace(true);
+					server.await?;
+					signal?;
+				}
 			}
 		}
 		#[cfg(feature = "services")]

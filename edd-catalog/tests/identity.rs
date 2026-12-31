@@ -30,7 +30,15 @@ fn system(
 	b["game_body_id"] = json!(body_id);
 	b["provider_id"] = json!(body_provider);
 	b["observed_at"] = json!(date);
-	json!({"system_address":address.map(|v|v.to_string()),"provider_id":provider_id,"name":name,"position_ly":x.map(|x|json!({"x":x,"y":0,"z":0})),"bodies":[b],"observed_at":date,"provider":"edsm"})
+	json!({
+		"system_address":address.map(|v|v.to_string()),
+		"provider_id":provider_id,
+		"name":name,
+		"position_ly":x.map(|x|json!({"x":x,"y":0,"z":0})),
+		"bodies":[b],
+		"observed_at":date,
+		"provider":"edsm"
+	})
 }
 fn address(id: u64) -> SystemSelector {
 	SystemSelector::Address {
@@ -98,7 +106,8 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 	);
 	edd_catalog::reconcile_extract(&mut db, &pending.0).await?;
 	let unresolved: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_catalog.unresolved_public_entity WHERE resolved_system_id IS NULL",
+		"SELECT count(*) FROM edda_catalog.unresolved_public_entity \
+		WHERE resolved_system_id IS NULL",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -217,7 +226,14 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 			&& current["position_evidence"]["operator_override"] == false,
 		"resuming deterministic public policy failed"
 	);
-	let audits=sqlx::query("SELECT old_position,new_position,actor FROM edda_catalog.position_correction_audit WHERE system_id=(SELECT id FROM edda_catalog.system_catalog WHERE system_address=42)").fetch_all(&mut db).await?;
+	let audits = sqlx::query(
+		"SELECT old_position,new_position,actor \
+		FROM edda_catalog.position_correction_audit \
+		WHERE system_id=(SELECT id FROM edda_catalog.system_catalog WHERE \
+		system_address=42)",
+	)
+	.fetch_all(&mut db)
+	.await?;
 	ensure!(
 		audits.len() >= 3
 			&& audits

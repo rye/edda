@@ -391,7 +391,8 @@ async fn only_wide_searches_by_value_with_the_index_change() -> Result<()> {
 	] {
 		if definition == "UNIQUE" {
 			let error = sqlx::raw_sql(
-				"CREATE UNIQUE INDEX CONCURRENTLY body_value_best ON galaxy.body_value (value_cr)",
+				"CREATE UNIQUE INDEX CONCURRENTLY body_value_best ON galaxy.body_value \
+				(value_cr)",
 			)
 			.execute(&mut db)
 			.await
@@ -512,7 +513,8 @@ async fn pages(db: &mut PgConnection) -> Result<i64> {
 		.execute(&mut *db)
 		.await?;
 	Ok(sqlx::query_scalar(
-		"SELECT blks_hit + blks_read FROM pg_stat_database WHERE datname = current_database()",
+		"SELECT blks_hit + blks_read FROM pg_stat_database \
+		WHERE datname = current_database()",
 	)
 	.fetch_one(db)
 	.await?)
@@ -536,8 +538,8 @@ const GALAXY: &str = "SELECT setseed(0.5);
 
 /// Prints what changing values costs with the index and without it.
 async fn cost_of_changes(db: &mut PgConnection) -> Result<()> {
-	let changes =
-		"UPDATE galaxy.body_value SET value_cr = value_cr + 1 WHERE system_address % 30 = 0";
+	let changes = "UPDATE galaxy.body_value SET value_cr = value_cr + 1 \
+		WHERE system_address % 30 = 0";
 	for (what, before) in [
 		("with", ""),
 		("without", "DROP INDEX galaxy.body_value_best"),

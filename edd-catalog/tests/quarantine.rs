@@ -15,7 +15,18 @@ async fn provider_only_bodies_do_not_merge_by_name_or_cross_system_scope() -> Re
 	let mut unknown = body(1, "Same Display Name", json!([]), json!({"polonium":1.25}));
 	unknown["game_body_id"] = json!(null);
 	unknown["provider_id"] = json!("777");
-	let systems=(1..=2u64).map(|id|json!({"system_address":id.to_string(),"name":format!("System {id}"),"position_ly":{"x":id,"y":0,"z":0},"bodies":[unknown.clone()],"observed_at":null,"provider":"edsm"})).collect::<Vec<_>>();
+	let systems = (1..=2u64)
+		.map(|id| {
+			json!({
+				"system_address":id.to_string(),
+				"name":format!("System {id}"),
+				"position_ly":{"x":id,"y":0,"z":0},
+				"bodies":[unknown.clone()],
+				"observed_at":null,
+				"provider":"edsm"
+			})
+		})
+		.collect::<Vec<_>>();
 	let input = Extract::from_systems(&systems, "two-scoped-unresolved-bodies")?;
 	let loaded = edd_catalog::load_extract(&mut db, &input.0).await?;
 	ensure!(
@@ -34,7 +45,12 @@ async fn provider_only_bodies_do_not_merge_by_name_or_cross_system_scope() -> Re
 	let evidence = Extract::from_system(known, "known-body-source")?;
 	edd_catalog::load_extract(&mut db, &evidence.0).await?;
 	edd_catalog::reconcile_extract(&mut db, &input.0).await?;
-	let unresolved:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.unresolved_public_entity WHERE entity_kind='body' AND resolved_body_id IS NULL").fetch_one(&mut db).await?;
+	let unresolved: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_catalog.unresolved_public_entity \
+		WHERE entity_kind='body' AND resolved_body_id IS NULL",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		unresolved == 1,
 		"one system's exact alias resolved a different system's body"

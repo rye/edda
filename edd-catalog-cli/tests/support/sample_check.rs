@@ -190,7 +190,16 @@ pub(crate) fn compare(expected: &Expected, result: &Value) -> Result<()> {
 	Ok(())
 }
 pub(crate) async fn counts(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT jsonb_build_object('artifacts',(SELECT count(*) FROM edda_catalog.source_artifact),'bodies',(SELECT count(*) FROM edda_catalog.body_catalog),'materials',(SELECT count(*) FROM edda_catalog.body_material_observation),'observations',(SELECT count(*) FROM edda_catalog.body_observation),'generation',(SELECT generation FROM edda_catalog.catalog_state WHERE singleton))").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT jsonb_build_object('artifacts',(SELECT count(*) FROM \
+		edda_catalog.source_artifact),'bodies',(SELECT count(*) FROM \
+		edda_catalog.body_catalog),'materials',(SELECT count(*) FROM \
+		edda_catalog.body_material_observation),'observations',(SELECT count(*) FROM \
+		edda_catalog.body_observation),'generation',(SELECT generation FROM \
+		edda_catalog.catalog_state WHERE singleton))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 pub(crate) async fn public_reader(database: &str, user: &str) -> Result<PgConnection> {
 	ensure!(
@@ -216,12 +225,46 @@ pub(crate) async fn public_reader(database: &str, user: &str) -> Result<PgConnec
 		.context("public reader connection failed")?;
 	// The same effective boundary as MCP: reject privileged/owner/writer roles,
 	// private schema access and even dormant private column SELECT grants.
-	let unsafe_role:bool=sqlx::query_scalar("SELECT pg_catalog.bool_or(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user)").fetch_one(&mut db).await?;
-	let writable:bool=sqlx::query_scalar("SELECT pg_catalog.has_database_privilege(current_user,pg_catalog.current_database(),'CREATE') OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','edda_catalog','edda_read','edda_retention','edda_ingestion','edda_cache','edda_private','edda_commander') AND (pg_catalog.has_schema_privilege(current_user,n.oid,'CREATE') OR (n.nspname NOT IN ('public','edda_catalog','edda_read') AND pg_catalog.has_schema_privilege(current_user,n.oid,'USAGE')) OR pg_catalog.pg_has_role(current_user,n.nspowner,'MEMBER'))) OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_catalog','edda_read') AND c.relkind IN ('r','p','v','m','f') AND (pg_catalog.has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES')))").fetch_one(&mut db).await?;
-	let private_reads:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander') AND c.relkind IN ('r','p','v','m','f') AND pg_catalog.has_any_column_privilege(current_user,c.oid,'SELECT'))").fetch_one(&mut db).await?;
+	let unsafe_role: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.bool_or(rolsuper OR rolcreatedb OR rolcreaterole OR \
+		rolreplication OR rolbypassrls) FROM pg_catalog.pg_roles \
+		WHERE rolname IN(current_user,session_user)",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	let writable: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.has_database_privilege(current_user,\
+		pg_catalog.current_database(),'CREATE') \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public',\
+		'edda_catalog','edda_read','edda_retention','edda_ingestion','edda_cache',\
+		'edda_private','edda_commander') AND \
+		(pg_catalog.has_schema_privilege(current_user,n.oid,'CREATE') OR (n.nspname NOT \
+		IN ('public','edda_catalog','edda_read') AND \
+		pg_catalog.has_schema_privilege(current_user,n.oid,'USAGE')) OR \
+		pg_catalog.pg_has_role(current_user,n.nspowner,'MEMBER'))) \
+		OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON \
+		n.oid=c.relnamespace WHERE n.nspname IN ('edda_catalog','edda_read') AND \
+		c.relkind IN ('r','p','v','m','f') AND \
+		(pg_catalog.has_table_privilege(current_user,c.oid,\
+		'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR \
+		pg_catalog.has_any_column_privilege(current_user,c.oid,\
+		'INSERT,UPDATE,REFERENCES')))",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	let private_reads: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
+		ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_retention','edda_ingestion',\
+		'edda_cache','edda_runtime','edda_private','edda_commander') AND c.relkind IN \
+		('r','p','v','m','f') AND pg_catalog.has_any_column_privilege(current_user,\
+		c.oid,'SELECT'))",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		!unsafe_role && !writable && !private_reads,
-		"public sample check requires a restricted read-only role; owner/admin/writer/private-reader credentials refused"
+		"public sample check requires a restricted read-only role; \
+		owner/admin/writer/private-reader credentials refused"
 	);
 	Ok(db)
 }
@@ -273,7 +316,21 @@ pub(crate) fn summary(result: &Value, saved: bool) -> Result<Value> {
 		rows.len() <= 100,
 		"sample summary exceeds result count bound"
 	);
-	let summary = json!({"status":"passed","coverage":"partial","has_more":false,"catalog_generation":result["catalog_generation"].as_i64(),"result_count":rows.len(),"artifact_written":saved,"bodies":rows.iter().map(|body|json!({"system_address":body["system_address"],"game_body_id":body["game_body_id"],"body_name":body["body_name"].as_str().unwrap_or_default().chars().filter(|c|!c.is_control()).take(128).collect::<String>(),"material_percent":body["material_percent"],"distance_ly":body["distance_ly"]})).collect::<Vec<_>>()});
+	let summary = json!({
+		"status":"passed",
+		"coverage":"partial",
+		"has_more":false,
+		"catalog_generation":result["catalog_generation"].as_i64(),
+		"result_count":rows.len(),
+		"artifact_written":saved,
+		"bodies":rows.iter().map(|body|json!({
+			"system_address":body["system_address"],
+			"game_body_id":body["game_body_id"],
+			"body_name":body["body_name"].as_str().unwrap_or_default().chars().filter(|c|!c.is_control()).take(128).collect::<String>(),
+			"material_percent":body["material_percent"],
+			"distance_ly":body["distance_ly"]
+		})).collect::<Vec<_>>()
+	});
 	ensure!(
 		serde_json::to_vec(&summary)?.len() <= 128 * 1024,
 		"sample summary exceeds output bound"

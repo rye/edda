@@ -22,6 +22,10 @@ pub(super) struct Totals {
 }
 
 /// Compares every record file with its artifact row and its receipt rows.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub(super) async fn reconcile_artifacts(
 	db: &mut PgConnection,
 	archive: &OfflineArchive,
@@ -39,7 +43,15 @@ pub(super) async fn reconcile_artifacts(
 	let mut canonical_bytes = 0u64;
 	loop {
 		budget(started, limits.max_seconds)?;
-		let row=sqlx::query("SELECT kind,key,sha256,bytes,records,pg_catalog.to_jsonb(a) AS body FROM edda_commander.artifact a WHERE (kind,key)>($1,$2) ORDER BY kind,key LIMIT 1").bind(last_kind.map_or("", ArtifactKind::as_str)).bind(&last_key).fetch_optional(&mut *db).await?;
+		let row = sqlx::query(
+			"SELECT kind,key,sha256,bytes,records,pg_catalog.to_jsonb(a) AS body \
+			FROM edda_commander.artifact a WHERE (kind,key)>($1,$2) \
+			ORDER BY kind,key LIMIT 1",
+		)
+		.bind(last_kind.map_or("", ArtifactKind::as_str))
+		.bind(&last_key)
+		.fetch_optional(&mut *db)
+		.await?;
 		let Some(row) = row else { break };
 		let kind = row.get::<&str, _>("kind").parse()?;
 		last_kind = Some(kind);
@@ -72,7 +84,17 @@ pub(super) async fn reconcile_artifacts(
 			.iter()
 			.map(|r| r.record.sequence.to_string())
 			.collect();
-		let rows=sqlx::query("SELECT source_sequence::pg_catalog.text AS sequence,event_id,pg_catalog.encode(file_id,'hex') AS file_id_hex,byte_offset::pg_catalog.text,received_at_unix::pg_catalog.text,raw_bytes,record_sha256,record_index,artifact_kind,artifact_key FROM edda_commander.raw_index WHERE source_sequence IN(SELECT n::pg_catalog.numeric FROM pg_catalog.unnest($1::pg_catalog.text[]) n)").bind(&sequences).fetch_all(&mut *db).await?;
+		let rows = sqlx::query(
+			"SELECT source_sequence::pg_catalog.text AS sequence,event_id,\
+			pg_catalog.encode(file_id,'hex') AS file_id_hex,byte_offset::pg_catalog.text,\
+			received_at_unix::pg_catalog.text,raw_bytes,record_sha256,record_index,\
+			artifact_kind,artifact_key FROM edda_commander.raw_index \
+			WHERE source_sequence IN(SELECT n::pg_catalog.numeric FROM \
+			pg_catalog.unnest($1::pg_catalog.text[]) n)",
+		)
+		.bind(&sequences)
+		.fetch_all(&mut *db)
+		.await?;
 		let mut index = BTreeMap::new();
 		for row in rows {
 			let meta = RecordMetadata {
@@ -146,7 +168,16 @@ pub(super) async fn check_prefix(
 	let mut checked = 0u64;
 	loop {
 		budget(started, max_seconds)?;
-		let rows=sqlx::query("SELECT source_sequence::pg_catalog.text AS sequence,record_sha256,prefix_sha256,pg_catalog.to_jsonb(r) AS body FROM edda_commander.raw_index r WHERE source_sequence>$1::pg_catalog.text::pg_catalog.numeric ORDER BY source_sequence LIMIT 256").bind(after.to_string()).fetch_all(&mut *db).await?;
+		let rows = sqlx::query(
+			"SELECT source_sequence::pg_catalog.text AS sequence,record_sha256,prefix_sha256,\
+			pg_catalog.to_jsonb(r) AS body \
+			FROM edda_commander.raw_index r \
+			WHERE source_sequence>$1::pg_catalog.text::pg_catalog.numeric \
+			ORDER BY source_sequence LIMIT 256",
+		)
+		.bind(after.to_string())
+		.fetch_all(&mut *db)
+		.await?;
 		if rows.is_empty() {
 			break;
 		}

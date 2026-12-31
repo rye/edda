@@ -43,7 +43,13 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	bound(&mut tx).await?;
 	crate::commanders::lock_enrollment(&mut tx).await?;
-	sqlx::raw_sql("CREATE SCHEMA IF NOT EXISTS edda_commander;REVOKE ALL ON SCHEMA edda_commander FROM PUBLIC;CREATE TABLE IF NOT EXISTS edda_commander.schema_migration(version integer PRIMARY KEY,sha256 text NOT NULL);").execute(&mut *tx).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA IF NOT EXISTS edda_commander;REVOKE ALL ON SCHEMA edda_commander \
+		FROM PUBLIC;CREATE TABLE IF NOT EXISTS edda_commander.schema_migration(version \
+		integer PRIMARY KEY,sha256 text NOT NULL);",
+	)
+	.execute(&mut *tx)
+	.await?;
 	for (version, migration) in [
 		(23, MIGRATION),
 		(24, PROFILE_MIGRATION),
@@ -92,9 +98,11 @@ pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile
 	crate::ensure_enrollable(&mut tx, profile.profile_id).await?;
 	let several = crate::several_commanders(&mut tx).await?;
 	let prior: Option<Value> = sqlx::query_scalar(if several {
-		"SELECT configuration FROM edda_commander.profile_all WHERE id=$1::pg_catalog.text::pg_catalog.uuid"
+		"SELECT configuration FROM edda_commander.profile_all \
+		WHERE id=$1::pg_catalog.text::pg_catalog.uuid"
 	} else {
-		"SELECT configuration FROM edda_commander.profile WHERE $1::pg_catalog.text IS NOT NULL"
+		"SELECT configuration FROM edda_commander.profile \
+		WHERE $1::pg_catalog.text IS NOT NULL"
 	})
 	.bind(profile.profile_id.to_string())
 	.fetch_optional(&mut *tx)
@@ -106,19 +114,42 @@ pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile
 		}
 		crate::use_commander(&mut tx, profile.profile_id).await?;
 	} else {
-		sqlx::query("INSERT INTO edda_commander.profile(singleton,id,commander_id,collector_id,stream_id,max_history_records,max_raw_bytes,max_archive_bytes,max_artifacts,checkpoint_bounds,max_checkpoint_bytes,configuration) VALUES(true,$1::pg_catalog.text::pg_catalog.uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-        .bind(profile.profile_id.to_string()).bind(profile.commander_id.as_str()).bind(profile.collector_id.as_str()).bind(&profile.stream_id).bind(i64::from(profile.max_history_records)).bind(i64::try_from(profile.max_raw_bytes)?).bind(i64::try_from(profile.max_archive_bytes)?).bind(i64::from(profile.max_artifacts)).bind(serde_json::to_value(&profile.checkpoint)?).bind(i32::try_from(profile.checkpoint.max_bytes)?).bind(raw).execute(&mut *tx).await?;
+		sqlx::query(
+			"INSERT INTO edda_commander.profile(singleton,id,commander_id,collector_id,\
+			stream_id,max_history_records,max_raw_bytes,max_archive_bytes,max_artifacts,\
+			checkpoint_bounds,max_checkpoint_bytes,configuration) \
+			VALUES(true,$1::pg_catalog.text::pg_catalog.uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,\
+			$11)",
+		)
+		.bind(profile.profile_id.to_string())
+		.bind(profile.commander_id.as_str())
+		.bind(profile.collector_id.as_str())
+		.bind(&profile.stream_id)
+		.bind(i64::from(profile.max_history_records))
+		.bind(i64::try_from(profile.max_raw_bytes)?)
+		.bind(i64::try_from(profile.max_archive_bytes)?)
+		.bind(i64::from(profile.max_artifacts))
+		.bind(serde_json::to_value(&profile.checkpoint)?)
+		.bind(i32::try_from(profile.checkpoint.max_bytes)?)
+		.bind(raw)
+		.execute(&mut *tx)
+		.await?;
 		crate::use_commander(&mut tx, profile.profile_id).await?;
 		sqlx::query(
-            "INSERT INTO edda_commander.progress(singleton,profile_id) VALUES(true,$1::pg_catalog.text::pg_catalog.uuid)",
-        )
-        .bind(profile.profile_id.to_string())
-        .execute(&mut *tx)
-        .await?;
+			"INSERT INTO edda_commander.progress(singleton,profile_id) \
+			VALUES(true,$1::pg_catalog.text::pg_catalog.uuid)",
+		)
+		.bind(profile.profile_id.to_string())
+		.execute(&mut *tx)
+		.await?;
 		if several {
-			sqlx::query("INSERT INTO edda_commander.generation_policy(singleton,version,revision,configured,resident_limit,metadata_limit) VALUES(true,1,0,false,4,4)")
-				.execute(&mut *tx)
-				.await?;
+			sqlx::query(
+				"INSERT INTO edda_commander.generation_policy(singleton,version,revision,\
+				configured,resident_limit,metadata_limit) \
+				VALUES(true,1,0,false,4,4)",
+			)
+			.execute(&mut *tx)
+			.await?;
 		}
 	}
 	tx.commit().await?;

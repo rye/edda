@@ -59,7 +59,18 @@ pub async fn read_runtime_context(
 	db: &mut PgConnection,
 	bounds: &CheckpointBounds,
 ) -> Result<Option<RuntimeContext>> {
-	let Some(row)=sqlx::query("SELECT parser_version,reducer_version,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap,CASE WHEN pg_catalog.octet_length(state_bytes)<=$1 THEN state_bytes END AS state_bytes,state_sha256 FROM edda_commander.active_context").bind(i32::try_from(bounds.max_bytes)?).fetch_optional(db).await? else{return Ok(None)};
+	let Some(row) = sqlx::query(
+		"SELECT parser_version,reducer_version,processed_through::pg_catalog.text,\
+		received_through::pg_catalog.text,transport_gap,CASE WHEN \
+		pg_catalog.octet_length(state_bytes)<=$1 THEN state_bytes END AS state_bytes,\
+		state_sha256 FROM edda_commander.active_context",
+	)
+	.bind(i32::try_from(bounds.max_bytes)?)
+	.fetch_optional(db)
+	.await?
+	else {
+		return Ok(None);
+	};
 	edd_commander_state::require_supported_versions(
 		u32::try_from(row.get::<i32, _>("parser_version"))?,
 		u32::try_from(row.get::<i32, _>("reducer_version"))?,
@@ -167,14 +178,36 @@ pub async fn save_checkpoint(
 	let interest = match checkpoint.situation().location() {
 		None => json!({"confirmed_position":null,"observed_at":null,"received_at_unix":null}),
 		Some(location) => {
-			json!({"confirmed_position":{"x":location.star_pos_ly[0],"y":location.star_pos_ly[1],"z":location.star_pos_ly[2]},"observed_at":location.observed_at,"received_at_unix":location.received_at_unix.to_string()})
+			json!({
+				"confirmed_position":{
+					"x":location.star_pos_ly[0],
+					"y":location.star_pos_ly[1],
+					"z":location.star_pos_ly[2]
+				},
+				"observed_at":location.observed_at,
+				"received_at_unix":location.received_at_unix.to_string()
+			})
 		}
 	};
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	// Bind the declared parser version as well as the applied-prefix CAS. SQL
 	// protects scope/bounds; trusted Rust remains the checkpoint semantics authority.
-	let result=sqlx::query_scalar("SELECT edda_commander.save_checkpoint($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.numeric,$3::pg_catalog.text::pg_catalog.numeric,$4,$5,$6,$7,$8)").bind(generation.to_string()).bind(previous.to_string()).bind(checkpoint.processed_through().to_string()).bind(prefix_sha256).bind(bytes).bind(interest).bind(i32::try_from(checkpoint.parser_version())?).bind(i32::try_from(edd_commander_state::REDUCER_VERSION)?).fetch_one(&mut *tx).await;
+	let result = sqlx::query_scalar(
+		"SELECT edda_commander.save_checkpoint($1::pg_catalog.text::pg_catalog.uuid,\
+		$2::pg_catalog.text::pg_catalog.numeric,$3::pg_catalog.text::pg_catalog.numeric,\
+		$4,$5,$6,$7,$8)",
+	)
+	.bind(generation.to_string())
+	.bind(previous.to_string())
+	.bind(checkpoint.processed_through().to_string())
+	.bind(prefix_sha256)
+	.bind(bytes)
+	.bind(interest)
+	.bind(i32::try_from(checkpoint.parser_version())?)
+	.bind(i32::try_from(edd_commander_state::REDUCER_VERSION)?)
+	.fetch_one(&mut *tx)
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -220,7 +253,21 @@ pub async fn read_generation(
 	generation: uuid::Uuid,
 ) -> Result<Option<GenerationCheckpoint>> {
 	let profile = read_profile(db).await?;
-	let row=sqlx::query("SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,c.processed_through::pg_catalog.text,c.prefix_sha256,CASE WHEN pg_catalog.octet_length(c.state_bytes)<=$2 THEN c.state_bytes END AS state_bytes,c.state_bytes IS NOT NULL AS has_bytes,CASE WHEN c.state_bytes IS NULL THEN pg_catalog.to_jsonb(c)->>'payload_state' ELSE 'resident' END AS payload_state,c.state_sha256 FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid").bind(generation.to_string()).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(db).await?;
+	let row = sqlx::query(
+		"SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,\
+		c.processed_through::pg_catalog.text,c.prefix_sha256,CASE WHEN \
+		pg_catalog.octet_length(c.state_bytes)<=$2 THEN c.state_bytes END \
+		AS state_bytes,c.state_bytes IS NOT NULL AS has_bytes,CASE WHEN c.state_bytes IS \
+		NULL THEN pg_catalog.to_jsonb(c)->>'payload_state' ELSE 'resident' END \
+		AS payload_state,c.state_sha256 \
+		FROM edda_commander.generation g \
+		LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id \
+		WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(generation.to_string())
+	.bind(i32::try_from(profile.checkpoint.max_bytes)?)
+	.fetch_one(db)
+	.await?;
 	let bytes: Option<Vec<u8>> = row.get("state_bytes");
 	let state: GenerationState = row.try_get("state")?;
 	ensure!(
@@ -269,22 +316,27 @@ async fn activate_inner(
 ) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
-	let result=async {
-    let checkpoint = read_generation(&mut tx, generation)
-        .await?
-        .context("generation has no valid checkpoint")?;
-    if require_runtime {
-        edd_commander_state::require_supported_versions(checkpoint.parser_version, checkpoint.reducer_version)?;
-    }
-    let value = sqlx::query_scalar(
-        "SELECT edda_commander.activate_generation($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid)",
-    )
-    .bind(generation.to_string())
-    .bind(expected.map(|id| id.to_string()))
-    .fetch_one(&mut *tx)
-    .await?;
-    Ok::<Value,anyhow::Error>(value)
-    }.await;
+	let result = async {
+		let checkpoint = read_generation(&mut tx, generation)
+			.await?
+			.context("generation has no valid checkpoint")?;
+		if require_runtime {
+			edd_commander_state::require_supported_versions(
+				checkpoint.parser_version,
+				checkpoint.reducer_version,
+			)?;
+		}
+		let value = sqlx::query_scalar(
+			"SELECT edda_commander.activate_generation($1::pg_catalog.text::pg_catalog.uuid,\
+			$2::pg_catalog.text::pg_catalog.uuid)",
+		)
+		.bind(generation.to_string())
+		.bind(expected.map(|id| id.to_string()))
+		.fetch_one(&mut *tx)
+		.await?;
+		Ok::<Value, anyhow::Error>(value)
+	}
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;

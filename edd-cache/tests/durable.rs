@@ -30,7 +30,14 @@ async fn complete_work(db: &mut sqlx::PgConnection, worker: &str) -> Result<()> 
 }
 
 fn system(id: u64, x: f64, y: f64, bodies: &Value) -> Value {
-	json!({"system_address":id.to_string(),"name":format!("Synthetic {id}"),"position_ly":{"x":x,"y":y,"z":0},"bodies":bodies,"observed_at":"2026-01-01T00:00:00Z","provider":"edsm"})
+	json!({
+		"system_address":id.to_string(),
+		"name":format!("Synthetic {id}"),
+		"position_ly":{"x":x,"y":y,"z":0},
+		"bodies":bodies,
+		"observed_at":"2026-01-01T00:00:00Z",
+		"provider":"edsm"
+	})
 }
 fn interest(x: f64, revision: u64) -> CoarseInterest {
 	CoarseInterest {
@@ -115,13 +122,15 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	ensure!(
 		count(
 			&mut db,
-			"SELECT count(*) FROM edda_ingestion.work WHERE state='waiting_for_source' AND attempts=0"
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE state='waiting_for_source' AND attempts=0"
 		)
 		.await?
 			== 2
 	);
 	sqlx::query(
-		"UPDATE edda_cache.principal_rate SET window_started=clock_timestamp()-interval '2 minutes'",
+		"UPDATE edda_cache.principal_rate \
+		SET window_started=clock_timestamp()-interval '2 minutes'",
 	)
 	.execute(&mut db)
 	.await?;
@@ -145,7 +154,9 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	let wrong = AuthScope::authenticated("other", CommanderId::new("other").unwrap())?;
 	ensure!(admit(&mut db, &wrong, &r).await.is_err());
 	sqlx::query(
-		"UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+		"UPDATE edda_cache.demand \
+		SET expires_at=clock_timestamp()-interval '1 second' \
+		WHERE id=$1",
 	)
 	.bind(first.demand_id.as_deref())
 	.execute(&mut db)
@@ -155,7 +166,8 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	ensure!(
 		count(
 			&mut db,
-			"SELECT count(*) FROM edda_ingestion.work WHERE last_error='interest_expired' AND priority=0"
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE last_error='interest_expired' AND priority=0"
 		)
 		.await?
 			== 2,
@@ -173,7 +185,13 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 		generation == 1,
 		"admission launched public merges or source preparation"
 	);
-	sqlx::query("UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '2 hours' WHERE state='expired'").execute(&mut db).await?;
+	sqlx::query(
+		"UPDATE edda_cache.demand \
+		SET expires_at=clock_timestamp()-interval '2 hours' \
+		WHERE state='expired'",
+	)
+	.execute(&mut db)
+	.await?;
 	let dry = edd_cache::prunable_demands(&mut db, Duration::from_hours(1), 100).await?;
 	ensure!(dry.len() == 1);
 	let history = count(&mut db, "SELECT count(*) FROM edda_ingestion.work").await?;
@@ -395,7 +413,8 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 				status(&mut db).await?["active_demands"] == 1
 					&& count(
 						&mut db,
-						"SELECT count(*) FROM edda_ingestion.work WHERE state='waiting_for_source'"
+						"SELECT count(*) FROM edda_ingestion.work \
+						WHERE state='waiting_for_source'"
 					)
 					.await?
 						== 1
@@ -452,6 +471,10 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL persisted background-priority proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn movement_staleness_and_pins_update_bounded_background_priority() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
@@ -479,10 +502,29 @@ async fn movement_staleness_and_pins_update_bounded_background_priority() -> Res
 			.await?;
 	set_pin(&mut db, SystemId::new(pinned)?, true).await?;
 	ensure!(tick(&mut db).await?.background_jobs == 1);
-	ensure!(count(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE systems=ARRAY[44]::numeric[] AND priority=100 AND state='waiting_for_source'").await?==1);
+	ensure!(
+		count(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE systems=ARRAY[44]::numeric[] AND priority=100 \
+			AND state='waiting_for_source'"
+		)
+		.await?
+			== 1
+	);
 	set_pin(&mut db, SystemId::new(pinned)?, false).await?;
 	tick(&mut db).await?;
-	ensure!(count(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE systems=ARRAY[42]::numeric[] AND priority=35 AND state='waiting_for_source'").await?==1,"recent receipt refreshed old observed interest");
+	ensure!(
+		count(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE systems=ARRAY[42]::numeric[] AND priority=35 \
+			AND state='waiting_for_source'"
+		)
+		.await?
+			== 1,
+		"recent receipt refreshed old observed interest"
+	);
 	value.confirmed_position = Some(PositionLy {
 		x: 20.0,
 		y: 0.0,
@@ -492,11 +534,21 @@ async fn movement_staleness_and_pins_update_bounded_background_priority() -> Res
 	value.observed_at = Some(chrono::Utc::now().to_rfc3339());
 	update_interest(&mut db, &value).await?;
 	tick(&mut db).await?;
-	ensure!(count(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE systems=ARRAY[43]::numeric[] AND priority=75 AND state='waiting_for_source'").await?==1);
 	ensure!(
 		count(
 			&mut db,
-			"SELECT count(*) FROM edda_ingestion.work WHERE state='failed' AND last_error='interest_expired'"
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE systems=ARRAY[43]::numeric[] AND priority=75 \
+			AND state='waiting_for_source'"
+		)
+		.await?
+			== 1
+	);
+	ensure!(
+		count(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE state='failed' AND last_error='interest_expired'"
 		)
 		.await?
 			== 2,
@@ -517,6 +569,16 @@ async fn movement_staleness_and_pins_update_bounded_background_priority() -> Res
 	)?;
 	edd_catalog::load_extract(&mut db, &hydrated.0).await?;
 	tick(&mut db).await?;
-	ensure!(count(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE systems=ARRAY[42]::numeric[] AND priority=74 AND state='waiting_for_source'").await?==1,"retained nearest system hid a farther protected gap");
+	ensure!(
+		count(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE systems=ARRAY[42]::numeric[] AND priority=74 \
+			AND state='waiting_for_source'"
+		)
+		.await?
+			== 1,
+		"retained nearest system hid a farther protected gap"
+	);
 	Ok(())
 }

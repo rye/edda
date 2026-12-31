@@ -95,8 +95,16 @@ fn raw_archive(root: &Path, profile: &CommanderProfile, nul: bool) -> Result<pri
 	Ok(archive)
 }
 async fn checkpoint(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('checkpoints',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM edda_commander.checkpoint c),'extents',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM edda_commander.receipt_extent e),'progress',(SELECT pg_catalog.to_jsonb(p) FROM edda_commander.progress p))")
-        .fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('checkpoints',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM \
+		edda_commander.checkpoint c),'extents',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM \
+		edda_commander.receipt_extent e),'progress',(SELECT pg_catalog.to_jsonb(p) FROM \
+		edda_commander.progress p))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 async fn refused(
 	db: &mut PgConnection,
@@ -157,7 +165,13 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		let authority = edd_commander::prepare_api(&mut db, &archive.path, 60).await?;
 		let marker = fs::read(archive.path.join(".commander-authority"))?;
 		let login = format!("{}_writer", database.name());
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}", roles.ingest))).execute(&mut db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+			NOBYPASSRLS;GRANT {} TO {login}",
+			roles.ingest
+		)))
+		.execute(&mut db)
+		.await?;
 		let mut writer = PgConnection::connect_with(&database.options().username(&login)).await?;
 		let online = OnlineArchive::open(&mut writer, &archive.path, &authority).await?;
 		refused(&mut db, &source, &archive.path, "active-refused").await?;
@@ -332,10 +346,19 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 			.into_iter()
 			.chain(roles.names().map(str::to_owned))
 		{
-			let inert: bool = sqlx::query_scalar("SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1").bind(&role).fetch_one(&mut restored).await?;
+			let inert: bool = sqlx::query_scalar(
+				"SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb \
+				AND NOT rolcreaterole AND NOT rolreplication \
+				AND NOT rolbypassrls FROM pg_catalog.pg_roles \
+				WHERE rolname=$1",
+			)
+			.bind(&role)
+			.fetch_one(&mut restored)
+			.await?;
 			ensure!(inert);
 			let connect: bool = sqlx::query_scalar(
-				"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')",
+				"SELECT pg_catalog.has_database_privilege($1,\
+				pg_catalog.current_database(),'CONNECT')",
 			)
 			.bind(role)
 			.fetch_one(&mut restored)
@@ -427,7 +450,8 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 			{
 				ensure!(
 					!sqlx::query_scalar::<_, bool>(
-						"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')"
+						"SELECT pg_catalog.has_database_privilege($1,\
+						pg_catalog.current_database(),'CONNECT')"
 					)
 					.bind(role)
 					.fetch_one(&mut failed)

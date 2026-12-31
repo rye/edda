@@ -348,7 +348,8 @@ impl Fixture {
 		sqlx::raw_sql("VACUUM ANALYZE").execute(&mut db).await?;
 		// The end of a session drops its temporary tables, which is a transaction too.
 		while sqlx::query_scalar(
-			"SELECT count(*) > 1 FROM pg_stat_activity WHERE backend_type = 'client backend'",
+			"SELECT count(*) > 1 FROM pg_stat_activity \
+			WHERE backend_type = 'client backend'",
 		)
 		.fetch_one(&mut db)
 		.await?
@@ -541,7 +542,8 @@ async fn a_search_does_not_go_on_with_other_data() -> anyhow::Result<()> {
 async fn waiting(database: &IsolatedDatabase) -> anyhow::Result<()> {
 	let mut db = database.connect().await?;
 	while !sqlx::query_scalar::<_, bool>(
-		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = $1 AND wait_event_type = 'Lock')",
+		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = $1 AND \
+		wait_event_type = 'Lock')",
 	)
 	.bind(LOGIN)
 	.fetch_one(&mut db)

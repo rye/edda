@@ -54,7 +54,14 @@ pub(super) async fn read(
 		.await?;
 	let roles: RoleSet = serde_json::from_value(raw)?;
 	let bound = names(&roles, commanders)?;
-	let rows=sqlx::query("SELECT rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig FROM pg_catalog.pg_roles WHERE rolname=ANY($1)").bind(&bound).fetch_all(&mut *db).await?;
+	let rows = sqlx::query(
+		"SELECT rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,\
+		rolbypassrls,rolconfig FROM pg_catalog.pg_roles \
+		WHERE rolname=ANY($1)",
+	)
+	.bind(&bound)
+	.fetch_all(&mut *db)
+	.await?;
 	ensure!(
 		rows.len() == bound.len(),
 		"bound backup roles are incomplete"
@@ -77,12 +84,24 @@ pub(super) async fn read(
 			reader_login = login;
 		}
 	}
-	let parent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member WHERE r.rolname=ANY($1))").bind(&bound).fetch_one(&mut *db).await?;
+	let parent: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN \
+		pg_catalog.pg_roles r ON r.oid=m.member WHERE r.rolname=ANY($1))",
+	)
+	.bind(&bound)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!parent,
 		"bound backup roles have unsupported global parent memberships"
 	);
-	let owner:String=sqlx::query_scalar("SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut *db).await?;
+	let owner: String = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_get_userbyid(datdba) \
+		FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		owner == endpoint.operator,
 		"database owner must match the existing backup operator"
@@ -99,6 +118,10 @@ pub(super) const UNDUMPED_EXTENSION: &str = "pg_stat_statements";
 /// whose owners and grants never reach the target. The row types of its views
 /// are not recorded as members.
 const UNDUMPED_MEMBERS: &str = "extension(oid) AS(SELECT oid FROM pg_catalog.pg_extension WHERE extname=$3),member AS(SELECT classid,objid FROM pg_catalog.pg_depend WHERE refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND refobjid IN(SELECT oid FROM extension) AND deptype='e'),relation AS(SELECT * FROM pg_catalog.pg_class c WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_class'::pg_catalog.regclass AND objid=c.oid)),routine AS(SELECT * FROM pg_catalog.pg_proc p WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_proc'::pg_catalog.regclass AND objid=p.oid)),kind AS(SELECT t.* FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_type e ON e.oid=t.typelem AND e.typarray=t.oid WHERE coalesce(nullif(t.typrelid,0),e.typrelid,0)=0 OR coalesce(nullif(t.typrelid,0),e.typrelid) IN(SELECT oid FROM relation))";
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub(super) async fn audit(
 	db: &mut PgConnection,
 	roles: &RoleSet,
@@ -110,18 +133,70 @@ pub(super) async fn audit(
 	if !commanders.is_empty() {
 		schemas.push("edda_commander");
 	}
-	let unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql','cube') AND NOT(extname=$2 AND pg_catalog.current_setting('server_version_num')::integer>=170000)) OR EXISTS(SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid WHERE d.refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype='e' AND e.extname=$2 AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c WHERE d.classid='pg_catalog.pg_class'::pg_catalog.regclass AND c.oid=d.objid AND c.relkind='v' AND c.relname IN('pg_stat_statements','pg_stat_statements_info')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p WHERE d.classid='pg_catalog.pg_proc'::pg_catalog.regclass AND p.oid=d.objid AND p.proname IN('pg_stat_statements','pg_stat_statements_info','pg_stat_statements_reset')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type t WHERE d.classid='pg_catalog.pg_type'::pg_catalog.regclass AND t.oid=d.objid AND pg_catalog.ltrim(t.typname::text,'_') IN('pg_stat_statements','pg_stat_statements_info'))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal','c','sql','plpgsql'))")
-        .bind(&schemas).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
+	let unknown: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN \
+		('pg_catalog','information_schema','pg_toast') AND \
+		nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql',\
+		'cube') AND NOT(extname=$2 AND \
+		pg_catalog.current_setting('server_version_num')::integer>=170000)) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON \
+		e.oid=d.refobjid WHERE \
+		d.refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype='e' \
+		AND e.extname=$2 AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c WHERE \
+		d.classid='pg_catalog.pg_class'::pg_catalog.regclass AND c.oid=d.objid AND \
+		c.relkind='v' AND c.relname IN('pg_stat_statements','pg_stat_statements_info')) \
+		AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p WHERE \
+		d.classid='pg_catalog.pg_proc'::pg_catalog.regclass AND p.oid=d.objid AND \
+		p.proname IN('pg_stat_statements','pg_stat_statements_info',\
+		'pg_stat_statements_reset')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type t \
+		WHERE d.classid='pg_catalog.pg_type'::pg_catalog.regclass AND t.oid=d.objid AND \
+		pg_catalog.ltrim(t.typname::text,'_') IN('pg_stat_statements',\
+		'pg_stat_statements_info'))) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal',\
+		'c','sql','plpgsql'))",
+	)
+	.bind(&schemas)
+	.bind(UNDUMPED_EXTENSION)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!unknown,
 		"database contains unsupported non-core backup objects"
 	);
-	let tablespace:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d JOIN pg_catalog.pg_tablespace t ON t.oid=d.dattablespace WHERE d.datname=pg_catalog.current_database() AND t.spcname<>'pg_default') OR EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) AND c.reltablespace<>0 AND c.reltablespace<>(SELECT oid FROM pg_catalog.pg_tablespace WHERE spcname='pg_default'))").bind(&schemas).fetch_one(&mut *db).await?;
+	let tablespace: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d JOIN \
+		pg_catalog.pg_tablespace t ON t.oid=d.dattablespace WHERE \
+		d.datname=pg_catalog.current_database() AND t.spcname<>'pg_default') \
+		OR EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON \
+		n.oid=c.relnamespace WHERE n.nspname=ANY($1) AND c.reltablespace<>0 AND \
+		c.reltablespace<>(SELECT oid FROM pg_catalog.pg_tablespace WHERE \
+		spcname='pg_default'))",
+	)
+	.bind(&schemas)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!tablespace,
 		"external tablespace backup/restore is outside the single-volume contract"
 	);
-	let policies=sqlx::query("SELECT n.nspname,c.relname,p.polname,p.polcmd::text AS command,p.polpermissive,p.polroles=ARRAY[0]::pg_catalog.oid[] AS public_scope,p.polwithcheck IS NULL AS implicit_check,pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid=p.polrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace LIMIT 2").fetch_all(&mut *db).await?;
+	let policies = sqlx::query(
+		"SELECT n.nspname,c.relname,p.polname,p.polcmd::text AS command,p.polpermissive,\
+		p.polroles=ARRAY[0]::pg_catalog.oid[] AS public_scope,p.polwithcheck IS NULL \
+		AS implicit_check,pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression \
+		FROM pg_catalog.pg_policy p \
+		JOIN pg_catalog.pg_class c ON c.oid=p.polrelid \
+		JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+		LIMIT 2",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	ensure!(
 		policies.len() == 1,
 		"unexpected managed row policy inventory"
@@ -147,22 +222,65 @@ pub(super) async fn audit(
 	let mut allowed = names(roles, commanders)?;
 	allowed.push(endpoint.operator.clone());
 	allowed.push("pg_database_owner".into());
-	let unsafe_owner:bool=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("WITH {UNDUMPED_MEMBERS},owners AS(SELECT nspowner AS owner FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typowner FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1)) SELECT EXISTS(SELECT 1 FROM owners o WHERE NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))")))
-        .bind(&schemas).bind(&allowed).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
+	let unsafe_owner: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"WITH {UNDUMPED_MEMBERS},owners AS(SELECT nspowner AS owner FROM \
+		pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM \
+		relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE \
+		n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM routine p JOIN \
+		pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION \
+		ALL SELECT t.typowner FROM kind t JOIN pg_catalog.pg_namespace n ON \
+		n.oid=t.typnamespace WHERE n.nspname=ANY($1)) \
+		SELECT EXISTS(SELECT 1 FROM owners o WHERE \
+		NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))"
+	)))
+	.bind(&schemas)
+	.bind(&allowed)
+	.bind(UNDUMPED_EXTENSION)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!unsafe_owner,
 		"backup object owner is outside the bounded role manifest"
 	);
-	let unsafe_acl:bool=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("WITH {UNDUMPED_MEMBERS},lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))")))
-        .bind(&schemas).bind(&allowed).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
+	let unsafe_acl: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"WITH {UNDUMPED_MEMBERS},lists AS(SELECT nspacl AS acl FROM \
+		pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM \
+		relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE \
+		n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM routine p JOIN \
+		pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION \
+		ALL SELECT t.typacl FROM kind t JOIN pg_catalog.pg_namespace n ON \
+		n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM \
+		pg_catalog.pg_default_acl) \
+		SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL \
+		pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND \
+		NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND \
+		NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))"
+	)))
+	.bind(&schemas)
+	.bind(&allowed)
+	.bind(UNDUMPED_EXTENSION)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(!unsafe_acl, "backup object ACL references an unbound role");
 	// A source-only exception applies to a nondelegating CONNECT grantee,
 	// never an object owner/ACL/default ACL or a grantor. Restore uses services=[] .
-	let unsafe_connect:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(d.datacl,pg_catalog.acldefault('d',d.datdba))) a WHERE d.datname=pg_catalog.current_database() AND ((a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($1)) AND NOT(a.privilege_type='CONNECT' AND NOT a.is_grantable AND pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($1)))))")
-        .bind(&allowed).bind(services).fetch_one(&mut *db).await?;
+	let unsafe_connect: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL \
+		pg_catalog.aclexplode(coalesce(d.datacl,pg_catalog.acldefault('d',d.datdba))) a \
+		WHERE d.datname=pg_catalog.current_database() AND ((a.grantee<>0 AND \
+		NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($1)) AND \
+		NOT(a.privilege_type='CONNECT' AND NOT a.is_grantable AND \
+		pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND \
+		NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($1)))))",
+	)
+	.bind(&allowed)
+	.bind(services)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!unsafe_connect,
-		"backup database ACL exceeds its bound roles and explicitly audited CONNECT exclusions"
+		"backup database ACL exceeds its bound roles and explicitly audited CONNECT \
+		exclusions"
 	);
 	let mut definer_owners = vec![
 		roles.catalog_owner.clone(),
@@ -172,8 +290,20 @@ pub(super) async fn audit(
 	if let Some(commander) = commanders.first() {
 		definer_owners.push(commander.owner.clone());
 	}
-	let unsafe_definer:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN pg_catalog.pg_roles r ON r.oid=p.proowner WHERE n.nspname=ANY($2) AND p.prosecdef AND (NOT(r.rolname=ANY($1)) OR r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication OR NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) v WHERE v~'^search_path=pg_catalog, ?pg_temp$') OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')))")
-        .bind(&definer_owners).bind(&schemas).fetch_one(&mut *db).await?;
+	let unsafe_definer: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n \
+		ON n.oid=p.pronamespace JOIN pg_catalog.pg_roles r ON r.oid=p.proowner WHERE \
+		n.nspname=ANY($2) AND p.prosecdef AND (NOT(r.rolname=ANY($1)) OR r.rolcanlogin \
+		OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR \
+		r.rolreplication OR NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) v \
+		WHERE v~'^search_path=pg_catalog, ?pg_temp$') OR EXISTS(SELECT 1 FROM \
+		pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) \
+		a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')))",
+	)
+	.bind(&definer_owners)
+	.bind(&schemas)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!unsafe_definer,
 		"backup contains an unsafe public/owner definer capability"
@@ -190,13 +320,34 @@ pub(super) async fn empty_target(db: &mut PgConnection, endpoint: &Endpoint) -> 
 		suffix.is_some_and(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit())),
 		"restore requires an explicit generated dedicated target name"
 	);
-	let empty:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast','public') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname<>'plpgsql') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata)").fetch_one(&mut *db).await?;
+	let empty: bool = sqlx::query_scalar(
+		"SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN \
+		('pg_catalog','information_schema','pg_toast','public') AND \
+		nspname!~'^pg_(temp|toast_temp)_[0-9]+$') \
+		AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace \
+		n ON n.oid=c.relnamespace WHERE n.nspname='public') \
+		AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n \
+		ON n.oid=p.pronamespace WHERE n.nspname='public') \
+		AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname<>'plpgsql') \
+		AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata)",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		empty,
 		"restore target is not empty; no replacement is permitted"
 	);
-	let unsafe_database:bool=sqlx::query_scalar("SELECT pg_catalog.pg_get_userbyid(datdba)<>$1 OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(datacl) a WHERE (a.grantee<>0 AND pg_catalog.pg_get_userbyid(a.grantee)<>$1) OR pg_catalog.pg_get_userbyid(a.grantor)<>$1) FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()")
-        .bind(&endpoint.operator).fetch_one(&mut *db).await?;
+	let unsafe_database: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_get_userbyid(datdba)<>$1 \
+		OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(datacl) a WHERE (a.grantee<>0 AND \
+		pg_catalog.pg_get_userbyid(a.grantee)<>$1) OR \
+		pg_catalog.pg_get_userbyid(a.grantor)<>$1) \
+		FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
+	)
+	.bind(&endpoint.operator)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!unsafe_database,
 		"target database has an unexpected owner or explicit access grant"
@@ -210,7 +361,14 @@ pub(super) async fn prepare(
 ) -> Result<()> {
 	let bound = names(roles, commanders)?;
 	for name in &bound {
-		let row=sqlx::query("SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig FROM pg_catalog.pg_roles WHERE rolname=$1").bind(name).fetch_optional(&mut *db).await?;
+		let row = sqlx::query(
+			"SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,\
+			rolbypassrls,rolconfig FROM pg_catalog.pg_roles \
+			WHERE rolname=$1",
+		)
+		.bind(name)
+		.fetch_optional(&mut *db)
+		.await?;
 		if let Some(row) = row {
 			ensure!(
 				!row.get::<bool, _>("rolcanlogin")
@@ -224,7 +382,8 @@ pub(super) async fn prepare(
 			);
 		} else {
 			sqlx::query(sqlx::AssertSqlSafe(format!(
-				"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+				"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+				NOBYPASSRLS",
 				quote(name)?
 			)))
 			.execute(&mut *db)
@@ -239,7 +398,15 @@ pub(super) async fn prepare(
 	if let Some(commander) = commanders.first() {
 		owners.push(commander.owner.clone());
 	}
-	let parent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON (r.oid=m.member AND r.rolname=ANY($1)) OR(r.oid=m.roleid AND r.rolname=ANY($2)))").bind(&bound).bind(&owners).fetch_one(&mut *db).await?;
+	let parent: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN \
+		pg_catalog.pg_roles r ON (r.oid=m.member AND r.rolname=ANY($1)) \
+		OR(r.oid=m.roleid AND r.rolname=ANY($2)))",
+	)
+	.bind(&bound)
+	.bind(&owners)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!parent,
 		"target capability role inherits an unsupported global parent"

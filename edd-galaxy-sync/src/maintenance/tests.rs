@@ -329,7 +329,8 @@ mod postgres {
 	async fn long_lease(db: &mut Connection) -> Result<Fence> {
 		let fence = Fence::acquire(db, "fixture").await?.context("lease")?;
 		sqlx::query(
-			"UPDATE edda_galaxy.maintenance_lease SET expires_at = now() + interval '1 hour'",
+			"UPDATE edda_galaxy.maintenance_lease \
+			SET expires_at = now() + interval '1 hour'",
 		)
 		.execute(db)
 		.await?;
@@ -679,7 +680,8 @@ mod postgres {
 			assert_eq!(fixture.population(9).await?, 1_100);
 			// Requests for map tiles are answered beside the passes. This host can't build.
 			sqlx::query(
-				"UPDATE edda_galaxy.tile_job SET command = 'build', commanded_at = clock_timestamp()",
+				"UPDATE edda_galaxy.tile_job \
+				SET command = 'build', commanded_at = clock_timestamp()",
 			)
 			.execute(&mut fixture.db)
 			.await?;
@@ -804,7 +806,8 @@ mod postgres {
 				FROM edda_galaxy.spansh_request";
 			until(&mut fixture.db, done).await?;
 			let order: Vec<(String, String, Option<String>)> = sqlx::query_as(
-				"SELECT tier, outcome, reason FROM edda_galaxy.spansh_request ORDER BY started_at",
+				"SELECT tier, outcome, reason \
+				FROM edda_galaxy.spansh_request ORDER BY started_at",
 			)
 			.fetch_all(&mut fixture.db)
 			.await?;

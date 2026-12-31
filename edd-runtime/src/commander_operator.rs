@@ -167,7 +167,7 @@ pub enum Command {
 		#[arg(long)]
 		archive_dir: PathBuf,
 		/// How long it may take, in seconds: 1 to 60.
-		#[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=60))]
+		#[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=60))]
 		max_seconds: u32,
 	},
 	/// Give a restored copy of the archive and database an authority of its own.
@@ -200,7 +200,7 @@ pub enum Command {
 		#[arg(long)]
 		archive_dir: PathBuf,
 		/// How long it may take, in seconds: 1 to 60.
-		#[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=60))]
+		#[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=60))]
 		max_seconds: u32,
 	},
 	/// Begin a new generation: the state of the commander, computed from the first record.
@@ -210,7 +210,7 @@ pub enum Command {
 		/// The version of the parser. The first commander of a database needs 1, the default,
 		/// until "parser setup" was done. The report of that command lists the versions. After
 		/// that, normally give the newest.
-		#[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..=i64::from(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION)))]
+		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=i64::from(edd_commander_state::MATERIAL_SPEND_PARSER_VERSION)))]
 		parser_version: u32,
 	},
 	/// Process the journal with a new generation. A report means that the end was reached.
@@ -224,7 +224,7 @@ pub enum Command {
 		#[arg(long)]
 		generation_id: String,
 		/// How long it may take, in seconds: 1 to 60.
-		#[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=60))]
+		#[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=60))]
 		max_seconds: u32,
 	},
 	/// Make a finished generation the active one, while setting up a commander.

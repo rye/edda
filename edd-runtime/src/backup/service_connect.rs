@@ -147,11 +147,19 @@ pub(super) async fn audit(
 	for login in &authorization.logins {
 		crate::audit_commander_login(db, &login.login, login.capability, authorization.profile_id)
 			.await?;
-		let explicit:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) a WHERE d.datname=pg_catalog.current_database() AND a.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1) AND a.privilege_type='CONNECT' AND NOT a.is_grantable)")
-            .bind(&login.login).fetch_one(&mut *db).await?;
+		let explicit: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL \
+			pg_catalog.aclexplode(d.datacl) a WHERE d.datname=pg_catalog.current_database() \
+			AND a.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1) AND \
+			a.privilege_type='CONNECT' AND NOT a.is_grantable)",
+		)
+		.bind(&login.login)
+		.fetch_one(&mut *db)
+		.await?;
 		ensure!(
 			explicit,
-			"authorized service must have an existing explicit nondelegating CONNECT grant"
+			"authorized service must have an existing explicit nondelegating CONNECT \
+			grant"
 		);
 		ensure!(
 			login.login != endpoint.operator,

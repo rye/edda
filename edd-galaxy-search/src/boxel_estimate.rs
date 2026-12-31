@@ -279,7 +279,8 @@ async fn read(db: &mut PgConnection, scope: &Scope, time: Duration) -> Result<Op
 		return Ok(None);
 	}
 	let mut query = QueryBuilder::new(
-		"SELECT max(s.address) AS highest, count(*) AS systems, to_jsonb(max(s.updated_at)) AS newest FROM ",
+		"SELECT max(s.address) AS highest, count(*) AS systems, \
+		to_jsonb(max(s.updated_at)) AS newest FROM ",
 	);
 	let low = Cube::new(scope.size, scope.read.0)
 		.context("first cube")?

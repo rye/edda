@@ -64,16 +64,34 @@ impl Snapshot {
 }
 async fn scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
 	let mut tx = db.begin().await?;
-	let result=async {
-        sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL timezone='UTC'").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL statement_timeout='5s'").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL lock_timeout='2s'").execute(&mut *tx).await?;
-        let allowed:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN (current_user,session_user)").fetch_one(&mut *tx).await?;
-        ensure!(allowed,"Broad backup/review requires current and session database operator authority");
-        crate::lock(&mut tx).await?;
-        Ok::<_,anyhow::Error>(())
-    }.await;
+	let result = async {
+		sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SET LOCAL timezone='UTC'")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SET LOCAL statement_timeout='5s'")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SET LOCAL lock_timeout='2s'")
+			.execute(&mut *tx)
+			.await?;
+		let allowed: bool = sqlx::query_scalar(
+			"SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,\
+			'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r \
+			WHERE r.rolname IN (current_user,session_user)",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		ensure!(
+			allowed,
+			"Broad backup/review requires current and session database operator authority"
+		);
+		crate::lock(&mut tx).await?;
+		Ok::<_, anyhow::Error>(())
+	}
+	.await;
 	if let Err(error) = result {
 		tx.rollback().await?;
 		return Err(error);
@@ -90,7 +108,8 @@ async fn inventory(db: &mut PgConnection) -> Result<Option<Vec<String>>> {
 		return Ok(None);
 	}
 	let ids: Vec<String> = sqlx::query_scalar(
-		"SELECT id::pg_catalog.text FROM edda_ingestion.broad_scan_run ORDER BY id LIMIT 129",
+		"SELECT id::pg_catalog.text \
+		FROM edda_ingestion.broad_scan_run ORDER BY id LIMIT 129",
 	)
 	.fetch_all(&mut *db)
 	.await?;
@@ -99,7 +118,14 @@ async fn inventory(db: &mut PgConnection) -> Result<Option<Vec<String>>> {
 		"Broad backup inventory exceeds bounded history capacity"
 	);
 	if !ids.is_empty() {
-		let supported:bool=sqlx::query_scalar("SELECT count(*)=2 FROM pg_catalog.pg_attribute WHERE attrelid='edda_ingestion.broad_scan_run'::pg_catalog.regclass AND NOT attisdropped AND attname IN ('restore_review_required','resume_resource_policy_revision')").fetch_one(db).await?;
+		let supported: bool = sqlx::query_scalar(
+			"SELECT count(*)=2 FROM pg_catalog.pg_attribute \
+			WHERE attrelid='edda_ingestion.broad_scan_run'::pg_catalog.regclass \
+			AND NOT attisdropped \
+			AND attname IN ('restore_review_required','resume_resource_policy_revision')",
+		)
+		.fetch_one(db)
+		.await?;
 		ensure!(
 			supported,
 			"nonempty Broad backup requires explicit migration26 restore support"
@@ -162,7 +188,16 @@ async fn snapshot_inner(db: &mut PgConnection) -> Result<Snapshot> {
 			.await
 			.context("invalid Broad backup frozen state")?;
 		// One bounded plan/row at a time; never aggregate private plans into JSON.
-		let row=sqlx::query("SELECT verified_eof,source_bytes,pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(r)::pg_catalog.text,'UTF8')),'hex') AS hash FROM edda_ingestion.broad_scan_run r WHERE id=$1::pg_catalog.text::pg_catalog.uuid").bind(&id).fetch_one(&mut *db).await?;
+		let row = sqlx::query(
+			"SELECT verified_eof,source_bytes,\
+			pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(r)::pg_catalog.text,\
+			'UTF8')),'hex') AS hash \
+			FROM edda_ingestion.broad_scan_run r \
+			WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
+		)
+		.bind(&id)
+		.fetch_one(&mut *db)
+		.await?;
 		validate_run(&run, row.get("verified_eof"), row.get("source_bytes"))?;
 		hash.update(row.get::<String, _>("hash").as_bytes());
 		result.runs += 1;
@@ -213,15 +248,43 @@ pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
 /// long.
 pub async fn quiesce(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = scope(db).await?;
-	let result=tokio::time::timeout(Duration::from_secs(10),async {
-        let before=snapshot_inner(&mut tx).await?;
-        let reservations:i64=sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.resource_reservation").fetch_one(&mut *tx).await?;
-        ensure!(reservations==0,"Broad restore refuses outstanding acquisition commitments");
-        let changed=if before.runs>0 {
-            sqlx::query("UPDATE edda_ingestion.broad_scan_run SET fence=fence+1,execution_token=pg_catalog.gen_random_uuid(),state='failed',reason='restored_host_review',restore_review_required=true,resume_resource_policy_revision=NULL,updated_at=pg_catalog.clock_timestamp() WHERE state<>'complete'").execute(&mut *tx).await?.rows_affected()
-        }else{0};
-        Ok::<Value,anyhow::Error>(json!({"status":"restored_broad_quiesced","runs":before.runs,"completed_history_preserved":before.complete,"unfinished_runs_require_review":changed,"started":false,"reserved_resources":false,"frozen_plan_changed":false}))
-    }).await.context("bounded Broad restore quiescence timed out").and_then(|v|v);
+	let result = tokio::time::timeout(Duration::from_secs(10), async {
+		let before = snapshot_inner(&mut tx).await?;
+		let reservations: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.resource_reservation")
+				.fetch_one(&mut *tx)
+				.await?;
+		ensure!(
+			reservations == 0,
+			"Broad restore refuses outstanding acquisition commitments"
+		);
+		let changed = if before.runs > 0 {
+			sqlx::query(
+				"UPDATE edda_ingestion.broad_scan_run \
+				SET fence=fence+1,execution_token=pg_catalog.gen_random_uuid(),state='failed',\
+				reason='restored_host_review',restore_review_required=true,\
+				resume_resource_policy_revision=NULL,updated_at=pg_catalog.clock_timestamp() \
+				WHERE state<>'complete'",
+			)
+			.execute(&mut *tx)
+			.await?
+			.rows_affected()
+		} else {
+			0
+		};
+		Ok::<Value, anyhow::Error>(json!({
+			"status":"restored_broad_quiesced",
+			"runs":before.runs,
+			"completed_history_preserved":before.complete,
+			"unfinished_runs_require_review":changed,
+			"started":false,
+			"reserved_resources":false,
+			"frozen_plan_changed":false
+		}))
+	})
+	.await
+	.context("bounded Broad restore quiescence timed out")
+	.and_then(|v| v);
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -262,18 +325,73 @@ pub async fn review_restored(
 		"invalid Broad restore-review compare-and-swap"
 	);
 	let mut tx = scope(db).await?;
-	let result=tokio::time::timeout(Duration::from_secs(10),async {
-        let run=broad::read(&mut tx,id).await?;
-        ensure!(run.restore_review_required && run.state==RunState::Failed && run.fence==expected_fence && run.plan_sha256==expected_plan_sha256,"Broad restore marker/fence/plan compare-and-swap differs");
-        let held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE id=$1::pg_catalog.text::pg_catalog.uuid)").bind(run.execution_token.to_string()).fetch_one(&mut *tx).await?;
-        ensure!(!held,"Broad restore review refuses an outstanding execution commitment");
-        let admission=crate::resource_admission(&mut tx, crate::ResourceGrowth::default()).await?;
-        ensure!(admission.allowed,"Broad restore review requires fresh target-host resource admission");
-        let revision:i64=sqlx::query_scalar("SELECT revision FROM edda_ingestion.resource_policy WHERE singleton").fetch_one(&mut *tx).await?;
-        let changed=sqlx::query("UPDATE edda_ingestion.broad_scan_run SET restore_review_required=false,resume_resource_policy_revision=$4,fence=fence+1,execution_token=pg_catalog.gen_random_uuid(),reason='restored_resource_reviewed',updated_at=pg_catalog.clock_timestamp() WHERE id=$1::pg_catalog.text::pg_catalog.uuid AND fence=$2 AND plan_sha256=$3 AND restore_review_required AND state='failed'").bind(id.to_string()).bind(expected_fence).bind(expected_plan_sha256).bind(revision).execute(&mut *tx).await?.rows_affected();
-        ensure!(changed==1,"Broad restore review lost its compare-and-swap");
-        Ok::<Value,anyhow::Error>(json!({"status":"restored_broad_reviewed","run_id":id,"fence":expected_fence+1,"resource_policy_revision":revision,"original_resource_policy_revision":run.plan.resource_policy_revision,"plan_sha256":run.plan_sha256,"frozen_plan_changed":false,"started":false,"reserved_resources":false,"source_reverification_required":true}))
-    }).await.context("bounded Broad restore review timed out").and_then(|v|v);
+	let result = tokio::time::timeout(Duration::from_secs(10), async {
+		let run = broad::read(&mut tx, id).await?;
+		ensure!(
+			run.restore_review_required
+				&& run.state == RunState::Failed
+				&& run.fence == expected_fence
+				&& run.plan_sha256 == expected_plan_sha256,
+			"Broad restore marker/fence/plan compare-and-swap differs"
+		);
+		let held: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE \
+			id=$1::pg_catalog.text::pg_catalog.uuid)",
+		)
+		.bind(run.execution_token.to_string())
+		.fetch_one(&mut *tx)
+		.await?;
+		ensure!(
+			!held,
+			"Broad restore review refuses an outstanding execution commitment"
+		);
+		let admission =
+			crate::resource_admission(&mut tx, crate::ResourceGrowth::default()).await?;
+		ensure!(
+			admission.allowed,
+			"Broad restore review requires fresh target-host resource admission"
+		);
+		let revision: i64 = sqlx::query_scalar(
+			"SELECT revision FROM edda_ingestion.resource_policy WHERE singleton",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		let changed = sqlx::query(
+			"UPDATE edda_ingestion.broad_scan_run \
+			SET restore_review_required=false,resume_resource_policy_revision=$4,\
+			fence=fence+1,execution_token=pg_catalog.gen_random_uuid(),\
+			reason='restored_resource_reviewed',updated_at=pg_catalog.clock_timestamp() \
+			WHERE id=$1::pg_catalog.text::pg_catalog.uuid AND fence=$2 \
+			AND plan_sha256=$3 AND restore_review_required \
+			AND state='failed'",
+		)
+		.bind(id.to_string())
+		.bind(expected_fence)
+		.bind(expected_plan_sha256)
+		.bind(revision)
+		.execute(&mut *tx)
+		.await?
+		.rows_affected();
+		ensure!(
+			changed == 1,
+			"Broad restore review lost its compare-and-swap"
+		);
+		Ok::<Value, anyhow::Error>(json!({
+			"status":"restored_broad_reviewed",
+			"run_id":id,
+			"fence":expected_fence+1,
+			"resource_policy_revision":revision,
+			"original_resource_policy_revision":run.plan.resource_policy_revision,
+			"plan_sha256":run.plan_sha256,
+			"frozen_plan_changed":false,
+			"started":false,
+			"reserved_resources":false,
+			"source_reverification_required":true
+		}))
+	})
+	.await
+	.context("bounded Broad restore review timed out")
+	.and_then(|v| v);
 	match result {
 		Ok(value) => {
 			tx.commit().await?;

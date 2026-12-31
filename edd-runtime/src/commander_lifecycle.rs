@@ -181,7 +181,7 @@ pub enum Command {
 		#[arg(long)]
 		limits_file: PathBuf,
 		/// The ID of a generation. Repeat the option for up to three.
-		#[arg(long="generation-id",required=true,num_args=1..=3)]
+		#[arg(long = "generation-id", required = true, num_args = 1..=3)]
 		generation_ids: Vec<String>,
 	},
 	/// Carry out a plan of plan-abort. The generations can't be continued afterwards.
@@ -243,7 +243,7 @@ pub enum Command {
 		#[arg(long)]
 		limits_file: PathBuf,
 		/// The ID of a generation. Repeat the option for up to three.
-		#[arg(long="generation-id",required=true,num_args=1..=3)]
+		#[arg(long = "generation-id", required = true, num_args = 1..=3)]
 		generation_ids: Vec<String>,
 	},
 	/// Carry out a plan of the plan command, and delete the saved states.

@@ -267,15 +267,36 @@ fn budget(started: Instant, limits: &RebindLimits) -> Result<u32> {
 }
 pub(crate) async fn operator(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
-	let result=async {
-        lock(&mut tx).await?;
-        let allowed:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN(current_user,session_user)").fetch_one(&mut *tx).await?;
-        ensure!(allowed,"physical rebind requires current and session operator authority");
-        let writable:bool=sqlx::query_scalar("SELECT pg_catalog.current_setting('transaction_read_only')='off'").fetch_one(&mut *tx).await?;
-        ensure!(writable,"physical rebind requires a writable operator connection");
-        sqlx::query("SET LOCAL synchronous_commit=on").execute(&mut *tx).await?;
-        sqlx::query("SELECT edda_commander.require_durable_write()").execute(&mut *tx).await?;Ok::<_,anyhow::Error>(())
-    }.await;
+	let result = async {
+		lock(&mut tx).await?;
+		let allowed: bool = sqlx::query_scalar(
+			"SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,\
+			'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r \
+			WHERE r.rolname IN(current_user,session_user)",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		ensure!(
+			allowed,
+			"physical rebind requires current and session operator authority"
+		);
+		let writable: bool =
+			sqlx::query_scalar("SELECT pg_catalog.current_setting('transaction_read_only')='off'")
+				.fetch_one(&mut *tx)
+				.await?;
+		ensure!(
+			writable,
+			"physical rebind requires a writable operator connection"
+		);
+		sqlx::query("SET LOCAL synchronous_commit=on")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SELECT edda_commander.require_durable_write()")
+			.execute(&mut *tx)
+			.await?;
+		Ok::<_, anyhow::Error>(())
+	}
+	.await;
 	match result {
 		Ok(()) => {
 			tx.commit().await?;
@@ -381,11 +402,23 @@ async fn sql_port(db: &mut PgConnection, sql: &'static str, arg: Value) -> Resul
 }
 async fn proof_fields(db: &mut PgConnection) -> Result<(String, String, String)> {
 	let mut tx = db.begin().await?;
-	let result=async {
-        lock(&mut tx).await?;
-        let row=sqlx::query("SELECT (SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(configuration::pg_catalog.text,'UTF8')),'hex') FROM edda_commander.profile WHERE singleton) AS profile,(SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(roles::pg_catalog.text,'UTF8')),'hex') FROM edda_commander.role_binding WHERE singleton) AS roles,(SELECT c.state_sha256 FROM edda_commander.checkpoint c JOIN edda_commander.progress s ON s.active_generation=c.generation_id WHERE s.singleton) AS state").fetch_one(&mut *tx).await?;
-        Ok::<_,anyhow::Error>((row.get("profile"),row.get("roles"),row.get("state")))
-    }.await;
+	let result = async {
+		lock(&mut tx).await?;
+		let row = sqlx::query(
+			"SELECT (SELECT \
+			pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(configuration::pg_catalog.text,\
+			'UTF8')),'hex') FROM edda_commander.profile WHERE singleton) AS profile,(SELECT \
+			pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(roles::pg_catalog.text,\
+			'UTF8')),'hex') FROM edda_commander.role_binding WHERE singleton) AS roles,\
+			(SELECT c.state_sha256 FROM edda_commander.checkpoint c JOIN \
+			edda_commander.progress s ON s.active_generation=c.generation_id WHERE \
+			s.singleton) AS state",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		Ok::<_, anyhow::Error>((row.get("profile"), row.get("roles"), row.get("state")))
+	}
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;

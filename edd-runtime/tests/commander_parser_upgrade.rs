@@ -59,6 +59,10 @@ impl Fixture {
 	async fn new() -> Result<Self> {
 		Self::with_upgrade(true).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Each step of this scenario needs the state that the steps before it left"
+	)]
 	async fn with_upgrade(install_upgrade: bool) -> Result<Self> {
 		let cluster = IsolatedPostgres::start().await?;
 		let database = cluster.create_database().await?;
@@ -105,7 +109,43 @@ impl Fixture {
 			fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
 		}
 		private::private_write(&archive.path.join("store.lock"), b"")?;
-		for (sequence,event) in [json!({"event":"Location","timestamp":"2000-01-01T00:00:00Z","SystemAddress":u64::MAX,"StarPos":[-1,2,3]}),json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),json!({"event":"Materials","Raw":false}),json!({"event":"Scan","timestamp":"2000-01-01T00:00:00Z\u{0}","BodyID":9_007_199_254_740_993_u64,"Landable":false}),json!({"event":"ApproachBody","timestamp":"x".repeat(129),"BodyID":9_007_199_254_740_993_u64}),json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2})].into_iter().enumerate(){archive.legacy(&private::record(sequence as u64+1,event))?;}
+		for (sequence, event) in [
+			json!({
+				"event":"Location",
+				"timestamp":"2000-01-01T00:00:00Z",
+				"SystemAddress":u64::MAX,
+				"StarPos":[-1,2,3]
+			}),
+			json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":13}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
+			json!({"event":"Materials","Raw":false}),
+			json!({
+				"event":"Scan",
+				"timestamp":"2000-01-01T00:00:00Z\u{0}",
+				"BodyID":9_007_199_254_740_993_u64,
+				"Landable":false
+			}),
+			json!({
+				"event":"ApproachBody",
+				"timestamp":"x".repeat(129),
+				"BodyID":9_007_199_254_740_993_u64
+			}),
+			json!({
+				"event":"MaterialCollected",
+				"Category":"Raw",
+				"Name":"polonium",
+				"Count":2
+			}),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			archive.legacy(&private::record(sequence as u64 + 1, event))?;
+		}
 		bootstrap_archive(&mut db, &archive.path, 60).await?;
 		let active = new_generation(&mut db, 1, 1).await?;
 		replay_generation(&mut db, &archive.path, active, 60).await?;
@@ -268,7 +308,14 @@ async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history
 			&& snapshot.pruned_checkpoint_count == Some(1)
 	);
 	drop(held);
-	let saved:bool=sqlx::query_scalar("SELECT receipt=(SELECT pg_catalog.to_jsonb(r) FROM edda_commander.physical_rebind r WHERE singleton) FROM edda_commander.authority_transition WHERE kind='physical'").fetch_one(&mut f.db).await?;
+	let saved: bool = sqlx::query_scalar(
+		"SELECT receipt=(SELECT pg_catalog.to_jsonb(r) FROM \
+		edda_commander.physical_rebind r WHERE singleton) \
+		FROM edda_commander.authority_transition \
+		WHERE kind='physical'",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	// Negative control: caller textual rendering differs while the UTC-pinned
 	// owning audit above still proves exact canonical receipt equality.
 	ensure!(
@@ -531,7 +578,12 @@ async fn parser_upgrade_refuses_stale_or_untrusted_work_before_publication() -> 
 				&mut f.db,
 				&[private::record(
 					8,
-					json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":1})
+					json!({
+						"event":"MaterialCollected",
+						"Category":"Raw",
+						"Name":"polonium",
+						"Count":1
+					})
 				)],
 				|stage| {
 					ensure!(
@@ -649,7 +701,17 @@ async fn parser_upgrade_refuses_stale_or_untrusted_work_before_publication() -> 
 			.contains("current and session operator authority")
 	);
 	sqlx::query("RESET ROLE").execute(&mut f.db).await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA upgrade_review;CREATE FUNCTION upgrade_review.invoke(p jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT edda_commander.parser_upgrade_prepare(p) $$;REVOKE ALL ON FUNCTION upgrade_review.invoke(jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA upgrade_review TO {login};GRANT EXECUTE ON FUNCTION upgrade_review.invoke(jsonb) TO {login}"))).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE SCHEMA upgrade_review;CREATE FUNCTION upgrade_review.invoke(p jsonb) \
+		RETURNS jsonb LANGUAGE sql SECURITY DEFINER \
+		SET search_path=pg_catalog,pg_temp AS $$ \
+		SELECT edda_commander.parser_upgrade_prepare(p) $$;REVOKE ALL ON FUNCTION \
+		upgrade_review.invoke(jsonb) \
+		FROM PUBLIC;GRANT USAGE ON SCHEMA upgrade_review TO {login};GRANT EXECUTE ON \
+		FUNCTION upgrade_review.invoke(jsonb) TO {login}"
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let refused = sqlx::query("SELECT upgrade_review.invoke($1)")
 		.bind(serde_json::to_value(&plan)?)
 		.execute(&mut service)
@@ -752,7 +814,12 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 				&mut f.db,
 				&[private::record(
 					7 + round,
-					json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":1}),
+					json!({
+						"event":"MaterialCollected",
+						"Category":"Raw",
+						"Name":"polonium",
+						"Count":1
+					}),
 				)],
 			)
 			.await?;
@@ -920,7 +987,13 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		edd_cache::update_interest(&mut db, &interest).await?["status"]
 			== "reconciliation_required"
 	);
-	let pending:serde_json::Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('active',projection->>'source_generation','pending',pending_generation) FROM edda_cache.interest WHERE commander_id='synthetic'").fetch_one(&mut db).await?;
+	let pending: serde_json::Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('active',projection->>'source_generation',\
+		'pending',pending_generation) FROM edda_cache.interest \
+		WHERE commander_id='synthetic'",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		pending["active"] == old_interest.source_generation
 			&& pending["pending"] == interest.source_generation
@@ -932,20 +1005,43 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 
 #[tokio::test]
 #[ignore = "owned explicit35 migration from32, v3 consumption/rewards, downgrade refusal and online restart"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Result<()> {
 	let mut f = Fixture::with_upgrade(false).await?;
 	// Install the exact historical migration, as an already deployed parser2
 	// authority would have it. Setup35 must extend it without replacing it.
 	let migration = include_str!("../../migrations/0032_commander_parser_upgrade.sql");
 	sqlx::raw_sql(migration).execute(&mut f.db).await?;
-	sqlx::query("INSERT INTO edda_commander.schema_migration VALUES(32,encode(sha256(convert_to($1,'UTF8')),'hex'))")
-        .bind(migration).execute(&mut f.db).await?;
+	sqlx::query(
+		"INSERT INTO edda_commander.schema_migration \
+		VALUES(32,encode(sha256(convert_to($1,'UTF8')),'hex'))",
+	)
+	.bind(migration)
+	.execute(&mut f.db)
+	.await?;
 	let online = OnlineArchive::open(&mut f.db, &f.root, &f.authority).await?;
 	let events = [
-		json!({"event":"Materials","Raw":[{"Name":"polonium","Count":30}],"Manufactured":[{"Name":"chemicalprocessors","Count":5}],"Encoded":[{"Name":"legacyfirmware","Count":8}]}),
+		json!({
+			"event":"Materials",
+			"Raw":[{"Name":"polonium","Count":30}],
+			"Manufactured":[{"Name":"chemicalprocessors","Count":5}],
+			"Encoded":[{"Name":"legacyfirmware","Count":8}]
+		}),
 		json!({"event":"Synthesis","Materials":[{"Name":"polonium","Count":4}]}),
-		json!({"event":"EngineerCraft","Ingredients":[{"Name":"polonium","Count":3},{"Name":"legacyfirmware","Count":2}]}),
-		json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"polonium","Category":"Raw","Count":2},{"Name":"chemicalprocessors","Category":"Manufactured","Count":3}]}),
+		json!({
+			"event":"EngineerCraft",
+			"Ingredients":[{"Name":"polonium","Count":3},{"Name":"legacyfirmware","Count":2}]
+		}),
+		json!({
+			"event":"MissionCompleted",
+			"MaterialsReward":[
+				{"Name":"polonium","Category":"Raw","Count":2},
+				{"Name":"chemicalprocessors","Category":"Manufactured","Count":3}
+			]
+		}),
 		json!({"event":"Music","MusicTrack":"Exploration"}),
 	];
 	let records = events
@@ -1036,7 +1132,12 @@ async fn data_sales_become_neutral_only_after_parser_four_activation() -> Result
 	let records = [
 		private::record(
 			7,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":15}],"Manufactured":[],"Encoded":[]}),
+			json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":15}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
 		),
 		private::record(
 			8,
@@ -1090,17 +1191,21 @@ async fn data_sales_become_neutral_only_after_parser_four_activation() -> Result
 /// setup` would have left it.
 async fn install_exact(db: &mut PgConnection, version: i32, migration: &'static str) -> Result<()> {
 	sqlx::raw_sql(migration).execute(&mut *db).await?;
-	sqlx::query("INSERT INTO edda_commander.schema_migration VALUES($1,encode(sha256(convert_to($2,'UTF8')),'hex'))")
-		.bind(version)
-		.bind(migration)
-		.execute(&mut *db)
-		.await?;
+	sqlx::query(
+		"INSERT INTO edda_commander.schema_migration \
+		VALUES($1,encode(sha256(convert_to($2,'UTF8')),'hex'))",
+	)
+	.bind(version)
+	.bind(migration)
+	.execute(&mut *db)
+	.await?;
 	Ok(())
 }
 
 async fn migration_rows(db: &mut PgConnection) -> Result<Vec<(i32, String)>> {
 	Ok(sqlx::query_as(
-		"SELECT version,sha256 FROM edda_commander.schema_migration WHERE version>=32 ORDER BY version",
+		"SELECT version,sha256 FROM edda_commander.schema_migration \
+		WHERE version>=32 ORDER BY version",
 	)
 	.fetch_all(db)
 	.await?)
@@ -1138,20 +1243,34 @@ async fn material_spending_applies_only_after_migration_86_and_parser_five_activ
 	let v4 = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
 	let online = OnlineArchive::open(&mut f.db, &f.root, &v4.authority).await?;
 	let events = [
-		json!({"event":"Materials","Raw":[{"Name":"polonium","Count":30},{"Name":"vanadium","Count":40}],
+		json!({"event":"Materials","Raw":[
+			{"Name":"polonium","Count":30},
+			{"Name":"vanadium","Count":40}
+		],
 			"Manufactured":[{"Name":"chemicalprocessors","Count":8}],"Encoded":[{"Name":"legacyfirmware","Count":5}]}),
 		json!({"event":"EngineerContribution","Engineer":"Synthetic","EngineerID":1,
 			"Type":"Materials","Material":"polonium","Quantity":3,"TotalQuantity":3}),
 		json!({"event":"EngineerContribution","Engineer":"Synthetic","EngineerID":1,
 			"Type":"Commodity","Commodity":"gold","Quantity":2,"TotalQuantity":2}),
-		json!({"event":"ScientificResearch","MarketID":7,"Name":"legacyfirmware","Category":"Encoded","Count":2}),
+		json!({
+			"event":"ScientificResearch",
+			"MarketID":7,
+			"Name":"legacyfirmware",
+			"Category":"Encoded",
+			"Count":2
+		}),
 		json!({"event":"TechnologyBroker","BrokerType":"Human","MarketID":7,"ItemsUnlocked":[],
 			"Commodities":[{"Name":"gold","Count":6}],
 			"Materials":[{"Name":"vanadium","Count":30,"Category":"Raw"},
 				{"Name":"chemicalprocessors","Count":2,"Category":"Manufactured"}]}),
 		json!({"event":"BuyMicroResources","TotalCount":2,"Price":10,"MarketID":7,
 			"MicroResources":[{"Name":"healthpack","Category":"Consumable","Count":2}]}),
-		json!({"event":"CrimeBountyPayoff","WasGlobalPayoff":0,"MaxTierPaidOff":1,"Jurisdictions":[]}),
+		json!({
+			"event":"CrimeBountyPayoff",
+			"WasGlobalPayoff":0,
+			"MaxTierPaidOff":1,
+			"Jurisdictions":[]
+		}),
 	];
 	let records = events
 		.into_iter()
@@ -1226,7 +1345,8 @@ async fn material_spending_applies_only_after_migration_86_and_parser_five_activ
 			&& p.materials().count(Encoded, "legacyfirmware") == Some(3)
 	);
 	let edges: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_commander.authority_transition WHERE previous_parser=4 AND target_parser=5",
+		"SELECT count(*) FROM edda_commander.authority_transition \
+		WHERE previous_parser=4 AND target_parser=5",
 	)
 	.fetch_one(&mut f.db)
 	.await?;

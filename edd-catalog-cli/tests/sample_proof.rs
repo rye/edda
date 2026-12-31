@@ -239,7 +239,12 @@ async fn actual_cli_sample_retry_failures_and_readonly_public_workflow() -> Resu
 	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA edda_private;CREATE TABLE edda_private.sample_secret(secret TEXT);GRANT SELECT(secret) ON edda_private.sample_secret TO {login};"))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE SCHEMA edda_private;CREATE TABLE edda_private.sample_secret(secret \
+		TEXT);GRANT SELECT(secret) ON edda_private.sample_secret TO {login};"
+	)))
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		sample_check::public_reader(database.name(), &login)
 			.await
@@ -256,10 +261,29 @@ async fn geometry_uses_imported_projection_and_exact_production_search() -> Resu
 	let database = TestDatabase::create().await?;
 	let temp = Temp::new()?;
 	value(database.name(), &["migrate"]).await?;
-	let systems=[("boundary-positive",150.0,0.0,0.0,json!(true)),("outside-radius",150.0001,0.0,0.0,json!(true)),("cube-false-positive",100.0,100.0,100.0,json!(true)),("boundary-negative",-150.0,0.0,0.0,json!(true)),("nonlandable",0.0,0.0,0.0,json!(false)),("unknown-landability",0.0,0.0,0.0,Value::Null)].into_iter().enumerate().map(|(i,(name,x,y,z,landable))|{
-        let mut body=common::body(1,name,json!([]),json!({"polonium":1.0}));body["landable"]=landable;
-        json!({"system_address":(u64::MAX-i as u64).to_string(),"name":name,"position_ly":{"x":x,"y":y,"z":z},"bodies":[body],"observed_at":null,"provider":"edsm"})
-    }).collect::<Vec<_>>();
+	let systems = [
+		("boundary-positive", 150.0, 0.0, 0.0, json!(true)),
+		("outside-radius", 150.0001, 0.0, 0.0, json!(true)),
+		("cube-false-positive", 100.0, 100.0, 100.0, json!(true)),
+		("boundary-negative", -150.0, 0.0, 0.0, json!(true)),
+		("nonlandable", 0.0, 0.0, 0.0, json!(false)),
+		("unknown-landability", 0.0, 0.0, 0.0, Value::Null),
+	]
+	.into_iter()
+	.enumerate()
+	.map(|(i, (name, x, y, z, landable))| {
+		let mut body = common::body(1, name, json!([]), json!({"polonium":1.0}));
+		body["landable"] = landable;
+		json!({
+			"system_address":(u64::MAX-i as u64).to_string(),
+			"name":name,
+			"position_ly":{"x":x,"y":y,"z":z},
+			"bodies":[body],
+			"observed_at":null,
+			"provider":"edsm"
+		})
+	})
+	.collect::<Vec<_>>();
 	let fixture = common::Extract::from_systems(&systems, "rust-sample-sphere")?;
 	value(
 		database.name(),

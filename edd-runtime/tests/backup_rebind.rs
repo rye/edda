@@ -50,7 +50,20 @@ fn record(sequence: u64, event: &Value) -> StoredRecord {
 	}
 }
 async fn private_state(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('raw',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY source_sequence) FROM edda_commander.raw_index r),'artifacts',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(a) ORDER BY kind,key) FROM edda_commander.artifact a),'extents',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM edda_commander.receipt_extent e),'active_checkpoint',(SELECT pg_catalog.to_jsonb(c)-'generation_id' FROM edda_commander.checkpoint c JOIN edda_commander.progress p ON p.active_generation=c.generation_id WHERE p.singleton))").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('raw',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY source_sequence) FROM \
+		edda_commander.raw_index r),'artifacts',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(a) ORDER BY kind,key) FROM \
+		edda_commander.artifact a),'extents',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM \
+		edda_commander.receipt_extent e),'active_checkpoint',(SELECT \
+		pg_catalog.to_jsonb(c)-'generation_id' FROM edda_commander.checkpoint c JOIN \
+		edda_commander.progress p ON p.active_generation=c.generation_id WHERE \
+		p.singleton))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 #[tokio::test]
 #[ignore = "explicit isolated actual pg_dump/restore v3, physical rebind28 and recapture acceptance"]
@@ -103,11 +116,21 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 	for stored in [
 		record(
 			1,
-			&json!({"event":"Location","SystemAddress":u64::MAX,"StarSystem":"PRIVATE backup rebind","StarPos":[1,2,3]}),
+			&json!({
+				"event":"Location",
+				"SystemAddress":u64::MAX,
+				"StarSystem":"PRIVATE backup rebind",
+				"StarPos":[1,2,3]
+			}),
 		),
 		record(
 			2,
-			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+			&json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":13}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
 		),
 	] {
 		private::private_write(
@@ -189,7 +212,12 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 				.await
 				.is_err()
 		);
-		let acl:Option<String>=sqlx::query_scalar("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut restored).await?;
+		let acl: Option<String> = sqlx::query_scalar(
+			"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+			WHERE datname=pg_catalog.current_database()",
+		)
+		.fetch_one(&mut restored)
+		.await?;
 		let outcome = rebind_commander_physical(
 			&mut restored,
 			&root,
@@ -218,7 +246,15 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 			serde_json::to_value(context.checkpoint)?
 				== serde_json::to_value(expected_context.checkpoint)?
 		);
-		ensure!(sqlx::query_scalar::<_,Option<String>>("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut restored).await?==acl);
+		ensure!(
+			sqlx::query_scalar::<_, Option<String>>(
+				"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+				WHERE datname=pg_catalog.current_database()"
+			)
+			.fetch_one(&mut restored)
+			.await?
+				== acl
+		);
 		for role in public
 			.names()
 			.into_iter()
@@ -234,7 +270,8 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 			);
 			ensure!(
 				!sqlx::query_scalar::<_, bool>(
-					"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')"
+					"SELECT pg_catalog.has_database_privilege($1,\
+					pg_catalog.current_database(),'CONNECT')"
 				)
 				.bind(&role)
 				.fetch_one(&mut restored)

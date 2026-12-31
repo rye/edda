@@ -204,7 +204,8 @@ async fn the_status_column_accepts_the_largest_listener_and_history() -> Result<
 		fs::write(&listener, content)?;
 		publisher.publish(&mut db, ack, |ack| (ack, None)).await;
 		let (written, value, bytes): (i64, Value, i32) = sqlx::query_as(
-			"SELECT ack, listener, octet_length(listener::text) FROM edda_galaxy.eddn_worker_status",
+			"SELECT ack, listener, octet_length(listener::text) \
+			FROM edda_galaxy.eddn_worker_status",
 		)
 		.fetch_one(&mut db)
 		.await?;

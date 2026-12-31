@@ -54,7 +54,19 @@ async fn never_scanned(db: &mut PgConnection) -> Result<bool> {
 	Ok(sqlx::query_scalar(query).fetch_one(db).await?)
 }
 fn row(id: u64, x: f64) -> Value {
-	json!({"id64":id,"name":format!("Public {id}"),"coords":{"x":x,"y":0,"z":0},"bodies":[{"bodyId":1,"name":format!("Public {id} 1"),"isLandable":true,"materials":{"Polonium":1.1}}]})
+	json!({
+		"id64":id,
+		"name":format!("Public {id}"),
+		"coords":{"x":x,"y":0,"z":0},
+		"bodies":[
+			{
+				"bodyId":1,
+				"name":format!("Public {id} 1"),
+				"isLandable":true,
+				"materials":{"Polonium":1.1}
+			}
+		]
+	})
 }
 fn source(path: &Path, rows: &[Value], gzip: bool) -> Result<String> {
 	let raw = serde_json::to_vec(rows)?;
@@ -113,7 +125,8 @@ async fn run(mut command: Command, success: bool) -> Result<Output> {
 }
 async fn latest(db: &mut PgConnection) -> Result<broad::Run> {
 	let id: String = sqlx::query_scalar(
-		"SELECT id::text FROM edda_ingestion.broad_scan_run ORDER BY created_at DESC LIMIT 1",
+		"SELECT id::text FROM edda_ingestion.broad_scan_run \
+		ORDER BY created_at DESC LIMIT 1",
 	)
 	.fetch_one(&mut *db)
 	.await?;
@@ -131,7 +144,15 @@ async fn recover(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 async fn body_addresses(db: &mut PgConnection) -> Result<Vec<String>> {
-	Ok(sqlx::query_scalar("SELECT DISTINCT s.system_address::text FROM edda_catalog.body_observation b JOIN edda_catalog.body_catalog c ON c.id=b.body_id JOIN edda_catalog.system_catalog s ON s.id=c.system_id ORDER BY 1").fetch_all(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT DISTINCT s.system_address::text \
+		FROM edda_catalog.body_observation b \
+		JOIN edda_catalog.body_catalog c ON c.id=b.body_id \
+		JOIN edda_catalog.system_catalog s ON s.id=c.system_id \
+		ORDER BY 1",
+	)
+	.fetch_all(db)
+	.await?)
 }
 
 #[tokio::test]
@@ -173,7 +194,18 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 		)
 		.await?;
 		let next = serde_json::to_string(&interest(9000.0, 3)?)?;
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE FUNCTION edda_ingestion.change_interest_during_scan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM edda_cache.accept_interest('{next}'::jsonb);UPDATE edda_cache.demand SET state='expired',expires_at=clock_timestamp()-interval '1 second';RETURN NEW;END $$;CREATE TRIGGER change_interest_during_scan BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN (OLD.committed_records=0 AND NEW.committed_records>0) EXECUTE FUNCTION edda_ingestion.change_interest_during_scan();"))).execute(&mut db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"CREATE FUNCTION edda_ingestion.change_interest_during_scan() RETURNS trigger \
+			LANGUAGE plpgsql AS $$ BEGIN PERFORM \
+			edda_cache.accept_interest('{next}'::jsonb);UPDATE edda_cache.demand \
+			SET state='expired',expires_at=clock_timestamp()-interval '1 second';RETURN \
+			NEW;END $$;CREATE TRIGGER change_interest_during_scan BEFORE UPDATE ON \
+			edda_ingestion.broad_scan_run FOR EACH ROW WHEN (OLD.committed_records=0 AND \
+			NEW.committed_records>0) EXECUTE FUNCTION \
+			edda_ingestion.change_interest_during_scan();"
+		)))
+		.execute(&mut db)
+		.await?;
 		let mut rows = vec![
 			row(42, 0.0),
 			row(u64::MAX, 9000.0),
@@ -207,7 +239,13 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 			body_addresses(&mut db).await? == vec!["42", "43", "44", "900"],
 			"frozen near/pin/request selection changed with input order or live interest"
 		);
-		let far:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_catalog.system_catalog s JOIN edda_catalog.system_positions p ON p.system_id=s.id WHERE s.system_address=18446744073709551615 AND p.x_ly=9000)").fetch_one(&mut db).await?;
+		let far: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM edda_catalog.system_catalog s JOIN \
+			edda_catalog.system_positions p ON p.system_id=s.id WHERE \
+			s.system_address=18446744073709551615 AND p.x_ly=9000)",
+		)
+		.fetch_one(&mut db)
+		.await?;
 		ensure!(
 			far,
 			"unadmitted permanent identity/coordinates were discarded"
@@ -217,7 +255,15 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 			current.plan.selection["interest"]["confirmed_position"]["x"] == 0.000_001
 				&& current.plan.selection["demands"].as_array().unwrap().len() == 1
 		);
-		let complete:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE a.source_sha256=$1 AND (c.status='complete' OR a.manifest->'source_scan_complete'='true'::jsonb)").bind(&sha).fetch_one(&mut db).await?;
+		let complete: i64 = sqlx::query_scalar(
+			"SELECT count(*) FROM edda_catalog.source_system_coverage c \
+			JOIN edda_catalog.source_artifact a USING(artifact_key) \
+			WHERE a.source_sha256=$1 \
+			AND (c.status='complete' OR a.manifest->'source_scan_complete'='true'::jsonb)",
+		)
+		.bind(&sha)
+		.fetch_one(&mut db)
+		.await?;
 		ensure!(
 			complete == 0,
 			"prefix chunk claimed complete source coverage"
@@ -292,7 +338,16 @@ async fn failed_chunk_rolls_back_then_resume_replays_from_zero_without_duplicate
 		true,
 	)?;
 	edd_ingestion::observe_resources(&mut db).await?;
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.fail_broad_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure after catalog merges';END $$;CREATE TRIGGER fail_broad_checkpoint BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN (NEW.committed_records>=4 AND OLD.committed_records<4) EXECUTE FUNCTION edda_ingestion.fail_broad_checkpoint();").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.fail_broad_checkpoint() RETURNS trigger LANGUAGE \
+		plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure after catalog merges';END \
+		$$;CREATE TRIGGER fail_broad_checkpoint BEFORE UPDATE ON \
+		edda_ingestion.broad_scan_run FOR EACH ROW WHEN (NEW.committed_records>=4 AND \
+		OLD.committed_records<4) EXECUTE FUNCTION \
+		edda_ingestion.fail_broad_checkpoint();",
+	)
+	.execute(&mut db)
+	.await?;
 	let output = resource.policy.source_root.join("report");
 	let stage = resource.policy.staging_root.join("scan");
 	run(
@@ -323,7 +378,8 @@ async fn failed_chunk_rolls_back_then_resume_replays_from_zero_without_duplicate
 	ensure!(latest(&mut db).await?.progress == failed.progress);
 	recover(&mut db).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.broad_scan_run SET prefix_sha256=$2 WHERE id=$1::text::uuid",
+		"UPDATE edda_ingestion.broad_scan_run SET prefix_sha256=$2 \
+		WHERE id=$1::text::uuid",
 	)
 	.bind(failed.id.to_string())
 	.bind("f".repeat(64))
@@ -338,7 +394,8 @@ async fn failed_chunk_rolls_back_then_resume_replays_from_zero_without_duplicate
 	);
 	recover(&mut db).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.broad_scan_run SET prefix_sha256=$2 WHERE id=$1::text::uuid",
+		"UPDATE edda_ingestion.broad_scan_run SET prefix_sha256=$2 \
+		WHERE id=$1::text::uuid",
 	)
 	.bind(failed.id.to_string())
 	.bind(&failed.progress.prefix_sha256)
@@ -495,7 +552,14 @@ async fn source_failure_never_certifies_eof_or_discards_committed_prefix() -> Re
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(!eof);
-	let complete:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE a.source_sha256=$1 AND c.status='complete'").bind(&sha).fetch_one(&mut db).await?;
+	let complete: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_catalog.source_system_coverage c \
+		JOIN edda_catalog.source_artifact a USING(artifact_key) \
+		WHERE a.source_sha256=$1 AND c.status='complete'",
+	)
+	.bind(&sha)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(complete == 0);
 	Ok(())
 }
@@ -510,14 +574,35 @@ async fn failed_measurement_does_not_restore_an_old_usable_observation() -> Resu
 	let input = resource.policy.source_root.join("artifact.json");
 	let sha = source(&input, &[row(1, 0.0), row(2, 0.0), row(3, 0.0)], false)?;
 	edd_ingestion::observe_resources(&mut db).await?;
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.pause_broad_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1);RETURN NEW;END $$;CREATE TRIGGER pause_broad_checkpoint BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN (OLD.committed_records=0 AND NEW.committed_records>0) EXECUTE FUNCTION edda_ingestion.pause_broad_checkpoint();").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.pause_broad_checkpoint() RETURNS trigger LANGUAGE \
+		plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1);RETURN NEW;END $$;CREATE \
+		TRIGGER pause_broad_checkpoint BEFORE UPDATE ON edda_ingestion.broad_scan_run \
+		FOR EACH ROW WHEN (OLD.committed_records=0 AND NEW.committed_records>0) EXECUTE \
+		FUNCTION edda_ingestion.pause_broad_checkpoint();",
+	)
+	.execute(&mut db)
+	.await?;
 	let output = resource.policy.source_root.join("report");
 	let stage = resource.policy.staging_root.join("scan");
 	let mut child = command(database.name(), &input, &sha, &output, &stage).spawn()?;
-	tokio::time::timeout(Duration::from_secs(6),async {loop {
-        let paused:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edd-acquisition' AND wait_event='PgSleep' AND query LIKE '%broad_scan_run SET committed_records%')").fetch_one(&mut db).await?;
-        if paused {break;}tokio::time::sleep(Duration::from_millis(10)).await;
-    }Ok::<_,anyhow::Error>(())}).await??;
+	tokio::time::timeout(Duration::from_secs(6), async {
+		loop {
+			let paused: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+				datname=current_database() AND application_name='edd-acquisition' AND \
+				wait_event='PgSleep' AND query LIKE '%broad_scan_run SET committed_records%')",
+			)
+			.fetch_one(&mut db)
+			.await?;
+			if paused {
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+		Ok::<_, anyhow::Error>(())
+	})
+	.await??;
 	std::os::unix::fs::symlink(
 		&resource.policy.staging_root,
 		resource.policy.source_root.join("unsupported-link"),

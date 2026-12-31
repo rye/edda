@@ -204,7 +204,8 @@ impl Reader {
 		match self {
 			Self::Sqlite(db) => Ok(db
 				.prepare(
-					"SELECT payload FROM messages WHERE sequence>?1 ORDER BY sequence LIMIT ?2",
+					"SELECT payload FROM messages WHERE sequence>?1 \
+					ORDER BY sequence LIMIT ?2",
 				)?
 				.query_map(params![i64::try_from(ack)?, i64::try_from(limit)?], |r| {
 					r.get::<_, Vec<u8>>(0).map(|raw| schema(&raw))
@@ -227,7 +228,8 @@ impl Reader {
 			Self::Sqlite(db) => {
 				let row: Option<(Vec<u8>, Vec<u8>, i64)> = db
 					.prepare_cached(
-						"SELECT payload, sha256, captured_at FROM messages WHERE sequence = ?1",
+						"SELECT payload, sha256, captured_at FROM messages \
+						WHERE sequence = ?1",
 					)?
 					.query_row([i64::try_from(sequence)?], |r| {
 						Ok((r.get(0)?, r.get(1)?, r.get(2)?))

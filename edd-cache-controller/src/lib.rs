@@ -41,7 +41,10 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_cache_client::InterestClient;
 use edd_pg_session::CauseLog;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{
+	PgPool,
+	postgres::{PgConnectOptions, PgPoolOptions},
+};
 use std::{
 	fs::File,
 	io::Read,
@@ -49,6 +52,7 @@ use std::{
 	path::{Path, PathBuf},
 	time::Duration,
 };
+use tokio::sync::watch;
 
 #[derive(Parser)]
 #[command(
@@ -79,7 +83,7 @@ struct Args {
 	#[arg(long)]
 	allow_loopback_http: bool,
 	/// Seconds between two passes.
-	#[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=60))]
+	#[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=60))]
 	tick_seconds: u32,
 	/// Start even if the database login has more rights than the service needs. Only for
 	/// development in a database of its own.
@@ -103,6 +107,70 @@ fn secret(path: &Path) -> Result<String> {
 		path.display()
 	);
 	Ok(token.into())
+}
+/// The work that the service does by itself, beside answering requests.
+struct Background {
+	/// Asks the API server where the commander is, if there is one to ask.
+	client: Option<InterestClient>,
+	pool: PgPool,
+	tick_seconds: u32,
+	interest: CauseLog,
+	passes: CauseLog,
+}
+impl Background {
+	/// Makes a pass at once and then every `tick_seconds`, until told to stop. A pass that
+	/// runs at that moment is dropped.
+	async fn run(self, mut stop: watch::Receiver<bool>) {
+		let mut interval = tokio::time::interval(Duration::from_secs(u64::from(self.tick_seconds)));
+		interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+		loop {
+			tokio::select! {
+				_ = stop.changed() => break,
+				_ = interval.tick() => {}
+			}
+			let result = tokio::select! {
+				_ = stop.changed() => break,
+				result = self.pass() => result,
+			};
+			match result {
+				Ok(()) => {
+					self.passes.succeeded();
+				}
+				Err(error) => {
+					if let Some(cause) = self.passes.failed(&error) {
+						eprintln!(
+							"warning: a pass of the cache controller failed; trying again every {} seconds: {cause}",
+							self.tick_seconds
+						);
+					}
+				}
+			}
+		}
+	}
+
+	/// Notes where the commander is, and then brings the cache up to date for that. If the
+	/// API server doesn't answer, the place from before stays.
+	async fn pass(&self) -> Result<()> {
+		if let Some(client) = &self.client {
+			match client.read().await {
+				Ok(interest) => {
+					self.interest.succeeded();
+					edd_cache::update_interest(&mut *self.pool.acquire().await?, &interest).await?;
+				}
+				Err(error) => {
+					if let Some(cause) = self.interest.failed(&error) {
+						eprintln!(
+							"warning: cannot ask the API server where the commander is; trying again every {} seconds: {cause}",
+							self.tick_seconds
+						);
+					}
+				}
+			}
+		}
+		let result = edd_cache::tick(&mut *self.pool.acquire().await?).await?;
+		eprintln!("{}", serde_json::to_string(&result)?);
+		Ok(())
+	}
 }
 /// Runs the service until Ctrl-C.
 ///
@@ -161,33 +229,15 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let (policy, _) = edd_cache::read_policy(&mut *pool.acquire().await?).await?;
 	let scope = edd_cache::AuthScope::authenticated(args.principal_id, policy.commander_id)?;
 	let app = edd_cache::http::router(pool.clone(), scope, &token).await?;
-	let (shutdown, stopped) = tokio::sync::watch::channel(false);
-	let mut background_stop = stopped.clone();
-	let background_pool = pool.clone();
-	let background = tokio::spawn(async move {
-		let mut interval = tokio::time::interval(Duration::from_secs(u64::from(args.tick_seconds)));
-		interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-		let (polls, passes) = (CauseLog::default(), CauseLog::default());
-		loop {
-			tokio::select! {
-				_=background_stop.changed()=>break,
-				_=interval.tick()=>{
-					let pass=async {
-						if let Some(client)=&client {match client.read().await {
-							Ok(interest)=>{polls.succeeded();edd_cache::update_interest(&mut *background_pool.acquire().await?,&interest).await?;},
-							Err(error)=>if let Some(cause)=polls.failed(&error) {eprintln!("warning: cannot ask the API server where the commander is; trying again every {} seconds: {cause}",args.tick_seconds);},
-						}}
-						let result=edd_cache::tick(&mut *background_pool.acquire().await?).await?;
-						eprintln!("{}",serde_json::to_string(&result)?);Ok::<_,anyhow::Error>(())
-					};
-					tokio::select! {_=background_stop.changed()=>break,result=pass=>match result {
-						Ok(())=>{passes.succeeded();}
-						Err(error)=>if let Some(cause)=passes.failed(&error) {eprintln!("warning: a pass of the cache controller failed; trying again every {} seconds: {cause}",args.tick_seconds);}
-					}}
-				}
-			}
-		}
-	});
+	let (shutdown, stopped) = watch::channel(false);
+	let background = Background {
+		client,
+		pool: pool.clone(),
+		tick_seconds: args.tick_seconds,
+		interest: CauseLog::default(),
+		passes: CauseLog::default(),
+	};
+	let background = tokio::spawn(background.run(stopped));
 	let listener = tokio::net::TcpListener::bind(args.bind).await?;
 	let address = listener.local_addr()?;
 	if args.allow_operator_credentials_for_development {

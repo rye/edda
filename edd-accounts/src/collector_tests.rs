@@ -195,7 +195,10 @@ async fn revoking_one_collector_leaves_the_other() -> Result<()> {
 
 	// A collector ends with the access of whoever approved it.
 	fixture
-		.sql("UPDATE edd_account.account SET disabled_at = now() WHERE email = 'two@example.com'")
+		.sql(
+			"UPDATE edd_account.account SET disabled_at = now() \
+			WHERE email = 'two@example.com'",
+		)
 		.await?;
 	assert_eq!(
 		fixture.collector(&deck).await.unwrap_err(),

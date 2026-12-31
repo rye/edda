@@ -56,7 +56,18 @@ impl Endpoint {
 			socket.is_dir() && bin.is_dir(),
 			"--pg-socket-dir and --pg-bin-dir must be directories"
 		);
-		let row=sqlx::query("SELECT pg_catalog.inet_server_addr() IS NULL AS local,pg_catalog.current_database() AS database,session_user::text AS operator,current_user::text AS effective,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system,pg_catalog.current_setting('server_version_num')::integer AS version,pg_catalog.current_setting('port')::integer AS port,pg_catalog.current_setting('unix_socket_directories') AS sockets,pg_catalog.current_setting('data_directory') AS data_directory").fetch_one(&mut *db).await?;
+		let row = sqlx::query(
+			"SELECT pg_catalog.inet_server_addr() IS NULL AS local,\
+			pg_catalog.current_database() AS database,session_user::text AS operator,\
+			current_user::text AS effective,(SELECT system_identifier::text FROM \
+			pg_catalog.pg_control_system()) AS system,\
+			pg_catalog.current_setting('server_version_num')::integer AS version,\
+			pg_catalog.current_setting('port')::integer AS port,\
+			pg_catalog.current_setting('unix_socket_directories') AS sockets,\
+			pg_catalog.current_setting('data_directory') AS data_directory",
+		)
+		.fetch_one(&mut *db)
+		.await?;
 		ensure!(
 			row.get::<bool, _>("local")
 				&& row.get::<String, _>("operator") == row.get::<String, _>("effective"),

@@ -23,7 +23,16 @@ fn scope() -> AuthScope {
 	AuthScope::authenticated("resource-test", CommanderId::new("synthetic").unwrap()).unwrap()
 }
 async fn public_fixture(db: &mut PgConnection) -> Result<()> {
-	let make = |id: u64, x: f64| json!({"system_address":id.to_string(),"name":format!("Public {id}"),"provider":"edsm","position_ly":{"x":x,"y":0,"z":0},"bodies":[common::body(1,&format!("Public {id} 1"),json!([]),json!({"polonium":1}))],"observed_at":"2026-01-01T00:00:00Z"});
+	let make = |id: u64, x: f64| {
+		json!({
+			"system_address":id.to_string(),
+			"name":format!("Public {id}"),
+			"provider":"edsm",
+			"position_ly":{"x":x,"y":0,"z":0},
+			"bodies":[common::body(1,&format!("Public {id} 1"),json!([]),json!({"polonium":1}))],
+			"observed_at":"2026-01-01T00:00:00Z"
+		})
+	};
 	let fixture =
 		common::Extract::from_systems(&[make(42, 0.0), make(43, 1000.0)], "resource-cache-public")?;
 	edd_catalog::load_extract(db, &fixture.0).await?;
@@ -38,9 +47,20 @@ async fn identities(db: &mut PgConnection) -> Result<Vec<SystemId>> {
 }
 async fn raw_demand(db: &mut PgConnection, policy: &edd_cache::Policy) -> sqlx::Result<String> {
 	let id = uuid::Uuid::new_v4().to_string();
-	sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,'raw-resource-test',$2,$3,1,1,$4,ARRAY[42]::numeric[],$5,clock_timestamp()+interval '60 seconds','active','queued')")
-        .bind(&id).bind(serde_json::to_value(support::request(0.0,0.0,"raw-resource-test-0001")).unwrap())
-        .bind("c".repeat(64)).bind(serde_json::to_value(policy).unwrap()).bind(i64::try_from(policy.max_job_bytes).unwrap()).execute(db).await?;
+	sqlx::query(
+		"INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,\
+		policy_revision,required_generation,frozen_policy,systems,reserved_bytes,\
+		expires_at,state,phase) \
+		VALUES($1,'raw-resource-test',$2,$3,1,1,$4,ARRAY[42]::numeric[],$5,\
+		clock_timestamp()+interval '60 seconds','active','queued')",
+	)
+	.bind(&id)
+	.bind(serde_json::to_value(support::request(0.0, 0.0, "raw-resource-test-0001")).unwrap())
+	.bind("c".repeat(64))
+	.bind(serde_json::to_value(policy).unwrap())
+	.bind(i64::try_from(policy.max_job_bytes).unwrap())
+	.execute(db)
+	.await?;
 	Ok(id)
 }
 
@@ -170,7 +190,9 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 		"resource pressure disabled retained reads"
 	);
 	sqlx::query(
-		"UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+		"UPDATE edda_cache.demand \
+		SET expires_at=clock_timestamp()-interval '1 second' \
+		WHERE id=$1",
 	)
 	.bind(accepted.demand_id)
 	.execute(&mut db)

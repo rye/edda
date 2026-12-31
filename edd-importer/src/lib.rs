@@ -112,10 +112,10 @@ struct Args {
 	#[arg(long, default_value = "sample")]
 	source_label: String,
 	/// Largest record in the source in bytes, up to 256 MiB.
-	#[arg(long, default_value_t=DEFAULT_MAX_RECORD_BYTES)]
+	#[arg(long, default_value_t = DEFAULT_MAX_RECORD_BYTES)]
 	max_record_bytes: usize,
 	/// Largest size of the extract in bytes. The resource reservation can lower it.
-	#[arg(long, default_value_t=128*1024*1024)]
+	#[arg(long, default_value_t = 128*1024*1024)]
 	max_output_bytes: u64,
 	/// Fail if the source has more records than this.
 	#[arg(long, default_value_t = 100_000_000)]
@@ -356,11 +356,17 @@ mod tests {
 	}
 	fn fixture() -> Vec<u8> {
 		serde_json::to_vec(&json!([
-            {"id64":3,"name":"outside","coords":{"x":-25,"y":-50,"z":75.001}},
-            {"id64":18_446_744_073_709_551_615_u64,"name":"boundary","coords":{"x":-25,"y":-50,"z":75},"bodies":[{"name":"planet","bodyId":1,"materials":{"Polonium":1.1}}]},
-            {"id64":4,"name":"unlocated"},
-            {"id64":1,"name":"center","coords":{"x":-25,"y":-50,"z":-75},"bodies":[]}
-        ])).unwrap()
+			{"id64":3,"name":"outside","coords":{"x":-25,"y":-50,"z":75.001}},
+			{
+				"id64":18_446_744_073_709_551_615_u64,
+				"name":"boundary",
+				"coords":{"x":-25,"y":-50,"z":75},
+				"bodies":[{"name":"planet","bodyId":1,"materials":{"Polonium":1.1}}]
+			},
+			{"id64":4,"name":"unlocated"},
+			{"id64":1,"name":"center","coords":{"x":-25,"y":-50,"z":-75},"bodies":[]}
+		]))
+		.unwrap()
 	}
 	fn gzip_file(path: &Path, bytes: &[u8]) {
 		let mut gz = GzEncoder::new(File::create(path).unwrap(), Compression::fast());
@@ -513,19 +519,44 @@ mod tests {
 	}
 	#[test]
 	fn duplicate_raw_fields_abort_extract_without_publishing_or_resynchronizing() {
-		for (source,raw,public) in [
-            (Source::Spansh,br#"[{"id64":1,"name":"s","coords":{"x":-25,"y":-50,"z":-75}},{"name":"ambiguous","id64":-1,"id64":2}]"#.as_slice(),None),
-            (Source::Edsm,br#"{"id64":5,"name":"s","bodies":[]}"#.as_slice(),Some(br#"{"id64":-1,"id64":5,"name":"s","coords":{"x":-25,"y":-50,"z":-75}}"#.as_slice())),
-            (Source::Edsm,br#"{"id64":5,"name":"s","bodies":[{"name":"s 1","materials":{"Polonium":101,"Polonium":1.1}}]}"#.as_slice(),Some(br#"{"id64":5,"name":"s","coords":{"x":-25,"y":-50,"z":-75}}"#.as_slice())),
-        ] {
-            let t=Temp::new();let mut a=args(&t);a.source=source;fs::write(&a.input,raw).unwrap();
-            if let Some(public)=public {let path=t.0.join("public.json");fs::write(&path,public).unwrap();a.public_system=Some(path);}
-            let error=run(&a).unwrap_err();
-            assert_eq!(error.downcast_ref::<edd_sources::SourceFailure>().unwrap().reason,edd_sources::FailureReason::DuplicateObjectKey);
-            assert!(!t.0.join("extract").exists());
-            assert!(!fs::read_dir(&t.0).unwrap().any(|entry|entry.unwrap().file_name().to_string_lossy().starts_with(".edd-extract-")));
-            assert_eq!(fs::read(t.0.join("input.json.gz")).unwrap(),raw);
-        }
+		const COORDINATES: &str = r#""name":"s","coords":{"x":-25,"y":-50,"z":-75}"#;
+		let same_system_twice =
+			format!(r#"[{{"id64":1,{COORDINATES}}},{{"name":"ambiguous","id64":-1,"id64":2}}]"#);
+		let bodies = r#"{"id64":5,"name":"s","bodies":[]}"#;
+		let same_address_twice = format!(r#"{{"id64":-1,"id64":5,{COORDINATES}}}"#);
+		let same_material_twice = r#"{"id64":5,"name":"s","bodies":[
+			{"name":"s 1","materials":{"Polonium":101,"Polonium":1.1}}
+		]}"#;
+		let public = format!(r#"{{"id64":5,{COORDINATES}}}"#);
+		for (source, raw, public) in [
+			(Source::Spansh, same_system_twice.as_str(), None),
+			(Source::Edsm, bodies, Some(same_address_twice)),
+			(Source::Edsm, same_material_twice, Some(public)),
+		] {
+			let t = Temp::new();
+			let mut a = args(&t);
+			a.source = source;
+			fs::write(&a.input, raw).unwrap();
+			if let Some(public) = public {
+				let path = t.0.join("public.json");
+				fs::write(&path, public).unwrap();
+				a.public_system = Some(path);
+			}
+			let error = run(&a).unwrap_err();
+			assert_eq!(
+				error
+					.downcast_ref::<edd_sources::SourceFailure>()
+					.unwrap()
+					.reason,
+				edd_sources::FailureReason::DuplicateObjectKey
+			);
+			assert!(!t.0.join("extract").exists());
+			assert!(!fs::read_dir(&t.0).unwrap().any(|entry| {
+				let name = entry.unwrap().file_name();
+				name.to_string_lossy().starts_with(".edd-extract-")
+			}));
+			assert_eq!(fs::read(t.0.join("input.json.gz")).unwrap(), raw.as_bytes());
+		}
 	}
 	#[test]
 	#[expect(

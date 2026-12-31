@@ -112,8 +112,28 @@ fn plan_metrics(plan: &Value, returned: usize) -> Value {
 	})
 }
 async fn table_sizes(db: &mut PgConnection) -> Result<Vec<Value>> {
-	let rows=sqlx::query("SELECT c.relname,pg_relation_size(c.oid)::bigint AS heap_bytes,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS index_bytes,pg_total_relation_size(c.oid)::bigint AS total_bytes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_catalog' AND c.relkind='r' ORDER BY c.relname").fetch_all(db).await?;
-	Ok(rows.into_iter().map(|r|json!({"relation":r.get::<String,_>("relname"),"main_heap_bytes":r.get::<i64,_>("heap_bytes"),"table_bytes_including_auxiliary":r.get::<i64,_>("table_bytes"),"index_bytes":r.get::<i64,_>("index_bytes"),"total_bytes":r.get::<i64,_>("total_bytes")})).collect())
+	let rows = sqlx::query(
+		"SELECT c.relname,pg_relation_size(c.oid)::bigint AS heap_bytes,\
+		pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint \
+		AS index_bytes,pg_total_relation_size(c.oid)::bigint AS total_bytes \
+		FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace \
+		WHERE n.nspname='edda_catalog' AND c.relkind='r' \
+		ORDER BY c.relname",
+	)
+	.fetch_all(db)
+	.await?;
+	Ok(rows
+		.into_iter()
+		.map(|r| {
+			json!({
+				"relation":r.get::<String, _>("relname"),
+				"main_heap_bytes":r.get::<i64, _>("heap_bytes"),
+				"table_bytes_including_auxiliary":r.get::<i64, _>("table_bytes"),
+				"index_bytes":r.get::<i64, _>("index_bytes"),
+				"total_bytes":r.get::<i64, _>("total_bytes")
+			})
+		})
+		.collect())
 }
 fn save_evidence(value: &Value) -> Result<PathBuf> {
 	use std::io::Write;
@@ -158,14 +178,32 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 	tx.commit().await?;
 	let seed_elapsed_ms = seed_started.elapsed().as_secs_f64() * 1000.0;
 	sqlx::raw_sql("ANALYZE;").execute(&mut db).await?;
-	let settings:Value=sqlx::query_scalar("SELECT jsonb_build_object('enable_seqscan',current_setting('enable_seqscan'),'enable_indexscan',current_setting('enable_indexscan'),'enable_bitmapscan',current_setting('enable_bitmapscan'),'plan_cache_mode',current_setting('plan_cache_mode'),'work_mem',current_setting('work_mem'),'block_size',current_setting('block_size'),'server_version',current_setting('server_version'))").fetch_one(&mut db).await?;
+	let settings: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('enable_seqscan',current_setting('enable_seqscan'),\
+		'enable_indexscan',current_setting('enable_indexscan'),'enable_bitmapscan',\
+		current_setting('enable_bitmapscan'),'plan_cache_mode',\
+		current_setting('plan_cache_mode'),'work_mem',current_setting('work_mem'),\
+		'block_size',current_setting('block_size'),'server_version',\
+		current_setting('server_version'))",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		settings["enable_seqscan"] == "on"
 			&& settings["enable_indexscan"] == "on"
 			&& settings["enable_bitmapscan"] == "on",
 		"plan proof requires all ordinary scan choices enabled"
 	);
-	let counts:Value=sqlx::query_scalar("SELECT jsonb_build_object('systems',(SELECT count(*) FROM edda_catalog.system_catalog),'positions',(SELECT count(*) FROM edda_catalog.system_positions),'body_observations',(SELECT count(*) FROM edda_catalog.body_observation),'material_observations',(SELECT count(*) FROM edda_catalog.body_material_observation),'source_coverage_rows',(SELECT count(*) FROM edda_catalog.source_system_coverage))").fetch_one(&mut db).await?;
+	let counts: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('systems',(SELECT count(*) FROM \
+		edda_catalog.system_catalog),'positions',(SELECT count(*) FROM \
+		edda_catalog.system_positions),'body_observations',(SELECT count(*) FROM \
+		edda_catalog.body_observation),'material_observations',(SELECT count(*) FROM \
+		edda_catalog.body_material_observation),'source_coverage_rows',(SELECT count(*) \
+		FROM edda_catalog.source_system_coverage))",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		counts["systems"] == SYSTEMS
 			&& counts["positions"] == SYSTEMS
@@ -258,10 +296,34 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 			}
 			let mut sorted = elapsed.clone();
 			sorted.sort_by(f64::total_cmp);
-			cases.push(json!({"distribution":name,"min_material_percent":query.filters.min_material_percent,"radius_ly":radius,"returned_bodies":returned.len(),"has_more":response.has_more,"nearby_systems":response.coverage.nearby_retained_systems,"ordinary_full_search_elapsed_ms":elapsed,"ordinary_full_search_median_ms":sorted[1],"plan_metrics":metrics,"plan":plan}));
+			cases.push(json!({
+				"distribution":name,
+				"min_material_percent":query.filters.min_material_percent,
+				"radius_ly":radius,
+				"returned_bodies":returned.len(),
+				"has_more":response.has_more,
+				"nearby_systems":response.coverage.nearby_retained_systems,
+				"ordinary_full_search_elapsed_ms":elapsed,
+				"ordinary_full_search_median_ms":sorted[1],
+				"plan_metrics":metrics,
+				"plan":plan
+			}));
 		}
 	}
-	let report = json!({"format_version":1,"fixture":"deterministic_shuffled_synthetic_dense_sparse_v1","scope":"disposable test database only; no upstream or galaxy-scale claim","fixture_relation_budget_bytes":512*1024*1024,"counts":counts,"seed_elapsed_ms":seed_elapsed_ms,"settings":settings,"catalog_heap_and_index_total_bytes":total_bytes,"catalog_bytes_per_system_including_representative_detail_and_provenance":f64::from(i32::try_from(total_bytes)?)/f64::from(i32::try_from(SYSTEMS)?),"relations":sizes,"cases":cases,"measurement_limits":["warm/cache-influenced samples; no cold-cache or load-concurrency claim","full-search timing includes coverage/provenance reads; EXPLAIN execution timing covers the fixed material SQL only","logical buffer accesses count repeated accesses, not distinct disk bytes","relation row visits derive from rounded EXPLAIN per-loop averages","node memory is reported plan-node memory, not aggregate PostgreSQL/application peak RSS","direct fixture seeding is not importer throughput or WAL attribution","coverage totals and per-source observation-age aggregates still read retained catalogue data; larger-history cost remains unmeasured"]});
+	let report = json!({
+		"format_version":1,
+		"fixture":"deterministic_shuffled_synthetic_dense_sparse_v1",
+		"scope":"disposable test database only; no upstream or galaxy-scale claim",
+		"fixture_relation_budget_bytes":512*1024*1024,
+		"counts":counts,
+		"seed_elapsed_ms":seed_elapsed_ms,
+		"settings":settings,
+		"catalog_heap_and_index_total_bytes":total_bytes,
+		"catalog_bytes_per_system_including_representative_detail_and_provenance":f64::from(i32::try_from(total_bytes)?)/f64::from(i32::try_from(SYSTEMS)?),
+		"relations":sizes,
+		"cases":cases,
+		"measurement_limits":["warm/cache-influenced samples; no cold-cache or load-concurrency claim","full-search timing includes coverage/provenance reads; EXPLAIN execution timing covers the fixed material SQL only","logical buffer accesses count repeated accesses, not distinct disk bytes","relation row visits derive from rounded EXPLAIN per-loop averages","node memory is reported plan-node memory, not aggregate PostgreSQL/application peak RSS","direct fixture seeding is not importer throughput or WAL attribution","coverage totals and per-source observation-age aggregates still read retained catalogue data; larger-history cost remains unmeasured"]
+	});
 	let path = save_evidence(&report)?;
 	println!(
 		"Spatial sample: systems={SYSTEMS}, catalog_heap_indexes={total_bytes} bytes; evidence={}",

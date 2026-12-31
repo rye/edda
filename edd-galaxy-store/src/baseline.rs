@@ -97,7 +97,8 @@ fn pin_task(identity: &str) -> String {
 
 async fn pins(db: &mut PgConnection) -> Result<Vec<String>> {
 	Ok(sqlx::query_scalar(
-		"SELECT task FROM galaxy.progress WHERE task LIKE 'full-sync %' AND step = 0 LIMIT 2",
+		"SELECT task FROM galaxy.progress \
+		WHERE task LIKE 'full-sync %' AND step = 0 LIMIT 2",
 	)
 	.fetch_all(db)
 	.await?)

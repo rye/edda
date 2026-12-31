@@ -408,7 +408,8 @@ fn parent(path: &Path) -> Result<&Path> {
 }
 async fn migrations(db: &mut PgConnection) -> Result<Vec<Migration>> {
 	let rows = sqlx::query(
-		"SELECT version,sha256 FROM edda_catalog.schema_migration ORDER BY version LIMIT 65",
+		"SELECT version,sha256 FROM edda_catalog.schema_migration \
+		ORDER BY version LIMIT 65",
 	)
 	.fetch_all(db)
 	.await?;
@@ -429,10 +430,18 @@ async fn migrations(db: &mut PgConnection) -> Result<Vec<Migration>> {
 }
 async fn alone(db: &mut PgConnection) -> Result<()> {
 	let mut tx = metadata_scope(db).await?;
-	let count:i64=sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname=pg_catalog.current_database() AND pid<>pg_catalog.pg_backend_pid() AND backend_type='client backend'").fetch_one(&mut *tx).await?;
+	let count: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM pg_catalog.pg_stat_activity \
+		WHERE datname=pg_catalog.current_database() \
+		AND pid<>pg_catalog.pg_backend_pid() \
+		AND backend_type='client backend'",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
 	ensure!(
 		count == 0,
-		"another program is connected to the database; stop the services and close other connections before a backup or a restore"
+		"another program is connected to the database; stop the services and close other \
+		connections before a backup or a restore"
 	);
 	tx.commit().await?;
 	Ok(())

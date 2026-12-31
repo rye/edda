@@ -43,6 +43,10 @@ impl Fixture {
 	async fn with_abort(install_abort: bool) -> Result<Self> {
 		Self::with_options(install_abort, true).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Each step of this scenario needs the state that the steps before it left"
+	)]
 	async fn with_options(install_abort: bool, configure: bool) -> Result<Self> {
 		let cluster = IsolatedPostgres::start().await?;
 		let database = cluster.create_database().await?;
@@ -80,7 +84,23 @@ impl Fixture {
 		}
 		private::private_write(&archive.path.join("store.lock"), b"")?;
 		for seq in 1..=2 {
-			archive.legacy(&private::record(seq,if seq==1 {json!({"event":"Location","SystemAddress":42,"StarPos":[1,2,3]})}else{json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]})}))?;
+			archive.legacy(&private::record(
+				seq,
+				if seq == 1 {
+					json!({
+						"event":"Location",
+						"SystemAddress":42,
+						"StarPos":[1,2,3]
+					})
+				} else {
+					json!({
+						"event":"Materials",
+						"Raw":[{"Name":"polonium","Count":13}],
+						"Manufactured":[],
+						"Encoded":[]
+					})
+				},
+			))?;
 		}
 		bootstrap_archive(&mut db, &archive.path, 60).await?;
 		let retired = new_generation(&mut db, 1, 1).await?;
@@ -161,7 +181,19 @@ impl Fixture {
 		Ok((empty, partial))
 	}
 	async fn facts(&mut self) -> Result<Value> {
-		Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('raw',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY source_sequence) FROM edda_commander.raw_index r),'artifacts',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(a) ORDER BY kind,key) FROM edda_commander.artifact a),'extents',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM edda_commander.receipt_extent e),'progress',(SELECT pg_catalog.to_jsonb(p) FROM edda_commander.progress p),'active',(SELECT pg_catalog.to_jsonb(v) FROM edda_commander.active_interest v))").fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(
+			"SELECT pg_catalog.jsonb_build_object('raw',(SELECT \
+			pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY source_sequence) FROM \
+			edda_commander.raw_index r),'artifacts',(SELECT \
+			pg_catalog.jsonb_agg(pg_catalog.to_jsonb(a) ORDER BY kind,key) FROM \
+			edda_commander.artifact a),'extents',(SELECT \
+			pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM \
+			edda_commander.receipt_extent e),'progress',(SELECT pg_catalog.to_jsonb(p) FROM \
+			edda_commander.progress p),'active',(SELECT pg_catalog.to_jsonb(v) FROM \
+			edda_commander.active_interest v))",
+		)
+		.fetch_one(&mut self.db)
+		.await?)
 	}
 	fn local(&self) -> LocalTools {
 		LocalTools {
@@ -270,7 +302,8 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 	);
 	ensure!(
 		!sqlx::query_scalar::<_, bool>(
-			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE version=31)"
+			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE \
+			version=31)"
 		)
 		.fetch_one(&mut f.db)
 		.await?
@@ -285,14 +318,22 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 	);
 	ensure!(
 		sqlx::query_scalar::<_, i64>(
-			"SELECT count(*) FROM edda_commander.checkpoint WHERE generation_id=$1::text::uuid"
+			"SELECT count(*) FROM edda_commander.checkpoint \
+			WHERE generation_id=$1::text::uuid"
 		)
 		.bind(empty.to_string())
 		.fetch_one(&mut f.db)
 		.await?
 			== 0
 	);
-	sqlx::query("UPDATE edda_commander.checkpoint SET state_sha256=repeat('f',64) WHERE generation_id=$1::text::uuid").bind(partial.to_string()).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET state_sha256=repeat('f',64) \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(partial.to_string())
+	.execute(&mut f.db)
+	.await?;
 	ensure!(
 		commander_setup_generation_abort(&mut f.db, &f.root, &f.limits)
 			.await
@@ -300,12 +341,20 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 	);
 	ensure!(
 		!sqlx::query_scalar::<_, bool>(
-			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE version=31)"
+			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE \
+			version=31)"
 		)
 		.fetch_one(&mut f.db)
 		.await?
 	);
-	sqlx::query("UPDATE edda_commander.checkpoint SET state_sha256=pg_catalog.encode(pg_catalog.sha256(state_bytes),'hex') WHERE generation_id=$1::text::uuid").bind(partial.to_string()).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET state_sha256=pg_catalog.encode(pg_catalog.sha256(state_bytes),'hex') \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(partial.to_string())
+	.execute(&mut f.db)
+	.await?;
 	ensure!(
 		commander_setup_generation_abort(&mut f.db, &f.root, &f.limits)
 			.await?
@@ -348,7 +397,18 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 		commander_plan_generation_abort(&mut f.db, &f.root, &f.limits, &[empty, partial]).await?;
 	let facts = f.facts().await?;
 	let login = format!("{}_abort_untrusted", f.database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA abort_review;CREATE FUNCTION abort_review.invoke(p jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT edda_commander.generation_abort(p) $$;REVOKE ALL ON FUNCTION abort_review.invoke(jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA abort_review TO {login};GRANT EXECUTE ON FUNCTION abort_review.invoke(jsonb) TO {login}"))).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;CREATE SCHEMA abort_review;CREATE FUNCTION abort_review.invoke(p \
+		jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER \
+		SET search_path=pg_catalog,pg_temp AS $$ \
+		SELECT edda_commander.generation_abort(p) $$;REVOKE ALL ON FUNCTION \
+		abort_review.invoke(jsonb) \
+		FROM PUBLIC;GRANT USAGE ON SCHEMA abort_review TO {login};GRANT EXECUTE ON \
+		FUNCTION abort_review.invoke(jsonb) TO {login}"
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	let error = sqlx::query("SELECT abort_review.invoke($1)")
 		.bind(serde_json::to_value(&plan)?)
@@ -459,7 +519,14 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 				.as_ref()
 				.is_some_and(|p| p.processed_through == "2")
 	}));
-	let proof:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=$1::text::uuid").bind(partial.to_string()).fetch_one(&mut f.db).await?;
+	let proof: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+		FROM edda_commander.checkpoint c \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(partial.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	let mut bad = plan.clone();
 	bad.sha256 = "0".repeat(64);
 	ensure!(
@@ -530,11 +597,19 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 		commander_abort_building_generations(&mut f.db, &f.root, &f.limits, &plan).await?["status"]
 			== "coalesced"
 	);
-	let after:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=$1::text::uuid").bind(partial.to_string()).fetch_one(&mut f.db).await?;
+	let after: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+		FROM edda_commander.checkpoint c \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(partial.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(proof == after);
 	ensure!(
 		sqlx::query_scalar::<_, i64>(
-			"SELECT count(*) FROM edda_commander.checkpoint WHERE generation_id=$1::text::uuid"
+			"SELECT count(*) FROM edda_commander.checkpoint \
+			WHERE generation_id=$1::text::uuid"
 		)
 		.bind(empty.to_string())
 		.fetch_one(&mut f.db)
@@ -546,7 +621,8 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 		ensure!(replay_generation(&mut f.db, &f.root, id, 60).await.is_err());
 		ensure!(
 			sqlx::query(
-				"UPDATE edda_commander.generation SET state='building' WHERE id=$1::text::uuid"
+				"UPDATE edda_commander.generation SET state='building' \
+				WHERE id=$1::text::uuid"
 			)
 			.bind(id.to_string())
 			.execute(&mut f.db)
@@ -591,6 +667,10 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 
 #[tokio::test]
 #[ignore = "explicit owned pg_dump/restore/rebind retains empty and partial aborted build lineage"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_payloads()
 -> Result<()> {
 	let mut f = Fixture::new().await?;
@@ -598,7 +678,15 @@ async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_pa
 	let plan =
 		commander_plan_generation_abort(&mut f.db, &f.root, &f.limits, &[empty, partial]).await?;
 	commander_abort_building_generations(&mut f.db, &f.root, &f.limits, &plan).await?;
-	let history:Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('generations',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(g) ORDER BY id) FROM edda_commander.generation g),'checkpoints',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM edda_commander.checkpoint c))").fetch_one(&mut f.db).await?;
+	let history: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('generations',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(g) ORDER BY id) FROM \
+		edda_commander.generation g),'checkpoints',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM \
+		edda_commander.checkpoint c))",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	let bundle = f.cluster.root().join("bundle");
 	let local = f.local();
 	backup(
@@ -641,7 +729,15 @@ async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_pa
 		},
 	)
 	.await?;
-	let after:Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('generations',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(g) ORDER BY id) FROM edda_commander.generation g),'checkpoints',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM edda_commander.checkpoint c))").fetch_one(&mut restored).await?;
+	let after: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('generations',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(g) ORDER BY id) FROM \
+		edda_commander.generation g),'checkpoints',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM \
+		edda_commander.checkpoint c))",
+	)
+	.fetch_one(&mut restored)
+	.await?;
 	ensure!(after == history);
 	let q = fs::read(root.join(".restore-incomplete"))?;
 	let rebound =
@@ -682,7 +778,8 @@ async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_pa
 		);
 		ensure!(
 			!sqlx::query_scalar::<_, bool>(
-				"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')"
+				"SELECT pg_catalog.has_database_privilege($1,\
+				pg_catalog.current_database(),'CONNECT')"
 			)
 			.bind(role)
 			.fetch_one(&mut restored)

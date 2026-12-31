@@ -564,7 +564,8 @@ async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
 		let mut fixture = Fixture::start(&pg).await?;
 		let archive = fixture.artifact(ArtifactKind::Archive, &records)?;
 		sqlx::raw_sql(
-			"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT FROM 13)",
+			"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS \
+			DISTINCT FROM 13)",
 		)
 		.execute(&mut fixture.db)
 		.await?;
@@ -599,7 +600,8 @@ async fn a_database_that_refuses_everything_stops_an_archive() -> Result<()> {
 	// Shorter runs with an accepted record in between are faults of the records.
 	let mut fixture = Fixture::start(&pg).await?;
 	sqlx::raw_sql(
-		"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT FROM 13)",
+		"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT \
+		FROM 13)",
 	)
 	.execute(&mut fixture.db)
 	.await?;
@@ -685,7 +687,8 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 		assert_eq!(systems, 0);
 		// One that stopped reporting holds nothing up.
 		sqlx::raw_sql(
-			"UPDATE edda_galaxy.eddn_worker_status SET updated_at = now() - interval '1 hour'",
+			"UPDATE edda_galaxy.eddn_worker_status \
+			SET updated_at = now() - interval '1 hour'",
 		)
 		.execute(&mut other)
 		.await?;
@@ -857,7 +860,8 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 	let held = "SELECT count(*) FROM galaxy.held_message";
 	assert_eq!(fixture.count(held).await?, 0);
 	let outcomes: Vec<(i64, String)> = sqlx::query_as(
-		"SELECT sequence, classification FROM edda_galaxy.eddn_recent_outcome ORDER BY sequence",
+		"SELECT sequence, classification \
+		FROM edda_galaxy.eddn_recent_outcome ORDER BY sequence",
 	)
 	.fetch_all(&mut fixture.db)
 	.await?;

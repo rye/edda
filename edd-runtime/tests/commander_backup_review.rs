@@ -166,7 +166,12 @@ impl Fixture {
 			"checkpoint",
 			"pending_receipt",
 		] {
-			let rows:Vec<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"))).fetch_all(&mut self.db).await?;
+			let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+				"SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t \
+				ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"
+			)))
+			.fetch_all(&mut self.db)
+			.await?;
 			result.insert(table.into(), Value::Array(rows));
 		}
 		Ok(Value::Object(result))
@@ -185,7 +190,8 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 	// Move one canonical locator to an identical duplicate in the other artifact;
 	// its different physical slot is valid, and the metadata proof must change.
 	let old = sqlx::query(
-		"SELECT artifact_key,record_index FROM edda_commander.raw_index WHERE source_sequence=1",
+		"SELECT artifact_key,record_index \
+		FROM edda_commander.raw_index WHERE source_sequence=1",
 	)
 	.fetch_one(&mut f.db)
 	.await?;
@@ -197,7 +203,8 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 		(&f.artifact_keys[0], 0)
 	};
 	sqlx::query(
-		"UPDATE edda_commander.raw_index SET artifact_key=$1,record_index=$2 WHERE source_sequence=1",
+		"UPDATE edda_commander.raw_index \
+		SET artifact_key=$1,record_index=$2 WHERE source_sequence=1",
 	)
 	.bind(next_key)
 	.bind(next_slot)
@@ -224,7 +231,8 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 		"failed backup audit repaired SQL metadata"
 	);
 	sqlx::query(
-		"UPDATE edda_commander.raw_index SET artifact_key=$1,record_index=$2 WHERE source_sequence=1",
+		"UPDATE edda_commander.raw_index \
+		SET artifact_key=$1,record_index=$2 WHERE source_sequence=1",
 	)
 	.bind(old_key)
 	.bind(old_slot)
@@ -259,15 +267,34 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 }
 
 #[tokio::test]
-#[ignore = "owned isolated commander backup exact checkpoint decoder/interest/prefix and capacity review"]
+#[ignore = "owned isolated commander backup exact checkpoint decoder/interest/prefix and \
+	capacity review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	let original = f.audit().await?;
-	let row=sqlx::query("SELECT state_bytes,state_sha256,confirmed_position FROM edda_commander.checkpoint WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).fetch_one(&mut f.db).await?;
+	let row = sqlx::query(
+		"SELECT state_bytes,state_sha256,confirmed_position \
+		FROM edda_commander.checkpoint \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	let bytes: Vec<u8> = row.get("state_bytes");
 	let hash: String = row.get("state_sha256");
 	let position: Option<Vec<f64>> = row.get("confirmed_position");
-	sqlx::query("UPDATE edda_commander.checkpoint SET confirmed_position=ARRAY[4.0,5.0,6.0]::float8[] WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET confirmed_position=ARRAY[4.0,5.0,6.0]::float8[] \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.execute(&mut f.db)
+	.await?;
 	let corrupt = f.body().await?;
 	ensure!(
 		f.audit().await.is_err(),
@@ -275,22 +302,40 @@ async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Re
 	);
 	ensure!(f.body().await? == corrupt);
 	sqlx::query(
-        "UPDATE edda_commander.checkpoint SET confirmed_position=$2 WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
-    )
-    .bind(f.generation.to_string())
-    .bind(position)
-    .execute(&mut f.db)
-    .await?;
+		"UPDATE edda_commander.checkpoint SET confirmed_position=$2 \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.bind(position)
+	.execute(&mut f.db)
+	.await?;
 	// The checksum is correct for invalid normalized bytes. Hash consistency
 	// alone must not substitute for decoding the current checkpoint contract.
-	sqlx::query("UPDATE edda_commander.checkpoint SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).bind(b"{}".as_slice()).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.bind(b"{}".as_slice())
+	.execute(&mut f.db)
+	.await?;
 	let corrupt = f.body().await?;
 	ensure!(
 		f.audit().await.is_err(),
 		"hash-valid invalid normalized checkpoint passed decoder"
 	);
 	ensure!(f.body().await? == corrupt);
-	sqlx::query("UPDATE edda_commander.checkpoint SET state_bytes=$2,state_sha256=$3 WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).bind(bytes).bind(hash).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET state_bytes=$2,state_sha256=$3 \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.bind(bytes)
+	.bind(hash)
+	.execute(&mut f.db)
+	.await?;
 	ensure!(f.audit().await? == original);
 	let before = f.body().await?;
 	for (files, records, bytes) in [(1, 1000, 16_777_216), (100, 2, 16_777_216), (100, 1000, 1)] {
@@ -533,11 +578,25 @@ async fn checkpoint_decode_failure_does_not_expose_private_values_in_operator_er
 {
 	const PRIVATE: &str = "PRIVATE_BACKUP_CHECKPOINT_VALUE_MUST_NOT_APPEAR_IN_ERROR";
 	let mut f = Fixture::new().await?;
-	let bytes:Vec<u8>=sqlx::query_scalar("SELECT state_bytes FROM edda_commander.checkpoint WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).fetch_one(&mut f.db).await?;
+	let bytes: Vec<u8> = sqlx::query_scalar(
+		"SELECT state_bytes FROM edda_commander.checkpoint \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	let mut body: Value = serde_json::from_slice(&bytes)?;
 	body["parser_version"] = json!(PRIVATE);
 	let invalid = serde_json::to_vec(&body)?;
-	sqlx::query("UPDATE edda_commander.checkpoint SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).bind(invalid).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.generation.to_string())
+	.bind(invalid)
+	.execute(&mut f.db)
+	.await?;
 	let before = f.body().await?;
 	let error = f
 		.audit()

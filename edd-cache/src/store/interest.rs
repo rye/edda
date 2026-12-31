@@ -122,13 +122,41 @@ pub async fn interest_reconciliations(db: &mut PgConnection, limit: u32) -> Resu
 	sqlx::query("SET LOCAL statement_timeout='5s'")
 		.execute(&mut *tx)
 		.await?;
-	let rows=sqlx::query("SELECT id,commander_id,policy_revision,previous_interest_revision,adopted_interest_revision,previous_projection->>'source_generation' AS previous_generation,adopted_projection->>'source_generation' AS adopted_generation,actor,reason,operator_login,reconciled_at::text AS reconciled_at FROM edda_cache.interest_reconciliation ORDER BY id DESC LIMIT $1")
-        .bind(i64::from(limit)+1).fetch_all(&mut *tx).await?;
+	let rows = sqlx::query(
+		"SELECT id,commander_id,policy_revision,previous_interest_revision,\
+		adopted_interest_revision,previous_projection->>'source_generation' \
+		AS previous_generation,adopted_projection->>'source_generation' \
+		AS adopted_generation,actor,reason,operator_login,reconciled_at::text \
+		AS reconciled_at FROM edda_cache.interest_reconciliation \
+		ORDER BY id DESC LIMIT $1",
+	)
+	.bind(i64::from(limit) + 1)
+	.fetch_all(&mut *tx)
+	.await?;
 	let has_more = rows.len() > limit as usize;
-	let history=rows.into_iter().take(limit as usize).map(|r|json!({"audit_id":r.get::<i64,_>("id"),"commander_id":r.get::<String,_>("commander_id"),"policy_revision":r.get::<i64,_>("policy_revision"),"previous_interest_revision":r.get::<i64,_>("previous_interest_revision"),"adopted_interest_revision":r.get::<i64,_>("adopted_interest_revision"),"previous_generation":r.get::<String,_>("previous_generation"),"adopted_generation":r.get::<String,_>("adopted_generation"),"actor":r.get::<String,_>("actor"),"reason":r.get::<String,_>("reason"),"operator_login":r.get::<String,_>("operator_login"),"reconciled_at":r.get::<String,_>("reconciled_at")})).collect::<Vec<_>>();
+	let history = rows
+		.into_iter()
+		.take(limit as usize)
+		.map(|r| {
+			json!({
+				"audit_id":r.get::<i64, _>("id"),
+				"commander_id":r.get::<String, _>("commander_id"),
+				"policy_revision":r.get::<i64, _>("policy_revision"),
+				"previous_interest_revision":r.get::<i64, _>("previous_interest_revision"),
+				"adopted_interest_revision":r.get::<i64, _>("adopted_interest_revision"),
+				"previous_generation":r.get::<String, _>("previous_generation"),
+				"adopted_generation":r.get::<String, _>("adopted_generation"),
+				"actor":r.get::<String, _>("actor"),
+				"reason":r.get::<String, _>("reason"),
+				"operator_login":r.get::<String, _>("operator_login"),
+				"reconciled_at":r.get::<String, _>("reconciled_at")
+			})
+		})
+		.collect::<Vec<_>>();
 	tx.commit().await?;
 	Ok(
-		json!({"history":history,"has_more":has_more,"limit":limit,"capacity":4096,"privacy":"projection coordinates and source times retained privately; omitted from operator history output"}),
+		json!({"history":history,"has_more":has_more,"limit":limit,"capacity":4096,"privacy":"projection coordinates and source times retained privately; omitted from \
+			operator history output"}),
 	)
 }
 pub(super) async fn interest(

@@ -64,6 +64,10 @@ pub async fn register_prepared_source_guarded(
 ) -> Result<SourceRegistration> {
 	register_source(db, source, Some(guard)).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn register_source(
 	db: &mut PgConnection,
 	source: &PreparedSource,
@@ -120,22 +124,93 @@ async fn register_source(
 			.as_str()
 			.with_context(|| format!("prepared source manifest has no {name}"))
 	};
-	sqlx::query("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) VALUES($1,$2,$3,$4,$5,$6,$7,$8,($9::text[])::numeric[],$10) ON CONFLICT DO NOTHING")
-        .bind(source.id()).bind(field("source")?).bind(source.manifest_hash()).bind(field("output_sha256")?).bind(field("source_sha256")?).bind(source.normalizer_revision()).bind(source.manifest()).bind(bytes).bind(systems).bind(i64::try_from(source.bodies())?).execute(&mut *tx).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,\
+		output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) \
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,($9::text[])::numeric[],$10) \
+		ON CONFLICT DO NOTHING",
+	)
+	.bind(source.id())
+	.bind(field("source")?)
+	.bind(source.manifest_hash())
+	.bind(field("output_sha256")?)
+	.bind(field("source_sha256")?)
+	.bind(source.normalizer_revision())
+	.bind(source.manifest())
+	.bind(bytes)
+	.bind(systems)
+	.bind(i64::try_from(source.bodies())?)
+	.execute(&mut *tx)
+	.await?;
 	for scope in source.scopes() {
-		sqlx::query("INSERT INTO edda_ingestion.source_scope VALUES($1,($2::text)::numeric,$3,($4::text)::timestamptz,$5) ON CONFLICT DO NOTHING")
-            .bind(source.id()).bind(scope.address.to_string()).bind(scope.tier).bind(&scope.observed_at).bind(scope.unknown).execute(&mut *tx).await?;
+		sqlx::query(
+			"INSERT INTO edda_ingestion.source_scope \
+			VALUES($1,($2::text)::numeric,$3,($4::text)::timestamptz,$5) \
+			ON CONFLICT DO NOTHING",
+		)
+		.bind(source.id())
+		.bind(scope.address.to_string())
+		.bind(scope.tier)
+		.bind(&scope.observed_at)
+		.bind(scope.unknown)
+		.execute(&mut *tx)
+		.await?;
 	}
-	sqlx::query("INSERT INTO edda_ingestion.source_access(source_id,directory,state) VALUES($1,$2,'available') ON CONFLICT(source_id) DO UPDATE SET directory=EXCLUDED.directory,state='available',checked_at=clock_timestamp()")
-        .bind(source.id()).bind(source.directory().to_str().context("prepared source path is not UTF-8")?).execute(&mut *tx).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.source_access(source_id,directory,state) \
+		VALUES($1,$2,'available') ON CONFLICT(source_id) DO UPDATE \
+		SET directory=EXCLUDED.directory,state='available',checked_at=clock_timestamp()",
+	)
+	.bind(source.id())
+	.bind(
+		source
+			.directory()
+			.to_str()
+			.context("prepared source path is not UTF-8")?,
+	)
+	.execute(&mut *tx)
+	.await?;
 	// Waiting requests resolve sources at claim time. This bounded wake-up does
 	// not promise that any request's freshness/capability requirement is met.
-	sqlx::query("UPDATE edda_ingestion.work SET state='queued',available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id IN (SELECT id FROM edda_ingestion.work WHERE state='waiting_for_source' AND systems <@ ($1::text[])::numeric[] ORDER BY priority DESC,created_at LIMIT 256)")
-        .bind(source.systems().iter().map(ToString::to_string).collect::<Vec<_>>()).execute(&mut *tx).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state='queued',available_at=clock_timestamp(),updated_at=clock_timestamp() \
+		WHERE id IN (SELECT id FROM edda_ingestion.work WHERE state='waiting_for_source' \
+		AND systems <@ ($1::text[])::numeric[] ORDER BY priority DESC,created_at LIMIT \
+		256)",
+	)
+	.bind(
+		source
+			.systems()
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>(),
+	)
+	.execute(&mut *tx)
+	.await?;
 	// A newly prepared immutable source can satisfy still-active demand after a
 	// previous source was fully processed. Re-registering that same source is inert.
-	sqlx::query("UPDATE edda_ingestion.work w SET state='queued',fence=fence+1,attempts=0,receipt=NULL,last_error=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE w.id IN (SELECT q.id FROM edda_ingestion.work q WHERE q.state='complete' AND q.source_id<>$1 AND q.systems <@ ($2::text[])::numeric[] AND q.retry_deadline>clock_timestamp() AND EXISTS(SELECT 1 FROM edda_ingestion.work_interest i WHERE i.job_id=q.id AND i.expires_at>clock_timestamp()) AND (SELECT count(*) FROM edda_ingestion.attempt a WHERE a.job_id=q.id)<128 ORDER BY q.priority DESC,q.created_at LIMIT 256)")
-        .bind(source.id()).bind(source.systems().iter().map(ToString::to_string).collect::<Vec<_>>()).execute(&mut *tx).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work w \
+		SET state='queued',fence=fence+1,attempts=0,receipt=NULL,last_error=NULL,\
+		available_at=clock_timestamp(),updated_at=clock_timestamp() \
+		WHERE w.id IN (SELECT q.id FROM edda_ingestion.work q WHERE q.state='complete' \
+		AND q.source_id<>$1 AND q.systems <@ ($2::text[])::numeric[] AND \
+		q.retry_deadline>clock_timestamp() AND EXISTS(SELECT 1 FROM \
+		edda_ingestion.work_interest i WHERE i.job_id=q.id AND \
+		i.expires_at>clock_timestamp()) AND (SELECT count(*) FROM edda_ingestion.attempt \
+		a WHERE a.job_id=q.id)<128 ORDER BY q.priority DESC,q.created_at LIMIT 256)",
+	)
+	.bind(source.id())
+	.bind(
+		source
+			.systems()
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>(),
+	)
+	.execute(&mut *tx)
+	.await?;
 	if let Some(guard) = guard {
 		crate::validate_acquisition(&mut tx, guard).await?;
 	}
@@ -163,15 +238,49 @@ async fn register_source(
 pub async fn mark_source_missing(db: &mut PgConnection, id: &str) -> Result<()> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
-	let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_ingestion.work WHERE source_id=$1 AND state='leased' AND lease_until>clock_timestamp())").bind(id).fetch_one(&mut *tx).await?;
+	let active: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM edda_ingestion.work WHERE source_id=$1 AND \
+		state='leased' AND lease_until>clock_timestamp())",
+	)
+	.bind(id)
+	.fetch_one(&mut *tx)
+	.await?;
 	ensure!(
 		!active,
 		"source is referenced by an active lease; retirement refused"
 	);
-	let affected=sqlx::query("UPDATE edda_ingestion.source_access SET state='missing',checked_at=clock_timestamp() WHERE source_id=$1").bind(id).execute(&mut *tx).await?.rows_affected();
+	let affected = sqlx::query(
+		"UPDATE edda_ingestion.source_access \
+		SET state='missing',checked_at=clock_timestamp() \
+		WHERE source_id=$1",
+	)
+	.bind(id)
+	.execute(&mut *tx)
+	.await?
+	.rows_affected();
 	ensure!(affected == 1, "source not registered");
-	sqlx::query("UPDATE edda_ingestion.attempt a SET state='expired',finished_at=clock_timestamp(),error_code='source_missing' FROM edda_ingestion.work w WHERE a.job_id=w.id AND a.fence=w.fence AND a.state='running' AND w.source_id=$1 AND w.state='leased' AND w.lease_until<=clock_timestamp()").bind(id).execute(&mut *tx).await?;
-	sqlx::query("UPDATE edda_ingestion.work SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'waiting_for_source' END,worker_id=NULL,lease_until=NULL,fence=fence+1,last_error='source_missing',available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND state IN ('queued','retry_wait','leased')").bind(id).execute(&mut *tx).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.attempt a \
+		SET state='expired',finished_at=clock_timestamp(),error_code='source_missing' \
+		FROM edda_ingestion.work w WHERE a.job_id=w.id \
+		AND a.fence=w.fence AND a.state='running' \
+		AND w.source_id=$1 AND w.state='leased' \
+		AND w.lease_until<=clock_timestamp()",
+	)
+	.bind(id)
+	.execute(&mut *tx)
+	.await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE \
+		'waiting_for_source' END,worker_id=NULL,lease_until=NULL,fence=fence+1,\
+		last_error='source_missing',available_at=clock_timestamp(),\
+		updated_at=clock_timestamp() WHERE source_id=$1 \
+		AND state IN ('queued','retry_wait','leased')",
+	)
+	.bind(id)
+	.execute(&mut *tx)
+	.await?;
 	edd_catalog::retention::invalidate_guards_in_transaction(&mut tx).await?;
 	tx.commit().await?;
 	Ok(())

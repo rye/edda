@@ -44,7 +44,8 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		)?;
 		load_extract(&mut db, &extract.0).await?;
 		let id: i64 = sqlx::query_scalar(
-			"SELECT id FROM edda_catalog.system_catalog WHERE system_address=($1::text)::numeric",
+			"SELECT id FROM edda_catalog.system_catalog \
+			WHERE system_address=($1::text)::numeric",
 		)
 		.bind(address.to_string())
 		.fetch_one(&mut db)
@@ -195,7 +196,14 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		Duration::from_mins(1),
 	)
 	.await?;
-	sqlx::query("UPDATE edda_retention.eviction_plan SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
+	sqlx::query(
+		"UPDATE edda_retention.eviction_plan \
+		SET expires_at=clock_timestamp()-interval '1 second' \
+		WHERE id=$1",
+	)
+	.bind(expired.plan_id.to_string())
+	.execute(&mut db)
+	.await?;
 	ensure!(
 		retention::execute_eviction(&mut db, expired.plan_id, generation)
 			.await
@@ -340,7 +348,15 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 			&& catalog_generation(&mut db).await? == result_generation,
 		"eviction retry applied twice"
 	);
-	let permanent=sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.system_catalog) AS systems,(SELECT count(*) FROM edda_catalog.system_positions) AS positions,(SELECT count(*) FROM edda_catalog.body_catalog) AS bodies,(SELECT count(*) FROM edda_catalog.body_name_alias WHERE body_id=$1) AS aliases").bind(body_id).fetch_one(&mut db).await?;
+	let permanent = sqlx::query(
+		"SELECT (SELECT count(*) FROM edda_catalog.system_catalog) AS systems,(SELECT \
+		count(*) FROM edda_catalog.system_positions) AS positions,(SELECT count(*) FROM \
+		edda_catalog.body_catalog) AS bodies,(SELECT count(*) FROM \
+		edda_catalog.body_name_alias WHERE body_id=$1) AS aliases",
+	)
+	.bind(body_id)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		permanent.get::<i64, _>("systems") == 4
 			&& permanent.get::<i64, _>("positions") == 4
@@ -405,7 +421,8 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	)
 	.await?;
 	sqlx::query(
-		"UPDATE edda_retention.guard_snapshot SET valid_until=clock_timestamp()-interval '1 second'",
+		"UPDATE edda_retention.guard_snapshot \
+		SET valid_until=clock_timestamp()-interval '1 second'",
 	)
 	.execute(&mut db)
 	.await?;
@@ -421,7 +438,14 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		.is_err(),
 		"expired protection snapshot permitted planning"
 	);
-	sqlx::query("UPDATE edda_retention.eviction_plan SET created_at=clock_timestamp()-interval '2 hours' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
+	sqlx::query(
+		"UPDATE edda_retention.eviction_plan \
+		SET created_at=clock_timestamp()-interval '2 hours' \
+		WHERE id=$1",
+	)
+	.bind(expired.plan_id.to_string())
+	.execute(&mut db)
+	.await?;
 	let history_generation = catalog_generation(&mut db).await?;
 	let dry = retention::prunable_plan_history(&mut db, Duration::from_hours(1), 1).await?;
 	ensure!(
@@ -434,7 +458,8 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		"history cleanup modified catalog generation or exceeded bound"
 	);
 	let receipt_still_exists: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM edda_retention.eviction_plan WHERE id=$1 AND state='complete')",
+		"SELECT EXISTS(SELECT 1 FROM edda_retention.eviction_plan WHERE id=$1 AND \
+		state='complete')",
 	)
 	.bind(plan.plan_id.to_string())
 	.fetch_one(&mut db)

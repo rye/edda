@@ -343,7 +343,7 @@ pub(super) async fn supervise(
 	tokio::select! {
 		signal = &mut shutdown => {
 			tx.send_replace(true);
-			let (captured,maintained) = tokio::join!(capture,maintain);
+			let (captured, maintained) = tokio::join!(capture, maintain);
 			signal?;
 			captured.and(maintained)
 		}

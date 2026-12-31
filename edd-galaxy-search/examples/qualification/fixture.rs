@@ -40,7 +40,8 @@ impl Fixture {
 		analyze(&mut db).await?;
 		// Without the extension there are no cold samples.
 		let has_extension: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name = 'pg_buffercache')",
+			"SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name = \
+			'pg_buffercache')",
 		)
 		.fetch_one(&mut db)
 		.await?;

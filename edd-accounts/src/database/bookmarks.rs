@@ -76,7 +76,8 @@ impl Database {
 			return Err(Failure::TooManyBookmarks);
 		}
 		let kept = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-			"SELECT {BOOKMARK} FROM edd_account.bookmark b WHERE account_id = $1 AND place = ANY($2)"
+			"SELECT {BOOKMARK} FROM edd_account.bookmark b \
+			WHERE account_id = $1 AND place = ANY($2)"
 		)))
 		.bind(account)
 		.bind(places)
@@ -94,7 +95,8 @@ impl Database {
 	) -> Result<Vec<Bookmark>, Failure> {
 		let mut tx = self.own(account).await?;
 		let mut bookmarks: Vec<Bookmark> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-			"SELECT {BOOKMARK} FROM edd_account.bookmark b WHERE account_id = $1 AND place = ANY($2)"
+			"SELECT {BOOKMARK} FROM edd_account.bookmark b \
+			WHERE account_id = $1 AND place = ANY($2)"
 		)))
 		.bind(account)
 		.bind(&edit.places)

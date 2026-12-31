@@ -52,7 +52,21 @@ async fn fixture() -> Result<Fixture> {
 	})
 }
 async fn inventory(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('roles',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname,rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig) ORDER BY oid) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'),'members',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY roleid,member,grantor) FROM pg_catalog.pg_auth_members m),'databases',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,datname,datdba,datacl) ORDER BY oid) FROM pg_catalog.pg_database),'settings',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM pg_catalog.pg_db_role_setting s),'profile',edda_commander.configuration_status())").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('roles',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname,rolcanlogin,\
+		rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,\
+		rolconfig) ORDER BY oid) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'),\
+		'members',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY roleid,\
+		member,grantor) FROM pg_catalog.pg_auth_members m),'databases',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,datname,datdba,datacl) \
+		ORDER BY oid) FROM pg_catalog.pg_database),'settings',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM \
+		pg_catalog.pg_db_role_setting s),'profile',\
+		edda_commander.configuration_status())",
+	)
+	.fetch_one(db)
+	.await?)
 }
 #[tokio::test]
 #[ignore = "explicit isolated shared-object foreign database ACL dependency review"]
@@ -62,7 +76,8 @@ async fn explicit_foreign_database_acl_refuses_enrollment_without_removing_the_g
 	let foreign = f.cluster.create_database().await?;
 	let login = format!("{}_foreign_acl", f.database.name());
 	sqlx::query(sqlx::AssertSqlSafe(format!(
-		"CREATE ROLE {login} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+		"CREATE ROLE {login} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE \
+		NOREPLICATION NOBYPASSRLS"
 	)))
 	.execute(&mut f.db)
 	.await?;
@@ -73,7 +88,16 @@ async fn explicit_foreign_database_acl_refuses_enrollment_without_removing_the_g
 		)))
 		.execute(&mut f.db)
 		.await?;
-		let shared_acl:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid=d.refobjid WHERE r.rolname=$1 AND d.dbid=0 AND d.classid='pg_catalog.pg_database'::pg_catalog.regclass AND d.objid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=$2) AND d.deptype='a')").bind(&login).bind(foreign.name()).fetch_one(&mut f.db).await?;
+		let shared_acl: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r \
+			ON r.oid=d.refobjid WHERE r.rolname=$1 AND d.dbid=0 AND \
+			d.classid='pg_catalog.pg_database'::pg_catalog.regclass AND d.objid=(SELECT oid \
+			FROM pg_catalog.pg_database WHERE datname=$2) AND d.deptype='a')",
+		)
+		.bind(&login)
+		.bind(foreign.name())
+		.fetch_one(&mut f.db)
+		.await?;
 		ensure!(
 			shared_acl,
 			"fixture did not create a real shared ACL dependency"
@@ -134,12 +158,25 @@ async fn elevated_current_role_does_not_authorize_an_untrusted_session() -> Resu
 	let login = format!("{}_ordinary", f.database.name());
 	let operator = format!("{}_operator", f.database.name());
 	let candidate = format!("{}_unapproved", f.database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE ROLE {operator} NOLOGIN SUPERUSER;GRANT {operator} TO {login} WITH INHERIT FALSE, SET TRUE"))).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;CREATE ROLE {operator} NOLOGIN SUPERUSER;GRANT {operator} TO {login} \
+		WITH INHERIT FALSE, SET TRUE"
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let mut session = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {operator}")))
 		.execute(&mut session)
 		.await?;
-	let principals:(String,String,bool,bool)=sqlx::query_as("SELECT current_user::pg_catalog.text,session_user::pg_catalog.text,(SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user),(SELECT rolsuper OR pg_catalog.pg_has_role(oid,'pg_database_owner','MEMBER') FROM pg_catalog.pg_roles WHERE rolname=session_user)").fetch_one(&mut session).await?;
+	let principals: (String, String, bool, bool) = sqlx::query_as(
+		"SELECT current_user::pg_catalog.text,session_user::pg_catalog.text,(SELECT \
+		rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user),(SELECT rolsuper \
+		OR pg_catalog.pg_has_role(oid,'pg_database_owner','MEMBER') FROM \
+		pg_catalog.pg_roles WHERE rolname=session_user)",
+	)
+	.fetch_one(&mut session)
+	.await?;
 	ensure!(
 		principals == (operator.clone(), login.clone(), true, false),
 		"fixture did not isolate current from session operator authority"
@@ -167,6 +204,10 @@ async fn elevated_current_role_does_not_authorize_an_untrusted_session() -> Resu
 
 #[tokio::test]
 #[ignore = "explicit isolated persisted privileged/unknown startup defaults and safe reuse review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_session_activation()
 -> Result<()> {
 	let mut f = fixture().await?;
@@ -182,7 +223,8 @@ async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_sessio
 	{
 		let login = format!("{}_defaults_{index}", f.database.name());
 		sqlx::query(sqlx::AssertSqlSafe(format!(
-			"CREATE ROLE {login} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+			"CREATE ROLE {login} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE \
+			NOREPLICATION NOBYPASSRLS"
 		)))
 		.execute(&mut f.db)
 		.await?;
@@ -202,7 +244,8 @@ async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_sessio
 				PgConnection::connect_with(&f.database.options().username(&login)).await?;
 			ensure!(
 				sqlx::query_scalar::<_, bool>(
-					"SELECT pg_catalog.current_setting('session_replication_role')='replica'"
+					"SELECT \
+					pg_catalog.current_setting('session_replication_role')='replica'"
 				)
 				.fetch_one(&mut cold)
 				.await?,
@@ -211,7 +254,8 @@ async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_sessio
 			cold.close().await?;
 			ensure!(
 				sqlx::query_scalar::<_, bool>(
-					"SELECT pg_catalog.current_setting('session_replication_role')='origin'"
+					"SELECT \
+					pg_catalog.current_setting('session_replication_role')='origin'"
 				)
 				.fetch_one(&mut f.db)
 				.await?
@@ -234,8 +278,23 @@ async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_sessio
 		"enrollment accepted or changed privileged/unknown defaults: {failures:?}"
 	);
 	let login = format!("{}_safe_defaults", f.database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;ALTER ROLE {login} SET statement_timeout='3s';ALTER ROLE {login} IN DATABASE {} SET lock_timeout='750ms'",f.database.name()))).execute(&mut f.db).await?;
-	let settings:Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM pg_catalog.pg_db_role_setting s WHERE setrole=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)").bind(&login).fetch_one(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE \
+		NOREPLICATION NOBYPASSRLS;ALTER ROLE {login} \
+		SET statement_timeout='3s';ALTER ROLE {login} IN DATABASE {} \
+		SET lock_timeout='750ms'",
+		f.database.name()
+	)))
+	.execute(&mut f.db)
+	.await?;
+	let settings: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) \
+		FROM pg_catalog.pg_db_role_setting s \
+		WHERE setrole=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)",
+	)
+	.bind(&login)
+	.fetch_one(&mut f.db)
+	.await?;
 	authorize_commander_login(
 		&mut f.db,
 		&login,
@@ -243,7 +302,18 @@ async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_sessio
 		f.profile.profile_id,
 	)
 	.await?;
-	ensure!(sqlx::query_scalar::<_,Value>("SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM pg_catalog.pg_db_role_setting s WHERE setrole=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)").bind(&login).fetch_one(&mut f.db).await?==settings,"safe existing login defaults were rewritten");
+	ensure!(
+		sqlx::query_scalar::<_, Value>(
+			"SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) \
+			FROM pg_catalog.pg_db_role_setting s \
+			WHERE setrole=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)"
+		)
+		.bind(&login)
+		.fetch_one(&mut f.db)
+		.await?
+			== settings,
+		"safe existing login defaults were rewritten"
+	);
 	f.cluster.assert_storage_bound()?;
 	Ok(())
 }
@@ -267,7 +337,13 @@ async fn database_wide_privileged_defaults_leave_no_new_login_or_membership() ->
 		)))
 		.execute(&mut f.db)
 		.await?;
-		let recorded:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_db_role_setting WHERE setrole=0 AND setdatabase=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))").fetch_one(&mut f.db).await?;
+		let recorded: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_db_role_setting WHERE setrole=0 AND \
+			setdatabase=(SELECT oid FROM pg_catalog.pg_database WHERE \
+			datname=pg_catalog.current_database()))",
+		)
+		.fetch_one(&mut f.db)
+		.await?;
 		ensure!(
 			recorded,
 			"fixture did not establish database-wide startup defaults"

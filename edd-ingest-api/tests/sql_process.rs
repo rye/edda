@@ -196,6 +196,10 @@ impl Fixture {
 	) -> Result<Self> {
 		Self::with_collector_history(records, artifacts, systems, bodies_per_system, false).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Each step of this scenario needs the state that the steps before it left"
+	)]
 	async fn with_collector_history(
 		records: u32,
 		artifacts: u32,
@@ -268,9 +272,16 @@ impl Fixture {
 		let config = root.join("sql.json");
 		write(
 			&config,
-			&serde_json::to_vec(
-				&json!({"version":1,"authority":authority,"socket_dir":cluster.socket_dir(),"port":55432,"database":database.name(),"writer":{"username":writer_login,"password_file":null},"reader":{"username":reader_login,"password_file":null},"interest":{"username":interest_login,"password_file":null}}),
-			)?,
+			&serde_json::to_vec(&json!({
+				"version":1,
+				"authority":authority,
+				"socket_dir":cluster.socket_dir(),
+				"port":55432,
+				"database":database.name(),
+				"writer":{"username":writer_login,"password_file":null},
+				"reader":{"username":reader_login,"password_file":null},
+				"interest":{"username":interest_login,"password_file":null}
+			}))?,
 		)?;
 		let client = reqwest::Client::builder()
 			.timeout(Duration::from_secs(8))
@@ -461,13 +472,24 @@ impl Fixture {
 		maximum: Duration,
 	) -> Result<()> {
 		tokio::time::timeout(maximum, async {
-            loop {
-                let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname=$1 AND usename=$2 AND wait_event=$3")
-                    .bind(self.database.name()).bind(login).bind(event).fetch_one(&mut self.admin).await?;
-                if count == expected { return Ok::<_,anyhow::Error>(()); }
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        }).await.context("owned SQL request did not reach expected wait boundary")??;
+			loop {
+				let count: i64 = sqlx::query_scalar(
+					"SELECT count(*) FROM pg_catalog.pg_stat_activity \
+					WHERE datname=$1 AND usename=$2 AND wait_event=$3",
+				)
+				.bind(self.database.name())
+				.bind(login)
+				.bind(event)
+				.fetch_one(&mut self.admin)
+				.await?;
+				if count == expected {
+					return Ok::<_, anyhow::Error>(());
+				}
+				tokio::time::sleep(Duration::from_millis(2)).await;
+			}
+		})
+		.await
+		.context("owned SQL request did not reach expected wait boundary")??;
 		Ok(())
 	}
 }
@@ -578,7 +600,12 @@ async fn http_contract() -> Result<()> {
 	ensure!(stream.next().await?["type"] == "ready");
 	let one = record(
 		1,
-		json!({"event":"Location","SystemAddress":42,"StarSystem":"Synthetic Private","StarPos":[1,2,3]}),
+		json!({
+			"event":"Location",
+			"SystemAddress":42,
+			"StarSystem":"Synthetic Private",
+			"StarPos":[1,2,3]
+		}),
 	);
 	let three = record(
 		3,
@@ -718,11 +745,38 @@ async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpo
 	let mut f = Fixture::new().await?;
 	f.source_max_age_seconds = Some(60);
 	f.start().await?;
-	let received=f.post(&batch(vec![
-        record(1,json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[-1,2,3],"timestamp":"invalid-source-time"})),
-        record(2,json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"Landable":false,"timestamp":"invalid-source-time"})),
-        record(3,json!({"event":"ApproachBody","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"timestamp":"invalid-source-time"})),
-    ])).await?;
+	let received = f
+		.post(&batch(vec![
+			record(
+				1,
+				json!({
+					"event":"Location",
+					"SystemAddress":u64::MAX,
+					"StarPos":[-1,2,3],
+					"timestamp":"invalid-source-time"
+				}),
+			),
+			record(
+				2,
+				json!({
+					"event":"Scan",
+					"SystemAddress":u64::MAX,
+					"BodyID":9_007_199_254_740_993_u64,
+					"Landable":false,
+					"timestamp":"invalid-source-time"
+				}),
+			),
+			record(
+				3,
+				json!({
+					"event":"ApproachBody",
+					"SystemAddress":u64::MAX,
+					"BodyID":9_007_199_254_740_993_u64,
+					"timestamp":"invalid-source-time"
+				}),
+			),
+		]))
+		.await?;
 	ensure!(received["received_through"] == 3);
 	f.wait_through(3).await?;
 	let before: String =
@@ -742,7 +796,11 @@ async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpo
 	ensure!(
 		body["schema_version"] == 2
 			&& body["current_body"]["identity"]
-				== json!({"version":1,"system_address":u64::MAX.to_string(),"body_id":"9007199254740993"})
+				== json!({
+					"version":1,
+					"system_address":u64::MAX.to_string(),
+					"body_id":"9007199254740993"
+				})
 			&& body["current_body"]["evidence"]["observation"]["source_age_status"] == "unknown"
 			&& body["current_body"]["evidence"]["observation"]["receipt_age_status"] == "known"
 			&& body["current_body"]["dossier"]["scan"]["landable"] == false
@@ -849,7 +907,17 @@ async fn cancelled_contract() -> Result<()> {
 	)
 	.fetch_one(&mut f.admin)
 	.await?;
-	sqlx::query(sqlx::AssertSqlSafe(format!("CREATE OR REPLACE VIEW edda_commander.active_context AS SELECT original.* FROM ({}) original CROSS JOIN LATERAL (SELECT pg_catalog.pg_sleep(CASE WHEN current_user='{}' THEN 4.0 ELSE 0.0 END)) delay",definition.trim_end_matches(';'),f.reader_login))).execute(&mut f.admin).await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"CREATE \
+		OR REPLACE VIEW edda_commander.active_context AS SELECT original.* \
+		FROM ({}) original \
+		CROSS JOIN LATERAL (SELECT pg_catalog.pg_sleep(CASE WHEN current_user='{}' THEN \
+		4.0 ELSE 0.0 END)) delay",
+		definition.trim_end_matches(';'),
+		f.reader_login
+	)))
+	.execute(&mut f.admin)
+	.await?;
 	let abandoned_one = f.raw_request("/v1/commander/context", READER, None).await?;
 	let abandoned_two = f.raw_request("/v1/commander/context", READER, None).await?;
 	let reader_login = f.reader_login.clone();
@@ -898,8 +966,15 @@ async fn cancelled_contract() -> Result<()> {
 	)))
 	.execute(&mut f.admin)
 	.await?;
-	let killed:Vec<bool>=sqlx::query_scalar("SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname=$1 AND usename=$2")
-        .bind(f.database.name()).bind(&f.writer_login).fetch_all(&mut f.admin).await?;
+	let killed: Vec<bool> = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_terminate_backend(pid) \
+		FROM pg_catalog.pg_stat_activity WHERE datname=$1 \
+		AND usename=$2",
+	)
+	.bind(f.database.name())
+	.bind(&f.writer_login)
+	.fetch_all(&mut f.admin)
+	.await?;
 	ensure!(killed == vec![true]);
 	f.wait_ready(false).await?;
 	ensure!(
@@ -1043,7 +1118,12 @@ async fn sql_plotted_routes_rebuild_after_restart() -> Result<()> {
 	let plotted = "2000-01-01T00:00:00Z";
 	let cleared = "2000-01-01T00:01:00Z";
 	let content = json!({"timestamp":plotted,"Route":[
-		{"StarSystem":"Synthetic destination","SystemAddress":u64::MAX,"StarPos":[0,0,0],"StarClass":"N"}
+		{
+			"StarSystem":"Synthetic destination",
+			"SystemAddress":u64::MAX,
+			"StarPos":[0,0,0],
+			"StarClass":"N"
+		}
 	]})
 	.to_string();
 	let snapshot = CompanionSnapshot {

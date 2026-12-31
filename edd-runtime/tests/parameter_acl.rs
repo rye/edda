@@ -126,7 +126,18 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_importer_service(&mut importer).await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema};CREATE TABLE {schema}.guarded(value integer);CREATE FUNCTION {schema}.reject_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic trigger rejected insert';END $$;CREATE TRIGGER reject_insert BEFORE INSERT ON {schema}.guarded FOR EACH ROW EXECUTE FUNCTION {schema}.reject_insert();GRANT USAGE ON SCHEMA {schema} TO {login};GRANT INSERT ON {schema}.guarded TO {login};REVOKE ALL ON FUNCTION {schema}.reject_insert() FROM PUBLIC;"))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE SCHEMA {schema};CREATE TABLE {schema}.guarded(value integer);CREATE \
+		FUNCTION {schema}.reject_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+		RAISE EXCEPTION 'synthetic trigger rejected insert';END $$;CREATE TRIGGER \
+		reject_insert BEFORE \
+		INSERT ON {schema}.guarded FOR EACH ROW EXECUTE FUNCTION \
+		{schema}.reject_insert();GRANT USAGE ON SCHEMA {schema} TO {login};GRANT \
+		INSERT ON {schema}.guarded TO {login};REVOKE ALL ON FUNCTION \
+		{schema}.reject_insert() FROM PUBLIC;"
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut probe = importer.begin().await?;
 	let rejected = sqlx::query(sqlx::AssertSqlSafe(format!(
 		"INSERT INTO {schema}.guarded VALUES(1)"
@@ -170,7 +181,8 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 	)
 	.await?;
 	let permitted: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.has_parameter_privilege(current_user,'session_replication_role','SET')",
+		"SELECT pg_catalog.has_parameter_privilege(current_user,\
+		'session_replication_role','SET')",
 	)
 	.fetch_one(&mut *bypass)
 	.await?;
@@ -269,7 +281,15 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 	grant(&mut admin, "SET", "session_replication_role", &login).await?;
 	drop(fallback);
 	verify_importer_service(&mut importer).await?;
-	let remains:i64=sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_parameter_acl p CROSS JOIN LATERAL pg_catalog.aclexplode(p.paracl) a WHERE a.grantee IN (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[]))").bind(vec![login,roles.importer_runtime]).fetch_one(&mut admin).await?;
+	let remains: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM pg_catalog.pg_parameter_acl p \
+		CROSS JOIN LATERAL pg_catalog.aclexplode(p.paracl) a \
+		WHERE a.grantee IN (SELECT oid FROM pg_catalog.pg_roles WHERE \
+		rolname=ANY($1::text[]))",
+	)
+	.bind(vec![login, roles.importer_runtime])
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(remains == 0, "test parameter ACLs survived cleanup");
 	Ok(())
 }

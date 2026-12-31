@@ -693,7 +693,12 @@ mod tests {
 	fn state() -> BodyContextState {
 		let mut s = BodyContextState::default();
 		s.apply(
-			&json!({"event":"Location","SystemAddress":10,"StarSystem":"Synthetic","StarPos":[0,0,0]}),
+			&json!({
+				"event":"Location",
+				"SystemAddress":10,
+				"StarSystem":"Synthetic",
+				"StarPos":[0,0,0]
+			}),
 			1,
 		);
 		s
@@ -701,8 +706,30 @@ mod tests {
 	#[test]
 	fn facts_keep_unknowns_and_canonical_signals_separate() {
 		let mut s = state();
-		s.apply(&json!({"event":"Scan","SystemAddress":10,"BodyID":15,"BodyName":"Synthetic c","PlanetClass":"Rocky body","WasFootfalled":false}),2);
-		s.apply(&json!({"event":"SAASignalsFound","SystemAddress":10,"BodyID":15,"Signals":[{"Type":"$PlanetaryMiningLocation_Name;","Count":12},{"Type":"$SAA_SignalType_Human;","Count":1},{"Type":"new-type","Type_Localised":"Biological","Count":-1}]}),3);
+		s.apply(
+			&json!({
+				"event":"Scan",
+				"SystemAddress":10,
+				"BodyID":15,
+				"BodyName":"Synthetic c",
+				"PlanetClass":"Rocky body",
+				"WasFootfalled":false
+			}),
+			2,
+		);
+		s.apply(
+			&json!({
+				"event":"SAASignalsFound",
+				"SystemAddress":10,
+				"BodyID":15,
+				"Signals":[
+					{"Type":"$PlanetaryMiningLocation_Name;","Count":12},
+					{"Type":"$SAA_SignalType_Human;","Count":1},
+					{"Type":"new-type","Type_Localised":"Biological","Count":-1}
+				]
+			}),
+			3,
+		);
 		let v = json!(s.snapshot());
 		let d = &v["last_scanned_body"]["dossier"];
 		assert!(v["current_body"].is_null());
@@ -764,7 +791,14 @@ mod tests {
 			&json!({"event":"SAASignalsFound","BodyID":1,"Signals":[]}),
 			4,
 		);
-		s.apply(&json!({"event":"SAASignalsFound","BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}),5);
+		s.apply(
+			&json!({
+				"event":"SAASignalsFound",
+				"BodyID":1,
+				"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]
+			}),
+			5,
+		);
 		let v = json!(s.snapshot());
 		let d = &v["last_scanned_body"]["dossier"];
 		assert_eq!(d["scan"]["landable"], false);

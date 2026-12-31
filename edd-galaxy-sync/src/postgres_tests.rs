@@ -186,8 +186,11 @@ async fn maintenance_sigterm_checkpoint() -> Result<()> {
 	let interrupt = async {
 		loop {
 			let waiting: bool = sqlx::query_scalar(
-				"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 144 AND NOT granted)"
-			).fetch_one(&mut db).await?;
+				"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND \
+				objid = 144 AND NOT granted)",
+			)
+			.fetch_one(&mut db)
+			.await?;
 			if waiting {
 				break;
 			}

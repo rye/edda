@@ -31,7 +31,12 @@ fn request(tier: DetailTier) -> Request {
 	}
 }
 async fn proofs(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT jsonb_object_agg(artifact_key,normalized_body_sha256 ORDER BY artifact_key) FROM edda_catalog.body_observation").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT jsonb_object_agg(artifact_key,normalized_body_sha256 ORDER BY \
+		artifact_key) FROM edda_catalog.body_observation",
+	)
+	.fetch_one(db)
+	.await?)
 }
 #[tokio::test]
 #[ignore = "actual restricted importer/reader SQL pre-tier proof parity and wrapper tier selection, both orders"]

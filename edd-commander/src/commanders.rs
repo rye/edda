@@ -50,7 +50,8 @@ pub async fn several_commanders(db: &mut PgConnection) -> Result<bool> {
 /// Returns an error if the database user is not an operator, or if a query fails.
 pub async fn enrolled_commanders(db: &mut PgConnection) -> Result<Vec<EnrolledCommander>> {
 	let sql = if several_commanders(&mut *db).await? {
-		"SELECT commander_id,id::pg_catalog.text FROM edda_commander.profile_all ORDER BY number"
+		"SELECT commander_id,id::pg_catalog.text \
+		FROM edda_commander.profile_all ORDER BY number"
 	} else if sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_commander.profile') IS NOT NULL",
 	)
@@ -190,11 +191,18 @@ pub(crate) async fn lock_key(db: &mut PgConnection, lock: i32) -> Result<i64> {
 /// whether another session holds it.
 pub(crate) async fn writer_lock_held(db: &mut PgConnection, others: bool) -> Result<bool> {
 	let key = lock_key(&mut *db, WRITER_LOCK).await?;
-	Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND ((l.classid::pg_catalog.int8<<32)|l.objid::pg_catalog.int8)=$1 AND l.objsubid=1 AND l.mode='ExclusiveLock' AND l.granted AND (l.pid<>pg_catalog.pg_backend_pid())=$2)")
-		.bind(key)
-		.bind(others)
-		.fetch_one(db)
-		.await?)
+	Ok(sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype='advisory' \
+		AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE \
+		datname=pg_catalog.current_database()) AND \
+		((l.classid::pg_catalog.int8<<32)|l.objid::pg_catalog.int8)=$1 AND l.objsubid=1 \
+		AND l.mode='ExclusiveLock' AND l.granted AND \
+		(l.pid<>pg_catalog.pg_backend_pid())=$2)",
+	)
+	.bind(key)
+	.bind(others)
+	.fetch_one(db)
+	.await?)
 }
 
 /// The writer lock of one commander, held by one session for one operation.

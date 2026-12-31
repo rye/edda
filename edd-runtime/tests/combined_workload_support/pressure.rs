@@ -139,8 +139,19 @@ async fn run() -> Result<()> {
 	.await?;
 	// Force the real final admission trigger to observe invalidated measurement
 	// after preflight. Its refusal must roll back both invalidation and claim.
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.pressure_race() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ BEGIN UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton; RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.pressure_race() FROM PUBLIC; CREATE TRIGGER a_pressure_race BEFORE UPDATE ON edda_ingestion.work FOR EACH ROW WHEN (NEW.state='leased') EXECUTE FUNCTION edda_ingestion.pressure_race();")
-        .execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.pressure_race() RETURNS trigger LANGUAGE plpgsql \
+		SECURITY DEFINER \
+		SET search_path=pg_catalog,pg_temp AS $$ BEGIN UPDATE \
+		edda_ingestion.resource_observation SET valid=false \
+		WHERE singleton; RETURN NEW; END $$; REVOKE ALL ON FUNCTION \
+		edda_ingestion.pressure_race() \
+		FROM PUBLIC; CREATE TRIGGER a_pressure_race BEFORE UPDATE ON edda_ingestion.work \
+		FOR EACH ROW WHEN (NEW.state='leased') EXECUTE FUNCTION \
+		edda_ingestion.pressure_race();",
+	)
+	.execute(&mut admin)
+	.await?;
 	let raced = edd_ingestion::run_one(&mut runtime, "race-worker").await?;
 	ensure!(matches!(
 		raced,
@@ -191,8 +202,18 @@ async fn run() -> Result<()> {
 			.is_none()
 	);
 	ensure!(work(&mut admin, &job).await? == initial_work);
-	let denied = sqlx::query("UPDATE edda_ingestion.work SET state='leased',source_id=$2,worker_id='direct-worker',lease_until=clock_timestamp()+interval '10 seconds',fence=fence+1,attempts=attempts+1 WHERE id=$1")
-        .bind(&job).bind(&source_id).execute(&mut runtime).await.err().context("direct SQL bypassed admission trigger")?;
+	let denied = sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state='leased',source_id=$2,worker_id='direct-worker',\
+		lease_until=clock_timestamp()+interval '10 seconds',fence=fence+1,\
+		attempts=attempts+1 WHERE id=$1",
+	)
+	.bind(&job)
+	.bind(&source_id)
+	.execute(&mut runtime)
+	.await
+	.err()
+	.context("direct SQL bypassed admission trigger")?;
 	ensure!(denied.to_string().contains("resource admission refused"));
 	let mut children = Children::new(root.clone());
 	let base = children.start_api(Some(&config)).await?;

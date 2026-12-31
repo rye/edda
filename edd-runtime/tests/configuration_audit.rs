@@ -33,7 +33,8 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 		.fetch_one(&mut admin)
 		.await?;
 	sqlx::query(sqlx::AssertSqlSafe(format!(
-		"REVOKE EXECUTE ON FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) FROM {}",
+		"REVOKE EXECUTE ON FUNCTION edda_ingestion.resource_admission(bigint,bigint,\
+		bigint) FROM {}",
 		roles.cache_runtime
 	)))
 	.execute(&mut admin)
@@ -43,14 +44,21 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 			.await
 			.is_err()
 	);
-	let still_missing:bool=sqlx::query_scalar("SELECT NOT pg_catalog.has_function_privilege($1,'edda_ingestion.resource_admission(bigint,bigint,bigint)','EXECUTE')").bind(&roles.cache_runtime).fetch_one(&mut admin).await?;
+	let still_missing: bool = sqlx::query_scalar(
+		"SELECT NOT pg_catalog.has_function_privilege($1,\
+		'edda_ingestion.resource_admission(bigint,bigint,bigint)','EXECUTE')",
+	)
+	.bind(&roles.cache_runtime)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(still_missing, "audit repaired missing required capability");
 	let after_path: String = sqlx::query_scalar("SHOW search_path")
 		.fetch_one(&mut admin)
 		.await?;
 	ensure!(path == after_path);
 	sqlx::query(sqlx::AssertSqlSafe(format!(
-		"GRANT EXECUTE ON FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) TO {}",
+		"GRANT EXECUTE ON FUNCTION edda_ingestion.resource_admission(bigint,bigint,\
+		bigint) TO {}",
 		roles.cache_runtime
 	)))
 	.execute(&mut admin)
@@ -66,7 +74,13 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 			.await
 			.is_err()
 	);
-	let still_granted:bool=sqlx::query_scalar("SELECT pg_catalog.has_column_privilege($1,'edda_ingestion.resource_policy','source_root','SELECT')").bind(&roles.importer_runtime).fetch_one(&mut admin).await?;
+	let still_granted: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.has_column_privilege($1,'edda_ingestion.resource_policy',\
+		'source_root','SELECT')",
+	)
+	.bind(&roles.importer_runtime)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(still_granted, "audit silently revoked unsafe capability");
 	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT(source_root) ON edda_ingestion.resource_policy FROM {}",
@@ -74,19 +88,31 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query("ALTER FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) OWNER TO edd_fixture_admin").execute(&mut admin).await?;
+	sqlx::query(
+		"ALTER FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) OWNER TO \
+		edd_fixture_admin",
+	)
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		verify_bound_configuration(&mut admin, &roles)
 			.await
 			.is_err()
 	);
-	let owner:String=sqlx::query_scalar("SELECT pg_catalog.pg_get_userbyid(proowner)::text FROM pg_proc WHERE oid='edda_ingestion.resource_admission(bigint,bigint,bigint)'::regprocedure").fetch_one(&mut admin).await?;
+	let owner: String = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_get_userbyid(proowner)::text \
+		FROM pg_proc WHERE \
+		oid='edda_ingestion.resource_admission(bigint,bigint,bigint)'::regprocedure",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		owner == "edd_fixture_admin",
 		"audit changed function ownership"
 	);
 	sqlx::query(sqlx::AssertSqlSafe(format!(
-		"ALTER FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) OWNER TO {}",
+		"ALTER FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) OWNER TO \
+		{}",
 		roles.ingestion_owner
 	)))
 	.execute(&mut admin)

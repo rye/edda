@@ -204,7 +204,8 @@ async fn months_can_be_requested_without_disturbing_older_programs() -> Result<(
 	.execute(&mut db)
 	.await?;
 	for refused in [
-		"INSERT INTO edda_galaxy.spansh_request (tier, outcome) VALUES ('month', 'completed')",
+		"INSERT INTO edda_galaxy.spansh_request (tier, outcome) \
+		VALUES ('month', 'completed')",
 		"UPDATE edda_galaxy.spansh_request SET outcome = 'completed'",
 	] {
 		raw_sql(refused).execute(&mut db).await.unwrap_err();

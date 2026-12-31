@@ -112,13 +112,15 @@ impl Store {
 				id INTEGER PRIMARY KEY CHECK(id=1), commander TEXT NOT NULL);",
 		)?;
 		let has_dropped: bool = db.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('subscriptions') WHERE name='backlog_dropped')",
+			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('subscriptions') WHERE \
+			name='backlog_dropped')",
 			[],
 			|row| row.get(0),
 		)?;
 		if !has_dropped {
 			db.execute_batch(
-				"ALTER TABLE subscriptions ADD COLUMN backlog_dropped INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE subscriptions ADD COLUMN backlog_dropped INTEGER NOT NULL \
+				DEFAULT 0",
 			)?;
 		}
 		db.execute(
@@ -306,7 +308,8 @@ impl Store {
 		let tx = write(&mut self.db)?;
 		let subscriptions = tx
 			.prepare(
-				"SELECT id,arguments,captured FROM subscriptions WHERE expires>? AND after_sequence<?",
+				"SELECT id,arguments,captured FROM subscriptions \
+				WHERE expires>? AND after_sequence<?",
 			)?
 			.query_map(params![now, i64::try_from(event.sequence)?], |row| {
 				Ok((
@@ -330,13 +333,16 @@ impl Store {
 			)?;
 			if pending >= MAX_PENDING {
 				tx.execute(
-					"UPDATE subscriptions SET backlog_dropped=backlog_dropped+1 WHERE id=?",
+					"UPDATE subscriptions SET backlog_dropped=backlog_dropped+1 \
+					WHERE id=?",
 					[&id],
 				)?;
 				continue;
 			}
 			let inserted = tx.execute(
-				"INSERT OR IGNORE INTO outbox(subscription_id,event_id,body,due) VALUES(?,?,?,?)",
+				"INSERT \
+				OR IGNORE INTO outbox(subscription_id,event_id,body,due) \
+				VALUES(?,?,?,?)",
 				params![id, event_id, body.as_bytes(), now],
 			)?;
 			if inserted > 0 {
@@ -429,7 +435,8 @@ impl Store {
 			}
 		} else {
 			tx.execute(
-				"UPDATE outbox SET attempts=?1,due=?2+(1<<?1) WHERE subscription_id=?3 AND event_id=?4",
+				"UPDATE outbox SET attempts=?1,due=?2+(1<<?1) \
+				WHERE subscription_id=?3 AND event_id=?4",
 				params![attempts, now, id, due.event_id],
 			)?;
 		}

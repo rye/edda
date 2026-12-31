@@ -151,9 +151,10 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 			"/v1/commander/context",
 			get(|headers: HeaderMap| async move {
 				assert_eq!(headers["authorization"], format!("Bearer {READER}"));
-				axum::Json(
-					json!({"confirmed_location":{"system_address":"42","private":PRIVATE},"private":PRIVATE}),
-				)
+				axum::Json(json!({
+					"confirmed_location":{"system_address":"42","private":PRIVATE},
+					"private":PRIVATE
+				}))
 			}),
 		);
 	let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -233,8 +234,21 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 				== 403
 		);
 	}
-	let result:Value=request(&client,&url,&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}}))
-        .send().await?.error_for_status()?.json().await?;
+	let result: Value = request(
+		&client,
+		&url,
+		&json!({
+			"jsonrpc":"2.0",
+			"id":2,
+			"method":"tools/call",
+			"params":{"name":"get_commander_context","arguments":{}}
+		}),
+	)
+	.send()
+	.await?
+	.error_for_status()?
+	.json()
+	.await?;
 	ensure!(!result.to_string().contains(PRIVATE) && result["result"]["isError"] != true);
 	let untrusted = reqwest::Client::builder()
 		.no_proxy()
@@ -275,20 +289,44 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 	let recorded = Arc::clone(&calls);
 	let dependency_ready = Arc::new(AtomicBool::new(true));
 	let ready_state = Arc::clone(&dependency_ready);
-	let upstream = Router::new().route("/health/ready", get(move |headers: HeaderMap| {
-        let ready = Arc::clone(&ready_state);
-        async move {
-            assert!(!headers.contains_key("authorization"));
-            if ready.load(Ordering::SeqCst) { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE }
-        }
-    })).route("/v1/commander/context", get(move |headers: HeaderMap| {
-        let calls = Arc::clone(&recorded);
-        async move {
-            assert_eq!(headers["authorization"], format!("Bearer {READER}"));
-            calls.fetch_add(1, Ordering::SeqCst);
-            axum::Json(json!({"received_through":7,"processed_through":7,"transport_gap":false,"warnings":[],"confirmed_location":{"system_name":"Synthetic System","system_address":"42","sequence":7,"private":PRIVATE},"private":PRIVATE}))
-        }
-    }));
+	let upstream = Router::new()
+		.route(
+			"/health/ready",
+			get(move |headers: HeaderMap| {
+				let ready = Arc::clone(&ready_state);
+				async move {
+					assert!(!headers.contains_key("authorization"));
+					if ready.load(Ordering::SeqCst) {
+						axum::http::StatusCode::OK
+					} else {
+						axum::http::StatusCode::SERVICE_UNAVAILABLE
+					}
+				}
+			}),
+		)
+		.route(
+			"/v1/commander/context",
+			get(move |headers: HeaderMap| {
+				let calls = Arc::clone(&recorded);
+				async move {
+					assert_eq!(headers["authorization"], format!("Bearer {READER}"));
+					calls.fetch_add(1, Ordering::SeqCst);
+					axum::Json(json!({
+						"received_through":7,
+						"processed_through":7,
+						"transport_gap":false,
+						"warnings":[],
+						"confirmed_location":{
+							"system_name":"Synthetic System",
+							"system_address":"42",
+							"sequence":7,
+							"private":PRIVATE
+						},
+						"private":PRIVATE
+					}))
+				}
+			}),
+		);
 	let upstream_listener = TcpListener::bind("127.0.0.1:0").await?;
 	let upstream_url = format!("http://{}", upstream_listener.local_addr()?);
 	let _upstream = Server(tokio::spawn(async move {
@@ -369,7 +407,21 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.json()
 		.await?;
 	discovery::validate_discovery(&modern["result"])?;
-	let result: Value = request(&client, &url, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await?.error_for_status()?.json().await?;
+	let result: Value = request(
+		&client,
+		&url,
+		&json!({
+			"jsonrpc":"2.0",
+			"id":2,
+			"method":"tools/call",
+			"params":{"name":"get_commander_context","arguments":{}}
+		}),
+	)
+	.send()
+	.await?
+	.error_for_status()?
+	.json()
+	.await?;
 	let context: Value = serde_json::from_str(
 		result["result"]["content"][0]["text"]
 			.as_str()
@@ -585,7 +637,12 @@ async fn public_query_readiness_survives_private_outage_and_recovers_after_datab
 		.timeout(Duration::from_secs(3))
 		.build()?;
 	ready(&client, &origin, &mut child).await?;
-	let query = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_system","arguments":{"system_address":"42"}}});
+	let query = json!({
+		"jsonrpc":"2.0",
+		"id":1,
+		"method":"tools/call",
+		"params":{"name":"get_system","arguments":{"system_address":"42"}}
+	});
 	let response: Value = request(&client, &format!("{origin}/mcp"), &query.clone())
 		.send()
 		.await?

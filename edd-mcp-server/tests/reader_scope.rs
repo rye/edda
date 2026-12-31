@@ -77,9 +77,16 @@ async fn mcp_refuses_dormant_mutation_reachable_through_noinherit() -> Result<()
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
 	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
 		.await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {dangerous} NOLOGIN;GRANT UPDATE(x_ly) ON edda_catalog.system_positions TO {dangerous};GRANT {dangerous} TO {bridge};GRANT {bridge} TO {login};"))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {dangerous} NOLOGIN;GRANT \
+		UPDATE(x_ly) ON edda_catalog.system_positions TO {dangerous};GRANT {dangerous} \
+		TO {bridge};GRANT {bridge} TO {login};"
+	)))
+	.execute(&mut admin)
+	.await?;
 	let inherited: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.has_any_column_privilege($1,'edda_catalog.system_positions','UPDATE')",
+		"SELECT pg_catalog.has_any_column_privilege($1,'edda_catalog.system_positions',\
+		'UPDATE')",
 	)
 	.bind(&login)
 	.fetch_one(&mut admin)
@@ -125,7 +132,13 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
 	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
 		.await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {parent} NOLOGIN;CREATE ROLE {extra} NOLOGIN;GRANT {parent} TO {bridge};GRANT {bridge} TO {login};CREATE SEQUENCE edda_runtime.reader_scope_sequence;"))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {parent} NOLOGIN;CREATE ROLE \
+		{extra} NOLOGIN;GRANT {parent} TO {bridge};GRANT {bridge} TO {login};CREATE \
+		SEQUENCE edda_runtime.reader_scope_sequence;"
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut reader = PgConnection::connect_with(&database.options().username(&login)).await?;
 	sqlx::query("SET search_path=pg_temp,public")
 		.execute(&mut reader)
@@ -187,13 +200,15 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 		),
 		(
 			format!(
-				"GRANT SELECT(canonical_name) ON edda_catalog.system_catalog TO {parent} WITH GRANT OPTION"
+				"GRANT SELECT(canonical_name) ON edda_catalog.system_catalog TO {parent} \
+				WITH GRANT OPTION"
 			),
 			format!("REVOKE SELECT(canonical_name) ON edda_catalog.system_catalog FROM {parent}"),
 		),
 		(
 			format!(
-				"GRANT EXECUTE ON FUNCTION public.cube(double precision[]) TO {parent} WITH GRANT OPTION"
+				"GRANT EXECUTE ON FUNCTION public.cube(double precision[]) TO {parent} \
+				WITH GRANT OPTION"
 			),
 			format!("REVOKE EXECUTE ON FUNCTION public.cube(double precision[]) FROM {parent}"),
 		),
@@ -300,7 +315,12 @@ async fn legacy_schema_reader_login_and_inherited_login_still_work() -> Result<(
 	sqlx::raw_sql(sqlx::AssertSqlSafe(configure))
 		.execute(&mut admin)
 		.await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {child} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {legacy} TO {child};"))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {child} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE \
+		NOREPLICATION NOBYPASSRLS;GRANT {legacy} TO {child};"
+	)))
+	.execute(&mut admin)
+	.await?;
 	let token = TemporaryToken::new("synthetic-legacy-reader-scope-credential")?;
 	for login in [&legacy, &child] {
 		let mut client = Client::start(&token.0, database.name(), login, &[]).await?;
@@ -310,7 +330,17 @@ async fn legacy_schema_reader_login_and_inherited_login_still_work() -> Result<(
 				.await?["status"]
 				== "not_found"
 		);
-		let result=client.call("search_bodies",json!({"material":"polonium","radius_ly":10,"center_ly":{"x":0,"y":0,"z":0},"request_hydration":false})).await?;
+		let result = client
+			.call(
+				"search_bodies",
+				json!({
+					"material":"polonium",
+					"radius_ly":10,
+					"center_ly":{"x":0,"y":0,"z":0},
+					"request_hydration":false
+				}),
+			)
+			.await?;
 		ensure!(
 			result["query_executed"] == true && result["results"] == json!([]),
 			"legacy reader or ordinary cube functions were refused"

@@ -156,7 +156,8 @@ pub(crate) fn edge(db: &Connection, order: &str) -> Result<Option<Retained>> {
 	Ok(db
 		.query_row(
 			&format!(
-				"SELECT sequence, captured_at FROM messages ORDER BY sequence {order} LIMIT 1"
+				"SELECT sequence, captured_at FROM messages \
+				ORDER BY sequence {order} LIMIT 1"
 			),
 			[],
 			|r| {

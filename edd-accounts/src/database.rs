@@ -315,10 +315,13 @@ async fn start_session(
 	passkey: Uuid,
 	session: &NewSession<'_>,
 ) -> Result<(), sqlx::Error> {
-	sqlx::query("DELETE FROM edd_account.session WHERE expires_at < now() OR last_seen_at < now() - $1::text::interval")
-		.bind(IDLE)
-		.execute(&mut **tx)
-		.await?;
+	sqlx::query(
+		"DELETE FROM edd_account.session WHERE expires_at < now() \
+		OR last_seen_at < now() - $1::text::interval",
+	)
+	.bind(IDLE)
+	.execute(&mut **tx)
+	.await?;
 	sqlx::query(
 		"INSERT INTO edd_account.session(token_hash, account_id, passkey_id, device, expires_at)
 		VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
@@ -529,7 +532,8 @@ async fn record(
 	detail: Option<&str>,
 ) -> Result<(), sqlx::Error> {
 	sqlx::query(
-		"INSERT INTO edd_account.event(account_id, actor_id, kind, detail) VALUES ($1, $2, $3, $4)",
+		"INSERT INTO edd_account.event(account_id, actor_id, kind, detail) \
+		VALUES ($1, $2, $3, $4)",
 	)
 	.bind(account)
 	.bind(actor)
@@ -742,7 +746,8 @@ impl Database {
 
 	pub(crate) async fn is_taken(&self, email: &str) -> Result<bool, Failure> {
 		sqlx::query_scalar(
-			"SELECT EXISTS(SELECT FROM edd_account.account WHERE lower(email) = lower($1))",
+			"SELECT EXISTS(SELECT FROM edd_account.account WHERE lower(email) = \
+			lower($1))",
 		)
 		.bind(email)
 		.fetch_one(&self.0)
@@ -872,7 +877,8 @@ impl Database {
 		};
 		let id = link.account.id;
 		sqlx::query(
-			"UPDATE edd_account.account SET email = $2, email_verified_at = now() WHERE id = $1",
+			"UPDATE edd_account.account \
+			SET email = $2, email_verified_at = now() WHERE id = $1",
 		)
 		.bind(id)
 		.bind(&email)
@@ -948,7 +954,8 @@ impl Database {
 		}
 		passkey.update_credential(used);
 		sqlx::query(
-			"UPDATE edd_account.passkey SET credential = $2, last_used_at = now() WHERE id = $1",
+			"UPDATE edd_account.passkey \
+			SET credential = $2, last_used_at = now() WHERE id = $1",
 		)
 		.bind(id)
 		.bind(Json(passkey))
@@ -1045,7 +1052,8 @@ impl Database {
 		.await
 		.map_err(unavailable)?;
 		let name: Option<String> = sqlx::query_scalar(
-			"DELETE FROM edd_account.passkey WHERE id = $1 AND account_id = $2 RETURNING name",
+			"DELETE FROM edd_account.passkey WHERE id = $1 \
+			AND account_id = $2 RETURNING name",
 		)
 		.bind(passkey)
 		.bind(account)
@@ -1055,7 +1063,8 @@ impl Database {
 		let name = name.ok_or(Failure::NotFound)?;
 		// One that belongs to a domain no longer in use can't sign anyone in.
 		let usable: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT FROM edd_account.passkey WHERE account_id = $1 AND domain = ANY($2))",
+			"SELECT EXISTS(SELECT FROM edd_account.passkey WHERE account_id = $1 AND \
+			domain = ANY($2))",
 		)
 		.bind(account)
 		.bind(domains)
@@ -1219,7 +1228,8 @@ pub(crate) mod operator {
 
 	pub(crate) async fn find(db: &mut PgConnection, email: &str) -> Result<Option<Account>> {
 		Ok(sqlx::query_as(
-			"SELECT id, email, name, is_admin FROM edd_account.account WHERE lower(email) = lower($1)",
+			"SELECT id, email, name, is_admin FROM edd_account.account \
+			WHERE lower(email) = lower($1)",
 		)
 		.bind(email)
 		.fetch_optional(db)

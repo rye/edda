@@ -569,18 +569,29 @@ impl ExplorationState {
 				body.was_mapped
 			);
 			output.push(Opportunity {
-                id: format!("bio-dss:v{RULE_VERSION}:{system_address}:{body_id}"),
-                evidence_key: format!("{:x}",Sha256::digest(evidence.as_bytes())),
-                rule_version: RULE_VERSION, system_address: system_address.into(), body_id,
-                body_name: name, biological_signals: count, was_mapped: body.was_mapped,
-                footfall_status, reason_codes: reasons, observed_at: body.observed_at.clone(),
-                source_sequence: body.source_sequence, landable_observed_at: body.landable_observed_at.clone(),
-                evidence_change_sequence: body.evidence_change_sequence,
-                evidence_change_observed_at: body.evidence_change_observed_at.clone(),
-                biology_observed_at: body.biology_observed_at.clone(),footfall_observed_at: body.footfall_observed_at.clone(),
-                explanation: "Journal reports a landable body with biological signals, and no recorded DSS completion by this commander. Species, yield and bonuses are not established.".into(),
-                speech_text: speech,
-            });
+				id: format!("bio-dss:v{RULE_VERSION}:{system_address}:{body_id}"),
+				evidence_key: format!("{:x}", Sha256::digest(evidence.as_bytes())),
+				rule_version: RULE_VERSION,
+				system_address: system_address.into(),
+				body_id,
+				body_name: name,
+				biological_signals: count,
+				was_mapped: body.was_mapped,
+				footfall_status,
+				reason_codes: reasons,
+				observed_at: body.observed_at.clone(),
+				source_sequence: body.source_sequence,
+				landable_observed_at: body.landable_observed_at.clone(),
+				evidence_change_sequence: body.evidence_change_sequence,
+				evidence_change_observed_at: body.evidence_change_observed_at.clone(),
+				biology_observed_at: body.biology_observed_at.clone(),
+				footfall_observed_at: body.footfall_observed_at.clone(),
+				explanation:
+					"Journal reports a landable body with biological signals, and no recorded DSS \
+					completion by this commander. Species, yield and bonuses are not established."
+						.into(),
+				speech_text: speech,
+			});
 		}
 		output.sort_by(|a, b| {
 			b.biological_signals
@@ -596,10 +607,25 @@ mod tests {
 	use super::*;
 	use serde_json::json;
 	fn scan() -> Value {
-		json!({"event":"Scan","timestamp":"2026-10-25T01:00:00Z","SystemAddress":42,"BodyID":7,"BodyName":"Example 7","Landable":true,"WasMapped":false,"WasFootfalled":false})
+		json!({
+			"event":"Scan",
+			"timestamp":"2026-10-25T01:00:00Z",
+			"SystemAddress":42,
+			"BodyID":7,
+			"BodyName":"Example 7",
+			"Landable":true,
+			"WasMapped":false,
+			"WasFootfalled":false
+		})
 	}
 	fn signals() -> Value {
-		json!({"event":"FSSBodySignals","timestamp":"2026-10-25T01:00:01Z","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
+		json!({
+			"event":"FSSBodySignals",
+			"timestamp":"2026-10-25T01:00:01Z",
+			"SystemAddress":42,
+			"BodyID":7,
+			"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]
+		})
 	}
 	#[test]
 	fn a_status_of_a_newer_server_is_unknown() {

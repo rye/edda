@@ -31,7 +31,16 @@ async fn project(database: &str, archive: &Archive, success: bool) -> Result<Val
 	}
 }
 async fn cursor(db: &mut PgConnection, archive: &Archive) -> Result<String> {
-	Ok(sqlx::query_scalar("SELECT projected_through::text FROM edda_private.journal_stream WHERE collector_id=$1 AND stream_id=$2").bind(&archive.collector).bind(&archive.stream).fetch_optional(db).await?.unwrap_or_else(||"0".into()))
+	Ok(sqlx::query_scalar(
+		"SELECT projected_through::text \
+		FROM edda_private.journal_stream WHERE collector_id=$1 \
+		AND stream_id=$2",
+	)
+	.bind(&archive.collector)
+	.bind(&archive.stream)
+	.fetch_optional(db)
+	.await?
+	.unwrap_or_else(|| "0".into()))
 }
 async fn count(db: &mut PgConnection) -> Result<i64> {
 	Ok(
@@ -69,8 +78,14 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	let stream = uuid::Uuid::new_v4().to_string();
 	let archive = Archive::new(&temp.0, "archive", &collector, &stream)?;
 	let entries=[
-        raw_record(1,"{\"event\":\"Location\",\"timestamp\":\"2001-01-01T00:00:00Z\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"Synthetic Private Origin\",\"StarPos\":[0,0,0]}\r\n".into()),
-        record(2,json!({"event":"Materials","Raw":[{"Name":"polonium","Count":12}],"Manufactured":[],"Encoded":[]})),
+        raw_record(1,"{\"event\":\"Location\",\"timestamp\":\"2001-01-01T00:00:00Z\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"Synthetic \
+	Private Origin\",\"StarPos\":[0,0,0]}\r\n".into()),
+        record(2,json!({
+        	"event":"Materials",
+        	"Raw":[{"Name":"polonium","Count":12}],
+        	"Manufactured":[],
+        	"Encoded":[]
+        })),
         record(3,json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3})),
         record(4,json!({"event":"StartJump","StarSystem":"Planned Only","SystemAddress":999})),
         raw_record(5,"not-json\n".into()),
@@ -90,19 +105,29 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "4", 4).await?;
 	let address: String = sqlx::query_scalar(
-		"SELECT payload->>'SystemAddress' FROM edda_private.journal_event WHERE source_sequence=1",
+		"SELECT payload->>'SystemAddress' \
+		FROM edda_private.journal_event WHERE source_sequence=1",
 	)
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(address == "18446744073709551615");
 	let delta: String = sqlx::query_scalar(
-		"SELECT payload->>'Count' FROM edda_private.journal_event WHERE event_kind='MaterialCollected'",
+		"SELECT payload->>'Count' FROM edda_private.journal_event \
+		WHERE event_kind='MaterialCollected'",
 	)
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(delta == "3");
 	let before = std::fs::read(archive.legacy_path(1))?;
-	archive.legacy(&record(1,json!({"event":"Location","StarSystem":"Conflicting Rewrite","SystemAddress":42,"StarPos":[500,0,0]})))?;
+	archive.legacy(&record(
+		1,
+		json!({
+			"event":"Location",
+			"StarSystem":"Conflicting Rewrite",
+			"SystemAddress":42,
+			"StarPos":[500,0,0]
+		}),
+	))?;
 	project(database.name(), &archive, false).await?;
 	check_cursor(&mut db, &archive, "4", 4).await?;
 	private_write(&archive.legacy_path(1), &before)?;
@@ -110,7 +135,8 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "5", 5).await?;
 	let malformed: (String, bool) = sqlx::query_as(
-		"SELECT parse_status,payload IS NULL FROM edda_private.journal_event WHERE source_sequence=5",
+		"SELECT parse_status,payload IS NULL \
+		FROM edda_private.journal_event WHERE source_sequence=5",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -133,7 +159,13 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	let mut follow = following.spawn()?;
 	let moved = record(
 		6,
-		json!({"event":"FSDJump","timestamp":"2026-01-01T00:00:00Z","SystemAddress":88,"StarSystem":"Synthetic Private Arrival","StarPos":[1000,0,0]}),
+		json!({
+			"event":"FSDJump",
+			"timestamp":"2026-01-01T00:00:00Z",
+			"SystemAddress":88,
+			"StarSystem":"Synthetic Private Arrival",
+			"StarPos":[1000,0,0]
+		}),
 	);
 	archive.batch(std::slice::from_ref(&moved))?;
 	tokio::time::timeout(Duration::from_secs(8), async {
@@ -154,7 +186,8 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "6", 6).await?;
 	let deltas: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_private.journal_event WHERE event_kind='MaterialCollected'",
+		"SELECT count(*) FROM edda_private.journal_event \
+		WHERE event_kind='MaterialCollected'",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -176,26 +209,38 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 		.chain(std::iter::once(&moved))
 		.chain(special.iter())
 	{
-		let bytes:Vec<u8>=sqlx::query_scalar("SELECT raw_bytes FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence=($3::text)::numeric").bind(&collector).bind(&stream).bind(stored.record.sequence.to_string()).fetch_one(&mut db).await?;
+		let bytes: Vec<u8> = sqlx::query_scalar(
+			"SELECT raw_bytes FROM edda_private.journal_event \
+			WHERE collector_id=$1 AND stream_id=$2 \
+			AND source_sequence=($3::text)::numeric",
+		)
+		.bind(&collector)
+		.bind(&stream)
+		.bind(stored.record.sequence.to_string())
+		.fetch_one(&mut db)
+		.await?;
 		ensure!(
 			bytes == stored.record.raw_line.as_bytes(),
 			"SQL raw bytes changed"
 		);
 	}
 	let nul: (bool, String) = sqlx::query_as(
-		"SELECT raw_line IS NULL,parse_status FROM edda_private.journal_event WHERE source_sequence=8",
+		"SELECT raw_line IS NULL,parse_status \
+		FROM edda_private.journal_event WHERE source_sequence=8",
 	)
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(nul == (true, "malformed_json".into()));
 	let valid_nul: bool = sqlx::query_scalar(
-		"SELECT payload IS NOT NULL FROM edda_private.journal_event WHERE source_sequence=7",
+		"SELECT payload IS NOT NULL FROM edda_private.journal_event \
+		WHERE source_sequence=7",
 	)
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(valid_nul);
 	let huge: bool = sqlx::query_scalar(
-		"SELECT payload::text LIKE '%1e1000000%' FROM edda_private.journal_event WHERE source_sequence=9",
+		"SELECT payload::text LIKE '%1e1000000%' \
+		FROM edda_private.journal_event WHERE source_sequence=9",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -234,7 +279,12 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 		record(10, json!({"event":"SyntheticFuture"})),
 		record(11, json!({"event":"SyntheticFuture"})),
 	])?;
-	sqlx::query("ALTER TABLE edda_private.journal_event ADD CONSTRAINT synthetic_projection_failure CHECK(source_sequence<>11)").execute(&mut db).await?;
+	sqlx::query(
+		"ALTER TABLE edda_private.journal_event ADD CONSTRAINT \
+		synthetic_projection_failure CHECK(source_sequence<>11)",
+	)
+	.execute(&mut db)
+	.await?;
 	let failure = project(database.name(), &archive, false).await?;
 	ensure!(
 		failure["stderr"]
@@ -244,7 +294,8 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	);
 	check_cursor(&mut db, &archive, "9", 10).await?;
 	sqlx::query(
-		"ALTER TABLE edda_private.journal_event DROP CONSTRAINT synthetic_projection_failure",
+		"ALTER TABLE edda_private.journal_event DROP CONSTRAINT \
+		synthetic_projection_failure",
 	)
 	.execute(&mut db)
 	.await?;

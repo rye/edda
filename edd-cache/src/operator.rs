@@ -89,7 +89,7 @@ pub enum Command {
 	/// Renew the protection and plan an eviction of some systems. Never deletes rows.
 	Plan {
 		/// Database id of a system. Can be given up to 100 times.
-		#[arg(long,required=true,num_args=1..=100)]
+		#[arg(long, required = true, num_args = 1..=100)]
 		system_id: Vec<i64>,
 		/// Which details to remove.
 		#[arg(long, value_enum)]
@@ -101,7 +101,7 @@ pub enum Command {
 	/// Plan an eviction of some systems, but only if the database is too large. Never deletes rows.
 	WatermarkPlan {
 		/// Database id of a system. Can be given up to 100 times.
-		#[arg(long,required=true,num_args=1..=100)]
+		#[arg(long, required = true, num_args = 1..=100)]
 		system_id: Vec<i64>,
 		/// Which details to remove.
 		#[arg(long, value_enum)]

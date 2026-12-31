@@ -40,7 +40,15 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	edd_cache::configure(&mut admin, &fixture::policy(), None).await?;
-	sql(&mut admin,"CREATE SCHEMA edda_private;CREATE TABLE edda_private.raw_secret(payload text);CREATE SCHEMA edda_commander;CREATE TABLE edda_commander.state_secret(payload text);REVOKE ALL ON SCHEMA edda_private,edda_commander FROM PUBLIC;".into()).await?;
+	sql(
+		&mut admin,
+		"CREATE SCHEMA edda_private;CREATE TABLE edda_private.raw_secret(payload \
+		text);CREATE SCHEMA edda_commander;CREATE TABLE \
+		edda_commander.state_secret(payload text);REVOKE ALL ON SCHEMA edda_private,\
+		edda_commander FROM PUBLIC;"
+			.into(),
+	)
+	.await?;
 	configure_roles(&mut admin, &roles).await?;
 	authorize_login(&mut admin, &cache_login, ServiceCapability::Cache).await?;
 	authorize_login(&mut admin, &reader_login, ServiceCapability::Reader).await?;
@@ -102,7 +110,14 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		format!("GRANT SELECT(directory) ON edda_ingestion.source_access TO {cache_login}"),
 	)
 	.await?;
-	let column_only: bool = sqlx::query_scalar("SELECT NOT pg_catalog.has_table_privilege(current_user,'edda_ingestion.source_access','SELECT') AND pg_catalog.has_any_column_privilege(current_user,'edda_ingestion.source_access','SELECT')").fetch_one(&mut cache).await?;
+	let column_only: bool = sqlx::query_scalar(
+		"SELECT NOT pg_catalog.has_table_privilege(current_user,\
+		'edda_ingestion.source_access','SELECT') \
+		AND pg_catalog.has_any_column_privilege(current_user,\
+		'edda_ingestion.source_access','SELECT')",
+	)
+	.fetch_one(&mut cache)
+	.await?;
 	ensure!(
 		column_only,
 		"test did not establish a column-only read grant"
@@ -187,7 +202,14 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		format!("GRANT UPDATE(x_ly) ON edda_catalog.system_positions TO {cache_login}"),
 	)
 	.await?;
-	let column_write:bool=sqlx::query_scalar("SELECT NOT pg_catalog.has_table_privilege(current_user,'edda_catalog.system_positions','UPDATE') AND pg_catalog.has_any_column_privilege(current_user,'edda_catalog.system_positions','UPDATE')").fetch_one(&mut cache).await?;
+	let column_write: bool = sqlx::query_scalar(
+		"SELECT NOT pg_catalog.has_table_privilege(current_user,\
+		'edda_catalog.system_positions','UPDATE') \
+		AND pg_catalog.has_any_column_privilege(current_user,\
+		'edda_catalog.system_positions','UPDATE')",
+	)
+	.fetch_one(&mut cache)
+	.await?;
 	ensure!(
 		column_write,
 		"test did not establish a column-only permanent write"
@@ -240,7 +262,17 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		format!("GRANT SELECT(manifest) ON edda_ingestion.source_reference TO {reader_login}"),
 	)
 	.await?;
-	let dormant:bool=sqlx::query_scalar("SELECT NOT pg_catalog.has_schema_privilege(current_user,'edda_ingestion','USAGE') AND pg_catalog.has_any_column_privilege(current_user,c.oid,'SELECT') FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_ingestion' AND c.relname='source_reference'").fetch_one(&mut reader).await?;
+	let dormant: bool = sqlx::query_scalar(
+		"SELECT NOT pg_catalog.has_schema_privilege(current_user,'edda_ingestion',\
+		'USAGE') \
+		AND pg_catalog.has_any_column_privilege(current_user,c.oid,'SELECT') \
+		FROM pg_catalog.pg_class c \
+		JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
+		WHERE n.nspname='edda_ingestion' \
+		AND c.relname='source_reference'",
+	)
+	.fetch_one(&mut reader)
+	.await?;
 	ensure!(
 		dormant,
 		"test did not establish a dormant private column grant"
@@ -251,7 +283,16 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 			.is_err(),
 		"reader enrollment accepted a dormant manifest read"
 	);
-	sql(&mut admin,format!("REVOKE SELECT(manifest) ON edda_ingestion.source_reference FROM {reader_login};GRANT SELECT(manifest) ON edda_ingestion.source_reference TO {}",roles.public_reader)).await?;
+	sql(
+		&mut admin,
+		format!(
+			"REVOKE SELECT(manifest) ON edda_ingestion.source_reference \
+			FROM {reader_login};GRANT SELECT(manifest) ON edda_ingestion.source_reference TO \
+			{}",
+			roles.public_reader
+		),
+	)
+	.await?;
 	ensure!(
 		configure_roles(&mut admin, &roles).await.is_err(),
 		"configuration accepted a dormant reader capability read"
@@ -393,13 +434,22 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 			.is_err(),
 		"enrollment accepted table grant option"
 	);
-	sql(&mut admin,format!("REVOKE GRANT OPTION FOR SELECT ON edda_cache.policy FROM {cache_login};REVOKE SELECT ON edda_cache.policy FROM {cache_login}")).await?;
+	sql(
+		&mut admin,
+		format!(
+			"REVOKE GRANT OPTION FOR SELECT ON edda_cache.policy \
+			FROM {cache_login};REVOKE SELECT ON edda_cache.policy \
+			FROM {cache_login}"
+		),
+	)
+	.await?;
 	verify_cache_service(&mut cache).await?;
 
 	sql(
 		&mut admin,
 		format!(
-			"GRANT EXECUTE ON FUNCTION edda_cache.accept_interest(jsonb) TO {cache_login} WITH GRANT OPTION"
+			"GRANT EXECUTE ON FUNCTION edda_cache.accept_interest(jsonb) TO {cache_login} \
+			WITH GRANT OPTION"
 		),
 	)
 	.await?;
@@ -427,7 +477,8 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	sql(
 		&mut admin,
 		format!(
-			"GRANT EXECUTE ON FUNCTION edda_cache.accept_interest(jsonb) TO {} WITH GRANT OPTION",
+			"GRANT EXECUTE ON FUNCTION edda_cache.accept_interest(jsonb) TO {} WITH GRANT \
+			OPTION",
 			roles.cache_runtime
 		),
 	)
@@ -443,7 +494,8 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	sql(
 		&mut admin,
 		format!(
-			"REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION edda_cache.accept_interest(jsonb) FROM {}",
+			"REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION \
+			edda_cache.accept_interest(jsonb) FROM {}",
 			roles.cache_runtime
 		),
 	)
@@ -455,7 +507,8 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	sql(
 		&mut admin,
 		format!(
-			"GRANT EXECUTE ON FUNCTION edda_retention.prune_plan_history(integer,integer,boolean) TO {}",
+			"GRANT EXECUTE ON FUNCTION edda_retention.prune_plan_history(integer,integer,\
+			boolean) TO {}",
 			roles.cache_runtime
 		),
 	)
@@ -471,7 +524,8 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	sql(
 		&mut admin,
 		format!(
-			"REVOKE EXECUTE ON FUNCTION edda_retention.prune_plan_history(integer,integer,boolean) FROM {}",
+			"REVOKE EXECUTE ON FUNCTION edda_retention.prune_plan_history(integer,\
+			integer,boolean) FROM {}",
 			roles.cache_runtime
 		),
 	)

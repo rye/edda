@@ -35,7 +35,7 @@ pub(crate) struct Options {
 	/// Choose one of --direct-tls, --tls-terminated-at-trusted-local-proxy and
 	/// --allow-loopback-http-for-development with it. Other computers can reach it only with
 	/// --direct-tls.
-	#[arg(long,requires_all=["http_token_file","http_principal_id","http_public_url"])]
+	#[arg(long, requires_all = ["http_token_file", "http_principal_id", "http_public_url"])]
 	pub http_bind: Option<SocketAddr>,
 	/// File with the token that clients must send: 24 to 4096 characters. Only you may be
 	/// able to read the file, and it must not be the reader token.
@@ -60,7 +60,7 @@ pub(crate) struct Options {
 	#[arg(long, requires = "http_bind")]
 	pub allow_loopback_http_for_development: bool,
 	/// Serve HTTPS directly, with --http-tls-cert-file and --http-tls-key-file.
-	#[arg(long,requires_all=["http_bind","http_tls_cert_file","http_tls_key_file"],conflicts_with_all=["tls_terminated_at_trusted_local_proxy","allow_loopback_http_for_development"])]
+	#[arg(long, requires_all = ["http_bind", "http_tls_cert_file", "http_tls_key_file"], conflicts_with_all = ["tls_terminated_at_trusted_local_proxy", "allow_loopback_http_for_development"])]
 	pub direct_tls: bool,
 	/// PEM file with the certificate for --direct-tls.
 	#[arg(long, requires = "direct_tls")]
@@ -1147,11 +1147,25 @@ mod tests {
 		use std::sync::atomic::{AtomicUsize, Ordering};
 		let started = Arc::new(AtomicUsize::new(0));
 		let upstream_started = Arc::clone(&started);
-		let upstream=Router::new().route("/v1/commander/context",axum::routing::get(move|headers:HeaderMap|{let started=Arc::clone(&upstream_started);async move{
-            assert_eq!(headers[header::AUTHORIZATION],format!("Bearer {READER}"));
-            if started.fetch_add(1,Ordering::SeqCst)<2{std::future::pending::<()>().await;}
-            axum::Json(json!({"received_through":7,"processed_through":7,"confirmed_location":null,"transport_gap":false,"warnings":[]}))
-        }}));
+		let upstream = Router::new().route(
+			"/v1/commander/context",
+			axum::routing::get(move |headers: HeaderMap| {
+				let started = Arc::clone(&upstream_started);
+				async move {
+					assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {READER}"));
+					if started.fetch_add(1, Ordering::SeqCst) < 2 {
+						std::future::pending::<()>().await;
+					}
+					axum::Json(json!({
+						"received_through":7,
+						"processed_through":7,
+						"confirmed_location":null,
+						"transport_gap":false,
+						"warnings":[]
+					}))
+				}
+			}),
+		);
 		let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 		let upstream_url = format!("http://{}", upstream_listener.local_addr()?);
 		let upstream_task = tokio::spawn(async move {
@@ -1174,7 +1188,19 @@ mod tests {
 			.pool_max_idle_per_host(0)
 			.build()?;
 		let call = |client: reqwest::Client, url: String| async move {
-			client.post(url).bearer_auth(TOKEN).header("Accept","application/json, text/event-stream").header("MCP-Protocol-Version","2025-03-26").json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await
+			client
+				.post(url)
+				.bearer_auth(TOKEN)
+				.header("Accept", "application/json, text/event-stream")
+				.header("MCP-Protocol-Version", "2025-03-26")
+				.json(&json!({
+					"jsonrpc":"2.0",
+					"id":1,
+					"method":"tools/call",
+					"params":{"name":"get_commander_context","arguments":{}}
+				}))
+				.send()
+				.await
 		};
 		let a = tokio::spawn(call(client.clone(), url.clone()));
 		let b = tokio::spawn(call(client.clone(), url.clone()));

@@ -426,9 +426,9 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 	let temp = Temp::new();
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	store.ingest(batch(vec![
-            rec(1,r#"{"event":"Location","StarSystem":"Private Name","SystemAddress":99,"StarPos":[1,2,3],"timestamp":"2000-01-01T00:00:00Z"}"#),
-            rec(2,r#"{"event":"FSDTarget","Name":"Planned Secret","StarPos":[999,999,999]}"#),
-            rec(3,r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":7}]}"#),
+            rec(1, r#"{"event":"Location","StarSystem":"Private Name","SystemAddress":99,"StarPos":[1,2,3],"timestamp":"2000-01-01T00:00:00Z"}"#),
+            rec(2, r#"{"event":"FSDTarget","Name":"Planned Secret","StarPos":[999,999,999]}"#),
+            rec(3, r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":7}]}"#),
         ])).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	let mut app = App {
@@ -2478,7 +2478,13 @@ async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot(
 		page,
 		json!({
 			"live_only_stream": true,
-			"ring": {"capacity_frames":256,"capacity_bytes":1_048_576,"retained":2,"oldest_sequence":1,"latest_sequence":2},
+			"ring": {
+				"capacity_frames":256,
+				"capacity_bytes":1_048_576,
+				"retained":2,
+				"oldest_sequence":1,
+				"latest_sequence":2
+			},
 			"frames": [StreamMessage::Event {event}],
 			"next_after": 2,
 			"has_more": false,

@@ -81,7 +81,8 @@ async fn fixture(extra_generations: u32) -> Result<Fixture> {
 		fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
 	}
 	private::private_write(&archive.path.join("store.lock"), b"")?;
-	let raw_line="{\"timestamp\":\"2026-10-25T06:00:00Z\",\"event\":\"Location\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"PRIVATE review location\",\"StarPos\":[1,2,3]}\r\n".to_owned();
+	let raw_line="{\"timestamp\":\"2026-10-25T06:00:00Z\",\"event\":\"Location\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"PRIVATE \
+		review location\",\"StarPos\":[1,2,3]}\r\n".to_owned();
 	let record = StoredRecord {
 		record: JournalRecord {
 			sequence: 1,
@@ -139,10 +140,36 @@ async fn fixture(extra_generations: u32) -> Result<Fixture> {
 	})
 }
 async fn inventory(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('migrations',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY version) FROM edda_commander.schema_migration t),'generations',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY id) FROM edda_commander.generation t),'checkpoints',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY generation_id) FROM edda_commander.checkpoint t),'progress',(SELECT pg_catalog.to_jsonb(t) FROM edda_commander.progress t),'authority',(SELECT pg_catalog.to_jsonb(t) FROM edda_commander.api_authority t),'objects',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(c.relname,c.relkind,c.relowner,c.relacl) ORDER BY c.relname) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_commander'),'functions',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(p.proname,p.proargtypes::pg_catalog.text,p.proowner,p.proacl,p.proconfig,p.prosrc) ORDER BY p.proname,p.oid) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_commander'))").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('migrations',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY version) FROM \
+		edda_commander.schema_migration t),'generations',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY id) FROM \
+		edda_commander.generation t),'checkpoints',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY generation_id) FROM \
+		edda_commander.checkpoint t),'progress',(SELECT pg_catalog.to_jsonb(t) FROM \
+		edda_commander.progress t),'authority',(SELECT pg_catalog.to_jsonb(t) FROM \
+		edda_commander.api_authority t),'objects',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(c.relname,c.relkind,\
+		c.relowner,c.relacl) ORDER BY c.relname) FROM pg_catalog.pg_class c JOIN \
+		pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE \
+		n.nspname='edda_commander'),'functions',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(p.proname,\
+		p.proargtypes::pg_catalog.text,p.proowner,p.proacl,p.proconfig,p.prosrc) ORDER \
+		BY p.proname,p.oid) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON \
+		n.oid=p.pronamespace WHERE n.nspname='edda_commander'))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 async fn coarse(db: &mut PgConnection) -> Result<CoarseInterest> {
-	let row=sqlx::query("SELECT commander_id,source_generation,source_revision::pg_catalog.text,confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap FROM edda_commander.active_interest").fetch_one(db).await?;
+	let row = sqlx::query(
+		"SELECT commander_id,source_generation,source_revision::pg_catalog.text,\
+		confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap \
+		FROM edda_commander.active_interest",
+	)
+	.fetch_one(db)
+	.await?;
 	let p: Vec<f64> = row.get("confirmed_position");
 	let value = CoarseInterest {
 		schema_version: 1,
@@ -297,7 +324,13 @@ async fn rebind_retries_one_frozen_operation_and_forces_new_cache_generation() -
 	ensure!(
 		receipt["status"] == "reconciliation_required" && receipt["projection_changed"] == false
 	);
-	let pending:Value=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('projection',projection,'pending',pending_generation) FROM edda_cache.interest WHERE commander_id='synthetic'").fetch_one(&mut f.db).await?;
+	let pending: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('projection',projection,'pending',\
+		pending_generation) FROM edda_cache.interest \
+		WHERE commander_id='synthetic'",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(
 		pending["projection"] == serde_json::to_value(&old)?
 			&& pending["pending"] == new.source_generation
@@ -353,7 +386,8 @@ async fn refusal_preserves_pre28_public_acl_and_full_history_before_any_migratio
 	ensure!(fs::read(f.target.join(".restore-incomplete"))? == f.quarantine);
 	ensure!(
 		!sqlx::query_scalar::<_, bool>(
-			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE version=28)"
+			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE \
+			version=28)"
 		)
 		.fetch_one(&mut f.db)
 		.await?
@@ -385,7 +419,8 @@ async fn refusal_preserves_pre28_public_acl_and_full_history_before_any_migratio
 	);
 	ensure!(
 		!sqlx::query_scalar::<_, bool>(
-			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE version=28)"
+			"SELECT EXISTS(SELECT 1 FROM edda_commander.schema_migration WHERE \
+			version=28)"
 		)
 		.fetch_one(&mut full.db)
 		.await?
@@ -415,7 +450,14 @@ async fn refusal_preserves_pre28_public_acl_and_full_history_before_any_migratio
 async fn service_and_untrusted_session_cannot_rebind_or_gain_connect() -> Result<()> {
 	let mut f = fixture(0).await?;
 	let login = format!("{}_review_reader", f.database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login};GRANT CONNECT ON DATABASE {} TO {login}",f.roles.reader,f.database.name()))).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;GRANT {} TO {login};GRANT CONNECT ON DATABASE {} TO {login}",
+		f.roles.reader,
+		f.database.name()
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let mut reader = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM {login}",
@@ -475,15 +517,30 @@ async fn service_and_untrusted_session_cannot_rebind_or_gain_connect() -> Result
 	for sql in [
 		"SELECT edda_commander.rebind_prepare('{}'::jsonb)",
 		"SELECT edda_commander.rebind_apply('00000000-0000-0000-0000-000000000001'::uuid)",
-		"SELECT edda_commander.rebind_verify('00000000-0000-0000-0000-000000000001'::uuid)",
+		"SELECT \
+		edda_commander.rebind_verify('00000000-0000-0000-0000-000000000001'::uuid)",
 	] {
 		ensure!(sqlx::query(sql).execute(&mut reader).await.is_err());
 	}
 	ensure!(inventory(&mut f.db).await? == before);
 	// A controlled owning fixture wrapper proves current_user can be trusted
 	// while session_user is a real untrusted service login.
-	sqlx::raw_sql("CREATE SCHEMA rebind_review;CREATE FUNCTION rebind_review.operator_check(enforce boolean) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM edda_commander.rebind_assert_operator();END IF;RETURN current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION rebind_review.operator_check(boolean) FROM PUBLIC;").execute(&mut f.db).await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("GRANT USAGE ON SCHEMA rebind_review TO {login};GRANT EXECUTE ON FUNCTION rebind_review.operator_check(boolean) TO {login}"))).execute(&mut f.db).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA rebind_review;CREATE FUNCTION rebind_review.operator_check(enforce \
+		boolean) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER \
+		SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM \
+		edda_commander.rebind_assert_operator();END IF;RETURN \
+		current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION \
+		rebind_review.operator_check(boolean) FROM PUBLIC;",
+	)
+	.execute(&mut f.db)
+	.await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"GRANT USAGE ON SCHEMA rebind_review TO {login};GRANT EXECUTE ON FUNCTION \
+		rebind_review.operator_check(boolean) TO {login}"
+	)))
+	.execute(&mut f.db)
+	.await?;
 	ensure!(
 		sqlx::query_scalar::<_, bool>("SELECT rebind_review.operator_check(false)")
 			.fetch_one(&mut reader)
@@ -508,13 +565,28 @@ async fn service_and_untrusted_session_cannot_rebind_or_gain_connect() -> Result
 	sqlx::query("DROP SCHEMA rebind_review CASCADE")
 		.execute(&mut f.db)
 		.await?;
-	let acl:Option<String>=sqlx::query_scalar("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut f.db).await?;
+	let acl: Option<String> = sqlx::query_scalar(
+		"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	rebind_commander_physical(&mut f.db, &f.target, &f.authority, &f.quarantine, &limits()).await?;
-	ensure!(sqlx::query_scalar::<_,Option<String>>("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut f.db).await?==acl,"rebind changed database access");
+	ensure!(
+		sqlx::query_scalar::<_, Option<String>>(
+			"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+			WHERE datname=pg_catalog.current_database()"
+		)
+		.fetch_one(&mut f.db)
+		.await?
+			== acl,
+		"rebind changed database access"
+	);
 	for role in f.roles.names().into_iter().chain([login.as_str()]) {
 		ensure!(
 			!sqlx::query_scalar::<_, bool>(
-				"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')"
+				"SELECT pg_catalog.has_database_privilege($1,\
+				pg_catalog.current_database(),'CONNECT')"
 			)
 			.bind(role)
 			.fetch_one(&mut f.db)

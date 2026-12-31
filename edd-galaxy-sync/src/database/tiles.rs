@@ -218,7 +218,8 @@ pub(crate) async fn newest(db: &mut Connection, wanted: &Generation) -> Result<O
 /// Generations that are still being built, or whose build was given up.
 pub(crate) async fn unfinished(db: &mut Connection) -> Result<Vec<i64>> {
 	Ok(sqlx::query_scalar(
-		"SELECT generation FROM edda_galaxy.explorer_generation WHERE status = 'building' ORDER BY generation",
+		"SELECT generation FROM edda_galaxy.explorer_generation \
+		WHERE status = 'building' ORDER BY generation",
 	)
 	.fetch_all(db)
 	.await?)
@@ -515,7 +516,8 @@ pub(crate) async fn rollback(db: &mut Connection, from: i64, to: i64) -> Result<
 		.execute(&mut *tx)
 		.await?;
 	let locked: bool = sqlx::query_scalar(
-		"SELECT pg_try_advisory_xact_lock(hashtextextended('edda_galaxy.explorer_tiles', 0))",
+		"SELECT pg_try_advisory_xact_lock(hashtextextended('edda_galaxy.explorer_tiles', \
+		0))",
 	)
 	.fetch_one(&mut *tx)
 	.await?;

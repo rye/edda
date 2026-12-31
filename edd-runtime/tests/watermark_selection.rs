@@ -45,7 +45,8 @@ fn limits() -> WatermarkSelection {
 }
 async fn interest(db: &mut PgConnection, revision: u64, x: f64) -> Result<()> {
 	let now: String = sqlx::query_scalar(
-		"SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+		"SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC',\
+		'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
 	)
 	.fetch_one(&mut *db)
 	.await?;
@@ -98,7 +99,14 @@ impl Fixture {
 				json!({"polonium":1}),
 			);
 			body["observed_at"] = json!(time);
-			systems.push(json!({"system_address":address.to_string(),"name":format!("Public {address}"),"provider":"edsm","position_ly":x.map(|x|PositionLy{x,y:0.0,z:0.0}),"observed_at":"2020-01-01T00:00:00Z","bodies":[body]}));
+			systems.push(json!({
+				"system_address":address.to_string(),
+				"name":format!("Public {address}"),
+				"provider":"edsm",
+				"position_ly":x.map(|x|PositionLy{x,y:0.0,z:0.0}),
+				"observed_at":"2020-01-01T00:00:00Z",
+				"bodies":[body]
+			}));
 		}
 		let source = common::Extract::from_systems(&systems, "watermark-selection-v1")?;
 		edd_catalog::load_extract(&mut admin, &source.0).await?;
@@ -174,7 +182,13 @@ impl Fixture {
 		.await
 	}
 	async fn counts(&mut self) -> Result<(i64, i64, i64)> {
-		Ok(sqlx::query_as("SELECT (SELECT count(*) FROM edda_catalog.system_catalog),(SELECT count(*) FROM edda_catalog.body_catalog),(SELECT count(*) FROM edda_catalog.body_material_observation)").fetch_one(&mut self.admin).await?)
+		Ok(sqlx::query_as(
+			"SELECT (SELECT count(*) FROM edda_catalog.system_catalog),(SELECT count(*) FROM \
+			edda_catalog.body_catalog),(SELECT count(*) FROM \
+			edda_catalog.body_material_observation)",
+		)
+		.fetch_one(&mut self.admin)
+		.await?)
 	}
 }
 
@@ -280,14 +294,26 @@ async fn restricted_selector_ranks_only_eligible_bounded_detail_without_deletion
 		.await?;
 	ensure!(f.plan().await?["reason"] == "resource_observation_unknown");
 	edd_ingestion::observe_resources(&mut f.admin).await?;
-	sqlx::query("UPDATE edda_cache.interest SET projection=jsonb_set(projection,'{observed_at}','\"2000-01-01T00:00:00Z\"'::jsonb)").execute(&mut f.admin).await?;
+	sqlx::query(
+		"UPDATE edda_cache.interest \
+		SET projection=jsonb_set(projection,'{observed_at}',\
+		'\"2000-01-01T00:00:00Z\"'::jsonb)",
+	)
+	.execute(&mut f.admin)
+	.await?;
 	ensure!(f.plan().await?["status"] == "protection_unavailable");
 	interest(&mut f.admin, 2, 0.0).await?;
-	sqlx::query("UPDATE edda_cache.interest SET projection=jsonb_set(projection,'{confirmed_position}','null'::jsonb)").execute(&mut f.admin).await?;
+	sqlx::query(
+		"UPDATE edda_cache.interest \
+		SET projection=jsonb_set(projection,'{confirmed_position}','null'::jsonb)",
+	)
+	.execute(&mut f.admin)
+	.await?;
 	ensure!(f.plan().await?["reason"] == "confirmed_interest_unknown");
 	interest(&mut f.admin, 3, 0.0).await?;
 	sqlx::query(
-		"UPDATE edda_cache.interest SET projection=jsonb_set(projection,'{transport_gap}','true'::jsonb)",
+		"UPDATE edda_cache.interest \
+		SET projection=jsonb_set(projection,'{transport_gap}','true'::jsonb)",
 	)
 	.execute(&mut f.admin)
 	.await?;
@@ -314,13 +340,19 @@ async fn frozen_evidence_and_existing_guards_are_rechecked_before_explicit_execu
 	edd_cache::set_pin(&mut f.admin, f.ids[&102], false).await?;
 	let plan = f.plan().await?;
 	sqlx::query(
-		"UPDATE edda_retention.guard_snapshot SET valid_until=clock_timestamp()-interval '1 second'",
+		"UPDATE edda_retention.guard_snapshot \
+		SET valid_until=clock_timestamp()-interval '1 second'",
 	)
 	.execute(&mut f.admin)
 	.await?;
 	ensure!(f.execute(&plan).await.is_err());
 	let plan = f.plan().await?;
-	sqlx::query("UPDATE edda_ingestion.resource_observation SET observed_at=clock_timestamp()-interval '301 seconds'").execute(&mut f.admin).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.resource_observation \
+		SET observed_at=clock_timestamp()-interval '301 seconds'",
+	)
+	.execute(&mut f.admin)
+	.await?;
 	ensure!(f.execute(&plan).await.is_err());
 	ensure!(f.plan().await?["status"] == "resource_unavailable");
 	edd_ingestion::observe_resources(&mut f.admin).await?;
@@ -349,7 +381,16 @@ async fn frozen_evidence_and_existing_guards_are_rechecked_before_explicit_execu
 	ensure!(frozen["interest_revision"] == 3 && !frozen["resources"]["observed_at"].is_null());
 	// History saturation is an operator-owned isolated fault fixture. No new
 	// plan/metadata or detail mutation may escape the capacity refusal.
-	sqlx::query("INSERT INTO edda_retention.eviction_plan(id,catalog_generation,protection_revision,policy_version,tier,max_rows,estimated_rows,expires_at) SELECT gen_random_uuid()::text,0,0,'capacity-fixture','body_materials',1,0,clock_timestamp()+interval '60 seconds' FROM generate_series(1,1024-(SELECT count(*)::integer FROM edda_retention.eviction_plan))").execute(&mut f.admin).await?;
+	sqlx::query(
+		"INSERT INTO edda_retention.eviction_plan(id,catalog_generation,\
+		protection_revision,policy_version,tier,max_rows,estimated_rows,expires_at) \
+		SELECT gen_random_uuid()::text,0,0,'capacity-fixture','body_materials',1,0,\
+		clock_timestamp()+interval '60 seconds' \
+		FROM generate_series(1,1024-(SELECT count(*)::integer FROM \
+		edda_retention.eviction_plan))",
+	)
+	.execute(&mut f.admin)
+	.await?;
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_cache.watermark_plan")
 		.fetch_one(&mut f.admin)
 		.await?;
@@ -382,17 +423,33 @@ async fn standalone_bound_upgrade_preserves_old_permissions_and_new_role_isolati
 	sqlx::raw_sql("DROP FUNCTION edda_cache.select_watermark_plan(text,bigint,integer,integer,integer,integer,bigint,integer);DROP FUNCTION edda_retention.select_watermark_plan(text,bigint,integer,integer,integer,integer,bigint,bigint,integer,float8[],bigint,bigint,text);DROP FUNCTION edda_retention.completed_eviction(uuid,bigint);DROP FUNCTION edda_ingestion.watermark_resource_snapshot();DROP TABLE edda_cache.watermark_plan;DELETE FROM edda_catalog.schema_migration WHERE version=33;").execute(&mut *tx).await?;
 	// An unsafe old grant must remain visible to the startup audit, rather than
 	// being silently removed by the migration's new-object-only setup.
-	sqlx::query("GRANT EXECUTE ON FUNCTION edda_cache.reconcile_interest(jsonb,bigint,bigint,text,text,text,text) TO PUBLIC").execute(&mut *tx).await?;
+	sqlx::query(
+		"GRANT EXECUTE ON FUNCTION edda_cache.reconcile_interest(jsonb,bigint,bigint,\
+		text,text,text,text) TO PUBLIC",
+	)
+	.execute(&mut *tx)
+	.await?;
 	tx.commit().await?;
 	edd_cache::migrate(&mut f.admin).await?;
-	let old_public:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a WHERE p.oid='edda_cache.reconcile_interest(jsonb,bigint,bigint,text,text,text,text)'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')").fetch_one(&mut f.admin).await?;
+	let old_public: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a \
+		WHERE p.oid='edda_cache.reconcile_interest(jsonb,bigint,bigint,text,text,text,\
+		text)'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')",
+	)
+	.fetch_one(&mut f.admin)
+	.await?;
 	ensure!(
 		old_public
 			&& edd_runtime::verify_cache_service(&mut f.cache)
 				.await
 				.is_err()
 	);
-	sqlx::query("REVOKE EXECUTE ON FUNCTION edda_cache.reconcile_interest(jsonb,bigint,bigint,text,text,text,text) FROM PUBLIC").execute(&mut f.admin).await?;
+	sqlx::query(
+		"REVOKE EXECUTE ON FUNCTION edda_cache.reconcile_interest(jsonb,bigint,bigint,\
+		text,text,text,text) FROM PUBLIC",
+	)
+	.execute(&mut f.admin)
+	.await?;
 	edd_runtime::verify_cache_service(&mut f.cache).await?;
 	f.pressure().await?;
 	ensure!(f.plan().await?["status"] == "planned");
@@ -421,7 +478,13 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 	let mut f = Fixture::new(true).await?;
 	// Backup requires source quiescence. Expiring this isolated lease does not
 	// discard its attempt/source/fence; restore performs normal fenced recovery.
-	sqlx::query("UPDATE edda_ingestion.work SET lease_until=clock_timestamp()-interval '1 second' WHERE state='leased'").execute(&mut f.admin).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET lease_until=clock_timestamp()-interval '1 second' \
+		WHERE state='leased'",
+	)
+	.execute(&mut f.admin)
+	.await?;
 	f.pressure().await?;
 	let plan = f.plan().await?;
 	ensure!(plan["status"] == "planned");
@@ -511,7 +574,13 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 			.contains("frozen watermark resource evidence"),
 		"wrong restored refusal: {error:#}"
 	);
-	let after:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_catalog.system_catalog),(SELECT count(*) FROM edda_catalog.body_catalog),(SELECT count(*) FROM edda_catalog.body_material_observation)").fetch_one(&mut restored).await?;
+	let after: (i64, i64, i64) = sqlx::query_as(
+		"SELECT (SELECT count(*) FROM edda_catalog.system_catalog),(SELECT count(*) FROM \
+		edda_catalog.body_catalog),(SELECT count(*) FROM \
+		edda_catalog.body_material_observation)",
+	)
+	.fetch_one(&mut restored)
+	.await?;
 	ensure!(counts == after);
 	let binding: Value =
 		sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
@@ -523,7 +592,14 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 		.values()
 		.filter_map(Value::as_str)
 	{
-		let closed:bool=sqlx::query_scalar("SELECT NOT rolcanlogin AND NOT has_database_privilege(rolname,current_database(),'CONNECT') FROM pg_roles WHERE rolname=$1").bind(role).fetch_one(&mut restored).await?;
+		let closed: bool = sqlx::query_scalar(
+			"SELECT NOT rolcanlogin \
+			AND NOT has_database_privilege(rolname,current_database(),'CONNECT') \
+			FROM pg_roles WHERE rolname=$1",
+		)
+		.bind(role)
+		.fetch_one(&mut restored)
+		.await?;
 		ensure!(closed, "restored role activated");
 	}
 	target.assert_storage_bound()?;

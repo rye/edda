@@ -133,7 +133,8 @@ impl Galaxy {
 		drop(writer);
 		// The end of a session drops its temporary tables, which is a transaction too.
 		while sqlx::query_scalar(
-			"SELECT count(*) > 1 FROM pg_stat_activity WHERE backend_type = 'client backend'",
+			"SELECT count(*) > 1 FROM pg_stat_activity \
+			WHERE backend_type = 'client backend'",
 		)
 		.fetch_one(&mut db)
 		.await?

@@ -14,7 +14,17 @@ impl Extract {
 		let path =
 			std::env::temp_dir().join(format!("edd-catalog-integrity-{}", uuid::Uuid::new_v4()));
 		fs::create_dir(&path)?;
-		let row = json!({"distance_ly":0,"system":{"system_address":"18446744073709551615","name":"Synthetic Public","position_ly":{"x":0,"y":-1,"z":0},"bodies":bodies,"observed_at":null,"provider":"edsm"}});
+		let row = json!({
+			"distance_ly":0,
+			"system":{
+				"system_address":"18446744073709551615",
+				"name":"Synthetic Public",
+				"position_ly":{"x":0,"y":-1,"z":0},
+				"bodies":bodies,
+				"observed_at":null,
+				"provider":"edsm"
+			}
+		});
 		let mut raw = serde_json::to_vec(&row)?;
 		raw.push(b'\n');
 		fs::write(path.join("systems.jsonl"), &raw)?;
@@ -38,7 +48,12 @@ fn body(id: u64, name: &str, parents: &Value, materials: &Value) -> Value {
 }
 
 async fn counts(db: &mut PgConnection) -> Result<(i64, i64)> {
-	let row=sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.source_artifact) AS artifacts,(SELECT count(*) FROM edda_catalog.body_observation) AS observations").fetch_one(db).await?;
+	let row = sqlx::query(
+		"SELECT (SELECT count(*) FROM edda_catalog.source_artifact) AS artifacts,(SELECT \
+		count(*) FROM edda_catalog.body_observation) AS observations",
+	)
+	.fetch_one(db)
+	.await?;
 	Ok((row.get("artifacts"), row.get("observations")))
 }
 
@@ -53,7 +68,12 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 	let mut db = database.connect().await?;
 	edd_catalog::migrate(&mut db).await?;
 	edd_catalog::migrate(&mut db).await?;
-	let rows=sqlx::query("SELECT material_key,grade,registry_version FROM edda_catalog.material_definition ORDER BY material_key").fetch_all(&mut db).await?;
+	let rows = sqlx::query(
+		"SELECT material_key,grade,registry_version \
+		FROM edda_catalog.material_definition ORDER BY material_key",
+	)
+	.fetch_all(&mut db)
+	.await?;
 	ensure!(
 		rows.len() == RAW_MATERIALS.len(),
 		"registry row count differs from domain"
@@ -87,7 +107,13 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 			&& counts(&mut db).await? == before,
 		"retry changed public facts"
 	);
-	let unresolved:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.unresolved_material_observation WHERE provider_material_key='unobtainium'").fetch_one(&mut db).await?;
+	let unresolved: i64 = sqlx::query_scalar(
+		"SELECT count(*) \
+		FROM edda_catalog.unresolved_material_observation \
+		WHERE provider_material_key='unobtainium'",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(
 		unresolved == 1,
 		"unknown material was not retained unresolved"
@@ -101,7 +127,8 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 		"unknown material entered canonical material facts"
 	);
 	let parent = sqlx::query(
-		"SELECT depth,parent_body_id FROM edda_catalog.body_parent_observation ORDER BY depth",
+		"SELECT depth,parent_body_id \
+		FROM edda_catalog.body_parent_observation ORDER BY depth",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -141,16 +168,31 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 	// Foreign keys enforce same-system parents even for SQL writers bypassing Rust.
 	let mut tx = sqlx::Connection::begin(&mut db).await?;
 	sqlx::query(
-		"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) VALUES(1,'Other')",
+		"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) \
+		VALUES(1,'Other')",
 	)
 	.execute(&mut *tx)
 	.await?;
-	let other:i64=sqlx::query_scalar("INSERT INTO edda_catalog.body_catalog(system_id,game_body_id,canonical_name) SELECT id,1,'Other 1' FROM edda_catalog.system_catalog WHERE system_address=1 RETURNING id").fetch_one(&mut *tx).await?;
-	let result=sqlx::query("UPDATE edda_catalog.body_parent_observation SET parent_body_id=$1 WHERE artifact_key=$2 AND depth=0").bind(other).bind(first.artifact_key).execute(&mut *tx).await;
+	let other: i64 = sqlx::query_scalar(
+		"INSERT INTO edda_catalog.body_catalog(system_id,game_body_id,canonical_name) \
+		SELECT id,1,'Other 1' FROM edda_catalog.system_catalog \
+		WHERE system_address=1 RETURNING id",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
+	let result = sqlx::query(
+		"UPDATE edda_catalog.body_parent_observation \
+		SET parent_body_id=$1 WHERE artifact_key=$2 AND depth=0",
+	)
+	.bind(other)
+	.bind(first.artifact_key)
+	.execute(&mut *tx)
+	.await;
 	ensure!(result.is_err(), "cross-system parent FK was not enforced");
 	tx.rollback().await?;
 	println!(
-		"Verified registry, unknown-material retention, aliases, same-system parents, cycle rejection and transactional rollback."
+		"Verified registry, unknown-material retention, aliases, same-system parents, \
+		cycle rejection and transactional rollback."
 	);
 	Ok(())
 }

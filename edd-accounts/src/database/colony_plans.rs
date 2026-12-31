@@ -25,7 +25,8 @@ async fn kept(
 	plan: &str,
 ) -> Result<Option<ColonyPlan>, Failure> {
 	sqlx::query_as(
-		"SELECT revision, content FROM edd_account.colony_plan WHERE account_id = $1 AND plan_id = $2",
+		"SELECT revision, content FROM edd_account.colony_plan \
+		WHERE account_id = $1 AND plan_id = $2",
 	)
 	.bind(account)
 	.bind(plan)

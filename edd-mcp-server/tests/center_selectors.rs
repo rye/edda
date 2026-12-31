@@ -31,7 +31,14 @@ async fn serve(app: axum::Router) -> Result<(String, Server)> {
 	Ok((address, Server(task)))
 }
 fn system(address: u64, name: &str, position: &Value, bodies: &Value) -> Value {
-	json!({"system_address":address.to_string(),"name":name,"position_ly":position,"bodies":bodies,"observed_at":null,"provider":"edsm"})
+	json!({
+		"system_address":address.to_string(),
+		"name":name,
+		"position_ly":position,
+		"bodies":bodies,
+		"observed_at":null,
+		"provider":"edsm"
+	})
 }
 fn args() -> Value {
 	json!({"material":"polonium","radius_ly":0,"limit":1,"center_system_address":"42"})
@@ -110,10 +117,49 @@ async fn public_center_selectors_override_private_context_and_never_guess_or_sub
 	let private_calls = Arc::new(AtomicUsize::new(0));
 	let calls = Arc::clone(&private_calls);
 	let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-	let (private_url,private_server)=serve(axum::Router::new().route("/v1/commander/context",axum::routing::get(move||{let calls=Arc::clone(&calls);async move{calls.fetch_add(1,Ordering::SeqCst);axum::Json(json!({"confirmed_location":{"system_name":"Private Old Center","system_address":"999","star_pos_ly":[999,0,0],"observed_at":"2001-01-01T00:00:00Z","received_at_unix":now,"sequence":42,"private_chat":"DO_NOT_LEAK"},"transport_gap":false,"private_chat":"DO_NOT_LEAK"}))}}))).await?;
+	let (private_url, private_server) = serve(axum::Router::new().route(
+		"/v1/commander/context",
+		axum::routing::get(move || {
+			let calls = Arc::clone(&calls);
+			async move {
+				calls.fetch_add(1, Ordering::SeqCst);
+				axum::Json(json!({
+					"confirmed_location":{
+						"system_name":"Private Old Center",
+						"system_address":"999",
+						"star_pos_ly":[999,0,0],
+						"observed_at":"2001-01-01T00:00:00Z",
+						"received_at_unix":now,
+						"sequence":42,
+						"private_chat":"DO_NOT_LEAK"
+					},
+					"transport_gap":false,
+					"private_chat":"DO_NOT_LEAK"
+				}))
+			}
+		}),
+	))
+	.await?;
 	let demands = Arc::new(Mutex::new(Vec::<Value>::new()));
 	let captured = Arc::clone(&demands);
-	let (demand_url,_demand_server)=serve(axum::Router::new().route("/internal/v1/hydration-demands",axum::routing::post(move|axum::Json(body):axum::Json<Value>|{let captured=Arc::clone(&captured);async move{captured.lock().unwrap().push(body);axum::Json(json!({"status":"accepted","demand_id":"00000000-0000-0000-0000-000000000001","expires_at":"2099-01-01T00:00:00Z","reason":"synthetic_accepted","phase":"queued","admitted_systems":1}))}}))).await?;
+	let (demand_url, _demand_server) = serve(axum::Router::new().route(
+		"/internal/v1/hydration-demands",
+		axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+			let captured = Arc::clone(&captured);
+			async move {
+				captured.lock().unwrap().push(body);
+				axum::Json(json!({
+					"status":"accepted",
+					"demand_id":"00000000-0000-0000-0000-000000000001",
+					"expires_at":"2099-01-01T00:00:00Z",
+					"reason":"synthetic_accepted",
+					"phase":"queued",
+					"admitted_systems":1
+				}))
+			}
+		}),
+	))
+	.await?;
 	let token = TemporaryToken::new("synthetic-private-reader-token")?;
 	let demand_token = TemporaryToken::new("synthetic-independent-demand-token")?;
 	let extra = [

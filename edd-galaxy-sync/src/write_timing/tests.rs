@@ -106,7 +106,8 @@ async fn write_timing_postgres_migration_retention_and_missing_table() -> Result
 	drop(send);
 	publish(identity(), database.options().into(), recv, Arc::default()).await;
 	let row: (i64, i64, i64, i64, i64, Vec<i64>) = sqlx::query_as(
-		"SELECT count, rows, p50_micros, p95_micros, max_micros, histogram FROM edda_galaxy.write_timing",
+		"SELECT count, rows, p50_micros, p95_micros, max_micros, histogram \
+		FROM edda_galaxy.write_timing",
 	)
 	.fetch_one(&mut db)
 	.await?;

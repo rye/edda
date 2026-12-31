@@ -33,7 +33,7 @@ enum Command {
 		#[arg(long)]
 		station_name: Option<String>,
 		/// The last report of one site, its earlier reports, or a list of all sites.
-		#[arg(long, default_value="latest", value_parser=["latest","history","sites"])]
+		#[arg(long, default_value = "latest", value_parser = ["latest", "history", "sites"])]
 		view: String,
 		/// Show only this commodity.
 		#[arg(long)]

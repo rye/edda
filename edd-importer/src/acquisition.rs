@@ -23,11 +23,11 @@ pub struct ResourceOptions {
 	pub resource_staging_dir: Option<PathBuf>,
 	/// Bytes to reserve for unfinished files, and as many for the result, up to 64 MiB. The
 	/// policy can have a lower limit.
-	#[arg(long,default_value_t=64*1024*1024,value_parser=clap::value_parser!(u64).range(1..=67108864))]
+	#[arg(long, default_value_t = 64*1024*1024, value_parser = clap::value_parser!(u64).range(1..=67108864))]
 	pub resource_bytes: u64,
 	/// Seconds that the reservation lasts, from 1 to 300. The command fails if it takes
 	/// longer and can't extend it.
-	#[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=300))]
+	#[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=300))]
 	pub resource_seconds: u32,
 	/// Work without a resource policy and without a reservation, for development.
 	#[arg(long)]
@@ -101,7 +101,10 @@ pub async fn begin_with_budget(
 	source: &Path,
 	overall_seconds: Option<u32>,
 ) -> Result<AcquisitionReservation> {
-	let stage=options.resource_staging_dir.as_deref().context("--resource-staging-dir is missing: name a new directory below the staging root of the resource policy")?;
+	let stage = options.resource_staging_dir.as_deref().context(
+		"--resource-staging-dir is missing: name a new directory below the staging root \
+		of the resource policy",
+	)?;
 	let guard = match overall_seconds {
 		Some(overall) => {
 			edd_ingestion::begin_renewable_acquisition(

@@ -28,7 +28,14 @@ fn projection(generation: char, revision: u64, x: f64) -> Result<CoarseInterest>
 	})
 }
 async fn state(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT jsonb_build_object('projection',projection,'revision',revision,'generation',pending_generation,'source_revision',pending_source_revision::text,'hash',pending_projection_sha256,'detected',pending_detected_at::text) FROM edda_cache.interest WHERE commander_id='synthetic'").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT jsonb_build_object('projection',projection,'revision',revision,\
+		'generation',pending_generation,'source_revision',pending_source_revision::text,\
+		'hash',pending_projection_sha256,'detected',pending_detected_at::text) \
+		FROM edda_cache.interest WHERE commander_id='synthetic'",
+	)
+	.fetch_one(db)
+	.await?)
 }
 async fn guards(db: &mut PgConnection) -> Result<Value> {
 	Ok(sqlx::query_scalar("SELECT edda_retention.guard_status()")
@@ -222,7 +229,9 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 	);
 	// Runtime cannot clear fixed columns, manufacture adoption, or read its audit.
 	for sql in [
-		"UPDATE edda_cache.interest SET pending_generation=NULL,pending_source_revision=NULL,pending_projection_sha256=NULL,pending_detected_at=NULL",
+		"UPDATE edda_cache.interest \
+		SET pending_generation=NULL,pending_source_revision=NULL,\
+		pending_projection_sha256=NULL,pending_detected_at=NULL",
 		"DELETE FROM edda_cache.interest",
 		"SELECT * FROM edda_cache.interest_reconciliation",
 	] {
@@ -314,7 +323,15 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 	let before_adoption = state(&mut admin).await?;
 	let before_guard = guards(&mut admin).await?;
 	// Audit insertion precedes the failing update: all effects must roll back.
-	sqlx::raw_sql("CREATE FUNCTION edda_cache.reject_pending_adoption_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test-owned failure after audit';END $$;CREATE TRIGGER zz_reject_pending_adoption_test BEFORE UPDATE ON edda_cache.interest FOR EACH ROW EXECUTE FUNCTION edda_cache.reject_pending_adoption_test();").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_cache.reject_pending_adoption_test() RETURNS trigger \
+		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION \
+		'test-owned failure after audit';END $$;CREATE TRIGGER \
+		zz_reject_pending_adoption_test BEFORE UPDATE ON edda_cache.interest FOR EACH \
+		ROW EXECUTE FUNCTION edda_cache.reject_pending_adoption_test();",
+	)
+	.execute(&mut admin)
+	.await?;
 	ensure!(reconcile_interest(&mut admin, &reviewed).await.is_err());
 	sqlx::raw_sql("DROP TRIGGER zz_reject_pending_adoption_test ON edda_cache.interest;DROP FUNCTION edda_cache.reject_pending_adoption_test();").execute(&mut admin).await?;
 	ensure!(
@@ -348,7 +365,12 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 		edd_catalog::catalog_generation(&mut admin).await? == 2,
 		"private pending state changed public catalog generation"
 	);
-	let audit:Value=sqlx::query_scalar("SELECT jsonb_build_object('previous',previous_projection,'adopted',adopted_projection) FROM edda_cache.interest_reconciliation").fetch_one(&mut admin).await?;
+	let audit: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('previous',previous_projection,'adopted',\
+		adopted_projection) FROM edda_cache.interest_reconciliation",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		audit["previous"] == serde_json::to_value(&old)?
 			&& audit["adopted"] == serde_json::to_value(&latest)?,

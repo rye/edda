@@ -55,11 +55,8 @@ errors. Four of them need a choice:
   say what guarantees it. `clippy.toml` allows `unwrap` in tests. A helper outside a
   `#[test]` function needs the exception at the top of its file.
 
-`clippy::cognitive_complexity` is not part of the gate. To list the functions above its threshold, run:
-
-```sh
-cargo clippy --workspace --all-targets --locked -- -W clippy::cognitive_complexity
-```
+`clippy::cognitive_complexity` is not part of the gate, and no other complexity is. See
+[readability](#readability) for how to find functions that are hard to follow.
 
 Process tests invoke the unified CLI. The harness builds it and sets
 `EDDINGTON_TEST_BINARY` for split Cargo build directories. For individual
@@ -179,6 +176,21 @@ changes the format, these tests fail until `rustdoc-types` is updated too.
 The report builds in `target/api-review` of the workspace it reviews, even when
 Cargo is configured to use another target directory. The workspace needs the same
 `bun install` as the other lanes.
+
+## Readability
+
+```sh
+# The functions that are probably the hardest to read, and what could be split off:
+cargo run -p edd-readability
+cargo run -p edd-readability -- edd-commander/src --limit 5
+# Code that rustfmt skipped without a word. The clippy lane runs this:
+cargo run -p edd-readability -- --unformatted
+```
+
+The first list is a hint for where to look, not a check, and no lane fails for it. The
+[README](../edd-readability/README.md) says what the numbers mean. The
+[edd-readability skill](../.agents/skills/edd-readability/SKILL.md) describes how to
+rewrite such a function.
 
 ## Test locations and replaced scripts
 

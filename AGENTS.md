@@ -13,6 +13,8 @@
   These repository skills can be read directly by agents without skill discovery.
 - For scoped Rust API design and documentation review, use
   [edd-api-review](.agents/skills/edd-api-review/SKILL.md).
+- To make functions easier to read, or to find the ones that need it, use
+  [edd-readability](.agents/skills/edd-readability/SKILL.md).
 - To pick up and implement a GitHub issue, use
   [edd-implement-issue](.agents/skills/edd-implement-issue/SKILL.md).
 - To work through many issues with several agents or a stack of PRs, use

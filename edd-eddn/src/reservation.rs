@@ -63,7 +63,9 @@ impl Reservation {
 impl Drop for Reservation {
 	fn drop(&mut self) {
 		if let Err(error) = remove(&self.root) {
-			eprintln!("warning: {FILE} was not removed: {error:#}");
+			eprintln!(
+				"warning: {FILE} of the replay that ended was not removed; the next replay does that: {error:#}"
+			);
 		}
 	}
 }

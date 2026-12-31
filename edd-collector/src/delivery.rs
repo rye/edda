@@ -140,8 +140,9 @@ impl Store {
 		}
 		ensure!(
 			receipt.rejected.is_empty(),
-			"server rejected {} records; remaining data preserved; inspect with eddington collector-admin status before explicit retry",
-			receipt.rejected.len()
+			"the server refused {}, so nothing more is sent. Nothing is lost. To see why, stop the collector and run: {}",
+			crate::count(receipt.rejected.len(), "journal line"),
+			self.admin_command("status")
 		);
 		Ok(())
 	}

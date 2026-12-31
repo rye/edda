@@ -68,7 +68,7 @@ pub(super) fn read_app_config(
 				&old,
 				messages,
 				format_args!(
-					"using configuration {} in place because it is a symlink. Adjust the link target and relative config paths for the destination before running: {command}",
+					"still using the configuration {} in its old folder, because it is a symlink. To move it, change the link target and the relative paths in the file to fit the new folder, then run: {command}",
 					old.display(),
 				),
 			);
@@ -121,13 +121,13 @@ fn migrate(
 	match result {
 		Ok(settings) => {
 			let detail = if matches!(rewritten, Ok(Some(_))) {
-				" and rewrote relative paths for the new location"
+				", and changed the relative paths in it to fit the new folder"
 			} else {
 				""
 			};
 			let _ = writeln!(
 				writer,
-				"Moved configuration {} to {}{detail}",
+				"Moved the configuration {} to {}{detail}",
 				old.display(),
 				new.display(),
 			);
@@ -204,7 +204,7 @@ fn reconcile_copy(
 			Ok(true) => {
 				let _ = writeln!(
 					messages,
-					"Using matching configuration {} and removed duplicate {}",
+					"Using the configuration {}, and removed the old file {}, which had the same settings",
 					new.display(),
 					old.display()
 				);
@@ -214,7 +214,7 @@ fn reconcile_copy(
 				old,
 				*messages,
 				format_args!(
-					"using matching configuration {} and keeping {} because duplicate cleanup failed ({error:#})",
+					"using the configuration {}. The old file {} has the same settings, but could not be removed ({error:#})",
 					new.display(),
 					old.display(),
 				),
@@ -257,7 +257,7 @@ fn warn_move(old: &Path, new: &Path, messages: &mut dyn Write, reason: std::fmt:
 		old,
 		messages,
 		format_args!(
-			"using configuration {} in place because the move to {} failed ({reason}). Use a regular, writable destination directory and an unused destination filename. Rebase relative paths before running: {command}",
+			"still using the configuration {} in its old folder, because it could not be moved to {} ({reason}). To move it, make sure that the new folder is writable and not a symlink, and that no file with the new name exists. Change the relative paths in the file to fit the new folder, then run: {command}",
 			old.display(),
 			new.display(),
 		),
@@ -273,7 +273,7 @@ fn warn_once(path: &Path, messages: &mut dyn Write, warning: std::fmt::Arguments
 	if !warned.contains(&path) {
 		warned.push(path);
 		drop(warned);
-		let _ = writeln!(messages, "Warning: {warning}");
+		let _ = writeln!(messages, "warning: {warning}");
 	}
 }
 
@@ -475,7 +475,7 @@ mod tests {
 			assert_eq!(settings, parse_config_table(&copy, CONFIG_LABEL)?);
 			assert_eq!(fs::read_to_string(&new)?, copy);
 			assert!(!old.exists());
-			assert!(String::from_utf8(messages)?.contains("removed duplicate"));
+			assert!(String::from_utf8(messages)?.contains("removed the old file"));
 		}
 		Ok(())
 	}
@@ -514,7 +514,11 @@ mod tests {
 		assert!(!old.exists());
 		assert_eq!(
 			String::from_utf8(messages)?.trim_end(),
-			format!("Moved configuration {} to {}", old.display(), new.display())
+			format!(
+				"Moved the configuration {} to {}",
+				old.display(),
+				new.display()
+			)
 		);
 		Ok(())
 	}
@@ -763,7 +767,7 @@ mod tests {
 			new
 		);
 		assert_eq!(fs::metadata(&new)?.permissions().mode() & 0o777, 0o640);
-		assert!(String::from_utf8(messages)?.contains("rewrote relative paths"));
+		assert!(String::from_utf8(messages)?.contains("changed the relative paths"));
 		Ok(())
 	}
 
@@ -808,7 +812,7 @@ mod tests {
 		assert!(!new.exists());
 		let warning = String::from_utf8(messages)?;
 		assert_eq!(warning.lines().count(), 1);
-		assert!(warning.starts_with("Warning:"));
+		assert!(warning.starts_with("warning:"));
 		assert!(warning.contains(&manual_move_command(&old, &new)));
 		Ok(())
 	}

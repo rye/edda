@@ -137,9 +137,9 @@ pub(super) async fn receive(endpoint: &str, inbox: &mut Inbox) -> Result<()> {
 				}
 				delay = 1;
 			}
-			"receive error or 120s silence; possible loss"
+			"receiving failed, or nothing arrived for 120 seconds; messages may be lost"
 		} else {
-			"connection failed; possible loss"
+			"the connection could not be made; messages may be lost"
 		};
 		let at = chrono::Utc::now();
 		drop(socket);

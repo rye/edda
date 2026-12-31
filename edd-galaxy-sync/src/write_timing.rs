@@ -127,7 +127,9 @@ impl Publisher {
 				.is_err()
 		{
 			task.abort();
-			eprintln!("warning: galaxy write timing: shutdown deadline exceeded");
+			eprintln!(
+				"warning: the last write times may not be recorded, because that took too long"
+			);
 		}
 	}
 }
@@ -149,7 +151,9 @@ pub(crate) fn start(
 		.filter(|path| path.len() <= 4096)
 		.zip(Address::new(url).ok())
 	else {
-		eprintln!("warning: galaxy write timing: invalid connection options or canonical root");
+		eprintln!(
+			"warning: write times are not recorded, because the database address is not valid or the path of the root cannot be used"
+		);
 		return (Box::new(|_| {}), Publisher(None));
 	};
 	let identity = Identity {
@@ -212,14 +216,14 @@ async fn publish(
 				}
 				Ok(Err(error)) if Cause::of(&error) == Some(Cause::MissingTable) => {
 					eprintln!(
-						"warning: galaxy write timing: table missing; run migrate before restarting"
+						"warning: write times are not recorded, because their table is missing; run `eddington galaxy migrate` and start this program again"
 					);
 					return;
 				}
 				_ => {
 					db = None;
 					if !warned {
-						eprintln!("warning: galaxy write timing: publication failed; will retry");
+						eprintln!("warning: write times could not be recorded; trying again");
 						warned = true;
 					}
 					if recv.is_closed() {
@@ -233,7 +237,7 @@ async fn publish(
 		let gap = dropped.swap(0, Ordering::Relaxed);
 		if gap > 0 {
 			eprintln!(
-				"warning: galaxy write timing: dropped {gap} closed windows while publication was backlogged"
+				"warning: the write times of {gap} measured periods were lost, because they could not be recorded in time"
 			);
 		}
 	}

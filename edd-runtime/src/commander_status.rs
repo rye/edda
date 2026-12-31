@@ -49,10 +49,10 @@ impl CommanderStatus {
 				.fetch_one(db)
 				.await
 				.context("cannot read the commander status")?;
-		let Json(status) = status.context("commander role profile is not configured")?;
+		let Json(status) = status.context("the database has no index of this commander; \"eddington catalog runtime commander configure\" sets it up")?;
 		ensure!(
 			status.version == 1,
-			"commander role profile is not configured"
+			"this program does not know the version of the commander's index in the database"
 		);
 		status.roles.validate()?;
 		Ok(status)

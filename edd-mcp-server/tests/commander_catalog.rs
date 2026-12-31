@@ -80,7 +80,7 @@ impl Api {
 					"API logged secret or raw fixture data"
 				);
 				if let Some(address) = line
-					.strip_prefix("Eddington journal prototype listening on ")
+					.strip_prefix("Eddington API listening on ")
 					.and_then(|v| v.split_whitespace().next())
 				{
 					return Ok::<_, anyhow::Error>(format!("http://{address}"));

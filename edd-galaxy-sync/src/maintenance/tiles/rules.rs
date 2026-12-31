@@ -215,6 +215,29 @@ pub(super) enum Job {
 	Remove(i64),
 }
 
+/// For the log. The check says how systems without a scan are found.
+impl std::fmt::Display for Job {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Measure(check) => {
+				write!(f, "the estimate (unscanned check: {})", check.as_str())
+			}
+			Self::Build(check) => write!(f, "the build (unscanned check: {})", check.as_str()),
+			Self::Publish {
+				generation,
+				format,
+				check,
+			} => write!(
+				f,
+				"the publication of generation {generation} (format {format}, unscanned check: {})",
+				check.as_str()
+			),
+			Self::Discard => f.write_str("the removal of the unfinished build"),
+			Self::Remove(generation) => write!(f, "the removal of generation {generation}"),
+		}
+	}
+}
+
 impl Job {
 	/// Whether `command` asked for this. A build has answered its command when it begins.
 	fn is_for(self, command: &Command) -> bool {

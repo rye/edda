@@ -32,9 +32,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 #[derive(Parser)]
-#[command(
-	about = "Operator-only bounded Spansh scan with frozen admission, authenticated source bytes and atomic durable chunk progress"
-)]
+#[command(about = "Read a whole Spansh file, and merge its systems into the material catalog")]
 struct Args {
 	/// Database of the catalog.
 	#[arg(long, default_value = "edda-dev")]
@@ -59,7 +57,8 @@ enum Command {
 		/// ID of the run.
 		#[arg(long)]
 		run_id: Uuid,
-		/// The fence that status shows for the run.
+		/// The number `fence` that `status` shows for the run. If the run has changed since,
+		/// nothing happens.
 		#[arg(long)]
 		expected_fence: i64,
 		/// The `plan_sha256` that `status` shows for the run.
@@ -141,10 +140,17 @@ impl Drop for CancelOnDrop {
 async fn maintain(db: &mut PgConnection, guard: &AcquisitionReservation) -> Result<()> {
 	if guard.renewal_due()? {
 		let renewal = edd_ingestion::renew_acquisition(db, guard).await?;
-		eprintln!(
-			"resource_renewal fence={} extended={} overall_budget_unchanged=true",
-			renewal.fence, renewal.extended
-		);
+		if renewal.extended {
+			eprintln!(
+				"Extended the reservation of disk space (number of extensions: {})",
+				renewal.fence
+			);
+		} else {
+			eprintln!(
+				"The reservation of disk space already lasts as long as --overall-resource-seconds allows (number of extensions: {})",
+				renewal.fence
+			);
+		}
 	}
 	guard.check_live()
 }
@@ -473,7 +479,7 @@ async fn plan(
 		let previous = broad::read(db, id).await?;
 		ensure!(
 			previous.plan.limits == limits,
-			"resume must keep frozen input/chunk/detail limits"
+			"--resume-run needs the same limits as the run had before"
 		);
 		return Ok(previous.plan);
 	}
@@ -560,7 +566,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	limits.validate()?;
 	ensure!(
 		!args.resources.allow_unmeasured_resources_for_development,
-		"broad scans require measured resources; isolated extraction has a separate development path"
+		"broad-scan always needs a resource policy, so --allow-unmeasured-resources-for-development does not work here"
 	);
 	let artifact: SourceDigest = args.artifact_sha256.parse()?;
 	let artifact = artifact.as_str();
@@ -569,12 +575,13 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		+ 2_097_152;
 	ensure!(
 		required <= args.resources.resource_bytes,
-		"reservation must cover witness, chunk data and metadata together"
+		"--resource-bytes must be at least {required} for these limits"
 	);
 	let input = edd_ingestion::require_measured_source_file(db, &args.input).await?;
 	ensure!(
 		edd_files::entry_absent(&args.output_dir)?,
-		"broad report output must be a new entry"
+		"the output directory {} already exists; choose a new name",
+		args.output_dir.display()
 	);
 	let guard = Arc::new(
 		acquisition::begin_with_budget(
@@ -595,7 +602,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	let observed = edd_ingestion::observe_resources(db).await?;
 	ensure!(
 		observed.allowed,
-		"broad source/staging physical preflight refused"
+		"the resource policy does not allow the scan now; \"eddington catalog runtime resource-status\" shows why"
 	);
 	let plan = plan(db, args.resume_run, limits, guard.policy_revision()).await?;
 	let mut run = broad::begin(
@@ -609,7 +616,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	)
 	.await?;
 	eprintln!(
-		"broad_scan run_id={} committed_records={} resume_from_zero=true",
+		"The scan has the run ID {}. It reads the file from the beginning, and {} systems of it are already merged.",
 		run.id, run.progress.committed_records
 	);
 	let operation = async {
@@ -641,12 +648,13 @@ async fn stopped(db: &mut PgConnection, mut run: Run, error: &anyhow::Error) -> 
 		run = current;
 	}
 	if let Some(safe) = error.downcast_ref::<edd_sources::SourceFailure>() {
-		eprintln!("source_failure={safe}");
+		eprintln!("error: the source file cannot be read as a Spansh file: {safe}");
 	}
 	eprintln!("{}", broad::report(&run));
 	anyhow::anyhow!(
-		"broad scan stopped; inspect durable status for run_id={}; resource reservation retained",
-		run.id
+		"the scan stopped. What it has merged stays in the catalog, and \"eddington broad-scan status --run-id {id}\" shows how far it is. \
+		 Release its reservation of disk space, then go on with --resume-run {id}.",
+		id = run.id
 	)
 }
 /// Runs `eddington broad-scan`, and prints a report as one line of JSON.

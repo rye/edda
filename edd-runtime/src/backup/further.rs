@@ -231,7 +231,8 @@ impl<'a> Target<'a> {
 	) -> Result<Self> {
 		ensure!(
 			files::absent(path)?,
-			"restore raw directory already exists; never replaced"
+			"the archive folder {} already exists; choose a new name",
+			path.display()
 		);
 		files::space_preflight(parent(path)?, None, limits)?;
 		let temp = files::Temp::new(parent(path)?)?;

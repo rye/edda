@@ -32,7 +32,7 @@ pub(crate) fn retry_delay(base_seconds: u64) -> Result<Duration> {
 }
 
 #[derive(Parser)]
-#[command(about = "Forward opaque complete Elite Dangerous journal lines to Eddington")]
+#[command(about = "Send the journal of Elite Dangerous from this PC to an Eddington server")]
 #[expect(
 	clippy::struct_excessive_bools,
 	reason = "each is a switch of its own on the command line"
@@ -104,12 +104,12 @@ fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
 	if let Some(path) = &args.ca_file {
 		ensure!(
 			server.scheme() == "https",
-			"an additional CA file requires HTTPS"
+			"--ca-file needs a server address that begins with https://"
 		);
 		let meta = std::fs::symlink_metadata(path)?;
 		ensure!(
 			meta.is_file() && meta.len() > 0 && meta.len() <= 256 * 1024,
-			"CA file must be a bounded nonempty regular PEM file"
+			"the file for --ca-file must be a PEM file of at most 256 KiB, not a link"
 		);
 		let mut options = std::fs::OpenOptions::new();
 		options.read(true);
@@ -133,10 +133,10 @@ fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
 		(&mut file).take(256 * 1024 + 1).read_to_end(&mut bytes)?;
 		ensure!(bytes.len() <= 256 * 1024, "CA file exceeds bound");
 		let certs = reqwest::Certificate::from_pem_bundle(&bytes)
-			.context("invalid additional CA certificate PEM")?;
+			.context("the file for --ca-file is not valid PEM")?;
 		ensure!(
 			!certs.is_empty() && certs.len() <= 8,
-			"additional CA certificate count exceeds bound"
+			"the file for --ca-file must have 1 to 8 certificates"
 		);
 		for cert in certs {
 			client = client.add_root_certificate(cert);
@@ -172,10 +172,10 @@ fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
 /// - the server cannot be reached and the collector should run only once.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args: Args = edd_config::parse_from("edd-collector", input)?;
-	ensure!(args.poll_seconds > 0, "poll interval must be positive");
+	ensure!(args.poll_seconds > 0, "--poll-seconds must be at least 1");
 	ensure!(
 		(2 * 1024 * 1024..=MAX_SPOOL_BYTES).contains(&args.max_spool_bytes),
-		"spool cap must be 2..64 MiB"
+		"--max-spool-bytes must be 2097152 to 67108864 (2 to 64 MiB)"
 	);
 	let server = reqwest::Url::parse(&args.server).context("invalid server URL")?;
 	ensure!(
@@ -238,18 +238,21 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		if let Some(main) = main {
 			store.bind(&main)?;
 		}
-		eprintln!("paired; the credential is in the state directory");
+		eprintln!("The collector is paired. Its credential is in the state directory");
 		if args.pair {
 			return Ok(());
 		}
 		Access::Paired(token)
 	};
 	eprintln!(
-		"collector ready; stream={}, pending={}",
+		"The collector is ready. Stream ID: {}. Journal lines waiting to be sent: {}",
 		store.state.stream_id,
 		store.state.pending.len()
 	);
-	eprintln!("scanning journal directory for complete lines (up to 256 per capture pass)");
+	eprintln!(
+		"Looking for new lines in the journal folder {}, up to 256 at a time",
+		args.journal_dir.display()
+	);
 	Collector::new(args, client, server, access, store, interrupt)
 		.run()
 		.await
@@ -257,8 +260,9 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 
 fn report_pause(store: &Store) {
 	eprintln!(
-		"collector paused; pending={}; use eddington collector-admin resume",
-		store.state.pending.len()
+		"The collector is paused and sends nothing. Journal lines waiting to be sent: {}. To go on, start the collector again after this command: {}",
+		store.state.pending.len(),
+		store.admin_command("resume")
 	);
 }
 

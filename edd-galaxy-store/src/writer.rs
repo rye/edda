@@ -241,7 +241,7 @@ impl Writer {
 					};
 					if lines.len() <= 1 {
 						let error = format!("{error:#}");
-						eprintln!("cannot store: {error}");
+						eprintln!("warning: a record or message could not be stored: {error}");
 						written.rejected += 1;
 						outcomes.push(Outcome::Refused { sqlstate, error });
 					} else {
@@ -279,7 +279,7 @@ impl Writer {
 		let (mut written, mut outcomes) = self.messages_in_turn(messages).await?;
 		written.rejected += unreadable.len() as u64;
 		for (at, error) in unreadable {
-			eprintln!("cannot read: {error}");
+			eprintln!("warning: a record or message could not be read: {error}");
 			outcomes.insert(at, Outcome::Unreadable(error));
 		}
 		// Nothing can store their places before this, because others have to wait.

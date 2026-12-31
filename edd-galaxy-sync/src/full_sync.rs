@@ -244,7 +244,7 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 		.clone()
 		.context("missing database volume")?;
 	let disk = Disk::new(volume, guard.reserve);
-	eprintln!("Finishing {batches} verified batches");
+	eprintln!("Finishing the load of {batches} batches");
 	finish_load(&mut db, batches, Some(&disk)).await?;
 	// Legacy stdin has no measurement receipt. The newest stored system time
 	// is a conservative lower bound on the source's newest observation.
@@ -275,7 +275,8 @@ pub(super) async fn handoff(
 	let root = &guard.root;
 	ensure!(
 		spool::exists(root)?,
-		"handoff requires an initialized listener root"
+		"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
+		root.display()
 	);
 	let _owner = lock(root, "full-sync.lock").context("another full sync owns the root")?;
 	require_listener(root)?;

@@ -391,7 +391,7 @@ pub(crate) fn record(
 		}
 		if generation.window().is_none() {
 			eprintln!(
-				"Spansh {} generation {} has no observed data window; it does not extend coverage",
+				"warning: it is not known which time the Spansh {} dump {} covers, so it does not count as covering any",
 				generation.kind, generation.artifact
 			);
 		}
@@ -399,7 +399,7 @@ pub(crate) fn record(
 	if let Some((start, (end, _))) = gap_start.zip(generation.window())
 		&& !joins(end, start)
 	{
-		eprintln!("Accepted Spansh coverage gap from {start} to {end}");
+		eprintln!("Accepted that no Spansh dump covers the time from {start} to {end}");
 		state.accepted_gaps.push(AcceptedGap {
 			start,
 			end,

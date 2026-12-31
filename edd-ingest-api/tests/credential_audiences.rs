@@ -386,10 +386,10 @@ impl Running {
 		let address = tokio::time::timeout(Duration::from_secs(8), async {
 			while let Some(line) = lines.next_line().await? {
 				ensure!(no_secret(&line), "service logged an audience credential");
-				if line == "journal_credentials legacy_shared_development=true" {
+				if line.contains("use the same token") {
 					legacy = true;
 				}
-				if let Some(rest) = line.strip_prefix("Eddington journal prototype listening on ") {
+				if let Some(rest) = line.strip_prefix("Eddington API listening on ") {
 					return Ok::<_, anyhow::Error>(
 						rest.split_whitespace()
 							.next()

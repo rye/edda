@@ -264,7 +264,7 @@ by its name (`peer`). If `DATABASE_URL` is set, it uses that instead.
 | Command | Effect |
 | --- | --- |
 | `add EMAIL NAME [--admin]` | Creates an account and prints its enrollment link |
-| `link EMAIL` | Prints a new enrollment link, for someone who has lost every passkey. It replaces an unused one. Using it ends the account's other sessions, and keeps its passkeys until they are removed. |
+| `link EMAIL` | Prints a new enrollment link, for someone who has lost every passkey. An older one stops working, unless it was sent by email. Using the new one ends the account's other sessions, and keeps its passkeys until they are removed. |
 | `list` | Shows the accounts |
 | `make-admin EMAIL`, `remove-admin EMAIL` | Changes the role |
 | `disable EMAIL`, `enable EMAIL` | Refuses or allows sign-in. Disabling ends sessions and open event streams within ten seconds. |
@@ -310,6 +310,6 @@ fingerprint or a device PIN, is always required.
 | Open the dashboard at its sign-in address | The page's address is not exactly `origin` |
 | This browser cannot use passkeys here | The page is not on HTTPS, or the browser is too old |
 | This passkey was not accepted | The passkey was removed, belongs to a disabled account or was made for another domain |
-| The email could not be sent | The API's log has a line with `account_mail_error` and the cause |
+| The email could not be sent | The API's log has a line that begins with `warning: an email about an account could not be sent`, and the cause |
 | No collector is waiting with this code | The code is wrong, was used, or is older than ten minutes. Start pairing again on the PC. |
 | Accounts are unavailable right now | The API can't reach the accounts database. Its log has the cause. |

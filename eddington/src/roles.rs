@@ -14,10 +14,11 @@ mod tunnel;
 #[derive(Parser)]
 #[command(
 	name = "eddington",
-	about = "Run a named service role or the configured default"
+	about = "Start a role: parts of Eddington that run together, as [roles] in eddington.toml says. Without a command, start the default role"
 )]
 struct Options {
-	/// Override the discovered shared TOML file.
+	/// Settings file with the roles. Without it, the one in `EDDINGTON_CONFIG`, or else the
+	/// nearest eddington.toml in this folder or one above.
 	#[arg(long, global = true)]
 	config: Option<PathBuf>,
 	#[command(subcommand)]
@@ -26,9 +27,12 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Action {
-	/// Start one configured role.
-	Run { role: String },
-	/// Show configured roles.
+	/// Start a role, until Ctrl+C.
+	Run {
+		/// Name of the role: NAME in the table [roles.NAME].
+		role: String,
+	},
+	/// Look at the roles in the settings file.
 	Roles {
 		#[command(subcommand)]
 		action: Listing,
@@ -37,6 +41,7 @@ enum Action {
 
 #[derive(Subcommand)]
 enum Listing {
+	/// Print the names of all roles, and which one is the default.
 	List,
 }
 
@@ -80,16 +85,20 @@ fn load(path: &Path) -> Result<File> {
 	use std::io::Read;
 	let mut bytes = Vec::new();
 	std::fs::File::open(path)
-		.context("cannot open role configuration")?
+		.context("cannot open the settings file with the roles")?
 		.take(65537)
 		.read_to_end(&mut bytes)?;
-	ensure!(bytes.len() <= 65536, "role configuration exceeds 64 KiB");
-	let source = std::str::from_utf8(&bytes).context("role configuration must be UTF-8")?;
+	ensure!(
+		bytes.len() <= 65536,
+		"the settings file with the roles is larger than 64 KiB"
+	);
+	let source = std::str::from_utf8(&bytes)
+		.context("the settings file with the roles must be UTF-8 text")?;
 	let settings: toml::Table =
 		edd_config::parse_private_toml(source, "TOML in role configuration")?;
 	ensure!(
 		settings.contains_key("roles"),
-		"no [roles] table; configure [roles].default or use a direct command (eddington --help)"
+		"the settings file has no table [roles]. Add one, or start a single part with its command: see eddington --help"
 	);
 	settings.try_into().map_err(|_withheld| {
 		anyhow::anyhow!(
@@ -294,7 +303,7 @@ impl Stack {
 				return Ok(());
 			}
 			if wait_api {
-				eprintln!("ingest-api listening; collector activity unconfirmed");
+				eprintln!("The API is ready. Starting the dashboard");
 			}
 			s.run(stop.stopping.subscribe(), Some(ui_ready))
 				.await
@@ -304,7 +313,7 @@ impl Stack {
 			if ui_started.await.is_err() || *stop.stopping.borrow() {
 				return Ok(());
 			}
-			eprintln!("ui ready; starting tunnel");
+			eprintln!("The dashboard is ready. Starting the tunnel");
 			tunnel.run(stop.stopping.subscribe()).await
 		}));
 		stop.drive(
@@ -363,7 +372,7 @@ pub(crate) async fn execute(input: Vec<OsString>) -> Result<()> {
 	{
 		Some(path) => path,
 		None => edd_config::discover_shared(Path::new("."))?.context(
-			"no eddington.toml; set --config PATH or use a direct command (eddington --help)",
+			"there is no eddington.toml here or in a folder above. Name one with --config PATH, or start a single part with its command: see eddington --help",
 		)?,
 	};
 	let config = load(&path)?;

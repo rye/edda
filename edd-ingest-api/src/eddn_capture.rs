@@ -41,10 +41,13 @@ impl Capture {
 			let error = result
 				.err()
 				.unwrap_or_else(|| anyhow::anyhow!("embedded capture exited without shutdown"));
-			eprintln!("embedded EDDN capture failed: {error:#}");
 			if started.elapsed() >= MAX_RETRY {
 				delay = FIRST_RETRY;
 			}
+			eprintln!(
+				"warning: EDDN capture failed; trying again in {} seconds: {error:#}",
+				delay.as_secs()
+			);
 			status.retry_scheduled(error.root_cause().to_string(), chrono::Utc::now() + delay);
 			tokio::select! {
 				biased;
@@ -174,7 +177,7 @@ pub(crate) async fn serve_with_capture(
 		let stop = shutdown.subscribe();
 		tokio::spawn(async move {
 			if let Err(error) = capture.supervise(stop).await {
-				eprintln!("embedded EDDN capture failed: {error:#}");
+				eprintln!("error: EDDN capture ended, and is not started again: {error:#}");
 			}
 		})
 	});

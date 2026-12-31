@@ -72,33 +72,36 @@ enum Format {
 /// The format of the JSON report.
 const VERSION: u32 = 2;
 
-/// Report public Rust API design findings.
+/// Report what callers of a Rust library may find hard to use, or undocumented.
 #[derive(Parser)]
 struct Cli {
-	/// Target Cargo workspace directory.
+	/// Directory of the Cargo workspace to review.
 	#[arg(long, default_value = ".")]
 	workspace: PathBuf,
-	/// Check only this package. May be repeated.
+	/// Review only this package, instead of all with a library. May be repeated.
 	#[arg(short, long = "package")]
 	packages: Vec<String>,
-	/// Public module path as `package::module[::nested]`. May be repeated. With
-	/// `--internal`, also the path where a private module is written.
+	/// Review only this public module, written as `package::module[::nested]`. May be
+	/// repeated. With `--internal`, it can also be a private module.
 	#[arg(long)]
 	module: Vec<String>,
-	/// Workspace-relative defining source file. May be repeated.
+	/// Review only what this source file defines. The path begins at the workspace. May be
+	/// repeated.
 	#[arg(long)]
 	file: Vec<PathBuf>,
-	/// Output format.
+	/// Print the report as text for people, or as JSON for programs.
 	#[arg(long, value_enum, default_value = "text")]
 	format: Format,
-	/// Select only these rules, instead of the design rules. May be repeated.
+	/// Apply this rule, instead of the default ones. May be repeated. README.md lists all rules.
 	#[arg(long)]
 	rule: Vec<String>,
-	/// Set rule severity as RULE=off|info|warning|error. May be repeated.
+	/// Set the severity of a rule, as RULE=off|info|warning|error. All but `off` also switch
+	/// the rule on. The program fails if a finding has `error` and is not in the file of
+	/// `--accepted`. May be repeated.
 	#[arg(long)]
 	severity: Vec<String>,
-	/// Include authored internal items in `text-values`, `closed-values`, `repeated-enums`
-	/// and `missing-docs`.
+	/// Also review items that are not public, with the rules `text-values`, `closed-values`,
+	/// `repeated-enums` and `missing-docs`.
 	#[arg(long)]
 	internal: bool,
 	/// TOML file with findings that stay as they are, and why.

@@ -263,15 +263,23 @@ impl PublicSearch {
 			let Some(current) = self.current() else {
 				continue;
 			};
-			let now = match &current.policy {
-				Ok(_) => format!("status=\"ready\" offered={}", current.offers.len()),
-				Err(problem) => format!("status=\"unusable\" problem={problem:?}"),
+			let offers = current.offers.len();
+			let now = match (&current.policy, self.0.config.enabled) {
+				(Ok(_), true) => {
+					format!("Public search is on. Approved requests that can run now: {offers}")
+				}
+				(Ok(_), false) => format!(
+					"Public search is off. Approved requests that could run now if it were on: {offers}"
+				),
+				(Err(problem), true) => format!(
+					"warning: public search refuses every request, because its files can't be used: {problem:?}"
+				),
+				(Err(problem), false) => format!(
+					"warning: public search is off, and its files can't be used: {problem:?}"
+				),
 			};
 			if said.as_ref() != Some(&now) {
-				eprintln!(
-					"public_search_policy enabled={} {now}",
-					self.0.config.enabled
-				);
+				eprintln!("{now}");
 				said = Some(now);
 			}
 		}

@@ -53,7 +53,7 @@ impl PreparedExtract {
 		);
 		ensure!(
 			manifest["coverage"]["status"] == "partial",
-			"prototype accepts explicitly partial extracts only"
+			"the manifest of the extract does not say that it is partial"
 		);
 		let provider = manifest["source"]
 			.as_str()

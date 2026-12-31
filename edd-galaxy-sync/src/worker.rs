@@ -124,7 +124,11 @@ impl<'a> Worker<'a> {
 		let queue = patience::Queue::new(connections, patience.gate.clone());
 		let (limit, scope, held_lock) = patience
 			.run("starting on the spool", async || {
-				ensure!(spool::exists(root)?, "run init first");
+				ensure!(
+					spool::exists(root)?,
+					"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
+					root.display()
+				);
 				let limit = StorageLimit::load(root)?;
 				guard.check(&limit)?;
 				let scope = scope::Scope::load(root)?;
@@ -321,7 +325,7 @@ fn starting_ack(
 	let deleted = queue.read(|queue| resume_after(root, queue, position))?;
 	if deleted > 0 {
 		eprintln!(
-			"EDDN worker: {deleted} messages after {position} are no longer in the spool; fill-gaps or the next dumps have to replace them"
+			"warning: the database lacks {deleted} EDDN messages after sequence {position}, and the spool has deleted them. The next Spansh dumps replace part of them, and `eddington galaxy catch-up` can import the EDDN archives of those days"
 		);
 	}
 	match replay_from {
@@ -391,7 +395,7 @@ async fn work(
 			worker.finish().await?;
 			ensure!(
 				!once,
-				"finite replay interrupted before its watermark; durable checkpoint retained"
+				"interrupted before all captured messages were merged; run the command again to go on"
 			);
 			return Ok(());
 		}

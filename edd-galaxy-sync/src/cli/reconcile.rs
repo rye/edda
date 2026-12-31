@@ -62,7 +62,7 @@ pub(super) async fn run(
 		)
 		.await?;
 	} else {
-		println!("no newer snapshot");
+		println!("Nothing to import: no dump in the list is newer than what is already imported");
 	}
 	Ok(())
 }

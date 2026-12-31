@@ -124,7 +124,7 @@ struct Args {
 
 #[derive(Parser)]
 #[command(
-	about = "Stream a bounded public extract with attested resource admission; no source downloads or public catalog writes"
+	about = "Select the systems near a point from a local Spansh or EDSM file, and write them as an extract. It downloads nothing, and does not change the catalog"
 )]
 struct Cli {
 	/// Database with the resource policy.
@@ -174,15 +174,17 @@ impl<R: Read> Read for HashReader<'_, R> {
 }
 fn bounded_json(path: &Path, max: usize) -> Result<(Value, String)> {
 	let mut bytes = Vec::new();
-	File::open(path)?
-		.take(max as u64 + 1)
-		.read_to_end(&mut bytes)?;
+	File::open(path)
+		.and_then(|file| file.take(max as u64 + 1).read_to_end(&mut bytes))
+		.with_context(|| format!("cannot read {}", path.display()))?;
 	ensure!(
 		bytes.len() <= max,
-		"JSON metadata/record exceeds byte limit"
+		"{} is larger than {max} bytes",
+		path.display()
 	);
 	Ok((
-		serde_json::from_slice(&bytes)?,
+		serde_json::from_slice(&bytes)
+			.with_context(|| format!("{} is not valid JSON", path.display()))?,
 		format!("{:x}", Sha256::digest(&bytes)),
 	))
 }
@@ -206,15 +208,15 @@ fn center(v: &Value) -> Result<PositionLy> {
 fn validate_args(args: &Args) -> Result<()> {
 	ensure!(
 		args.radius_ly.is_finite() && args.radius_ly >= 0.0,
-		"radius must be finite and nonnegative"
+		"--radius-ly must be 0 or more"
 	);
 	ensure!(
 		args.max_record_bytes > 0 && args.max_record_bytes <= 256 * 1024 * 1024,
-		"record cap must be 1..256 MiB"
+		"--max-record-bytes must be from 1 to 268435456 (256 MiB)"
 	);
 	ensure!(
 		args.max_output_bytes > 0 && args.max_systems > 0,
-		"work/output limits must be positive"
+		"--max-output-bytes and --max-systems must be at least 1"
 	);
 	if matches!(args.source, Source::Edsm) {
 		ensure!(
@@ -255,7 +257,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			matches!(extract.source, Source::Spansh)
 				&& (1..=1024).contains(&max_quarantined_records)
 				&& (1..=1_048_576).contains(&max_quarantine_bytes),
-			"complete-record quarantine requires Spansh and finite diagnostic limits; EDSM pairs remain strict"
+			"--quarantine-complete-records works only with --source spansh, with --max-quarantined-records from 1 to 1024 and --max-quarantine-bytes from 1 to 1048576"
 		);
 		Some(QuarantineLimits {
 			max_records: max_quarantined_records,
@@ -265,7 +267,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		None
 	};
 	if resources.allow_unmeasured_resources_for_development {
-		eprintln!("resource_acquisition development=true measured=false");
+		acquisition::warn_unmeasured();
 		return prepare_extract(&extract, None, None, 0, quarantine)?.publish(None);
 	}
 	let mut db = acquisition::connect(&database).await?;

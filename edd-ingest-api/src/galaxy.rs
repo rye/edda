@@ -174,7 +174,7 @@ pub(crate) fn query_failure(failure: &anyhow::Error) -> Error {
 		Cause::Busy => "galaxy_query_busy",
 		Cause::NotPermitted | Cause::Other => {
 			let cause = edd_pg_session::safe_cause(failure);
-			eprintln!("galaxy_query_unavailable: {cause}");
+			eprintln!("warning: a query of the galaxy database failed: {cause}");
 			"galaxy_query_unavailable"
 		}
 	};

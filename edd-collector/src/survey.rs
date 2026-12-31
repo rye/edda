@@ -400,7 +400,7 @@ fn read_line(input: &mut impl BufRead) -> Result<Vec<u8>> {
 		.read_until(b'\n', &mut line)?;
 	ensure!(
 		line.len() <= MAX_RECORD_BYTES,
-		"journal line exceeds {MAX_RECORD_BYTES} bytes; cursor preserved"
+		"a journal line has more than {MAX_RECORD_BYTES} bytes, so the collector cannot send it or what follows"
 	);
 	if !line.ends_with(b"\n") {
 		line.clear();

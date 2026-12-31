@@ -156,7 +156,7 @@ fn retire_download(dir: &Path, id: &str, is_unused: bool) -> Result<Option<&'sta
 	if is_unused {
 		let artifact = dir.join(format!("{id}.artifact"));
 		let Some(_verify) = try_lock(|| download::receipt_lock(&artifact))? else {
-			eprintln!("Retirement of {id} deferred: verification in progress");
+			eprintln!("Keeping the old download {id} for now, because it is being verified");
 			return Ok(None);
 		};
 		// Without its receipt, it can be downloaded again if the site returns to it.
@@ -184,11 +184,11 @@ pub(crate) fn prune(
 	let keep = keep.max(1);
 	// Another download, import or shard consumer owns this root; retry next cycle.
 	let Some(_download) = try_lock(|| crate::work_lock::take(root, "download.lock"))? else {
-		eprintln!("Retirement deferred: another process holds download.lock");
+		eprintln!("Keeping old downloads for now, because another process holds download.lock");
 		return Ok(());
 	};
 	let Some(_import) = try_lock(|| crate::work_lock::take(root, "import.lock"))? else {
-		eprintln!("Retirement deferred: another process holds import.lock");
+		eprintln!("Keeping old downloads for now, because another process holds import.lock");
 		return Ok(());
 	};
 	let dir = root.join("artifacts");
@@ -246,7 +246,7 @@ pub(crate) fn prune(
 		{
 			// The coverage chain records completed and superseded generations.
 			let Some(_verify) = try_lock(|| download::receipt_lock(&artifact_path))? else {
-				eprintln!("Retirement of {id} deferred: verification in progress");
+				eprintln!("Keeping the old download {id} for now, because it is being verified");
 				continue;
 			};
 			remove_file(&artifact_path)?
@@ -267,7 +267,10 @@ pub(crate) fn prune(
 		};
 		if let Some(reason) = reason {
 			sync_dir(&dir)?;
-			eprintln!("Retired {} {id}: {reason}", a.kind);
+			eprintln!(
+				"Deleted the {} download {id} from the root: {reason}",
+				a.kind
+			);
 			retired.push(Retirement {
 				artifact: id.into(),
 				kind: a.kind,

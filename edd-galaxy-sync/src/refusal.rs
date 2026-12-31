@@ -53,7 +53,7 @@ pub(crate) async fn retry_rejected(
 		let v = match edd_eddn::decompress(&fs::read(&p)?, max) {
 			Ok(v) => v,
 			Err(e) => {
-				eprintln!("still rejected {}: {e:#}", p.display());
+				eprintln!("Still rejected: {}: {e:#}", p.display());
 				continue;
 			}
 		};
@@ -65,7 +65,7 @@ pub(crate) async fn retry_rejected(
 		let (outcome, reason) = projection::classify(&outcomes[0]);
 		if outcome.held() {
 			let reason = reason.unwrap_or(outcome.as_str());
-			eprintln!("still rejected {}: {reason}", p.display());
+			eprintln!("Still rejected: {}: {reason}", p.display());
 			continue;
 		}
 		atomic(

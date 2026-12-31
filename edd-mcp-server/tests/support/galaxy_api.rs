@@ -114,7 +114,7 @@ impl Api {
 		let base = tokio::time::timeout(Duration::from_secs(20), async {
 			while let Some(line) = lines.next_line().await? {
 				if let Some(address) = line
-					.strip_prefix("Eddington journal prototype listening on ")
+					.strip_prefix("Eddington API listening on ")
 					.and_then(|rest| rest.split_whitespace().next())
 				{
 					return Ok(format!("http://{address}"));

@@ -34,7 +34,7 @@
 mod audio;
 mod sse;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use audio::{Audio, Utterance};
 use clap::Parser;
 use edd_announcements::{Config, Continuation, Policy, RecentIds, safe_text};
@@ -60,7 +60,7 @@ const CONNECTION: edd_config::Bindings<'static> = edd_config::Bindings {
 };
 
 #[derive(Parser)]
-#[command(about = "Private live Eddington journal confirmations and exploration suggestions")]
+#[command(about = "Show what happens to a commander while it happens, and speak it on a Mac")]
 #[expect(
 	clippy::struct_excessive_bools,
 	reason = "The established CLI exposes independent feature switches"
@@ -75,14 +75,15 @@ struct Args {
 	/// ID of the commander to follow. Needed only if the server has several.
 	#[arg(long)]
 	commander: Option<String>,
-	/// Types of journal events to announce, separated by commas.
+	/// Types of journal events to show, separated by commas.
 	#[arg(
 		long,
 		default_value = edd_announcements::DEFAULT_EVENTS,
 		value_delimiter = ','
 	)]
 	events: Vec<String>,
-	/// Starting cargo capacity until a live `Loadout` reports `CargoCapacity` (tonnes).
+	/// Cargo capacity of the ship in tonnes, to count the loads that a construction site
+	/// still needs. Used until the game reports the capacity of the ship.
 	#[arg(long, default_value_t = edd_announcements::DEFAULT_CONSTRUCTION_LOAD_TONNES, value_parser = clap::value_parser!(u64).range(1..))]
 	construction_load_tonnes: u64,
 	/// Also speak the announcements. This works on macOS only.
@@ -91,10 +92,11 @@ struct Args {
 	/// Leave out suggestions about bodies worth exploring.
 	#[arg(long)]
 	no_exploration: bool,
-	/// Silence first-footfall summaries and reminders while keeping other exploration alerts.
+	/// Leave out what is said about first footfalls, but keep other suggestions about
+	/// bodies.
 	#[arg(long)]
 	no_footfall: bool,
-	/// Print structured category scores and reasons alongside normal summaries.
+	/// Also print how each scanned body was rated and why, as JSON.
 	#[arg(long)]
 	score_details: bool,
 	/// Directory for the lock and for the list of what was already spoken.
@@ -103,16 +105,18 @@ struct Args {
 	/// Allow a server address without HTTPS. The token and the events then travel unencrypted.
 	#[arg(long)]
 	allow_insecure_http: bool,
-	/// Do not speak events that are older than this. They are still printed.
+	/// Do not speak events that are older than this, in seconds: 1 to 3600. They are still
+	/// printed.
 	#[arg(long, default_value_t = edd_announcements::DEFAULT_MAX_AGE_SECONDS)]
 	max_age_seconds: u64,
-	/// Shortest pause between two spoken announcements.
+	/// Shortest time between the starts of two spoken announcements, in seconds.
 	#[arg(long, default_value_t = 0)]
 	min_speech_seconds: u64,
-	/// Speech rate in words per minute.
+	/// Speech rate in words per minute: 80 to 400.
 	#[arg(long, default_value_t = 210, value_parser = clap::value_parser!(u32).range(80..=400))]
 	speech_rate: u32,
-	/// Specific material being sought; enables planetary mining-location reports.
+	/// A material that you look for, such as yttrium. Bodies that have it are announced,
+	/// and so are reports of mining locations on planets.
 	#[arg(long)]
 	material: Option<String>,
 }
@@ -135,6 +139,17 @@ impl Args {
 			score_details: self.score_details,
 			material: self.material.clone(),
 		}
+	}
+}
+
+/// Why an event is not spoken, in words. See `Observation::suppression`.
+fn spoken(reason: &str) -> &str {
+	match reason {
+		"historical_stale_or_future_timestamp" => {
+			"it is too old, happened before the start, or lies in the future"
+		}
+		"missing_or_invalid_timestamp" => "its time is not known",
+		other => other,
 	}
 }
 
@@ -182,7 +197,7 @@ impl Session {
 	}
 	fn status(&self) {
 		eprintln!(
-			"event client status: received={}, last_kind={}",
+			"Events received so far: {}. The last one: {}",
 			self.received_count,
 			self.last_kind.as_deref().unwrap_or("none")
 		);
@@ -228,19 +243,19 @@ impl Session {
 					audio.offer(greeting);
 				}
 				eprintln!(
-					"event stream connected; latest_sequence={latest_sequence}; subscriptions={}; historical prefix excluded; speech={}",
-					args.events.join(","),
-					audio.is_some()
+					"Connected to the server. Speech is {}. Only events after number {latest_sequence} are shown, of these types: {}",
+					if audio.is_some() { "on" } else { "off" },
+					args.events.join(", ")
 				);
 			}
 			StreamMessage::Lagged { dropped } => {
-				eprintln!("event stream missed {dropped} updates; reconnecting live-only");
-				bail!("event stream lagged");
+				eprintln!("warning: {dropped} updates were missed and will not be shown");
+				bail!("the connection could not keep up with the server");
 			}
 			_ => {}
 		}
 		if let Some((body, assessment)) = update.assessment {
-			println!("Assessment body {body}: {assessment}");
+			println!("Rating of body {body}: {assessment}");
 		}
 		for observation in update.observations {
 			let at = Instant::now();
@@ -256,8 +271,9 @@ impl Session {
 					audio.offer(speech.into());
 				} else if let Some(reason) = observation.suppression {
 					eprintln!(
-						"event audio suppressed: kind={} reason={reason}",
-						observation.kind
+						"Not spoken: {}, because {}",
+						observation.kind,
+						spoken(reason)
 					);
 				}
 			}
@@ -279,13 +295,19 @@ async fn connection(
 		.bearer_auth(token)
 		.header("Accept", "text/event-stream")
 		.send()
-		.await?;
+		.await
+		.map_err(|error| {
+			// The address is long, since it names all events.
+			let cause = anyhow::Error::new(error.without_url());
+			let server = endpoint.origin().ascii_serialization();
+			anyhow!("cannot reach the server {server}: {cause:#}")
+		})?;
 	let status = response.status();
 	ensure!(
 		status.is_success(),
-		"event stream returned {status}{}",
+		"the server answered {status}{}",
 		if matches!(status.as_u16(), 400 | 404) {
-			"; name one of the server's commanders with --commander"
+			". Name one of its commanders with --commander"
 		} else {
 			""
 		}
@@ -297,7 +319,7 @@ async fn connection(
 		.unwrap_or("");
 	ensure!(
 		content_type.split(';').next() == Some("text/event-stream"),
-		"server response is not SSE"
+		"the server did not answer with events. Check the address in --server"
 	);
 	let mut response = response;
 	let mut decoder = sse::Decoder::new();
@@ -308,34 +330,36 @@ async fn connection(
 	let mut last_status_count = session.received_count;
 	loop {
 		let chunk = tokio::select! {
-			chunk = response.chunk() => chunk?,
+			chunk = response.chunk() => {
+				chunk.map_err(|error| anyhow!("the connection broke: {}", error.without_url()))?
+			}
 			_ = status.tick() => {
 				if session.received_count != last_status_count {
 					session.status();
 					last_status_count = session.received_count;
 				}
-				ensure!(last_chunk.elapsed() < Duration::from_secs(60), "event stream heartbeat timed out");
+				ensure!(last_chunk.elapsed() < Duration::from_secs(60), "the server has sent nothing for 60 seconds");
 				continue;
 			}
 		};
 		let Some(chunk) = chunk else {
-			bail!("event stream disconnected");
+			bail!("the server ended the connection");
 		};
 		last_chunk = Instant::now();
 		ensure!(
 			chunk.len() <= edd_events::MAX_FRAME_BYTES * 2,
-			"event stream chunk exceeds limit"
+			"the server sent too much at once"
 		);
 		for frame in decoder.feed(&chunk)? {
 			if frame.event != "edda" {
 				continue;
 			}
-			let message: StreamMessage =
-				serde_json::from_str(&frame.data).context("invalid event stream message")?;
+			let message: StreamMessage = serde_json::from_str(&frame.data)
+				.context("the server sent something that this version does not understand")?;
 			if matches!(message, StreamMessage::Ready { .. }) {
 				ready = true;
 			}
-			ensure!(ready, "event stream omitted ready message");
+			ensure!(ready, "the server did not begin as expected");
 			session.message(&message, args, audio)?;
 		}
 	}
@@ -348,9 +372,9 @@ fn endpoint(args: &Args) -> Result<reqwest::Url> {
 			match error {
 				ServerUrlError::Parse(error) => error.into(),
 				ServerUrlError::PrivateComponents => anyhow::Error::new(error),
-				ServerUrlError::Scheme => anyhow::anyhow!(
-					"HTTPS required; HTTP needs explicit --allow-insecure-http for development LAN"
-				),
+				ServerUrlError::Scheme => {
+					anyhow!("HTTPS required; use --allow-insecure-http only for local development")
+				}
 			}
 		})?;
 	let mut endpoint = server.join("/v1/commander/events")?;
@@ -358,7 +382,7 @@ fn endpoint(args: &Args) -> Result<reqwest::Url> {
 	let subscriptions = policy_config.subscriptions();
 	ensure!(
 		subscriptions.len() <= 64,
-		"subscriptions plus cargo context exceed 64 event kinds"
+		"--events has too many types. There may be at most 64, together with those that the client needs itself"
 	);
 	endpoint.query_pairs_mut().append_pair(
 		"types",
@@ -392,23 +416,23 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	))?;
 	ensure!(
 		!args.events.is_empty() && args.events.len() <= 64,
-		"subscribe to 1–64 event kinds"
+		"--events needs 1 to 64 types of events"
 	);
 	ensure!(
 		args.events.iter().all(|kind| !kind.is_empty()
 			&& kind.len() <= 64
 			&& kind.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')),
-		"event kinds must be bounded ASCII alphanumeric/underscore names"
+		"each type in --events must have 1 to 64 letters, digits or underscores"
 	);
 	ensure!(
 		args.max_age_seconds > 0 && args.max_age_seconds <= 3600,
-		"max age must be 1–3600 seconds"
+		"--max-age-seconds must be 1 to 3600"
 	);
 	let endpoint = endpoint(&args)?;
 	let token =
 		edd_reader_client::read_token_file(&args.token_file).map_err(|error| match error {
 			TokenFileError::Open(error) | TokenFileError::Read(error) => {
-				anyhow::Error::new(error).context("read token file")
+				anyhow::Error::new(error).context("cannot read the token file")
 			}
 			TokenFileError::TooLarge | TokenFileError::Empty => anyhow::Error::new(error),
 		})?;
@@ -420,7 +444,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		.write(true)
 		.open(args.state_dir.join("client.lock"))?;
 	fs2::FileExt::try_lock_exclusive(&lock)
-		.context("another event client uses this state directory")?;
+		.context("another event client is using this state directory")?;
 	let audio = if args.speak {
 		Some(Audio::mac(
 			args.state_dir.join("audio-ledger.json"),
@@ -452,7 +476,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 					audio.update_eligibility(BTreeSet::new());
 					audio.update_scoring_eligibility(BTreeSet::new());
 				}
-				eprintln!("{error}; retrying in {delay}s");
+				eprintln!("warning: {error}. Connecting again in {delay} s");
 			}
 			tokio::time::sleep(Duration::from_secs(delay)).await;
 			delay = (delay * 2).min(30);

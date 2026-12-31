@@ -177,7 +177,7 @@ async fn an_existing_collector_is_paired_and_keeps_two_commanders_apart() -> Res
 	assert!(is_ok && said.contains("paired"), "{said}");
 
 	let said = pc.send().await?;
-	assert!(said.contains("commander Second (F2) is new"), "{said}");
+	assert!(said.contains("Commander Second (F2) is new"), "{said}");
 	assert!(said.contains("https://app.example.com/account"), "{said}");
 	let after = pc.context("local").await?;
 	assert_eq!(after["received_through"], 5, "{after}");

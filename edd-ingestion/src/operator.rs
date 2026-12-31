@@ -93,7 +93,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			File::open(request_file)?
 				.take(65537)
 				.read_to_end(&mut raw)?;
-			ensure!(raw.len() <= 65536, "work request exceeds 64 KiB");
+			ensure!(raw.len() <= 65536, "the request file is larger than 64 KiB");
 			let queued = crate::enqueue(db, &serde_json::from_slice(&raw)?).await?;
 			Ok(serde_json::to_value(queued)?)
 		}
@@ -113,7 +113,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				(1..=10000).contains(&max_jobs)
 					&& (1..=86400).contains(&max_seconds)
 					&& (1..=30).contains(&idle_seconds),
-				"worker requires finite job/time/idle budgets"
+				"a limit is out of range: --max-jobs takes 1 to 10,000, --max-seconds 1 to 86,400, and --idle-seconds 1 to 30"
 			);
 			crate::code(&worker_id, 128)?;
 			let started = tokio::time::Instant::now();

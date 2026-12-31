@@ -12,7 +12,7 @@ const TRUSTED: &str = "--dashboard-trusted-devices";
 const UNTRUSTED: &str = "--no-dashboard-trusted-devices";
 
 #[derive(Parser)]
-#[command(name = "edd-ui", about = "Serve the Eddington dashboard")]
+#[command(name = "edd-ui", about = "The web server for the Eddington dashboard")]
 #[expect(
 	clippy::struct_excessive_bools,
 	reason = "each switch is one command-line flag"
@@ -21,39 +21,47 @@ struct Args {
 	/// IP address and port to listen on.
 	#[arg(long, default_value = "127.0.0.1:8740")]
 	bind: SocketAddr,
-	/// HTTP(S) origin of the Rust API; defaults to the shared reader server.
+	/// Address of the Eddington API, as a URL. By default `server` in the table [reader].
+	/// Without either, only the pages and what comes from --dashboard-database work.
 	#[arg(long)]
 	upstream: Option<String>,
-	/// Allow plain HTTP to an upstream that is not on this machine.
+	/// Allow an API address that begins with http:// if the API is on another computer.
+	/// Nothing is encrypted then, not even the token.
 	#[arg(long)]
 	allow_insecure_http: bool,
-	/// File with the API's reader token.
+	/// File with the API's reader token. By default `token_file` in the table [reader].
 	#[arg(long)]
 	reader_token_file: Option<PathBuf>,
-	/// Allow every dashboard action without a token; the default on a loopback address.
+	/// Let everybody who can reach this server use the dashboard without a token. This is the
+	/// default without accounts if only this computer can reach --bind, such as 127.0.0.1.
 	#[arg(long, overrides_with = "no_dashboard_trusted_devices")]
 	dashboard_trusted_devices: bool,
-	/// Let people sign in with a passkey; the default when `[edd-ingest-api.accounts]`
-	/// is in the same configuration.
+	/// Let people sign in with a passkey. This is the default if the same file has the table
+	/// `[edd-ingest-api.accounts]`.
 	#[arg(long)]
 	accounts: bool,
-	/// Require the reader token, also on a loopback address.
+	/// Ask for the reader token even if only this computer can reach --bind. Use this behind a
+	/// proxy if there are no accounts.
 	#[arg(long, overrides_with = "dashboard_trusted_devices")]
 	no_dashboard_trusted_devices: bool,
-	/// Serve the legacy dashboard from this directory instead of the built-in copy.
+	/// Folder with the files of the old dashboard, for development. By default the built-in
+	/// ones.
 	#[arg(long)]
 	dashboard_dir: Option<PathBuf>,
 	/// Accepted for older configurations; the API scans its own directory.
 	#[arg(long, hide = true)]
 	dashboard_sync_dir: Option<PathBuf>,
-	/// Galaxy database for the explorer and EDDN status feeds.
+	/// PostgreSQL database for the galaxy map and the state of the EDDN capture. If none of
+	/// the four database options is set, those of the table [edd-ingest-api] are used.
 	#[arg(long)]
 	dashboard_database: Option<String>,
-	/// Existing PostgreSQL login for that database.
+	/// PostgreSQL login for --dashboard-database. It must exist already.
 	#[arg(long)]
 	dashboard_maintenance_user: Option<String>,
+	/// Host name or address of PostgreSQL. Without it, PGHOST or a local socket.
 	#[arg(long)]
 	dashboard_database_host: Option<String>,
+	/// Port of PostgreSQL. Without it, PGPORT or 5432.
 	#[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
 	dashboard_database_port: Option<u16>,
 }
@@ -120,7 +128,7 @@ impl Settings {
 		let files = Files::read(directory, &input[1..], &env)?;
 		if args.dashboard_sync_dir.is_some() {
 			eprintln!(
-				"warning: dashboard_sync_dir has no effect in edd-ui; set it in [edd-ingest-api]"
+				"warning: dashboard_sync_dir has no effect in [edd-ui]. Set it in [edd-ingest-api]"
 			);
 		}
 		let accounts = args.accounts || files.api_accounts;

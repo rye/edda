@@ -23,20 +23,16 @@
 //! [`edd_commander::use_commander`].
 //!
 //! An [example](crate::commander_operator#example) shows the file for `--limits-file`.
-use anyhow::{Result, ensure};
+use crate::operator_file::read;
+use anyhow::Result;
 use clap::Subcommand;
 use edd_commander::{
 	GenerationAbortPlan, GenerationLifecycleStatus, GenerationPolicy, GenerationPolicyRequest,
 	GenerationReclaimPlan, GenerationUsage, RebindLimits,
 };
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::PgConnection;
-use std::{
-	fs::File,
-	io::Read,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 async fn authorize(db: &mut PgConnection) -> Result<()> {
 	edd_pg_session::ensure_idle_connection(db).await?;
@@ -264,15 +260,6 @@ pub enum Command {
 		plan_file: PathBuf,
 	},
 }
-fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
-	let mut bytes = Vec::new();
-	File::open(path)?.take(16385).read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() <= 16384,
-		"lifecycle operator document exceeds16KiB"
-	);
-	Ok(serde_json::from_slice(&bytes)?)
-}
 /// Runs a command for the generations of a commander, and returns its report.
 ///
 /// `db` is a connection of the operator without an open transaction. If the database
@@ -290,7 +277,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			archive_dir,
 			limits_file,
 		} => Ok(serde_json::to_value(
-			commander_setup_generation_abort(db, &archive_dir, &read(limits_file)?).await?,
+			commander_setup_generation_abort(db, &archive_dir, &read(&limits_file)?).await?,
 		)?),
 		Command::PlanAbort {
 			archive_dir,
@@ -302,7 +289,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				.map(|id| Uuid::parse_str(id))
 				.collect::<std::result::Result<Vec<_>, _>>()?;
 			Ok(serde_json::to_value(
-				commander_plan_generation_abort(db, &archive_dir, &read(limits_file)?, &ids)
+				commander_plan_generation_abort(db, &archive_dir, &read(&limits_file)?, &ids)
 					.await?,
 			)?)
 		}
@@ -314,8 +301,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			commander_abort_building_generations(
 				db,
 				&archive_dir,
-				&read(limits_file)?,
-				&read(plan_file)?,
+				&read(&limits_file)?,
+				&read(&plan_file)?,
 			)
 			.await
 		}
@@ -323,13 +310,13 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			archive_dir,
 			limits_file,
 		} => Ok(serde_json::to_value(
-			commander_setup_generation_lifecycle(db, &archive_dir, &read(limits_file)?).await?,
+			commander_setup_generation_lifecycle(db, &archive_dir, &read(&limits_file)?).await?,
 		)?),
 		Command::Status {
 			archive_dir,
 			limits_file,
 		} => Ok(serde_json::to_value(
-			commander_generation_lifecycle_status(db, &archive_dir, &read(limits_file)?).await?,
+			commander_generation_lifecycle_status(db, &archive_dir, &read(&limits_file)?).await?,
 		)?),
 		Command::Configure {
 			archive_dir,
@@ -339,8 +326,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			commander_configure_generation_policy(
 				db,
 				&archive_dir,
-				&read(limits_file)?,
-				&read(request_file)?,
+				&read(&limits_file)?,
+				&read(&request_file)?,
 			)
 			.await?,
 		)?),
@@ -354,7 +341,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				.map(|id| Uuid::parse_str(id))
 				.collect::<std::result::Result<Vec<_>, _>>()?;
 			Ok(serde_json::to_value(
-				commander_plan_generation_reclaim(db, &archive_dir, &read(limits_file)?, &ids)
+				commander_plan_generation_reclaim(db, &archive_dir, &read(&limits_file)?, &ids)
 					.await?,
 			)?)
 		}
@@ -366,8 +353,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			commander_reclaim_generation_checkpoints(
 				db,
 				&archive_dir,
-				&read(limits_file)?,
-				&read(plan_file)?,
+				&read(&limits_file)?,
+				&read(&plan_file)?,
 			)
 			.await
 		}

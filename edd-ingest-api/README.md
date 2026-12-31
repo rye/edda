@@ -1,4 +1,4 @@
-# Journal ingestion prototype
+# The Eddington API server
 
 `eddington ingest-api` receives opaque journal lines from the separately deployed collector. It parses game events server-side and reconstructs private location and material inventory. It never reads public galaxy dumps or publishes journal data to a public catalog.
 

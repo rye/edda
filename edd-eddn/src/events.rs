@@ -170,7 +170,7 @@ impl EventLog {
 		while self.flush().is_err() {
 			if Instant::now() >= deadline {
 				eprintln!(
-					"WARNING: {} capture event records were printed but could not be written to {FILE}",
+					"warning: {} capture events could not be written to {FILE}, so only this output has them",
 					self.pending().events.len()
 				);
 				return;
@@ -184,14 +184,14 @@ impl EventLog {
 		match &result {
 			Ok(()) if pending.failing => {
 				pending.failing = false;
-				eprintln!("{FILE} is writable again");
+				eprintln!("{FILE} can be written again");
 			}
 			Err(error) => {
 				pending.failing = true;
 				if pending.logged.is_none_or(|at| at.elapsed() >= LOG_INTERVAL) {
 					pending.logged = Some(Instant::now());
 					eprintln!(
-						"warning: {FILE} cannot be written; capture continues and {} event records wait in memory: {error:#}",
+						"warning: {FILE} cannot be written; capture goes on and keeps {} events in memory until it can: {error:#}",
 						pending.events.len()
 					);
 				}

@@ -16,7 +16,7 @@ use edd_commander::EnrolledCommander;
 use edd_domain::CommanderId;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::path::PathBuf;
 
 mod import_readiness;
 pub use import_readiness::ImportGrowth;
@@ -45,10 +45,7 @@ pub struct BackupConnection {
 impl BackupConnection {
 	fn options(self) -> Result<(crate::backup::LocalTools, crate::backup::BackupLimits)> {
 		let limits = if let Some(path) = self.limits_file {
-			let mut bytes = vec![];
-			File::open(path)?.take(16385).read_to_end(&mut bytes)?;
-			ensure!(bytes.len() <= 16384, "backup limits document exceeds bound");
-			serde_json::from_slice(&bytes)?
+			crate::operator_file::read(&path)?
 		} else {
 			crate::backup::BackupLimits::default()
 		};
@@ -320,10 +317,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			edd_ingestion::local_resource_identity(db).await?,
 		)?),
 		Command::ResourceConfigure { policy_file } => {
-			let mut raw = vec![];
-			File::open(policy_file)?.take(16385).read_to_end(&mut raw)?;
-			ensure!(raw.len() <= 16384, "resource policy document exceeds bound");
-			let policy = serde_json::from_slice(&raw)?;
+			let policy = crate::operator_file::read(&policy_file)?;
 			let revision = edd_ingestion::configure_resource_policy(db, &policy).await?;
 			Ok(json!({
 				"configured": true,
@@ -353,10 +347,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		} => crate::storage(db, exact_catalog_counts).await,
 		Command::ConfigureRoles { role_file } => {
 			let roles = if let Some(path) = role_file {
-				let mut raw = vec![];
-				File::open(path)?.take(65537).read_to_end(&mut raw)?;
-				ensure!(raw.len() <= 65536, "role document exceeds bound");
-				serde_json::from_slice(&raw)?
+				crate::operator_file::read_up_to(&path, 64)?
 			} else {
 				RoleSet::default()
 			};

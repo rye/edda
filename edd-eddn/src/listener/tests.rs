@@ -226,23 +226,15 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 				.contains("\"kind\":\"capture_failed\"")
 		);
 		assert!(!events.contains("\"kind\":\"capture_stop\""));
-		let loss = events.find("abandoned at shutdown: queued=").unwrap();
+		let loss = events.find("abandoned at shutdown: ").unwrap();
 		assert!(loss < events.find("capture_failed").unwrap());
 		let counts: Vec<u64> = events[loss..]
 			.split('"')
 			.next()
 			.unwrap()
-			.split_whitespace()
-			.skip(3)
-			.take(3)
-			.map(|field| {
-				field
-					.trim_end_matches('"')
-					.split_once('=')
-					.unwrap()
-					.1
-					.parse()
-			})
+			.split(|c: char| !c.is_ascii_digit())
+			.filter(|number| !number.is_empty())
+			.map(str::parse)
 			.collect::<std::result::Result<_, _>>()?;
 		assert_eq!(latest + counts[0] + counts[2], 300);
 		assert!(counts[1] > 0);
@@ -353,7 +345,7 @@ fn coalesced_reconnects_preserve_gap_start_and_last_attempt() -> Result<()> {
 	assert_eq!(
 		event["detail"],
 		format!(
-			"last reconnect, reconnects=2, last_reconnect_at={}, first_reason=first reconnect",
+			"last reconnect. Attempts to reconnect: 2, the last at {}. First reason: first reconnect",
 			last.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 		)
 	);
@@ -515,7 +507,7 @@ async fn capture_records_frame_arriving_after_input_closes() -> Result<()> {
 	let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
 	assert_eq!(
 		events
-			.matches("received after input closed: dropped_messages=1")
+			.matches("received while capture was stopping; messages lost: 1")
 			.count(),
 		1
 	);
@@ -557,11 +549,11 @@ fn sink_panic_accounts_for_pending_and_queued_frames() -> Result<()> {
 	let events = std::fs::read_to_string(dir.path().join("capture-events.jsonl"))?;
 	let loss: serde_json::Value = serde_json::from_str(events.lines().next().unwrap())?;
 	let detail = loss["detail"].as_str().unwrap();
-	let mut fields = detail
-		.split_whitespace()
-		.filter_map(|field| field.split_once('='));
-	let queued: usize = fields.next().unwrap().1.parse()?;
-	let pending: usize = fields.nth(1).unwrap().1.parse()?;
+	let mut numbers = detail
+		.split(|c: char| !c.is_ascii_digit())
+		.filter(|number| !number.is_empty());
+	let queued: usize = numbers.next().unwrap().parse()?;
+	let pending: usize = numbers.nth(1).unwrap().parse()?;
 	assert!(queued > 0 && pending > 0);
 	assert_eq!(queued + pending, BATCH_RECORDS + 1);
 	Ok(())
@@ -663,7 +655,7 @@ async fn oversized_input_preserves_the_rejected_prefix() -> Result<()> {
 	assert_eq!(status["started_at"], json!(connected_at));
 	assert_eq!(status["channel_dropped_messages"], 0);
 	let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
-	assert!(events.contains("multipart/oversized compressed record"));
+	assert!(events.contains("a message came in several parts or was too large"));
 	assert!(!events.contains("capture_receipt"));
 	assert!(events.lines().any(|line| {
 		line.contains("\"kind\":\"reconnect\"") && line.contains(&json!(reconnect_at).to_string())
@@ -798,7 +790,7 @@ async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 		events
 			.lines()
 			.any(|line| line.contains("\"kind\":\"capture_loss\"")
-				&& line.contains(&format!("total_dropped_messages={losses}\"")))
+				&& line.contains(&format!(" and {losses} since capture started\"")))
 	);
 	Ok(())
 }

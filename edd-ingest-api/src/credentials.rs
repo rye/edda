@@ -154,12 +154,13 @@ fn secret(path: &Path) -> Result<String> {
 	use std::io::Read;
 	let mut raw = String::new();
 	File::open(path)
-		.context("open audience credential file")?
+		.with_context(|| format!("cannot open the token file {}", path.display()))?
 		.take(4097)
 		.read_to_string(&mut raw)?;
 	ensure!(
 		raw.len() <= 4096,
-		"audience credential file exceeds 4096 bytes"
+		"the token file {} has more than 4,096 bytes",
+		path.display()
 	);
 	Ok(raw.trim().to_owned())
 }
@@ -167,7 +168,7 @@ fn secret(path: &Path) -> Result<String> {
 fn check_secret(audience: &str, secret: &str) -> Result<()> {
 	ensure!(
 		(24..=4096).contains(&secret.len()) && secret.bytes().all(|b| b > 32 && b < 127),
-		"{audience} credential must contain 24–4096 visible ASCII bytes without whitespace"
+		"the {audience} token must have 24 to 4,096 printable ASCII characters, without spaces"
 	);
 	Ok(())
 }
@@ -180,6 +181,18 @@ impl Credentials {
 		header.set_sensitive(true);
 		self.collector.paired = Some(Credential::new(&secret).digest);
 		Ok(header)
+	}
+
+	/// Tells the operator whether the development option for a shared token is in use.
+	pub(crate) fn print_sharing(&self) {
+		eprintln!(
+			"{}",
+			if self.legacy_shared {
+				"warning: the collector and the readers use the same token, which is only meant for development"
+			} else {
+				"The collector and the readers have separate tokens"
+			}
+		);
 	}
 
 	fn random() -> Result<String> {
@@ -234,7 +247,7 @@ impl Credentials {
 				for digest in [Some(credential.digest), previous].into_iter().flatten() {
 					ensure!(
 						seen.insert(digest),
-						"every commander needs its own collector and interest credentials"
+						"every commander needs its own tokens in token_file and interest_token_file, which nobody else uses"
 					);
 				}
 			}
@@ -260,11 +273,11 @@ impl Credentials {
 		let legacy_shared = collector == reader;
 		ensure!(
 			!legacy_shared || allow_shared,
-			"collector and private-reader credentials must be independent"
+			"token_file and reader_token_file must contain different tokens"
 		);
 		ensure!(
 			interest.is_none_or(|secret| secret != collector && secret != reader),
-			"interest credential must be independent of collector and private-reader credentials"
+			"interest_token_file must contain another token than token_file and reader_token_file"
 		);
 		Ok(Self {
 			collector: Credential::new(collector),
@@ -276,7 +289,7 @@ impl Credentials {
 	pub(crate) fn load(args: &Args) -> Result<Self> {
 		ensure!(
 			!args.allow_shared_credentials_for_development || args.bind.ip().is_loopback(),
-			"development credential sharing requires a loopback bind"
+			"allow_shared_credentials_for_development works only if bind is a loopback address, such as 127.0.0.1:8733"
 		);
 		let collector = secret(&args.token_file)?;
 		let reader = if let Some(path) = &args.reader_token_file {
@@ -284,7 +297,7 @@ impl Credentials {
 		} else {
 			ensure!(
 				args.allow_shared_credentials_for_development,
-				"independent private-reader credential file is required"
+				"reader_token_file is required"
 			);
 			collector.clone()
 		};

@@ -41,22 +41,22 @@ pub(super) async fn run(
 ) -> Result<()> {
 	ensure!(
 		args.from < args.until && args.until - args.from <= chrono::Duration::days(31),
-		"explicit archive range must be 1..31 days"
+		"--until must be after --from, and at most 31 days later"
 	);
 	// Exclusive lock proves a capture process currently owns the queue.
 	ensure!(
 		lock(root, "capture.lock").is_err() && root.join("listener.json").exists(),
-		"start listener before archive catch-up"
+		"start `eddington galaxy listen` on this root first, so that no messages are missed after the archives end"
 	);
 	let mut list: Vec<Artifact> = load(&args.manifests)?;
 	order_archives(&mut list)?;
-	ensure!(!list.is_empty(), "empty archive list");
+	ensure!(!list.is_empty(), "the list has no archives");
 	for a in &list {
 		ensure!(
 			a.kind == ArtifactKind::Archive
 				&& a.coverage_start >= args.from
 				&& a.coverage_end <= args.until,
-			"archive outside selected range"
+			"the list has an entry that is no archive, or is outside --from and --until"
 		);
 		a.validate(false)?;
 	}
@@ -76,7 +76,7 @@ pub(super) async fn run(
 						})
 					})
 			},
-			"one-time catch-up already pinned to another range/list"
+			"this root has already begun a catch-up with another range, or with archives that this list lacks; it can do only one"
 		);
 	}
 	atomic(&ledger, &plan)?;

@@ -81,7 +81,7 @@ impl Children {
 					.split_inclusive('\n')
 					.filter(|line| line.ends_with('\n'))
 					.find_map(|line| {
-						line.strip_prefix("Eddington journal prototype listening on ")
+						line.strip_prefix("Eddington API listening on ")
 							.and_then(|rest| rest.split_whitespace().next())
 					}) {
 					let address: std::net::SocketAddr = address.parse()?;

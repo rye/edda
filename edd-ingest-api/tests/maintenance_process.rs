@@ -137,7 +137,7 @@ async fn api(dir: &Path, url: &str, table: &str) -> Result<Child> {
 		let mut last_line = String::new();
 		while let Some(line) = logs.next_line().await? {
 			if let Some((address, _)) = line
-				.strip_prefix("Eddington journal prototype listening on ")
+				.strip_prefix("Eddington API listening on ")
 				.and_then(|value| value.split_once(' '))
 			{
 				return Ok::<_, anyhow::Error>(address.parse::<std::net::SocketAddr>()?);

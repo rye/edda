@@ -364,7 +364,8 @@ pub async fn run(
 	}
 	ensure!(
 		spool::exists(&config.root)?,
-		"initialize the maintenance root first"
+		"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
+		config.root.display()
 	);
 	let host = tokio::task::spawn_blocking(host).await??;
 	tokio::pin!(shutdown);
@@ -433,7 +434,7 @@ pub async fn run(
 			&& !error.is::<requests::ManualPass>()
 			&& let Err(status) = stored::record_failure(&mut connection, &fence, error).await
 		{
-			eprintln!("Spansh maintenance could not record its failure: {status:#}");
+			eprintln!("warning: the dashboard does not show why the Spansh maintenance failed, because that could not be recorded: {status:#}");
 		}
 		fence.release(&mut connection).await
 	})
@@ -485,7 +486,9 @@ async fn heartbeat(fence: &Fence, url: Option<&str>, connection: Connection) -> 
 				if renewed.elapsed() + RETRY >= ttl {
 					return error.context("Spansh maintenance lease renewal failed until expiry");
 				}
-				eprintln!("Spansh maintenance lease renewal failed; retrying: {error:#}");
+				eprintln!(
+					"warning: the Spansh maintenance lease, which keeps a second `maintain` out, could not be renewed; trying again: {error:#}"
+				);
 				delay = RETRY;
 			}
 		}
@@ -893,7 +896,9 @@ async fn report_received(
 			Err(error) => {
 				connection = None;
 				if !std::mem::replace(&mut is_failing, true) {
-					eprintln!("Cannot show the progress of the download: {error:#}");
+					eprintln!(
+						"warning: the dashboard cannot show the progress of the download: {error:#}"
+					);
 				}
 			}
 		}

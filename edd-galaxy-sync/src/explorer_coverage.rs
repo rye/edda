@@ -150,7 +150,9 @@ pub(crate) async fn snapshot(
 		Ok(Some(spansh)) => data["spansh_coverage"] = spansh,
 		Ok(None) => {}
 		// The tiles are worth publishing without it.
-		Err(error) => eprintln!("Snapshot has no Spansh coverage: {error:#}"),
+		Err(error) => eprintln!(
+			"warning: the map tiles go without the times that the Spansh dumps cover: {error:#}"
+		),
 	}
 	coverage::fit_snapshot(&mut data)?;
 	Ok(data)

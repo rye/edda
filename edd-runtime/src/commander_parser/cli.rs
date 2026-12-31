@@ -3,10 +3,9 @@ use super::{
 	PgConnection, Result, Uuid, Value, authorize, commander_plan_parser_upgrade,
 	commander_setup_parser_upgrade, commander_upgrade_parser,
 };
-use anyhow::ensure;
+use crate::operator_file::read;
 use clap::Subcommand;
-use serde::de::DeserializeOwned;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::path::PathBuf;
 /// A command for changing a commander to a newer parser.
 ///
 /// Each is for an operator, while the server is stopped.
@@ -54,15 +53,6 @@ pub enum Command {
 		plan_file: PathBuf,
 	},
 }
-fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
-	let mut bytes = Vec::new();
-	File::open(path)?.take(16385).read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() <= 16384,
-		"parser operator document exceeds16KiB"
-	);
-	Ok(serde_json::from_slice(&bytes)?)
-}
 /// Runs a command for a parser upgrade, and returns its report.
 ///
 /// `db` is a connection of the operator without an open transaction. If the database
@@ -78,7 +68,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::Setup {
 			archive_dir,
 			limits_file,
-		} => commander_setup_parser_upgrade(db, &archive_dir, &read(limits_file)?).await,
+		} => commander_setup_parser_upgrade(db, &archive_dir, &read(&limits_file)?).await,
 		Command::Plan {
 			archive_dir,
 			limits_file,
@@ -87,7 +77,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			commander_plan_parser_upgrade(
 				db,
 				&archive_dir,
-				&read(limits_file)?,
+				&read(&limits_file)?,
 				Uuid::parse_str(&generation_id)?,
 			)
 			.await?,
@@ -97,7 +87,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			limits_file,
 			plan_file,
 		} => Ok(serde_json::to_value(
-			commander_upgrade_parser(db, &archive_dir, &read(limits_file)?, &read(plan_file)?)
+			commander_upgrade_parser(db, &archive_dir, &read(&limits_file)?, &read(&plan_file)?)
 				.await?,
 		)?),
 	}

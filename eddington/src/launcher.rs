@@ -11,19 +11,22 @@ use std::{
 
 #[derive(Parser)]
 #[command(
-	about = "Launch Eddington's local MCP or event client with explicit development defaults"
+	about = "Start mcp, mcp-preflight or events in a checkout of the Eddington repository, with defaults for an API on this computer"
 )]
 struct Args {
-	/// Repository root; relative token paths and Cargo execution resolve here.
+	/// Folder of the checkout. The client starts there, so paths in its options are relative
+	/// to it.
 	#[arg(long, default_value = ".", global = true)]
 	workspace: PathBuf,
-	/// Deprecated, accepted for compatibility. Components now run in process.
+	/// Has no effect any more. Accepted for older settings.
 	#[arg(long, global = true)]
 	bin_dir: Option<PathBuf>,
-	/// Configuration file for the companion, relative to the selected workspace.
+	/// Settings file for the client, relative to the checkout. Without it, the client looks
+	/// for one itself.
 	#[arg(long, global = true)]
 	config: Option<PathBuf>,
-	/// Shared profile path relative to the selected workspace.
+	/// Shared settings file for the connection to the server, relative to the checkout.
+	/// Without it, eddington.toml if there is one.
 	#[arg(long, global = true)]
 	profile: Option<PathBuf>,
 	#[command(subcommand)]
@@ -32,26 +35,29 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Client {
-	/// MCP JSON-RPC owns stdout; the launcher prints no banner or configuration.
+	/// Let an AI assistant ask Eddington questions, as an MCP server.
 	Mcp {
-		/// Additional client arguments, passed literally to the companion.
+		/// More options for the client, after --. See `eddington mcp --help`.
 		#[arg(last = true, allow_hyphen_values = true)]
 		arguments: Vec<OsString>,
 	},
-	/// Check MCP reader dependencies without starting a transport.
+	/// Check whether the API and the material catalog can be read.
 	McpPreflight {
+		/// More options for the client, after --. See `eddington mcp --help`.
 		#[arg(last = true, allow_hyphen_values = true)]
 		arguments: Vec<OsString>,
 	},
-	/// Terminal event client; speech remains opt-in through --speak.
+	/// Show a commander's live events. Add -- --speak to speak them too, on a Mac.
 	Events {
+		/// More options for the client, after --. See `eddington events --help`.
 		#[arg(last = true, allow_hyphen_values = true)]
 		arguments: Vec<OsString>,
 	},
 }
 
 fn command(args: Args, env: impl Fn(&str) -> Option<OsString>) -> Result<(PathBuf, Vec<OsString>)> {
-	let workspace = std::fs::canonicalize(args.workspace).context("resolve Eddington workspace")?;
+	let workspace =
+		std::fs::canonicalize(args.workspace).context("cannot find the folder of --workspace")?;
 	let preflight = matches!(args.client, Client::McpPreflight { .. });
 	let (package, mut extra, catalog) = match args.client {
 		Client::Mcp { arguments } | Client::McpPreflight { arguments } => {

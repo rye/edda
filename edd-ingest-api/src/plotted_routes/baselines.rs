@@ -51,6 +51,14 @@ struct Worker {
 	galaxy: GalaxyReader,
 }
 
+/// Prints that the kept answers can't be read. The routes are still known without them.
+pub(crate) fn warn_unreadable(error: &anyhow::Error) {
+	eprintln!(
+		"warning: cannot read which systems of the plotted routes were known before, so this is uncertain for all of them: {}",
+		edd_pg_session::safe_cause(error)
+	);
+}
+
 /// Systems of one route that were never looked up.
 struct Pending {
 	route_id: String,
@@ -104,7 +112,10 @@ impl Worker {
 				}
 				match self.fill_now().await {
 					Ok(()) => break,
-					Err(error) => crate::failure::log_cause("route_baseline_unavailable", error),
+					Err(error) => crate::failure::warn(
+						"cannot check which systems of a plotted route were known before",
+						error,
+					),
 				}
 			}
 		}

@@ -63,7 +63,8 @@ async fn start(
 	let address = tokio::time::timeout(Duration::from_secs(8), async {
 		while let Some(line) = lines.next_line().await? {
 			ensure!(!line.contains(TOKEN), "service logged its credential");
-			if let Some(address) = line.strip_prefix("cache_controller development=false bind=") {
+			if let Some(address) = line.strip_prefix("The cache controller is listening on http://")
+			{
 				return Ok::<_, anyhow::Error>(address.to_owned());
 			}
 		}

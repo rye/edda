@@ -25,40 +25,52 @@ use edd_domain::CommanderId;
 use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
-	about = "Eddington MCP bridge over stdio by default; optional authenticated loopback backend for a trusted TLS proxy",
-	after_help = "Use eddington mcp preflight [OPTIONS] to check reader dependencies and exit."
+	about = "Let an AI assistant ask Eddington questions, as an MCP server on standard input and output or over HTTP",
+	after_help = "To only check whether the API and the material catalog can be read, run: eddington mcp preflight [OPTIONS]"
 )]
 pub(crate) struct Args {
 	#[command(flatten)]
 	pub(crate) http_transport: http::Options,
+	/// Address of the Eddington API, as a URL.
 	#[arg(long, default_value = "http://127.0.0.1:8733")]
 	pub(crate) server: String,
+	/// File with the API's reader token.
 	#[arg(long)]
 	pub(crate) token_file: PathBuf,
+	/// Allow an API address that begins with http://. Nothing is encrypted then, not even
+	/// the token.
 	#[arg(long)]
 	pub(crate) allow_insecure_http: bool,
-	/// The commander that a call without a commander argument is about. Needed for
-	/// event delivery if the API has several.
+	/// ID of the commander that a question is about if it names none. Needed for
+	/// --event-state-dir if the API has several commanders.
 	#[arg(long)]
 	pub(crate) commander: Option<CommanderId>,
-	/// Optional retained public catalog; search reports unavailable when omitted.
+	/// PostgreSQL database with the material catalog. Without it, the few
+	/// tools that need it fail, and all others work.
 	#[arg(long, requires = "catalog_user")]
 	pub(crate) catalog_database: Option<String>,
-	/// Restricted SELECT-only PostgreSQL login. Owner/admin roles are refused.
+	/// PostgreSQL login for the material catalog. It must only be able to read. Owners and
+	/// administrators are refused.
 	#[arg(long, requires = "catalog_database")]
 	pub(crate) catalog_user: Option<String>,
-	/// Optional private demand endpoint, authenticated independently of the ingestion API.
+	/// Address of the cache controller, as a URL. An assistant can ask it for more detail
+	/// in the material catalog. Without it, such requests are not passed on.
 	#[arg(long, requires = "demand_token_file")]
 	pub(crate) demand_server: Option<String>,
+	/// File with the token for the cache controller. It must not be the reader token.
 	#[arg(long, requires = "demand_server")]
 	pub(crate) demand_token_file: Option<PathBuf>,
-	/// Retry-key namespace from trusted configuration; controller credential determines authorization.
+	/// Name of this server in its requests to the cache controller, so that a repeated
+	/// request is recognized. It gives no rights.
 	#[arg(long, default_value = "local-mcp")]
 	pub(crate) demand_namespace: String,
+	/// Allow an address of the cache controller that begins with http://, if it is on this
+	/// computer.
 	#[arg(long)]
 	pub(crate) allow_demand_loopback_http: bool,
-	/// Deliver subscribed journal events to webhooks and keep their state here.
-	/// Stdio only. One process can own a directory; a role's tunnel sets this.
+	/// Let assistants subscribe to journal events, which are then sent to the web address
+	/// that they give. This folder keeps the subscriptions, for one server at a time. Not
+	/// with --http-bind. Without it, there are no subscriptions.
 	#[arg(long, conflicts_with = "http_bind")]
 	pub(crate) event_state_dir: Option<PathBuf>,
 	/// File in which a supervising role reads the event stream's state.

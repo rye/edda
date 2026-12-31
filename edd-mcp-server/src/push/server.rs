@@ -99,7 +99,9 @@ impl Service<RoleServer> for EventServer {
 						.map(|value| ServerResult::CustomResult(CustomResult::new(value)))
 						.map_err(|error| {
 							error.downcast::<ErrorData>().unwrap_or_else(|error| {
-								eprintln!("event store failed: {error:#}");
+								eprintln!(
+									"error: cannot carry out a request about event subscriptions: {error:#}"
+								);
 								ErrorData::internal_error(
 									"Internal event error; details withheld",
 									None,

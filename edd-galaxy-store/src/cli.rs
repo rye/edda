@@ -17,9 +17,14 @@ use std::{io::BufReader, path::PathBuf, time::Instant};
 const USAGE: &str = "\
 usage: eddington galaxy-store <command>
 
+Single steps on the tables of the galaxy. The environment variable DATABASE_URL says
+which database they are in, and its login has to own them.
+
   install                   create the schema with its indexes, ready to merge into
   load [workers] [every]    create the tables and fill them from a Spansh dump on
-                            standard input; `every` 100 takes a hundredth of it
+                            standard input. `workers` is how many connections write
+                            at the same time, 4 if left out. `every` 100 takes only a
+                            hundredth of the dump, as a sample
   finish [--expect-batches N] [--database-volume PATH]
                             build the indexes after a load, and value the bodies.
                             With N, the sum of `skipped` and `batches` that the load
@@ -27,9 +32,11 @@ usage: eddington galaxy-store <command>
                             little memory, and checks the result. PATH is on the disk
                             of the server; without it the login must be allowed to
                             read data_directory. Run it again if it is interrupted
-  merge spansh|eddn         merge records or messages from standard input
-  thin [days]               of days that are over for so long, 30 if left out, keep
-                            one price and influence each
+  merge spansh|eddn         merge records of a Spansh dump or EDDN messages from
+                            standard input, one on each line
+  thin [days]               delete old history: of each day that ended more than so
+                            many days ago, 30 if left out, only the last change of
+                            each price and influence stays
   values                    store the values of the bodies that were merged before
                             values were stored; goes on where it stopped
   size                      show the rows and bytes of each table
@@ -123,7 +130,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		["size"] => size(&mut db).await?,
 		_ => bail!("{USAGE}"),
 	}
-	eprintln!("{:.1} s", start.elapsed().as_secs_f64());
+	eprintln!("Done after {:.1} seconds", start.elapsed().as_secs_f64());
 	Ok(())
 }
 
@@ -183,10 +190,43 @@ async fn merge(mut writer: Writer, read: impl Fn(&[u8]) -> Result<Message>) -> R
 	loop {
 		let lines = dump_lines(&mut input, MERGE)?;
 		if lines.is_empty() {
-			println!("{written:?}");
+			print_merged(&written);
 			return Ok(());
 		}
 		written += writer.lines(&lines, &read).await?;
+	}
+}
+
+fn print_merged(written: &Written) {
+	for (what, number) in [
+		("reports merged", written.reports),
+		(
+			"messages held until their system or station is stored",
+			written.held,
+		),
+		(
+			"messages held before, whose system or station is stored now",
+			written.released,
+		),
+		(
+			"held messages deleted, because they were too old or too many",
+			written.expired,
+		),
+		(
+			"messages lost, because their system or station is not stored",
+			written.unplaced,
+		),
+		(
+			"messages left out, because they name the wrong system",
+			written.misplaced,
+		),
+		(
+			"records or messages that could not be read or stored",
+			written.rejected,
+		),
+		("messages of a kind that is not known", written.unknown),
+	] {
+		println!("{number:>12}  {what}");
 	}
 }
 

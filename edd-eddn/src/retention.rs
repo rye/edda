@@ -264,7 +264,9 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 		Ok(Some(ledger)) => (ledger, "available"),
 		Ok(None) => (Ledger::empty()?, "missing"),
 		Err(error) => {
-			eprintln!("outcome ledger unreadable; nothing is eligible: {error:#}");
+			eprintln!(
+				"warning: outcomes.sqlite cannot be read, so no message can be deleted: {error:#}"
+			);
 			(Ledger::empty()?, "unreadable")
 		}
 	};
@@ -275,7 +277,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 		&& kept <= ack
 	{
 		eprintln!(
-			"a running replay still needs the messages from sequence {kept} on; they are kept"
+			"A running replay still needs the messages from sequence {kept} on, so they are kept"
 		);
 		through = kept - 1;
 	}
@@ -793,22 +795,22 @@ impl Retention {
 		if pressure.stuck() && self.warned.is_none_or(|at| at.elapsed() >= WARN_INTERVAL) {
 			self.warned = Some(Instant::now());
 			eprintln!(
-				"WARNING: EDDN spool retention cannot free enough space: {} held bytes in {} messages, \
-				about {} bytes in {untracked} untracked messages and about {} unacknowledged bytes cannot be \
-				deleted automatically; the spool uses {bytes} of {} bytes and capture stops at the quota. \
-				{}{}",
-				pressure.held,
+				"warning: the EDDN spool uses {bytes} of {} bytes, and capture stops when it is full. \
+				These messages cannot be deleted automatically: {} held ones with {} bytes, {untracked} \
+				without a recorded outcome with about {} bytes, and those that are not merged yet with \
+				about {} bytes. {}{}",
+				pressure.quota,
 				totals.held,
+				pressure.held,
 				pressure.untracked,
 				pressure.unacknowledged,
-				pressure.quota,
 				if untracked > 0 {
-					"Run replay --include-projected --apply for the untracked messages. "
+					"Run `eddington galaxy replay --include-projected --apply` for those without a recorded outcome. "
 				} else {
 					""
 				},
 				if totals.held > 0 {
-					"Replay the held messages, or give them up with cleanup --discard-held"
+					"Replay the held ones, or give them up with `eddington galaxy cleanup --discard-held --apply`"
 				} else {
 					""
 				}
@@ -825,15 +827,15 @@ impl Retention {
 		if self.quota != Some(quota) {
 			self.quota = Some(quota);
 			eprintln!(
-				"spool retention: quota {quota} bytes; handled messages are deleted after {} seconds, \
-				or above {} bytes down to {} bytes",
+				"Spool retention: handled messages are deleted after {} seconds, or earlier when the \
+				spool has more than {} bytes, until it is down to {} bytes. Its quota is {quota} bytes",
 				self.policy.age_seconds,
 				quota / 100 * HIGH,
 				quota / 100 * LOW
 			);
 			if let Some(reported) = reported.filter(|&bytes| bytes != configured) {
 				eprintln!(
-					"warning: worker --queue-bytes is {configured} but capture enforces {reported}; using the smaller"
+					"warning: the quota of the spool is {configured} bytes here and {reported} bytes for capture; the smaller one applies. `worker --queue-bytes` and `listen --queue-bytes` should be the same"
 				);
 			}
 		}
@@ -854,9 +856,9 @@ impl Retention {
 		{
 			self.warned_capture = Some(Instant::now());
 			eprintln!(
-				"WARNING: capture has not updated listener.json for {} seconds while the spool uses {bytes} \
-				of {quota} bytes. If it stopped at its quota, worker --queue-bytes is larger than \
-				listen --queue-bytes",
+				"warning: capture has not updated listener.json for {} seconds, and the spool uses {bytes} \
+				of {quota} bytes. Check that capture runs. If it stopped because the spool was full, \
+				`worker --queue-bytes` is larger than `listen --queue-bytes`; give both the same value",
 				age.as_secs()
 			);
 		}
@@ -1003,10 +1005,10 @@ impl Schedule {
 				deleted: 0,
 				next: Next::More,
 				..
-			}) => "every pass ended before it deleted a message".to_owned(),
+			}) => "every attempt ended before it deleted a message".to_owned(),
 			Ok(_) => {
 				let (_, logged) = self.trouble.take()?;
-				return logged.map(|_| "spool retention resumed".into());
+				return logged.map(|_| "Spool retention works again".into());
 			}
 		};
 		let (since, logged) = self.trouble.get_or_insert((now, None));
@@ -1017,7 +1019,7 @@ impl Schedule {
 		due.then(|| {
 			*logged = Some(now);
 			format!(
-				"WARNING: spool retention is not deleting anything, for {} seconds so far, and will retry: {reason}",
+				"warning: spool retention has deleted nothing for {} seconds and will try again: {reason}",
 				now.duration_since(*since).as_secs()
 			)
 		})
@@ -1027,7 +1029,7 @@ impl Schedule {
 		self.deleted += pass.as_ref().map_or(0, |pass| pass.deleted);
 		if self.deleted > 0 && self.logged.is_none_or(|at| at.elapsed() >= LOG_INTERVAL) {
 			eprintln!(
-				"spool retention: removed {} handled messages; longest write lock {} ms",
+				"Spool retention: deleted {} handled messages; it blocked the queue for at most {} ms at a time",
 				self.deleted,
 				longest.as_millis()
 			);
@@ -1086,7 +1088,9 @@ impl Running {
 			.as_ref()
 			.is_none_or(std::thread::JoinHandle::is_finished);
 		if dead && self.started.elapsed() >= REVIVE_INTERVAL {
-			eprintln!("WARNING: spool retention thread died; starting another");
+			eprintln!(
+				"warning: the thread that deletes handled messages from the spool ended unexpectedly; starting another"
+			);
 			*self = Retention::sharing(&self.connections, self.policy).spawn()?;
 		}
 		Ok(())
@@ -1105,7 +1109,9 @@ impl Drop for Running {
 		if let Some(thread) = self.thread.take()
 			&& thread.join().is_err()
 		{
-			eprintln!("warning: spool retention thread panicked");
+			eprintln!(
+				"warning: the thread that deletes handled messages from the spool failed with an internal error"
+			);
 		}
 	}
 }

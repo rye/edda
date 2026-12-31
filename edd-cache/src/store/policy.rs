@@ -11,7 +11,9 @@ pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
 	let row = sqlx::query("SELECT revision,config FROM edda_cache.policy WHERE singleton")
 		.fetch_optional(db)
 		.await?
-		.context("finite cache policy is not configured")?;
+		.context(
+			"there is no cache policy yet; \"eddington catalog cache configure\" stores one",
+		)?;
 	let policy: Policy = serde_json::from_value(row.get("config"))?;
 	policy.validate()?;
 	Ok((policy, row.get("revision")))
@@ -44,18 +46,18 @@ pub async fn configure(
 		let n: i64 = old.get("revision");
 		ensure!(
 			expected_revision == Some(n),
-			"cache policy changed; re-read before configuring"
+			"--expected-revision is not the revision of the present cache policy; \"eddington catalog cache status\" shows that"
 		);
 		let old: Policy = serde_json::from_value(old.get("config"))?;
 		ensure!(
 			old.commander_id == policy.commander_id,
-			"configured commander cannot change in place"
+			"the new cache policy has another commander than the present one, which cannot be changed"
 		);
 		n + 1
 	} else {
 		ensure!(
 			expected_revision.is_none() || expected_revision == Some(0),
-			"cache policy does not exist"
+			"there is no cache policy yet, so leave out --expected-revision"
 		);
 		1
 	};

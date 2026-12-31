@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
 	database::{Connection, Snapshot},
-	failure::{FailureKind, fail, log_cause},
+	failure::{FailureKind, fail, warn},
 	galaxy::{self, Error, error},
 };
 use axum::{Json, http::StatusCode};
@@ -215,8 +215,8 @@ async fn connect(deep: &DeepSearches) -> Result<Connection, End> {
 		))),
 		Ok(Err(cause)) => Err(unavailable(&cause)),
 		Err(_elapsed) => {
-			log_cause(
-				"deep_search_not_connected",
+			warn(
+				"cannot connect to the galaxy database for a deep search",
 				anyhow::anyhow!("the galaxy database didn't answer"),
 			);
 			Err(too_slow())

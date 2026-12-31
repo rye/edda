@@ -30,15 +30,19 @@ impl std::fmt::Debug for TlsConfig {
 	}
 }
 fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
-	let before = std::fs::symlink_metadata(path)?;
+	let name = path.display();
+	let before = std::fs::symlink_metadata(path)
+		.with_context(|| format!("cannot read the TLS file {name}"))?;
 	ensure!(
 		before.is_file() && before.len() > 0 && before.len() <= max as u64,
-		"TLS files must be bounded nonempty regular files"
+		"the TLS file {name} must be a regular file, not a symlink, with 1 to {max} bytes"
 	);
 	#[cfg(not(unix))]
 	{
 		let _ = (path, max, secret);
-		anyhow::bail!("TLS server key file security requires a native platform proof; Unix only");
+		anyhow::bail!(
+			"HTTPS works only on Unix, because the access rights of the key file can't be checked here"
+		);
 	}
 	#[cfg(unix)]
 	{
@@ -49,12 +53,14 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 			before.nlink() == 1
 				&& before.uid() == owner
 				&& before.permissions().mode() & if secret { 0o077 } else { 0o022 } == 0,
-			"TLS files require owned non-linked permissions; server key must be private"
+			"the TLS file {name} must belong to the user that runs the server and have no hard links, and other users may not {} it",
+			if secret { "access" } else { "write to" }
 		);
 		let mut file = OpenOptions::new()
 			.read(true)
 			.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-			.open(path)?;
+			.open(path)
+			.with_context(|| format!("cannot read the TLS file {name}"))?;
 		let opened = file.metadata()?;
 		ensure!(
 			opened.is_file()
@@ -64,7 +70,7 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 				&& opened.mode() == before.mode()
 				&& opened.nlink() == 1
 				&& opened.uid() == before.uid(),
-			"TLS file changed during open"
+			"the TLS file {name} changed while it was opened"
 		);
 		let mut bytes = Vec::new();
 		(&mut file).take(max as u64 + 1).read_to_end(&mut bytes)?;
@@ -76,7 +82,7 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 				&& after.mtime_nsec() == opened.mtime_nsec()
 				&& after.ctime() == opened.ctime()
 				&& after.ctime_nsec() == opened.ctime_nsec(),
-			"TLS file changed during bounded read"
+			"the TLS file {name} changed while it was read"
 		);
 		Ok(bytes)
 	}
@@ -108,20 +114,27 @@ impl TlsConfig {
 		let cert_bytes = read(cert_file, MAX_CERT, false)?;
 		let mut chain = Vec::new();
 		for cert in CertificateDer::pem_slice_iter(&cert_bytes) {
-			let cert = cert.context("invalid TLS certificate PEM")?;
+			let cert = cert.context("the TLS certificate file is not valid PEM")?;
 			ensure!(
 				chain.len() < 8 && cert.as_ref().len() <= 64 * 1024,
-				"TLS certificate chain exceeds bound"
+				"the TLS certificate file may have at most 8 certificates, of at most 64 KiB each"
 			);
 			chain.push(cert);
 		}
-		ensure!(!chain.is_empty(), "TLS certificate chain is empty");
+		ensure!(
+			!chain.is_empty(),
+			"the TLS certificate file has no certificate"
+		);
 		let mut key_bytes = read(key_file, MAX_KEY, true)?;
 		let keys =
 			PrivateKeyDer::pem_slice_iter(&key_bytes).collect::<std::result::Result<Vec<_>, _>>();
 		key_bytes.fill(0);
-		let mut keys = keys.map_err(|_withheld| anyhow::anyhow!("invalid TLS private key PEM"))?;
-		ensure!(keys.len() == 1, "TLS requires exactly one private key");
+		let mut keys =
+			keys.map_err(|_withheld| anyhow::anyhow!("the TLS key file is not valid PEM"))?;
+		ensure!(
+			keys.len() == 1,
+			"the TLS key file must have exactly one private key"
+		);
 		let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
 			rustls::crypto::ring::default_provider(),
 		))
@@ -129,7 +142,7 @@ impl TlsConfig {
 		.context("TLS protocol configuration refused")?
 		.with_no_client_auth()
 		.with_single_cert(chain, keys.remove(0))
-		.context("TLS certificate/private key configuration refused")?;
+		.context("cannot use the TLS certificate with this private key")?;
 		config.alpn_protocols = vec![b"http/1.1".to_vec()];
 		Ok(Self {
 			acceptor: TlsAcceptor::from(Arc::new(config)),

@@ -214,7 +214,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	f.start().await?;
 	let restarted = collect(&f, &source, 2).await?;
 	ensure!(
-		!restarted.contains("sending "),
+		!restarted.contains("Sending "),
 		"collector restart attempted acknowledged-input upload"
 	);
 	ensure!(

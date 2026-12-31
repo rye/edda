@@ -3,7 +3,8 @@
 use crate::{
 	Store,
 	cli::{Args, Interrupt, retry_delay},
-	pairing,
+	count, pairing,
+	recovery::Paused,
 	survey::Survey,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -188,7 +189,14 @@ impl Collector {
 					}
 					Err(error) => {
 						let feed = &mut self.feeds[index];
-						eprintln!("commander {} stopped: {error:#}", feed.name);
+						let name = &feed.name;
+						if error.is::<Paused>() {
+							eprintln!("Commander {name} is left out: {error}");
+						} else {
+							eprintln!(
+								"error: cannot send the journal of commander {name} until the collector is started again: {error:#}"
+							);
+						}
 						feed.standing = Standing::Stopped;
 						self.failure = Some(error);
 					}
@@ -197,7 +205,7 @@ impl Collector {
 			if self.feeds.iter().all(Feed::is_stopped)
 				&& let Some(failure) = self.failure.take()
 			{
-				return Err(failure.context("every commander stopped"));
+				return Err(failure.context("no commander's journal can be sent any more"));
 			}
 			if is_busy {
 				// Continue backfill after draining a bounded spool.
@@ -205,7 +213,7 @@ impl Collector {
 			}
 			if self.args.once {
 				return self.failure.take().map_or(Ok(()), |failure| {
-					Err(failure.context("a commander stopped; the others were sent"))
+					Err(failure.context("not every commander's journal could be sent"))
 				});
 			}
 			let pause = self.pause();
@@ -245,9 +253,14 @@ impl Collector {
 		if self.unnamed != Some(unnamed) {
 			self.unnamed = Some(unnamed);
 			if commanders.is_empty() {
-				eprintln!("no journal file names a commander yet; nothing is sent until one does");
+				eprintln!(
+					"No journal file has the name of a commander yet. Nothing is sent until the game has written one"
+				);
 			} else if unnamed > 0 {
-				eprintln!("{unnamed} journal files name no known commander and are not sent");
+				eprintln!(
+					"The collector does not send {}, because it cannot tell whose journal is in there",
+					count(unnamed, "older journal file")
+				);
 			}
 		}
 		for (id, name) in commanders {
@@ -271,7 +284,9 @@ impl Collector {
 			match opened {
 				Ok(store) => self.feeds.push(Feed::waiting(store, name)),
 				Err(error) => {
-					eprintln!("commander {name} ({id}) stopped: {error:#}");
+					eprintln!(
+						"error: cannot send the journal of commander {name} ({id}) until the collector is started again: {error:#}"
+					);
 					self.failure = Some(error);
 					self.broken.insert(id);
 				}
@@ -313,12 +328,19 @@ impl Collector {
 		let (events, files) = (url("/v1/collector/events")?, url("/v1/collector/files")?);
 		let has_others = self.feeds.len() > 1;
 		let feed = &mut self.feeds[index];
+		// Only if the collector tells commanders apart.
+		let of = if feed.name.is_empty() {
+			String::new()
+		} else {
+			format!(" of commander {}", feed.name)
+		};
 		let store = &mut feed.store;
 		let mut sender = Sender {
 			client: &self.client,
 			token: &self.token,
 			is_paired: self.is_paired,
 			once: self.args.once,
+			of: &of,
 			interrupt: &mut self.interrupt,
 			retry_seconds: &mut feed.retry_seconds,
 		};
@@ -349,7 +371,7 @@ impl Collector {
 				Delivery::Retry => {
 					ensure!(
 						!self.args.once,
-						"companion delivery unavailable; pending snapshot retained"
+						"the server did not take the companion files. They stay on this PC, and the collector sends them again at the next start"
 					);
 					return Ok(Turn::Retry);
 				}
@@ -367,7 +389,7 @@ impl Collector {
 			)?
 		};
 		if captured > 0 {
-			eprintln!("captured {captured} complete journal lines");
+			eprintln!("Read {}{of}", count(captured, "new journal line"));
 		}
 		Ok(match sender.upload_journal(&events, store).await? {
 			Delivery::Interrupted => Turn::Interrupted,
@@ -401,15 +423,20 @@ impl Collector {
 			Ok((status, _)) if is_temporary(status) => {
 				ensure!(
 					!self.args.once,
-					"server returned {status}; nothing was sent"
+					"the server answered {status}. Nothing was sent"
 				);
-				eprintln!("server returned {status}; asking again");
+				eprintln!(
+					"warning: the server answered {status} when asked about commander {}. The collector tries again soon",
+					feed.name
+				);
 				return Ok(Delivery::Retry);
 			}
 			Ok(answered) => answered,
 			Err(error) if self.args.once => return Err(error).context("cannot reach the server"),
 			Err(error) => {
-				eprintln!("server unavailable: {error}");
+				eprintln!(
+					"warning: cannot reach the server: {error}. The collector tries again soon"
+				);
 				return Ok(Delivery::Retry);
 			}
 		};
@@ -428,7 +455,7 @@ impl Collector {
 		let answer: Answer = serde_json::from_slice(&body).context("invalid answer")?;
 		let id = state.commander.as_deref().unwrap_or_default();
 		if let ("accepted", Some(commander)) = (answer.status.as_str(), answer.commander) {
-			eprintln!("sending the journal of commander {} ({id})", feed.name);
+			eprintln!("Sending the journal of commander {} ({id})", feed.name);
 			feed.standing = Standing::Accepted(Some(commander));
 			return Ok(Delivery::Complete);
 		}
@@ -440,10 +467,12 @@ impl Collector {
 			let page = answer.page.as_deref().unwrap_or("the account page");
 			let name = &feed.name;
 			if answer.status == "declined" {
-				eprintln!("commander {name} ({id}) was declined; to accept it, open {page}");
+				eprintln!(
+					"Commander {name} ({id}) was declined, so their journal stays on this PC. To accept them after all, open {page}"
+				);
 			} else {
 				eprintln!(
-					"commander {name} ({id}) is new; its journal stays here until you accept it at {page}"
+					"Commander {name} ({id}) is new. Their journal stays on this PC until you accept them at {page}"
 				);
 			}
 			*last = answer.status;
@@ -509,11 +538,21 @@ struct Sender<'a> {
 	token: &'a str,
 	is_paired: bool,
 	once: bool,
+	/// Ends a message with whose lines these are, or is empty.
+	of: &'a str,
 	interrupt: &'a mut Interrupt,
 	retry_seconds: &'a mut u64,
 }
 
 impl Sender<'_> {
+	/// Says why journal lines have to be sent again. That is an error if the collector
+	/// should run only once.
+	fn keep_lines(&self, problem: &str) -> Result<()> {
+		ensure!(!self.once, "{problem}. They stay on this PC");
+		eprintln!("warning: {problem}. They stay on this PC, and the collector tries again soon");
+		Ok(())
+	}
+
 	async fn upload_companions(&mut self, url: &Url, store: &mut Store) -> Result<Delivery> {
 		let snapshots: Vec<_> = store.state.companion_pending.values().cloned().collect();
 		let mut failed = false;
@@ -534,7 +573,10 @@ impl Sender<'_> {
 							Ok(Some(chunk)) => chunk,
 							Ok(None) => break,
 							Err(_) if self.once => {
-								bail!("companion receipt interrupted; snapshot retained")
+								bail!(
+									"the connection broke before the server confirmed {}. The collector sends it again at the next start",
+									snapshot.name
+								)
 							}
 							Err(_) => {
 								failed = true;
@@ -558,12 +600,13 @@ impl Sender<'_> {
 					);
 					store.acknowledge_companion(&snapshot.name, &snapshot.sha256)?;
 					*self.retry_seconds = 1;
-					eprintln!("companion delivered: {}", snapshot.name);
+					eprintln!("The server has stored {}", snapshot.name);
 				}
 				Ok(response) if !is_temporary(response.status()) => {
 					check_credential(response.status(), self.is_paired)?;
 					bail!(
-						"companion upload returned {}; pending snapshot retained; upgrade server or use --no-companion-files",
+						"the server refused {} ({}). It stays on this PC. Check the server address, the collector ID and the credential. If they are right, update the server, or use --no-companion-files",
+						snapshot.name,
 						response.status()
 					)
 				}
@@ -585,9 +628,10 @@ impl Sender<'_> {
 		while let Some(batch) = store.next_batch()? {
 			let payload = serde_json::to_vec(&batch)?;
 			eprintln!(
-				"sending {} journal records; pending={}",
+				"Sending {} of {}{}",
 				batch.records.len(),
-				store.state.pending.len()
+				count(store.state.pending.len(), "waiting journal line"),
+				self.of
 			);
 			let request = self
 				.client
@@ -602,11 +646,12 @@ impl Sender<'_> {
 			let response = match result {
 				Ok(response) => response,
 				Err(error) if self.once => {
-					return Err(error)
-						.context("delivery failed; pending journal lines remain durable");
+					return Err(error).context("cannot send journal lines. They stay on this PC");
 				}
 				Err(error) => {
-					eprintln!("delivery unavailable; pending lines retained: {error}");
+					self.keep_lines(&format!(
+						"cannot send journal lines, because the server cannot be reached: {error}"
+					))?;
 					network_failed = true;
 					break;
 				}
@@ -614,17 +659,15 @@ impl Sender<'_> {
 			let status = response.status();
 			if !status.is_success() {
 				if is_temporary(status) {
-					ensure!(
-						!self.once,
-						"server returned {status}; pending journal lines remain durable"
-					);
-					eprintln!("server returned {status}; pending lines retained");
+					self.keep_lines(&format!(
+						"the server did not take the journal lines, but answered {status}"
+					))?;
 					network_failed = true;
 					break;
 				}
 				check_credential(status, self.is_paired)?;
 				bail!(
-					"server returned {status}; check enrollment/token/request; pending lines remain durable"
+					"the server refused the journal lines ({status}). They stay on this PC. Check the server address, the collector ID and the credential"
 				);
 			}
 			// Keep response allocation bounded even for a faulty server.
@@ -638,37 +681,38 @@ impl Sender<'_> {
 				let chunk = match chunk {
 					Ok(Some(chunk)) => chunk,
 					Ok(None) => break,
-					Err(_) if self.once => {
-						bail!("receipt interrupted; pending journal lines remain durable")
-					}
 					Err(_) => {
-						eprintln!("receipt unavailable; pending lines retained");
+						self.keep_lines(
+							"the connection broke before the server confirmed the journal lines",
+						)?;
 						network_failed = true;
 						break;
 					}
 				};
 				ensure!(
 					bytes.len() + chunk.len() <= 1024 * 1024,
-					"receipt exceeds 1 MiB; pending lines retained"
+					"the server's answer has more than 1 MiB. The journal lines stay on this PC"
 				);
 				bytes.extend_from_slice(&chunk);
 			}
 			if network_failed {
 				break;
 			}
-			let receipt: BatchReceipt = serde_json::from_slice(&bytes)
-				.context("invalid receipt; pending lines retained")?;
+			let receipt: BatchReceipt = serde_json::from_slice(&bytes).context(
+				"cannot understand the server's answer. The journal lines stay on this PC",
+			)?;
 			if let Err(error) = store.acknowledge(&batch, &receipt) {
 				if !self.once && error.is::<crate::NoProgressReceipt>() {
-					eprintln!("receipt made no progress; pending lines retained");
+					self.keep_lines("the server confirmed none of the journal lines")?;
 					network_failed = true;
 					break;
 				}
 				return Err(error);
 			}
 			eprintln!(
-				"delivery durable through sequence {}; pending={}",
+				"The server has stored all journal lines up to number {}{}. Still waiting to be sent: {}",
 				receipt.received_through,
+				self.of,
 				store.state.pending.len()
 			);
 			*self.retry_seconds = 1;

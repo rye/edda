@@ -3,7 +3,7 @@
 //! Everything here is quick except for writing the files, so callers use it away from the
 //! async threads ([`super::DeepSearches::with`]).
 use super::{Limits, files::Files};
-use crate::failure::log_cause;
+use crate::failure::warn;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use edd_galaxy_search::{Checkpoint, DataVersion, SearchKind};
@@ -241,7 +241,9 @@ impl Book {
 	pub(super) fn open(directory: PathBuf, limits: Limits) -> Result<Self> {
 		let (files, mut all, unreadable) = Files::open(directory)?;
 		if unreadable > 0 {
-			eprintln!("deep_search_files_unreadable count={unreadable}");
+			eprintln!(
+				"warning: deep searches left out, because their files can't be read: {unreadable}"
+			);
 		}
 		all.sort_by_key(|kept| kept.created_at);
 		let mut book = Self {
@@ -296,7 +298,7 @@ impl Book {
 	/// The search stays if its file can't be removed.
 	fn forget(&mut self, id: &str) -> bool {
 		if let Err(cause) = self.files.remove(id) {
-			log_cause("deep_search_storage_unavailable", cause);
+			warn("cannot delete the file of a deep search", cause);
 			return false;
 		}
 		self.waiting.retain(|waiting| waiting != id);
@@ -363,7 +365,7 @@ impl Book {
 			answer: None,
 		};
 		if let Err(cause) = self.files.save(&kept) {
-			log_cause("deep_search_storage_unavailable", cause);
+			warn("cannot save a new deep search, so it was refused", cause);
 			return Err(Refusal::Unavailable);
 		}
 		let job = Job {
@@ -565,7 +567,10 @@ impl Book {
 		if let Some(job) = self.jobs.get(id)
 			&& let Err(cause) = self.files.save(&job.kept)
 		{
-			log_cause("deep_search_storage_unavailable", cause);
+			warn(
+				"cannot save the state of a deep search, so it may be lost when the API stops",
+				cause,
+			);
 		}
 	}
 
@@ -635,7 +640,7 @@ fn milliseconds(time: Duration) -> u64 {
 fn new_id() -> Option<String> {
 	let mut bytes = [0_u8; 16];
 	if let Err(cause) = getrandom::fill(&mut bytes) {
-		log_cause("deep_search_id_unavailable", cause);
+		warn("cannot get random numbers for a deep search", cause);
 		return None;
 	}
 	Some(bytes.iter().fold(String::new(), |mut text, byte| {

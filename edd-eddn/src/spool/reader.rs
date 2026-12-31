@@ -77,7 +77,11 @@ impl Reader {
 			);
 			Ok(Self::Sqlite(connection(&root.join("queue.sqlite"), false)?))
 		} else {
-			ensure!(is_dir(&root.join("queue"))?, "queue unavailable; run init");
+			ensure!(
+				is_dir(&root.join("queue"))?,
+				"there is no EDDN queue in {}; run `eddington galaxy init` for this root first",
+				root.display()
+			);
 			Ok(Self::Legacy(root.into()))
 		}
 	}

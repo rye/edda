@@ -81,25 +81,7 @@ impl Store {
 			"spool cap must be 2..64 MiB"
 		);
 		let paths = journal_files(journal_directory)?;
-		let present: HashSet<&str> = paths.iter().map(|(name, _)| name.as_str()).collect();
-		let unavailable = self
-			.state
-			.files
-			.keys()
-			.filter(|name| !present.contains(name.as_str()))
-			.count();
-		if unavailable > 0 && self.last_unavailable_count != Some(unavailable) {
-			eprintln!(
-				"{unavailable} checkpointed journal files unavailable; checkpoints retained; uncaptured history cannot be verified"
-			);
-		}
-		self.last_unavailable_count = Some(unavailable);
-		// The observation is durable even if no new complete record is captured.
-		// Reappearance clears only current absence, never the historical caveat.
-		for (name, checkpoint) in &mut self.state.files {
-			checkpoint.source_unavailable = !present.contains(name.as_str());
-			checkpoint.source_unavailability_observed |= checkpoint.source_unavailable;
-		}
+		self.observe_present(&paths);
 		let mut captured = 0;
 		for (name, path) in paths {
 			if own
@@ -127,8 +109,11 @@ impl Store {
 				if bytes.is_empty() || !bytes.ends_with(b"\n") {
 					break;
 				}
-				let raw_line = String::from_utf8(bytes)
-					.context("journal line is not UTF-8; cursor preserved")?;
+				let raw_line = String::from_utf8(bytes).with_context(|| {
+					format!(
+						"the journal file {name} has a line that is not UTF-8 text, so the collector cannot send it or what follows"
+					)
+				})?;
 				let record = JournalRecord {
 					sequence: self.state.next_sequence,
 					file_id: cp.file_id.clone(),
@@ -159,7 +144,9 @@ impl Store {
 						self.state.files.remove(&name);
 					}
 					if self.state.pending.is_empty() {
-						bail!("spool cap too small for a captured record and checkpoints");
+						bail!(
+							"--max-spool-bytes is too small for the next journal line. Set a larger value"
+						);
 					}
 					return Ok(captured);
 				}
@@ -172,6 +159,30 @@ impl Store {
 			}
 		}
 		Ok(captured)
+	}
+
+	/// Remembers which files that were read before are gone, and says so if that changed.
+	fn observe_present(&mut self, paths: &[(String, PathBuf)]) {
+		let present: HashSet<&str> = paths.iter().map(|(name, _)| name.as_str()).collect();
+		let unavailable = self
+			.state
+			.files
+			.keys()
+			.filter(|name| !present.contains(name.as_str()))
+			.count();
+		if unavailable > 0 && self.last_unavailable_count != Some(unavailable) {
+			eprintln!(
+				"warning: the journal folder no longer has {} that the collector read earlier. Lines that it had not read yet cannot be sent",
+				crate::count(unavailable, "file")
+			);
+		}
+		self.last_unavailable_count = Some(unavailable);
+		// The observation is durable even if no new complete record is captured.
+		// Reappearance clears only current absence, never the historical caveat.
+		for (name, checkpoint) in &mut self.state.files {
+			checkpoint.source_unavailable = !present.contains(name.as_str());
+			checkpoint.source_unavailability_observed |= checkpoint.source_unavailable;
+		}
 	}
 
 	fn checkpoint_for(&mut self, name: &str, file: &mut File) -> Result<Option<Checkpoint>> {
@@ -214,7 +225,7 @@ impl Store {
 					.expect("checkpoint was just read")
 					.observe_replacement();
 				eprintln!(
-					"journal replacement/truncation detected; preserving pending records and starting a new file generation"
+					"warning: the journal file {name} was replaced or shortened. The collector reads it again from the start. Lines that wait to be sent are kept"
 				);
 				checkpoint = None;
 			}
@@ -307,7 +318,7 @@ pub(super) fn read_line(file: &mut File) -> Result<Vec<u8>> {
 	file.seek(SeekFrom::Current(-buffered))?;
 	ensure!(
 		bytes.len() <= MAX_RECORD_BYTES,
-		"journal line exceeds {MAX_RECORD_BYTES} bytes; cursor preserved"
+		"a journal line has more than {MAX_RECORD_BYTES} bytes, so the collector cannot send it or what follows"
 	);
 	Ok(bytes)
 }

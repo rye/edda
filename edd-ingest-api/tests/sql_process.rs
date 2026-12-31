@@ -354,7 +354,7 @@ impl Fixture {
 					.split_inclusive('\n')
 					.filter(|line| line.ends_with('\n'))
 					.find_map(|line| {
-						line.strip_prefix("Eddington journal prototype listening on ")
+						line.strip_prefix("Eddington API listening on ")
 							.and_then(|rest| rest.split_whitespace().next())
 					}) {
 					return Ok::<_, anyhow::Error>(address.parse::<SocketAddr>()?);

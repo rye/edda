@@ -59,7 +59,9 @@ const CONNECTION: edd_config::Bindings<'static> = edd_config::Bindings {
 };
 
 #[derive(Parser)]
-#[command(about = "Eddington sample PostgreSQL migrations, loading and read-only material search")]
+#[command(
+	about = "Manage and search the material catalog, and manage the journal indexes and backups of commanders"
+)]
 struct Args {
 	/// Target database; defaults to PGDATABASE, then edda-dev.
 	#[arg(long)]
@@ -289,12 +291,16 @@ fn commander_center_value(v: &Value, current: u64) -> Result<(PositionLy, Value)
 
 fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
 	let mut bytes = Vec::new();
-	File::open(path)?
-		.take(MAX_CONTEXT_BYTES as u64 + 1)
-		.read_to_end(&mut bytes)?;
+	File::open(path)
+		.and_then(|file| {
+			file.take(MAX_CONTEXT_BYTES as u64 + 1)
+				.read_to_end(&mut bytes)
+		})
+		.with_context(|| format!("cannot read the center file {}", path.display()))?;
 	ensure!(
 		bytes.len() <= MAX_CONTEXT_BYTES,
-		"center metadata too large"
+		"the center file {} is larger than 1 MiB",
+		path.display()
 	);
 	let v: Value = serde_json::from_slice(&bytes)?;
 	center_file_value(&v, now())
@@ -311,10 +317,10 @@ fn commander_endpoint(
 				anyhow::Error::new(error).context("invalid commander server URL")
 			}
 			ServerUrlError::PrivateComponents => anyhow::anyhow!(
-				"commander server URL must not contain credentials, query or fragment"
+				"--commander-server must be an address without a user name, password, query or fragment"
 			),
 			ServerUrlError::Scheme => anyhow::anyhow!(
-				"commander server requires HTTPS; trusted-LAN HTTP needs --allow-insecure-http"
+				"--commander-server must begin with https://; for HTTP in a trusted network, add --allow-insecure-http"
 			),
 		})?;
 	let mut endpoint = server
@@ -352,10 +358,10 @@ async fn fetch_center(
 		.bearer_auth(token.expose_secret())
 		.send()
 		.await
-		.context("commander context request failed")?;
+		.context("cannot ask the API server where the commander is")?;
 	ensure!(
 		response.status().is_success(),
-		"commander context returned HTTP {}; no response payload logged",
+		"the API server did not say where the commander is, but answered with HTTP {}",
 		response.status()
 	);
 	ensure!(
@@ -379,7 +385,7 @@ fn database_name(configured: Option<&str>) -> Result<&str> {
 	let name = configured.unwrap_or("edda-dev");
 	ensure!(
 		!name.trim().is_empty() && !["postgres", "template0", "template1"].contains(&name),
-		"use a dedicated Eddington database"
+		"the database must be Eddington's own, not postgres, template0 or template1"
 	);
 	Ok(name)
 }
@@ -392,7 +398,7 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 	Ok(url
 		.as_str()
 		.parse::<PgConnectOptions>()?
-		.application_name("edd-sample"))
+		.application_name("edd-catalog-cli"))
 }
 
 /// Runs one command. `command_line` includes the program name.
@@ -488,11 +494,16 @@ async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 					command: edd_ingestion::operator::Command::Register { .. }
 				}
 			),
-		"measured registration requires eddington import-work register with resource options; the catalog CLI alias requires --allow-unmeasured-resources-for-development"
+		"use \"eddington import-work register\", which checks the free disk space; only for development, --allow-unmeasured-resources-for-development allows this command"
 	);
 	let mut db = PgConnection::connect_with(&options)
 		.await
-		.context("connect to dedicated Eddington database")?;
+		.with_context(|| {
+			format!(
+				"cannot connect to the database {}",
+				options.get_database().unwrap_or_default()
+			)
+		})?;
 	let value = execute(&mut db, args.command).await?;
 	println!("{}", serde_json::to_string_pretty(&value)?);
 	Ok(())

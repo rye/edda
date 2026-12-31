@@ -64,7 +64,7 @@ impl Projection {
 pub(crate) async fn writer(mut db: Connection) -> Result<Writer> {
 	ensure!(
 		is_ready(&mut db).await?,
-		"the galaxy schema is not ready; run migrate"
+		"the galaxy tables are missing or out of date; run `eddington galaxy migrate`"
 	);
 	Writer::new(db).await
 }
@@ -217,7 +217,7 @@ fn ledger_entry(
 fn keep_rejected(quarantine: &mut Quarantine, message: &Message, report: &Value) -> Result<()> {
 	if !quarantine.store(message.sequence, &message.payload, report)? {
 		eprintln!(
-			"message {} was rejected; its quarantine copy was skipped so capture is not delayed, and the message stays in the queue",
+			"warning: message {} was rejected and not copied to the quarantine, so that capture does not have to wait; it stays in the queue",
 			message.sequence
 		);
 	}

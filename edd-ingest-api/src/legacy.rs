@@ -549,7 +549,9 @@ impl Store {
 		if !hub.snapshot(crate::event_presentation::snapshot(&self.journal, None)) {
 			// Hub replaces oversized snapshots with an explicit empty/incomplete
 			// state so an old eligibility set cannot survive a departure or DSS.
-			eprintln!("event_feed snapshot_omitted=frame_size_limit");
+			eprintln!(
+				"warning: the list of what the commander can explore is too large for the event feed. Its readers got an empty one, marked as incomplete"
+			);
 		}
 	}
 
@@ -567,9 +569,13 @@ impl Store {
 			for (index, delivered) in hub.publish_record(events).into_iter().enumerate() {
 				if !delivered {
 					if index == 0 {
-						eprintln!("event_feed event_omitted=frame_size_limit");
+						eprintln!(
+							"warning: an event of the journal was too large for the event feed, so its readers did not get it"
+						);
 					} else {
-						eprintln!("event_feed derived_omitted=frame_size_limit");
+						eprintln!(
+							"warning: an event that Eddington made from the journal was too large for the event feed, so its readers did not get it"
+						);
 					}
 				}
 			}

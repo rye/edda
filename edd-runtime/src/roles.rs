@@ -674,7 +674,7 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	ensure!(
 		(database.starts_with("edda-") || database.starts_with("edd-"))
 			|| (database.starts_with("edda_") || database.starts_with("edd_")),
-		"service-role setup requires a dedicated Eddington database"
+		"the name of the database must begin with edda_, edda-, edd_ or edd-"
 	);
 	let previous: Option<Value> = sqlx::query_scalar(
 		"SELECT roles FROM edda_runtime.role_binding WHERE singleton FOR UPDATE",

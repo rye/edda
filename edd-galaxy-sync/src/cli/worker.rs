@@ -13,14 +13,15 @@ pub(crate) struct Args {
 	/// the spool still.
 	#[arg(long)]
 	replay_from: Option<u64>,
-	/// Publish the ACK after this many completed records.
+	/// Save the progress, `ack.json`, after this many messages. After a crash, the messages
+	/// since then are merged again.
 	#[arg(
 		long,
 		default_value_t = checkpoint::Policy::DEFAULT_RECORDS,
 		value_parser = clap::value_parser!(u64).range(1..)
 	)]
 	pub(crate) checkpoint_records: u64,
-	/// Publish the ACK after this many seconds of processing.
+	/// Save the progress after this many seconds of merging, if that comes first.
 	#[arg(
 		long,
 		default_value_t = checkpoint::Policy::DEFAULT_INTERVAL_SECONDS,
@@ -35,7 +36,8 @@ pub(crate) struct Args {
 		value_parser = clap::value_parser!(u64).range(retention::MIN_AGE_SECONDS..)
 	)]
 	retention_age_seconds: u64,
-	/// The spool quota capture enforces; must match `listen --queue-bytes`.
+	/// Most bytes that captured messages may use in the spool. Give the same value as for
+	/// `listen --queue-bytes`.
 	#[arg(
 		long,
 		default_value_t = edd_eddn::DEFAULT_QUEUE_BYTES,
@@ -46,7 +48,7 @@ pub(crate) struct Args {
 	#[arg(long)]
 	no_retention: bool,
 	/// Stop once spool storage has refused every attempt for this many
-	/// seconds. Nothing is acknowledged meanwhile.
+	/// seconds. No progress is saved meanwhile.
 	#[arg(
 		long,
 		default_value_t = retry::DEFAULT_PATIENCE_SECONDS,

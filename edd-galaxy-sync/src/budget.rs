@@ -529,8 +529,9 @@ pub(crate) struct Monitor {
 }
 impl Monitor {
 	pub(crate) fn load(root: &Path) -> Result<Self> {
-		let config: Config =
-			storage::load(&root.join(CONFIG_FILE)).context("configure-budget required")?;
+		let config: Config = storage::load(&root.join(CONFIG_FILE)).context(
+			"this root has no storage budget; run `eddington galaxy configure-budget` first",
+		)?;
 		let limit = config.limit;
 		limit.validate()?;
 		Ok(Self {

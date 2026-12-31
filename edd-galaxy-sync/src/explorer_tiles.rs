@@ -115,7 +115,7 @@ async fn remove_old(wanted: &[i64], delay: Duration, url: Option<&str>) -> Resul
 			.collect();
 		if !numbers.is_empty() {
 			eprintln!(
-				"Nothing was removed. To remove these, rerun with --generations {}",
+				"Nothing was removed. To remove the generations that are listed as removable, run the command again with --generations {}",
 				numbers.join(",")
 			);
 		}
@@ -176,7 +176,7 @@ pub(crate) async fn run(
 			}
 			if !outcome.complete && report["phase"] == "publish" && options.format != FORMAT {
 				if let Some(warning) = report["unscanned_warning"].as_str() {
-					eprintln!("WARNING: {warning}");
+					eprintln!("warning: {warning}");
 				}
 				let generation = report["generation"].as_str().unwrap_or_default();
 				eprintln!(

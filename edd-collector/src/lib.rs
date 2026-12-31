@@ -155,7 +155,7 @@ const MAX_SNAPSHOT_FILES: usize = 256;
 pub struct NoProgressReceipt;
 impl std::fmt::Display for NoProgressReceipt {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("server acknowledged no records; pending data preserved")
+		f.write_str("the server confirmed none of the journal lines. They stay on this PC")
 	}
 }
 impl std::error::Error for NoProgressReceipt {}
@@ -368,6 +368,12 @@ impl std::fmt::Debug for Store {
 			.field("generation", &self.generation)
 			.finish_non_exhaustive()
 	}
+}
+
+/// A number with its noun, such as "1 journal line" or "3 journal lines".
+fn count(number: usize, noun: &str) -> String {
+	let plural = if number == 1 { "" } else { "s" };
+	format!("{number} {noun}{plural}")
 }
 
 fn digest(bytes: &[u8]) -> String {

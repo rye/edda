@@ -327,7 +327,7 @@ pub async fn select_position(
 		.await?;
 	ensure!(
 		catalog_generation(&mut tx).await? == expected_generation,
-		"catalog changed; re-read before coordinate correction"
+		"the catalog has changed since; run get-system again, and use the generation that it shows"
 	);
 	let next_generation = increment_catalog_generation(expected_generation)?;
 	let system: i64 = sqlx::query_scalar(
@@ -383,7 +383,7 @@ pub async fn resume_position_selection(
 		.await?;
 	ensure!(
 		catalog_generation(&mut tx).await? == expected_generation,
-		"catalog changed; re-read before resuming coordinate policy"
+		"the catalog has changed since; run get-system again, and use the generation that it shows"
 	);
 	let next_generation = increment_catalog_generation(expected_generation)?;
 	let system: i64 = sqlx::query_scalar(

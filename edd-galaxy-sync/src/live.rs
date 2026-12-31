@@ -85,7 +85,9 @@ async fn run(
 ) -> Result<()> {
 	let history = async {
 		while let Err(error) = thin(url, once).await {
-			eprintln!("warning: old history was not thinned: {error:#}");
+			eprintln!(
+				"warning: the old history of prices and influence could not be thinned out: {error:#}"
+			);
 			if once {
 				break;
 			}
@@ -138,7 +140,7 @@ async fn messages(
 				return Err(error.context("live messages are not merged"));
 			}
 			eprintln!(
-				"live messages are not merged: {error:#}; trying again in {} s",
+				"warning: live messages are not merged; trying again in {} seconds: {error:#}",
 				RECOVERY.as_secs()
 			);
 			tokio::select! {
@@ -158,7 +160,9 @@ async fn thin(url: Option<&str>, once: bool) -> Result<()> {
 	loop {
 		let deleted = thin_history(&mut db, DAYS_KEPT).await?;
 		if deleted > 0 {
-			eprintln!("galaxy: thinned old history by {deleted} rows");
+			eprintln!(
+				"Thinned out the old history of prices and influence: deleted {deleted} rows"
+			);
 		}
 		if once {
 			return Ok(());

@@ -89,7 +89,9 @@ impl Store {
 				continue;
 			}
 			let Ok(content) = String::from_utf8(bytes) else {
-				eprintln!("companion {name} is not UTF-8; retrying next poll");
+				eprintln!(
+					"warning: {name} is not UTF-8 text at the moment. The collector will look at it again"
+				);
 				continue;
 			};
 			let sha256 = digest(content.as_bytes());
@@ -112,7 +114,9 @@ impl Store {
 				sha256,
 			};
 			if !snapshot.valid() {
-				eprintln!("companion {name} is incomplete/invalid JSON; retrying next poll");
+				eprintln!(
+					"warning: {name} is not valid JSON at the moment, perhaps because the game is still writing it. The collector will look at it again"
+				);
 				continue;
 			}
 			self.state.companion_pending.insert(name.into(), snapshot);
@@ -120,7 +124,7 @@ impl Store {
 				self.state.companion_pending.remove(name);
 				ensure!(
 					!self.state.pending.is_empty() || !self.state.companion_pending.is_empty(),
-					"spool too small for companion {name}"
+					"--max-spool-bytes is too small for {name}. Set a larger value"
 				);
 				break;
 			}

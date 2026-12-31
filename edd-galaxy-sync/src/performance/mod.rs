@@ -63,7 +63,7 @@ impl Collector {
 			Ok(address) => Self(Some(tokio::spawn(supervise(address, timing)))),
 			Err(error) => {
 				eprintln!(
-					"warning: query performance: not collecting: {}",
+					"warning: query performance is not measured: {}",
 					describe(&error)
 				);
 				Self(None)
@@ -77,7 +77,7 @@ impl Collector {
 		if let Some(task) = self.0.as_mut() {
 			task.abort();
 			if timeout(STOP_DEADLINE, task).await.is_err() {
-				eprintln!("warning: query performance: shutdown deadline exceeded");
+				eprintln!("warning: the measuring of query performance did not stop in time");
 			}
 		}
 	}
@@ -105,7 +105,7 @@ enum Blocked {
 impl Blocked {
 	fn message(self) -> &'static str {
 		match self {
-			Self::Migration => "tables missing; run migrate",
+			Self::Migration => "its tables are missing; run `eddington galaxy migrate`",
 			Self::Busy => "another collector is running for this database",
 		}
 	}
@@ -139,7 +139,9 @@ async fn supervise(address: Address, timing: Timing) -> ! {
 		};
 		// One line per change of state, not one per attempt.
 		if reported.as_ref() != Some(&message) {
-			eprintln!("warning: query performance: {message}; will retry");
+			eprintln!(
+				"warning: query performance is not measured, and will be tried again: {message}"
+			);
 			reported = Some(message);
 		}
 		tokio::time::sleep(delay).await;
@@ -175,7 +177,10 @@ pub(crate) async fn collect(url: Option<&str>, window: Duration) -> Result<Value
 		Err(Blocked::Busy) => {
 			return Ok(json!({"collected": false, "reason": Blocked::Busy.message()}));
 		}
-		Err(blocked) => anyhow::bail!("query performance {}", blocked.message()),
+		Err(blocked) => anyhow::bail!(
+			"query performance cannot be measured: {}",
+			blocked.message()
+		),
 	};
 	session.round(None).await?;
 	session

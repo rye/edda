@@ -92,7 +92,7 @@ impl Tiles {
 	pub(super) async fn stop(self) {
 		self.stop.send_replace(true);
 		if let Err(error) = self.task.await {
-			eprintln!("The work on the map tiles ended: {error}");
+			eprintln!("warning: the work on the map tiles ended unexpectedly: {error}");
 		}
 	}
 }
@@ -204,7 +204,9 @@ impl Worker {
 				Err(error) => {
 					self.db = None;
 					if !std::mem::replace(&mut self.is_failing, true) {
-						eprintln!("Map tiles can't be looked after; retrying: {error:#}");
+						eprintln!(
+							"warning: the state of the map tiles cannot be read or written; trying again: {error:#}"
+						);
 					}
 				}
 			}
@@ -274,7 +276,9 @@ impl Worker {
 			let status = status.clone();
 			let saved = tokio::time::timeout(Duration::from_secs(5), self.save(status)).await;
 			if let Ok(Err(error)) = saved {
-				eprintln!("The stop of the map tile build was not recorded: {error:#}");
+				eprintln!(
+					"warning: the dashboard may show the map tile build as running, because its stop could not be recorded: {error:#}"
+				);
 			}
 		}
 	}
@@ -458,7 +462,7 @@ impl Worker {
 				drop(turn);
 				let _ = send.send(result);
 			})?;
-		eprintln!("Map tiles: {job:?} begins");
+		eprintln!("Map tiles: {job} begins");
 		self.running = Some(Running {
 			job,
 			stop,
@@ -505,7 +509,7 @@ impl Worker {
 			}
 			Ok(Done::Ended(is_complete)) => is_complete,
 			Err(error) => {
-				eprintln!("Map tiles: {job:?} failed: {error:#}");
+				eprintln!("warning: map tiles: {job} failed: {error:#}");
 				self.retry_at = Some(Instant::now() + RECHECK);
 				if service::is_other_build(&error) {
 					return;
@@ -543,7 +547,9 @@ impl Worker {
 		let result = async { generations::rollback(self.db().await?, from, to).await }.await;
 		self.back = None;
 		let error = result.err()?;
-		eprintln!("Map tiles: going back from {from} to {to} failed: {error:#}");
+		eprintln!(
+			"warning: map tiles: going back from generation {from} to {to} failed: {error:#}"
+		);
 		// The transaction may be open on it.
 		self.db = None;
 		Some(

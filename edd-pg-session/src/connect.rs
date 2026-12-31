@@ -158,7 +158,7 @@ fn password_from_file(path: &Path, options: &PgConnectOptions) -> Option<String>
 	let metadata = file.metadata().ok()?;
 	if !metadata.is_file() {
 		eprintln!(
-			"WARNING: password file \"{}\" is not a plain file",
+			"warning: the password file {} is not used, because it is not a regular file",
 			path.display()
 		);
 		return None;
@@ -168,7 +168,7 @@ fn password_from_file(path: &Path, options: &PgConnectOptions) -> Option<String>
 		use std::os::unix::fs::PermissionsExt;
 		if metadata.permissions().mode() & 0o077 != 0 {
 			eprintln!(
-				"WARNING: password file \"{}\" has group or world access; permissions should be u=rw (0600) or less",
+				"warning: the password file {} is not used, because other users may access it. Run chmod 600 on it",
 				path.display()
 			);
 			return None;

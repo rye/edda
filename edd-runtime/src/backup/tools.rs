@@ -54,7 +54,7 @@ impl Endpoint {
 		let bin = std::fs::canonicalize(&local.bin_dir)?;
 		ensure!(
 			socket.is_dir() && bin.is_dir(),
-			"local PostgreSQL socket and tool directories required"
+			"--pg-socket-dir and --pg-bin-dir must be directories"
 		);
 		let row=sqlx::query("SELECT pg_catalog.inet_server_addr() IS NULL AS local,pg_catalog.current_database() AS database,session_user::text AS operator,current_user::text AS effective,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system,pg_catalog.current_setting('server_version_num')::integer AS version,pg_catalog.current_setting('port')::integer AS port,pg_catalog.current_setting('unix_socket_directories') AS sockets,pg_catalog.current_setting('data_directory') AS data_directory").fetch_one(&mut *db).await?;
 		ensure!(
@@ -70,7 +70,7 @@ impl Endpoint {
 				&& ((database.starts_with("edda_") || database.starts_with("edd_"))
 					|| (database.starts_with("edda-") || database.starts_with("edd-")))
 				&& name(&operator),
-			"backup requires dedicated Eddington database and bounded operator identity"
+			"the name of the database must begin with edda_, edda-, edd_ or edd-, and the names of the database and of its user can only have letters, digits, _ and -"
 		);
 		ensure!(
 			system.len() <= 20 && system.bytes().all(|b| b.is_ascii_digit()),

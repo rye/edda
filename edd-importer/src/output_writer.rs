@@ -61,7 +61,8 @@ impl<'a> OutputWriter<'a> {
 		self.scanned += 1;
 		ensure!(
 			self.scanned <= self.args.max_systems,
-			"source scan reached configured system limit; no extract published"
+			"the source has more systems than --max-systems allows ({}); no extract was written",
+			self.args.max_systems
 		);
 		if let Some(position) = system.position_ly {
 			self.located += 1;
@@ -75,7 +76,7 @@ impl<'a> OutputWriter<'a> {
 		}
 		if self.scanned.is_multiple_of(10_000) {
 			eprintln!(
-				"scanned={} selected={} bodies={}",
+				"{} systems read, {} selected with {} bodies",
 				self.scanned, self.selected, self.bodies
 			);
 		}
@@ -87,7 +88,8 @@ impl<'a> OutputWriter<'a> {
 		let added = line.len() as u64;
 		ensure!(
 			self.total_bytes() + added <= self.args.max_output_bytes,
-			"extract output byte limit reached; no extract published"
+			"the extract would exceed {} bytes (--max-output-bytes); no extract was written",
+			self.args.max_output_bytes
 		);
 		self.check_reservation(added)?;
 		self.output.write_all(&line)?;
@@ -126,7 +128,7 @@ impl<'a> OutputWriter<'a> {
 		ensure!(
 			self.diagnostic_bytes + added <= limits.max_diagnostic_bytes
 				&& self.total_bytes() + added <= self.args.max_output_bytes,
-			"quarantine/output byte budget reached; no extract published"
+			"the extract, or its list of records that were left out, would get too large (--max-output-bytes, --max-quarantine-bytes); no extract was written"
 		);
 		self.check_reservation(added)?;
 		self.diagnostics

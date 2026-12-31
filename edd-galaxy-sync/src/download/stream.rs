@@ -306,7 +306,9 @@ impl Reconnects {
 				since: received,
 			};
 		}
-		eprintln!("Download interrupted after {received} of {size} bytes: {interruption:#}");
+		eprintln!(
+			"warning: the download was interrupted after {received} of {size} bytes; trying to resume it: {interruption:#}"
+		);
 		let mut reason = anyhow!("too many interruptions");
 		while self.count < RECONNECTS {
 			let wait = wait(self.count, &reason);

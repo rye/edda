@@ -216,7 +216,9 @@ pub(super) async fn batch(
 	let rows = tokio::time::timeout(BATCH_DEADLINE, work)
 		.await
 		.ok()?
-		.map_err(|error| crate::failure::log_cause("eddn_inspector_unavailable", error))
+		.map_err(|error| {
+			crate::failure::warn("cannot read what became of the EDDN messages", error);
+		})
 		.ok()?;
 	// Bounded by PAGE.
 	let returned = i64::try_from(rows.len()).unwrap_or(PAGE);

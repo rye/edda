@@ -214,7 +214,7 @@ impl Import<'_> {
 		}
 		if progress.implausible > 0 {
 			eprintln!(
-				"{} has {} records that cannot be stored, of {}, which were skipped",
+				"warning: skipped records of {} that cannot be stored: {} of {}",
 				self.artifact.url, progress.implausible, progress.ordinal
 			);
 		}
@@ -307,7 +307,10 @@ impl Import<'_> {
 				Classification::Deferred => progress.deferred += 1,
 				Classification::Rejected => {
 					if archive || progress.implausible < SHOWN_DUMP_REASONS {
-						eprintln!("skipped record {n}: {}", reason.unwrap_or_default());
+						eprintln!(
+							"warning: skipped record {n}: {}",
+							reason.unwrap_or_default()
+						);
 					}
 					progress.implausible += 1;
 				}

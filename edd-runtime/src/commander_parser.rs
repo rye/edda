@@ -1,4 +1,29 @@
-//! Explicit audited parser-upgrade operator boundary; never a service handler.
+//! Changes a commander to a newer version of the parser, for an operator.
+//!
+//! The *parser* is the code that understands a journal line. When a new version of
+//! Eddington has a better one, the state of the commander can be computed again with it.
+//! [`edd_commander`] explains the terms, and what each step does. The steps are:
+//!
+//! 1. Stop the server.
+//! 2. [`commander_setup_parser_upgrade`] prepares the database. The two setups of
+//!    [`commander_lifecycle`](crate::commander_lifecycle) must have been done before.
+//! 3. [`edd_commander::new_generation`] and [`edd_commander::replay_generation`] compute the
+//!    state with the new parser.
+//! 4. [`commander_plan_parser_upgrade`] returns a plan for the operator to look at.
+//! 5. [`commander_upgrade_parser`] carries it out. The server then needs the new authority
+//!    in its settings.
+//!
+//! The functions here are those of [`edd_commander`] with one addition: they first check
+//! the roles and their rights with
+//! [`audit_commander_profile`](crate::audit_commander_profile). So use these if the database
+//! was set up with this crate, as it always is with the commands. [`Command`] offers them on
+//! the command line, as `eddington catalog runtime commander parser`.
+//!
+//! Each function needs a connection of the operator without an open transaction. If the
+//! database holds several commanders, choose one before with
+//! [`edd_commander::use_commander`].
+//!
+//! An [example](crate::commander_operator#example) shows the file for `--limits-file`.
 use anyhow::Result;
 use edd_commander::{ParserUpgradeOutcome, ParserUpgradePlan, ParserUpgradeStage, RebindLimits};
 use serde_json::Value;
@@ -13,7 +38,8 @@ async fn authorize(db: &mut PgConnection) -> Result<()> {
 /// Like [`edd_commander::setup_parser_upgrade`], after an audit of the commander's roles.
 ///
 /// # Errors
-/// Returns an error if session checks or parser upgrade setup fail.
+///
+/// Returns an error if the audit fails, or for the reasons of that function.
 pub async fn commander_setup_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -25,7 +51,8 @@ pub async fn commander_setup_parser_upgrade(
 /// Like [`edd_commander::plan_parser_upgrade`], after an audit of the commander's roles.
 ///
 /// # Errors
-/// Returns an error if session checks or parser upgrade planning fail.
+///
+/// Returns an error if the audit fails, or for the reasons of that function.
 pub async fn commander_plan_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -38,7 +65,8 @@ pub async fn commander_plan_parser_upgrade(
 /// Like [`edd_commander::perform_parser_upgrade`], after an audit of the commander's roles.
 ///
 /// # Errors
-/// Returns an error if preflight, replay, or publication of the parser generation fails.
+///
+/// Returns an error if the audit fails, or for the reasons of that function.
 pub async fn commander_upgrade_parser(
 	db: &mut PgConnection,
 	path: &Path,
@@ -52,8 +80,8 @@ pub async fn commander_upgrade_parser(
 /// commander's roles.
 ///
 /// # Errors
-/// Returns an error if preflight, replay, a hook, or publication of the parser generation
-/// fails.
+///
+/// Returns an error if the audit fails, or for the reasons of that function.
 pub async fn commander_upgrade_parser_with_hook<F>(
 	db: &mut PgConnection,
 	path: &Path,

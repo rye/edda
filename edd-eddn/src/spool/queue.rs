@@ -27,10 +27,12 @@ use std::{
 /// failed attempt, looks at its own state and tries again.
 pub(super) const CAPTURE_LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// Payload bytes the spool holds, and how many it may hold.
+/// How full the queue is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
+	/// How many bytes the messages take. The files on the disk are larger.
 	pub bytes: u64,
+	/// How many bytes they can take, from [`Limits::quota`].
 	pub quota: u64,
 }
 
@@ -40,23 +42,27 @@ struct Doubt {
 	checksums: Vec<[u8; 32]>,
 }
 
-/// How much capture may store, in bytes.
+/// How much a [`Queue`] can store, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// The most that the payloads take, with the handled ones that are kept.
+	/// The most that all messages can take, including handled ones that are still kept.
 	pub quota: u64,
 	/// What must stay free on the disk.
 	pub reserve: u64,
 }
 
 impl Limits {
-	/// The disk may fill up.
+	/// Limits only the messages. The disk may fill up.
 	#[must_use]
 	pub const fn quota(quota: u64) -> Self {
 		Self { quota, reserve: 0 }
 	}
 }
 
+/// The writing side of a spool, for the one process that captures messages.
+///
+/// It holds the [`CaptureLock`] for as long as it exists. A [`Listener`](crate::Listener) uses
+/// it as its [`Sink`](crate::Sink).
 pub struct Queue {
 	root: PathBuf,
 	/// `None` until a failed connection could be replaced.

@@ -1,14 +1,32 @@
-//! Deletion of handled messages from the capture spool.
+//! Deletes messages from the queue after they have been handled.
 //!
-//! Two callers share one rule: [`cleanup`], an explicit command, and
-//! [`Retention`], which a long-running worker runs in the background. A message
-//! may be deleted only if it is acknowledged, old enough, inside a recorded
-//! ledger range and not held. Anything that cannot be proven handled stays.
+//! A message is deleted only if it is acknowledged, old enough, has a recorded outcome and is
+//! not held. Anything that cannot be proven handled stays. The one exception is
+//! [`Cleanup::discard_held`]. [`outcomes`](crate::outcomes) explains these terms.
 //!
-//! Every deletion goes through the `writer` module, which keeps storage syncs out
-//! of the write lock that capture needs. Rows are selected, and their pages
-//! read, before a transaction starts; the transaction only deletes by primary key, in batches sized by how
-//! long the last one held the lock.
+//! Messages that stay count toward the quota of the queue too. If they fill it, the listener
+//! stops, so look at why they stay. The background retention warns on stderr long before that.
+//!
+//! There are two ways to use this. [`cleanup`] is for a command that an operator runs.
+//! [`Retention`] is for a worker that runs for a long time: it deletes in the background.
+//!
+//! # When the background retention deletes
+//!
+//! - Handled messages older than [`Policy::age_seconds`] go.
+//! - If the queue uses half of its quota, younger ones go too, oldest first, until it uses 40
+//!   percent. Messages from the last hour stay.
+//! - If it uses 85 percent, messages from the last hour can go too. The listener would soon stop,
+//!   which would lose more.
+//!
+//! If many messages cannot be deleted, the limits of 50 and 40 percent move up.
+//! [`Reservation`](crate::reservation::Reservation) protects the messages that a running replay
+//! still needs, unless the queue is over 85 percent.
+//!
+//! # Making way for the listener
+//!
+//! The listener and the deletion share one write lock, and waiting messages are only in memory.
+//! Every deletion therefore uses short transactions, which do not wait for the disk while they
+//! hold the lock.
 use crate::{
 	connections::Connections,
 	outcomes::{Ledger, Standing},
@@ -27,12 +45,16 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Held by anything that deletes acknowledged messages and by a worker
-/// rewinding its ACK, which therefore exclude each other.
+/// The file whose lock says that somebody deletes messages.
+///
+/// A worker that moves its acknowledgment back takes it too, because it needs messages that
+/// could be deleted otherwise.
 pub const LOCK: &str = "retention.lock";
-/// Handled messages older than this are deleted whatever the usage.
+/// The default for [`Policy::age_seconds`]: one day.
 pub const DEFAULT_AGE_SECONDS: u64 = 86_400;
-/// Younger handled messages are kept unless usage passes `EMERGENCY`.
+/// How long the background retention leaves a handled message at least: one hour.
+///
+/// It does not apply if the queue is nearly full, and it does not apply to [`cleanup`].
 pub const MIN_AGE_SECONDS: u64 = 3_600;
 
 // Percentages of the capture quota.
@@ -154,7 +176,9 @@ impl Deleter {
 	}
 }
 
-/// Take [`LOCK`], waiting for a running retention pass to finish.
+/// Takes [`LOCK`], waiting for a running retention pass to finish.
+///
+/// The lock lasts until the returned file is dropped.
 ///
 /// # Errors
 /// Returns an error if another command keeps the lock.
@@ -192,35 +216,46 @@ fn rows(db: &Connection, after: u64, through: u64, limit: usize) -> Result<Vec<R
 		.collect::<rusqlite::Result<_>>()?)
 }
 
+/// What a [`cleanup`] should delete.
 #[derive(Debug)]
 pub struct Cleanup {
+	/// Only messages that were received at least this long ago.
 	pub older_than_seconds: u64,
+	/// The largest number of messages to delete.
 	pub limit: usize,
+	/// Whether to delete. If it is `false`, `cleanup` only reports what it would do.
 	pub apply: bool,
-	/// Also delete held messages, giving up their replay.
+	/// Also delete held messages. They can then never be used.
 	pub discard_held: bool,
 }
 
+/// What a [`cleanup`] found and did.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct CleanupReport {
 	/// Handled messages old enough to delete, up to the limit.
 	pub eligible: u64,
-	/// Every acknowledged message held for replay, whatever its age.
+	/// All messages that are held, whatever their age.
 	pub held: u64,
-	/// Every retained acknowledged message without a recorded outcome.
+	/// Acknowledged messages without a recorded outcome. They are kept.
 	pub untracked: u64,
-	/// Held messages selected because `--discard-held` was given.
+	/// Held messages that were selected because of [`Cleanup::discard_held`].
 	pub held_selected: u64,
+	/// How many messages were deleted. 0 without [`Cleanup::apply`].
 	pub deleted: u64,
+	/// Whether deleting was asked for, as in [`Cleanup::apply`].
 	pub applied: bool,
 	/// `available`, `missing` or `unreadable`. Nothing is eligible without it.
 	pub ledger: &'static str,
 }
 
-/// Select, and with `apply` delete, acknowledged messages.
+/// Selects messages that can go and deletes them if [`Cleanup::apply`] says so.
+///
+/// It also works on a queue in the earlier format. It keeps the messages that a running replay
+/// still needs.
 ///
 /// # Errors
-/// Returns an error if the queue cannot be read or a deletion fails.
+/// Returns an error if the queue cannot be read, if the ledger or the acknowledgment belongs to
+/// another queue, or if a deletion fails.
 pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 	let _exclusive = options.apply.then(|| exclude(root)).transpose()?;
 	let ack = storage::ack(root)?;
@@ -378,15 +413,22 @@ fn delete_files(root: &Path, sequences: &[u64]) -> Result<u64> {
 	Ok(sequences.len() as u64)
 }
 
+/// How long and how full the background [`Retention`] lets the queue get.
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
-	/// Handled messages older than this are always deleted.
+	/// Handled messages older than this are deleted, in seconds. At least [`MIN_AGE_SECONDS`]
+	/// applies.
 	pub age_seconds: u64,
-	/// The quota capture enforces (`listen --queue-bytes`).
+	/// The quota of the queue in bytes, as in [`Config::queue_bytes`](crate::Config::queue_bytes).
+	///
+	/// It should be the value that the listener uses. If the listener reports a smaller one, that
+	/// one applies.
 	pub quota_bytes: u64,
 }
 
-/// The quota to assume for `configured`, and the one capture reports, if any.
+/// The quota that applies to a worker with this setting, and the one that the listener
+/// reports, if any.
+///
 /// The smaller of the two applies.
 #[must_use]
 pub fn effective_quota(root: &Path, configured: u64) -> (u64, Option<u64>) {
@@ -439,6 +481,7 @@ impl Pressure {
 	}
 }
 
+/// What to do after a [`Pass`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
 	/// Nothing more to delete for now.
@@ -447,15 +490,18 @@ pub enum Next {
 	More,
 	/// The write lock was held too long; try again later.
 	Slow,
-	/// Deliberately did nothing, for this reason.
+	/// The pass did nothing on purpose. The text says why, for example that a cleanup is running.
 	Skipped(&'static str),
 }
 
+/// What one [`Retention::pass`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pass {
+	/// How many messages it deleted.
 	pub deleted: u64,
+	/// Whether and when to call it again.
 	pub next: Next,
-	/// Usage is near the quota.
+	/// Whether the queue is so full that messages from the last hour can go too.
 	pub emergency: bool,
 }
 
@@ -483,7 +529,10 @@ struct Chosen {
 	postponed: Option<(u64, u64)>,
 }
 
-/// Bounded automatic retention for one spool.
+/// Deletes handled messages again and again, a limited number at a time.
+///
+/// A worker makes one with [`sharing`](Self::sharing) and starts it with [`spawn`](Self::spawn).
+/// A program that wants to control the times itself calls [`pass`](Self::pass) instead.
 pub struct Retention {
 	root: PathBuf,
 	policy: Policy,
@@ -519,12 +568,17 @@ impl std::fmt::Debug for Retention {
 }
 
 impl Retention {
+	/// Prepares the retention for a spool, with connections of its own.
+	///
+	/// Nothing is opened or deleted yet.
 	#[must_use]
 	pub fn new(root: &Path, policy: Policy) -> Self {
 		Self::sharing(&Connections::new(root), policy)
 	}
 
-	/// Close these connections together with the others of the process.
+	/// Like [`new`](Self::new), for a process that also uses the queue in other ways.
+	///
+	/// Its connections then close together with the others of the process.
 	#[must_use]
 	pub fn sharing(connections: &Connections, policy: Policy) -> Self {
 		Self {
@@ -550,7 +604,10 @@ impl Retention {
 		self.longest
 	}
 
-	/// Delete at most a fixed number of handled messages.
+	/// Deletes a limited number of handled messages.
+	///
+	/// It checks `stop` between its steps and ends early when that returns `true`. [`Pass::next`]
+	/// says whether there is more to do.
 	///
 	/// # Errors
 	/// Returns an error if the spool or ledger cannot be read or written.

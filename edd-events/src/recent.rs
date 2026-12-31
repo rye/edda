@@ -6,29 +6,73 @@ use std::{collections::VecDeque, sync::Arc};
 pub(crate) const CAPACITY_FRAMES: usize = 256;
 pub(crate) const CAPACITY_BYTES: usize = 1024 * 1024;
 
+/// Recent events from the memory of a [`Hub`](crate::Hub), as [`Hub::recent_page`] returns
+/// them.
+///
+/// [`Hub::recent_page`]: crate::Hub::recent_page
 #[derive(Debug, Deserialize, Serialize)]
 pub struct RecentPage {
+	/// Is `true` in a page from a hub: the live stream itself does not repeat old events.
 	pub live_only_stream: bool,
+	/// How much the hub holds at the moment, whatever the page asked for.
 	pub ring: RingStatus,
+	/// The matching events, oldest first. Each one is a [`StreamMessage::Event`].
 	pub frames: Vec<StreamMessage>,
+	/// The sequence to pass as `after` in the next call.
+	///
+	/// If there are more matching events, it is the sequence of the last event on this page.
+	/// Otherwise it is the newest sequence that the hub has seen, whatever the type of that event.
 	pub next_after: u64,
+	/// Whether more matching events can be read now, starting from [`next_after`](Self::next_after).
+	///
+	/// It is `false` on a page that was asked for without `after`, even if older events exist.
 	pub has_more: bool,
+	/// Set if events after the requested sequence may be missing from this window.
+	///
+	/// `None` if the hub still has everything it has received since then. It is also `None` if no
+	/// `after` was given.
 	pub gap: Option<Gap>,
 }
 
+/// The limits and the contents of the window of recent events in a [`Hub`](crate::Hub).
+///
+/// If either limit is exceeded, the oldest events go first.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct RingStatus {
+	/// The largest number of events that the window holds.
 	pub capacity_frames: usize,
+	/// The largest total size of the events in the window, in bytes of their JSON messages.
 	pub capacity_bytes: usize,
+	/// The number of events in the window now.
 	pub retained: usize,
+	/// The lowest sequence in the window, or `None` if the window is empty.
 	pub oldest_sequence: Option<u64>,
+	/// The highest sequence in the window, or `None` if the window is empty.
 	pub latest_sequence: Option<u64>,
 }
 
+/// Says that a [`RecentPage`] may not continue where the reader stopped.
+///
+/// There are three causes:
+///
+/// - The window does not have all events after the requested sequence. It dropped old ones, or one
+///   was too large for it.
+/// - Records were stored after the requested sequence and before this hub was created.
+/// - The requested sequence is higher than any that this hub has seen.
+///
+/// The reader should then read its state again through the API. Jumps between the sequences of a
+/// page do not mean a gap.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Gap {
+	/// The `after` that the reader asked for.
 	pub requested_after: u64,
+	/// The lowest sequence in the window, or `None` if the window is empty.
 	pub oldest_available: Option<u64>,
+	/// Whether [`requested_after`](Self::requested_after) is higher than any sequence that the hub
+	/// has seen.
+	///
+	/// The page then has no events. This happens for example if the reader kept the sequence of
+	/// another commander. In JSON the field is left out when it is `false`.
 	#[serde(default, skip_serializing_if = "is_false")]
 	pub cursor_ahead: bool,
 }

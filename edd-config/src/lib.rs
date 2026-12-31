@@ -1,4 +1,151 @@
-//! TOML settings mapped to the application's existing, validated CLI.
+//! Lets a configuration file set the command-line options of an Eddington program.
+//!
+//! Each program defines its options with [`clap`]. This crate finds the configuration file,
+//! turns its settings into options, adds them to those of the command line, and lets clap
+//! parse the result. So a setting has the name, the values and the checks of its option.
+//!
+//! It only finds and reads settings. What an option means is up to the program. It does not
+//! open the credential files that a setting names.
+//!
+//! # The shared file
+//!
+//! All programs can share one file, `eddington.toml`. It has two kinds of tables:
+//!
+//! - An *application table*, such as `[edd-ingest-api]`, has the options of one program.
+//! - A *connection table* has settings that several programs need: `[reader]`,
+//!   `[catalog]`, `[demand]` and `[management]`. Each setting in them is a [`Binding`]. A
+//!   program names the bindings that it uses, and gets no others.
+//!
+//! ```toml
+//! [reader]
+//! server = "http://127.0.0.1:8733"
+//! token_file = "secrets/reader.token"
+//! allow_insecure_http = true
+//!
+//! [edd-events-client]
+//! state_dir = "state/events"
+//! events = ["Touchdown", "Docked"]
+//! ```
+//!
+//! In an application table:
+//!
+//! - The key is the name of the option without the dashes in front. `state_dir` and
+//!   `state-dir` are both `--state-dir`.
+//! - A value is a text, an integer, or a list of texts, which are joined with commas. For
+//!   an option without a value, it is `true` or `false`. `false` means that the option is
+//!   not given.
+//! - A relative path starts at the folder of the file, if the key ends in `_file` or
+//!   `_dir`, or is `commander_sql_config`. On the command line and in an environment
+//!   variable, it starts at the working directory.
+//! - Options of a subcommand can't be set, except for those in [`SubcommandBindings`].
+//! - Some programs have further tables inside their own: see [`NestedTable`].
+//!
+//! The tables `[roles]`, `[databases]`, `[peers]` and `[galaxy-maintenance]` may be there
+//! too. This crate does not look into them. Any other table is an error, since this crate
+//! has a fixed list of Eddington's programs. So a new program can have a table of its own
+//! only after its name was added here. An unknown key is an error in a connection table and
+//! in the program's own table. The file must be UTF-8 and at most 64 KiB.
+//!
+//! # Which file is used
+//!
+//! The first of these that has settings for the program:
+//!
+//! 1. The file that `--config PATH` names, or else the variable `EDDINGTON_CONFIG`. It is an
+//!    error if this file does not exist.
+//! 2. The nearest `eddington.toml`, in the working directory or a folder above it. It is
+//!    only looked for if step 1 names no file.
+//! 3. `config.toml` in the working directory, then `<program>/config.toml` below it, such as
+//!    `edd-collector/config.toml`.
+//!
+//! The files of step 3 are *flat*: they have the options of one program, without a table
+//! header. The file of step 1 can be flat too. Without any file, the program has only the
+//! command line and its defaults.
+//!
+//! The connection tables can come from another file, the first of these:
+//!
+//! 1. The file that `--profile PATH` names, or else the variable `EDDINGTON_PROFILE`.
+//! 2. The file that `--config` or `EDDINGTON_CONFIG` names, if it is not flat.
+//! 3. The nearest `eddington.toml`.
+//!
+//! With `--no-config`, no file of either list is used, except for the one that the option
+//! `--profile` names.
+//!
+//! This crate adds the options `--config` and `--no-config` to each program that it parses,
+//! and `--profile` to those that use bindings. They are part of `--help`. The program must
+//! not define them itself.
+//!
+//! # Which value wins
+//!
+//! 1. The option on the command line.
+//! 2. The environment variable of the [`Binding`], if it has one. Other options have no
+//!    variable here.
+//! 3. The program's own settings.
+//! 4. The connection table.
+//! 5. The default of the option.
+//!
+//! # Older names
+//!
+//! Names from earlier versions still work, with a warning on the standard error output:
+//! `edda.toml` for `eddington.toml`, tables and folders that begin with `edda-` instead of
+//! `edd-`, and variables that begin with `EDDA_` instead of `EDDINGTON_`. The short form
+//! `EDD_` works without a warning. If a program finds its settings in
+//! `apps/<program>/config.toml`, it moves the file to `<program>/config.toml`, and says so.
+//!
+//! # Entry points
+//!
+//! - [`parse`] is for a program that has only options of its own.
+//! - [`try_parse_profile_from`] is for a program that also uses connection tables.
+//! - [`try_parse_with_tables_from`] is for one with nested tables.
+//! - [`parse_or_exit`] turns the result of a `try_` function into the usual behavior of a
+//!   program: help or a message, and then the end of the process.
+//! - [`ConnectionSources`] is for a launcher that must know what is configured before it
+//!   starts another program.
+//! - [`shared_application`] and [`discover_shared`] are for programs that parse their
+//!   command line themselves.
+//!
+//! ```
+//! use clap::Parser;
+//! use edd_config::{Bindings, READER_SERVER, READER_TOKEN, try_parse_profile_from};
+//! use std::path::PathBuf;
+//!
+//! #[derive(Parser)]
+//! struct Options {
+//!     #[arg(long)]
+//!     server: String,
+//!     #[arg(long)]
+//!     token_file: PathBuf,
+//!     #[arg(long, default_value_t = 2)]
+//!     poll_seconds: u64,
+//! }
+//!
+//! let folder = tempfile::tempdir()?;
+//! std::fs::write(
+//!     folder.path().join("eddington.toml"),
+//!     "[reader]
+//!     server = 'http://127.0.0.1:8733'
+//!     token_file = 'reader.token'
+//!     [edd-events-client]
+//!     poll_seconds = 10",
+//! )?;
+//!
+//! let options: Options = try_parse_profile_from(
+//!     "edd-events-client",
+//!     folder.path(),
+//!     ["events", "--server=http://127.0.0.1:9000"].map(Into::into),
+//!     Bindings { root: &[READER_SERVER, READER_TOKEN], subcommand: None },
+//!     |_variable| None,
+//! )?;
+//! assert_eq!(options.server, "http://127.0.0.1:9000");
+//! assert_eq!(options.token_file, folder.path().join("reader.token"));
+//! assert_eq!(options.poll_seconds, 10);
+//! # Ok::<(), anyhow::Error>(())
+//! ```
+//!
+//! # Private values in errors
+//!
+//! An error about a file does not quote its values, only a key or a line number. But if a
+//! value has the right type and the option refuses it, the error is a [`clap::Error`], which
+//! does quote it. A program whose errors are read by others must replace it.
 mod legacy;
 mod profile;
 
@@ -16,22 +163,27 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-/// Reads the settings of a program from its arguments and the configuration file.
+/// Reads the settings of a program from its command line and the configuration file.
 ///
-/// It exits the process for invalid arguments and for requests like `--help`.
+/// `application` is the name of its table in the shared file, such as `edd-collector`. The
+/// program does not get the connection tables.
+///
+/// It ends the process for `--help` and `--version`, and with a message if the options are
+/// invalid, whether they come from the command line or the file.
 ///
 /// # Errors
 ///
-/// Returns an error if the configuration file cannot be read or is invalid.
+/// Returns an error if a file that was named does not exist, or the file that is used can't
+/// be read, is not valid TOML, or has an unknown key or a value of the wrong type.
 pub fn parse<T: Parser>(application: &str) -> Result<T> {
 	parse_or_exit(try_parse_from(application, std::env::args_os()))
 }
 
-/// Like [`parse`], for the given arguments.
+/// Like [`parse`], for the given arguments. The first one is the name of the program.
 ///
 /// # Errors
 ///
-/// Returns an error if the configuration file cannot be read or is invalid.
+/// Returns the same errors as [`parse`], and one if `input` is empty.
 pub fn parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
@@ -39,10 +191,14 @@ pub fn parse_from<T: Parser>(
 	parse_or_exit(try_parse_from(application, input))
 }
 
-/// Exits the process for an error of the command-line parser, and returns any other result.
+/// Ends the process if the result is a [`clap::Error`], and returns any other result.
+///
+/// Clap also uses errors for `--help` and `--version`. These are printed to the standard
+/// output, and the process ends with status 0. A real error goes to the standard error
+/// output, and the status is 2.
 ///
 /// # Errors
-/// Returns errors other than command-line parser errors, which exit the process.
+/// Returns every other error unchanged.
 pub fn parse_or_exit<T>(parsed: Result<T>) -> Result<T> {
 	parsed.map_err(|error| match error.downcast::<clap::Error>() {
 		Ok(clap) => clap.exit(),
@@ -50,12 +206,15 @@ pub fn parse_or_exit<T>(parsed: Result<T>) -> Result<T> {
 	})
 }
 
-/// Resolve the same configuration while letting callers redact parser errors.
+/// Like [`parse_from`], but never ends the process.
+///
+/// Use it if a message of the parser must not be printed as it is, since it can quote a
+/// value.
 ///
 /// # Errors
 ///
-/// Returns an error if command-line or TOML configuration is invalid, or the configuration
-/// file cannot be read.
+/// Returns the same errors as [`parse_from`]. Invalid options are a [`clap::Error`] inside
+/// the [`anyhow::Error`], and so are requests for help and for the version.
 pub fn try_parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
@@ -65,7 +224,10 @@ pub fn try_parse_from<T: Parser>(
 	})
 }
 
-/// An optional table inside an application's own table.
+/// A table inside the program's own table, such as `[edd-ingest-api.eddn]`.
+///
+/// It is for settings that are not options of the command line.
+/// [`try_parse_with_tables_from`] finds it, and [`decode`](Self::decode) reads it.
 #[derive(Debug)]
 pub struct NestedTable<'a> {
 	name: &'a str,
@@ -73,19 +235,27 @@ pub struct NestedTable<'a> {
 }
 
 impl NestedTable<'_> {
-	/// The table's settings, and the directory of the file they came from.
+	/// The settings of the table, and the folder of the file that they come from.
+	///
+	/// Returns `None` if the program's settings have no such table. Relative paths in it are
+	/// not resolved: join them to the folder.
 	///
 	/// # Errors
-	/// Returns an error that names the table, but no value, if a setting is invalid.
+	/// Returns an error if it is not a table or does not fit `C`. The message names the
+	/// table, but neither the setting nor its value.
 	pub fn decode<C: serde::de::DeserializeOwned>(self) -> Result<Option<(C, PathBuf)>> {
 		decode_table(self.name, self.found)
 	}
 }
 
-/// Reads optional nested tables from the same configuration as the CLI.
+/// Like [`try_parse_from`], for a program that has tables inside its own.
+///
+/// `names` are the names of these tables without that of the program, such as `eddn`. The
+/// result has one [`NestedTable`] for each, in the same order, whether it exists or not.
 ///
 /// # Errors
-/// Returns an error if the command line or configuration is invalid.
+/// Returns the same errors as [`try_parse_from`]. A nested table that is not in `names` is
+/// an unknown key. Mistakes inside the named tables are found by [`NestedTable::decode`].
 pub fn try_parse_with_tables_from<'a, T: Parser, const N: usize>(
 	application: &str,
 	names: [&'a str; N],
@@ -103,11 +273,19 @@ pub fn try_parse_with_tables_from<'a, T: Parser, const N: usize>(
 	Ok((args, tables))
 }
 
-/// Read an application's settings from the shared file alone, for a host without
-/// configuration files of its own. Also returns the path of the shared file.
+/// Reads one application table of the shared file as it is, without a command line.
+///
+/// Use it to look at the settings of another program. The file is the one that `config`
+/// names, or else the variable `EDDINGTON_CONFIG`, or else the nearest one, as
+/// [`discover_shared`] finds it from the working directory. A flat file is not accepted.
+///
+/// Returns the path of the file, and the table without any changes: its keys are not checked
+/// and its paths are not resolved. The result is `None` if there is no shared file, or it
+/// has no table for `application`.
 ///
 /// # Errors
-/// Returns an error if the shared file cannot be looked for, read or decoded.
+/// Returns an error if a file that was named does not exist, or if the file can't be read or
+/// is not a valid shared file.
 pub fn shared_application(
 	application: &str,
 	config: Option<&Path>,
@@ -127,10 +305,17 @@ pub fn shared_application(
 	Ok(document.take_application(application))
 }
 
-/// Read a shared application table for a host whose existing CLI is parsed separately.
+/// Reads one nested table of the shared file, for a program that parses its command line
+/// without this crate.
+///
+/// The file is chosen as for [`shared_application`]. `table` is the name of the nested table
+/// alone. Returns its settings and the folder of the file, like [`NestedTable::decode`], or
+/// `None` if the file, the application table or the nested table is missing.
 ///
 /// # Errors
-/// Returns an error if the shared file or selected table cannot be read or decoded.
+/// Returns the errors of [`shared_application`], and one if the nested table does not fit
+/// `C`. It is also an error if the application table has other keys. The program does not
+/// read them, and otherwise nobody would notice.
 pub fn shared_application_table<C: serde::de::DeserializeOwned>(
 	application: &str,
 	table: &str,
@@ -163,24 +348,48 @@ fn decode_table<C: serde::de::DeserializeOwned>(
 		.transpose()
 }
 
+/// Connection settings that only one subcommand of a program has options for.
+///
+/// They can also be in the program's own table, like its other options. If another
+/// subcommand is called, or [`opt_out_flag`](Self::opt_out_flag) is given, these settings are
+/// ignored wherever they are, except on the command line.
 #[derive(Debug)]
 pub struct SubcommandBindings<'a> {
+	/// The subcommand, as it is typed. Parsing panics if the program does not have it.
 	pub name: &'a str,
+	/// The settings, for options of the subcommand.
 	pub bindings: &'a [Binding],
-	/// An explicit flag that selects an alternative to the configured options.
+	/// An option that says that the connection is not needed, without its dashes.
+	///
+	/// For example, a search around a commander asks a server for their position. With an
+	/// option that names a file with the position, it must not demand a server.
 	pub opt_out_flag: &'a str,
 }
 
+/// The connection settings that a program uses.
+///
+/// Each must have an option in the program with the name [`Binding::flag`]. The default
+/// value has none.
 #[derive(Debug, Default)]
 pub struct Bindings<'a> {
+	/// Those for options of the program itself, given before a subcommand.
 	pub root: &'a [Binding],
+	/// Those for options of one subcommand, if there are any.
 	pub subcommand: Option<SubcommandBindings<'a>>,
 }
 
-/// Reads settings with the connections of a profile, and never exits the process.
+/// Like [`try_parse_from`], for a program that also uses the connection tables.
+///
+/// - `directory` takes the place of the working directory in the search for files. An empty
+///   path is the working directory itself. Relative paths in options are not changed.
+/// - `bindings` are the connection settings that the program wants.
+/// - `env` looks up an environment variable. Programs pass [`std::env::var_os`], and tests a
+///   function of their own. It is also asked for the
+///   [older names](crate#older-names).
 ///
 /// # Errors
-/// Returns an error for invalid arguments, configuration, or profile settings.
+/// Returns the same errors as [`try_parse_from`], and one if a connection table is invalid
+/// or a file that `--profile` or `EDDINGTON_PROFILE` names does not exist.
 pub fn try_parse_profile_from<T: Parser>(
 	application: &str,
 	directory: &Path,
@@ -191,6 +400,18 @@ pub fn try_parse_profile_from<T: Parser>(
 	parse_settings(application, directory, input, Some(bindings), &mut [], env)
 }
 
+/// Whether the arguments ask for help or the version, so that nothing else is done.
+///
+/// It looks for `--help`, `-h`, `--version` and `-V` before a `--`. A program can use it to
+/// skip preparations that could fail, since reading the options does not read any file in
+/// this case.
+///
+/// ```
+/// use edd_config::help_requested;
+///
+/// assert!(help_requested(&["program".into(), "search".into(), "--help".into()]));
+/// assert!(!help_requested(&["program".into(), "--".into(), "--help".into()]));
+/// ```
 #[must_use]
 pub fn help_requested(args: &[OsString]) -> bool {
 	args.iter()
@@ -303,10 +524,18 @@ impl ConfigFiles {
 	}
 }
 
-/// Find the nearest shared configuration, preferring the new name at each level.
+/// Finds the shared configuration file that is nearest to a folder.
+///
+/// It looks for `eddington.toml` in `directory` and then in each folder above it. An empty
+/// path is the working directory. In each folder it also accepts the older name `edda.toml`,
+/// with a warning on the standard error output. The file is not read. `None` means that
+/// there is none.
+///
+/// It does not look at the variable `EDDINGTON_CONFIG`.
 ///
 /// # Errors
-/// Returns an error if discovery encounters an inaccessible path.
+/// Returns an error if it can't tell whether a file exists, for example because a folder
+/// can't be accessed.
 pub fn discover_shared(directory: &Path) -> Result<Option<PathBuf>> {
 	let directory = std::path::absolute(if directory.as_os_str().is_empty() {
 		Path::new(".")
@@ -332,7 +561,11 @@ fn exists(path: &Path) -> Result<bool> {
 		.with_context(|| format!("cannot look for {}", path.display()))
 }
 
-/// Select the existing state tree without copying or creating anything.
+/// The name of the folder for credentials and state inside `base`: `.eddington`.
+///
+/// If only the older folder `.edda` exists there, it returns that name instead, with a
+/// warning on the standard error output. It creates nothing. The result is the name alone,
+/// so join it to `base` yourself.
 #[must_use]
 pub fn state_root(base: &Path) -> &'static str {
 	if matches!(base.join(".eddington").try_exists(), Ok(false)) && base.join(".edda").is_dir() {
@@ -355,7 +588,12 @@ fn lookup(key: &str, env: &impl Fn(&str) -> Option<OsString>) -> Option<OsString
 	})
 }
 
-/// Resolve a canonical environment variable and its transition aliases.
+/// Reads an environment variable of Eddington, also under its older names.
+///
+/// `key` is the present name, which begins with `EDDINGTON_`. If it is not set, the names
+/// that begin with `EDD_` and `EDDA_` are tried, the last with a warning on the standard
+/// error output. A key without that beginning has no other names. A variable that is set to
+/// an empty text counts as set.
 #[must_use]
 pub fn environment(key: &str) -> Option<OsString> {
 	lookup(key, &|name| std::env::var_os(name))
@@ -381,9 +619,12 @@ fn parse_config_table(source: &str, label: &str) -> Result<toml::Table> {
 
 /// Parses a TOML document that can hold private values.
 ///
+/// `label` says in an error which document it is, such as `peer configuration`.
+///
 /// # Errors
-/// Returns an error that names the document and the line, but never quotes the
-/// text as TOML's own message does.
+/// Returns an error with the label, and the line if it is known, for example
+/// `invalid peer configuration at line 3`. The message of the TOML parser would quote the
+/// text. It is left out, so the error does not say what is wrong.
 pub fn parse_private_toml<C: serde::de::DeserializeOwned>(source: &str, label: &str) -> Result<C> {
 	toml::from_str(source).map_err(|error| invalid_toml(source, label, error.span()))
 }

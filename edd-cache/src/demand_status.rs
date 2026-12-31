@@ -6,6 +6,10 @@ use sqlx::{Connection, PgConnection, Row};
 
 /// Reads the status of one demand of the caller.
 ///
+/// A demand of another caller or commander is reported as not found. The call changes nothing in
+/// the database. A demand whose time is over is reported as expired even if no
+/// [`tick`](crate::tick) has marked it yet.
+///
 /// # Errors
 /// Returns an error for an invalid demand identifier, invalid status data, or a database
 /// failure.

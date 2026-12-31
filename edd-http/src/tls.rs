@@ -10,6 +10,13 @@ use tokio_rustls::{
 };
 const MAX_CERT: usize = 256 * 1024;
 const MAX_KEY: usize = 64 * 1024;
+/// The certificate and private key of an HTTPS server, for
+/// [`serve_transport`](crate::serve_transport).
+///
+/// The files are read once, by [`TlsConfig::load`]. After a certificate was renewed, the
+/// server needs a new `TlsConfig`, so it has to be started again.
+///
+/// Clients are not asked for a certificate. The `{:?}` output leaves out the key.
 #[derive(Clone)]
 pub struct TlsConfig {
 	pub(crate) acceptor: TlsAcceptor,
@@ -75,11 +82,24 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 	}
 }
 impl TlsConfig {
-	/// Reads a certificate chain and its private key for TLS.
+	/// Reads a certificate and its private key from two PEM files.
+	///
+	/// - `cert_file` has the certificate of the server first, then those that link it to an
+	///   authority that the clients trust: at most 8 certificates and 256 KiB.
+	/// - `key_file` has exactly one private key, unencrypted, in at most 64 KiB.
+	/// - `handshake_timeout` is how long a client may take to set up the encrypted
+	///   connection: more than zero and at most 30 seconds.
+	///
+	/// Both must be regular files, not symbolic links, with no further hard link, and belong
+	/// to the user that runs the server. Nobody else may write to the certificate or have
+	/// any access to the key.
+	///
+	/// It does not check whether the certificate has expired or which name it is for.
 	///
 	/// # Errors
-	/// Returns an error for invalid TLS timeouts or unreadable, unsafe, oversized, or invalid
-	/// certificate and key files.
+	/// Returns an error if the timeout or a file breaks one of these rules, a file can't be
+	/// read or changes meanwhile, or the key does not belong to the certificate. It also
+	/// returns one on systems other than Unix, where the access rights can't be checked.
 	pub fn load(cert_file: &Path, key_file: &Path, handshake_timeout: Duration) -> Result<Self> {
 		ensure!(
 			!handshake_timeout.is_zero() && handshake_timeout <= Duration::from_secs(30),

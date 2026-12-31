@@ -4,9 +4,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// A message that a listener has received and is about to store.
+///
+/// A [`Sink`](crate::Sink) gets these. The sequence is not known yet.
 pub struct Record {
 	payload: Vec<u8>,
 	checksum: [u8; 32],
+	/// When the message was received, by the clock of the listener. The queue keeps whole seconds.
 	pub captured_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -35,23 +39,25 @@ impl Record {
 		})
 	}
 
-	/// The encoded JSON line stored in SQLite and covered by the checksum.
+	/// The message as one line of JSON, with a line break at the end.
 	#[must_use]
 	pub fn payload(&self) -> &[u8] {
 		&self.payload
 	}
 
+	/// The SHA-256 checksum of [`payload`](Self::payload).
 	#[must_use]
 	pub fn checksum(&self) -> &[u8; 32] {
 		&self.checksum
 	}
 
-	/// Unix timestamp in seconds at receive time.
+	/// When the message was received, in Unix seconds.
 	#[must_use]
 	pub fn captured_at(&self) -> i64 {
 		self.captured_at.timestamp()
 	}
 
+	/// The size of [`payload`](Self::payload) in bytes.
 	#[must_use]
 	pub fn payload_len(&self) -> usize {
 		self.payload.len()

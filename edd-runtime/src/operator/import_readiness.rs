@@ -7,15 +7,19 @@ use sqlx::{Connection, PgConnection};
 // The ingestion SQL port accepts byte growth in [0, 1 TiB] for each resource.
 const MAX_GROWTH_BYTES: u64 = 1 << 40;
 
+/// How much an import is expected to add, for the command `import-readiness`.
+///
+/// The options `--database-growth-bytes`, `--source-growth-bytes` and `--staging-growth-bytes` are
+/// all required, each from 0 bytes to 1 TiB. They are estimates of the operator.
 #[derive(Debug, clap::Args, Serialize)]
 pub struct ImportGrowth {
-	/// Projected additional database bytes, including estimated index growth.
+	/// The bytes that the import will add to the database, including its indexes.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(..=MAX_GROWTH_BYTES))]
 	database_growth_bytes: u64,
-	/// Projected additional bytes under the source root.
+	/// The bytes that it will add in the folder for finished source files.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(..=MAX_GROWTH_BYTES))]
 	source_growth_bytes: u64,
-	/// Projected additional bytes under the staging root.
+	/// The bytes that it will add in the folder for unfinished files.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(..=MAX_GROWTH_BYTES))]
 	staging_growth_bytes: u64,
 }

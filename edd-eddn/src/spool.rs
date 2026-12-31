@@ -1,5 +1,42 @@
-//! Durable indexed capture spool. SQLite WAL/FULL commits replace per-message
-//! files; source payloads and sequence numbers survive migration unchanged.
+//! The queue on disk, in which messages wait for the worker.
+//!
+//! The spool is a directory. Its queue is the SQLite database `queue.sqlite`. The [crate
+//! page](crate) lists the other files.
+//!
+//! - One listener writes, with a [`Queue`]. The [`CaptureLock`] makes sure that there is only
+//!   one.
+//! - Any number of programs read, with a [`Reader`].
+//! - [`retention`](crate::retention) deletes.
+//!
+//! Each message has a **sequence**, a number that starts at 1 and grows by one with each stored
+//! message. A message keeps its number. Deleted messages leave holes, so a hole does not mean
+//! that EDDN lost something.
+//!
+//! Call [`initialize`] once before the first capture. A queue in the earlier format has a file
+//! for each message in the folder `queue`. A [`Reader`] can still read it. Before a listener can
+//! use such a spool, `scripts/galaxy-queue-migrate.py` has to convert it.
+//!
+//! ```
+//! use edd_eddn::spool::{self, Limits, Queue, Reader, Record};
+//! use std::time::{Duration, UNIX_EPOCH};
+//!
+//! # let directory = tempfile::tempdir()?;
+//! # let root = directory.path();
+//! spool::initialize(root)?;
+//!
+//! // A listener does this part.
+//! let mut queue = Queue::open(root, Limits::quota(1024 * 1024))?;
+//! let report = serde_json::json!({"$schemaRef": "https://example.test/schema/1"});
+//! let received_at = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+//! queue.push_batch(&[Record::encode(&report, received_at)?])?;
+//!
+//! // The worker does this part. Nothing has been acknowledged yet.
+//! let reader = Reader::open(root)?;
+//! let message = reader.message(1)?.expect("the first message has the sequence 1");
+//! assert_eq!(message.captured_at, 1_800_000_000);
+//! assert_eq!(serde_json::from_slice::<serde_json::Value>(&message.payload)?, report);
+//! # Ok::<(), anyhow::Error>(())
+//! ```
 mod lock;
 mod message;
 mod queue;
@@ -56,9 +93,12 @@ fn ready(root: &Path) -> Result<()> {
 
 /// Creates the queue of a spool, or leaves one that is there in the current format.
 ///
+/// The directory must exist. If the spool has an acknowledgment, the numbers of new messages
+/// start after it.
+///
 /// # Errors
-/// Returns an error if there is a legacy queue, or the spool database or its format marker
-/// cannot be initialized.
+/// Returns an error if there is a queue in the [earlier format](self), or if the files cannot be
+/// created.
 pub fn initialize(root: &Path) -> Result<()> {
 	ready(root)?;
 	ensure!(

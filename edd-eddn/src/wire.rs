@@ -1,7 +1,10 @@
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
-/// Decompresses an EDDN message of at most `max` bytes, and reads its JSON.
+/// Decompresses an EDDN message, and reads its JSON.
+///
+/// EDDN sends JSON compressed with zlib. `max` limits the size of the decompressed text in
+/// bytes.
 ///
 /// # Errors
 /// Returns an error if the compressed data, decoded size, or decoded JSON is invalid.

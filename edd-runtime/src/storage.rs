@@ -4,10 +4,26 @@ use edd_catalog::ResourceCounts;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 
-/// Reports the size of the database and its tables as JSON, with exact counts on request.
+/// Reports how much space the database and its tables take.
+///
+/// This is for an operator. It changes nothing, and needs a connection without an open
+/// transaction. The report has, for example,
+///
+/// - `database_bytes`: the size of the whole database,
+/// - `relations`: the tables of the schemas that this crate handles, with the bytes of the
+///   table, of its indexes and of both,
+/// - `unattributed_database_bytes`: everything else in the database,
+/// - `measurement_caveats`: sentences that say what the numbers do not tell.
+///
+/// `estimated_rows` of a table is PostgreSQL's own estimate. It can be out of date, and is
+/// `null` if there is none. If `exact_catalog_counts` is `true`, the function counts the
+/// systems, bodies and other entries of the catalog, and computes the bytes for each.
+/// Otherwise these fields are `null`.
 ///
 /// # Errors
-/// Returns an error if storage counters or optional exact catalog counts cannot be queried.
+///
+/// Returns an error if a transaction is open, if the database cannot be read, or if a
+/// query takes longer than 5 seconds. Exact counts can take that long in a large catalog.
 pub async fn storage(db: &mut PgConnection, exact_catalog_counts: bool) -> Result<Value> {
 	edd_pg_session::ensure_idle_connection(db)
 		.await

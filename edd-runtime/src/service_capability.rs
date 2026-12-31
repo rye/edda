@@ -2,12 +2,19 @@ use crate::RoleSet;
 use serde::Serialize;
 use std::fmt;
 
-/// What a service login is allowed to do. Each one is a role in the [`RoleSet`].
+/// What the login of a service may do with the public data.
+///
+/// Each capability is a role in the [`RoleSet`]. [`authorize_login`](crate::authorize_login)
+/// makes a login a member of it. For the private data of a commander, see
+/// [`CommanderCapability`](crate::CommanderCapability).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceCapability {
+	/// For the cache controller, which decides what data is fetched and kept.
 	Cache,
+	/// For the import worker, which writes fetched data into the catalog.
 	Importer,
+	/// For programs that only read the public catalog.
 	Reader,
 }
 

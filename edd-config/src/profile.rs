@@ -5,10 +5,20 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+/// A connection setting: a key in a connection table, and the option that it is for.
+///
+/// Several programs need the same connection, for example to the Eddington API. With a
+/// binding, it is configured once, as [the crate documentation](crate#the-shared-file)
+/// shows. The constants of this crate are all the bindings there are. A program passes
+/// those that it uses in its [`Bindings`](crate::Bindings).
+///
+/// Some also have an environment variable, which wins over the file. The descriptions of
+/// the constants name it, together with the default name of the option.
 #[derive(Debug, Clone, Copy)]
 pub struct Binding {
 	section: &'static str,
 	key: &'static str,
+	/// The name of the option in the program, without its dashes.
 	pub flag: &'static str,
 	environment: Option<&'static str>,
 	boolean: bool,
@@ -35,6 +45,17 @@ impl Binding {
 		self
 	}
 
+	/// The same setting, for a program whose option has another name.
+	///
+	/// `flag` is that name without its dashes.
+	///
+	/// ```
+	/// use edd_config::READER_SERVER;
+	///
+	/// // The setting `server` in `[reader]` is now for the option `--upstream`.
+	/// let binding = READER_SERVER.with_flag("upstream");
+	/// assert_eq!(binding.flag, "upstream");
+	/// ```
 	#[must_use]
 	pub const fn with_flag(mut self, flag: &'static str) -> Self {
 		self.flag = flag;
@@ -42,26 +63,57 @@ impl Binding {
 	}
 }
 
+/// `server` in `[reader]`: the address of the Eddington API, such as
+/// `http://127.0.0.1:8733`. For `--server`.
 pub const READER_SERVER: Binding = Binding::new("reader", "server", "server");
+/// `token_file` in `[reader]`: the file with the token for reading from the API. For
+/// `--token-file`, or the variable `EDDINGTON_READER_TOKEN_FILE`.
+///
+/// A relative path in the table starts at the folder of the configuration file.
 pub const READER_TOKEN: Binding =
 	Binding::new("reader", "token_file", "token-file").with_env("EDDINGTON_READER_TOKEN_FILE");
+/// `allow_insecure_http` in `[reader]`: `true` to use an API address without HTTPS. For
+/// `--allow-insecure-http`.
 pub const READER_HTTP: Binding =
 	Binding::new("reader", "allow_insecure_http", "allow-insecure-http").boolean();
-/// The commander that a client asks about when nothing else names one.
+/// `commander` in `[reader]`: the ID of the commander that a client asks about when nothing
+/// else names one. For `--commander`.
 pub const READER_COMMANDER: Binding = Binding::new("reader", "commander", "commander");
+/// `database` in `[catalog]`: the PostgreSQL database of the material catalog. For
+/// `--catalog-database`, or the variable `EDDINGTON_CATALOG_DATABASE`.
+///
+/// There is no setting for the host, the port or the password. The programs take them from
+/// the usual variables of PostgreSQL, such as `PGHOST`, and from its password file.
 pub const CATALOG_DATABASE: Binding =
 	Binding::new("catalog", "database", "catalog-database").with_env("EDDINGTON_CATALOG_DATABASE");
+/// `user` in `[catalog]`: the PostgreSQL login for reading the material catalog. For
+/// `--catalog-user`, or the variable `EDDINGTON_CATALOG_USER`.
 pub const CATALOG_USER: Binding =
 	Binding::new("catalog", "user", "catalog-user").with_env("EDDINGTON_CATALOG_USER");
+/// `server` in `[demand]`: the address of the cache controller, which is asked to fetch
+/// public data that is missing. For `--demand-server`.
 pub const DEMAND_SERVER: Binding = Binding::new("demand", "server", "demand-server");
+/// `token_file` in `[demand]`: the file with the token for the cache controller. For
+/// `--demand-token-file`.
+///
+/// A relative path starts at the folder of the configuration file.
 pub const DEMAND_TOKEN: Binding = Binding::new("demand", "token_file", "demand-token-file");
+/// `namespace` in `[demand]`: a name that becomes part of the keys by which the cache
+/// controller recognizes a repeated request. For `--demand-namespace`.
 pub const DEMAND_NAMESPACE: Binding = Binding::new("demand", "namespace", "demand-namespace");
+/// `allow_loopback_http` in `[demand]`: `true` to use a cache controller on the same computer
+/// without HTTPS. For `--allow-demand-loopback-http`.
 pub const DEMAND_HTTP: Binding = Binding::new(
 	"demand",
 	"allow_loopback_http",
 	"allow-demand-loopback-http",
 )
 .boolean();
+/// `database` in `[management]`: the PostgreSQL database that the operator commands work
+/// on. For `--database`, or the variable `PGDATABASE`.
+///
+/// Host, port, user and password come from PostgreSQL's own variables and password file, as
+/// for [`CATALOG_DATABASE`].
 pub const MANAGEMENT_DATABASE: Binding =
 	Binding::new("management", "database", "database").with_env("PGDATABASE");
 
@@ -189,8 +241,18 @@ impl Setting {
 	}
 }
 
-/// Loaded sources shared by the parsers and the launcher. Only bindings named
-/// by the caller can supply profile or environment values.
+/// What the configuration files say, for a program that starts another one.
+///
+/// The parser functions of this crate return finished options. A launcher needs something
+/// else: it adds defaults of its own, such as a local address, but only for settings that
+/// the user has not made. This tells it which those are.
+///
+/// Create it with [`for_launch`](Self::for_launch), ask
+/// [`launch_value`](Self::launch_value) for each [`Binding`], and then start the program
+/// with its arguments and the values that this returned. The program reads the files again
+/// itself.
+///
+/// `{:?}` prints the path of the program's own settings, but none of them.
 pub struct ConnectionSources {
 	pub(super) config: toml::Table,
 	pub(super) config_path: PathBuf,
@@ -282,12 +344,21 @@ impl ConnectionSources {
 		self.profile.as_ref()?.value(binding)
 	}
 
-	/// Inspect the same configuration files as the child, without parsing or
-	/// consuming the arguments that will be forwarded to it. Only the child
-	/// migrates legacy configuration or emits migration messages.
+	/// Reads the configuration files that a program will use with these arguments.
+	///
+	/// - `application` is the program, as for [`parse`](crate::parse).
+	/// - `directory` is the folder that it will be started in.
+	/// - `args` are its arguments, without its name. `--config`, `--no-config` and
+	///   `--profile` select the files. The others are ignored, and none is checked.
+	/// - `env` looks up an environment variable, usually with [`std::env::var_os`].
+	///
+	/// It changes nothing. A file at a place that is no longer used is read there, and the
+	/// program itself moves it later.
 	///
 	/// # Errors
-	/// Returns an error if configuration arguments or files are invalid.
+	/// Returns an error if one of these three options lacks its path, is given twice, or
+	/// contradicts another, or if a file is missing or invalid. Keys in the program's own
+	/// table are not checked.
 	pub fn for_launch(
 		application: &str,
 		directory: &Path,
@@ -300,7 +371,11 @@ impl ConnectionSources {
 		Self::new(application, directory, &files, true, env)
 	}
 
-	/// The application's own configured value for a flag.
+	/// The value of an option in the program's own settings, as it is in the file.
+	///
+	/// `flag` is the name of the option without its dashes. The command line, the
+	/// environment and the connection tables are not looked at. `None` means that the
+	/// settings do not have it.
 	#[must_use]
 	pub fn config_value(&self, flag: &str) -> Option<&toml::Value> {
 		self.config
@@ -309,12 +384,19 @@ impl ConnectionSources {
 			.map(|(_, value)| value)
 	}
 
-	/// Another application's table in the same shared file.
+	/// The table of another application in the same shared file, as it is in the file.
+	///
+	/// Returns `None` if no shared file was used or it has no such table. The program's own
+	/// table is not found this way: use [`config_value`](Self::config_value).
 	#[must_use]
 	pub fn application_table(&self, application: &str) -> Option<&toml::Table> {
 		self.applications.get(application)?.as_table()
 	}
 
+	/// Whether the arguments or a configuration file set the option of a binding.
+	///
+	/// `args` are the arguments of the program without its name. An environment variable
+	/// does not count here. A setting `false` in a file counts.
 	#[must_use]
 	pub fn has_override(&self, args: &[OsString], binding: Binding) -> bool {
 		explicit_flag(args, binding.flag)
@@ -322,8 +404,16 @@ impl ConnectionSources {
 			|| self.profile(binding).is_some()
 	}
 
-	/// Supply a missing development default, or forward an existing environment
-	/// override for compatibility with clients built before profile support.
+	/// The value that the launcher has to add for the option of a binding.
+	///
+	/// - `None` if the option is among `args`, or a configuration file sets it and no
+	///   environment variable does. The program then finds the value itself.
+	/// - The value of the binding's environment variable, if that is set. The program would
+	///   use the same value without it.
+	/// - Otherwise `default`.
+	///
+	/// `args` are the arguments of the program without its name. `env` looks up a variable,
+	/// as for [`for_launch`](Self::for_launch).
 	#[must_use]
 	pub fn launch_value(
 		&self,

@@ -3,33 +3,36 @@ use edd_controller::{Controller, Mailbox};
 use std::fmt;
 use tokio::sync::{oneshot, watch};
 
-/// Lifecycle of one capture attempt, not the host's retry policy or socket telemetry.
+/// What a [`Listener`](crate::Listener) is doing, as [`CaptureController::state`] shows it.
+///
+/// Whether it is connected to EDDN is in [`Snapshot::connected`](crate::Snapshot::connected).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureState {
-	/// The attempt has not yet obtained exclusive capture ownership.
+	/// It waits for the lock of the spool, or was not started yet.
 	WaitingForLock,
-	/// The capture lock is held; the host budget has not granted admission.
+	/// It has the lock and waits for [`Admission::grant`].
 	WaitingForAdmission,
-	/// Admission was accepted and the sink is being opened.
+	/// It may capture and is opening the sink.
 	Starting,
-	/// The sink opened and the receiver task is starting or running.
+	/// The sink is open, and it connects to EDDN and receives messages.
 	Running,
-	/// Input is closing and the processor is finishing received work.
+	/// It receives nothing more and stores what it has received.
 	Draining,
-	/// A forced interruption or host signal failure was accepted.
+	/// It gives up the messages that are not stored yet, because of
+	/// [`force`](CaptureController::force) or a failure to wait for signals.
 	Forcing,
-	/// The attempt ended successfully, including a completed graceful drain.
+	/// It has ended without an error.
 	Stopped,
-	/// The attempt ended unsuccessfully, including a receiver panic.
+	/// It has ended with an error or a panic.
 	Failed,
 }
 
-/// Why a lifecycle command could not be accepted.
+/// Why a listener did not accept a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlError {
-	/// The attempt has stopped receiving commands or dropped the reply.
+	/// The listener has ended.
 	Closed,
-	/// The command is not allowed in this phase.
+	/// The command is not possible in the state that the listener was in, which is the value.
 	InvalidState(CaptureState),
 }
 
@@ -54,15 +57,18 @@ enum Command {
 	Abort(std::io::Error, Reply),
 }
 
-/// A bounded control mailbox and latest lifecycle state for a capture attempt.
+/// Stops a running [`Listener`](crate::Listener) and tells which state it is in.
 ///
-/// Successful command replies mean accepted, not completed. In particular, wait for the
-/// run future or a terminal state to know whether drain finished. Dropping a reply
-/// receiver does not cancel a command already queued.
+/// Get it from [`Listener::controller`](crate::Listener::controller). A clone controls the same
+/// listener. Most programs need only [`until_shutdown`](Self::until_shutdown), which stops the
+/// listener when the process gets a signal.
 ///
-/// A host that already has its own control loop can drive the listener and
-/// send commands concurrently. The command queue is separate from the
-/// captured messages.
+/// [`drain`](Self::drain) and [`force`](Self::force) return when the listener has accepted the
+/// command, not when it has finished. The future of [`Listener::run`](crate::Listener::run)
+/// finishes then, and it says whether everything was stored. If you drop the future of a command,
+/// the listener can still carry the command out.
+///
+/// The listener must be running while you wait for a command, so run both at the same time:
 ///
 /// ```no_run
 /// # use edd_eddn::{Config, Listener, spool::Queue};
@@ -74,8 +80,8 @@ enum Command {
 ///     listener.run(move |lock| Queue::open_locked(lock, limits)),
 ///     controller.drain(),
 /// );
-/// accepted?;
-/// result?; // Completion, not just acceptance of the drain.
+/// accepted?; // The listener has accepted the command.
+/// result?; // Everything that it had received is stored.
 /// # Ok(())
 /// # }
 /// ```
@@ -86,10 +92,11 @@ pub struct CaptureController {
 }
 
 impl CaptureController {
-	/// Subscribes to the latest lifecycle state of the attempt, which is not an event log.
+	/// The current state of the listener, and a way to wait for changes.
 	///
-	/// Copy the state out of the watch borrow before awaiting a command or other work:
-	/// holding a borrow across an await can block the state update.
+	/// Only the latest state is kept, so you can miss one that lasts only a moment. Copy the value
+	/// out of the receiver before you await anything. While it is borrowed, the listener cannot
+	/// change it.
 	#[must_use]
 	pub fn state(&self) -> watch::Receiver<CaptureState> {
 		self.state.clone()
@@ -105,37 +112,41 @@ impl CaptureController {
 			.map_err(|_closed| ControlError::Closed)?
 	}
 
-	/// Request graceful shutdown, including before capture is admitted.
+	/// Tells the listener to stop, after it has stored what it has received.
+	///
+	/// This is possible in any state before [`Draining`](CaptureState::Draining). The listener has
+	/// about 18 seconds to store the rest. After that it gives up, and
+	/// [`run`](crate::Listener::run) returns an error. Give the process about 30 seconds to end.
 	///
 	/// # Errors
-	/// The attempt is closed or has already accepted shutdown.
+	/// Returns an error if the listener is already stopping or has ended.
 	pub async fn drain(&self) -> Result<(), ControlError> {
 		self.command(Command::Drain).await
 	}
 
-	/// Request forced shutdown after graceful shutdown has been accepted.
+	/// Tells a listener that is draining to give up the messages that are not stored yet.
+	///
+	/// [`run`](crate::Listener::run) then returns an error.
 	///
 	/// # Errors
-	/// The attempt is closed or not draining.
+	/// Returns an error if the listener is not draining or has ended.
 	pub async fn force(&self) -> Result<(), ControlError> {
 		self.command(Command::Force).await
 	}
 
-	/// Drives an attempt, and turns shutdown notifications of the host into commands.
+	/// Runs a listener until it ends, and stops it when `signal` completes.
 	///
-	/// A notification starts a graceful shutdown while the attempt is active, and forces
-	/// the shutdown during a drain, even if input ended naturally. The run future remains
-	/// the completion result. This does not spawn a second worker.
+	/// `run` is the future of [`Listener::run`](crate::Listener::run), and its result is returned.
+	/// `signal` waits for the next request to stop, for example with
+	/// [`ShutdownSignals::recv`](crate::ShutdownSignals::recv). It is called up to two times. The
+	/// first request [drains](Self::drain). The second one [forces](Self::force) the end, and later
+	/// ones have no effect. If the listener is already draining, the first one forces the end.
 	///
-	/// The returned future waits for `signal` itself, on the caller's task, so
-	/// a host must keep polling it for its notifications to reach capture.
-	/// Dropping it together with `run` starts a graceful drain and stops
-	/// listening for `signal`. After that, only [`force`](Self::force) on a
-	/// remaining controller or the drain deadline can cut the drain short.
+	/// If you drop the returned future, the listener drains and `signal` is not called anymore.
 	///
 	/// # Errors
-	/// Returns the attempt failure. An error from `signal` also ends the
-	/// attempt and abandons what is not stored yet.
+	/// Returns the error of `run`. If `signal` returns an error, the listener stops at once and
+	/// gives up what is not stored yet.
 	pub async fn until_shutdown<T>(
 		&self,
 		run: impl Future<Output = anyhow::Result<T>>,
@@ -169,8 +180,12 @@ impl CaptureController {
 	}
 }
 
-/// The host budget monitor's one-time permission to start capture.
-/// Only the monitor receives this capability, after the capture lock is held.
+/// The right to let a listener start to capture.
+///
+/// The function given to [`Listener::with_admission`](crate::Listener::with_admission) gets one
+/// when the listener has the lock of the spool. It calls [`grant`](Self::grant) when its own
+/// checks allow capture, for example when there is enough memory. If it drops this without
+/// calling `grant`, capture does not start.
 #[derive(Debug)]
 pub struct Admission {
 	controller: CaptureController,
@@ -179,10 +194,10 @@ pub struct Admission {
 }
 
 impl Admission {
-	/// Grant admission after the host checks its budget.
+	/// Lets the listener open its sink and connect.
 	///
 	/// # Errors
-	/// Capture stopped or is no longer waiting for admission.
+	/// Returns an error if the listener was told to stop in the meantime or has ended.
 	pub async fn grant(self) -> Result<(), ControlError> {
 		self.controller.command(Command::Admit).await
 	}

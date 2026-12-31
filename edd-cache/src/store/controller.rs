@@ -8,41 +8,60 @@ use edd_ingestion::ResourceAdmission;
 use sqlx::types::Json;
 use std::cmp::Reverse;
 
-/// Why a [`tick`] chose no background work.
+/// Why a [`tick`] did no background work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pause {
-	/// An operator must review a new generation of the commander's interest.
+	/// An operator must review a new generation of the commander's interest, and accept it with
+	/// [`reconcile_interest`](crate::reconcile_interest).
 	ReconciliationRequired,
+	/// Resources do not allow new work. Active demands wait too.
 	ResourceDeferred,
 }
 
 /// What one [`tick`] did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Tick {
-	/// Demands are deferred unless this allows them.
+	/// Whether resources allowed new work. If not, all active demands wait.
 	pub resources: ResourceAdmission,
+	/// Why there was no background work, or `None` if it was allowed. In JSON this is `status`.
 	#[serde(rename = "status", skip_serializing_if = "Option::is_none")]
 	pub pause: Option<Pause>,
+	/// How many demands were marked as ended. One tick marks at most 256.
 	pub expired_demands: u64,
+	/// How many active demands were checked. One tick checks at most 32, and the ones that have
+	/// waited longest come first.
 	pub checked_demands: usize,
+	/// How many active demands have to wait because resources do not allow work.
 	pub deferred_demands: u64,
+	/// How many jobs there are for pinned systems and systems around the commander.
 	pub background_jobs: u64,
-	/// Systems around the commander that miss details. There can be more.
+	/// How many systems around the commander miss details. There can be more. `None` during a
+	/// [pause](Self::pause).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub protected_gaps_lower_bound: Option<usize>,
-	/// Absent without a known interest.
+	/// Whether the commander's interest is stale. `None` during a [pause](Self::pause) or if no
+	/// interest is known.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub interest_stale: Option<bool>,
+	/// The protection after this tick.
 	pub protection: Protection,
 }
 
 /// One pass of the controller: expires old demands, checks the active ones, and picks
 /// the background work.
 ///
+/// Call it at regular intervals. Background work is requested for one minute at a time, so it
+/// ends if the calls stop. At the end the tick renews the protection.
+///
 /// # Errors
 /// Returns an error if the database transaction, resource checks, or work reconciliation
 /// fails.
+///
+/// It also returns one if the commander's position is not known, because the protection cannot be
+/// renewed then. The other work of the tick is already saved in that case. This is normal in a new
+/// installation until the first interest with a position arrives. The error comes from the
+/// database, with the text `confirmed commander interest unavailable`.
 pub async fn tick(db: &mut PgConnection) -> Result<Tick> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -194,6 +213,10 @@ async fn pinned_systems(
 }
 
 /// Reports the policy, the demands and the resources of the cache as JSON.
+///
+/// The field `status` is `unconfigured` without a policy, `reconciliation_required` if an
+/// operator has to accept a new generation of the interest, and otherwise `configured`. The
+/// report has no positions.
 ///
 /// # Errors
 /// Returns an error if the controller status query fails.

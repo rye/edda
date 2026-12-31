@@ -40,6 +40,11 @@ type Budget = Box<dyn FnOnce(Admission) -> Monitor + Send>;
 /// How long the final event records are retried.
 const FINAL_EVENTS: Duration = Duration::from_secs(1);
 
+/// One attempt to receive messages from EDDN and hand them to a [`Sink`].
+///
+/// Make it with [`new`](Self::new) and start it with [`run`](Self::run). The [crate
+/// page](crate) has an example and describes what happens to a message. When an attempt has
+/// ended, make a new `Listener` to go on.
 pub struct Listener {
 	config: Config,
 	status: CaptureStatus,
@@ -58,8 +63,8 @@ impl Listener {
 	/// Creates a listener for one attempt to capture, without connecting yet.
 	///
 	/// # Errors
-	/// Returns an error if the spool root, the record bound or the storage retry limit is
-	/// invalid.
+	/// Returns an error if the spool root is empty, or if the record bound or the storage retry
+	/// limit is outside its range.
 	pub fn new(config: Config) -> Result<Self> {
 		ensure!(
 			!config.spool_root.as_os_str().is_empty(),
@@ -88,20 +93,29 @@ impl Listener {
 		})
 	}
 
+	/// A handle to read how capture is doing, also while [`run`](Self::run) is working.
 	#[must_use]
 	pub fn status(&self) -> CaptureStatus {
 		self.status.clone()
 	}
 
-	/// Keep a host's status handle across consecutive capture runs.
+	/// Uses an existing status handle, so that its counts continue across several listeners.
 	#[must_use]
 	pub fn with_status(mut self, status: CaptureStatus) -> Self {
 		self.status = status;
 		self
 	}
 
-	/// Set a host-owned admission check and ongoing budget monitor. The monitor
-	/// sends admission once and stays active until capture stops or is refused.
+	/// Lets the program decide whether capture can start and whether it can go on.
+	///
+	/// `admission` gets an [`Admission`] once this listener holds the lock of the spool. Its future
+	/// checks what it wants to check and calls [`Admission::grant`]. After that it has to stay
+	/// pending for as long as capture can continue. When it returns, capture ends with an error.
+	///
+	/// To refuse, return an error instead of calling `grant`. If the future returns `Ok(())` without
+	/// `grant`, [`run`](Self::run) ends without an error although nothing was captured.
+	///
+	/// Without this, capture starts as soon as it has the lock.
 	#[must_use]
 	pub fn with_admission<F: Future<Output = Result<()>> + 'static>(
 		mut self,
@@ -111,26 +125,28 @@ impl Listener {
 		self
 	}
 
-	/// Access the controller for this attempt before starting it.
+	/// A handle to stop this attempt. Take it before [`run`](Self::run), which consumes the
+	/// listener.
 	#[must_use]
 	pub fn controller(&self) -> CaptureController {
 		self.controller.clone()
 	}
 
-	/// Drive capture until shutdown or failure. The sink is opened on the
-	/// processing thread before the socket connects, again if storage refuses
-	/// at first.
+	/// Captures messages until it is told to stop or fails.
+	///
+	/// It runs on threads of its own. `open_sink` is called there before the connection to EDDN is
+	/// made. It is called again if storage refuses at first.
 	///
 	/// Use the [`controller`](Self::controller) to stop capture:
-	/// [`drain`](CaptureController::drain) stores what was received,
-	/// [`force`](CaptureController::force) then abandons the remaining backlog,
-	/// and [`until_shutdown`](CaptureController::until_shutdown) maps host
-	/// shutdown notifications to both. Dropping the returned future after it was
-	/// first polled also starts a graceful drain, which finishes on the worker
-	/// thread.
+	/// [`drain`](CaptureController::drain) stores what was received, and
+	/// [`force`](CaptureController::force) then gives up what is not stored yet.
+	/// [`until_shutdown`](CaptureController::until_shutdown) calls them when the process gets a
+	/// signal. If the returned future is dropped after it has started, capture drains too, and that
+	/// goes on in the background.
 	///
 	/// # Errors
-	/// Returns an error if capture fails, including an unsuccessful shutdown drain.
+	/// Returns an error if capture fails, or if not everything that was received could be stored
+	/// after a stop.
 	pub async fn run<S: Sink>(
 		self,
 		open_sink: impl FnMut(&CaptureLock) -> Result<S> + Send + 'static,

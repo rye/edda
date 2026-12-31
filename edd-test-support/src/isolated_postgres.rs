@@ -20,8 +20,33 @@ const ROOT_PREFIX: &str = "edd-pg-";
 const PORT: u16 = 55432;
 const ADMIN: &str = "edd_fixture_admin";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// Owns one private directory and one foreground postmaster process group.
-/// It never reads a caller-supplied data/socket path or invokes a service manager.
+/// A PostgreSQL server for one test, with a new directory of its own.
+///
+/// # What it needs
+///
+/// - The programs `postgres` and `initdb`, version 15 or later. It looks in the Homebrew
+///   folders first, newest version first, then in the folders of `PATH`, where it takes the
+///   first that it finds. It installs nothing.
+/// - A directory for its data. It creates one inside `EDDINGTON_TEST_PG_SCRATCHPAD`, or
+///   `/tmp` if that variable is not set. The path must be short, because a Unix socket goes
+///   there too, and the disk needs 512 MiB of free space.
+/// - An environment without `PGOPTIONS`.
+///
+/// # What it is like
+///
+/// The server is small and made for short tests: 12 connections, no autovacuum, no parallel
+/// workers. Clients connect as the superuser `edd_fixture_admin`, without a password, over a
+/// Unix socket in the directory. With [`options`](Self::options), a statement is canceled
+/// after 5 seconds, and one that waits for a lock after half a second.
+///
+/// # When it ends
+///
+/// [`stop`](Self::stop), [`crash`](Self::crash) and [`restart`](Self::restart) keep the
+/// data. Dropping the value stops the server and deletes the directory. It blocks for about
+/// 3 seconds at most until the server stops, and kills it then. If the test process is
+/// killed, both remain.
+///
+/// `{:?}` prints the directory only.
 pub struct IsolatedPostgres {
 	root: PathBuf,
 	bin: PathBuf,
@@ -40,6 +65,10 @@ impl std::fmt::Debug for IsolatedPostgres {
 	}
 }
 
+/// A database on an [`IsolatedPostgres`] server.
+///
+/// It does not keep the server running. When that is dropped, the database is gone.
+/// Dropping this value does nothing.
 pub struct IsolatedDatabase {
 	name: String,
 	options: PgConnectOptions,
@@ -54,19 +83,21 @@ impl std::fmt::Debug for IsolatedDatabase {
 }
 
 impl IsolatedDatabase {
+	/// The name of the database: `edd_test_` and 32 hexadecimal digits.
 	#[must_use]
 	pub fn name(&self) -> &str {
 		&self.name
 	}
+	/// How to connect to the database: [`IsolatedPostgres::options`] with its name.
 	#[must_use]
 	pub fn options(&self) -> PgConnectOptions {
 		self.options.clone()
 	}
-	/// Connects to the database.
+	/// Opens a connection with these [`options`](Self::options).
 	///
 	/// # Errors
 	///
-	/// Returns an error if the database connection fails or times out.
+	/// Returns an error if the connection fails or takes longer than 3 seconds.
 	pub async fn connect(&self) -> Result<PgConnection> {
 		Ok(tokio::time::timeout(
 			Duration::from_secs(3),
@@ -75,12 +106,14 @@ impl IsolatedDatabase {
 		.await
 		.context("isolated database connection timed out")??)
 	}
-	/// Waits until no session with this application name is left. When a process dies,
-	/// its session keeps its locks until the server notices.
+	/// Waits until no session with this application name is left in this database.
+	///
+	/// Use it after you killed a program that was connected. Its session keeps its locks
+	/// until the server notices that the program is gone.
 	///
 	/// # Errors
 	///
-	/// Returns an error if a session is left after ten seconds.
+	/// Returns an error if a session is left after 10 seconds, or the server can't be asked.
 	pub async fn wait_until_gone(&self, application: &str) -> Result<()> {
 		let mut db = self.connect().await?;
 		let deadline = Instant::now() + Duration::from_secs(10);
@@ -99,12 +132,15 @@ impl IsolatedDatabase {
 	}
 }
 impl IsolatedPostgres {
-	/// No installation/network fallback. The ignored test reports unavailable tools.
+	/// Creates a server and starts it. It is ready for connections then.
+	///
+	/// It listens on its Unix socket only.
 	///
 	/// # Errors
 	///
-	/// Returns an error if postgreSQL binaries or fixture resources are unavailable, or cluster
-	/// initialization or startup fails.
+	/// Returns an error if something that it [needs](Self#what-it-needs) is missing, if the
+	/// files are not created within 90 seconds, or if the server does not start. What the
+	/// server wrote is deleted with the directory.
 	///
 	/// # Panics
 	///
@@ -113,14 +149,16 @@ impl IsolatedPostgres {
 		Self::start_fixture(Duration::from_secs(90), false, &[]).await
 	}
 
-	/// Bind the owned cluster to an ephemeral IPv4 loopback port that rejects
-	/// TCP connections. Fixture clients use its private Unix socket.
+	/// Like [`start`](Self::start), but the server also listens on a free port of 127.0.0.1.
+	///
+	/// It refuses everybody who logs in there, so it is not for testing connections over
+	/// TCP. The free port is also part of the name of the socket, instead of a fixed one.
+	/// [`options`](Self::options) use the Unix socket, as after `start`. `init_timeout` is how long creating the files may take.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the PostgreSQL binaries or fixture resources are unavailable, if
-	/// the cluster is not initialized within `init_timeout`, or if the server does not
-	/// start.
+	/// Returns the errors of [`start`](Self::start), with `init_timeout` instead of 90
+	/// seconds.
 	///
 	/// # Panics
 	///
@@ -129,14 +167,16 @@ impl IsolatedPostgres {
 		Self::start_fixture(init_timeout, true, &[]).await
 	}
 
-	/// Start with extra `name=value` server settings, which take precedence over
-	/// the fixture's. Settings such as `shared_preload_libraries` need this
-	/// because they only apply at server start.
+	/// Like [`start`](Self::start), with further server settings.
+	///
+	/// Each has the form `name=value` and wins over the setting that the server would have
+	/// otherwise. They also apply when it is started again. Use this for settings that can't
+	/// be changed later, for example `shared_preload_libraries`.
 	///
 	/// # Errors
 	///
-	/// Returns an error if postgreSQL binaries or fixture resources are unavailable, or cluster
-	/// initialization or startup fails, for example because a library is not installed.
+	/// Returns the errors of [`start`](Self::start). The server does not start with a wrong
+	/// setting, or if a library is not installed.
 	///
 	/// # Panics
 	///
@@ -232,31 +272,43 @@ impl IsolatedPostgres {
 		fixture.assert_storage_bound()?;
 		Ok(fixture)
 	}
+	/// The directory of the server. It holds the [data](Self::data_dir), the
+	/// [socket](Self::socket_dir) and the log `postgres.log`, and is deleted in the end.
+	///
+	/// A test can put its own files there. They count for the
+	/// [storage limit](Self::assert_storage_bound).
 	#[must_use]
 	pub fn root(&self) -> &Path {
 		&self.root
 	}
+	/// The folder of the PostgreSQL programs that the server was started from.
 	#[must_use]
 	pub fn bin_dir(&self) -> &Path {
 		&self.bin
 	}
+	/// The folder of the Unix socket, to use as `PGHOST`.
 	#[must_use]
 	pub fn socket_dir(&self) -> PathBuf {
 		self.root.join("s")
 	}
+	/// The data directory of the server, `PGDATA`.
 	#[must_use]
 	pub fn data_dir(&self) -> PathBuf {
 		self.root.join("data")
 	}
+	/// How to connect to the database `postgres` of the server as its superuser.
+	///
+	/// These do not depend on the environment. They set the time limits for statements and
+	/// locks that are described [above](Self#what-it-is-like).
 	#[must_use]
 	pub fn options(&self) -> PgConnectOptions {
 		self.options.clone()
 	}
-	/// Connects to the default database of the server.
+	/// Opens a connection with these [`options`](Self::options).
 	///
 	/// # Errors
 	///
-	/// Returns an error if the database connection fails or times out.
+	/// Returns an error if the connection fails or takes longer than 3 seconds.
 	pub async fn connect(&self) -> Result<PgConnection> {
 		Ok(tokio::time::timeout(
 			Duration::from_secs(3),
@@ -265,11 +317,11 @@ impl IsolatedPostgres {
 		.await
 		.context("owned PostgreSQL connect timeout")??)
 	}
-	/// Creates an empty database with a name of its own.
+	/// Creates an empty database with a random name.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the server cannot be reached or the database cannot be created.
+	/// Returns an error if the server is stopped or refuses.
 	pub async fn create_database(&self) -> Result<IsolatedDatabase> {
 		let name = format!("edd_test_{}", uuid::Uuid::new_v4().simple());
 		let mut db = self.connect().await?;
@@ -283,13 +335,19 @@ impl IsolatedPostgres {
 			options: self.options().database(&name),
 		})
 	}
-	/// Explicit fixture environment; no inherited `PGHOST/PGSERVICE/DATABASE_URL`,
-	/// credentials or external configuration files. Never returns a shell command.
+	/// Prepares a PostgreSQL client program that is set up to connect to this server.
+	///
+	/// `tool` is `psql`, `pg_dump`, `pg_restore`, `pg_basebackup` or `pg_verifybackup`. Add
+	/// arguments and start it yourself. It connects to the database `postgres` unless they
+	/// name another.
+	///
+	/// The program sees only the variables that are needed for that, nothing of the test's
+	/// own environment. The time limits of [`options`](Self::options) apply to it too.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the fixture does not support the tool, or if its binary is not
-	/// installed.
+	/// Returns an error for another name, or if the program is not in
+	/// [`bin_dir`](Self::bin_dir).
 	pub fn command(&self, tool: &str) -> Result<Command> {
 		ensure!(
 			matches!(
@@ -425,12 +483,16 @@ impl IsolatedPostgres {
 			tokio::time::sleep(Duration::from_millis(30)).await;
 		}
 	}
-	/// Fast clean shutdown of this exact owned postmaster; never `pg_ctl/service`.
+	/// Stops the server in order, and disconnects its clients.
+	///
+	/// The data stays: see [`start_stopped`](Self::start_stopped). Does nothing if the
+	/// server is stopped.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
-	/// operation.
+	/// Returns an error if the server does not stop within 30 seconds, in which case it is
+	/// killed, or if it fails while stopping. It also returns the errors of
+	/// [`assert_storage_bound`](Self::assert_storage_bound), after the server has stopped.
 	pub async fn stop(&mut self) -> Result<()> {
 		if let Some(child) = self.child.as_mut() {
 			signal_child(child, libc::SIGINT)?;
@@ -447,12 +509,15 @@ impl IsolatedPostgres {
 		self.assert_storage_bound()?;
 		Ok(())
 	}
-	/// Deliberate owned-process crash for WAL recovery tests only.
+	/// Kills the server, to test what survives a crash.
+	///
+	/// [`start_stopped`](Self::start_stopped) starts it again. PostgreSQL then recovers what
+	/// was committed.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the files cannot be measured or exceed the storage limit, or too
-	/// little of the disk is free.
+	/// Returns the errors of [`assert_storage_bound`](Self::assert_storage_bound), after the
+	/// server was killed.
 	#[expect(
 		clippy::unused_async,
 		clippy::unused_async_trait_impl,
@@ -465,49 +530,58 @@ impl IsolatedPostgres {
 		self.assert_storage_bound()?;
 		Ok(())
 	}
-	/// Stops the server, and starts it again with the same data.
+	/// Stops the server, and starts it again with the same data and settings.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
-	/// operation.
+	/// Returns the errors of [`stop`](Self::stop) and [`start_stopped`](Self::start_stopped).
 	pub async fn restart(&mut self) -> Result<()> {
 		self.stop().await?;
 		self.start_child().await
 	}
-	/// Starts the server again after it was stopped.
+	/// Starts the server again after [`stop`](Self::stop) or [`crash`](Self::crash).
 	///
 	/// # Errors
 	///
-	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
-	/// operation.
+	/// Returns an error if the server is running, or is not ready within 10 seconds, and the
+	/// errors of [`assert_storage_bound`](Self::assert_storage_bound). If it exits while it
+	/// starts, `postgres.log` in [`root`](Self::root) tells why.
 	pub async fn start_stopped(&mut self) -> Result<()> {
 		self.start_child().await
 	}
-	/// The size of the server's files.
+	/// The total length of all files in [`root`](Self::root), in bytes.
+	///
+	/// The server can change files while they are counted, so the number is approximate.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the fixture inventory cannot be read or contains unsupported entries.
+	/// Returns an error if a folder or file can't be examined, or there is something that
+	/// does not belong there: a symbolic link, a socket in another folder, a special file, or
+	/// more than 20,000 entries.
 	pub fn footprint_bytes(&self) -> Result<u64> {
 		bounded_tree_bytes(&self.root, false)
 	}
-	/// Allocated 512-byte blocks, including directories and deduplicating inodes.
-	/// A sampled walk is not an atomic filesystem quota or peak measurement.
+	/// The disk space that everything in [`root`](Self::root) takes up, in bytes.
+	///
+	/// Unlike [`footprint_bytes`](Self::footprint_bytes), it counts whole disk blocks and the
+	/// folders, and a file with several hard links once.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the fixture inventory cannot be read or contains unsupported entries.
+	/// Returns the errors of [`footprint_bytes`](Self::footprint_bytes).
 	pub fn allocated_footprint_bytes(&self) -> Result<u64> {
 		bounded_tree_bytes(&self.root, true)
 	}
-	/// Checks that the files are within the storage limit, and that the disk has room for
-	/// more.
+	/// Checks that the server uses at most 256 MiB, and that as much is free on the disk.
+	///
+	/// The server is not limited while it runs. Starting and stopping check it, and a test
+	/// that writes much can call this in between.
 	///
 	/// # Errors
 	///
-	/// Returns an error if the files cannot be measured or exceed the storage limit, or too
-	/// little of the disk is free.
+	/// Returns an error if [`footprint_bytes`](Self::footprint_bytes) or
+	/// [`allocated_footprint_bytes`](Self::allocated_footprint_bytes) is above the limit or
+	/// fails, or if less is free.
 	pub fn assert_storage_bound(&self) -> Result<()> {
 		ensure!(
 			self.footprint_bytes()?

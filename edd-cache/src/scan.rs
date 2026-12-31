@@ -1,4 +1,4 @@
-//! Operator-only frozen selection. No source parsing, public mutation or HTTP.
+//! A fixed copy of what the cache wants, for a scan of a whole data file.
 use crate::read_policy;
 use anyhow::{Context, Result, ensure};
 use edd_domain::{CoarseInterest, PositionLy, SystemAddress, SystemObservation};
@@ -6,22 +6,40 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Connection, PgConnection, Row};
 
+/// The area of one active demand.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScanSphere {
+	/// The middle of the area.
 	pub center: PositionLy,
+	/// The radius in light-years.
 	pub radius_ly: f64,
 }
+/// The systems whose details the cache wants, as they were at one moment.
+///
+/// A program that reads through a large file (`edd-importer`) asks [`admits`](Self::admits) for
+/// each system in it. The selection does not change during the scan, even if the commander
+/// moves. It contains the commander's position, so treat it as private data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrozenScanSelection {
+	/// The version of this format, which is 1.
 	pub schema_version: u32,
+	/// The [version](crate::Policy::version) of the policy that applied.
 	pub policy_version: String,
+	/// The revision of the policy that applied.
 	pub policy_revision: i64,
+	/// The controller's own count of changes of the interest.
 	pub interest_revision: i64,
+	/// Where the commander was. The position is known in a valid selection.
 	pub interest: CoarseInterest,
+	/// The radius around the commander in which systems are wanted, in light-years.
 	pub protected_radius_ly: f64,
+	/// The pinned systems, at most 4096.
 	pub pins: Vec<SystemAddress>,
+	/// The areas of the demands that were active, at most 256.
+	///
+	/// The tier of the demands is not kept.
 	pub demands: Vec<ScanSphere>,
 }
 impl FrozenScanSelection {
@@ -67,6 +85,10 @@ impl FrozenScanSelection {
 		);
 		Ok(())
 	}
+	/// Whether the scan should keep the details of a system.
+	///
+	/// It should if the system is pinned, or lies in the protected area around the commander or in
+	/// the area of a demand. A system without a known position is kept only if it is pinned.
 	#[must_use]
 	pub fn admits(&self, system: &SystemObservation) -> bool {
 		if system
@@ -87,10 +109,12 @@ impl FrozenScanSelection {
 				.any(|sphere| point.distance_ly(sphere.center) <= sphere.radius_ly)
 	}
 }
-/// Reads the policy, the interest, the pins and the active demands in one snapshot.
+/// Reads the policy, the interest, the pins and the active demands at one moment.
 ///
 /// # Errors
-/// Returns an error if policy, interests, or pins cannot be read or validated.
+/// Returns an error if policy, interests, or pins cannot be read or validated. It also returns
+/// one if the commander's position is not known, or if an operator still has to accept a new
+/// generation of the interest.
 pub async fn freeze_scan_selection(db: &mut PgConnection) -> Result<FrozenScanSelection> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;

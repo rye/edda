@@ -47,11 +47,19 @@ const LEGACY_INGEST: &[&str] = &[
 	"edda_commander.raw_page(pg_catalog.numeric,pg_catalog.int4)",
 	"edda_commander.save_checkpoint(pg_catalog.uuid,pg_catalog.numeric,pg_catalog.numeric,pg_catalog.text,pg_catalog.bytea,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.int4)",
 ];
+/// What a login may do with the private data of one commander.
+///
+/// Each capability is one of the [`CommanderRoles`] of that commander.
+/// [`authorize_commander_login`] makes a login a member of it. The server needs three logins
+/// for a commander, one for each capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum CommanderCapability {
+	/// Adds records to the index and moves the active checkpoint forward.
 	Ingest,
+	/// Reads the active checkpoint: the state of the commander.
 	Reader,
+	/// Reads only the commander's position, and when it was reported.
 	Interest,
 }
 impl CommanderCapability {
@@ -225,11 +233,21 @@ async fn schema_owner_of_others(
 		.fetch_optional(db)
 		.await?)
 }
-/// The roles for this profile when the operator names none: the bound ones, the
-/// standard ones for the first commander, or names made from the first commander's.
+/// Chooses the names of a commander's roles, if the operator gives none.
+///
+/// The result is for [`configure_commander_profile`]. It has
+///
+/// - the standard names of [`CommanderRoles`], if the database is not set up for
+///   [several commanders](edd_commander::setup_several_commanders),
+/// - otherwise the roles that are bound to `profile_id`, if there are some,
+/// - otherwise names made from those of the first commander, with
+///   [`CommanderRoles::for_another`].
+///
+/// It creates nothing.
 ///
 /// # Errors
-/// Returns an error if the database cannot be queried.
+///
+/// Returns an error if the database cannot be read.
 pub async fn default_commander_roles(
 	db: &mut PgConnection,
 	profile_id: uuid::Uuid,
@@ -245,12 +263,29 @@ pub async fn default_commander_roles(
 		.await?;
 	Ok(first.for_another(profile_id))
 }
-/// Explicit optional setup. Creates only inert NOLOGIN identities and never
-/// repairs unrelated grants on an existing bound profile.
+/// Stores the profile of a commander, and creates the commander's tables and roles.
+///
+/// Only an operator can call it. The roles cannot log in, and
+/// [`authorize_commander_login`] adds logins to them later. All commanders of a database
+/// share the owner role. The other three roles must be new, or exist without any rights
+/// or members.
+///
+/// Neither the profile nor the names of the roles can be changed afterwards. If it is
+/// repeated with the same values, it checks the roles as [`audit_commander_profile`] does,
+/// and brings the tables up to date. It does not repair rights that someone has changed.
+///
+/// The commander has no index yet. [`edd_commander`] describes the next steps.
 ///
 /// # Errors
-/// Returns an error if profile, role, or privilege checks fail or role setup cannot
-/// complete.
+///
+/// Returns an error, for example, if
+///
+/// - the profile or a name of a role is invalid, or differs from the stored one,
+/// - the name of the database does not begin with `edda` or `edd` and then `-` or `_`,
+/// - there is a commander already, and the database was not set up for
+///   [several](edd_commander::setup_several_commanders),
+/// - a role is in use for something else, or has more or fewer rights than it should,
+/// - the database user is not an operator.
 pub async fn configure_commander_profile(
 	db: &mut PgConnection,
 	profile: &CommanderProfile,
@@ -297,10 +332,16 @@ pub async fn configure_commander_profile(
 		}
 	}
 }
-/// Checks the roles of the commander schema and what they may do.
+/// Checks that the roles of a commander have exactly the rights that they should have.
+///
+/// This is for an operator. It changes nothing, and returns how the commander is set up.
+/// If the database holds several commanders, choose one before with
+/// [`edd_commander::use_commander`] or [`edd_commander::choose_commander`].
 ///
 /// # Errors
-/// Returns an error if the binding, role graph, or required privileges cannot be verified.
+///
+/// Returns an error if a role is missing, or has more or fewer rights than it should, if
+/// no commander is set up, or if the database user is not an operator.
 pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<CommanderStatus> {
 	let mut tx = metadata_scope(db).await?;
 	let result = async {
@@ -451,11 +492,16 @@ async fn login_defaults(db: &mut PgConnection, login: &str) -> Result<()> {
 	Ok(())
 }
 
-/// Read-only operator audit of an existing enrolled login. No role, membership,
-/// password, CONNECT grant or stored role default is created or repaired.
+/// Checks a login that [`authorize_commander_login`] has prepared before.
+///
+/// This is for an operator. It changes and repairs nothing. `cap` is the capability that
+/// the login should have, and `expected_profile_id` is the commander's
+/// [`profile_id`](CommanderStatus::profile_id). The result is a report.
 ///
 /// # Errors
-/// Returns an error if the login identity or privilege audit fails.
+///
+/// Returns an error, for example, if the login does not exist, has another capability or
+/// more rights than it should, or if the commander has another profile ID.
 pub async fn audit_commander_login(
 	db: &mut PgConnection,
 	login: &str,
@@ -488,13 +534,28 @@ pub async fn audit_commander_login(
 	}
 }
 
-/// Enroll one distinct SQL login into exactly one bound private capability.
+/// Gives a login one capability for a commander, and creates the login if it is missing.
 ///
-/// PostgreSQL authentication remains externally managed; this never handles a password,
-/// grants CONNECT, changes authority, or activates a service.
+/// This is for an operator. A login can have only one capability, and only for one
+/// commander. `expected_profile_id` is the commander's
+/// [`profile_id`](CommanderStatus::profile_id), which guards against the wrong database.
+/// Repeating the call changes nothing. The result is a report.
+///
+/// A new login gets no password. The operator sets up how it authenticates, and cares for
+/// its [right to connect](crate#the-right-to-connect). If the function creates the login, it
+/// also sets two limits for it in this database: 5 seconds for a statement and 500
+/// milliseconds for waiting for a lock. A login that existed keeps its own.
 ///
 /// # Errors
-/// Returns an error if authorization preflight or the database role update fails.
+///
+/// Returns an error, for example, if
+///
+/// - the name does not follow the rules of [`RoleSet::validate`](crate::RoleSet::validate),
+///   or is that of one of Eddington's roles,
+/// - the login has another capability or other rights already. The right to connect to
+///   another database, granted by name, is one of these,
+/// - a rebind of the commander was started and not finished,
+/// - the commander has another profile ID, or the database user is not an operator.
 pub async fn authorize_commander_login(
 	db: &mut PgConnection,
 	login: &str,
@@ -533,12 +594,19 @@ pub async fn authorize_commander_login(
 		}
 	}
 }
-/// Checks that a login has this capability and that the commander is ready, before a
-/// service starts.
+/// Checks the login of this connection, and that the commander is ready for a service.
+///
+/// A service calls it before it starts, once with the login of each capability. The
+/// result tells how the commander is set up. The function changes nothing.
 ///
 /// # Errors
-/// Returns an error if the configured service identity, scope, or privileges cannot be
-/// verified.
+///
+/// Returns an error, for example, if
+///
+/// - the login does not have the capability `cap`, or has more rights than it should,
+/// - the tables are too old for the server,
+/// - a rebind or a parser upgrade was started and not finished,
+/// - this program does not support the parser or reducer version of the active generation.
 pub async fn verify_commander_service(
 	db: &mut PgConnection,
 	cap: CommanderCapability,

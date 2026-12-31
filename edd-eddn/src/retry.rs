@@ -3,11 +3,13 @@
 //! Another process can hold a lock, the spool can be full until retention runs,
 //! and a file operation can be interrupted, time out or hit a busy device. A
 //! refused permission may pass too, for example on a network volume or after
-//! someone corrects it, but not if this process lost its own executable
-//! (the `executable` module).
+//! someone corrects it. It does not pass if the program file of this process was
+//! removed or replaced, see [`ExecutableGone`].
 //!
-//! Callers decide what to repeat: each operation must be safe to repeat after a
-//! failure whose effect is unknown, so shared helpers never retry.
+//! The functions of this crate do not repeat a failed operation unless their page
+//! says so. The caller decides, because it can be unknown whether the operation
+//! took effect, and not everything is safe to do twice. [`Outage`] helps with the
+//! waiting.
 use crate::{executable, locks::Leaked};
 use anyhow::{Error, Result};
 use chrono::{DateTime, Utc};
@@ -33,11 +35,14 @@ const LOCKING_PROTOCOL: &str = "database is locked (locking protocol)";
 const LAST_ATTEMPTS: u32 = 3;
 const LAST_PATIENCE: Duration = Duration::from_secs(10);
 
-/// The spool holds as many payload bytes as its quota allows. Retention can
-/// free space, so this passes on its own.
+/// The error when the next messages do not fit into the quota of the queue.
+///
+/// [Retention](crate::retention) can free space, so this can pass without a restart.
 #[derive(Debug)]
 pub struct QuotaReached {
+	/// How many bytes the messages in the queue take now. This can be less than the quota.
 	pub used: u64,
+	/// How many they can take.
 	pub quota: u64,
 }
 
@@ -223,8 +228,9 @@ fn verdict(error: &Error) -> Option<(bool, String)> {
 }
 
 /// Whether a storage failure may pass while this process runs.
-/// Corruption, unknown formats, constraint violations, exhausted space and
-/// errors that are not storage errors do not.
+///
+/// Examples are a lock of another process, a refused permission and a full queue. Damaged files,
+/// unknown formats, a full disk and errors that are not about storage do not pass.
 #[must_use]
 pub fn is_transient(error: &Error) -> bool {
 	verdict(error).is_some_and(|(passes, _)| passes)
@@ -256,7 +262,12 @@ fn describe(what: &str, error: &Error) -> String {
 	text
 }
 
-/// Consecutive failures of one user of storage.
+/// Counts the failures of one part of the program that uses storage, and says how long to wait.
+///
+/// Call [`failed`](Self::failed) after each failure and [`recovered`](Self::recovered) after a
+/// success, or let [`retry`](Self::retry) do both. The pauses start at 50 milliseconds and grow
+/// to at most 2 seconds. It also writes to stderr that an outage has begun, that it goes on,
+/// and that it has ended.
 pub struct Outage {
 	name: &'static str,
 	patience: Duration,
@@ -291,6 +302,8 @@ struct LastAttempts {
 }
 
 impl Outage {
+	/// Starts without a failure. `name` is for messages, and `patience` is how long an outage can
+	/// last before the caller gives up.
 	#[must_use]
 	pub fn new(name: &'static str, patience: Duration) -> Self {
 		executable::remember();

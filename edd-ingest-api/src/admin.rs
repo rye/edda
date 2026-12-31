@@ -206,10 +206,24 @@ async fn read_private(
 	}
 	serde_json::from_slice(&bytes).context("private response is not valid JSON")
 }
-/// Runs an administrative command of the API, and prints the result.
+/// Runs the command `eddington admin`, and prints the result as JSON.
+///
+/// It has these subcommands:
+///
+/// - `create-token` creates a file with a new random token, which only its owner can
+///   access. It never replaces a file, and does not print the token.
+/// - `read-commander` asks a running server for the state of the commander.
+/// - `read-construction` asks a running server for what the commander has seen at
+///   construction sites.
+///
+/// The last two need the token file of the readers. They refuse a server without HTTPS,
+/// unless the command line allows it. `input` begins with the name of the program. For
+/// `--help` or a wrong command line, the function prints the text and ends the process.
 ///
 /// # Errors
-/// Returns configuration or operation errors from this command.
+///
+/// Returns an error if the file cannot be created or read, or if the server cannot be
+/// reached, refuses the request or sends an answer that is too large.
 pub async fn run_admin(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let value = match Args::parse_from(input).command {
 		Command::ReadConstruction {

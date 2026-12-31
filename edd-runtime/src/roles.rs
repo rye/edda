@@ -433,10 +433,26 @@ pub(crate) async fn metadata_scope(
 	Ok(tx)
 }
 
-/// Migrates the database, creates missing roles, and gives them ownership and capabilities.
+/// Sets up the tables and the roles of the material catalog.
+///
+/// It brings the tables up to date as [`migrate`](crate::migrate) does, creates the roles
+/// that are missing, makes the owner roles the owners of the tables, and grants the other
+/// roles their rights. It takes away what PostgreSQL would allow every user in these
+/// schemas. New roles cannot log in: [`authorize_login`] prepares the logins. All of it
+/// is one transaction. The result is a report.
+///
+/// Repeat it with the same names after an update of Eddington. The names cannot be
+/// changed later. It refuses to continue if someone has changed the rights in the
+/// meantime, and does not hide that by repairing them.
 ///
 /// # Errors
-/// Returns an error if the requested role set cannot be validated or configured.
+///
+/// Returns an error, for example, if
+///
+/// - a name is invalid, or differs from the one that the database is bound to,
+/// - the name of the database does not begin with `edda` or `edd` and then `-` or `_`,
+/// - a role is also one of a commander's roles, or has other rights than it should,
+/// - the database user may not create the roles or change the tables.
 pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	let mut scope = metadata_scope(db).await?;
 	let result = configure_roles_checked(&mut scope, roles).await;
@@ -452,24 +468,29 @@ pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<V
 	}
 }
 
-/// What the audit of a bound configuration found. The audit itself refuses any
-/// other difference.
+/// What [`verify_bound_configuration`] found.
+///
+/// It has only the one difference that is allowed. For any other, the function returns an
+/// error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundConfiguration {
-	/// Whether the reader role can log in itself. A restored target must refuse this.
+	/// Whether the role [`RoleSet::public_reader`] can log in itself.
+	///
+	/// This is accepted in an existing database, and a backup is possible. But
+	/// [`restore`](crate::backup::restore) refuses to work on a PostgreSQL server where this
+	/// role can log in. Use `ALTER ROLE ... NOLOGIN` there before.
 	pub reader_can_log_in: bool,
 }
 
-/// Operator-only read audit for backup/restore.
+/// Checks that the database is bound to `roles`, and that they have the right rights.
 ///
-/// Never repairs grants, changes ownership, migrates schemas, creates roles or enrolls
-/// login identities. Source installations may retain a legacy reader LOGIN; restored
-/// targets additionally require the returned [`BoundConfiguration::reader_can_log_in`] to
-/// be false.
+/// This is for an operator. It changes and repairs nothing. A backup and a restore use it.
 ///
 /// # Errors
-/// Returns an error if the stored role binding or privileges differ from the requested
-/// configuration.
+///
+/// Returns an error if the database is bound to other roles, if a role is missing, owns
+/// something else than it should, or has more or fewer rights, or if the database user is
+/// not an operator.
 pub async fn verify_bound_configuration(
 	db: &mut PgConnection,
 	roles: &RoleSet,
@@ -716,11 +737,26 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	)
 }
 
-/// Gives a login one service capability, and creates the login if it does not exist.
+/// Gives a login one capability for the public data, and creates the login if it is
+/// missing.
+///
+/// This is for an operator, after [`configure_roles`]. A login can have only one
+/// capability. Repeating the call is harmless. The result is a report.
+///
+/// A new login gets no password. The operator sets up how it authenticates, and cares for
+/// its [right to connect](crate#the-right-to-connect). Each call also sets two limits for
+/// the login in this database, even if it existed before: 5 seconds for a statement and 2
+/// seconds for waiting for a lock.
 ///
 /// # Errors
-/// Returns an error if the login, target capability, or privilege update fails
-/// authorization checks.
+///
+/// Returns an error, for example, if
+///
+/// - the name does not follow the rules of [`RoleSet::validate`], or is one of the bound
+///   roles,
+/// - the login exists and cannot log in, may do things such as creating databases or
+///   roles, or is a member of another role,
+/// - the roles were not set up, or have other rights than they should.
 pub async fn authorize_login(
 	db: &mut PgConnection,
 	login: &str,
@@ -917,18 +953,25 @@ async fn verify_service_checked(
 	Ok(())
 }
 
-/// Checks that this login is set up for the cache service.
+/// Checks that the login of this connection is right for the cache controller.
+///
+/// The cache controller calls it before it starts. The function changes nothing.
 ///
 /// # Errors
-/// Returns an error if the cache service is not authorized for its configured capabilities.
+///
+/// Returns an error if the login does not have [`ServiceCapability::Cache`], or has more
+/// rights than that, such as those of the operator, or if the roles were not set up.
 pub async fn verify_cache_service(db: &mut PgConnection) -> Result<()> {
 	verify_service(db, ServiceCapability::Cache).await
 }
-/// Checks that this login is set up for the importer service.
+/// Checks that the login of this connection is right for the import worker.
+///
+/// The import worker calls it before it starts. The function changes nothing.
 ///
 /// # Errors
-/// Returns an error if the importer service is not authorized for its configured
-/// capabilities.
+///
+/// Returns an error if the login does not have [`ServiceCapability::Importer`], or has
+/// more rights than that, such as those of the operator, or if the roles were not set up.
 pub async fn verify_importer_service(db: &mut PgConnection) -> Result<()> {
 	verify_service(db, ServiceCapability::Importer).await
 }

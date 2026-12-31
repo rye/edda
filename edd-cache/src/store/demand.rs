@@ -72,8 +72,18 @@ pub(super) async fn bind_key(
 		.await?;
 	Ok(())
 }
-/// Commits for every receipt, also a refusal, so that rate accounting and expiry
-/// persist. An error rolls everything back.
+/// Decides about a demand and returns the receipt for its sender.
+///
+/// A demand is refused if, for example, its radius is over the limit of the policy, its sender
+/// asks too often, too many demands are active, or resources do not allow the work. The reason
+/// in the receipt says which. A demand that an earlier one of the same sender covers gets the
+/// receipt of that one, whose end does not move.
+///
+/// If the catalog knows no system in the area, the demand is still accepted. It then waits for
+/// systems and reserves room for as many as the policy allows.
+///
+/// A refused request also counts for the number of requests per minute, except if its radius is
+/// over the limit. It is not stored as a demand. An error saves nothing.
 ///
 /// # Errors
 /// Returns an error for invalid requests or scope, or if the admission transaction fails.
@@ -296,7 +306,9 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 		.await?;
 	Ok(())
 }
-/// The IDs of demands that expired this long ago, which [`prune_demands`] would remove.
+/// Finds the ended demands that [`prune_demands`] would remove, and returns their ids.
+///
+/// `older_than` counts from the end of a demand and is one hour to 30 days. `limit` is 1 to 256.
 ///
 /// # Errors
 /// Returns an error for invalid pruning bounds or if the database read fails.
@@ -318,7 +330,11 @@ pub async fn prunable_demands(
 	tx.commit().await?;
 	Ok(ids)
 }
-/// Removes demands that expired this long ago, and returns their IDs.
+/// Removes demands that ended this long ago, and returns their ids.
+///
+/// The limits are those of [`prunable_demands`]. Jobs and details stay. The controller keeps at
+/// most 8192 demands and refuses new ones when there are that many, so call this from time to
+/// time.
 ///
 /// # Errors
 /// Returns an error for invalid pruning bounds or if pruning fails in the database.

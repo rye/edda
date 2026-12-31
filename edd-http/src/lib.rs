@@ -221,12 +221,35 @@ impl Limits {
 		Ok(())
 	}
 }
+/// How long to wait after the system refused to accept a connection.
+const ACCEPT_RETRY: Duration = Duration::from_secs(1);
+
 async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 	while !*shutdown.borrow() {
 		if shutdown.changed().await.is_err() {
 			break;
 		}
 	}
+}
+/// Decides how to go on when the system did not hand over a new connection.
+///
+/// None of the reasons is one to end the server. Either the client is already gone, or the
+/// system lacks something, such as file handles, that open connections give back when they
+/// end. A new attempt fails at once until then, so it has to wait.
+async fn after_failed_accept(error: &io::Error) {
+	if matches!(
+		error.kind(),
+		io::ErrorKind::ConnectionRefused
+			| io::ErrorKind::ConnectionAborted
+			| io::ErrorKind::ConnectionReset
+	) {
+		return;
+	}
+	eprintln!(
+		"Can't accept a connection: {error}. Trying again in {} s.",
+		ACCEPT_RETRY.as_secs()
+	);
+	tokio::time::sleep(ACCEPT_RETRY).await;
 }
 /// Serves a router over HTTP until it is told to stop, within limits on connections.
 ///
@@ -240,11 +263,13 @@ async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 /// Dropping the future closes the listener and the connections at once, apart from those
 /// that were upgraded.
 ///
+/// If the system can't accept a connection, for example because too many files are open,
+/// the server writes that to standard error and tries again after a second. The open
+/// connections go on. In that second it does not notice the signal to stop.
+///
 /// # Errors
-/// Returns an error for invalid limits, before it accepts anything. It also returns one if
-/// the system can't accept a connection, for example because too many files are open. The
-/// connections that are open then are closed. A mistake of one client is no error: it only
-/// ends the connection of that client.
+/// Returns an error for invalid limits, before it accepts anything. Nothing after that is
+/// an error. A mistake of one client only ends the connection of that client.
 pub async fn serve(
 	listener: TcpListener,
 	app: Router,
@@ -294,7 +319,13 @@ pub async fn serve_transport(
 			changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break;}}
 			Some(_)=children.join_next(),if !children.is_empty()=>{}
 			accepted=listener.accept()=>{
-				let (stream,peer)=accepted?;
+				let (stream, peer) = match accepted {
+					Ok(connection) => connection,
+					Err(error) => {
+						after_failed_accept(&error).await;
+						continue;
+					}
+				};
 				let Ok(permit)=Arc::clone(&slots).try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
 				let app=app.clone();
 				let tls=tls.clone();

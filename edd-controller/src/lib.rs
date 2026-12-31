@@ -1,12 +1,20 @@
-//! A bounded command mailbox for two collaborating asynchronous components.
+//! A queue of commands from many senders to one worker, with typed replies.
 //!
-//! Each component defines its own command enum and decides which commands
-//! are legal, when to respond, and when to stop. This crate only handles
-//! admission and reply transport; it does not spawn a worker or decide its
-//! lifecycle. Each reply may have a different type.
+//! Use it for a task that owns some state. Other tasks do not lock the state, but send
+//! the worker a command through a [`Controller`]. The worker takes the commands from its
+//! [`Mailbox`] one after the other. If a command needs an answer, it carries a [`Reply`],
+//! and the sender waits for a [`Response`]. Each command can have a reply of another
+//! type.
 //!
-//! This example models a counter with a command that needs no reply and a
-//! command that returns the current count. The receiver owns the counter.
+//! The queue has a fixed size. When it is full, a sender can wait for space, or fail at
+//! once and tell its own caller to come back later.
+//!
+//! Each component defines its own commands as an enum. This crate only carries them. It
+//! does not start the worker, and it does not decide which commands are allowed or when
+//! the worker stops.
+//!
+//! This example has a worker that counts. One command needs no reply, the other returns
+//! the count.
 //!
 //! ```
 //! use edd_controller::{channel, Reply};
@@ -39,12 +47,12 @@
 use std::fmt;
 use tokio::sync::{mpsc, oneshot};
 
-/// Why a command could not enter its mailbox.
+/// Why a command did not get into the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdmissionError {
-	/// The bounded queue has no free slot; a fail-fast caller can retry later.
+	/// The queue is full. Trying again later can work.
 	Full,
-	/// The receiver has stopped accepting commands.
+	/// The [`Mailbox`] is gone, so nobody takes commands any more.
 	Closed,
 }
 
@@ -58,9 +66,9 @@ impl fmt::Display for AdmissionError {
 }
 impl std::error::Error for AdmissionError {}
 
-/// The worker discarded its reply sender without returning a response.
+/// The worker dropped the [`Reply`] without an answer.
 ///
-/// The caller cannot infer from this error whether the operation ran.
+/// This does not say whether the command was carried out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplyClosed;
 
@@ -71,22 +79,26 @@ impl fmt::Display for ReplyClosed {
 }
 impl std::error::Error for ReplyClosed {}
 
-/// Connect a command producer and its single consumer with a bounded mailbox.
+/// Makes a queue for commands, and returns its two ends.
 ///
-/// Cloned controllers share the same queue and capacity. Accepted commands
-/// are delivered in queue order. Dropping the last controller allows the
-/// mailbox to drain before receiving `None`. Dropping the mailbox discards
-/// queued commands and closes admission.
+/// `capacity` is how many commands can wait. The worker gets them in the order in which
+/// they entered the queue.
+///
+/// When the last controller is dropped, the worker still gets the commands that wait, and
+/// then `None`. When the mailbox is dropped, the commands that wait are dropped too, and
+/// new ones are refused.
 ///
 /// # Panics
-/// Panics if capacity is zero or exceeds Tokio's maximum semaphore capacity.
+/// Panics if `capacity` is 0 or larger than [`tokio::sync::Semaphore::MAX_PERMITS`].
 #[must_use]
 pub fn channel<C>(capacity: usize) -> (Controller<C>, Mailbox<C>) {
 	let (sender, receiver) = mpsc::channel(capacity);
 	(Controller { sender }, Mailbox { receiver })
 }
 
-/// A cloneable command producer. Cloning does not clone the command type.
+/// The end of the queue that sends commands.
+///
+/// Clone it to send from several tasks. All clones share one queue and its capacity.
 #[derive(Debug)]
 pub struct Controller<C> {
 	sender: mpsc::Sender<C>,
@@ -101,14 +113,16 @@ impl<C> Clone for Controller<C> {
 }
 
 impl<C> Controller<C> {
-	/// Wait for queue capacity and enqueue a command. Success only means queued,
-	/// not that the worker accepted a domain operation or completed it.
+	/// Puts a command into the queue, and waits if it is full.
 	///
-	/// Canceling this future before enqueue drops the command; the caller cannot
-	/// resume its former position in the queue of waiting senders.
+	/// `Ok` only means that the command is in the queue, not that the worker has accepted
+	/// or done it. If the future is dropped while it waits, the command is dropped too. A
+	/// new call waits behind the others.
+	///
+	/// A worker must not wait for its own full queue: nobody else makes space there.
 	///
 	/// # Errors
-	/// Returns `Closed` if admission has ended. The unsent command is dropped.
+	/// Returns [`AdmissionError::Closed`] and drops the command if the mailbox is gone.
 	pub async fn send(&self, command: C) -> Result<(), AdmissionError> {
 		self.sender
 			.send(command)
@@ -116,10 +130,10 @@ impl<C> Controller<C> {
 			.map_err(|_closed| AdmissionError::Closed)
 	}
 
-	/// Enqueue without waiting for capacity.
+	/// Puts a command into the queue if there is space now.
 	///
 	/// # Errors
-	/// Returns `Full` or `Closed` and drops the unsent command.
+	/// Returns an error and drops the command if the queue is full or the mailbox is gone.
 	pub fn try_send(&self, command: C) -> Result<(), AdmissionError> {
 		self.sender.try_send(command).map_err(|error| match error {
 			mpsc::error::TrySendError::Full(_) => AdmissionError::Full,
@@ -127,11 +141,15 @@ impl<C> Controller<C> {
 		})
 	}
 
-	/// Build a command carrying a unique typed reply sender, then wait to enqueue
-	/// it. The returned response handle can be awaited independently of admission.
+	/// Sends a command that wants an answer, and waits if the queue is full.
+	///
+	/// `command` is a function that gets the [`Reply`] and returns the command with it.
+	/// `request` is done as soon as the command is in the queue. Then wait for the answer
+	/// with [`Response::receive`]. A worker that waits there for an answer from itself
+	/// waits forever.
 	///
 	/// # Errors
-	/// Returns `Closed` if admission has ended.
+	/// Returns [`AdmissionError::Closed`] if the mailbox is gone.
 	pub async fn request<R>(
 		&self,
 		command: impl FnOnce(Reply<R>) -> C,
@@ -141,10 +159,10 @@ impl<C> Controller<C> {
 		Ok(Response(receiver))
 	}
 
-	/// Build a request and enqueue it without waiting for capacity.
+	/// Does the same as [`request`](Self::request), if there is space in the queue now.
 	///
 	/// # Errors
-	/// Returns `Full` or `Closed` if the command could not be admitted.
+	/// Returns an error if the queue is full or the mailbox is gone.
 	pub fn try_request<R>(
 		&self,
 		command: impl FnOnce(Reply<R>) -> C,
@@ -155,49 +173,52 @@ impl<C> Controller<C> {
 	}
 }
 
-/// The single consumer's end of the command queue.
-///
-/// The component owns this handle and chooses how to drive its event loop.
+/// The end of the queue from which the worker takes commands. There is only one.
 #[derive(Debug)]
 pub struct Mailbox<C> {
 	receiver: mpsc::Receiver<C>,
 }
 
 impl<C> Mailbox<C> {
-	/// Wait for the next accepted command; return `None` after the queue drains
-	/// and all controllers are dropped. Canceling a pending receive loses no
-	/// command.
+	/// Waits for the next command.
+	///
+	/// The result is `None` when the queue is empty and all controllers are dropped. No
+	/// command is lost if the future is dropped, so it can be used in
+	/// [`tokio::select!`].
 	pub async fn recv(&mut self) -> Option<C> {
 		self.receiver.recv().await
 	}
 }
 
-/// The worker's one-time capability to send one command's typed reply.
+/// With this the worker answers one command, once.
 #[derive(Debug)]
 pub struct Reply<R>(oneshot::Sender<R>);
 
 impl<R> Reply<R> {
-	/// Deliver the reply, consuming this capability. Failure does not undo
-	/// work already done by the receiver.
+	/// Sends the answer.
 	///
 	/// # Errors
-	/// Returns the response value when the caller has abandoned its handle.
+	/// Returns the answer if the sender of the command no longer waits for it. What the
+	/// worker has done stays done.
 	pub fn send(self, response: R) -> Result<(), R> {
 		self.0.send(response)
 	}
 }
 
-/// A response to one already-queued command. Dropping this handle does not
-/// remove the command from the mailbox or cancel execution.
+/// The answer to one command, which may still be on its way.
+///
+/// Dropping it does not take the command out of the queue or stop the worker.
 #[derive(Debug)]
 pub struct Response<R>(oneshot::Receiver<R>);
 
 impl<R> Response<R> {
-	/// Receive a single reply. Its meaning (e.g. acceptance of a transition vs
-	/// completion of work) is an agreement made by the component, not the transport.
+	/// Waits for the answer, without a time limit.
+	///
+	/// What it means is up to the worker: for example that the work is done, or only that
+	/// it has begun.
 	///
 	/// # Errors
-	/// Returns `ReplyClosed` if the worker dropped its reply sender.
+	/// Returns [`ReplyClosed`] if the worker dropped the [`Reply`] without an answer.
 	pub async fn receive(self) -> Result<R, ReplyClosed> {
 		self.0.await.map_err(|_closed| ReplyClosed)
 	}

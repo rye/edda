@@ -14,7 +14,10 @@ use uuid::Uuid;
 const BOOKMARK: &str = "b.place, b.name, b.system_address, b.system_name, b.position, b.title,
 	b.note, b.color, b.tags, extract(epoch FROM b.added_at)::bigint AS added_at_unix";
 
-/// A bookmark, as its owner sees it.
+/// A bookmark as its owner sees it, to send to the browser as JSON.
+///
+/// It has the fields that [`NewBookmarks`](crate::NewBookmarks) describes.
+/// `added_at_unix` is a time in Unix seconds.
 #[derive(Debug, Default, Serialize, FromRow)]
 pub struct Bookmark {
 	place: String,

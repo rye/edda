@@ -35,7 +35,11 @@ pub use collectors::{AddedCommander, Collector, Decision, Report};
 const COOKIE: &str = "__Host-eddington_session";
 const MAX_DEVICE: usize = 200;
 
-/// Accounts, passkeys and sessions of one API.
+/// The accounts of one API: people, passkeys, sessions and paired collectors.
+///
+/// A clone refers to the same accounts. Open them once in a process, because the codes of
+/// collectors that wait to be paired, and sign-ins that have begun, are only in memory.
+/// The [crate page](crate) shows the use.
 #[derive(Clone)]
 pub struct Accounts(Arc<Inner>);
 
@@ -56,7 +60,10 @@ impl std::fmt::Debug for Accounts {
 	}
 }
 
-/// A signed-in user.
+/// Somebody who is signed in, from [`Accounts::authorize`].
+///
+/// It has the rights that the account had when the request came. Ask for a new one with
+/// each request.
 #[derive(Clone, Debug)]
 pub struct Session {
 	row: SessionRow,
@@ -64,6 +71,11 @@ pub struct Session {
 }
 
 impl Session {
+	/// Whether the user may do something.
+	///
+	/// Administrators may do everything, except read or change the bookmarks, colony
+	/// plans and stances of somebody else. An ordinary user may read
+	/// [`Resource::Dashboard`], and read and change what has the ID of their own account.
 	#[must_use]
 	pub fn can(&self, operation: Operation, resource: Resource) -> bool {
 		self.row.account.can(operation, resource)
@@ -77,13 +89,13 @@ impl Session {
 		}
 	}
 
-	/// Whose session it is. Unlike the session, it stays the same after another sign-in.
+	/// The ID of the user's account. Another sign-in of the same user has the same ID.
 	#[must_use]
 	pub fn account(&self) -> Uuid {
 		self.row.account.id
 	}
 
-	/// For anything that outlives the request, such as an event stream.
+	/// Tells when the session ends, for an answer that outlives the request.
 	#[must_use]
 	pub fn guard(&self) -> Guard {
 		self.guard.clone()
@@ -113,11 +125,12 @@ pub(crate) struct Overview {
 }
 
 impl Accounts {
-	/// Connects to the accounts database and checks that its schema is the expected one.
+	/// Connects to the database of the accounts, and checks that
+	/// [`install`](crate::install) has prepared it.
 	///
 	/// # Errors
-	/// Returns an error if the settings are invalid, or if the accounts database
-	/// can't be reached or has another schema.
+	/// Returns an error if the settings are invalid, or if the database can't be reached
+	/// or has a schema that this version can't use.
 	pub async fn open(config: &Config) -> Result<Self> {
 		let accounts = Self::unchecked(config)?;
 		accounts.0.database.check().await?;
@@ -148,7 +161,11 @@ impl Accounts {
 		&self.0.database
 	}
 
-	/// Ends event streams whose session another process has ended. Runs until shutdown.
+	/// Ends [`Guard`]s whose session has ended without this process, until shutdown.
+	///
+	/// It asks the database every ten seconds. If that fails six times in a row, it ends
+	/// all guards, because nobody knows whether their sessions still hold. It returns
+	/// when `shutdown` becomes `true` or its sender is dropped.
 	pub async fn watch(self, shutdown: watch::Receiver<bool>) {
 		let inner = &self.0;
 		inner
@@ -157,11 +174,14 @@ impl Accounts {
 			.await;
 	}
 
-	/// The user behind a browser request.
+	/// Finds out who sent a request, from its session cookie.
+	///
+	/// It does not check what they may do. That is up to [`Session::can`].
 	///
 	/// # Errors
-	/// Returns the answer to send if nobody is signed in, if the request comes
-	/// from another site, or if the database is unavailable.
+	/// Returns the answer to send, as it would come from a [`Failure`]. For example, its
+	/// status is 401 if nobody is signed in, 403 if the request comes from another site,
+	/// and 503 if the database is unavailable.
 	#[expect(
 		clippy::result_large_err,
 		reason = "the error is the response, and is sent at once"
@@ -177,10 +197,12 @@ impl Accounts {
 	}
 
 	/// Whether an account may do something now, for work that goes on without a session.
-	/// One that is disabled or gone may do nothing.
+	///
+	/// The answer is `false` for an account that is disabled or does not exist.
 	///
 	/// # Errors
-	/// Returns an error if the database is unavailable. Nobody may do anything then.
+	/// Returns [`Failure::Unavailable`] if the database is unavailable. Don't go on with
+	/// the work then.
 	pub async fn may(
 		&self,
 		account: Uuid,

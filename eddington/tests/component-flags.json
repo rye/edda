@@ -186,7 +186,6 @@
 		"--tick-seconds"
 	],
 	"galaxy": [
-		"--apply",
 		"--config",
 		"--coverage-detail",
 		"--database-url",

@@ -8,7 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// How many one account may have for each commander, and change at once.
+/// How many stances one account can have for each commander, and one request can change.
 pub const MOST_STANCES: usize = MOST_WIRE_STANCES as usize;
 const MOST_WIRE_STANCES: u16 = 200;
 const MAX_NAME: usize = 128;
@@ -100,13 +100,38 @@ struct StanceChange {
 	side: Option<Side>,
 }
 
-/// Changes to the list of one commander, all or none.
+/// Changes to the stances of one commander, for [`Accounts::change_stances`], as the
+/// browser sends them in JSON.
+///
+/// ```json
+/// {
+///     "account": "00000000-0000-4000-8000-000000000001",
+///     "commander": "example",
+///     "changes": [
+///         {"kind": "power", "name": "edmund_mahon", "side": "support"},
+///         {"kind": "faction", "name": "Example Party", "was": "support", "side": "oppose"},
+///         {"kind": "superpower", "name": "empire", "was": "oppose"}
+///     ]
+/// }
+/// ```
+///
+/// - `kind` is `power`, `superpower` or `faction`.
+/// - `name` is the lowercase code of a power or superpower, or the name of a minor faction
+///   as the game writes it.
+/// - `side` is the new choice: `support`, `oppose` or `neither`. Without it, the name
+///   leaves the list.
+/// - `was` is the choice that the page showed before. It is missing if the name was not on
+///   the list. The change is refused if another device has chosen something else since.
+///
+/// A [`Stance`] in an answer has the same `kind`, `name` and `side`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StanceChanges {
 	/// Whose they are. Another tab may have signed in as somebody else meanwhile.
 	account: Uuid,
-	/// The API's ID of the commander. The caller has to know that there is one.
+	/// The API's ID of the commander.
+	///
+	/// This crate does not check that there is such a commander. The caller has to.
 	pub commander: String,
 	changes: Vec<StanceChange>,
 }
@@ -168,8 +193,11 @@ fn changed(mut list: Vec<Stance>, changes: Vec<StanceChange>) -> Result<Vec<Stan
 impl Accounts {
 	/// What the user has chosen for this commander.
 	///
+	/// `commander` is the API's ID. The list is empty if the user has chosen nothing, and
+	/// also if there is no such commander.
+	///
 	/// # Errors
-	/// Returns an error if the database is unavailable.
+	/// Returns [`Failure::Unavailable`] if the database is unavailable.
 	pub async fn stances(
 		&self,
 		session: &Session,
@@ -178,11 +206,13 @@ impl Accounts {
 		self.database().stances(session.account(), commander).await
 	}
 
-	/// Returns the whole list as it is afterwards.
+	/// Makes all of the changes or none, and returns the whole list as it is afterwards.
 	///
 	/// # Errors
-	/// Returns an error and changes nothing if a value is invalid, if there would be too many,
-	/// or if another device has chosen something else than the page showed.
+	/// Returns an error and changes nothing, for example [`Failure::Invalid`] if a value
+	/// is invalid, [`Failure::TooManyStances`] if there would be too many,
+	/// [`Failure::ChangedElsewhere`] if another device has chosen something else than the
+	/// page showed, and [`Failure::OtherAccount`] if the request names another account.
 	pub async fn change_stances(
 		&self,
 		session: &Session,

@@ -23,16 +23,14 @@ fn original_flags_and_help_without_configuration() {
 			String::from_utf8_lossy(&out.stderr)
 		);
 		let text = String::from_utf8(out.stdout).unwrap();
+		// Only the lines that list an option. A description can name others.
 		let flags: BTreeSet<_> = text
-			.split("--")
-			.skip(1)
-			.map(|part| {
-				part.chars()
-					.take_while(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || *ch == '-')
-					.collect::<String>()
-			})
-			.filter(|s| !s.is_empty())
-			.map(|s| format!("--{s}"))
+			.lines()
+			.map(str::trim_start)
+			.map(|line| line.strip_prefix("-h, ").unwrap_or(line))
+			.filter(|line| line.starts_with("--"))
+			.filter_map(|line| line.split([' ', '=', '[']).next())
+			.map(str::to_owned)
 			.collect();
 		assert_eq!(flags, expected, "{name}");
 	}

@@ -5,34 +5,46 @@ use uuid::Uuid;
 /// What someone wants to do with a [`Resource`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
+	/// Look at it.
 	Read,
+	/// Change it, add to it or remove it.
 	Change,
 }
 
-/// What someone wants to use.
+/// What someone wants to use, for [`Session::can`](crate::Session::can).
+///
+/// Where there is an ID, it is that of the account to which the thing belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Resource {
 	/// What the dashboard shows players: every commander, and the galaxy.
 	Dashboard,
-	/// How the installation runs: imports and coverage, live capture, and the database's
-	/// maintenance and speed.
+	/// How the installation runs. Only administrators have access.
+	///
+	/// This is for example imports and their coverage, the live capture of public data,
+	/// and the maintenance and speed of the database.
 	Maintenance,
-	/// Everyone's accounts, and their history.
+	/// Everyone's accounts, and their history. Only administrators have access.
 	People,
-	/// The passkeys, sessions and address of one account.
+	/// The passkeys, sessions and address of this account.
 	Account(Uuid),
-	/// Everyone's collectors.
+	/// Everyone's collectors. Only administrators have access.
 	Collectors,
 	/// A collector that this account has approved, with its commanders.
+	///
+	/// The ID is that of the account, not that of the collector.
 	Collector(Uuid),
-	/// The bookmarks of one account. Nobody else sees them, not even an administrator.
+	/// The bookmarks of this account. Nobody else has access, not even an administrator.
 	Bookmarks(Uuid),
-	/// The colony plans of one account, which only that account sees, as with bookmarks.
+	/// The colony plans of this account. Nobody else has access, as with bookmarks.
 	ColonyPlans(Uuid),
-	/// Whom the commanders of one account support or oppose. As private as its bookmarks.
+	/// Whom the commanders of this account support or oppose.
+	///
+	/// Nobody else has access, as with bookmarks.
 	Stances(Uuid),
-	/// Searches that go on in the background after their request. An account sees only its own.
+	/// Searches that go on in the background after their request.
+	///
+	/// Only administrators have access. The API shows them only their own.
 	DeepSearches,
 }
 

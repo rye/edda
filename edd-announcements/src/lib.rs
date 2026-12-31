@@ -1,4 +1,88 @@
-//! Deterministic announcement rules for live event frames.
+//! Turns a commander's live events into short English announcements, for a screen or a
+//! voice.
+//!
+//! While somebody plays, the server sends what the game reports as a stream of
+//! [`StreamMessage`]s. This crate decides which of them are worth a sentence, words it,
+//! and says until when it may be spoken. It also notices when an earlier announcement no
+//! longer holds, for example because the commander has left the system.
+//!
+//! It only computes. It reads no stream, plays no sound and has no clock: the caller
+//! passes the messages and the current time. The sentences for single journal events come
+//! from [`edd_event_narration`], the scores of bodies from [`edd_exploration_scoring`].
+//!
+//! # Terms
+//!
+//! - The **display** text is for a screen, the **spoken** text for a voice. They say the
+//!   same, but a voice needs `Body "A" five "a"` where a screen shows `Body A 5 a`.
+//! - An **alert** suggests something to do, for example to scan a body with many
+//!   biological signals. An ordinary announcement only confirms what happened.
+//! - A **follow-up** is the shorter text for a second announcement in a row about the
+//!   same body. It leaves out the body's name. See [`Continuation`].
+//! - **First footfall** is what the game credits to the commander who walks on a body
+//!   before anybody else.
+//! - An **opportunity** is something that may be worth doing at a body, for example to map
+//!   it, or to be the first to walk there.
+//! - A **snapshot** is a message with everything that holds at the moment, for example all
+//!   opportunities. A journal event says only what has just happened.
+//!
+//! # Use
+//!
+//! 1. Make a [`Config`], and ask the server for the event types in
+//!    [`Config::subscriptions`].
+//! 2. Make one [`Policy`] for the commander with [`Policy::with_seen`].
+//! 3. Pass every message of the stream to the policy, in order, beginning with
+//!    [`StreamMessage::Ready`]. Use one of the two functions below for all of them.
+//! 4. After [`StreamMessage::Lagged`] messages are missing. Connect again and go on with
+//!    the same policy. It takes the new `Ready` message and does not repeat events it has
+//!    already seen. Events from between the two connections are never announced.
+//!
+//! The two functions suit different voices:
+//!
+//! - [`Policy::commands`] returns [`Command`]s that can be carried out as they are. Use
+//!   it when the voice is somewhere else, such as in a browser.
+//! - [`Policy::update`] returns an [`Update`] with display and spoken text, and with the
+//!   reasons for silence. The caller then keeps the queue, applies [`Continuation`] when
+//!   it speaks, and drops what no longer holds.
+//!
+//! ```
+//! use edd_announcements::{Command, Config, Policy, RecentIds};
+//! use edd_events::{STREAM_SCHEMA_VERSION, StreamMessage};
+//! use serde_json::json;
+//!
+//! let started = 1_800_000_000; // Unix seconds: 2027-01-15T08:00:00Z
+//! let mut policy = Policy::with_seen(Config::default(), started, RecentIds::default());
+//!
+//! let ready = StreamMessage::Ready {
+//!     schema_version: STREAM_SCHEMA_VERSION,
+//!     live_only: true,
+//!     latest_sequence: 10,
+//! };
+//! assert!(policy.commands(&ready, started)?.is_empty());
+//!
+//! let docked: StreamMessage = serde_json::from_value(json!({
+//!     "type": "event",
+//!     "event": {
+//!         "id": "example-11",
+//!         "sequence": 11,
+//!         "kind": "Docked",
+//!         "observed_at": "2027-01-15T08:00:05Z",
+//!         "received_at_unix": started + 6,
+//!         "system_address": "42",
+//!         "payload": { "event": "Docked", "StationName": "Synthetic Port" },
+//!         "replay": false,
+//!     },
+//! }))?;
+//! assert_eq!(
+//!     policy.commands(&docked, started + 6)?,
+//!     [Command::Speak {
+//!         id: "example-11".into(),
+//!         text: "Docking confirmed at Synthetic Port.".into(),
+//!         priority: 0,
+//!         expires_at: started + 125,
+//!     }],
+//! );
+//! # Ok::<(), anyhow::Error>(())
+//! ```
 mod continuation;
 mod footfall;
 pub use continuation::{BodyMessage, Continuation, Moment};
@@ -38,18 +122,60 @@ const CARGO_CONTEXT_EVENTS: &[&str] = &[
 	"MassModuleStore",
 ];
 
+/// The default of [`Config::construction_load_tonnes`].
 pub const DEFAULT_CONSTRUCTION_LOAD_TONNES: u64 = 1265;
+/// The default of [`Config::max_age_seconds`]: two minutes.
 pub const DEFAULT_MAX_AGE_SECONDS: u64 = 120;
+/// The default of [`Config::events`], as one text with commas between the names.
 pub const DEFAULT_EVENTS: &str = "Bounty,CommitCrime,CrimeBountyPayoff,Touchdown,Docked,FSDJump,LaunchSRV,DockSRV,Scan,FSSDiscoveryScan,FSSBodySignals,FSSAllBodiesFound,SAAScanComplete,SAASignalsFound,ScanOrganic,ColonisationConstructionDepot,ColonisationContribution";
 
+/// What a [`Policy`] announces.
+///
+/// The default announces the events in [`DEFAULT_EVENTS`] and all alerts except those for
+/// a material.
 #[derive(Debug)]
 pub struct Config {
+	/// The types of journal events to announce, by the names that the game uses, such as
+	/// `Docked`.
+	///
+	/// A type for which there is no sentence of its own is announced as "Journal event X
+	/// received."
+	///
+	/// Some alerts come with the announcement of an event, so they need its type here too.
+	/// For alerts about scores these are `Scan`, `FSSBodySignals`, `SAASignalsFound`,
+	/// `SAAScanComplete` and `ScanOrganic`. For reminders of a first footfall they are
+	/// `Touchdown` and `SAAScanComplete`. Alerts from a snapshot need no type.
 	pub events: Vec<String>,
+	/// How much the ship is assumed to carry, in tonnes, as long as its capacity is not
+	/// known.
+	///
+	/// It is used to say how many loads a construction site still needs. A live `Loadout`
+	/// event gives the real capacity. After a change of ship or modules, or a new
+	/// connection, the assumption counts again until the next `Loadout`. With 0, the
+	/// number of loads is said to be unavailable.
 	pub construction_load_tonnes: u64,
+	/// For how many seconds after something happened it may still be announced.
+	///
+	/// See [`Freshness`] for how the time is compared.
 	pub max_age_seconds: u64,
+	/// Leaves out every alert: about scores, exploration opportunities and first
+	/// footfalls.
+	///
+	/// Ordinary announcements stay, also those of scans.
 	pub no_exploration: bool,
+	/// Leaves out what concerns first footfalls. The other alerts stay.
 	pub no_footfall: bool,
+	/// Whether [`Update::assessment`] is filled.
+	///
+	/// It makes no difference for [`Policy::commands`], which does not return it.
 	pub score_details: bool,
+	/// A material that the commander is looking for, to be told about bodies that have
+	/// it.
+	///
+	/// It is the name in the game's code, as for
+	/// [`assess_with_target`](edd_exploration_scoring::assess_with_target). With a
+	/// material, planetary mining locations are announced too, which are otherwise left
+	/// out.
 	pub material: Option<String>,
 }
 
@@ -68,6 +194,13 @@ impl Default for Config {
 }
 
 impl Config {
+	/// The event types to ask the server for.
+	///
+	/// These are the [`events`](Self::events), and others that the policy needs to follow
+	/// the commander, for example to know the system and the ship's capacity. The others
+	/// are not announced. Unless alerts about first footfalls are turned off, the list
+	/// has `FootfallContext`. That is not an event type of the game: it asks the server
+	/// to add snapshots about first footfalls to the stream.
 	#[must_use]
 	pub fn subscriptions(&self) -> BTreeSet<&str> {
 		let mut types: BTreeSet<_> = self.events.iter().map(String::as_str).collect();
@@ -82,11 +215,20 @@ impl Config {
 	}
 }
 
-/// Returns true for a new ID and retains a bounded history of recent IDs.
+/// Remembers which announcements were already considered, so that none is made twice.
+///
+/// [`RecentIds`] does it in memory. Write your own to remember them for longer than the
+/// program runs.
 pub trait Seen: Send {
+	/// Stores an ID, and returns whether it was new.
+	///
+	/// The policy asks once for each live event, even if it then stays silent, and once
+	/// for each exploration opportunity that it is about to announce. If the answer is
+	/// `false`, it skips the event or the opportunity.
 	fn remember(&mut self, id: &str) -> bool;
 }
 
+/// Keeps the last 4096 IDs in memory.
 #[derive(Debug, Default)]
 pub struct RecentIds(VecDeque<String>);
 
@@ -103,47 +245,117 @@ impl Seen for RecentIds {
 	}
 }
 
+/// What a voice has to do, from [`Policy::commands`].
+///
+/// In JSON the field `type` names the variant: `speak` or `retract`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+	/// Say something.
 	Speak {
+		/// Identifies the announcement, for a later [`Retract`](Self::Retract).
 		id: String,
+		/// The words to speak.
 		text: String,
+		/// 1 for an alert and 0 for an ordinary announcement.
+		///
+		/// If the queue is full, give up an ordinary announcement first.
 		priority: u8,
+		/// When it is too late to begin speaking, in Unix seconds.
 		expires_at: u64,
 	},
+	/// Do not say it any more, because its reason no longer holds.
+	///
+	/// It may have been spoken already, or be playing now.
 	Retract {
+		/// The ID of the earlier [`Speak`](Self::Speak).
 		id: String,
 	},
 }
 
-/// Full wording and body follow-up for sinks that know actual playback order.
+/// One announcement for a voice, with what a caller needs to queue it.
+///
+/// Before you speak it, check three things: that `expires_at` has not passed, that the
+/// [`eligibility_key`](Self::eligibility_key) still holds, and with [`Continuation`]
+/// whether the follow-up is enough.
 #[derive(Debug)]
 pub struct Utterance {
+	/// Identifies the announcement.
+	///
+	/// It is the ID of the event, or an ID made from the opportunity that it is about.
 	pub id: String,
+	/// The spoken text in full, with the name of the body.
 	pub text: String,
+	/// When the reason for it happened, in Unix seconds.
+	///
+	/// This is the game's time. The summary of first-footfall opportunities from the
+	/// commander's own scans has the time at which it was made instead, by the caller's
+	/// clock.
 	pub observed_at_unix: u64,
+	/// When it is too late to begin speaking, in Unix seconds.
 	pub expires_at: u64,
+	/// What must still hold when it is spoken.
+	///
+	/// The announcement holds as long as this key is in the newest
+	/// [`Update::snapshot_keys`] or the newest [`Update::scoring_keys`]. `None` means
+	/// that nothing but the time limits it.
 	pub eligibility_key: Option<String>,
+	/// Whether it is an alert. Speak alerts first, and drop them last.
 	pub priority: bool,
+	/// The body that it is about, with the spoken follow-up, for [`Continuation`].
 	pub body: Option<BodyMessage>,
 }
 
+/// What one message of the stream changes, from [`Policy::update`].
+///
+/// Apply the fields in their order: first forget and replace, then announce.
 #[derive(Debug, Default)]
 pub struct Update {
+	/// Whether to begin with a new [`Continuation`].
+	///
+	/// It is `true` after a new connection, after missing messages, and when an event
+	/// reports the commander's location or names another system.
 	pub reset_continuation: bool,
+	/// The exploration opportunities that hold now, as keys for
+	/// [`Utterance::eligibility_key`].
+	///
+	/// `Some` replaces the set from before, also if it is empty. `None` leaves it as it
+	/// was.
 	pub snapshot_keys: Option<BTreeSet<String>>,
+	/// The scores and first-footfall opportunities that hold now.
+	///
+	/// The set works like [`snapshot_keys`](Self::snapshot_keys), but is separate from
+	/// it.
 	pub scoring_keys: Option<BTreeSet<String>>,
+	/// The number of the scanned body in its system, and its scores as JSON.
+	///
+	/// The JSON is an [`Assessment`](edd_exploration_scoring::Assessment). It is only
+	/// here with [`Config::score_details`], and if the event says something about a body
+	/// and its type is in [`Config::events`]. The event may be too old to speak.
 	pub assessment: Option<(u64, String)>,
+	/// What there is to show and to say, in order.
 	pub observations: Vec<Observation>,
 }
 
+/// Something worth showing, and its announcement for a voice if that is still in time.
 #[derive(Debug)]
 pub struct Observation {
+	/// The type of the journal event, or `Exploration` or `FirstFootfall` for an alert
+	/// that comes from a snapshot.
 	pub kind: String,
+	/// The text for a screen in full, with the name of the body.
 	pub display: String,
+	/// The body that it is about, with the follow-up for a screen.
+	///
+	/// [`Utterance::body`] has the follow-up for a voice.
 	pub body: Option<BodyMessage>,
+	/// The announcement for a voice. `None` if there is a reason to stay silent.
 	pub speech: Option<Utterance>,
+	/// If there is no [`speech`](Self::speech), a code that says why.
+	///
+	/// `historical_stale_or_future_timestamp` means that the event is too old, happened
+	/// before the announcements started, or lies in the future.
+	/// `missing_or_invalid_timestamp` means that its time is not known.
 	pub suppression: Option<&'static str>,
 }
 
@@ -152,38 +364,46 @@ fn timestamp(value: Option<&str>) -> Option<u64> {
 	u64::try_from(date.timestamp()).ok()
 }
 
-/// Decides which observations are recent enough to announce. Times are in Unix
-/// seconds, and clocks may differ by a few of them.
+/// Decides whether something is recent enough to announce.
+///
+/// It compares the time of an event, which comes from the game, with the caller's clock.
+/// The two may differ by five seconds. All times are in Unix seconds.
 #[derive(Clone, Copy, Debug)]
 pub struct Freshness {
+	/// The time now, by the caller's clock.
 	pub now: u64,
 	/// When announcements started. What happened before stays silent.
 	pub activation: u64,
+	/// For how many seconds something stays recent.
 	pub max_age: u64,
 }
 impl Freshness {
 	const CLOCK_SKEW: u64 = 5;
 
-	/// Whether something observed at that time still holds.
+	/// Whether something that was observed at that time is recent, and not in the future.
 	#[must_use]
 	pub fn is_recent(self, observed: u64) -> bool {
 		observed <= self.now.saturating_add(Self::CLOCK_SKEW)
 			&& self.now.saturating_sub(observed) <= self.max_age
 	}
 
-	/// Whether it is recent, and happened since the activation.
+	/// Whether it is recent, and happened since the [`activation`](Self::activation).
 	#[must_use]
 	pub fn is_news(self, observed: u64) -> bool {
 		observed >= self.activation.saturating_sub(Self::CLOCK_SKEW) && self.is_recent(observed)
 	}
 
-	/// When a message about it must have been spoken.
+	/// When it is too late to announce something that was observed at that time.
 	#[must_use]
 	pub fn expiry(self, observed: u64) -> u64 {
 		observed.saturating_add(self.max_age)
 	}
 }
 
+/// Shortens a text to 400 characters, without control characters and invisible ones.
+///
+/// Among the invisible ones are those that change the direction of writing. Use it for
+/// text that contains names from the game.
 #[must_use]
 pub fn safe_text(text: &str) -> String {
 	text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')).take(400).collect()
@@ -315,6 +535,11 @@ fn derived(
 	})
 }
 
+/// Decides what to announce to one commander.
+///
+/// It follows the stream: where the commander is, what the ship can carry, which bodies
+/// were scanned and what was already said. Keep one for each voice, also across
+/// connections. The [crate page](crate) shows the use.
 pub struct Policy {
 	args: Config,
 	cutoff: Option<u64>,
@@ -343,6 +568,11 @@ impl std::fmt::Debug for Policy {
 }
 
 impl Policy {
+	/// Makes a policy that has not seen a message yet.
+	///
+	/// `activation` is the time from which on events count, in Unix seconds. Usually it
+	/// is the time now. `seen` remembers what was considered, for example a
+	/// [`RecentIds`].
 	#[must_use]
 	pub fn with_seen(args: Config, activation: u64, seen: impl Seen + 'static) -> Self {
 		Self {
@@ -363,11 +593,18 @@ impl Policy {
 		}
 	}
 
-	/// Stateless sinks consume final text in emission order. Sinks with a
-	/// playback callback can use [`Self::update`] and apply [`Continuation`] at playback.
+	/// Applies a message of the stream, and returns what a voice has to do now.
+	///
+	/// `now` is the time in Unix seconds. Carry out the commands in order. The follow-ups
+	/// are already chosen, as if each announcement were spoken at once. A caller that
+	/// knows when it really speaks can use [`update`](Self::update) instead. Use only one
+	/// of the two with a policy.
+	///
+	/// An alert is retracted when it no longer holds. The policy forgets about an alert
+	/// some time after it expired, so a caller also has to check `expires_at`.
 	///
 	/// # Errors
-	/// Returns an error if the stream contract is violated or scoring output cannot be serialized.
+	/// The same as for [`update`](Self::update).
 	pub fn commands(&mut self, message: &StreamMessage, now: u64) -> Result<Vec<Command>> {
 		let update = self.update(message, now)?;
 		if update.reset_continuation {
@@ -474,8 +711,17 @@ impl Policy {
 	}
 	/// Applies a message of the stream, and returns what there is to announce.
 	///
+	/// `now` is the time in Unix seconds. An event is skipped if it is a replay, if it is
+	/// not newer than the `latest_sequence` of the `Ready` message, if [`Seen`] already
+	/// knows it, or if it is malformed, for example without an ID. An event that is not in
+	/// [`Config::events`] can still change which alerts hold.
+	///
 	/// # Errors
-	/// Returns an error if the stream contract is violated or scoring output cannot be serialized.
+	/// Returns an error if a `Ready` message has another version than
+	/// [`STREAM_SCHEMA_VERSION`] or is not `live_only`, if an event or a snapshot comes
+	/// before the first `Ready` message, or if the list of opportunities in an
+	/// exploration snapshot is missing, too long or not readable. End the connection
+	/// then.
 	pub fn update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
 		let mut update = self.base_update(message, now)?;
 		if self.args.no_exploration || self.args.no_footfall {

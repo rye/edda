@@ -1,4 +1,43 @@
-//! Forward the untouched argument tail to each component's own parser.
+//! The program `eddington`: one command for all parts of Eddington.
+//!
+//! Each part is a crate with its own command line. This program only looks at the first
+//! word, and passes everything after it to that crate. So `eddington ui --help` shows the
+//! options of the dashboard server, and the documentation of `edd-ui` explains them.
+//! `eddington help ui` is the same.
+//!
+//! | Command | Crate | What it does |
+//! |---|---|---|
+//! | `ingest-api` | `edd-ingest-api` | Serves the API, and stores the journals that collectors send |
+//! | `ui` | `edd-ui` | Serves the dashboard |
+//! | `accounts` | `edd-accounts` | Sets up accounts, and helps people who can't sign in |
+//! | `admin`, `journal-audit` | `edd-ingest-api` | Manages the API's tokens, and checks copied journals |
+//! | `journal-projector` | `edd-journal-projector` | Copies a journal archive to PostgreSQL |
+//! | `catalog` | `edd-catalog-cli` | Queries and manages the catalog of public game data |
+//! | `import`, `import-work`, `broad-scan`, `region-prepare` | `edd-importer` | Prepares and imports data for the catalog |
+//! | `cache-controller` | `edd-cache-controller` | Keeps the catalog filled where somebody needs it |
+//! | `galaxy` | `edd-galaxy-sync` | Imports the galaxy and keeps it up to date |
+//! | `galaxy-store` | `edd-galaxy-store` | Loads and maintains the tables of the galaxy |
+//! | `galaxy-survey` | `edd-galaxy-model` | Reports whether galaxy data can be read, and what is unknown in it |
+//! | `mcp`, `mcp-preflight` | `edd-mcp-server` | Lets an AI assistant ask Eddington questions |
+//! | `events` | `edd-events-client` | Shows and speaks a commander's live events |
+//! | `collector`, `collector-admin` | `edd-collector` | Sends the game's journal from the player's PC |
+//!
+//! `peer` is part of this program. It searches the galaxy of another Eddington.
+//!
+//! # Roles
+//!
+//! A server usually runs several parts together. `eddington run NAME` starts the parts of
+//! a **role**, which the table `[roles]` in `eddington.toml` defines: the API, the
+//! dashboard and a tunnel for the MCP server, or some of them. Without any argument the
+//! program starts the role that is named as `default` there. `eddington roles list`
+//! prints them. Roles need the feature `services`.
+//!
+//! # Features of the build
+//!
+//! Not every machine needs all commands. A player's PC needs only the feature
+//! `collector`, with its two commands. The feature `clients` has `mcp`, `mcp-preflight`
+//! and `events`. The feature `services` has these three and all the others except those
+//! of `collector`. The default is `services` and `collector`.
 use anyhow::Result;
 use clap::Command;
 use std::{ffi::OsString, process::ExitCode};

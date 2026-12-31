@@ -13,24 +13,33 @@ const CHECK: Duration = Duration::from_secs(10);
 /// Checks in a row that may fail before the streams end anyway.
 const PATIENCE: u32 = 6;
 
-/// Tells when a session has ended.
+/// Tells when a session has ended, for an answer that outlives its request.
+///
+/// It notices at once if the session ends through this [`Accounts`](crate::Accounts), for
+/// example when the user signs out. A session can also end because of its age, or in
+/// another process such as `eddington accounts`.
+/// [`Accounts::watch`](crate::Accounts::watch) notices that, and has to be running for
+/// it.
 #[derive(Clone, Debug)]
 pub struct Guard(watch::Receiver<bool>);
 
 impl Guard {
+	/// Whether the session goes on, as far as this process knows.
 	#[must_use]
 	pub fn is_valid(&self) -> bool {
 		!*self.0.borrow() && self.0.has_changed().is_ok()
 	}
 
-	/// Whether both are of one session. A guard that is kept makes sure of it: an
-	/// open session has one channel as long as anybody holds a guard.
+	/// Whether both guards are of one session.
+	///
+	/// This can be relied on only while you keep one of the guards. Without any guard,
+	/// the session gets a new one that is not the same as the old.
 	#[must_use]
 	pub fn is_same(&self, other: &Self) -> bool {
 		self.0.same_channel(&other.0)
 	}
 
-	/// Waits until the session has ended.
+	/// Waits until the session has ended. It can be cancelled at any time.
 	pub async fn ended(&self) {
 		let _ = self.0.clone().wait_for(|ended| *ended).await;
 	}

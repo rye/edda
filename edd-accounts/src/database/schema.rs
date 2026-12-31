@@ -100,14 +100,25 @@ pub(crate) async fn is_installed(db: &mut PgConnection) -> Result<bool, sqlx::Er
 			.is_some_and(|newer| newer.iter().all(|row| !row.is_breaking)))
 }
 
-/// Creates or updates the schema, and lets the API's login use it.
+/// Creates or updates the schema of the accounts, and lets the API's login use it.
 ///
-/// The caller owns the schema. The login can't change the tables or the history. An API
-/// that uses the schema can keep running, unless a migration is breaking.
+/// `db` is connected as the owner of the database, and `login` is the name of another
+/// login: the one that the API uses. That one can use the tables, but can't change their
+/// structure. It can add to the history of the accounts, but not change it. It is safe to
+/// call this again. It does everything or nothing.
+///
+/// The schema can be in the same database as Eddington's other data. Back it up with
+/// `pg_dump --schema=edd_account`.
+///
+/// An API can keep running meanwhile. Only if its version can't use the new schema, its
+/// requests can fail, and [`Accounts::open`](crate::Accounts::open) refuses the schema at
+/// its next start. Update the API then.
 ///
 /// # Errors
-/// Returns an error and changes nothing if the login doesn't exist, or if the
-/// database was set up by another version.
+/// Returns an error and changes nothing if the login doesn't exist, owns the schema or is
+/// a superuser, if the schema was set up by a newer or a different version, or if a
+/// statement fails. A statement can fail because a running API keeps a table busy for more
+/// than two seconds. Then try again.
 pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")

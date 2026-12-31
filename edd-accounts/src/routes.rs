@@ -30,6 +30,12 @@ const MAX_NAME: usize = 64;
 const MAX_EMAIL: usize = 254;
 
 impl Accounts {
+	/// The routes for the browser's account pages and for pairing collectors.
+	///
+	/// They are the ones below `/v1/account`, and `/v1/collector/pair` and
+	/// `/v1/collector/token`. They have their paths in full, so merge them into the
+	/// server's router without a prefix. They check sessions, origins and rights
+	/// themselves.
 	pub fn routes(&self) -> Router {
 		Router::new()
 			.route("/v1/account", get(overview))

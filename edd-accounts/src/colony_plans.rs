@@ -14,10 +14,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
 
-/// How many one account may keep. That is far more colonies than anybody builds at once, and
-/// even if each plan had its largest size, one account would keep only 13 MB.
+/// How many colony plans one account can have.
 pub const MOST_COLONY_PLANS: usize = 100;
-/// Of a plan's JSON. A plan that keeps to the limits below always fits.
+/// How large a colony plan can be as JSON, in bytes: 128 KiB.
 pub const MOST_PLAN_BYTES: usize = 128 << 10;
 const VERSION: u32 = 1;
 const MOST_STEPS: usize = 200;
@@ -105,7 +104,17 @@ enum State {
 	Built,
 }
 
-/// A plan to keep.
+/// A colony plan to keep, for [`Accounts::save_colony_plan`], as the browser sends it in
+/// JSON.
+///
+/// The object has four fields:
+///
+/// - `account` is the ID of the account.
+/// - `plan` is the whole plan. The file `docs/COLONY-PLANNER.md` in the repository
+///   describes it.
+/// - `revision` is a new UUID that the page makes up for each change. If the answer gets
+///   lost, the page can send the same change again.
+/// - `was` is the revision that the page started from. It is `null` for a new plan.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColonyPlanChange {
@@ -119,7 +128,11 @@ pub struct ColonyPlanChange {
 	plan: Plan,
 }
 
-/// A plan that goes.
+/// A colony plan to remove, for [`Accounts::remove_colony_plan`], as the browser sends it
+/// in JSON.
+///
+/// The object has the ID of the `account`, the `id` of the plan, and in `was` the
+/// revision that the page shows.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColonyPlanRemoval {
@@ -129,12 +142,18 @@ pub struct ColonyPlanRemoval {
 	was: Uuid,
 }
 
-/// Whether a change was made.
+/// Whether a change to a colony plan was made.
+///
+/// A plan that was changed elsewhere is not a [`Failure`], because the page needs the
+/// stored plan to show both to the user.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Saved {
+	/// The change is stored now, or it was already. For a removal: the plan is gone.
 	Yes,
-	/// Nothing changed, because something else than the change is based on is there: this plan,
-	/// or none anymore.
+	/// Nothing changed, because the plan is no longer the one that the change started
+	/// from.
+	///
+	/// It has the plan that is stored now. `None` means that there is none any more.
 	ChangedElsewhere(Option<ColonyPlan>),
 }
 
@@ -236,19 +255,25 @@ fn is_own(session: &Session, named: Uuid) -> Result<(), Failure> {
 }
 
 impl Accounts {
-	/// The plans of the user, the last changed first.
+	/// The colony plans of the user, the last changed first.
+	///
+	/// The order follows the times in the plans, which come from the browser.
 	///
 	/// # Errors
-	/// Returns an error if the database is unavailable.
+	/// Returns [`Failure::Unavailable`] if the database is unavailable.
 	pub async fn colony_plans(&self, session: &Session) -> Result<Vec<ColonyPlan>, Failure> {
 		self.database().colony_plans(session.account()).await
 	}
 
-	/// Keeps a plan, unless another device or tab has changed it since the revision that this one
-	/// is based on.
+	/// Keeps a new or a changed colony plan.
+	///
+	/// It changes nothing if another device or tab has changed the plan since. Then it
+	/// returns [`Saved::ChangedElsewhere`].
 	///
 	/// # Errors
-	/// Returns an error if the plan is invalid, or if the user would have too many.
+	/// Returns an error and changes nothing, for example [`Failure::Invalid`] if the plan
+	/// is invalid, [`Failure::TooManyColonyPlans`] if there would be too many, and
+	/// [`Failure::OtherAccount`] if the request names another account.
 	pub async fn save_colony_plan(
 		&self,
 		session: &Session,
@@ -262,10 +287,12 @@ impl Accounts {
 			.await
 	}
 
-	/// Removes a plan, unless another device or tab has changed it.
+	/// Removes a colony plan, unless another device or tab has changed it.
 	///
 	/// # Errors
-	/// Returns an error if the ID is invalid or the database is unavailable.
+	/// Returns an error and changes nothing, for example [`Failure::Invalid`] if the ID
+	/// can't be that of a plan, and [`Failure::OtherAccount`] if the request names
+	/// another account.
 	pub async fn remove_colony_plan(
 		&self,
 		session: &Session,

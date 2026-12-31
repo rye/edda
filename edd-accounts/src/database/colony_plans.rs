@@ -8,7 +8,10 @@ use serde::Serialize;
 use sqlx::{FromRow, Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
-/// A plan, as its owner sees it.
+/// A colony plan as its owner sees it, to send to the browser as JSON.
+///
+/// It has the `plan`, and its `revision` for the next
+/// [`ColonyPlanChange`](crate::ColonyPlanChange).
 #[derive(Debug, PartialEq, Eq, Serialize, FromRow)]
 pub struct ColonyPlan {
 	revision: Uuid,

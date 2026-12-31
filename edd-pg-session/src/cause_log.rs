@@ -2,13 +2,17 @@ use crate::safe_cause;
 use anyhow::Error;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// Remembers why something that is tried again and again fails, so that a log
-/// names each cause once.
+/// Keeps a log from repeating why something fails that is tried again and again.
+///
+/// Keep one for each thing that is tried. The [crate page](crate) has an example.
 #[derive(Debug, Default)]
 pub struct CauseLog(Mutex<Option<String>>);
 
 impl CauseLog {
-	/// The [`safe_cause()`] of a failure, unless the previous try failed the same way.
+	/// Notes a failure, and returns what to write to the log.
+	///
+	/// That is the [`safe_cause()`] of the error, or `None` if the try before failed with
+	/// the same cause.
 	pub fn failed(&self, error: &Error) -> Option<String> {
 		let cause = safe_cause(error);
 		let mut last = self.last();
@@ -19,7 +23,9 @@ impl CauseLog {
 		Some(cause)
 	}
 
-	/// Whether this success ends a failure. The next failure is new again.
+	/// Notes a success, and returns whether the try before had failed.
+	///
+	/// The next failure is logged again, whatever its cause is.
 	pub fn succeeded(&self) -> bool {
 		self.last().take().is_some()
 	}

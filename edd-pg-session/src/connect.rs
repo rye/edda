@@ -11,29 +11,37 @@ use url::Url;
 
 static DEFAULT_APPLICATION_NAME: OnceLock<String> = OnceLock::new();
 
-/// Name this process's sessions in `pg_stat_activity`, so a query can be traced to the
-/// component that ran it.
+/// Sets the name that this process's connections have in `pg_stat_activity`.
 ///
-/// The first call wins. An `application_name` in the connection URL, `PGAPPNAME`, or a
-/// caller that names its own connection takes precedence.
+/// An operator can then see which program runs a query. Call it once at the start: later
+/// calls change nothing. It applies to [`connect_options`], unless the URL or `PGAPPNAME`
+/// has a name.
 pub fn set_default_application_name(name: &str) {
 	DEFAULT_APPLICATION_NAME.get_or_init(|| name.to_owned());
 }
 
-/// Build PostgreSQL options with URL, environment, then password-file precedence.
+/// The options to connect to PostgreSQL, much as `psql` finds them.
 ///
-/// `PGHOSTADDR` stands in for a host that the URL doesn't give, also for the
-/// password lookup. An IP address or a socket directory in the URL takes its place.
+/// A setting in the URL comes first, then the environment variables such as `PGHOST` and
+/// `PGUSER`. A password is taken from the URL, from `PGPASSWORD`, or from the password
+/// file, in this order. An empty one counts as missing. The function does not connect.
 ///
-/// As in libpq, an empty password counts as absent. Socket lookups accept the
-/// socket directory and `localhost`, in file order. A password file that is not
-/// a regular file, or that is group- or world-accessible on Unix, is ignored
-/// with a warning that names only its path.
+/// If nothing names a login, it is the name of the system user. If nothing names a host,
+/// it is a local socket, or else `localhost`. TLS follows `PGSSLMODE`, `PGSSLROOTCERT`,
+/// `PGSSLCERT` and `PGSSLKEY`. The service files of `psql` (`PGSERVICE`) are not used.
+///
+/// The password file is the one in `PGPASSFILE`, or `.pgpass` in the home directory, or
+/// `postgresql/pgpass.conf` in `%APPDATA%` on Windows. It is ignored, with a warning on
+/// standard error, if it is not a regular file or if other users of the system have access
+/// to it.
+///
+/// `PGHOSTADDR` is used if the URL names no host. If the URL has an IP address or the
+/// directory of a socket, that one counts instead.
 ///
 /// # Errors
-/// Returns an error if the URL or its connection parameters are invalid, or if the URL
-/// gives a host name, not an IP address or socket directory, while `PGHOSTADDR` is set to
-/// an IP address.
+/// Returns an error if the URL or one of its parameters is invalid. It also returns one
+/// if the URL has the name of a host while `PGHOSTADDR` has an IP address, because it is
+/// not clear then which one is meant.
 pub fn connect_options(database_url: Option<&str>) -> Result<PgConnectOptions, sqlx::Error> {
 	let options = authenticated_options(database_url)?;
 	let name = DEFAULT_APPLICATION_NAME.get().map(String::as_str);

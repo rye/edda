@@ -1,4 +1,6 @@
-//! The parts of a tuple have no names, so that only a comment tells two numbers apart.
+//! Reports tuples in signatures and public fields whose parts are easy to confuse.
+//!
+//! The parts have no names, so only a comment tells two numbers apart.
 use super::{Finding, is_number};
 use crate::api::{Api, has_tuple};
 use rustdoc_types::{Function, Item, Type};

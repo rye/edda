@@ -1,8 +1,13 @@
 //! Accounts for the Eddington API: who is asking, what they may do, and what is theirs.
 //!
 //! Accounts are optional. An API that is reachable from the internet uses them so that
-//! several people can sign in, each with their own rights. This crate has the routes for
-//! the browser, the checks for the API's own routes, and the database behind both.
+//! several people can sign in, as administrators or as ordinary users. This crate has the
+//! routes for the browser, the checks for the API's own routes, and the database behind
+//! both.
+//!
+//! **Everybody with an account can see every commander.** Commanders do not belong to
+//! accounts, not even to the one that paired their collector. So give accounts only to
+//! people who may see all of it.
 //!
 //! # Concepts
 //!
@@ -85,9 +90,9 @@
 //! the commander. At its next start it finds the commanders that it added this way with
 //! [`Accounts::added_commanders`].
 //!
-//! This crate does not know the commanders in the API's settings. The API compares them
-//! itself, and can link one of them at once, even while the decision is
-//! [`Decision::Waiting`].
+//! This crate does not know the commanders in the API's settings. If the API has the journal
+//! of this collector for one of them already, no person has to accept that commander: the API
+//! links it at once, even while the decision is [`Decision::Waiting`].
 //!
 //! One ID belongs to one collector. If the same player uses a second PC, the commander
 //! gets a second ID there, with a history of its own.

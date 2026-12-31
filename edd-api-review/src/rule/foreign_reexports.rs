@@ -1,5 +1,6 @@
-//! An item of another crate then has two names, and nothing at the second one says where the
-//! item is from.
+//! Reports `pub use` of items that another crate defines.
+//!
+//! Such an item has two names, and nothing at the second one says where the item is from.
 use super::Finding;
 use crate::api::Api;
 use rustdoc_types::{ItemEnum, Use};

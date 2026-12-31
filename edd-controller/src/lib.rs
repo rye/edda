@@ -4,7 +4,8 @@
 //! the worker a command through a [`Controller`]. The worker takes the commands from its
 //! [`Mailbox`] one after the other. If a command needs an answer, it carries a [`Reply`],
 //! and the sender waits for a [`Response`]. Each command can have a reply of another
-//! type.
+//! type. The API uses it for writing the index of a commander, and
+//! `edd-eddn` for its listener. It has nothing to do with the cache controller.
 //!
 //! The queue has a fixed size. When it is full, a sender can wait for space, or fail at
 //! once and tell its own caller to come back later.

@@ -90,8 +90,8 @@ pub const CATALOG_DATABASE: Binding =
 /// `--catalog-user`, or the variable `EDDINGTON_CATALOG_USER`.
 pub const CATALOG_USER: Binding =
 	Binding::new("catalog", "user", "catalog-user").with_env("EDDINGTON_CATALOG_USER");
-/// `server` in `[demand]`: the address of the cache controller, which is asked to fetch
-/// public data that is missing. For `--demand-server`.
+/// `server` in `[demand]`: the address of the cache controller, which is asked for more
+/// detail in the material catalog. For `--demand-server`.
 pub const DEMAND_SERVER: Binding = Binding::new("demand", "server", "demand-server");
 /// `token_file` in `[demand]`: the file with the token for the cache controller. For
 /// `--demand-token-file`.

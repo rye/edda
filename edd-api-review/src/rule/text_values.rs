@@ -1,4 +1,6 @@
-//! Text that stands for one of a few values lets a caller misspell one or forget a case.
+//! Reports text arguments and fields that may stand for one of a few values.
+//!
+//! With text, a caller can misspell a value or forget a case.
 use super::{Finding, docs::Inventory};
 use crate::{
 	api::{Api, is_text},

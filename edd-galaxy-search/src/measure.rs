@@ -1,4 +1,4 @@
-//! What a search did, and why it stopped, for whoever asked for it.
+//! Counts what a search did in the database, and says why it stopped.
 //!
 //! A caller runs a search inside [`Meter::scope`] and reads [`Meter::work`] when it
 //! ends, also when it was dropped halfway. Without a meter nothing is measured.

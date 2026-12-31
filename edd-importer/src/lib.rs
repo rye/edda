@@ -2,8 +2,8 @@
 //!
 //! The *material catalog* is the database schema `edda_catalog`, with the bodies and raw
 //! materials of a chosen part of the galaxy. This crate reads the files of two public
-//! providers, Spansh and EDSM. It does not fill the schema `galaxy`. That is the work of
-//! `edd-galaxy-sync`.
+//! providers, Spansh and EDSM. The large schema `galaxy` is filled by other programs. The
+//! documentation of the program `eddington` explains both stores.
 //!
 //! # The commands
 //!

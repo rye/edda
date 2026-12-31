@@ -1,3 +1,5 @@
+//! Reports public types that can't be sent to another thread.
+//!
 //! A future that holds such a value can't be spawned, and no thread can hand the value over.
 use super::Finding;
 use crate::api::Api;

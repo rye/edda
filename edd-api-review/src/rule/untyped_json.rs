@@ -1,4 +1,6 @@
-//! Returned JSON hides which fields a caller can rely on.
+//! Reports JSON that a public function returns, alone or in a public field.
+//!
+//! It hides which fields a caller can rely on.
 use super::Finding;
 use crate::api::{Api, PublicFunction, mentions_item};
 use rustdoc_types::{Id, Item};

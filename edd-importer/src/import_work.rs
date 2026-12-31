@@ -1,5 +1,17 @@
 //! The command `eddington import-work`: the queue of jobs that merge extracts into the
-//! catalog.
+//! material catalog.
+//!
+//! A person uses it in this order, and `eddington import-work --help` has all commands:
+//!
+//! 1. `register` makes an extract known. It needs a resource policy and a recent
+//!    measurement, and checks that there is room, unless a flag for development turns that
+//!    off: see [`acquisition`](crate::acquisition).
+//! 2. `enqueue` asks for systems. This can also come before step 1.
+//! 3. `work` runs the jobs. It is the worker, and needs a database login with the rights of
+//!    an importer and no more, except with a flag for development.
+//!
+//! [`edd_ingestion`] does the work and explains the terms. Its commands do the same without
+//! these checks.
 use anyhow::{Result, ensure};
 use clap::Parser;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};

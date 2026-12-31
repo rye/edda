@@ -1,4 +1,6 @@
-//! The compiler can't notice two swapped arguments of the same plain type.
+//! Reports neighboring arguments of the same plain type.
+//!
+//! The compiler can't notice when two of them are swapped.
 use super::Finding;
 use crate::api::Api;
 use rustdoc_types::{Abi, Function, Type};

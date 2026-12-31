@@ -4,7 +4,9 @@
 //! The **catalog** is the PostgreSQL schema `galaxy`. It has what players reported about
 //! the galaxy of the game. `edd-galaxy-store` creates and fills it, and this crate only
 //! reads it. A caller passes a request and a connection, and gets rows that can go to a
-//! client as JSON. Who may ask, HTTP and MCP are not part of this crate.
+//! client as JSON. Who may ask, HTTP and MCP are not part of this crate. The *material
+//! catalog* of `edd-catalog` is another store, and the documentation of the program
+//! `eddington` explains both.
 //!
 //! Before the first search, check with [`is_ready`] that the schema is there.
 //!
@@ -27,6 +29,9 @@
 //! | Which systems would make a good colony? | [`find_colonies`] |
 //! | Where can I help a power or a minor faction? | [`find_opportunities`] |
 //!
+//! The *opportunities* of this crate are about politics. Those of `edd-exploration` are
+//! bodies that are worth a visit.
+//!
 //! Others do not take a point and a filter:
 //!
 //! - **One known thing:** [`read_systems`] and [`read_system`] read a system with its
@@ -42,7 +47,9 @@
 //!   jumps between several systems. [`plan_tour`] plans what to do in the time that a
 //!   player has.
 //! - **What is missing:** [`find_gaps`] lists systems that probably exist and that nobody
-//!   reported. [`boxel_estimate::estimate_missing`] estimates how many there are.
+//!   reported. [`boxel_estimate::estimate_missing`] estimates how many there are. A
+//!   *boxel* is one of the cubes into which the game divides the galaxy, a
+//!   [`Cube`](edd_galaxy_model::address::Cube) in the code.
 //!
 //! # How to run a search near a point
 //!
@@ -96,10 +103,10 @@
 //! [`DEFAULT_RADIUS`], and [`WHOLE_GALAXY`] for systems with a
 //! [`name_prefix`](SystemSearch::name_prefix).
 //!
-//! It usually reads the map from the center outward, in shells. It ends when it has read
-//! the whole radius, when it has as many of the nearest rows as were asked for, or when
-//! its time is up. Time that is up is no error. The answer then has what was found so
-//! far:
+//! It usually reads the space around the center in shells, the nearest first. It ends when
+//! it has read the whole radius, when it has as many of the nearest rows as were asked for,
+//! or when its time is up. Time that is up is no error. The answer then has what was found
+//! so far:
 //!
 //! - `search_complete` says whether the rows are all, or the best, within the radius.
 //! - `searched_radius_ly` says how far from the center everything was looked at. Up to
@@ -197,7 +204,7 @@
 //!
 //! - [`boxel_estimate`]: how many systems of a region are missing
 //! - [`farming`]: what is known about collecting raw materials
-//! - [`measure`]: what a search did, how long it took and why it ended
+//! - [`measure`]: for operators: what a search did, how long it took and why it ended
 //! - [`qualify`]: whether a request is known to be quick, before it runs
 //! - [`governor`]: an experiment with a budget for each account, not in use
 use anyhow::Result;

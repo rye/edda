@@ -18,9 +18,9 @@ pub struct CoarseInterest {
 	pub commander_id: CommanderId,
 	/// Which build of the commander's data the location comes from, as 64 hex digits.
 	///
-	/// The server makes a new build when it reads the whole journal again, for example
-	/// with a newer parser. Revisions of different builds can't be compared, so the cache
-	/// keeps the old location until an operator approves the change.
+	/// It changes, for example, with a newer parser, but not at each start of the server.
+	/// Revisions of different builds can't be compared, so the cache keeps the old location
+	/// until an operator approves the change.
 	pub source_generation: String,
 	/// How far the journal was read: the number of the last journal record.
 	///

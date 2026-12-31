@@ -8,7 +8,9 @@
 //!   materials. The rules are chosen by this project. A score is not a number of credits
 //!   and not a probability.
 //! - **An estimate in credits** says what a scan or a map of the body would sell for. It
-//!   uses formulas that players worked out, and is in the module [`body_value`].
+//!   uses formulas that players worked out, and is in the module [`body_value`]. All of
+//!   Eddington uses these: `edd-commander-state` for what the commander has not sold, and
+//!   `edd-galaxy-store` for the value of the bodies in the galaxy.
 //!
 //! The scores do not use the estimates. To have both from the journal, give each `Scan`
 //! event to [`ScoringState`] and to [`body_value::BodyValueInput::from_journal_scan`]. A
@@ -41,7 +43,7 @@
 //! [`ScoringState`] reads the events of a commander's journal, remembers what is known
 //! about the bodies of the current system, and says when something is worth an [`Alert`].
 //! The crate `edd-exploration` has simpler suggestions from the same events, and its page
-//! compares the two.
+//! compares the crates that read them.
 //!
 //! # What gives which score
 //!

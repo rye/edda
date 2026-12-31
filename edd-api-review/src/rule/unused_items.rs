@@ -1,4 +1,6 @@
-//! The compiler does not report public code that nothing uses.
+//! Reports public items that no code of the workspace names, or only tests.
+//!
+//! The compiler does not report such code.
 use super::Finding;
 use crate::{
 	api::Api,

@@ -1,4 +1,6 @@
-//! A glob makes every later `pub` item of a module part of the API without a visible change.
+//! Reports `pub use module::*` of a module of the crate.
+//!
+//! A glob makes every later `pub` item of the module part of the API without a visible change.
 use super::Finding;
 use crate::api::Api;
 use rustdoc_types::ItemEnum;

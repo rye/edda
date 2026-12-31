@@ -1,3 +1,5 @@
+//! Reports enums of plain names that have the names of another one.
+//!
 //! Two types for the same values need code between them, and can drift apart.
 use super::{Finding, docs::Inventory};
 use rustdoc_types::{Crate, Item, ItemEnum, VariantKind};

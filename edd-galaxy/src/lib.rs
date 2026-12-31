@@ -18,7 +18,7 @@
 //! | `edd-galaxy-model` | Read EDDN messages and Spansh records into the form that the store accepts |
 //! | `edd-galaxy` (this crate) | Read or write the state of the programs, and the tiles of the map |
 //! | `edd-galaxy-sync` | Run the programs themselves: the listener, the worker, imports, maintenance and the build of the map |
-//! | `edd-catalog`, `edd-search` | Work with the *material catalog*, a separate and smaller store of imported systems |
+//! | `edd-catalog`, `edd-search` | Work with the *material catalog*, a separate store that the documentation of the program `eddington` explains |
 //!
 //! `edd-galaxy-sync` uses most of this crate. The API server `edd-ingest-api` uses the
 //! storage limit, the descriptions of the tables and [`explorer::v3::UnscannedCheck`].
@@ -26,14 +26,16 @@
 //! # What is here
 //!
 //! - **The schema.** [`migrate`] creates `edda_galaxy` or brings it up to date.
-//!   [`grant_dashboard`] and [`grant_reader`] let a login read it. [`table_description`]
-//!   and [`index_description`] say what each of its tables and indexes is for. The
-//!   programs use the tables with their own SQL.
+//!   [`grant_reader`] lets a login search the schema `galaxy` and read the tiles of the map.
+//!   [`grant_dashboard`] lets the login of the dashboard read the reports, and ask the
+//!   maintenance for a dump or a new map. [`table_description`] and [`index_description`]
+//!   say what each table and index is for. The programs use the tables with their own SQL.
 //! - **The map.** [`explorer`] has the format of the map tiles that the dashboard draws.
 //!   `edd-galaxy-sync` writes them to the table `edda_galaxy.explorer_tile`, and their
-//!   manifest to `edda_galaxy.explorer_generation`. A reader takes the newest generation
-//!   whose `status` is `ready`, whose `format` it knows, and whose manifest does not have
-//!   `withdrawn`. The dashboard's server does it in `apps/edd-ui/src/explorer.ts`.
+//!   manifest to `edda_galaxy.explorer_generation`. A *map generation* is one complete set
+//!   of tiles. A reader takes the newest one whose `status` is `ready`, whose `format` it
+//!   knows, and whose manifest does not have `withdrawn`. The dashboard's server `edd-ui`
+//!   does it in `src/native.rs`.
 //! - **What is read from EDDN.** EDDN is a public network on which players share what
 //!   their game reports. Each message has a *schema*, such as `journal/1`, and many have
 //!   an *event*, such as `Docked`. [`projected_schemas`] lists the schemas that Eddington

@@ -1,8 +1,9 @@
 //! The Eddington server: it receives a commander's journal, works out the commander's
 //! state from it, and answers questions about the commander and the galaxy over HTTP.
 //!
-//! It is the program `eddington ingest-api`, or one of the parts that `eddington run`
-//! starts together. One server can serve several commanders, each with their own collector.
+//! Start it alone with `eddington ingest-api`, or together with the dashboard with
+//! `eddington run`. One server can serve several commanders, each with their own collector.
+//! The documentation of the program `eddington` shows how all parts work together.
 //!
 //! # Who uses it
 //!
@@ -16,10 +17,15 @@
 //!   while they happen, `/v1/commander/events`, and search the galaxy, `/v1/galaxy/...`.
 //!   Examples are the MCP server and the events client. One token is for all commanders.
 //!   The query parameter `commander` says which one is meant, if there are several.
+//!   [`edd_events`] explains how to follow the events without missing one.
 //! - The *cache controller* may only learn where the commander is, from
 //!   `/internal/v1/commander-interest`.
-//! - The *dashboard* in a browser uses `/v1/dashboard/...`. People sign in with an account,
-//!   if accounts are set up.
+//! - The *dashboard* in a browser uses `/v1/dashboard/...`. If accounts are set up, people
+//!   sign in, and the token of the readers opens only a few reports there. Without accounts,
+//!   that token opens the whole dashboard, also what changes something. The setting
+//!   `dashboard_trusted_devices` opens it to everybody who can reach the server, and is off
+//!   by default. `eddington ui` has a setting of the same name, which decides for everybody
+//!   who comes through it.
 //! - *Everyone*, without a token or an account, can do a limited galaxy search at
 //!   `/v1/public/search/...`, but only if the settings allow it.
 //!
@@ -35,16 +41,19 @@
 //!    has the rules for this.
 //! 4. It tells the connected readers what happened.
 //!
-//! The archive is the original, and the state can always be computed again from it. By
-//! default the server does so at each start. If a commander has an index in PostgreSQL, as
-//! [`edd_commander`] describes, it continues from the last saved state.
+//! The archive is the original, and the state can always be computed again from it. The
+//! server does so at each start. If a commander has an index in PostgreSQL, as
+//! [`edd_commander`] describes, a part of the state is also saved there after each step: for
+//! example the location, the materials and the bodies around the commander. The server goes
+//! on with that part where it stopped, and reads the archive for the rest.
 //!
 //! # Parts
 //!
 //! The modules are private. From the outside to the inside, they are:
 //!
 //! - *Start*: the settings, the tokens, and opening each commander. A commander that
-//!   cannot be opened does not stop the others.
+//!   cannot be opened does not stop the others. The server refuses to start only if none
+//!   can be opened.
 //! - *HTTP*: limits, the check of the token, and which of several commanders a request is
 //!   about.
 //! - *Storage of the journal*: one implementation with files alone, and one with an index in
@@ -92,12 +101,27 @@
 //! Some others are:
 //!
 //! - `bind`: the address of the server, by default `127.0.0.1:8733`. Only programs on the
-//!   same computer can reach that.
+//!   same computer can reach that. A collector on another PC needs another address here, or
+//!   a proxy in front of the server.
 //! - `tls_cert_file` and `tls_key_file`: turn on HTTPS, and only both together.
 //! - `commander_id`: the ID of the commander, by default `local`.
 //! - `interest_token_file`: the file with the token of the cache controller.
 //! - `galaxy_database` and `galaxy_user`: the PostgreSQL database for the galaxy searches,
-//!   and the login for reading it.
+//!   and the login for reading it. The operator creates the login and lets it read the
+//!   schema `galaxy`, as `docs/GALAXY-SEARCH.md` in the repository describes.
+//! - `dashboard_database` and `dashboard_maintenance_user`: the database whose maintenance
+//!   the dashboard shows, and the login for that. It must be the database with the schema
+//!   `edda_galaxy`. `eddington galaxy migrate --dashboard-login LOGIN` gives the login its
+//!   rights. It can then also ask the running maintenance for a dump or a new map. The
+//!   maintenance inside this server can't build a map: see [`edd_galaxy_sync::maintenance`].
+//!   `eddington ui` reads the map with the same two settings.
+//! - `journal_parser_version`: which version of the parser reads the journal, if the
+//!   commander has no index. For a commander in the settings the default is the oldest, 1,
+//!   which misses some changes of the materials. For something new, choose
+//!   [the newest](edd_commander_state::MATERIAL_SPEND_PARSER_VERSION), which is the default
+//!   for commanders that paired collectors add. You can change it at any time and restart.
+//!   Remove it when you turn on the index, or the server does not start: an index has a
+//!   version of its own, and the first one in a database must begin with 1.
 //! - `commander_sql_config`: turns on the index of the commander, as
 //!   [described below](#the-index-of-a-commander).
 //!
@@ -143,6 +167,15 @@
 //! with passwords.
 //!
 //! [`edd_runtime::backup`] describes how to back up an archive, with or without an index.
+//!
+//! # Token file or pairing
+//!
+//! A collector gets in with a token file that a setting names, or by *pairing*, for which a
+//! signed-in user confirms it in the dashboard. Both work at the same time. Pairing needs
+//! accounts, and `collector_id` and `token_file` are required also if every collector is
+//! paired. If a paired collector has that `collector_id`, and the commander of the settings
+//! has no journal yet, the first commander that it reports and a user accepts becomes this
+//! one. Others get archives of their own.
 //!
 //! # Interface of this crate
 //!

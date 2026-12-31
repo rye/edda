@@ -2,8 +2,8 @@
 //! catalog where somebody needs them.
 //!
 //! The *material catalog* is the PostgreSQL schema `edda_catalog`, with the bodies and
-//! raw materials of some systems. This service has nothing to do with the much larger
-//! schema `galaxy`, which `edd-galaxy-sync` fills.
+//! raw materials of some systems. The documentation of the program `eddington` explains how
+//! it differs from the schema `galaxy`, with which this service has nothing to do.
 //!
 //! This crate is only the running program, and [`run_cli`] is all that others can use.
 //! The rules are in the crate `edd-cache`, whose page explains the terms. Programs that
@@ -12,7 +12,8 @@
 //! # What it does
 //!
 //! - It accepts such requests, called *demands*, over HTTP. It listens only on the
-//!   computer that it runs on, by default at `127.0.0.1:8736`.
+//!   computer that it runs on, by default at `127.0.0.1:8736`. For programs on other
+//!   computers, put a proxy with TLS in front of it.
 //! - Every few seconds it does one *pass*. If it was given an *interest server*, which is
 //!   the API server `edd-ingest-api`, it first asks that roughly where the commander is.
 //!   Then it adds import jobs for the systems that need details. The report of each pass
@@ -33,7 +34,9 @@
 //! a policy. It also refuses a database login with more rights than it needs.
 //!
 //! Each client of the service, and the service at the interest server, needs a token.
-//! The options for the files with them are in `eddington cache-controller --help`.
+//! The options for the files with them are in `eddington cache-controller --help`. The API
+//! server has such a token for each commander, in the setting `interest_token_file`. Use
+//! that of the commander in the policy.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_cache_client::InterestClient;

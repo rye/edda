@@ -9,15 +9,11 @@
 //! # Which search to use
 //!
 //! **New code should use `edd-galaxy-search`.** Its `search_materials` answers the same
-//! question from the much larger schema `galaxy`, and the crate has searches for systems,
-//! stations, markets and routes too. Neither search sees the data of the other.
+//! question from the much larger schema `galaxy`, a separate store. The documentation of the
+//! program `eddington` explains both.
 //!
-//! | Crate | What it searches | Used by |
-//! |---|---|---|
-//! | `edd-galaxy-search` | The schema `galaxy`, everything about the galaxy | The HTTP API with the dashboard, and the galaxy tools of the MCP server |
-//! | `edd-search` (this crate) | The schema `edda_catalog`, materials only | The MCP tool `search_bodies`, and `eddington catalog search` |
-//!
-//! Use this crate where the answer has to come from the material catalog. Its pages name
+//! Only the MCP tool `search_bodies` and `eddington catalog search` use this crate. Use it
+//! where the answer has to come from the material catalog. Its pages name
 //! the source of each result, and say what the catalog has near the center and what a
 //! client could ask the cache for to improve the answer.
 //!

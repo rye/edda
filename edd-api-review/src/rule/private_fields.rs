@@ -1,4 +1,6 @@
-//! Public fields let callers bypass the methods that change a type.
+//! Reports public fields of types whose public methods change them.
+//!
+//! The fields let callers bypass these methods.
 use super::Finding;
 use crate::api::Api;
 use rustdoc_types::{Function, ItemEnum, Type};

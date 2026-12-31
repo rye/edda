@@ -12,9 +12,11 @@
 //! All programs can share one file, `eddington.toml`. It has two kinds of tables:
 //!
 //! - An *application table*, such as `[edd-ingest-api]`, has the options of one program.
-//! - A *connection table* has settings that several programs need: `[reader]`,
-//!   `[catalog]`, `[demand]` and `[management]`. Each setting in them is a [`Binding`]. A
-//!   program names the bindings that it uses, and gets no others.
+//! - A *connection table* has settings that several programs need: `[reader]` for the API
+//!   and a reader token, `[catalog]` for reading the material catalog, `[demand]` for the
+//!   cache controller, and `[management]` for the database of `eddington catalog`. Each
+//!   setting in them is a [`Binding`]. A program names the bindings that it uses, and gets
+//!   no others.
 //!
 //! ```toml
 //! [reader]
@@ -40,11 +42,13 @@
 //! - Options of a subcommand can't be set, except for those in [`SubcommandBindings`].
 //! - Some programs have further tables inside their own: see [`NestedTable`].
 //!
-//! The tables `[roles]`, `[databases]`, `[peers]` and `[galaxy-maintenance]` may be there
-//! too. This crate does not look into them. Any other table is an error, since this crate
-//! has a fixed list of Eddington's programs. So a new program can have a table of its own
-//! only after its name was added here. An unknown key is an error in a connection table and
-//! in the program's own table. The file must be UTF-8 and at most 64 KiB.
+//! Four other tables may be there, and this crate does not look into them. `eddington run`
+//! reads `[roles]` and `[databases]`, and `eddington peer` reads `[peers]`. No program reads
+//! `[galaxy-maintenance]` any more, but old files may still have it. Any other table is an
+//! error, since this crate has a fixed list of Eddington's programs. So a new program can
+//! have a table of its own only after its name was added here. An unknown key is an error in
+//! a connection table and in the program's own table. The file must be UTF-8 and at most 64
+//! KiB.
 //!
 //! # Which file is used
 //!

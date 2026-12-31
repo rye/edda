@@ -1,12 +1,18 @@
-//! The kind of technology broker at stations where the commander unlocked
-//! something, from `TechnologyBroker` journal events.
+//! The kind of technology broker at stations where the commander unlocked something.
 //!
-//! The game writes the event, with `BrokerType`, `MarketID` and `ItemsUnlocked`,
-//! only when the commander unlocks something. So it says nothing about brokers
-//! where nobody unlocked anything, and an unlock is no promise of what the broker
-//! offers now.
+//! There are two [kinds](BrokerKind). The journal event `TechnologyBroker` names the kind
+//! and the station, but the game writes it only when the commander unlocks something.
+//! [`TechnologyBrokers`] collects these events.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
+//! So a station that is missing here can have a broker too: the commander just did not
+//! unlock anything there. And what was unlocked is no promise of what the broker offers
+//! now.
+//!
+//! A station goes by its market ID, the game's ID for it. All times are the game's.
+//!
+//! A [commander reset](crate#when-another-commander-begins) clears everything. An event
+//! that only names another commander, such as `LoadGame`, does not: this assumes one
+//! commander per journal.
 #[cfg(test)]
 mod tests;
 
@@ -16,10 +22,10 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
+/// How much [`TechnologyBrokers`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Stations kept. Unlocks happen at few, so this is far more than a journal
-	/// has.
+	/// Stations kept. An unlock at a further one is left out.
 	pub stations: usize,
 	/// Reports of the kind kept for each station, the newest.
 	pub reports: usize,
@@ -27,6 +33,8 @@ pub struct Limits {
 	pub unlocks: usize,
 }
 
+/// The limits of [`TechnologyBrokers::default`], which [`Commander`](crate::Commander)
+/// uses: 1,000 stations, with 16 reports and 64 unlocked items for each.
 pub const LIMITS: Limits = Limits {
 	stations: 1_000,
 	reports: 16,
@@ -38,19 +46,23 @@ const MAX_EVENT_ITEMS: usize = 32;
 /// Longest symbol or name kept.
 const MAX_TEXT: usize = 128;
 
-/// Counts since the last commander reset.
+/// What a limit or an unusable record kept out, since the last [commander
+/// reset](crate#when-another-commander-begins).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
 	/// Events without a readable `MarketID` or `timestamp`. They changed nothing.
 	pub invalid_events: u64,
-	/// Events whose `BrokerType` is neither guardian nor human. Not evidence.
+	/// Events whose `BrokerType` is neither guardian nor human. They changed nothing, and
+	/// [`TechnologyBrokers::reports_may_be_missing`] does not consider them.
 	pub unrecognized_broker_types: u64,
-	/// Stations left out because the bound was full.
+	/// Events left out because their station did not fit. The same station can count
+	/// several times.
 	pub stations: u64,
-	/// Older reports and unlocks that the bounds for a station left out.
+	/// Reports that were dropped because their station had newer ones.
 	pub older_reports: u64,
+	/// Unlocked items that were dropped because their station had newer ones.
 	pub older_unlocks: u64,
-	/// Items too long or too many in one event.
+	/// Items without a usable name, and those beyond the first 32 in one event.
 	pub items: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
@@ -59,13 +71,16 @@ pub struct Omissions {
 /// The two kinds of technology broker. They offer different catalogs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrokerKind {
+	/// A broker for Guardian technology.
 	Guardian,
+	/// A broker for human technology.
 	Human,
 }
 
-/// One report of the kind of a broker.
+/// One statement of the journal about the kind of a broker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Report {
+	/// The kind that the event names.
 	pub kind: BrokerKind,
 	/// The game's time.
 	pub observed_at: DateTime<Utc>,
@@ -83,6 +98,9 @@ pub struct Unlock {
 }
 
 /// What the journal says of the broker at one station.
+///
+/// Its reports can disagree about the kind. All of those kept are here, and the caller
+/// decides which one to believe.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Broker {
 	/// The newest last.
@@ -92,17 +110,22 @@ pub struct Broker {
 }
 
 impl Broker {
-	/// The reports kept, the newest first.
+	/// The reports kept, the last one in the journal first.
 	pub fn reports(&self) -> impl Iterator<Item = &Report> {
 		self.reports.iter().rev()
 	}
 
-	/// The unlocks kept, the newest first.
+	/// The unlocked items kept, the last one in the journal first.
 	pub fn unlocks(&self) -> impl Iterator<Item = &Unlock> {
 		self.unlocks.iter().rev()
 	}
 }
 
+/// The technology brokers where one commander unlocked something, as the events applied
+/// so far say.
+///
+/// [`Commander::technology_brokers`](crate::Commander::technology_brokers) gives the one
+/// that a [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TechnologyBrokers {
 	limits: Limits,
@@ -120,6 +143,8 @@ impl Default for TechnologyBrokers {
 }
 
 impl TechnologyBrokers {
+	/// Knows nothing yet, and keeps no more than the limits.
+	/// [`TechnologyBrokers::default`] uses [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -131,6 +156,11 @@ impl TechnologyBrokers {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An event that can't be used is counted
+	/// in [`Omissions`]. One without an `event` name counts as an [unreadable
+	/// line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		match event["event"].as_str() {
 			Some("TechnologyBroker") => {
@@ -196,7 +226,7 @@ impl TechnologyBrokers {
 		Some(())
 	}
 
-	/// The brokers with a report, by market ID.
+	/// The stations with a report, by market ID.
 	pub fn brokers(&self) -> impl ExactSizeIterator<Item = (u64, &Broker)> {
 		self.brokers
 			.iter()
@@ -204,16 +234,22 @@ impl TechnologyBrokers {
 	}
 
 	/// Whether a report of a kind may be missing from the records applied so far.
+	///
+	/// That is so after a line that could not be read, after an event without a usable
+	/// station or time, and after a station or an older report was dropped. It stays true
+	/// until everything is cleared, because nothing repeats a report.
 	#[must_use]
 	pub fn reports_may_be_missing(&self) -> bool {
 		self.missed.is_some() || self.omissions.stations > 0 || self.omissions.older_reports > 0
 	}
 
+	/// What was left out or could not be read.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions
 	}
 
+	/// The limits that it was made with.
 	#[must_use]
 	pub fn limits(&self) -> Limits {
 		self.limits

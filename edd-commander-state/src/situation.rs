@@ -6,7 +6,12 @@ use edd_journal_archive::StoredRecord;
 use serde_json::Value;
 
 /// Where a commander is, what is around them, and which materials they hold.
-/// These are the parts that a [`Checkpoint`](crate::Checkpoint) saves.
+///
+/// This is what a [`Checkpoint`](crate::Checkpoint) can save, and the only part of a
+/// [`Commander`](crate::Commander) that depends on the [parser
+/// version](crate#parser-versions). A commander reset clears none of it, but marks all
+/// material counts as incomplete: see [When another commander
+/// begins](crate#when-another-commander-begins).
 #[derive(Debug, Default, Clone)]
 pub struct Situation {
 	pub(crate) location: Option<Location>,
@@ -16,33 +21,48 @@ pub struct Situation {
 }
 
 impl Situation {
-	/// The last confirmed location.
+	/// Where the commander last arrived. `None` before the first arrival.
+	///
+	/// An arrival without a usable position does not change it, so it can be an old
+	/// place. The record then has the disposition
+	/// [`InvalidLocation`](crate::Disposition::InvalidLocation).
 	#[must_use]
 	pub fn location(&self) -> Option<&Location> {
 		self.location.as_ref()
 	}
 
+	/// The address of the system in [`location`](Self::location), as a decimal text.
+	/// `None` if there is no location, or the event did not give the address.
 	#[must_use]
 	pub fn system_address(&self) -> Option<&str> {
 		self.location.as_ref()?.system_address.as_deref()
 	}
 
+	/// The engineering materials, and how far their counts can be trusted.
 	#[must_use]
 	pub fn materials(&self) -> &Materials {
 		&self.materials
 	}
 
+	/// What scans and signals said about the systems that the commander was in. The crate
+	/// `edd-exploration` describes it.
 	#[must_use]
 	pub fn exploration(&self) -> &ExplorationState {
 		&self.exploration
 	}
 
+	/// The body that the commander is at, and what is known about the bodies of the
+	/// current system. The crate `edd-body-context` describes it.
 	#[must_use]
 	pub fn body_context(&self) -> &BodyContextState {
 		&self.body_context
 	}
 
-	/// What is worth a visit in the current system.
+	/// Bodies in the current system that can be landed on, have biological signals, and
+	/// were not mapped by the commander.
+	///
+	/// Empty if there are none, and also if [`system_address`](Self::system_address) is
+	/// `None`.
 	#[must_use]
 	pub fn opportunities(&self) -> Vec<Opportunity> {
 		self.system_address()

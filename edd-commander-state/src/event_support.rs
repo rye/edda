@@ -1,18 +1,28 @@
-//! What Eddington does with each journal event kind.
+//! What Eddington does with each kind of journal event. It is not needed to read a
+//! journal.
 //!
-//! The registry describes code; it changes no reducer or parser. Tests compare
-//! it with the readers' actual behavior and with the generated table in
-//! `docs/JOURNAL-EVENT-SUPPORT.md`.
+//! [`JOURNAL_EVENTS`] is a table with one row for each kind that Eddington knows. It says
+//! which part of the commander reads the kind, or why nothing reads it. Use [`find`] for
+//! a single kind.
+//!
+//! The table only describes. Changing it changes no part. Tests compare it with what the
+//! parts really do, and with the published table in `docs/JOURNAL-EVENT-SUPPORT.md`,
+//! which is made from it.
+//!
+//! A kind that is not in the table is unknown. No part reads it, and no [parser
+//! version](crate#parser-versions) recognizes it.
 
-/// Private state rebuilt from the retained journal archive.
+/// A part of the [`Commander`](crate::Commander) that uses some kinds of events, or one
+/// question that a part answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reader {
-	/// [`crate::Situation::location`].
+	/// Where the commander last arrived:
+	/// [`Situation::location`](crate::Situation::location).
 	Location,
 	/// [`crate::commander_profile::Profile`].
 	Profile,
-	/// [`crate::Materials`], the only reader whose result depends
-	/// on which kinds the parser version recognizes.
+	/// [`crate::Materials`], the only reader whose result depends on which kinds the
+	/// parser version recognizes.
 	Materials,
 	/// `edd_exploration::ExplorationState`.
 	Exploration,
@@ -61,6 +71,7 @@ pub enum Reader {
 }
 
 impl Reader {
+	/// The name of the reader in the published table, such as `body context`.
 	#[must_use]
 	pub const fn label(self) -> &'static str {
 		match self {
@@ -91,20 +102,26 @@ impl Reader {
 	}
 }
 
-/// Use by the announcement policy in the event client and in the API's dashboard
-/// voice. The policy starts empty at each connection and keeps nothing, so it
-/// never makes an event kind modeled.
+/// What the announcements do with an event at the moment when it arrives.
+///
+/// The announcements are short texts, shown or spoken while the commander plays. The
+/// crate `edd-announcements` makes them. At each connection it forgets the system and the
+/// ship from before, and it stores no facts. So a live use does not make a kind
+/// [modeled](Support::Modeled).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveUse {
-	/// Current-system evidence for exploration alerts.
+	/// It tells something about the current system that an exploration alert needs.
 	Alerts,
-	/// Sets or forgets the cargo capacity used to count construction loads.
+	/// It sets or forgets the size of the cargo hold, which is used to count the loads
+	/// for a construction site.
 	LoadSize,
-	/// Has its own sentence. Every other kind gets a generic one when subscribed.
+	/// It is announced with a sentence of its own. If any other kind is announced, the
+	/// sentence only says that the event was received. An alert can come with both.
 	Narrated,
 }
 
 impl LiveUse {
+	/// The name of the use in the published table, such as `load size`.
 	#[must_use]
 	pub const fn label(self) -> &'static str {
 		match self {
@@ -115,25 +132,33 @@ impl LiveUse {
 	}
 }
 
-/// A question that facts in the event could answer and no reader does yet.
+/// A question that an event could help to answer, and that no reader answers yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gap {
+	/// The question in the words of a player. It ends with a question mark.
 	pub question: &'static str,
-	/// Open GitHub issues that cover the question, at least in part.
+	/// The numbers of the GitHub issues about the question, in rising order. Empty if
+	/// there is none.
 	pub issues: &'static [u32],
 }
 
+/// How far Eddington uses a kind of event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
-	/// At least one [`Reader`] uses the event. `unread` names facts it leaves.
-	Modeled { unread: Option<Gap> },
-	/// Retained in the archive and deliberately not modeled, for this reason.
+	/// At least one [`Reader`] uses the event.
+	Modeled {
+		/// What the event could still answer. `None` if nothing is known to be left.
+		unread: Option<Gap>,
+	},
+	/// Nothing reads the event, on purpose. The text says why. The archive still has the
+	/// record.
 	RawOnly(&'static str),
-	/// Holds useful facts that no reader uses.
+	/// The event has useful facts, but nothing reads it yet.
 	Unsupported(Gap),
 }
 
 impl Support {
+	/// The name in the published table: `modeled`, `raw only` or `unsupported`.
 	#[must_use]
 	pub const fn label(self) -> &'static str {
 		match self {
@@ -144,18 +169,30 @@ impl Support {
 	}
 }
 
+/// What Eddington does with one kind of journal event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JournalEvent {
+	/// The game's name for the kind, such as `FSDJump`.
 	pub kind: &'static str,
-	/// First parser version that recognizes the kind. `None` means that every
-	/// version counts it as unknown and marks the material inventory incomplete.
+	/// The first [parser version](crate#parser-versions) that knows what the kind does to
+	/// the materials. With an older one, or with every version if this is `None`, the
+	/// event makes the counts of the materials incomplete.
+	///
+	/// It is about the materials only: a kind with `None` can have
+	/// [`readers`](Self::readers).
 	pub recognized_since: Option<u32>,
+	/// Who reads the kind. Empty unless [`support`](Self::support) is
+	/// [`Support::Modeled`].
 	pub readers: &'static [Reader],
+	/// What the announcements do with it. Empty for a kind that they treat like any
+	/// other.
 	pub live: &'static [LiveUse],
+	/// How far the kind is used, and what is missing.
 	pub support: Support,
 }
 
-/// Looks up one exact journal event kind.
+/// Finds the row of a kind, by the exact name that the game writes, with its upper and
+/// lower case. `None` if the table does not have the kind.
 #[must_use]
 pub fn find(kind: &str) -> Option<&'static JournalEvent> {
 	JOURNAL_EVENTS
@@ -282,7 +319,7 @@ use Reader::{
 	Vouchers,
 };
 
-/// Sorted by kind.
+/// The table, sorted by [`JournalEvent::kind`]. Each kind is there once.
 pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("AfmuRepairs", 3, MODULE_HEALTH),
 	modeled("ApproachBody", 1, &[BodyContext], &[], None),

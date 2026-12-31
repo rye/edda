@@ -1,14 +1,22 @@
 use serde::Serialize;
 use serde_json::Value;
 
-/// What the commander was in, as far as the journal says.
+/// What the commander was in or on, as far as the journal says.
+///
+/// Used for a death, because what it costs depends on it. In JSON the name is in snake
+/// case, such as `on_foot`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vehicle {
+	/// Their own ship. It stays this while they fly a fighter that the ship launched,
+	/// because no event about that is read here.
 	Ship,
+	/// A surface vehicle.
 	Srv,
+	/// Outside of any vehicle.
 	OnFoot,
-	/// No evidence yet, or aboard a taxi or another commander's ship.
+	/// Not known. For example, no event said it yet, the surface vehicle was destroyed,
+	/// or the commander is aboard a taxi or another commander's ship.
 	#[default]
 	Unknown,
 }

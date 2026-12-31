@@ -1,11 +1,12 @@
-//! The genera that the commander analyzed on each body, from `ScanOrganic`
-//! journal events with `ScanType` `Analyse`.
+//! The genera of which the commander completed a sample, by body.
 //!
-//! `Log` and `Sample` are unfinished steps and count for nothing. Selling the
-//! data, or losing it, does not undo an analysis, so neither changes anything
-//! here.
+//! A sample of an organism takes several scans. The game writes a `ScanOrganic` for each,
+//! and the one with the `ScanType` `Analyse` completes it. Only that one counts here.
+//! Selling the data or losing it changes nothing, because the genus stays analyzed.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
+//! The search for bodies uses this to leave out those that the commander has finished. So
+//! bodies and genera have the numbers of the galaxy tables, from the crate
+//! `edd-galaxy-model`, and not the names that the journal has.
 #[cfg(test)]
 mod tests;
 
@@ -15,35 +16,45 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// How much an [`AnalyzedOrganics`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Bodies kept. Each needs an analysis of its own, so this is far more than a
-	/// journal has.
+	/// The most bodies. An analysis on a further body is left out, and counted in
+	/// [`Omissions::bodies`].
 	pub bodies: usize,
 }
 
+/// The limits of [`AnalyzedOrganics::default`]: 50,000 bodies. Each needs an analysis of
+/// its own, so this is far more than a journal has.
 pub const LIMITS: Limits = Limits { bodies: 50_000 };
 
-/// Counts since the last commander reset. Each is an analysis that may be
-/// missing here.
+/// How many analyses may be missing, by reason, since the last commander reset.
+///
+/// One record counts once. A body can still be complete, for example because the same
+/// genus was analyzed there again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Analyses without a readable `SystemAddress`, `Body` or `Genus`.
+	/// Analyses without a usable `SystemAddress`, `Body` or `Genus`, and `ScanOrganic`
+	/// events without a known `ScanType`.
 	pub invalid_events: u64,
-	/// Genera that the galaxy vocabulary does not know.
+	/// Analyses of a genus that the vocabulary of `edd-galaxy-model` does not have.
 	pub unknown_genera: u64,
-	/// System addresses or body IDs that no galaxy body can have.
+	/// Analyses with a system address or body ID that the galaxy tables can't store.
 	pub out_of_range: u64,
-	/// Bodies left out because the bound was full.
+	/// Analyses on a body that did not fit [`Limits::bodies`].
 	pub bodies: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
 }
 
-/// The codes in `BODY_SIGNAL` of the genera analyzed on a body, by the system
-/// address as the galaxy tables store it and the body ID.
+/// The analyzed genera of each body.
+///
+/// The key is the system address, as the signed number of the galaxy tables, and the
+/// game's body ID. The values are codes from `BODY_SIGNAL` in `edd-galaxy-model`, 101 to
+/// 199. A body in the map has at least one.
 pub type GeneraByBody = BTreeMap<(i64, i16), BTreeSet<i16>>;
 
+/// The genera that the commander analyzed since the last commander reset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnalyzedOrganics {
 	limits: Limits,
@@ -60,6 +71,7 @@ impl Default for AnalyzedOrganics {
 }
 
 impl AnalyzedOrganics {
+	/// An empty state with other limits than [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -70,7 +82,8 @@ impl AnalyzedOrganics {
 		}
 	}
 
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event. Kinds other than `ScanOrganic` and the two of a
+	/// commander reset change nothing.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		match event["event"].as_str() {
 			Some("ScanOrganic") => match event["ScanType"].as_str() {
@@ -93,8 +106,7 @@ impl AnalyzedOrganics {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been an
-	/// analysis.
+	/// Counts a journal line that holds no readable event. It may have been an analysis.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -126,22 +138,26 @@ impl AnalyzedOrganics {
 		Ok(())
 	}
 
+	/// What was analyzed on each body.
 	#[must_use]
 	pub fn bodies(&self) -> &GeneraByBody {
 		&self.bodies
 	}
 
-	/// Whether an analysis may be missing from the records applied so far.
+	/// Whether an analysis may be missing, for one of the reasons in [`Omissions`]. It
+	/// stays true until a commander reset.
 	#[must_use]
 	pub fn analyses_may_be_missing(&self) -> bool {
 		self.missed.is_some()
 	}
 
+	/// How many analyses may be missing, by reason.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions
 	}
 
+	/// The limits it was created with.
 	#[must_use]
 	pub fn limits(&self) -> Limits {
 		self.limits

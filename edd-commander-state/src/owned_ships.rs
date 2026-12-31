@@ -1,9 +1,61 @@
 //! Ships that the commander owns, where each one is, and their modules.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! `StoredShips`, `Loadout` and `StoredModules` are full statements at their
-//! time. Between them, ship trades are applied; module changes only mark the
-//! older statement. A ship leaves the list only with a reason.
+//! [`OwnedShips`] reads this from the events of one journal. No single event says it all:
+//!
+//! - `StoredShips` lists all ships except the one that the commander came in.
+//! - `Loadout` has the ship that the commander flies, with its modules.
+//! - `StoredModules` lists all modules in storage.
+//!
+//! These three are *full lists* at their time. Between them, purchases, sales, swaps and
+//! transfers of ships are applied. A change of a module or its engineering is not: it
+//! only marks the older list as [changed](LoadoutSummary::changed_since). The game soon
+//! writes a new one.
+//!
+//! # Terms
+//!
+//! - The *active ship* is the one that the commander boarded last. It stays active while
+//!   they are on foot, in a taxi or in another commander's ship, for example until a
+//!   `StoredShips` has it in storage. See [`OwnedShips::active`] for when there is none.
+//! - A [`Place`] is where a ship is, with the event that says so. Only an event moves a
+//!   ship: one in transit does not arrive because its time has passed.
+//! - A *market* is a station, by the game's market ID. A fleet carrier is one too, and
+//!   moves. When an event names a known market in another system, everything recorded
+//!   there moves along.
+//! - A [`FormerShip`] is one that left the list. [`FormerShip::reason`] says why.
+//! - The state *may be outdated* if something can have been missed.
+//!   [`OwnedShips::ships_may_be_outdated`] and [`OwnedShips::modules_may_be_outdated`]
+//!   tell.
+//!
+//! A [commander reset](crate#when-another-commander-begins) clears everything. An event
+//! that only names another commander, such as `LoadGame`, does not: this assumes one
+//! commander per journal.
+//!
+//! # Example
+//!
+//! ```
+//! use edd_commander_state::owned_ships::{OwnedShips, PlaceKind};
+//! use serde_json::json;
+//!
+//! let events = [
+//!     json!({"event": "Docked", "StarSystem": "Alpha", "StationName": "Alpha Port",
+//!         "MarketID": 100}),
+//!     json!({"event": "Loadout", "Ship": "python", "ShipID": 1, "Modules": []}),
+//!     json!({"event": "StoredShips", "StarSystem": "Alpha", "StationName": "Alpha Port",
+//!         "MarketID": 100, "ShipsHere": [{"ShipID": 2, "ShipType": "adder"}],
+//!         "ShipsRemote": []}),
+//! ];
+//! let mut owned = OwnedShips::default();
+//! for (event, sequence) in events.iter().zip(1..) {
+//!     owned.apply(event, sequence);
+//! }
+//!
+//! let ships = owned.ships();
+//! assert!(ships[0].active);
+//! assert_eq!(ships[0].ship_type, "python");
+//! assert_eq!(ships[1].place.kind, PlaceKind::Stored);
+//! assert_eq!(ships[1].place.station_name.as_deref(), Some("Alpha Port"));
+//! assert!(!owned.ships_may_be_outdated());
+//! ```
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -21,16 +73,26 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
+/// How much [`OwnedShips`] keeps, and the longest lists that it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
+	/// Owned ships. A `StoredShips` with more rows is refused as a whole. A further ship
+	/// that another event names is left out and counted in [`Omissions::ships`].
 	pub ships: usize,
+	/// Modules in one `Loadout`. A longer one is refused as a whole.
 	pub modules_per_ship: usize,
+	/// Modules in one `StoredModules`. A longer one is refused as a whole.
 	pub stored_modules: usize,
-	/// Markets whose system and station name are remembered.
+	/// Markets whose system and station name are remembered. The names of further ones
+	/// stay unknown.
 	pub markets: usize,
+	/// Former ships. The one that left first is dropped for a new one.
 	pub former_ships: usize,
 }
 
+/// The limits of [`OwnedShips::default`], which [`Commander`](crate::Commander) uses: 1,000
+/// ships, 256 modules in a ship, 2,000 stored modules, 20,000 markets and 256 former
+/// ships.
 pub const LIMITS: Limits = Limits {
 	ships: 1_000,
 	modules_per_ship: 256,
@@ -39,10 +101,13 @@ pub const LIMITS: Limits = Limits {
 	former_ships: 256,
 };
 
-/// The ship that the commander flew last.
+/// The ship that the commander boarded last. See [`OwnedShips::active`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Active {
+	/// The [`ShipRow::ship_id`] of the ship.
 	pub ship_id: u64,
+	/// The latest event that says that they fly it: a `Loadout`, `ShipyardSwap` or
+	/// `ShipyardNew`.
 	pub source: Source,
 }
 
@@ -74,26 +139,41 @@ struct StoredModules {
 	changed_since: Option<Source>,
 }
 
-/// Facts that a bound or a malformed event kept out. All zero means that the
-/// journal prefix was reduced in full.
+/// What a limit or an unusable record kept out, since the last [commander
+/// reset](crate#when-another-commander-begins).
+///
+/// All zero means that every record so far could be read and that everything fitted.
+/// Records that never arrived are not counted, because nothing here knows of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
+	/// How often an event named a ship that did not fit. The same ship can count several
+	/// times.
 	pub ships: u64,
+	/// Former ships that were dropped to make room.
 	pub former_ships: u64,
+	/// How often an event named a market that did not fit. The same one can count several
+	/// times.
 	pub market_names: u64,
-	/// Events too malformed or too long to use. They changed nothing.
+	/// Events of a kind that is read here, but malformed or with too long a list. They
+	/// changed no ship, place or module.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
 }
 
 impl Omissions {
+	/// Whether anything was left out: true if any of the counts is not zero.
 	#[must_use]
 	pub fn truncated(self) -> bool {
 		self != Self::default()
 	}
 }
 
+/// The ships and modules of one commander, as the events applied so far say.
+///
+/// See the [module documentation](self) for the terms.
+/// [`Commander::ships`](crate::Commander::ships) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnedShips {
 	limits: Limits,
@@ -126,6 +206,8 @@ impl Default for OwnedShips {
 }
 
 impl OwnedShips {
+	/// Knows nothing yet, and keeps no more than the limits. [`OwnedShips::default`] uses
+	/// [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -147,6 +229,11 @@ impl OwnedShips {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An event that is read here but can't
+	/// be used is counted in [`Omissions::invalid_events`]. One without an `event` name
+	/// counts as an [unreadable line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -221,8 +308,10 @@ impl OwnedShips {
 		self.died_in = None;
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event.
+	///
+	/// It may have been any of the events read here. So the ships, the stored modules and
+	/// every loadout may be outdated until newer events state them again.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.miss(sequence);
@@ -667,8 +756,12 @@ impl OwnedShips {
 	/// Whether a ship may be missing, gone or elsewhere.
 	///
 	/// That is so if there is no full list, nothing says which ship is flown or where
-	/// another one is, or something may have been missed since the list, the last boarding
-	/// or a place.
+	/// another one is, or something may have been missed since the list, the last
+	/// boarding or a place. A new `StoredShips` alone does not always end it, because it
+	/// leaves out the ship that the commander came in.
+	///
+	/// This is only about the records applied so far. The caller has to know whether
+	/// there are later ones.
 	#[must_use]
 	pub fn ships_may_be_outdated(&self) -> bool {
 		let here = self.here.as_ref().filter(|_| self.active.is_some());
@@ -688,6 +781,9 @@ impl OwnedShips {
 	}
 
 	/// Whether the stored modules may differ from the last full list.
+	///
+	/// That is so if there is no list, if a module changed after it, or if something may
+	/// have been missed since. The next `StoredModules` ends it.
 	#[must_use]
 	pub fn modules_may_be_outdated(&self) -> bool {
 		self.modules.as_ref().is_none_or(|modules| {
@@ -695,36 +791,49 @@ impl OwnedShips {
 		})
 	}
 
+	/// The ship that the commander boarded last. `None` if no event says which ship that
+	/// is.
+	///
+	/// A `StoredShips` that lists the active ship ends this: the commander came another
+	/// way, for example in a taxi. So do the sale, the transfer and the certain loss of the
+	/// ship. So does buying a ship, until the event that gives the new ship's ID.
 	#[must_use]
 	pub fn active(&self) -> Option<&Active> {
 		self.active.as_ref()
 	}
 
-	/// Where the last full list of stored ships was written. Its transfer
-	/// prices and times are for a transfer to that station.
+	/// Where and when the last `StoredShips` was written. `None` if there was none.
+	///
+	/// The transfer prices and times in a [`Place`] are for a transfer to that station.
 	#[must_use]
 	pub fn ships_listed(&self) -> Option<&Visit> {
 		self.ships_listed.as_ref()
 	}
 
-	/// The same for the stored modules.
+	/// Where and when the last `StoredModules` was written. `None` if there was none, so
+	/// that no stored module is known.
+	///
+	/// The transfer costs and times in a [`StoredModule`] are for a transfer to that
+	/// station.
 	#[must_use]
 	pub fn modules_listed(&self) -> Option<&Visit> {
 		self.modules.as_ref().map(|modules| &modules.at)
 	}
 
-	/// The latest module change after the last full list.
+	/// The latest event that changed the stored modules after the last `StoredModules`.
+	/// `None` if none was seen.
 	#[must_use]
 	pub fn modules_changed_since(&self) -> Option<&Source> {
 		self.modules.as_ref()?.changed_since.as_ref()
 	}
 
+	/// The number of ships that [`OwnedShips::ships`] gives.
 	#[must_use]
 	pub fn ship_count(&self) -> usize {
 		self.ships.len()
 	}
 
-	/// Owned ships: the active one first, then by ID.
+	/// The ships known to be owned: the active one first, then by ID.
 	#[must_use]
 	pub fn ships(&self) -> Vec<ShipRow> {
 		let active = self.active.as_ref().map(|active| active.ship_id);
@@ -736,6 +845,7 @@ impl OwnedShips {
 			.collect()
 	}
 
+	/// One owned ship by its ID. `None` if no such ship is known to be owned.
 	#[must_use]
 	pub fn ship(&self, id: u64) -> Option<ShipRow> {
 		let ship = self.ships.get(&id)?;
@@ -763,6 +873,9 @@ impl OwnedShips {
 	}
 
 	/// The modules in the ship's last `Loadout`, in the game's order.
+	///
+	/// Empty if the ship is not known or has no `Loadout`. An empty slot is not in the
+	/// list. Check [`LoadoutSummary::may_be_outdated`] for changes since then.
 	#[must_use]
 	pub fn fitted_modules(&self, id: u64) -> &[FittedModule] {
 		self.ships
@@ -771,7 +884,8 @@ impl OwnedShips {
 			.map_or(&[], |(_, modules)| modules)
 	}
 
-	/// The modules in the last `StoredModules`, in the game's order.
+	/// The modules in the last `StoredModules`, in the game's order. Empty if there was
+	/// none: see [`OwnedShips::modules_listed`].
 	pub fn stored_modules(&self) -> impl ExactSizeIterator<Item = StoredModule> {
 		let rows = self.modules.as_ref().map_or(&[][..], |m| &m.rows);
 		rows.iter().map(|row| StoredModule {
@@ -780,7 +894,11 @@ impl OwnedShips {
 		})
 	}
 
-	/// Ships that left the list, the latest first.
+	/// Ships that the commander no longer has, or that a list left out. The latest comes
+	/// first.
+	///
+	/// One that turns out to be there after all moves back to the owned ships, if the
+	/// reason was [`FormerReason::NotListed`] or [`FormerReason::Lost`].
 	pub fn former_ships(&self) -> impl ExactSizeIterator<Item = FormerShip> {
 		self.former.iter().rev().map(|ship| FormerShip {
 			last_place: self.named(&ship.last_place),
@@ -799,6 +917,7 @@ impl OwnedShips {
 		self.markets.get(&market_id?)?.station_name.clone()
 	}
 
+	/// What was left out or could not be read.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

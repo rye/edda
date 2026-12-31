@@ -20,11 +20,14 @@ const SAME_CHANGE: TimeDelta = TimeDelta::seconds(5);
 /// Missions whose progress came through a depot, which tells what was handed in.
 const DEPOT_MISSIONS: usize = 256;
 
-/// Cargo that the game keeps apart for one commodity.
+/// Whether cargo is legal, stolen or for a mission. The game keeps these apart for one
+/// commodity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stack {
+	/// Neither stolen nor for a mission.
 	Legal,
+	/// The game marks it as stolen.
 	Stolen,
 	/// It belongs to a mission.
 	Mission,
@@ -38,6 +41,7 @@ impl Stack {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
+	/// Refined from mining.
 	Mined,
 	/// Scooped or picked up, also when the commander had jettisoned it.
 	Collected,
@@ -45,12 +49,19 @@ pub enum Origin {
 	Mission,
 	/// Moved from a fleet carrier or an SRV.
 	Transferred,
+	/// Collected as goods of a Powerplay power.
 	Powerplay,
-	/// It was aboard, or its price is missing, and no usable event says more.
+	/// No event says more. For example, it was aboard before the first record, or a part
+	/// of it left and which part is not known.
 	Unknown,
 }
 
 /// Why the cargo or its cost can differ from what is listed.
+///
+/// A `Cargo` event that lists the whole hold or says that it is empty ends all of these.
+/// So do the loss of the ship and a [commander
+/// reset](crate#when-another-commander-begins). A full list does not bring back a cost
+/// that a missed purchase made unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CargoDoubt {
@@ -60,7 +71,7 @@ pub enum CargoDoubt {
 	UnreadableLine,
 	/// A cargo event had a part that could not be used.
 	MalformedEvent,
-	/// A commodity did not fit the bound.
+	/// A commodity did not fit the limit and is not listed.
 	LimitReached,
 	/// More left the hold than was known to be in it.
 	MoreThanKnown,
@@ -68,7 +79,7 @@ pub enum CargoDoubt {
 	FewerAboard,
 	/// A sale stated another average price than the known purchases give.
 	PriceDisagrees,
-	/// A death may have cost the cargo.
+	/// A death may have cost the cargo, which is still listed.
 	UncertainDeath,
 }
 
@@ -157,10 +168,12 @@ impl Lot {
 	}
 }
 
-/// The units in the hold that `Cargo` stated last, limpets included.
+/// How many units the last `Cargo` event counted in the ship's hold.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Counted {
+	/// The units, limpets included. So this can be higher than what is listed.
 	pub units: u64,
+	/// The `Cargo` record. In JSON its fields stand beside `units`.
 	#[serde(flatten)]
 	pub evidence: Evidence,
 	#[serde(skip)]
@@ -170,46 +183,65 @@ pub struct Counted {
 	outdated: bool,
 }
 
-/// One commodity in the hold.
+/// One commodity in the hold, of one [`Stack`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CargoRow<'a> {
-	/// The game's symbol in lower case.
+	/// The game's symbol in lower case, without spaces and signs, such as `steel`.
 	pub commodity: &'a str,
-	/// For display only, in the game's language.
+	/// The name for display, in the language of the game. `None` if no event had one.
 	pub commodity_name: Option<&'a str>,
+	/// Whether it is legal, stolen or for a mission.
 	pub stack: Stack,
-	/// `None` when no event says how many are left.
+	/// How many units are aboard, as far as the events say. `None` when no event says how
+	/// many are left.
+	///
+	/// It is stated even when [`CargoTotals::doubts`] are listed.
 	pub units: Option<u64>,
-	/// `None` when a part of it is unknown or in doubt.
+	/// What was paid for these units, in credits. `None` when a part of it is unknown, or
+	/// when there is any reason to doubt the cargo.
 	pub cost: Option<u64>,
-	/// The purchases that are known, and `None` when none is.
+	/// The part of the cost that is known, in credits. `None` when nothing is.
 	pub known_cost: Option<u64>,
-	/// `cost` divided by `units`, to the nearest credit.
+	/// `cost` divided by `units`, to the nearest credit. `None` when `cost` is.
 	pub average_price: Option<u64>,
-	/// Rounded after a part of the units left.
+	/// Whether the known cost was rounded, after a part of the units left.
 	pub cost_is_estimated: bool,
-	/// How units without a known price came aboard.
+	/// How units without a known price came aboard. Empty if every unit has one.
 	pub unpriced: &'a BTreeSet<Origin>,
+	/// The record that first had this commodity aboard, since it was last gone.
 	pub first_added: &'a Evidence,
+	/// The latest record that brought some of it aboard, or that first listed it.
 	pub latest_added: &'a Evidence,
 }
 
+/// The cargo in the hold together. See
+/// [`Trades::cargo_totals`](super::Trades::cargo_totals).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CargoTotals {
 	/// Rows, so a commodity that is both legal and stolen counts twice.
 	pub rows: usize,
-	/// `None` when a part is unknown or in doubt. Limpets don't count.
+	/// The units aboard without limpets. `None` when a part is unknown or in doubt.
 	pub units: Option<u64>,
-	/// `None` when a part is unknown or in doubt.
+	/// What was paid for them, in credits. `None` when a part is unknown or in doubt.
 	pub cost: Option<u64>,
-	/// The purchases that are known, and `None` when none is.
+	/// The part of the cost that is known, in credits. `None` when nothing is.
 	pub known_cost: Option<u64>,
+	/// Whether a row has [`CargoRow::cost_is_estimated`].
 	pub cost_is_estimated: bool,
+	/// Rows with units that have no known price. Doubts do not count here.
 	pub rows_with_unknown_cost: usize,
-	/// The event that last stated everything in the hold.
+	/// The last event after which everything in the hold was known: a full `Cargo` list or
+	/// one that says that the hold is empty, the loss of the ship, or a commander reset.
+	/// `None` if there was none.
 	pub settled_by: Option<Source>,
+	/// The last count of the hold. `None` if there was none since the ship was last lost
+	/// or everything was last cleared.
 	pub latest_count: Option<Counted>,
-	/// Empty when nothing known is missing.
+	/// Why the cargo or its cost can differ from this. Empty when there is no known
+	/// reason.
+	///
+	/// Later records that wait to be read are not a reason here, because the caller knows
+	/// of them. JSON leaves this field out.
 	#[serde(skip)]
 	pub doubts: Vec<CargoDoubt>,
 }

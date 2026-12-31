@@ -1,9 +1,56 @@
-//! Exploration and exobiology data that the commander holds and has not sold.
+//! Exploration and exobiology data that the commander holds and has not sold, and what
+//! sales and deaths did to it.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! Scans and completed samples are held until a sale lists them or a death
-//! loses them. Names that could mean two systems never clear anything, and an
-//! uncertain loss stays held and marked.
+//! The commander gets data by scanning and mapping bodies and by sampling organisms. The
+//! game pays for it only when it is sold, and a death can lose it. The journal never
+//! lists what is held. So [`UnsoldData`] adds and removes it event by event:
+//!
+//! - A `Scan` or `SAAScanComplete` holds the body, and a `ScanOrganic` with the
+//!   `ScanType` `Analyse` holds the organism. Doing it again holds nothing more. But a
+//!   sale or a loss is not remembered: a body that is scanned after it is held again.
+//! - `SellExplorationData` and `MultiSellExplorationData` name systems, and all that is
+//!   held for them is gone. `SellOrganicData` names species, and one organism is gone for
+//!   each.
+//! - `Died` loses the organisms. What it does to the exploration data depends on where
+//!   the commander was: see [`DeathRule`].
+//! - A commander reset clears everything. That is neither a sale nor a loss.
+//!
+//! What a navigation beacon hands out can't be sold and is not held. Neither is the map
+//! of a ring, which the game does not buy.
+//!
+//! # When it is not certain
+//!
+//! If it is not clear that something is gone, it stays and is marked.
+//!
+//! - A sale names its systems without their addresses. The address comes from earlier
+//!   events with that name. If several systems had the name, nothing is cleared, and each
+//!   of them that is held is marked as *possibly sold*.
+//! - After a death that may or may not have lost the exploration data, all of it stays,
+//!   and each system is marked as *possibly lost*.
+//! - A sale of samples does not name the body. The oldest one that fits is taken, and
+//!   others that fit are marked as [ambiguous](OrganismRow::body_ambiguous).
+//!
+//! [`UnsoldData::may_overstate`] says whether something listed may be gone. What the
+//! commander collected or sold while no journal was recorded is not known.
+//!
+//! # What it is worth
+//!
+//! All estimates are in credits.
+//!
+//! - A scanned or mapped body has the value that a formula of the community gives, in the
+//!   crate `edd-exploration-scoring`. For a planet it has the bonuses for a first
+//!   discovery and a first map, by what the scan said, and the one for using few probes.
+//!   For a star it has no bonus.
+//! - A discovery scan, the *honk*, adds a third of the scan value of each body, without
+//!   bonuses and without the arrival star. For a planet that is at least 500 credits, and
+//!   so much is also added for each body that was not scanned. A system where nothing
+//!   else is held adds nothing.
+//! - An organism has the value that the commander last got for that species. If they
+//!   never sold one, its value is not known. The bonus for the first to log it is
+//!   [apart](ExobiologyTotals::possible_first_logged_bonus).
+//!
+//! What has no known value is left out of the sum, and counted. So the estimate is too
+//! low then.
 pub(crate) mod held;
 #[cfg(test)]
 mod tests;
@@ -20,22 +67,39 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+/// How much an [`UnsoldData`] keeps. What does not fit is counted in [`Omissions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
+	/// The most bodies held. A further one is left out.
 	pub unsold_bodies: usize,
+	/// The most organisms held. A further one is left out.
 	pub unsold_organisms: usize,
-	/// Discovery scans of systems that have no held scan.
+	/// The most discovery scans of systems without a held body. A further one is left
+	/// out.
 	pub discovery_scans: usize,
+	/// The most names of systems, which are needed to find what a sale clears. A further
+	/// one is left out.
 	pub system_names: usize,
+	/// The most species whose value is known from a sale. A further one is left out.
 	pub species_values: usize,
+	/// The most sales. The oldest is dropped.
 	pub sales: usize,
-	/// Systems kept in the details of one sale. Every listed system is cleared.
+	/// The most rows in [`ExplorationSale::systems`]. A sale clears all the systems it
+	/// names, also those without a row.
 	pub systems_per_sale: usize,
+	/// The most deaths. The oldest is dropped.
 	pub losses: usize,
-	/// Bodies and organisms kept for all losses together.
+	/// The most bodies and organisms in all kept deaths together. The oldest deaths are
+	/// dropped, but never the latest.
 	pub lost_items: usize,
 }
 
+/// The limits of [`UnsoldData::default`].
+///
+/// - Held: 100,000 bodies, 10,000 organisms, and 100,000 discovery scans.
+/// - Known: 200,000 names of systems, and the values of 1,024 species.
+/// - Sales: 256, with 64 systems each.
+/// - Deaths: 64, with 110,000 bodies and organisms in all.
 pub const LIMITS: Limits = Limits {
 	unsold_bodies: 100_000,
 	unsold_organisms: 10_000,
@@ -49,100 +113,156 @@ pub const LIMITS: Limits = Limits {
 };
 
 /// What became of one system named in a sale.
+///
+/// JSON has it in snake case, such as `nothing_held`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SaleMatch {
+	/// Something was held for it, and is gone now.
 	Cleared,
-	/// The name belongs to several systems in the journal. Nothing was cleared.
+	/// Several systems had this name in the journal. Nothing was cleared, and those that
+	/// are held are marked as possibly sold.
 	Ambiguous,
-	/// The system is known, but nothing unsold was held for it.
+	/// The system is known, but nothing was held for it. Also if the same sale has named
+	/// it before.
 	NothingHeld,
-	/// No retained event maps the name to a system address.
+	/// No event gave the address of a system with this name.
 	UnknownName,
 }
 
+/// One system named in a sale of exploration data.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SoldSystem {
+	/// The name in the sale, cut off after 256 characters.
 	pub system_name: String,
+	/// The game's address of the system. `None` if the name fits none or several. JSON
+	/// has it as text.
 	#[serde(serialize_with = "optional_decimal")]
 	pub system_address: Option<u64>,
+	/// What the sale did to the system. In JSON the name is `match`.
 	#[serde(rename = "match")]
 	pub outcome: SaleMatch,
+	/// How many bodies were held for it just before the sale. 0 unless it was
+	/// [`Cleared`](SaleMatch::Cleared).
 	pub bodies_held: u64,
-	/// Only `MultiSellExplorationData` reports a body count.
+	/// How many bodies the sale says it had. `None` if it doesn't say: only a
+	/// `MultiSellExplorationData` does.
 	pub bodies_reported: Option<u64>,
-	/// Includes `discovery_scan_credits`.
+	/// What the held data was estimated to be worth, with `discovery_scan_credits`.
+	/// `None` if nothing was held or could be valued.
 	pub estimated_credits: Option<u64>,
+	/// The part of the estimate for the discovery scan. `None` if there was none.
 	pub discovery_scan_credits: Option<u64>,
 }
 
+/// What the game says a sale paid. `None` in a field means that the event did not say it,
+/// or not in a usable way.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ReportedCredits {
+	/// The value without bonuses: `BaseValue`, or the sum of `Value` over all organisms.
 	pub base_value: Option<u64>,
+	/// The bonuses: `Bonus`, or the sum of `Bonus` over all organisms.
 	pub bonus: Option<u64>,
-	/// `base_value + bonus`, the value that estimates are compared with.
+	/// `base_value` plus `bonus`. Estimates are compared with this.
 	pub value: Option<u64>,
-	/// What the commander received, which can be less than `value`.
+	/// `TotalEarnings`, what the commander got. It can be less than `value`, and the event
+	/// does not say why. A sale of organisms does not have it, so take `value` there.
 	pub total_earnings: Option<u64>,
 }
 
+/// What a sale of exploration data named, and what it cleared.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ExplorationSale {
+	/// How many systems the sale names. The next four add up to it.
 	pub systems_listed: u64,
+	/// How many of them were [`Cleared`](SaleMatch::Cleared).
 	pub systems_cleared: u64,
+	/// How many were [`Ambiguous`](SaleMatch::Ambiguous).
 	pub systems_ambiguous: u64,
+	/// How many were [`NothingHeld`](SaleMatch::NothingHeld).
 	pub systems_nothing_held: u64,
+	/// How many were [`UnknownName`](SaleMatch::UnknownName).
 	pub systems_unknown_name: u64,
+	/// How many bodies the sale says it had in all systems. `None` if it did not say so
+	/// for each of them.
 	pub bodies_reported: Option<u64>,
 	/// What was held for the cleared systems just before the sale.
 	pub held: ExplorationTotals,
+	/// The systems in the order of the sale, at most [`Limits::systems_per_sale`].
 	pub systems: Vec<SoldSystem>,
+	/// Whether the sale named more systems than `systems` has.
 	pub systems_truncated: bool,
 }
 
+/// What a sale of samples named, and what it cleared.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ExobiologySale {
+	/// How many organisms the sale names. The next two add up to it.
 	pub organisms_listed: u64,
+	/// How many of them were held, and are gone now.
 	pub organisms_cleared: u64,
+	/// How many did not fit any that was held.
 	pub organisms_nothing_held: u64,
-	/// What was held for the cleared organisms, valued from earlier sales only.
+	/// What was held of the cleared organisms. The estimate uses the values from before
+	/// this sale.
 	pub held: ExobiologyTotals,
 }
 
+/// What was sold. In JSON the field `kind` says which, as `exploration` or `exobiology`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SaleDetail {
+	/// Scans and maps, sold with `SellExplorationData` or `MultiSellExplorationData`.
 	Exploration(ExplorationSale),
+	/// Samples of organisms, sold with `SellOrganicData`.
 	Exobiology(ExobiologySale),
 }
 
+/// One sale, with what it paid and what it cleared.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Sale {
+	/// The record of the sale.
 	pub evidence: Evidence,
+	/// What the game says it paid.
 	pub reported: ReportedCredits,
+	/// What the cleared data was estimated to be worth just before the sale. `None` if
+	/// nothing was cleared or could be valued.
 	pub estimated_credits: Option<u64>,
-	/// Reported `value` minus the estimate, when both are known.
+	/// [`ReportedCredits::value`] minus `estimated_credits`, to see how good the
+	/// estimates are. `None` if one of them is.
 	pub reported_minus_estimated: Option<i64>,
+	/// What was sold. In JSON its fields are beside those of the sale.
 	#[serde(flatten)]
 	pub detail: SaleDetail,
 }
 
-/// What a death was taken to cost. Player reports, not an official rule.
+/// What a death is taken to have cost.
+///
+/// The journal does not say it. The rule follows what players have reported, and is not
+/// an official one. Samples are lost with either rule. JSON has it in snake case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeathRule {
-	/// The ship was lost with all data.
+	/// The commander lost their ship, and with it all exploration data.
+	///
+	/// The next event read here can be a `Resurrect`, which says whether the ship was
+	/// lost. It decides, if the commander died in the ship or if it is
+	/// [not known](Vehicle::Unknown) where. Without it, a death in the ship has this
+	/// rule.
 	EverythingLost,
-	/// On foot, in an SRV or unclear. Samples are lost. Exploration data stays
-	/// held and is marked as possibly lost.
+	/// Any other death, for example on foot or in a surface vehicle. The exploration data
+	/// stays on the list of what is held, and is marked as possibly lost.
 	ExplorationPossiblyLost,
 }
 
+/// One death, and what it is taken to have cost.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Death {
 	/// The `Died` record.
 	pub evidence: Evidence,
+	/// What the commander was in or on when they died.
 	pub vehicle: Vehicle,
+	/// What it is taken to have cost.
 	pub rule: DeathRule,
 }
 
@@ -174,37 +294,59 @@ impl Loss {
 	}
 }
 
+/// One death with the total of what it lost.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LossRow {
+	/// The death. In JSON its fields are beside the others.
 	#[serde(flatten)]
 	pub death: Death,
+	/// The exploration data that is counted as lost. All 0 or `None` with
+	/// [`DeathRule::ExplorationPossiblyLost`].
 	pub exploration: ExplorationTotals,
+	/// The samples that were lost. Their estimate uses the values that are known today,
+	/// not those at the time of the death.
 	pub exobiology: ExobiologyTotals,
 }
 
-/// A lost system or organism, with the death that lost it.
+/// Something that was lost, with the death that lost it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Lost<T> {
+	/// The `Died` record.
 	pub lost: Evidence,
+	/// What was lost: a [`SystemRow`] or an [`OrganismRow`]. In JSON its fields are
+	/// beside `lost`.
 	#[serde(flatten)]
 	pub row: T,
 }
 
-/// Facts that a bound or a malformed event kept out. All zero means that the
-/// journal prefix was reduced in full.
+/// What could not be used or kept since the last commander reset. All 0 means that
+/// nothing was left out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
+	/// Scans and maps of bodies that did not fit [`Limits::unsold_bodies`].
 	pub unsold_bodies: u64,
+	/// Samples that did not fit [`Limits::unsold_organisms`].
 	pub unsold_organisms: u64,
+	/// Discovery scans that did not fit [`Limits::discovery_scans`].
 	pub discovery_scans: u64,
+	/// Events with the name of a system that did not fit [`Limits::system_names`].
+	/// Several in a row from one system count once.
 	pub system_names: u64,
+	/// Values of species that a sale gave and that did not fit
+	/// [`Limits::species_values`].
 	pub species_values: u64,
+	/// Old sales that were dropped.
 	pub sales: u64,
+	/// Old deaths that were dropped, with what they lost.
 	pub losses: u64,
+	/// Scans, maps, discovery scans and samples that lack something needed. They added
+	/// nothing.
 	pub invalid_events: u64,
-	/// Sales that were too malformed to use. They cleared nothing.
+	/// Sales that were too malformed to use. They cleared nothing, so what is held can be
+	/// too much.
 	pub invalid_sales: u64,
-	/// Journal lines that could not be read as an event.
+	/// Journal lines that could not be read as an event. Each may have been a sale or a
+	/// death.
 	pub unreadable_lines: u64,
 }
 
@@ -222,6 +364,7 @@ enum Named {
 	Several,
 }
 
+/// The data that the commander holds, with the latest sales and deaths.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnsoldData {
 	limits: Limits,
@@ -254,6 +397,7 @@ impl Default for UnsoldData {
 }
 
 impl UnsoldData {
+	/// An empty state with other limits than [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -276,7 +420,11 @@ impl UnsoldData {
 		}
 	}
 
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event. Kinds that it does not use change nothing.
+	///
+	/// Beside those in the [module documentation](self), it uses `FSSDiscoveryScan` for
+	/// the estimate, the arrivals for the names of systems, `Resurrect` to correct the
+	/// last death, and the events that say which vehicle the commander is in.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line();
@@ -330,8 +478,8 @@ impl UnsoldData {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been a
-	/// sale or a death.
+	/// Counts a journal line that holds no readable event. It may have been a sale or a
+	/// death.
 	pub fn unreadable_line(&mut self) {
 		self.omissions.unreadable_lines += 1;
 		self.missed_clearing = true;
@@ -768,60 +916,69 @@ impl UnsoldData {
 		}
 	}
 
-	/// The latest death and the rule applied to it.
+	/// The latest death and what it is taken to have cost. `None` if there was none since
+	/// the last commander reset.
 	#[must_use]
 	pub fn last_death(&self) -> Option<&Death> {
 		self.losses.back().map(|loss| &loss.death)
 	}
 
-	/// Systems with a discovery scan and no held scan. They add no value.
+	/// How many systems have a discovery scan and nothing else that is held. They are in
+	/// no list or total, because the commander could not sell them.
 	#[must_use]
 	pub fn discovery_scan_only_systems(&self) -> u64 {
 		count(self.discovery_scans.len())
 	}
 
+	/// The total of the held systems.
 	#[must_use]
 	pub fn exploration(&self) -> ExplorationTotals {
 		held::exploration_totals(&self.systems)
 	}
 
+	/// The total of the held organisms.
 	#[must_use]
 	pub fn exobiology(&self) -> ExobiologyTotals {
 		held::exobiology_totals(&self.organisms, &self.species_values)
 	}
 
-	/// The base value of a species from the commander's latest sale of it. `None` if
-	/// they never sold one.
+	/// What the commander got for a species at their latest sale of it, without bonuses.
+	///
+	/// `species` is the game's symbol, such as `$Codex_Ent_Stratum_07_Name;`, in upper or
+	/// lower case. `None` if they never sold one, or if the value could not be kept.
 	#[must_use]
 	pub fn species_value(&self, species: &str) -> Option<u64> {
 		self.species_values.get(&species.to_lowercase()).copied()
 	}
 
-	/// Unsold systems, the one held longest first.
+	/// The held systems, the one held longest first.
 	#[must_use]
 	pub fn systems(&self) -> Vec<SystemRow> {
 		held::system_rows(&self.systems)
 	}
 
-	/// Unsold completed samples, oldest first.
+	/// The held organisms, the oldest first.
 	#[must_use]
 	pub fn organisms(&self) -> Vec<OrganismRow> {
 		held::organism_rows(&self.organisms, &self.species_values)
 	}
 
-	/// Latest game time of the sales evicted by the bound. None if no sales
-	/// were evicted or any evicted sale had an unknown time.
+	/// The game's time of the latest sale that was dropped to stay within
+	/// [`Limits::sales`].
+	///
+	/// `None` if none was dropped, and also if the time of a dropped one is not known.
+	/// The sales in [`Omissions::sales`] tell the two apart.
 	#[must_use]
 	pub fn latest_omitted_sale(&self) -> Option<DateTime<chrono::FixedOffset>> {
 		self.latest_omitted_sale
 	}
 
-	/// Retained sales, newest first.
+	/// The sales kept, the latest first.
 	pub fn sales(&self) -> impl ExactSizeIterator<Item = &Sale> {
 		self.sales.iter().rev()
 	}
 
-	/// Retained deaths, newest first.
+	/// The deaths kept, the latest first.
 	#[must_use]
 	pub fn losses(&self) -> Vec<LossRow> {
 		self.losses
@@ -835,13 +992,13 @@ impl UnsoldData {
 			.collect()
 	}
 
-	/// Lost systems, the latest death first.
+	/// The systems that the kept deaths lost, those of the latest death first.
 	#[must_use]
 	pub fn lost_systems(&self) -> Vec<Lost<SystemRow>> {
 		self.lost(|loss| held::system_rows(&loss.systems))
 	}
 
-	/// Lost completed samples, the latest death first.
+	/// The organisms that the kept deaths lost, those of the latest death first.
 	#[must_use]
 	pub fn lost_organisms(&self) -> Vec<Lost<OrganismRow>> {
 		self.lost(|loss| held::organism_rows(&loss.organisms, &self.species_values))
@@ -860,13 +1017,18 @@ impl UnsoldData {
 			.collect()
 	}
 
-	/// Whether something listed as held may already be gone: a sale or death
-	/// may have been missed, or a held system is marked.
+	/// Whether something listed as held may be gone.
+	///
+	/// True if a held system is marked as possibly sold or possibly lost, or if a sale or
+	/// a death may have been missed. A death that loses everything settles that, because
+	/// nothing old is left. It does not look at organisms that are marked as
+	/// [ambiguous](OrganismRow::body_ambiguous).
 	#[must_use]
 	pub fn may_overstate(&self) -> bool {
 		self.missed_clearing || self.systems.values().any(System::is_uncertain)
 	}
 
+	/// What could not be used or kept.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

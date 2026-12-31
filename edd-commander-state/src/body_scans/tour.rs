@@ -11,36 +11,49 @@ const BREAK: i64 = 1800;
 /// The same for two jumps, one right after the other.
 const JUMP_BREAK: i64 = 600;
 
-/// How long things took, in seconds, as the journal's times say. The oldest first.
+/// How long the commander took for things, in seconds, by the game's times in the
+/// journal.
+///
+/// Each list has the oldest first, and at most the latest 200. A longer break between two
+/// events, half an hour or for jumps ten minutes, gives no sample. The samples are from
+/// the whole journal as far as its facts are kept, also from before a commander reset.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaceSamples {
-	/// From one arrival to the next, with nothing else but a discovery scan between.
+	/// From an arrival to the arrival by the next jump. Only if the commander did nothing
+	/// in the system but a discovery scan, as far as the journal says.
 	pub jumps: VecDeque<f64>,
-	/// Seconds for each body, from the discovery scan until all bodies were found.
+	/// From the discovery scan to `FSSAllBodiesFound`, divided by the number of bodies.
+	/// Only if nothing was mapped in between and the commander did not leave the ship.
 	pub finds: VecDeque<f64>,
-	/// The first planet that was mapped in a stay.
+	/// For the first planet that was mapped after an arrival, if a scan since the arrival
+	/// has said how far away it is, and the commander did not map a ring or get out before.
 	pub maps: VecDeque<MapSample>,
-	/// From the map of a planet to the first step on it.
+	/// From the map of a planet to the first step on it, if there was nothing but scans
+	/// in between.
 	pub landings: VecDeque<f64>,
 }
 
+/// How long it took to fly to a planet and map it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapSample {
-	/// From the arrival star to the planet.
+	/// From the star where ships arrive to the planet, in light-seconds.
 	pub distance_ls: f64,
-	/// To fly there and map it.
+	/// Until the map was complete, from the latest of these: the arrival, the discovery
+	/// scan, `FSSAllBodiesFound`, or a detailed scan of anything but a star.
 	pub seconds: f64,
 }
 
-/// What is not new to the commander. Another commander of the same journal has done
-/// nothing yet.
+/// What the commander has done already, since the last commander reset, so that it is not
+/// new to them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
-	/// Bodies that they scanned or mapped, sold or not.
+	/// Bodies that they scanned or mapped, sold or not. Data from a navigation beacon
+	/// does not count.
 	pub bodies: HashSet<BodyKey>,
-	/// Systems with a discovery scan or all bodies found.
+	/// Systems, by address, with a discovery scan or an `FSSAllBodiesFound`.
 	pub systems: HashSet<u64>,
-	/// Planets that they walked on, or took a whole sample from.
+	/// Planets where they went on foot, or completed a sample. Only as far back as the
+	/// facts are kept: see [`Limits::facts`](super::Limits::facts).
 	pub walked: HashSet<BodyKey>,
 }
 
@@ -168,6 +181,7 @@ impl PaceSamples {
 }
 
 impl BodyScans {
+	/// How fast the commander is, for the plan of a tour.
 	#[must_use]
 	pub fn pace(&self) -> PaceSamples {
 		let mut samples = PaceSamples::default();
@@ -178,6 +192,7 @@ impl BodyScans {
 		samples
 	}
 
+	/// What is not new to the commander, for the plan of a tour.
 	#[must_use]
 	pub fn done(&self) -> Done {
 		let mut done = Done::default();

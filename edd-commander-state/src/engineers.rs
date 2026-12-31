@@ -1,9 +1,16 @@
 //! How far the commander is with each engineer.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! The game writes `EngineerProgress` with a list at game start, and with one
-//! engineer when something changes. An engineer that the list leaves out has no
-//! stated progress.
+//! [`Engineers`] reads this from `EngineerProgress` events. The game writes one with a
+//! list at a game start, and one with a single engineer when something changes. If an
+//! engineer is missing here, no event that could be used has named them. The commander may
+//! know them anyway.
+//!
+//! What was given to an engineer to unlock them, what they offer and where they are is
+//! not part of this.
+//!
+//! A [commander reset](crate#when-another-commander-begins) clears everything. A
+//! `Commander` or `LoadGame` that names somebody else removes all engineers until the
+//! game names them again.
 use crate::Source;
 use crate::event::{Owner, starts_over};
 use crate::fields::label;
@@ -11,36 +18,49 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Engineers in one list. A longer list is refused as a whole.
+/// The most engineers that are kept: 256. A list with more is refused as a whole, and so
+/// is an update that would add one more.
 pub const MAX_ENGINEERS: usize = 256;
 const UNLOCKED: &str = "Unlocked";
 
-/// Counts since the last commander reset.
+/// What could not be used, since the last [commander
+/// reset](crate#when-another-commander-begins).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Events too malformed or too long to use. They changed nothing.
+	/// `EngineerProgress` events that were malformed or had too long a list. They changed
+	/// no engineer.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
 }
 
-/// `None` is unknown, never zero.
+/// The commander's progress with one engineer. `None` is unknown or not stated, never
+/// zero.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Engineer {
+	/// The name, as the game writes it. It identifies the engineer here.
 	pub name: String,
+	/// The game's ID for the engineer.
 	pub engineer_id: Option<u64>,
-	/// The game's word, such as `Known`, `Invited`, `Acquainted`, `Unlocked` or
-	/// `Barred`.
+	/// The game's word, such as `Known`, `Invited`, `Acquainted`, `Unlocked` or `Barred`.
+	///
+	/// An event about a new grade can leave it out. Then an engineer who was `Unlocked`
+	/// stays so, and for others it is `None` until the game states it again.
 	pub progress: Option<String>,
-	/// The grade that this engineer gives access to, once unlocked.
+	/// The grade that this engineer gives access to, once unlocked (`Rank`).
 	pub grade: Option<u64>,
-	/// The way to the next grade.
+	/// The way to the next grade in percent, from 0 to 100 (`RankProgress`).
 	pub next_grade_percent: Option<u64>,
+	/// The event that this comes from: a list, or a later update.
 	pub source: Source,
 	/// Game field names whose value was there but unusable. They are `None`.
 	pub unreadable_fields: Vec<&'static str>,
 }
 
+/// The engineers of one commander, as the events applied so far say.
+///
+/// [`Commander::engineers`](crate::Commander::engineers) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Engineers {
 	owner: Owner,
@@ -53,6 +73,11 @@ pub struct Engineers {
 
 impl Engineers {
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An `EngineerProgress` that can't be
+	/// used is counted in [`Omissions::invalid_events`]. An event without an `event` name
+	/// counts as an [unreadable line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -81,7 +106,8 @@ impl Engineers {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event.
+	/// Counts a journal line that holds no readable event. It may have been a change, so
+	/// [`Engineers::may_be_outdated`] is true until the next full list.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -117,19 +143,23 @@ impl Engineers {
 		Some(())
 	}
 
-	/// Every engineer that the game named, by name.
+	/// The engineers that the game named, by name: those of the latest full list and of
+	/// later updates.
 	pub fn engineers(&self) -> impl ExactSizeIterator<Item = &Engineer> {
 		self.rows.values()
 	}
 
-	/// The latest full list.
+	/// The latest event with a full list. `None` if there was none for this commander.
 	#[must_use]
 	pub fn listed(&self) -> Option<&Source> {
 		self.listed.as_ref()
 	}
 
-	/// Whether an engineer may be missing or further: there is no full list, or
-	/// something was missed since the latest one.
+	/// Whether an engineer may be missing or further than shown.
+	///
+	/// That is so if there is no full list, or if something was missed since the latest
+	/// one. This is only about the records applied so far. The caller has to know whether
+	/// there are later ones.
 	#[must_use]
 	pub fn may_be_outdated(&self) -> bool {
 		self.listed
@@ -137,6 +167,7 @@ impl Engineers {
 			.is_none_or(|listed| self.missed >= Some(listed.evidence.sequence))
 	}
 
+	/// What could not be read or used.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

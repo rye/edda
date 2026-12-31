@@ -7,18 +7,26 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Why a held item has no estimate. It is never counted as zero credits.
+/// Why something that is held has no estimate.
+///
+/// JSON has it in snake case, such as `missing_mass`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unvalued {
-	/// Belt clusters and rings: the body value formula doesn't cover them.
+	/// It is a belt cluster or a ring. The formula does not cover them.
 	BeltOrRing,
+	/// The scan names neither a type of star nor a class of planet.
 	MissingClass,
+	/// The formula does not know the type of star or the class of planet, for example
+	/// because an update of the game added it.
 	UnrecognizedClass,
+	/// The scan has no mass, or one that the formula can't use.
 	MissingMass,
-	/// Mapped, but every scan of the body was sold, lost or from a beacon.
+	/// The body was mapped, but no scan of it is held. An earlier one may have been sold,
+	/// lost, or come from a navigation beacon.
 	MappedWithoutScan,
-	/// The commander has not sold this species before.
+	/// The commander has not sold this species since the last commander reset, or the
+	/// value could not be kept.
 	SpeciesNeverSold,
 }
 
@@ -308,32 +316,42 @@ impl SystemValue {
 	}
 }
 
+/// How much exploration data there is in some systems, and what it is worth.
+///
+/// It is made for what is held, for what a sale cleared, and for what a death lost.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ExplorationTotals {
+	/// Systems with at least one body here.
 	pub systems: u64,
+	/// Bodies that were scanned or mapped, with belt clusters.
 	pub bodies: u64,
+	/// Those of them that were mapped.
 	pub mapped_bodies: u64,
-	/// `body_credits` and `discovery_scan_credits` together. `None` when neither
-	/// is known, which is not zero credits.
+	/// `body_credits` and `discovery_scan_credits` together. `None` if neither is known,
+	/// which does not mean 0.
 	pub estimated_credits: Option<u64>,
+	/// What the scans and maps are worth. `None` if no body could be valued.
 	pub body_credits: Option<u64>,
-	/// What discovery scans add for every body but the arrival star.
+	/// What the discovery scans add: see [What it is worth](super#what-it-is-worth).
+	/// `None` if no system had one.
 	pub discovery_scan_credits: Option<u64>,
-	/// Bodies that a discovery scan counted and no usable scan describes. Each
-	/// adds only the minimum credit, so the real payout can be much higher.
+	/// Bodies that a discovery scan counted, but of which there is no usable scan. Each
+	/// adds only the least, 500 credits, so the game can pay much more.
 	pub minimum_credit_bodies: u64,
-	/// Bodies left out of the estimate, by reason.
+	/// How many bodies are not in `body_credits`, by reason. Empty if all are.
 	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
-	/// Valued without a first bonus because the scan omits the flags.
+	/// Bodies whose scan did not say whether somebody had discovered or mapped them
+	/// before. They are valued without that bonus.
 	pub bonus_flags_unknown: u64,
-	/// The part of `estimated_credits` in systems that may already be sold or
-	/// lost, as the two counts below say.
+	/// The part of `estimated_credits` in systems that may already be sold or lost, as
+	/// the next two fields count them. `None` if there are none, or if they could not be
+	/// valued.
 	pub uncertain_credits: Option<u64>,
-	/// Systems that an ambiguous sale may already have cleared.
+	/// Systems that a sale with an ambiguous name may have cleared.
 	pub possibly_sold_systems: u64,
-	/// Systems that a death may already have lost.
+	/// Systems that a death may have lost.
 	pub possibly_lost_systems: u64,
-	/// The first record of the system held longest.
+	/// The first record of the system that is held longest. `None` if there is no system.
 	pub oldest: Option<Evidence>,
 }
 
@@ -373,17 +391,25 @@ pub(crate) fn exploration_totals(systems: &BTreeMap<u64, System>) -> Exploration
 	totals
 }
 
+/// How many organisms there are, and what they are worth.
+///
+/// It is made for what is held, for what a sale cleared, and for what a death lost.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ExobiologyTotals {
+	/// Organisms with a complete sample. The same species on two bodies counts twice.
 	pub organisms: u64,
-	/// Base value from the commander's own earlier sales, without bonuses.
+	/// What they are worth without bonuses, by the commander's own sales. `None` if no
+	/// value is known, which does not mean 0.
 	pub estimated_credits: Option<u64>,
-	/// Extra credits if every organism reported as not logged earns the
-	/// first-logged bonus. Never part of `estimated_credits`.
+	/// What the game may pay in addition, if the commander was the first to log an
+	/// organism: four times the value of each that the game reported as not logged. It is
+	/// not in `estimated_credits`. `None` if there is none, or its value is not known.
 	pub possible_first_logged_bonus: Option<u64>,
+	/// How many organisms are not in `estimated_credits`, by reason.
 	pub unvalued_organisms: BTreeMap<Unvalued, u64>,
-	/// Organisms whose events don't say whether they were logged before.
+	/// Organisms whose event does not say whether somebody had logged them before.
 	pub logged_flag_unknown: u64,
+	/// The record of the organism that is held longest. `None` if there is none.
 	pub oldest: Option<Evidence>,
 }
 
@@ -416,20 +442,36 @@ pub(crate) fn exobiology_totals(
 	}
 }
 
+/// The exploration data of one system.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SystemRow {
+	/// The game's address of the system. JSON has it as text.
 	#[serde(serialize_with = "decimal")]
 	pub system_address: u64,
+	/// The name of the system. `None` if no event has given it together with the data.
 	pub system_name: Option<String>,
+	/// Bodies that were scanned or mapped, with belt clusters.
 	pub bodies: u64,
+	/// Those of them that were mapped.
 	pub mapped_bodies: u64,
+	/// What the data is worth, with `discovery_scan_credits`. `None` if nothing could be
+	/// valued.
 	pub estimated_credits: Option<u64>,
+	/// What the discovery scan adds. `None` if there was none.
 	pub discovery_scan_credits: Option<u64>,
+	/// As in [`ExplorationTotals::minimum_credit_bodies`].
 	pub minimum_credit_bodies: u64,
+	/// How many bodies have no value, by reason. Empty if all have one.
 	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
+	/// The first scan or map that is in the data. Those that were sold or lost before are
+	/// not considered.
 	pub first: Evidence,
+	/// The latest scan or map.
 	pub latest: Evidence,
+	/// Whether a sale with an ambiguous name may have cleared the system.
 	pub possibly_sold: bool,
+	/// The first death that may have lost it. `None` if there was none. Data that came
+	/// later has the mark too, because it is for the whole system.
 	pub possibly_lost: Option<Evidence>,
 }
 
@@ -464,23 +506,42 @@ pub(crate) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
 	rows
 }
 
+/// One organism with a complete sample.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OrganismRow {
+	/// The game's address of the system. JSON has it as text.
 	#[serde(serialize_with = "decimal")]
 	pub system_address: u64,
+	/// The name of the system. It is known only if the last event before the sample that
+	/// named a system, an arrival or a scan, was about this one.
 	pub system_name: Option<String>,
+	/// The game's number of the body in its system. JSON has it as text.
 	#[serde(serialize_with = "decimal")]
 	pub body_id: u64,
+	/// The game's symbol for the genus. `None` if the event had none that is usable.
 	pub genus: Option<String>,
+	/// The game's symbol for the species, such as `$Codex_Ent_Stratum_07_Name;`.
 	pub species: String,
+	/// The name of the species in the language of the game. `None` if the event had none.
 	pub species_name: Option<String>,
+	/// The game's symbol for the variant, which includes the color. `None` if the event
+	/// had none.
 	pub variant: Option<String>,
+	/// What it is worth without bonuses: see
+	/// [`UnsoldData::species_value`](super::UnsoldData::species_value).
 	pub estimated_credits: Option<u64>,
+	/// Why there is no estimate. `None` if there is one.
 	pub unvalued: Option<Unvalued>,
+	/// As in [`ExobiologyTotals::possible_first_logged_bonus`].
 	pub possible_first_logged_bonus: Option<u64>,
+	/// `WasLogged`: whether somebody had logged it before, as the game said. `None` if it
+	/// didn't.
 	pub was_logged: Option<bool>,
+	/// The `ScanOrganic` that completed the sample.
 	pub evidence: Evidence,
-	/// A sale took the same species from another body or from this one.
+	/// Whether a sale took the same species, and it is not known from which body. This
+	/// one may be the one that was sold, and the one that was taken off the list may
+	/// still be held.
 	pub body_ambiguous: bool,
 }
 

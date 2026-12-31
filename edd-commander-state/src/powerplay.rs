@@ -1,14 +1,26 @@
-//! The commander's Powerplay pledge: the power, the rank, the merits and the
-//! time pledged, with recent merit gains and how they agree with the totals.
+//! The commander's Powerplay pledge: the power, the rank, the merits and the time
+//! pledged, with the latest gains of merits.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! `Powerplay` at game start states the power, rank, merits and time pledged.
-//! `PowerplayMerits` and `PowerplayRank` change them after it.
-//! `PowerplayJoin`, `PowerplayDefect` and `PowerplayLeave` start a new pledge,
-//! or end one, so the rank, merits and time pledged are unknown until stated.
+//! The game states the pledge when it starts, with the event `Powerplay`. After that,
+//! `PowerplayMerits` and `PowerplayRank` change it. `PowerplayJoin` and `PowerplayDefect`
+//! begin a new pledge, whose rank, merits and time are unknown until the game states
+//! them. `PowerplayLeave` ends the pledge.
 //!
-//! `PowerplayMerits` names no activity. Gains carry the system where the
-//! commander was when the journal recorded them, never a guessed activity.
+//! # Checking the totals
+//!
+//! Each time the game states a total of merits, it is compared with the total before plus
+//! the gains since. A [`Check`] holds the result. If the two differ, the journal lacks a
+//! gain, or the game counted something that it did not write down.
+//!
+//! The count of the gains starts anew at each stated total. It also starts anew, but
+//! without a total before it, when a pledge begins or is first seen, and at a `Powerplay`
+//! without a usable total.
+//!
+//! # Where the merits came from
+//!
+//! A `PowerplayMerits` does not say what the merits are for, and this module does not
+//! guess. A [`Gain`] has the system that the commander was in, which is known from the
+//! last arrival.
 #[cfg(test)]
 mod tests;
 
@@ -19,120 +31,157 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::VecDeque;
 
+/// How much a [`Powerplay`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Recent gains kept. The oldest is dropped.
+	/// The most gains. The oldest is dropped.
 	pub gains: usize,
-	/// Disagreeing totals kept. The oldest is dropped.
+	/// The most checks with a difference. The oldest is dropped.
 	pub discrepancies: usize,
-	/// Bytes in one text field. A longer text is unreadable.
+	/// The longest name of a power or a system, in bytes. A longer one is unusable.
 	pub text: usize,
 }
 
+/// The limits of [`Powerplay::default`]: 64 gains, 16 checks with a difference, and 256
+/// bytes for a name.
 pub const LIMITS: Limits = Limits {
 	gains: 64,
 	discrepancies: 16,
 	text: 256,
 };
 
-/// Counts since the last commander reset.
+/// What could not be used or kept since the last commander reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Events too malformed or too long to use. They changed nothing.
+	/// Events of a kind read here that lack something needed, such as the power. They
+	/// changed nothing.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
-	/// Gains dropped to stay within the bound. Totals still count them.
+	/// Gains dropped to stay within the limit. The checks have counted them.
 	pub gains_dropped: u64,
-	/// Discrepancies dropped to stay within the bound.
+	/// Checks with a difference that were dropped to stay within the limit.
 	pub discrepancies_dropped: u64,
 }
 
-/// Whether the commander is pledged, as far as the journal says.
+/// Whether the commander is pledged to a power, as far as the journal says.
+///
+/// JSON has it in snake case, such as `not_pledged`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-	/// No statement, join, defection or departure since the last reset.
+	/// No event has said it since the last commander reset. The commander may well be
+	/// pledged. It also stays like this for one who never was, because no event says so.
 	Unknown,
+	/// The latest event about it names a power.
 	Pledged,
-	/// `PowerplayLeave`.
+	/// The commander left their power: `PowerplayLeave`. For one who never had a power it
+	/// is [`Unknown`](Self::Unknown).
 	NotPledged,
 }
 
-/// One fact with the event that stated it.
+/// One value, with the event that stated it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Fact<T> {
+	/// What was stated.
 	pub value: T,
+	/// The event that did.
 	pub source: Source,
 }
 
-/// The current pledge. `None` is unknown, never zero.
+/// The current pledge. In its fields, `None` means that the value is not known, not that
+/// it is zero.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Pledge {
+	/// The name of the power.
 	pub power: String,
-	/// The statement, join or defection that named it, or the merit or rank
-	/// event for a power that no captured event named.
+	/// The latest `Powerplay`, `PowerplayJoin` or `PowerplayDefect` that named the power.
+	/// It is a `PowerplayMerits` or `PowerplayRank` if none of these did.
 	pub power_source: Source,
-	/// The `PowerplayJoin` or `PowerplayDefect` that began it, when captured.
+	/// The `PowerplayJoin` or `PowerplayDefect` that began the pledge. `None` if the
+	/// journal does not have it.
 	pub began: Option<Source>,
+	/// The rank with this power.
 	pub rank: Option<Fact<u64>>,
-	/// The total merits with this power.
+	/// All merits with this power, as the game last stated them. Also `None` if the
+	/// latest event that should state them had no usable total.
 	pub merits: Option<Fact<u64>>,
-	/// Seconds pledged when the `Powerplay` statement was written.
+	/// For how many seconds the commander had been pledged when the game wrote the
+	/// source. Only a `Powerplay` states it.
 	pub time_pledged_seconds: Option<Fact<u64>>,
-	/// Game field names whose value was there but unusable. They are `None`.
+	/// Fields of the latest `Powerplay` that had an unusable value: `Rank`, `Merits` or
+	/// `TimePledged`. A later `PowerplayRank` or `PowerplayMerits` takes its field off
+	/// the list.
 	pub unreadable_fields: Vec<&'static str>,
 }
 
-/// The power left, and when.
+/// That the commander left a power.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Departure {
+	/// The power that they left.
 	pub power: String,
+	/// The `PowerplayLeave`.
 	pub source: Source,
 }
 
-/// A system the commander was in, from `Location`, `FSDJump` or `CarrierJump`.
+/// The system that the commander last arrived in. At least one of name and address is
+/// known.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Place {
+	/// The name of the system. `None` if the event had no usable one.
 	pub name: Option<String>,
+	/// The game's address of the system. `None` if the event had none. JSON has it as
+	/// text.
 	#[serde(serialize_with = "optional_decimal")]
 	pub system_address: Option<u64>,
+	/// The `Location`, `FSDJump` or `CarrierJump`.
 	pub source: Source,
 }
 
-/// How a stated total compares with the previous total and the gains since.
+/// A total of merits that the game stated, compared with the one before and the gains
+/// since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Check {
-	/// Identifies historical comparisons even after a defection.
+	/// The power that the merits are for. An old check can be of an earlier pledge.
 	pub power: String,
-	/// The statement checked: `Powerplay` or `PowerplayMerits`.
+	/// The `Powerplay` or `PowerplayMerits` that stated the total.
 	pub statement: Source,
+	/// The total.
 	pub stated: u64,
-	/// The previous total of the same pledge.
+	/// The total before it, from which the gains are counted. `None` if the count began
+	/// without one: see [Checking the totals](self#checking-the-totals).
 	pub previous: Option<Fact<u64>>,
-	/// `PowerplayMerits` events since `previous`, this one included.
+	/// How many `PowerplayMerits` there were since the count began, with this one if it is
+	/// a gain.
 	pub gains: u64,
-	/// Their sum. `None` when one amount is unknown.
+	/// The sum of those gains. `None` if one of them had no usable amount.
 	pub merits_gained: Option<u64>,
-	/// `previous` plus `merits_gained`. `None` when it can't be known: no
-	/// previous total, an unknown amount, or a record missed since `previous`.
+	/// `previous` plus `merits_gained`. `None` if one of the two is, or if a record that
+	/// could not be used came after `previous`.
 	pub expected: Option<u64>,
-	/// `stated` minus `expected`.
+	/// `stated` minus `expected`. Not 0 means that the two do not agree. `None` if there
+	/// is no `expected`.
 	pub difference: Option<i64>,
 }
 
-/// One `PowerplayMerits`.
+/// Merits that the commander got: one `PowerplayMerits`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Gain {
+	/// The power that the merits are for.
 	pub power: String,
+	/// How many merits. `None` if the event had no usable number.
 	pub merits_gained: Option<u64>,
+	/// All merits with this power after the gain. `None` if the event had no usable
+	/// number.
 	pub total_merits: Option<u64>,
-	/// `total_merits` against the previous total. `None` when not checkable.
+	/// How far the total is from what was expected: see [`Check::difference`].
 	pub difference: Option<i64>,
-	/// Where the commander was when it was recorded. `None` when unknown, or
-	/// when a record was missed since the commander arrived there.
+	/// Where the commander was. `None` if no arrival said it, or if a record that could
+	/// not be used came after the last arrival.
 	pub system: Option<Place>,
+	/// The `PowerplayMerits`.
 	pub source: Source,
+	/// Which of `MeritsGained` and `TotalMerits` had an unusable value.
 	pub unreadable_fields: Vec<&'static str>,
 }
 
@@ -154,6 +203,7 @@ impl Tally {
 	}
 }
 
+/// The pledge and the latest gains since the last commander reset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Powerplay {
 	limits: Limits,
@@ -222,6 +272,7 @@ fn text(value: &Value, limit: usize) -> Option<String> {
 }
 
 impl Powerplay {
+	/// An empty state with other limits than [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -240,7 +291,12 @@ impl Powerplay {
 		}
 	}
 
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event.
+	///
+	/// It reads `Powerplay`, `PowerplayJoin`, `PowerplayDefect`, `PowerplayLeave`,
+	/// `PowerplayMerits` and `PowerplayRank`, the arrivals `Location`, `FSDJump` and
+	/// `CarrierJump`, and a commander reset. Other kinds change nothing, for example
+	/// `PowerplayDeliver`.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -271,8 +327,8 @@ impl Powerplay {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event. It may have been any of the
+	/// events read here.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -485,64 +541,79 @@ impl Powerplay {
 		});
 	}
 
+	/// Whether the commander is pledged.
 	#[must_use]
 	pub fn status(&self) -> Status {
 		self.status
 	}
 
+	/// The current pledge. `None` unless the [`status`](Self::status) is
+	/// [`Status::Pledged`].
 	#[must_use]
 	pub fn pledge(&self) -> Option<&Pledge> {
 		self.pledge.as_ref()
 	}
 
+	/// How the last pledge ended. `None` unless the [`status`](Self::status) is
+	/// [`Status::NotPledged`].
 	#[must_use]
 	pub fn departure(&self) -> Option<&Departure> {
 		self.departure.as_ref()
 	}
 
-	/// Recent gains, the latest first.
+	/// The latest gains, the newest first. They can be of an earlier pledge.
 	pub fn gains(&self) -> impl ExactSizeIterator<Item = &Gain> {
 		self.gains.iter()
 	}
 
-	/// The check of the latest stated total.
+	/// The check of the latest total, whether it agreed or not.
 	#[must_use]
 	pub fn last_check(&self) -> Option<&Check> {
 		self.last_check.as_ref()
 	}
 
-	/// Stated totals that disagreed with the gains before them, the latest
+	/// The checks with a [`difference`](Check::difference) that is not 0, the newest
 	/// first.
 	pub fn discrepancies(&self) -> impl ExactSizeIterator<Item = &Check> {
 		self.discrepancies.iter()
 	}
 
-	/// The latest event that named the pledge or its end.
+	/// The latest event that named the power, or its end.
 	#[must_use]
 	pub fn settled_by(&self) -> Option<&Source> {
 		self.settled.as_ref()
 	}
 
-	/// Whether the pledge may be missing or wrong: nothing stated it, or a
-	/// record was missed since.
+	/// Whether the [`status`](Self::status) or the power may be wrong.
+	///
+	/// True if no event has said it yet, or a record could not be used since the latest
+	/// that did. The next event that names the power settles it.
 	#[must_use]
 	pub fn pledge_may_be_outdated(&self) -> bool {
 		self.outdated(self.settled.as_ref())
 	}
 
-	/// The same for the rank, settled by `Powerplay` or `PowerplayRank`.
+	/// Whether the rank may have changed since the event that named it.
+	///
+	/// A `Powerplay` or `PowerplayRank` event settles it. Also true if the rank of the
+	/// current pledge is not known, and as long as
+	/// [`pledge_may_be_outdated`](Self::pledge_may_be_outdated) is.
 	#[must_use]
 	pub fn rank_may_be_outdated(&self) -> bool {
 		self.fact_outdated(|pledge| pledge.rank.as_ref())
 	}
 
-	/// The same for the merits, settled by `Powerplay` or `PowerplayMerits`.
+	/// The same as for the rank, but for the merits. A `Powerplay` or `PowerplayMerits`
+	/// with a usable total settles it.
 	#[must_use]
 	pub fn merits_may_be_outdated(&self) -> bool {
 		self.fact_outdated(|pledge| pledge.merits.as_ref())
 	}
 
-	/// A rank or merit update does not restate how long the pledge has lasted.
+	/// The same as for the rank, but for the time pledged. Only a `Powerplay` settles it.
+	///
+	/// It says nothing about the time since then, which [`Pledge::time_pledged_seconds`]
+	/// never includes.
 	#[must_use]
 	pub fn time_pledged_may_be_outdated(&self) -> bool {
 		self.fact_outdated(|pledge| pledge.time_pledged_seconds.as_ref())
@@ -562,11 +633,13 @@ impl Powerplay {
 		statement.is_none_or(|statement| self.missed >= Some(statement.evidence.sequence))
 	}
 
+	/// The limits it was created with.
 	#[must_use]
 	pub fn limits(&self) -> Limits {
 		self.limits
 	}
 
+	/// What could not be used or kept.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

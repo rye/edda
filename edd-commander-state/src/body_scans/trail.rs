@@ -12,12 +12,17 @@ use crate::Evidence;
 use crate::unsold_data::held;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// When a leg of the trip began. It goes on until the next one does.
+/// When a leg of a trip began. A *leg* is a stretch of a trip with one aim, and it goes
+/// on until the next one begins.
+///
+/// A record belongs to this leg if its number is higher than `after_sequence`, its time is
+/// not more than [`MARGIN_SECONDS`] before `started_at`, and it is not in a later leg. If
+/// its time is not known, the number alone decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LegStart {
-	/// In Unix seconds, by the server's clock.
+	/// When it began, in Unix seconds by the server's clock.
 	pub started_at: i64,
-	/// The last journal record that the server had then.
+	/// The last journal record that the server had received by then.
 	pub after_sequence: u64,
 }
 
@@ -33,43 +38,59 @@ impl LegStart {
 	}
 }
 
-/// A species whose samples are complete.
+/// A species of which the commander completed a sample on the trip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sample {
+	/// The body ID, in the system of the [`Step`].
 	pub body: u64,
-	/// As the game's files name it.
+	/// The game's symbol for the species, such as `$Codex_Ent_Stratum_07_Name;`.
 	pub species: String,
-	/// In the game's language.
+	/// The name of the species in the language of the game. `None` if the event had none.
 	pub name: Option<String>,
-	/// False if the game said that nobody had logged it on this body.
+	/// `WasLogged`: whether somebody had logged it before, as the game said. `None` if it
+	/// didn't.
 	pub was_logged: Option<bool>,
 }
 
-/// What was found in one stay, or in several.
+/// What the commander found in one stay, or in several that were [added up](Self::add).
+///
+/// A body, a map, a landing or a sample counts once on a trip, in the stay where it came
+/// first. Most finds count even if the commander had scanned, mapped or walked there
+/// before the trip. These have only what is new: `untrodden`, `samples`, `credits` and
+/// `unvalued`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Findings {
-	/// Systems with a discovery scan.
+	/// Systems with a discovery scan. For one [`Step`], 0 or 1.
 	pub honked: u64,
-	/// Stars and planets.
+	/// Stars and planets that were scanned.
 	pub bodies: u64,
-	/// Those that the game called undiscovered.
+	/// Those of them that nobody had discovered, as the game said in the first scan of
+	/// the trip.
 	pub undiscovered: u64,
-	/// Planets.
+	/// Planets that were mapped.
 	pub mapped: u64,
-	/// Those that the game called unmapped.
+	/// Those of them that nobody had mapped, as the game said in a scan before the map.
 	pub unmapped: u64,
-	/// Planets that the commander walked or drove on.
+	/// Planets where the commander got out on foot.
 	pub footfalls: u64,
-	/// Those of which the game had said that nobody had walked there.
+	/// Those of them where nobody had been on foot, as the game said in a scan, and the
+	/// commander had not either before the trip.
 	pub untrodden: u64,
+	/// The species of which a sample was completed, in the order of the journal.
 	pub samples: Vec<Sample>,
-	/// What scans and maps add to the unsold data. `None` if nothing could be valued.
+	/// How much the scans and maps added to the estimate of the [unsold
+	/// data](crate::unsold_data#what-it-is-worth). 0 if the commander had all of it
+	/// before. `None` if there was nothing to value, or no value is known. Samples are
+	/// not in it.
 	pub credits: Option<u64>,
-	/// Bodies that could not be valued.
+	/// Bodies that were scanned or mapped and that no value is known for. Belts and rings
+	/// do not count.
 	pub unvalued: u64,
 }
 
 impl Findings {
+	/// Adds the finds of another stay to this one. The `credits` are `None` afterwards
+	/// only if both were.
 	pub fn add(&mut self, other: &Self) {
 		self.honked += other.honked;
 		self.bodies += other.bodies;
@@ -89,59 +110,84 @@ impl Findings {
 }
 
 /// One stay in a system.
+///
+/// A new leg also begins a new step, in the system where the commander is then. If the
+/// trip is resumed in another system than the one where it was finished, a step without
+/// an arrival begins there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
+	/// The game's address of the system.
 	pub system: u64,
-	/// In the game's language.
+	/// The name of the system. `None` if no arrival gave it.
 	pub name: Option<String>,
+	/// The place of the system as x, y and z in light-years from Sol. `None` if no
+	/// arrival gave it.
 	pub position_ly: Option<[f64; 3]>,
-	/// The place of its leg in the list.
+	/// Which leg it belongs to, as an index into [`Trail::legs`].
 	pub leg: usize,
-	/// The record that it began with.
+	/// The number of the record that the stay began with:
+	///
+	/// - The arrival, if `arrived` is true.
+	/// - The `after_sequence` of the leg or of the part of the trip, if the commander was
+	///   here already when that began.
+	/// - The first record about the stay, if the journal lacks the arrival.
 	pub since: u64,
-	/// The last record that says something about it.
+	/// The last record about it. This can be later than the start of the next step,
+	/// because of a late scan.
 	pub through: u64,
-	/// False if the commander was here already when the leg, or a part of the trip, began.
+	/// Whether there is an event for the arrival. False if the commander was here already
+	/// when the leg or the part of the trip began, or if the journal lacks the arrival.
 	pub arrived: bool,
-	/// The game's time of the arrival.
+	/// The time of the arrival, in Unix seconds of the game. `None` if `arrived` is
+	/// false, or the event had no usable time.
 	pub arrived_at: Option<i64>,
-	/// With the ship's own drive, and not aboard a carrier or by some other way.
+	/// Whether the commander came by a jump of a ship that they flew. False for a
+	/// carrier, a taxi or another commander's ship.
 	pub jumped: bool,
-	/// The number of stars and planets, as the discovery scan reported it.
+	/// How many stars and planets the system has, by a discovery scan in this stay.
+	/// `None` if there was none.
 	pub body_count: Option<u64>,
+	/// What the commander found here.
 	pub found: Findings,
 }
 
-/// How long and how far one leg was.
+/// How far one leg went, and how long it took.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Flown {
-	/// Hyperspace jumps, with every return to the same system.
+	/// How many hyperspace jumps the commander flew. A jump back to a system counts
+	/// again.
 	pub jumps: u64,
-	/// In a straight line for each jump, as far as both ends are known.
+	/// The length of these jumps in a straight line. A jump is left out if one of its
+	/// ends is not known, or if an arrival before it may be missing.
 	pub light_years: f64,
-	/// Time in the game, without what lies between two sessions.
+	/// The time that the commander played, by the game's times in the journal. The time
+	/// between two sessions does not count, nor does the time after the last event that
+	/// is used here.
 	pub played_seconds: u64,
 }
 
+/// Where a trip went: the systems in the order of the journal.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Trail {
-	/// In the order of the journal.
+	/// The stays, in order.
 	pub steps: Vec<Step>,
-	/// One for each leg that was asked for.
+	/// One for each leg that the caller named, in the same order. If it named none, there
+	/// is one.
 	pub legs: Vec<Flown>,
-	/// The last record that says something about the trip.
+	/// The last record that says something about the trip. `None` if there is none.
 	pub through: Option<u64>,
 }
 
 impl Trail {
-	/// The system that the commander was in after this record.
+	/// The system that the commander was in after this record, as far as the trail says.
+	/// `None` if the trail begins later.
 	#[must_use]
 	pub fn place_at(&self, sequence: u64) -> Option<u64> {
 		let before = |step: &&Step| step.since <= sequence;
 		self.steps.iter().rev().find(before).map(|step| step.system)
 	}
 
-	/// Whether the commander came to a system after this record.
+	/// Whether the trail has an arrival in this system after the record.
 	#[must_use]
 	pub fn arrived_after(&self, system: u64, sequence: u64) -> bool {
 		self.steps
@@ -503,8 +549,15 @@ impl Walk<'_> {
 }
 
 impl BodyScans {
-	/// Where the commander went in these parts of a trip, and in which of its legs.
-	/// Both are in order. The first leg begins with the first part.
+	/// Where the commander went on a trip, and what they found at each place.
+	///
+	/// `spans` are the parts of the trip, and `legs` say when each leg began. Both are in
+	/// order. A record before the first leg counts for that leg too. Without `spans`, the
+	/// trail has no steps.
+	///
+	/// A commander reset after the trip began ends the trail. If facts were dropped, the
+	/// beginning is missing. The trail does not say so, but
+	/// [`Trip::truncated`](super::Trip::truncated) of the same `spans` does.
 	#[must_use]
 	pub fn trail(&self, spans: &[Span], legs: &[LegStart]) -> Trail {
 		let mut walk = Walk {

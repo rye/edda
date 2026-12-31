@@ -5,14 +5,21 @@ use serde_json::Value;
 use std::{collections::BTreeMap, ops::Bound, sync::Arc};
 
 /// A station as the event that docked the commander there names it.
+///
+/// The names have no control characters or invisible ones, and at most 128 characters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Station {
+	/// The game's ID of the station. Text in JSON.
 	#[serde(serialize_with = "as_text")]
 	pub market_id: u64,
+	/// Its name. `None` if the event has none.
 	pub station_name: Option<String>,
+	/// The name of its system. `None` if the event has none.
 	pub system_name: Option<String>,
+	/// The game's ID of the system. `None` if the event has none. Text in JSON.
 	#[serde(serialize_with = "optional_decimal")]
 	pub system_address: Option<u64>,
+	/// The event that docked the commander there, or a `Location` that found them docked.
 	pub evidence: Evidence,
 }
 
@@ -28,8 +35,10 @@ impl Station {
 	}
 }
 
-/// One full report of a site. The game repeats it while the commander is docked,
-/// so reports that say the same share their status.
+/// One full report of a site, and how it relates to the one before.
+///
+/// The game repeats a report while the commander is docked, so most say the same as the
+/// one before.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Observation {
 	evidence: Evidence,
@@ -40,23 +49,27 @@ pub struct Observation {
 }
 
 impl Observation {
+	/// The record of the report.
 	#[must_use]
 	pub fn evidence(&self) -> &Evidence {
 		&self.evidence
 	}
 
+	/// What the report says.
 	#[must_use]
 	pub fn status(&self) -> &Status {
 		&self.status
 	}
 
-	/// Whether it says something else than the report before it.
+	/// Whether it says something else than the report before it. True for the first one
+	/// of a site.
 	#[must_use]
 	pub fn changed(&self) -> bool {
 		self.changed
 	}
 
-	/// The first of the reports in a row that say the same.
+	/// The sequence of the first record in an unbroken row of reports that say the same
+	/// as this one. If [`Observation::changed`], it is its own.
 	#[must_use]
 	pub fn change_sequence(&self) -> u64 {
 		self.change_sequence
@@ -67,6 +80,10 @@ impl Observation {
 	}
 }
 
+/// What is known of one construction site: its reports and its station.
+///
+/// [`Construction`](super::Construction) makes and updates it. The
+/// [limits](super::Limits) can drop older reports, but not the latest.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Site {
 	station: Option<Station>,
@@ -139,25 +156,29 @@ impl Site {
 			.sum()
 	}
 
-	/// The station, once the commander docked at it.
+	/// The station, from the last time that the commander docked there. `None` if no such
+	/// event was captured.
 	#[must_use]
 	pub fn station(&self) -> Option<&Station> {
 		self.station.as_ref()
 	}
 
+	/// The latest report. A site from a [`Construction`](super::Construction) always has
+	/// one.
 	#[must_use]
 	pub fn latest(&self) -> Option<&Observation> {
 		self.latest.as_ref()
 	}
 
-	/// The reports kept, the oldest first.
+	/// The reports kept, in the order of the journal.
 	pub fn observations(
 		&self,
 	) -> impl DoubleEndedIterator<Item = &Observation> + ExactSizeIterator {
 		self.observations.values()
 	}
 
-	/// The reports kept from before a sequence, the oldest first.
+	/// The reports kept from before a record, in the order of the journal. The one with
+	/// this sequence is not included.
 	pub fn observations_before(
 		&self,
 		sequence: u64,
@@ -167,7 +188,9 @@ impl Site {
 			.map(|(_, observation)| observation)
 	}
 
-	/// The last report kept up to a sequence.
+	/// The last report kept up to and including a record. `None` if there is none.
+	///
+	/// An older report may have been dropped: see [`Site::truncated`].
 	#[must_use]
 	pub fn as_of_sequence(&self, sequence: u64) -> Option<&Observation> {
 		self.latest
@@ -181,7 +204,11 @@ impl Site {
 			})
 	}
 
-	/// The last report kept up to a game time in milliseconds since 1970.
+	/// The last report kept up to and including a time, in milliseconds since 1970.
+	///
+	/// It goes by the game's time, which need not grow with the order of the journal. A
+	/// report without a usable time is never found. `None` if there is none, as for
+	/// [`Site::as_of_sequence`].
 	#[must_use]
 	pub fn as_of_time(&self, millis: i64) -> Option<&Observation> {
 		self.times
@@ -198,36 +225,41 @@ impl Site {
 			.max_by_key(|seen| (seen.evidence.observed_at_millis(), seen.evidence.sequence))
 	}
 
-	/// Every report, also those not kept.
+	/// How many usable reports were read, also those not kept.
 	#[must_use]
 	pub fn reports(&self) -> u64 {
 		self.reports
 	}
 
-	/// The reports that said something else than the one before.
+	/// How many of the reports said something else than the one before. The first one
+	/// counts.
 	#[must_use]
 	pub fn changes(&self) -> u64 {
 		self.changes
 	}
 
-	/// Whether the limits left out a report.
+	/// Whether the limits dropped a report of this site.
 	#[must_use]
 	pub fn truncated(&self) -> bool {
 		self.truncated
 	}
 
-	/// An unusable report that is newer than the latest one.
+	/// The last report that could not be used, if it is newer than the latest usable one.
+	/// The site may have changed then.
 	#[must_use]
 	pub fn invalid_report(&self) -> Option<&Evidence> {
 		self.invalid_report.as_ref()
 	}
 
+	/// The last `ColonisationContribution` of the commander at this site. `None` if none
+	/// was captured since the first report.
 	#[must_use]
 	pub fn latest_contribution(&self) -> Option<&Evidence> {
 		self.latest_contribution.as_ref()
 	}
 
-	/// Whether something was delivered since the latest report.
+	/// Whether the commander delivered something after the latest report, so that it is
+	/// out of date.
 	#[must_use]
 	pub fn awaits_report(&self) -> bool {
 		self.latest_contribution

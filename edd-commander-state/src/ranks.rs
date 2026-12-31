@@ -1,12 +1,12 @@
-//! The commander's ranks, the progress toward each next rank, and the
-//! reputation with each superpower.
+//! The commander's ranks, the progress toward each next rank, and the reputation with
+//! each superpower.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! `Rank`, `Progress` and `Reputation` are complete statements at game start.
-//! `Promotion` changes one rank and leaves its progress unknown until the next
-//! `Progress`.
+//! The game states all three when it starts, with the events `Rank`, `Progress` and
+//! `Reputation`. Each replaces what an earlier one of its kind said. In between, a
+//! `Promotion` changes one rank. Its progress is unknown then until the next `Progress`.
 //!
-//! Keep the game's numbers even when the journal appendix has no matching name.
+//! The numbers and the names of the ranks are the game's own. If an update of the game
+//! adds a rank, it is here with its number, and without a [`name`](Rank::name).
 mod names;
 #[cfg(test)]
 mod tests;
@@ -18,52 +18,65 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+/// How large a statement of ranks can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// Fields in one statement. A longer statement is refused as a whole.
+	/// The most ranks, or superpowers, in one event, and the most ranks altogether. An
+	/// event that goes beyond it is refused as a whole, and counted in
+	/// [`Omissions::invalid_events`].
 	pub fields: usize,
 }
 
+/// The limits of [`Ranks::default`]: 16 ranks. The game has about half as many.
 pub const LIMITS: Limits = Limits { fields: 16 };
 
 /// The longest field name that is read.
 const MAX_FIELD_NAME: usize = 32;
 
-/// Counts since the last commander reset.
+/// How many records could not be used since the last commander reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Events too malformed or too long to use. They changed nothing.
+	/// Events of a kind read here that are malformed or too long. They changed nothing.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
 }
 
-/// One rank, under the game's name for it, such as `Combat` or `Federation`.
+/// One rank, such as the one for combat or in the Federal Navy.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Rank {
+	/// Which rank it is: the name of the field in the event, such as `Combat`, `Explore`
+	/// or `Federation`.
 	pub kind: String,
-	/// The game's rank number. `None` when no statement since the last
-	/// `Rank` gave it.
+	/// The game's number of the rank. The lowest is 0. `None` if only a `Progress` has
+	/// named this rank since the latest `Rank`.
 	pub rank: Option<u64>,
-	/// The documented name for this kind and number, when listed.
+	/// The name of the rank in English, such as `Competent`. `None` if `rank` is `None`,
+	/// or if the kind or the number is not in the documentation of the journal.
 	pub name: Option<&'static str>,
-	/// The `Rank` or `Promotion` that gave the number.
+	/// The `Rank` or `Promotion` that gave the number. `None` if `rank` is.
 	pub rank_source: Option<Source>,
-	/// Percent of the way to the next rank. `None` when unknown, for example
-	/// after a promotion and before the next `Progress`.
+	/// How far the commander is on the way to the next rank: 0 to 100. `None` if it is
+	/// not known, for example after a promotion and before the next `Progress`.
 	pub progress_percent: Option<u64>,
+	/// The `Progress` that gave the percentage. `None` if `progress_percent` is.
 	pub progress_source: Option<Source>,
 }
 
-/// The reputation with one superpower, on the game's scale of -100 to +100.
+/// The reputation with one superpower.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reputation {
+	/// The name of the field in the event, such as `Empire` or `Alliance`.
 	pub superpower: String,
+	/// From -100, the worst, to 100.
 	pub reputation: f64,
-	/// The game's word for that reputation.
+	/// The game's word for that number: `hostile` below -90, `unfriendly` below -35,
+	/// `neutral` below 4, `cordial` below 35, `friendly` below 90, and `allied` from 90
+	/// on.
 	pub standing: &'static str,
 }
 
+/// The ranks and reputations since the last commander reset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranks {
 	limits: Limits,
@@ -85,6 +98,7 @@ impl Default for Ranks {
 }
 
 impl Ranks {
+	/// An empty state with other limits than [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -99,7 +113,8 @@ impl Ranks {
 		}
 	}
 
-	/// Applies one journal event. Other kinds change nothing.
+	/// Applies one journal event. Kinds other than `Rank`, `Progress`, `Promotion`,
+	/// `Reputation` and the two of a commander reset change nothing.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -124,8 +139,8 @@ impl Ranks {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event. It may have been any of the
+	/// events read here.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -244,49 +259,56 @@ impl Ranks {
 		Some(())
 	}
 
-	/// Every rank known, by the game's name for it.
+	/// The ranks that an event has named, sorted by [`Rank::kind`].
 	pub fn ranks(&self) -> impl ExactSizeIterator<Item = &Rank> {
 		self.rows.values()
 	}
 
-	/// The reputation with each superpower in the latest `Reputation`.
+	/// The reputation with each superpower in the latest `Reputation`. Empty before the
+	/// first.
 	#[must_use]
 	pub fn reputation(&self) -> &[Reputation] {
 		&self.reputation
 	}
 
-	/// The latest complete statement of the ranks.
+	/// The latest usable `Rank`. A [`Rank::rank_source`] can be a later `Promotion`.
 	#[must_use]
 	pub fn rank_statement(&self) -> Option<&Source> {
 		self.ranked.as_ref()
 	}
 
-	/// The latest complete statement of the progress.
+	/// The latest usable `Progress`.
 	#[must_use]
 	pub fn progress_statement(&self) -> Option<&Source> {
 		self.progressed.as_ref()
 	}
 
-	/// The latest complete statement of the reputation.
+	/// The latest usable `Reputation`.
 	#[must_use]
 	pub fn reputation_statement(&self) -> Option<&Source> {
 		self.reputed.as_ref()
 	}
 
-	/// Whether a rank may be missing or wrong: there is no `Rank`, or something
-	/// was missed since the latest one.
+	/// Whether a rank may be missing or wrong.
+	///
+	/// True if there was no `Rank` yet, or a record could not be used since the latest
+	/// one. A `Promotion` does not settle it, because it says nothing about the other
+	/// ranks.
 	#[must_use]
 	pub fn ranks_may_be_outdated(&self) -> bool {
 		self.outdated(self.ranked.as_ref())
 	}
 
-	/// The same for progress and `Progress`.
+	/// The same for the progress, which a `Progress` settles.
 	#[must_use]
 	pub fn progress_may_be_outdated(&self) -> bool {
 		self.outdated(self.progressed.as_ref())
 	}
 
-	/// The same for reputation and `Reputation`.
+	/// The same for the reputation with superpowers, which a `Reputation` settles.
+	///
+	/// It says nothing about what the commander did since. No event read here tells of a
+	/// change.
 	#[must_use]
 	pub fn reputation_may_be_outdated(&self) -> bool {
 		self.outdated(self.reputed.as_ref())
@@ -296,11 +318,13 @@ impl Ranks {
 		statement.is_none_or(|statement| self.missed >= Some(statement.evidence.sequence))
 	}
 
+	/// The limits it was created with.
 	#[must_use]
 	pub fn limits(&self) -> Limits {
 		self.limits
 	}
 
+	/// How many records could not be used.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

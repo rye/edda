@@ -4,16 +4,20 @@ use crate::fields::{credits, label};
 use serde::Serialize;
 use serde_json::Value;
 
+/// The kinds of vouchers that are followed. The game has others, for example for trade,
+/// which are ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoucherKind {
-	/// Earned with `Bounty`.
+	/// For example for destroying a wanted ship or a skimmer. Earned with `Bounty`.
 	Bounty,
-	/// Earned with `FactionKillBond` or `CapShipBond`.
+	/// For a fight on the side of a faction. Earned with `FactionKillBond` or
+	/// `CapShipBond`.
 	CombatBond,
 }
 
 impl VoucherKind {
+	/// Both kinds.
 	pub const ALL: [Self; 2] = [Self::Bounty, Self::CombatBond];
 
 	/// The kind that a `Type` of `RedeemVoucher` names. The game has others, for

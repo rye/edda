@@ -1,8 +1,54 @@
 //! Missions that are open, what each one needs, and how recent ones ended.
 //!
-//! Built from the processed journal prefix, independent of parser checkpoints.
-//! `Missions` is the full list of open missions at its time, without details.
-//! The other mission events apply between two lists and give the details.
+//! [`Missions`] reads this from the events of one journal. At a game start, the event
+//! `Missions` lists all open missions, but with little more than a name and the time
+//! left. The details come from `MissionAccepted`. Between two lists, single events add,
+//! change and end missions.
+//!
+//! # Terms
+//!
+//! - A mission is *open* until an event ends it, or a list leaves it out or has it as
+//!   failed. Passing its deadline does not end it, because the game can keep it in the
+//!   list and write the ending later. So an open mission can be
+//!   [expired](OpenMission::expired).
+//! - An [`EndedMission`] has an [`Outcome`]. If no event said how it ended, the outcome
+//!   is worked out from the list that no longer has it.
+//! - *Offered* is the reward that a mission promises, and *paid* the one that its ending
+//!   event states.
+//!
+//! Whether a mission is expired depends on the time that the caller passes, usually from
+//! the server's clock. The deadlines are by the game's clock.
+//!
+//! A [commander reset](crate#when-another-commander-begins) clears everything. An event
+//! that only names another commander, such as `LoadGame`, does not: this assumes one
+//! commander per journal.
+//!
+//! The journal does not count kills. Progress is known only for cargo that goes through a
+//! mission depot.
+//!
+//! # Example
+//!
+//! ```
+//! use edd_commander_state::missions::Missions;
+//! use serde_json::json;
+//!
+//! let mut missions = Missions::default();
+//! missions.apply(
+//!     &json!({"event": "MissionAccepted", "MissionID": 7, "Name": "Mission_Courier",
+//!         "LocalisedName": "Carry some data", "DestinationSystem": "Alpha",
+//!         "Expiry": "3311-01-02T00:00:00Z", "Reward": 50_000}),
+//!     1,
+//! );
+//!
+//! let now = "3311-01-01T00:00:00Z".parse()?;
+//! let open = missions.open(now);
+//! assert_eq!(open[0].mission.reward, Some(50_000));
+//! assert_eq!(open[0].expired, Some(false));
+//! assert_eq!(missions.offered(now).credits, Some(50_000));
+//! // There may be older missions: no full list was read yet.
+//! assert!(missions.may_be_outdated());
+//! # Ok::<(), chrono::ParseError>(())
+//! ```
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -20,39 +66,57 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
+/// How many missions [`Missions`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
+	/// Open missions. A list with more missions is refused as a whole. A further mission
+	/// that another event names is left out, see [`Missions::truncated`].
 	pub open: usize,
-	/// Only the latest ended missions are kept.
+	/// Ended missions. The one that ended first is dropped for a new one.
 	pub ended: usize,
 }
 
+/// The limits of [`Missions::default`], which [`Commander`](crate::Commander) uses: 256
+/// open and 256 ended missions.
 pub const LIMITS: Limits = Limits {
 	open: 256,
 	ended: 256,
 };
 
-/// Counts over the whole journal, also when a later list made one irrelevant.
+/// What a limit or an unusable record kept out, since the last [commander
+/// reset](crate#when-another-commander-begins).
+///
+/// The counts stay when a later list settles what was missed.
+/// [`Missions::may_be_outdated`] says whether something is in doubt now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Omissions {
-	/// Missions that did not fit the bound when an event named them.
+	/// How often an event named an open mission that did not fit. The same one can count
+	/// several times.
 	pub open_missions: u64,
-	/// Ended missions older than the ones kept.
+	/// Ended missions that were dropped to make room.
 	pub older_ended_missions: u64,
-	/// Events too malformed or too long to use. They changed nothing.
+	/// Events of a kind that is read here, but malformed or with too long a list. They
+	/// changed no mission.
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
 }
 
-/// What the missions that have not expired offer.
+/// What the open missions that have not expired offer. See [`Missions::offered`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offered {
-	/// `None` when no mission states a reward.
+	/// The stated rewards together, in credits. `None` when no mission states one.
 	pub credits: Option<u64>,
+	/// Missions that `credits` leaves out: they pay no credits, or their details are not
+	/// known.
 	pub missions_without_stated_reward: usize,
 }
 
+/// The missions of one commander, as the events applied so far say.
+///
+/// See the [module documentation](self) for the terms.
+/// [`Commander::missions`](crate::Commander::missions) gives the one that a
+/// [`Journal`](crate::Journal) maintains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missions {
 	limits: Limits,
@@ -74,6 +138,8 @@ impl Default for Missions {
 }
 
 impl Missions {
+	/// Knows nothing yet, and keeps no more than the limits. [`Missions::default`] uses
+	/// [`LIMITS`].
 	#[must_use]
 	pub fn with_limits(limits: Limits) -> Self {
 		Self {
@@ -88,6 +154,11 @@ impl Missions {
 	}
 
 	/// Applies one journal event. Other kinds change nothing.
+	///
+	/// `sequence` is the [number of its record](crate#records-and-their-order). Apply the
+	/// events in that order, which is not checked. An event that is read here but can't
+	/// be used is counted in [`Omissions::invalid_events`]. One without an `event` name
+	/// counts as an [unreadable line](Self::unreadable_line).
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
 			self.unreadable_line(sequence);
@@ -115,8 +186,10 @@ impl Missions {
 		}
 	}
 
-	/// Counts a journal line that holds no readable event. It may have been any
-	/// of the events read here.
+	/// Counts a journal line that holds no readable event.
+	///
+	/// It may have been any of the events read here. So [`Missions::may_be_outdated`] is
+	/// true until the next list.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
 		self.missed = Some(sequence);
@@ -318,8 +391,10 @@ impl Missions {
 		Some(mission)
 	}
 
-	/// Open missions at this time: the soonest expiry first, then those without
-	/// a known expiry, then the expired ones.
+	/// The open missions: the soonest deadline first, then those without a known one,
+	/// then the expired ones.
+	///
+	/// `now` decides which ones are expired.
 	#[must_use]
 	pub fn open(&self, now: DateTime<Utc>) -> Vec<OpenMission<'_>> {
 		let mut rows: Vec<_> = self
@@ -342,7 +417,8 @@ impl Missions {
 		rows
 	}
 
-	/// The stated rewards of the missions that have not expired.
+	/// Adds up the stated rewards of the open missions that have not expired at `now`. A
+	/// mission without a known deadline counts too.
 	#[must_use]
 	pub fn offered(&self, now: DateTime<Utc>) -> Offered {
 		let mut offered = Offered::default();
@@ -358,19 +434,26 @@ impl Missions {
 		offered
 	}
 
-	/// Ended missions, the latest first.
+	/// Ended missions, the latest first. One that a later list has again is back among
+	/// the open ones.
 	pub fn ended(&self) -> impl ExactSizeIterator<Item = &EndedMission> {
 		self.ended.iter().rev()
 	}
 
-	/// The last full list of open missions.
+	/// The last `Missions` event, which had all open missions. `None` if there was none.
 	#[must_use]
 	pub fn listed(&self) -> Option<&Source> {
 		self.listed.as_ref()
 	}
 
-	/// Whether a mission may be missing or no longer open: there is no full
-	/// list, or something was missed since the last one.
+	/// Whether a mission may be missing or no longer open.
+	///
+	/// That is so if there is no full list, or if since the last one a mission did not
+	/// fit or something may have been missed. This is only about the records applied so
+	/// far. The caller has to know whether there are later ones.
+	///
+	/// False is no proof that all are here: the game writes no `MissionAccepted` for some
+	/// missions, which appear only in the next list.
 	#[must_use]
 	pub fn may_be_outdated(&self) -> bool {
 		self.truncated
@@ -380,12 +463,13 @@ impl Missions {
 				.is_none_or(|listed| self.missed >= Some(listed.evidence.sequence))
 	}
 
-	/// Whether the bound has left out an open mission since the last full list.
+	/// Whether an open mission did not fit since the last full list.
 	#[must_use]
 	pub fn truncated(&self) -> bool {
 		self.truncated
 	}
 
+	/// What was left out or could not be read.
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions

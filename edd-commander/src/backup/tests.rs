@@ -1,7 +1,19 @@
-use super::*;
+use super::{migrations::MIGRATIONS, *};
 use crate::ArchiveIdentity;
 use edd_commander_state::CheckpointBounds;
+use std::sync::LazyLock;
 use uuid::Uuid;
+
+/// All migrations as a database has them on record.
+static ALL_MIGRATIONS: LazyLock<Vec<BackupMigration>> = LazyLock::new(|| {
+	MIGRATIONS
+		.iter()
+		.map(|(version, sql)| BackupMigration {
+			version: *version,
+			sha256: sha(sql),
+		})
+		.collect()
+});
 
 /// A valid snapshot of three records in two files, from a database with the first
 /// `migrations` migrations.
@@ -41,13 +53,7 @@ fn snapshot(migrations: usize) -> BackupSnapshot {
 		},
 		profile,
 		roles: CommanderRoles::default(),
-		migrations: MIGRATIONS[..migrations]
-			.iter()
-			.map(|(version, sql)| BackupMigration {
-				version: *version,
-				sha256: sha(sql),
-			})
-			.collect(),
+		migrations: ALL_MIGRATIONS[..migrations].to_vec(),
 		indexed_records: 3,
 		raw_bytes: 300,
 		artifacts: 2,

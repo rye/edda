@@ -1,6 +1,8 @@
-//! The indexed receipts and the record files they were read from. Both
-//! functions add the rows they read to the snapshot's metadata digest, so their
-//! order and the order of their rows are part of the backup format.
+//! The indexed receipts and the record files they were read from.
+//!
+//! [`reconcile_artifacts`] and [`check_prefix`] add the rows they read to the snapshot's
+//! metadata digest, so their order and the order of their rows are part of the backup
+//! format.
 use super::{absorb, budget};
 use crate::{
 	ArtifactDescriptor, RebindLimits, RecordMetadata, archive::OfflineArchive, record_metadata,
@@ -8,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edd_journal_archive::ArtifactKind;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{PgConnection, Row};
 use std::{collections::BTreeMap, time::Instant};
@@ -209,4 +211,34 @@ pub(super) async fn check_prefix(
 		"commander index does not end at the received extent"
 	);
 	Ok(prefix)
+}
+
+/// Checks that the received records are one range from 1 to `through`, or none if that is
+/// 0. Returns the digest of the ranges.
+pub(super) async fn check_extents(db: &mut PgConnection, through: u64) -> Result<String> {
+	// A second range means that there is a gap, so there is no need to read more.
+	let extents = sqlx::query(
+		"SELECT first_sequence::pg_catalog.text AS first,\
+		last_sequence::pg_catalog.text AS last \
+		FROM edda_commander.receipt_extent \
+		ORDER BY first_sequence LIMIT 2",
+	)
+	.fetch_all(db)
+	.await?;
+	ensure!(
+		if through == 0 {
+			extents.is_empty()
+		} else {
+			extents.len() == 1
+				&& extents[0].get::<String, _>("first") == "1"
+				&& extents[0].get::<String, _>("last") == through.to_string()
+		},
+		"commander exact receipt extents differ"
+	);
+	let ranges = if through == 0 {
+		json!([])
+	} else {
+		json!([["1", through.to_string()]])
+	};
+	Ok(sha(serde_json::to_vec(&ranges)?))
 }
